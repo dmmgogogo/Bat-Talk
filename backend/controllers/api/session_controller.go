@@ -1,10 +1,11 @@
 package api
 
 import (
-	"github.com/beego/beego/v2/client/orm"
 	"encoding/base64"
 	"std-library-slim/dbase"
 	"time"
+
+	"github.com/beego/beego/v2/client/orm"
 
 	"github.com/beego/beego/v2/core/logs"
 
@@ -78,7 +79,7 @@ func (c *SessionController) CreateSession() {
 		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
 		LIMIT 1
 	`
-	err = dbase.Orm().Raw(convQuery, userID, req.ContactUserID).QueryRow(&conversationID)
+	err = dbase.Orm().Raw(convQuery, userID, req.ContactUserID, req.ContactUserID, userID).QueryRow(&conversationID)
 
 	if err == orm.ErrNoRows {
 		// 创建新会话

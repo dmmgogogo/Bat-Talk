@@ -3,8 +3,8 @@ package api
 import (
 	"database/sql"
 	"encoding/base64"
-	"strings"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -46,18 +46,6 @@ func (c *MessageController) SendMessage() {
 		return
 	}
 
-	// 验证 Base64 编码
-	encryptedBytes, err := base64.StdEncoding.DecodeString(req.EncryptedContent)
-	if err != nil {
-		c.Error(conf.PARAMS_ERROR, "加密内容格式错误")
-		return
-	}
-
-	// 设置默认设备 ID
-	if req.RecipientDeviceID == "" {
-		req.RecipientDeviceID = "default-device"
-	}
-
 	// 检查或创建会话
 	var conversationID int64
 	conversationQuery := `
@@ -65,7 +53,7 @@ func (c *MessageController) SendMessage() {
 		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
 		LIMIT 1
 	`
-	err = dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID, req.RecipientUserID, senderUserID).QueryRow(&conversationID)
+	err := dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID, req.RecipientUserID, senderUserID).QueryRow(&conversationID)
 
 	if err == orm.ErrNoRows {
 		// 创建新会话
@@ -92,25 +80,20 @@ func (c *MessageController) SendMessage() {
 	// 插入消息
 	insertMessageQuery := `
 		INSERT INTO messages (
-			conversation_id, sender_user_id, sender_device_id, 
-			to_user_id, to_device_id,
-			encrypted_content, message_type, message_key, 
-			is_prekey_message, sent_at, created_at
+			conversation_id, from_user_id, to_user_id,
+			ciphertext, message_key, message_type,
+			created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?0, ?1)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
-	var messageID int64
-	var sentAt time.Time
-	senderDeviceID := "default-device" // TODO: 从 JWT 或请求中获取实际设备 ID
-
-	err = dbase.Orm().Raw(
+	now := time.Now()
+	result, err := dbase.Orm().Raw(
 		insertMessageQuery,
-		conversationID, senderUserID, senderDeviceID,
-		req.RecipientUserID, req.RecipientDeviceID,
-		encryptedBytes, req.MessageType, messageKey,
-		req.IsPreKeyMessage, time.Now(), time.Now(),
-	).QueryRow(&messageID, &sentAt)
+		conversationID, senderUserID, req.RecipientUserID,
+		req.EncryptedContent, messageKey, req.MessageType,
+		now, now,
+	).Exec()
 
 	if err != nil {
 		logs.Error("[SendMessage]Failed to insert message: %v", err)
@@ -243,10 +226,10 @@ func (c *MessageController) GetConversations() {
 
 		// 获取最后一条消息
 		lastMessageQuery := `
-			SELECT encrypted_content, message_type
+			SELECT ciphertext, message_type
 			FROM messages
 			WHERE conversation_id = ?
-			ORDER BY sent_at DESC
+			ORDER BY created_at DESC
 			LIMIT 1
 		`
 		var encryptedContent []byte
@@ -321,9 +304,9 @@ func (c *MessageController) GetMessages() {
 	// 构建查询
 	messagesQuery := `
 		SELECT 
-			id, message_key, sender_user_id, sender_device_id,
-			encrypted_content, message_type, is_prekey_message,
-			sent_at, read_at, read_at
+			id, message_key, from_user_id, from_device_id,
+			ciphertext, message_type, is_prekey_message,
+			created_at, read_at, read_at
 		FROM messages
 		WHERE conversation_id = ?
 	`
@@ -337,7 +320,7 @@ func (c *MessageController) GetMessages() {
 		argIndex++
 	}
 
-	messagesQuery += " ORDER BY sent_at DESC"
+	messagesQuery += " ORDER BY created_at DESC"
 	messagesQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
@@ -513,9 +496,9 @@ func (c *MessageController) PullNewMessages() {
 	// 查询新消息
 	messagesQuery := `
 		SELECT 
-			id, message_key, sender_user_id, sender_device_id,
-			encrypted_content, message_type, is_prekey_message,
-			sent_at, read_at, read_at
+			id, message_key, from_user_id, from_device_id,
+			ciphertext, message_type, is_prekey_message,
+			created_at, read_at, read_at
 		FROM messages
 		WHERE to_user_id = ?
 	`
@@ -529,7 +512,7 @@ func (c *MessageController) PullNewMessages() {
 		argIndex++
 	}
 
-	messagesQuery += " ORDER BY sent_at ASC"
+	messagesQuery += " ORDER BY created_at ASC"
 	messagesQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
 	args = append(args, query.Limit+1)
 

@@ -48,10 +48,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 200) {
+    if (widget.conversationId != null &&
+        _scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 200) {
       // 加载更多历史消息
-      ref.read(messagesProvider(widget.conversationId).notifier).loadMore();
+      ref.read(messagesProvider(widget.conversationId!).notifier).loadMore();
     }
   }
 
@@ -65,12 +66,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // 加密消息
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: text,
-        recipientUserId: widget.contactUserId,
+        recipientUserId: widget.contactId,
       );
 
       // 发送消息
       final result = await _messageService.sendMessage(
-        recipientUserId: widget.contactUserId,
+        recipientUserId: widget.contactId,
         encryptedContent: encryptedContent,
         messageType: AppConfig.messageTypeText,
       );
@@ -88,9 +89,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         decryptedContent: text,
       );
 
-      ref
-          .read(messagesProvider(widget.conversationId).notifier)
-          .addMessage(message);
+      if (widget.conversationId != null) {
+        ref
+            .read(messagesProvider(widget.conversationId!).notifier)
+            .addMessage(message);
+      }
 
       _messageController.clear();
       _scrollToBottom();
@@ -122,9 +125,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final messagesAsync = ref.watch(messagesProvider(widget.conversationId));
     final currentUserId = ref.watch(userIdProvider);
     final theme = Theme.of(context);
+    
+    // 如果没有传入 conversationId，显示提示
+    if (widget.conversationId == null) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(widget.contactName),
+        ),
+        body: const Center(
+          child: Text('会话创建功能待实现'),
+        ),
+      );
+    }
+
+    final messagesAsync = ref.watch(messagesProvider(widget.conversationId!));
 
     return Scaffold(
       appBar: AppBar(
@@ -138,7 +154,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   : null,
               child: widget.contactAvatar == null
                   ? Text(
-                      widget.contactUsername[0].toUpperCase(),
+                      widget.contactName[0].toUpperCase(),
                       style: TextStyle(
                         color: theme.colorScheme.onPrimaryContainer,
                         fontSize: 16,
@@ -149,7 +165,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                widget.contactUsername,
+                widget.contactName,
                 style: const TextStyle(fontSize: 18),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -224,7 +240,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ElevatedButton(
                       onPressed: () => ref
                           .read(
-                              messagesProvider(widget.conversationId).notifier)
+                              messagesProvider(widget.conversationId!).notifier)
                           .loadMessages(),
                       child: const Text('重试'),
                     ),
