@@ -1,0 +1,481 @@
+import 'package:dio/dio.dart';
+import 'package:logger/logger.dart';
+import '../models/group_model.dart';
+import 'api_service.dart';
+
+class GroupService {
+  final ApiService _apiService = ApiService();
+  final Logger _logger = Logger();
+
+  /// 创建群组
+  Future<int> createGroup({
+    required String groupName,
+    String? description,
+    String? avatar,
+    bool isPrivate = false,
+    int maxMembers = 500,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/create',
+        data: {
+          'group_name': groupName,
+          if (description != null) 'description': description,
+          if (avatar != null) 'avatar': avatar,
+          'is_private': isPrivate,
+          'max_members': maxMembers,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final groupId = response.data['data']['group_id'] as int;
+        _logger.i('群组创建成功: $groupId');
+        return groupId;
+      } else {
+        throw Exception(response.data['msg'] ?? '创建群组失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('创建群组失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取群组信息
+  Future<Group> getGroup(int groupId) async {
+    try {
+      final response = await _apiService.get(
+        '/groups/info',
+        queryParameters: {'group_id': groupId},
+      );
+
+      if (response.data['code'] == 200) {
+        final group = Group.fromJson(response.data['data']);
+        _logger.i('获取群组信息成功: ${group.groupName}');
+        return group;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取群组信息失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取群组信息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 更新群组信息
+  Future<void> updateGroup({
+    required int groupId,
+    String? groupName,
+    String? description,
+    String? avatar,
+  }) async {
+    try {
+      final response = await _apiService.put(
+        '/groups/update?group_id=$groupId',
+        data: {
+          if (groupName != null) 'group_name': groupName,
+          if (description != null) 'description': description,
+          if (avatar != null) 'avatar': avatar,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('群组信息更新成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '更新群组信息失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('更新群组信息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 删除群组
+  Future<void> deleteGroup(int groupId) async {
+    try {
+      final response = await _apiService.delete(
+        '/groups/delete?group_id=$groupId',
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('群组已删除');
+      } else {
+        throw Exception(response.data['msg'] ?? '删除群组失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('删除群组失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取用户的群组列表
+  Future<List<Group>> getUserGroups() async {
+    try {
+      final response = await _apiService.get('/groups/list');
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        final groupsList = data['groups'] as List?;
+
+        if (groupsList == null || groupsList.isEmpty) {
+          _logger.i('获取群组列表成功: 暂无群组');
+          return [];
+        }
+
+        final groups = groupsList
+            .map((json) => Group.fromJson(json))
+            .toList();
+        _logger.i('获取群组列表成功: ${groups.length} 个群组');
+        return groups;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取群组列表失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取群组列表失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 加入群组
+  Future<void> joinGroup({
+    required int groupId,
+    String? inviteCode,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/join',
+        data: {
+          'group_id': groupId,
+          if (inviteCode != null) 'invite_code': inviteCode,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('加入群组成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '加入群组失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('加入群组失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 退出群组
+  Future<void> leaveGroup(int groupId) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/leave',
+        data: {'group_id': groupId},
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('已退出群组');
+      } else {
+        throw Exception(response.data['msg'] ?? '退出群组失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('退出群组失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取群组成员列表
+  Future<List<GroupMember>> getGroupMembers(int groupId) async {
+    try {
+      final response = await _apiService.get(
+        '/groups/members',
+        queryParameters: {'group_id': groupId},
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        final membersList = data['members'] as List?;
+
+        if (membersList == null || membersList.isEmpty) {
+          _logger.i('获取群成员列表成功: 暂无成员');
+          return [];
+        }
+
+        final members = membersList
+            .map((json) => GroupMember.fromJson(json))
+            .toList();
+        _logger.i('获取群成员列表成功: ${members.length} 个成员');
+        return members;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取群成员列表失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取群成员列表失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 邀请成员
+  Future<void> inviteMember({
+    required int groupId,
+    required List<int> userIds,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/invite',
+        data: {
+          'group_id': groupId,
+          'user_ids': userIds,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('邀请成员成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '邀请成员失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('邀请成员失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 移除成员
+  Future<void> removeMember({
+    required int groupId,
+    required int userId,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/remove-member',
+        data: {
+          'group_id': groupId,
+          'user_id': userId,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('移除成员成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '移除成员失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('移除成员失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 更新成员角色
+  Future<void> updateMemberRole({
+    required int groupId,
+    required int userId,
+    required GroupRole role,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/update-role',
+        data: {
+          'group_id': groupId,
+          'user_id': userId,
+          'role': role.name,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('更新成员角色成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '更新成员角色失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('更新成员角色失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 禁言成员
+  Future<void> muteMember({
+    required int groupId,
+    required int userId,
+    required int duration,  // 秒
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/mute-member',
+        data: {
+          'group_id': groupId,
+          'user_id': userId,
+          'duration': duration,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('禁言成员成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '禁言成员失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('禁言成员失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 取消禁言
+  Future<void> unmuteMember({
+    required int groupId,
+    required int userId,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/unmute-member',
+        data: {
+          'group_id': groupId,
+          'user_id': userId,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('取消禁言成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '取消禁言失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('取消禁言失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 发送群组消息
+  Future<int> sendGroupMessage({
+    required int groupId,
+    required int messageType,
+    required String ciphertext,
+    required String messageKey,
+    String? encryptedMetadata,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/messages/send',
+        data: {
+          'group_id': groupId,
+          'message_type': messageType,
+          'ciphertext': ciphertext,
+          'message_key': messageKey,
+          if (encryptedMetadata != null) 'encrypted_metadata': encryptedMetadata,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final messageId = response.data['data']['message_id'] as int;
+        _logger.i('群组消息发送成功: $messageId');
+        return messageId;
+      } else {
+        throw Exception(response.data['msg'] ?? '发送群组消息失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('发送群组消息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取群组消息列表
+  Future<List<GroupMessage>> getGroupMessages({
+    required int groupId,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    try {
+      final response = await _apiService.get(
+        '/groups/messages/list',
+        queryParameters: {
+          'group_id': groupId,
+          'limit': limit,
+          'offset': offset,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        final messagesList = data['messages'] as List?;
+
+        if (messagesList == null || messagesList.isEmpty) {
+          _logger.i('获取群组消息成功: 暂无消息');
+          return [];
+        }
+
+        final messages = messagesList
+            .map((json) => GroupMessage.fromJson(json))
+            .toList();
+        _logger.i('获取群组消息成功: ${messages.length} 条');
+        return messages;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取群组消息失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取群组消息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 撤回群组消息
+  Future<void> recallGroupMessage({
+    required int groupId,
+    required int messageId,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/messages/recall',
+        data: {
+          'group_id': groupId,
+          'message_id': messageId,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('消息撤回成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '撤回消息失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('撤回消息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 标记群组消息为已读
+  Future<void> markGroupMessageAsRead({
+    required int groupId,
+    required int messageId,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/messages/mark-read',
+        data: {
+          'group_id': groupId,
+          'message_id': messageId,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('标记消息已读成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '标记消息已读失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('标记消息已读失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 错误处理
+  String _handleError(DioException error) {
+    if (error.response?.data != null) {
+      return error.response!.data['msg'] ?? '请求失败';
+    }
+    
+    switch (error.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return '网络连接超时';
+      case DioExceptionType.connectionError:
+        return '无法连接到服务器';
+      default:
+        return '网络错误';
+    }
+  }
+}
