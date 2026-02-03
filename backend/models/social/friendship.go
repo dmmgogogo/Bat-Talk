@@ -264,6 +264,12 @@ func GetPendingRequests(userID int64) ([]*Friendship, error) {
 		return nil, err
 	}
 
+	logs.Info("[Friendship] 获取好友请求: userID=%d, count=%d", userID, len(requests))
+	for _, req := range requests {
+		logs.Info("  - 请求详情: id=%d, user_id=%d, friend_id=%d, initiator_id=%d, status=%s", 
+			req.ID, req.UserID, req.FriendID, req.InitiatorID, req.Status)
+	}
+
 	return requests, nil
 }
 
@@ -310,19 +316,19 @@ func GetFriendshipStatus(userID, friendID int64) (FriendshipStatus, error) {
 // GetUserByUsername 通过用户名查找用户（返回用户ID）
 func GetUserByUsername(username string) (*struct{ ID int64 }, error) {
 	o := orm.NewOrm()
-	
+
 	var userID int64
 	err := o.Raw("SELECT id FROM users WHERE username = ?", username).QueryRow(&userID)
-	
+
 	if err == orm.ErrNoRows {
 		logs.Info("[Friendship] 用户不存在: username=%s", username)
 		return nil, err
 	}
-	
+
 	if err != nil {
 		logs.Error("[Friendship] 查询用户失败: username=%s, error=%v", username, err)
 		return nil, err
 	}
-	
+
 	return &struct{ ID int64 }{ID: userID}, nil
 }

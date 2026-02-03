@@ -186,7 +186,7 @@ class FriendService {
 
       if (response.data['code'] == 200) {
         final data = response.data['data'];
-        final requestsList = data['friends'] as List?;
+        final requestsList = data['requests'] as List?; // 修复：从 'friends' 改为 'requests'
 
         if (requestsList == null || requestsList.isEmpty) {
           _logger.i('获取好友请求成功: 暂无待处理请求');
