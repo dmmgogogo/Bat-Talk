@@ -284,9 +284,29 @@ func (c *FriendController) GetFriendList() {
 		return
 	}
 
+	// 组装返回数据，包含用户信息
+	var result []map[string]interface{}
+	for _, friend := range friendships {
+		// 查询好友用户信息
+		username, err := social.GetUsernameByID(friend.FriendID)
+		if err != nil {
+			logs.Error("[FriendController] 获取用户名失败: %v", err)
+			username = "" // 设置默认值
+		}
+
+		result = append(result, map[string]interface{}{
+			"user_id":      friend.FriendID,
+			"username":     username,
+			"status":       friend.Status,
+			"is_initiator": friend.InitiatorID == userID,
+			"message":      friend.Message,
+			"created_at":   friend.CreatedAt.Unix(),
+		})
+	}
+
 	c.Success(map[string]interface{}{
-		"friends": friendships,
-		"total":   len(friendships),
+		"friends": result,
+		"total":   len(result),
 	})
 }
 

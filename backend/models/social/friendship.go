@@ -311,39 +311,39 @@ func GetFriendshipStatus(userID, friendID int64) (FriendshipStatus, error) {
 // GetUserByUsername 通过用户名查找用户（返回用户ID）
 func GetUserByUsername(username string) (*struct{ ID int64 }, error) {
 	o := orm.NewOrm()
-	
+
 	var userID int64
 	err := o.Raw("SELECT id FROM users WHERE username = ?", username).QueryRow(&userID)
-	
+
 	if err == orm.ErrNoRows {
 		logs.Info("[Friendship] 用户不存在: username=%s", username)
 		return nil, err
 	}
-	
+
 	if err != nil {
 		logs.Error("[Friendship] 查询用户失败: username=%s, error=%v", username, err)
 		return nil, err
 	}
-	
+
 	return &struct{ ID int64 }{ID: userID}, nil
 }
 
 // GetUsernameByID 通过用户ID查找用户名
 func GetUsernameByID(userID int64) (string, error) {
 	o := orm.NewOrm()
-	
+
 	var username string
 	err := o.Raw("SELECT username FROM users WHERE id = ?", userID).QueryRow(&username)
-	
+
 	if err == orm.ErrNoRows {
 		logs.Info("[Friendship] 用户不存在: userID=%d", userID)
 		return "", err
 	}
-	
+
 	if err != nil {
 		logs.Error("[Friendship] 查询用户名失败: userID=%d, error=%v", userID, err)
 		return "", err
 	}
-	
+
 	return username, nil
 }
