@@ -101,6 +101,14 @@ func (c *MessageController) SendMessage() {
 		return
 	}
 
+	// 获取插入的消息 ID
+	messageID, err := result.LastInsertId()
+	if err != nil {
+		logs.Error("[SendMessage]Failed to get message ID: %v", err)
+		c.Error(conf.MESSAGE_SEND_FAILED)
+		return
+	}
+
 	// 更新会话的最后活跃时间
 	updateConvQuery := `UPDATE conversations SET updated_at = ? WHERE id = ?`
 	dbase.Orm().Raw(updateConvQuery, time.Now(), conversationID)
@@ -140,7 +148,7 @@ func (c *MessageController) SendMessage() {
 	c.Success(dto.SendMessageResp{
 		MessageID:  messageID,
 		MessageKey: messageKey,
-		SentAt:     sentAt.Unix(),
+		SentAt:     now.Unix(),
 		Status:     "sent",
 	})
 }
