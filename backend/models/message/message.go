@@ -1,0 +1,308 @@
+package message
+
+import (
+	"encoding/base64"
+	"time"
+
+	"github.com/beego/beego/v2/client/orm"
+)
+
+func init() {
+	// 注册消息相关模型
+	orm.RegisterModel(
+		new(Conversation),
+		new(Message),
+		new(MessageDeliveryStatus),
+	)
+}
+
+// Conversation 会话模型
+type Conversation struct {
+	ID            int64      `orm:"pk;auto;column(id)" json:"id"`
+	User1ID       int64      `orm:"column(user_1_id);index" json:"user_1_id"`
+	User2ID       int64      `orm:"column(user_2_id);index" json:"user_2_id"`
+	LastMessageID *int64     `orm:"column(last_message_id);null" json:"last_message_id,omitempty"`
+	LastMessageAt *time.Time `orm:"column(last_message_at);null;type(datetime)" json:"last_message_at,omitempty"`
+	IsPinned      bool       `orm:"column(is_pinned);default(false)" json:"is_pinned"`
+	IsMuted       bool       `orm:"column(is_muted);default(false)" json:"is_muted"`
+	CreatedAt     time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt     time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+}
+
+func (c *Conversation) TableName() string {
+	return "conversations"
+}
+
+// Message 单聊消息模型
+type Message struct {
+	ID                int64      `orm:"pk;auto;column(id)" json:"id"`
+	ConversationID    int64      `orm:"column(conversation_id);index" json:"conversation_id"`
+	FromUserID        int64      `orm:"column(from_user_id);index" json:"from_user_id"`
+	ToUserID          int64      `orm:"column(to_user_id);index" json:"to_user_id"`
+	Ciphertext        string     `orm:"column(ciphertext);type(text)" json:"-"`                          // Base64 编码存储
+	CiphertextBase64  string     `orm:"-" json:"ciphertext_base64"`                                      // 用于 JSON 响应
+	MessageKey        string     `orm:"column(message_key);size(100);unique;index" json:"message_key"`   // 去重键
+	MessageType       string     `orm:"column(message_type);size(20);default(text)" json:"message_type"` // text, image, file, audio, video
+	MediaURL          string     `orm:"column(media_url);size(500);null" json:"media_url,omitempty"`
+	MediaSize         int64      `orm:"column(media_size);null" json:"media_size,omitempty"`
+	MediaMimeType     string     `orm:"column(media_mime_type);size(100);null" json:"media_mime_type,omitempty"`
+	EncryptedMetadata string     `orm:"column(encrypted_metadata);type(text);null" json:"-"` // Base64 编码存储
+	ReadAt            *time.Time `orm:"column(read_at);null;type(datetime)" json:"read_at,omitempty"`
+	CreatedAt         time.Time  `orm:"column(created_at);auto_now_add;type(datetime);index" json:"created_at"`
+	UpdatedAt         time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+	DeletedAt         *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
+}
+
+func (m *Message) TableName() string {
+	return "messages"
+}
+
+// MessageDeliveryStatus 消息送达状态
+type MessageDeliveryStatus struct {
+	ID                int64     `orm:"pk;auto;column(id)" json:"id"`
+	MessageID         int64     `orm:"column(message_id);index" json:"message_id"`
+	RecipientUserID   int64     `orm:"column(recipient_user_id);index" json:"recipient_user_id"`
+	RecipientDeviceID string    `orm:"column(recipient_device_id);size(100)" json:"recipient_device_id"`
+	Status            string    `orm:"column(status);size(20);default(pending)" json:"status"` // pending, sent, delivered, read
+	UpdatedAt         time.Time `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+}
+
+func (m *MessageDeliveryStatus) TableName() string {
+	return "message_delivery_status"
+}
+
+// ==================== Conversation 业务方法 ====================
+
+// GetConversationByUsers 根据两个用户ID获取会话（双向查询）
+func GetConversationByUsers(userID, contactUserID int64) (*Conversation, error) {
+	o := orm.NewOrm()
+
+	conversation := &Conversation{}
+	err := o.QueryTable(new(Conversation).TableName()).
+		Filter("user_1_id", userID).
+		Filter("user_2_id", contactUserID).
+		One(conversation)
+
+	if err == orm.ErrNoRows {
+		// 尝试反向查询
+		err = o.QueryTable(new(Conversation).TableName()).
+			Filter("user_1_id", contactUserID).
+			Filter("user_2_id", userID).
+			One(conversation)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return conversation, nil
+}
+
+// CreateConversation 创建会话
+func CreateConversation(user1ID, user2ID int64) (*Conversation, error) {
+	o := orm.NewOrm()
+
+	conversation := &Conversation{
+		User1ID:   user1ID,
+		User2ID:   user2ID,
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+
+	id, err := o.Insert(conversation)
+	if err != nil {
+		return nil, err
+	}
+
+	conversation.ID = id
+	return conversation, nil
+}
+
+// UpdateConversationLastMessage 更新会话的最后消息信息
+func UpdateConversationLastMessage(conversationID int64, messageID int64, messageTime time.Time) error {
+	o := orm.NewOrm()
+
+	_, err := o.QueryTable(new(Conversation).TableName()).
+		Filter("id", conversationID).
+		Update(orm.Params{
+			"last_message_id": messageID,
+			"last_message_at": messageTime,
+			"updated_at":      time.Now(),
+		})
+
+	return err
+}
+
+// GetUserConversations 获取用户的会话列表（分页）
+func GetUserConversations(userID int64, limit, offset int) ([]*Conversation, int64, error) {
+	o := orm.NewOrm()
+
+	var conversations []*Conversation
+
+	// 查询会话列表（用户可能在 user_1_id 或 user_2_id）
+	query := o.QueryTable(new(Conversation).TableName()).
+		SetCond(orm.NewCondition().Or("user_1_id", userID).Or("user_2_id", userID))
+
+	// 总数
+	total, _ := query.Count()
+
+	// 分页查询
+	_, err := query.
+		OrderBy("-updated_at").
+		Limit(limit).
+		Offset(offset).
+		All(&conversations)
+
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return conversations, total, nil
+}
+
+// ==================== Message 业务方法 ====================
+
+// CreateMessage 创建消息
+func CreateMessage(conversationID, fromUserID, toUserID int64, ciphertext []byte, messageKey, messageType string) (*Message, error) {
+	o := orm.NewOrm()
+
+	// Base64 编码
+	ciphertextStr := base64.StdEncoding.EncodeToString(ciphertext)
+
+	message := &Message{
+		ConversationID: conversationID,
+		FromUserID:     fromUserID,
+		ToUserID:       toUserID,
+		Ciphertext:     ciphertextStr,
+		MessageKey:     messageKey,
+		MessageType:    messageType,
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
+	}
+
+	id, err := o.Insert(message)
+	if err != nil {
+		return nil, err
+	}
+
+	message.ID = id
+	return message, nil
+}
+
+// GetConversationMessages 获取会话的消息历史（分页）
+func GetConversationMessages(conversationID int64, limit, offset int, beforeMessageID *int64) ([]*Message, error) {
+	o := orm.NewOrm()
+
+	var messages []*Message
+
+	query := o.QueryTable(new(Message).TableName()).
+		Filter("conversation_id", conversationID).
+		Filter("deleted_at__isnull", true)
+
+	// 如果指定了 beforeMessageID，则查询该消息之前的记录
+	if beforeMessageID != nil && *beforeMessageID > 0 {
+		query = query.Filter("id__lt", *beforeMessageID)
+	}
+
+	_, err := query.
+		OrderBy("-id").
+		Limit(limit).
+		Offset(offset).
+		All(&messages)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return messages, nil
+}
+
+// GetUnreadMessagesCount 获取会话未读消息数
+func GetUnreadMessagesCount(conversationID, userID int64) (int64, error) {
+	o := orm.NewOrm()
+
+	count, err := o.QueryTable(new(Message).TableName()).
+		Filter("conversation_id", conversationID).
+		Filter("to_user_id", userID).
+		Filter("read_at__isnull", true).
+		Filter("deleted_at__isnull", true).
+		Count()
+
+	return count, err
+}
+
+// GetConversationLastMessage 获取会话的最后一条消息
+func GetConversationLastMessage(conversationID int64) (*Message, error) {
+	o := orm.NewOrm()
+
+	message := &Message{}
+	err := o.QueryTable(new(Message).TableName()).
+		Filter("conversation_id", conversationID).
+		Filter("deleted_at__isnull", true).
+		OrderBy("-id").
+		Limit(1).
+		One(message)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return message, nil
+}
+
+// UpdateMessageStatus 批量更新消息状态
+func UpdateMessageStatus(messageIDs []int64, userID int64, status string) (int64, error) {
+	o := orm.NewOrm()
+
+	params := orm.Params{
+		"updated_at": time.Now(),
+	}
+
+	if status == "read" {
+		params["read_at"] = time.Now()
+	}
+
+	num, err := o.QueryTable(new(Message).TableName()).
+		Filter("id__in", messageIDs).
+		Filter("to_user_id", userID).
+		Update(params)
+
+	return num, err
+}
+
+// GetNewMessages 获取新消息（用于拉取）
+func GetNewMessages(userID int64, afterTimestamp time.Time, limit int) ([]*Message, error) {
+	o := orm.NewOrm()
+
+	var messages []*Message
+
+	_, err := o.QueryTable(new(Message).TableName()).
+		Filter("to_user_id", userID).
+		Filter("created_at__gt", afterTimestamp).
+		Filter("deleted_at__isnull", true).
+		OrderBy("id").
+		Limit(limit).
+		All(&messages)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return messages, nil
+}
+
+// CheckConversationAccess 检查用户是否有权访问会话
+func CheckConversationAccess(conversationID, userID int64) (bool, error) {
+	o := orm.NewOrm()
+
+	count, err := o.QueryTable(new(Conversation).TableName()).
+		Filter("id", conversationID).
+		SetCond(orm.NewCondition().Or("user_1_id", userID).Or("user_2_id", userID)).
+		Count()
+
+	if err != nil {
+		return false, err
+	}
+
+	return count > 0, nil
+}

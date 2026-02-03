@@ -1,0 +1,319 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/base64"
+	"log"
+	"time"
+
+	"secure-chat/conf"
+	"secure-chat/dto"
+	"secure-chat/services"
+)
+
+// SessionController Session 会话管理控制器
+type SessionController struct {
+	BaseController
+}
+
+// CreateSession 创建会话（X3DH 密钥协商）
+// @Title 创建会话
+// @Description 创建加密会话，保存 Double Ratchet 初始状态
+// @Param body body dto.CreateSessionReq true "请求参数"
+// @Success 200 {object} dto.CreateSessionResp "创建成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/sessions/create [post]
+func (c *SessionController) CreateSession() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req dto.CreateSessionReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	// 验证 Base64 编码
+	sessionDataBytes, err := base64.StdEncoding.DecodeString(req.SessionData)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "会话数据格式错误")
+		return
+	}
+
+	// 检查是否已存在会话
+	var existingSessionID int64
+	checkQuery := `
+		SELECT id FROM sessions
+		WHERE user_id = $1 AND contact_user_id = $2 AND contact_device_id = $3 AND is_active = true
+	`
+	err = services.DB.QueryRow(checkQuery, userID, req.ContactUserID, req.ContactDeviceID).Scan(&existingSessionID)
+
+	if err == nil {
+		// 会话已存在，返回现有会话
+		var conversationID int64
+		convQuery := `
+			SELECT id FROM conversations
+			WHERE (user1_id = $1 AND user2_id = $2) OR (user1_id = $2 AND user2_id = $1)
+			LIMIT 1
+		`
+		services.DB.QueryRow(convQuery, userID, req.ContactUserID).Scan(&conversationID)
+
+		c.Success(dto.CreateSessionResp{
+			ConversationID: conversationID,
+			SessionID:      existingSessionID,
+			Message:        "会话已存在",
+		})
+		return
+	}
+
+	// 创建或获取会话
+	var conversationID int64
+	convQuery := `
+		SELECT id FROM conversations
+		WHERE (user1_id = $1 AND user2_id = $2) OR (user1_id = $2 AND user2_id = $1)
+		LIMIT 1
+	`
+	err = services.DB.QueryRow(convQuery, userID, req.ContactUserID).Scan(&conversationID)
+
+	if err == sql.ErrNoRows {
+		// 创建新会话
+		insertConvQuery := `
+			INSERT INTO conversations (user1_id, user2_id, created_at, updated_at)
+			VALUES ($1, $2, $3, $4)
+			RETURNING id
+		`
+		now := time.Now()
+		err = services.DB.QueryRow(insertConvQuery, userID, req.ContactUserID, now, now).Scan(&conversationID)
+		if err != nil {
+			log.Printf("[CreateSession]Failed to create conversation: %v", err)
+			c.Error(conf.SERVER_ERROR, "创建会话失败")
+			return
+		}
+	} else if err != nil {
+		log.Printf("[CreateSession]Failed to query conversation: %v", err)
+		c.Error(conf.SERVER_ERROR, "查询会话失败")
+		return
+	}
+
+	// 设置默认设备 ID
+	deviceID := "default-device"
+
+	// 插入 Session
+	insertSessionQuery := `
+		INSERT INTO sessions (
+			user_id, device_id, contact_user_id, contact_device_id,
+			session_data, is_active, created_at, updated_at
+		)
+		VALUES ($1, $2, $3, $4, $5, true, $6, $7)
+		RETURNING id
+	`
+
+	var sessionID int64
+	now := time.Now()
+	err = services.DB.QueryRow(
+		insertSessionQuery,
+		userID, deviceID, req.ContactUserID, req.ContactDeviceID,
+		sessionDataBytes, now, now,
+	).Scan(&sessionID)
+
+	if err != nil {
+		log.Printf("[CreateSession]Failed to insert session: %v", err)
+		c.Error(conf.SERVER_ERROR, "保存会话状态失败")
+		return
+	}
+
+	c.Success(dto.CreateSessionResp{
+		ConversationID: conversationID,
+		SessionID:      sessionID,
+		Message:        "会话创建成功",
+	})
+}
+
+// GetSession 获取会话状态
+// @Title 获取会话状态
+// @Description 获取与指定用户的会话信息
+// @Param contact_user_id query int64 true "联系人用户 ID"
+// @Param contact_device_id query string false "联系人设备 ID"
+// @Success 200 {object} dto.GetSessionResp "会话信息"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/sessions/get [get]
+func (c *SessionController) GetSession() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	contactUserID, err := c.GetInt64("contact_user_id")
+	if err != nil || contactUserID == 0 {
+		c.Error(conf.PARAMS_ERROR, "联系人 ID 无效")
+		return
+	}
+
+	contactDeviceID := c.GetString("contact_device_id")
+	if contactDeviceID == "" {
+		contactDeviceID = "default-device"
+	}
+
+	// 查询会话
+	sessionQuery := `
+		SELECT 
+			s.id, s.contact_user_id, s.contact_device_id,
+			s.is_active, s.created_at, s.updated_at,
+			c.id as conversation_id
+		FROM sessions s
+		LEFT JOIN conversations c ON (
+			(c.user1_id = s.user_id AND c.user2_id = s.contact_user_id) OR
+			(c.user1_id = s.contact_user_id AND c.user2_id = s.user_id)
+		)
+		WHERE s.user_id = $1 
+		AND s.contact_user_id = $2 
+		AND s.contact_device_id = $3
+		AND s.is_active = true
+		LIMIT 1
+	`
+
+	var session dto.SessionInfo
+	var createdAt, updatedAt time.Time
+
+	err = services.DB.QueryRow(sessionQuery, userID, contactUserID, contactDeviceID).Scan(
+		&session.SessionID,
+		&session.ContactUserID,
+		&session.ContactDeviceID,
+		&session.IsActive,
+		&createdAt,
+		&updatedAt,
+		&session.ConversationID,
+	)
+
+	if err == sql.ErrNoRows {
+		c.Success(dto.GetSessionResp{
+			Session: nil,
+			Exists:  false,
+		})
+		return
+	} else if err != nil {
+		log.Printf("[GetSession]Failed to query session: %v", err)
+		c.Error(conf.SERVER_ERROR, "查询会话失败")
+		return
+	}
+
+	session.CreatedAt = createdAt.Unix()
+	session.UpdatedAt = updatedAt.Unix()
+
+	c.Success(dto.GetSessionResp{
+		Session: &session,
+		Exists:  true,
+	})
+}
+
+// UpdateSession 更新会话状态
+// @Title 更新会话状态
+// @Description 更新 Double Ratchet 会话状态（消息发送/接收后）
+// @Param body body dto.UpdateSessionReq true "请求参数"
+// @Success 200 {object} dto.UpdateSessionResp "更新成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/sessions/update [put]
+func (c *SessionController) UpdateSession() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req dto.UpdateSessionReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	// 验证 Base64 编码
+	sessionDataBytes, err := base64.StdEncoding.DecodeString(req.SessionData)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "会话数据格式错误")
+		return
+	}
+
+	// 更新会话状态
+	updateQuery := `
+		UPDATE sessions 
+		SET session_data = $1, updated_at = $2
+		WHERE id = $3 AND user_id = $4
+	`
+
+	result, err := services.DB.Exec(updateQuery, sessionDataBytes, time.Now(), req.SessionID, userID)
+	if err != nil {
+		log.Printf("[UpdateSession]Failed to update session: %v", err)
+		c.Error(conf.SERVER_ERROR, "更新会话失败")
+		return
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		c.Error(conf.NOT_FOUND, "会话不存在或无权限")
+		return
+	}
+
+	c.Success(dto.UpdateSessionResp{
+		Success: true,
+		Message: "会话状态更新成功",
+	})
+}
+
+// DeleteSession 删除会话
+// @Title 删除会话
+// @Description 删除与指定用户的会话（停用）
+// @Param body body dto.DeleteSessionReq true "请求参数"
+// @Success 200 {object} dto.DeleteSessionResp "删除成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/sessions/delete [post]
+func (c *SessionController) DeleteSession() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req dto.DeleteSessionReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	contactDeviceID := req.ContactDeviceID
+	if contactDeviceID == "" {
+		contactDeviceID = "default-device"
+	}
+
+	// 停用会话（软删除）
+	updateQuery := `
+		UPDATE sessions 
+		SET is_active = false, updated_at = $1
+		WHERE user_id = $2 AND contact_user_id = $3 AND contact_device_id = $4
+	`
+
+	result, err := services.DB.Exec(updateQuery, time.Now(), userID, req.ContactUserID, contactDeviceID)
+	if err != nil {
+		log.Printf("[DeleteSession]Failed to delete session: %v", err)
+		c.Error(conf.SERVER_ERROR, "删除会话失败")
+		return
+	}
+
+	rowsAffected, _ := result.RowsAffected()
+	if rowsAffected == 0 {
+		c.Error(conf.NOT_FOUND, "会话不存在")
+		return
+	}
+
+	c.Success(dto.DeleteSessionResp{
+		Success: true,
+		Message: "会话已删除",
+	})
+}

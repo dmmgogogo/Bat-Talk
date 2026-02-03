@@ -1,0 +1,61 @@
+package conf
+
+// 标准 HTTP 错误码
+const (
+	SUCCESS      int64 = 200 // 成功
+	PARAMS_ERROR int64 = 400 // 参数错误
+	UNAUTHORIZED int64 = 401 // 未授权
+	FORBIDDEN    int64 = 403 // 禁止访问
+	NOT_FOUND    int64 = 404 // 未找到
+	SERVER_ERROR int64 = 500 // 服务器错误
+)
+
+// 业务错误码 (2000+)
+const (
+	// 用户相关 2001-2099
+	USER_NOT_EXIST       int64 = 2001 // 用户不存在
+	USER_ALREADY_EXISTS  int64 = 2002 // 用户已存在
+	PHONE_ALREADY_EXISTS int64 = 2003 // 手机号已被注册
+	USERNAME_TAKEN       int64 = 2004 // 用户名已被占用
+
+	// 验证码相关 2100-2199
+	SMS_CODE_INVALID      int64 = 2101 // 验证码无效
+	SMS_CODE_EXPIRED      int64 = 2102 // 验证码已过期
+	SMS_CODE_USED         int64 = 2103 // 验证码已使用
+	SMS_SEND_FAILED       int64 = 2104 // 短信发送失败
+	SMS_SEND_TOO_FREQUENT int64 = 2105 // 发送过于频繁
+
+	// Token 相关 2200-2299
+	TOKEN_INVALID     int64 = 2201 // Token 无效
+	TOKEN_EXPIRED     int64 = 2202 // Token 已过期
+	TOKEN_PARSE_ERROR int64 = 2203 // Token 解析失败
+
+	// 密钥相关 2300-2399
+	PREKEY_NOT_FOUND       int64 = 2301 // PreKey 不存在
+	IDENTITY_KEY_NOT_FOUND int64 = 2302 // 身份密钥不存在
+	SIGNED_PREKEY_INVALID  int64 = 2303 // 签名 PreKey 无效
+
+	// 消息相关 2400-2499
+	MESSAGE_SEND_FAILED    int64 = 2401 // 消息发送失败
+	MESSAGE_DECRYPT_FAILED int64 = 2402 // 消息解密失败
+	CONVERSATION_NOT_FOUND int64 = 2403 // 会话不存在
+
+	// 群组相关 2500-2599
+	GROUP_NOT_FOUND         int64 = 2501 // 群组不存在
+	GROUP_PERMISSION_DENIED int64 = 2502 // 无群组权限
+	GROUP_MEMBER_NOT_FOUND  int64 = 2503 // 群成员不存在
+	GROUP_FULL              int64 = 2504 // 群组已满
+
+	// 好友相关 2600-2699
+	CONTACT_NOT_FOUND       int64 = 2601 // 好友不存在
+	CONTACT_ALREADY_EXISTS  int64 = 2602 // 已是好友
+	CONTACT_REQUEST_PENDING int64 = 2603 // 好友请求待处理
+)
+
+// NonLoginPathsBackend 无需登录的后端路径
+var NonLoginPathsBackend = []string{
+	"/api/v1/auth/register",
+	"/api/v1/auth/verify-sms",
+	"/api/v1/auth/login",
+	"/api/v1/auth/refresh-token",
+}
