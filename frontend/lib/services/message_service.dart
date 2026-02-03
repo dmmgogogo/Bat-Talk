@@ -63,7 +63,15 @@ class MessageService {
 
       if (response.data['code'] == 200) {
         final data = response.data['data'];
-        final conversations = (data['conversations'] as List)
+        final conversationsList = data['conversations'] as List?;
+        
+        // 处理 null 或空列表
+        if (conversationsList == null || conversationsList.isEmpty) {
+          _logger.i('获取会话列表成功: 暂无会话');
+          return [];
+        }
+        
+        final conversations = conversationsList
             .map((json) => Conversation.fromJson(json))
             .toList();
         _logger.i('获取会话列表成功: ${conversations.length} 个');
@@ -99,7 +107,15 @@ class MessageService {
 
       if (response.data['code'] == 200) {
         final data = response.data['data'];
-        final messages = (data['messages'] as List)
+        final messagesList = data['messages'] as List?;
+        
+        // 处理 null 或空列表
+        if (messagesList == null || messagesList.isEmpty) {
+          _logger.i('获取消息历史成功: 暂无消息');
+          return [];
+        }
+        
+        final messages = messagesList
             .map((json) => Message.fromJson(json))
             .toList();
         _logger.i('获取消息历史成功: ${messages.length} 条');
@@ -159,7 +175,15 @@ class MessageService {
 
       if (response.data['code'] == 200) {
         final data = response.data['data'];
-        final messages = (data['messages'] as List)
+        final messagesList = data['messages'] as List?;
+        
+        // 处理 null 或空列表
+        if (messagesList == null || messagesList.isEmpty) {
+          _logger.i('拉取新消息成功: 暂无新消息');
+          return [];
+        }
+        
+        final messages = messagesList
             .map((json) => Message.fromJson(json))
             .toList();
         _logger.i('拉取新消息成功: ${messages.length} 条');

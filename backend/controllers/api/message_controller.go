@@ -215,7 +215,8 @@ func (c *MessageController) GetConversations() {
 	}
 	defer rows.Close()
 
-	var conversations []dto.ConversationItem
+	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
+	conversations := make([]dto.ConversationItem, 0)
 	for rows.Next() {
 		var item dto.ConversationItem
 		var updatedAt time.Time
@@ -347,7 +348,8 @@ func (c *MessageController) GetMessages() {
 	}
 	defer rows.Close()
 
-	var messages []dto.MessageItem
+	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
+	messages := make([]dto.MessageItem, 0)
 	for rows.Next() {
 		var item dto.MessageItem
 		var encryptedContent []byte
@@ -520,7 +522,8 @@ func (c *MessageController) PullNewMessages() {
 	}
 	defer rows.Close()
 
-	var messages []dto.MessageItem
+	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
+	messages := make([]dto.MessageItem, 0)
 	for rows.Next() {
 		var item dto.MessageItem
 		var encryptedContent []byte
