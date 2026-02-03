@@ -307,26 +307,12 @@ func GetFriendshipStatus(userID, friendID int64) (FriendshipStatus, error) {
 	return friendship.Status, nil
 }
 
-// User 用户模型（用于通过用户名查找）
-type User struct {
-	ID       int64  `orm:"pk;auto;column(id)" json:"id"`
-	Username string `orm:"column(username);size(50);unique" json:"username"`
-	Phone    string `orm:"column(phone);size(20);unique" json:"phone"`
-}
-
-// TableName 返回表名
-func (u *User) TableName() string {
-	return "users"
-}
-
-// GetUserByUsername 通过用户名查找用户
-func GetUserByUsername(username string) (*User, error) {
+// GetUserByUsername 通过用户名查找用户（返回用户ID）
+func GetUserByUsername(username string) (*struct{ ID int64 }, error) {
 	o := orm.NewOrm()
-	user := &User{}
 	
-	err := o.QueryTable(new(User)).
-		Filter("username", username).
-		One(user)
+	var userID int64
+	err := o.Raw("SELECT id FROM users WHERE username = ?", username).QueryRow(&userID)
 	
 	if err == orm.ErrNoRows {
 		logs.Info("[Friendship] 用户不存在: username=%s", username)
@@ -338,5 +324,5 @@ func GetUserByUsername(username string) (*User, error) {
 		return nil, err
 	}
 	
-	return user, nil
+	return &struct{ ID int64 }{ID: userID}, nil
 }
