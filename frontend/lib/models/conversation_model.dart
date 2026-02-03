@@ -1,0 +1,89 @@
+import 'package:hive/hive.dart';
+
+part 'conversation_model.g.dart';
+
+@HiveType(typeId: 1)
+class Conversation {
+  @HiveField(0)
+  final int id;
+
+  @HiveField(1)
+  final int contactUserId;
+
+  @HiveField(2)
+  final String contactUsername;
+
+  @HiveField(3)
+  final String? contactAvatar;
+
+  @HiveField(4)
+  final String lastMessage;
+
+  @HiveField(5)
+  final int lastMessageType;
+
+  @HiveField(6)
+  final int lastActiveAt;
+
+  @HiveField(7)
+  final int unreadCount;
+
+  Conversation({
+    required this.id,
+    required this.contactUserId,
+    required this.contactUsername,
+    this.contactAvatar,
+    required this.lastMessage,
+    required this.lastMessageType,
+    required this.lastActiveAt,
+    required this.unreadCount,
+  });
+
+  factory Conversation.fromJson(Map<String, dynamic> json) {
+    return Conversation(
+      id: json['conversation_id'],
+      contactUserId: json['contact_user_id'],
+      contactUsername: json['contact_username'],
+      contactAvatar: json['contact_avatar'],
+      lastMessage: json['last_message'] ?? '',
+      lastMessageType: json['last_message_type'] ?? 1,
+      lastActiveAt: json['last_active_at'],
+      unreadCount: json['unread_count'] ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'conversation_id': id,
+      'contact_user_id': contactUserId,
+      'contact_username': contactUsername,
+      'contact_avatar': contactAvatar,
+      'last_message': lastMessage,
+      'last_message_type': lastMessageType,
+      'last_active_at': lastActiveAt,
+      'unread_count': unreadCount,
+    };
+  }
+
+  Conversation copyWith({
+    int? id,
+    int? contactUserId,
+    String? contactUsername,
+    String? contactAvatar,
+    String? lastMessage,
+    int? lastMessageType,
+    int? lastActiveAt,
+    int? unreadCount,
+  }) {
+    return Conversation(
+      id: id ?? this.id,
+      contactUserId: contactUserId ?? this.contactUserId,
+      contactUsername: contactUsername ?? this.contactUsername,
+      contactAvatar: contactAvatar ?? this.contactAvatar,
+      lastMessage: lastMessage ?? this.lastMessage,
+      lastMessageType: lastMessageType ?? this.lastMessageType,
+      lastActiveAt: lastActiveAt ?? this.lastActiveAt,
+      unreadCount: unreadCount ?? this.unreadCount,
+    );
+  }
+}

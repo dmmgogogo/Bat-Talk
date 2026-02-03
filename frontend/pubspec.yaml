@@ -10,8 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # Signal Protocol 端到端加密
-  libsignal_protocol_dart: ^0.3.0
+  # Signal Protocol 端到端加密（暂时使用简化版，后续可升级）
+  # libsignal_protocol_dart: ^0.7.1
 
   # 网络请求
   dio: ^5.4.0
@@ -51,15 +51,15 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
-  # 资源文件
-  assets:
-    - assets/images/
-    - assets/icons/
+  # 资源文件（暂时注释，需要时再添加）
+  # assets:
+  #   - assets/images/
+  #   - assets/icons/
 
-  # 字体
-  fonts:
-    - family: Roboto
-      fonts:
-        - asset: fonts/Roboto-Regular.ttf
-        - asset: fonts/Roboto-Bold.ttf
-          weight: 700
+  # 字体（使用系统默认字体）
+  # fonts:
+  #   - family: Roboto
+  #     fonts:
+  #       - asset: fonts/Roboto-Regular.ttf
+  #       - asset: fonts/Roboto-Bold.ttf
+  #         weight: 700

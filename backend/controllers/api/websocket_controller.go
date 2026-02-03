@@ -1,0 +1,186 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/beego/beego/v2/core/logs"
+	"github.com/beego/beego/v2/server/web"
+	"github.com/gorilla/websocket"
+
+	"secure-chat/conf"
+	ws "secure-chat/services/websocket"
+	"secure-chat/utils"
+)
+
+// WebSocketController WebSocket 控制器
+type WebSocketController struct {
+	web.Controller
+}
+
+// upgrader WebSocket 升级器配置
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  4096,
+	WriteBufferSize: 4096,
+	// 允许跨域（生产环境需要配置白名单）
+	CheckOrigin: func(r *http.Request) bool {
+		return true
+	},
+}
+
+// Connect WebSocket 连接端点
+// @Title WebSocket 连接
+// @Description 建立 WebSocket 连接
+// @Param token query string true "JWT Token"
+// @Success 101 "Switching Protocols"
+// @Failure 400 "Bad Request"
+// @Failure 401 "Unauthorized"
+// @router / [get]
+func (c *WebSocketController) Connect() {
+	// 1. 获取 Token
+	token := c.GetString("token")
+	if token == "" {
+		// 从 Header 中获取
+		token = c.Ctx.Request.Header.Get("Authorization")
+		token = strings.TrimPrefix(token, "Bearer ")
+	}
+
+	if token == "" {
+		logs.Error("[WebSocket] 缺少 token")
+		c.Ctx.WriteString("missing token")
+		c.Ctx.ResponseWriter.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	// 2. 验证 Token
+	claims, err := utils.ParseToken(token)
+	if err != nil {
+		logs.Error("[WebSocket] Token 验证失败: error=%v", err)
+		c.Ctx.WriteString("invalid token")
+		c.Ctx.ResponseWriter.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	// 3. 升级到 WebSocket
+	conn, err := upgrader.Upgrade(c.Ctx.ResponseWriter, c.Ctx.Request, nil)
+	if err != nil {
+		logs.Error("[WebSocket] 升级失败: error=%v", err)
+		return
+	}
+
+	// 4. 获取 Hub
+	hub := ws.GetHub()
+	if hub == nil {
+		logs.Error("[WebSocket] Hub 未初始化")
+		conn.Close()
+		return
+	}
+
+	// 5. 创建客户端
+	client := ws.NewClient(hub, conn, claims.UserID, claims.DeviceID)
+
+	// 6. 注册客户端
+	hub.Register <- client
+
+	logs.Info("[WebSocket] 新连接: user=%d, device=%s, ip=%s",
+		claims.UserID, claims.DeviceID, c.Ctx.Request.RemoteAddr)
+
+	// 7. 启动读写协程
+	go client.WritePump()
+	go client.ReadPump()
+}
+
+// Stats 获取 WebSocket 统计信息
+// @Title 获取统计信息
+// @Description 获取 WebSocket 连接统计
+// @Success 200 {object} dto.ApiResponse{data=websocket.ConnectionStats}
+// @router /stats [get]
+func (c *WebSocketController) Stats() {
+	hub := ws.GetHub()
+	if hub == nil {
+		c.Data["json"] = map[string]interface{}{
+			"code": conf.SERVER_ERROR,
+			"msg":  "Hub 未初始化",
+		}
+		c.ServeJSON()
+		return
+	}
+
+	stats := hub.GetStats()
+
+	c.Data["json"] = map[string]interface{}{
+		"code": conf.SUCCESS,
+		"msg":  "success",
+		"data": stats,
+	}
+	c.ServeJSON()
+}
+
+// OnlineUsers 获取在线用户列表
+// @Title 获取在线用户
+// @Description 获取所有在线用户列表
+// @Success 200 {object} dto.ApiResponse{data=[]int64}
+// @router /online-users [get]
+func (c *WebSocketController) OnlineUsers() {
+	hub := ws.GetHub()
+	if hub == nil {
+		c.Data["json"] = map[string]interface{}{
+			"code": conf.SERVER_ERROR,
+			"msg":  "Hub 未初始化",
+		}
+		c.ServeJSON()
+		return
+	}
+
+	users := hub.GetOnlineUsers()
+
+	c.Data["json"] = map[string]interface{}{
+		"code": conf.SUCCESS,
+		"msg":  "success",
+		"data": map[string]interface{}{
+			"count": len(users),
+			"users": users,
+		},
+	}
+	c.ServeJSON()
+}
+
+// CheckOnline 检查用户是否在线
+// @Title 检查用户在线状态
+// @Description 检查指定用户是否在线
+// @Param user_id path int64 true "用户 ID"
+// @Success 200 {object} dto.ApiResponse
+// @router /check-online/:user_id [get]
+func (c *WebSocketController) CheckOnline() {
+	userID, err := c.GetInt64(":user_id")
+	if err != nil {
+		c.Data["json"] = map[string]interface{}{
+			"code": conf.PARAMS_ERROR,
+			"msg":  "invalid user_id",
+		}
+		c.ServeJSON()
+		return
+	}
+
+	hub := ws.GetHub()
+	if hub == nil {
+		c.Data["json"] = map[string]interface{}{
+			"code": conf.SERVER_ERROR,
+			"msg":  "Hub 未初始化",
+		}
+		c.ServeJSON()
+		return
+	}
+
+	online := hub.IsUserOnline(userID)
+
+	c.Data["json"] = map[string]interface{}{
+		"code": conf.SUCCESS,
+		"msg":  "success",
+		"data": map[string]interface{}{
+			"user_id": userID,
+			"online":  online,
+		},
+	}
+	c.ServeJSON()
+}

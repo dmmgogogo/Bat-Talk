@@ -1,28 +1,81 @@
 import 'package:flutter/material.dart';
-import 'package:hive/hive.dart';
-import '../../../config/app_config.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import '../../../providers/message_provider.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../services/auth_service.dart';
+import '../chat/chat_screen.dart';
+import '../debug/debug_token_screen.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  int _currentIndex = 0;
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final AuthService _authService = AuthService();
 
-  final List<Widget> _pages = [
-    const ChatListPage(),
-    const ContactsPage(),
-    const ProfilePage(),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    // 加载会话列表
+    Future.microtask(
+        () => ref.read(conversationsProvider.notifier).loadConversations());
+  }
+
+  Future<void> _logout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('确认退出'),
+        content: const Text('确定要退出登录吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _authService.logout();
+      if (mounted) {
+        Navigator.of(context).pushReplacementNamed('/login');
+      }
+    }
+  }
+
+  String _formatTimestamp(int timestamp) {
+    final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+    final now = DateTime.now();
+    final diff = now.difference(date);
+
+    if (diff.inDays == 0) {
+      return DateFormat('HH:mm').format(date);
+    } else if (diff.inDays == 1) {
+      return '昨天';
+    } else if (diff.inDays < 7) {
+      return DateFormat('EEEE', 'zh_CN').format(date);
+    } else {
+      return DateFormat('MM-dd').format(date);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final conversationsAsync = ref.watch(conversationsProvider);
+    final theme = Theme.of(context);
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Secure Chat'),
+        title: const Text('消息'),
         actions: [
           IconButton(
             icon: const Icon(Icons.search),
@@ -30,259 +83,220 @@ class _HomeScreenState extends State<HomeScreen> {
               // TODO: 实现搜索功能
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.more_vert),
-            onPressed: () {
-              // TODO: 显示更多选项
-            },
-          ),
-        ],
-      ),
-      body: _pages[_currentIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) {
-          setState(() => _currentIndex = index);
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
-            label: '消息',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: '通讯录',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: '我的',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// 聊天列表页
-class ChatListPage extends StatelessWidget {
-  const ChatListPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView.builder(
-      itemCount: 5, // 示例数据
-      itemBuilder: (context, index) {
-        return ListTile(
-          leading: CircleAvatar(
-            child: Text('U$index'),
-          ),
-          title: Text('用户 $index'),
-          subtitle: const Text('这是一条加密消息...'),
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '12:30',
-                style: Theme.of(context).textTheme.bodySmall,
+          PopupMenuButton(
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'debug',
+                child: Row(
+                  children: [
+                    Icon(Icons.bug_report),
+                    SizedBox(width: 8),
+                    Text('调试 Token'),
+                  ],
+                ),
               ),
-              if (index < 2)
-                Container(
-                  margin: const EdgeInsets.only(top: 4),
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primary,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Text(
-                    '${index + 1}',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onPrimary,
-                      fontSize: 10,
-                    ),
-                  ),
+              const PopupMenuItem(
+                value: 'settings',
+                child: Row(
+                  children: [
+                    Icon(Icons.settings),
+                    SizedBox(width: 8),
+                    Text('设置'),
+                  ],
                 ),
+              ),
+              const PopupMenuItem(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout),
+                    SizedBox(width: 8),
+                    Text('退出登录'),
+                  ],
+                ),
+              ),
             ],
-          ),
-          onTap: () {
-            // TODO: 进入聊天详情页
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('点击了用户 $index')),
-            );
-          },
-        );
-      },
-    );
-  }
-}
-
-// 通讯录页
-class ContactsPage extends StatelessWidget {
-  const ContactsPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      children: [
-        // 功能入口
-        ListTile(
-          leading: const Icon(Icons.person_add),
-          title: const Text('添加好友'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {
-            // TODO: 添加好友
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.group_add),
-          title: const Text('创建群组'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {
-            // TODO: 创建群组
-          },
-        ),
-        const Divider(),
-
-        // 好友列表
-        ...List.generate(
-          10,
-          (index) => ListTile(
-            leading: CircleAvatar(
-              child: Text('C$index'),
-            ),
-            title: Text('联系人 $index'),
-            subtitle: const Text('在线'),
-            onTap: () {
-              // TODO: 查看联系人详情或开始聊天
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// 个人资料页
-class ProfilePage extends StatelessWidget {
-  const ProfilePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final box = Hive.box(AppConfig.userBox);
-    final userId = box.get('user_id', defaultValue: 0);
-
-    return ListView(
-      children: [
-        // 个人信息卡片
-        Card(
-          margin: const EdgeInsets.all(16),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                const CircleAvatar(
-                  radius: 40,
-                  child: Icon(Icons.person, size: 40),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '用户 $userId',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'ID: $userId',
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.qr_code),
-                  onPressed: () {
-                    // TODO: 显示二维码
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        // 设置选项
-        ListTile(
-          leading: const Icon(Icons.security),
-          title: const Text('隐私与安全'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {},
-        ),
-        ListTile(
-          leading: const Icon(Icons.vpn_key),
-          title: const Text('密钥管理'),
-          subtitle: const Text('Signal Protocol 密钥'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {},
-        ),
-        ListTile(
-          leading: const Icon(Icons.notifications),
-          title: const Text('通知设置'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {},
-        ),
-        ListTile(
-          leading: const Icon(Icons.palette),
-          title: const Text('外观设置'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {},
-        ),
-        const Divider(),
-        ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: const Text('关于'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () {
-            showAboutDialog(
-              context: context,
-              applicationName: 'Secure Chat',
-              applicationVersion: '1.0.0',
-              applicationIcon: const Icon(Icons.lock),
-              children: [
-                const Text('基于 Signal Protocol 的端到端加密聊天应用'),
-                const SizedBox(height: 8),
-                const Text('您的隐私完全受保护'),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 24),
-
-        // 退出登录按钮
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: OutlinedButton(
-            onPressed: () async {
-              // 清除本地数据
-              await Hive.box(AppConfig.userBox).clear();
-
-              // 返回登录页
-              if (context.mounted) {
-                Navigator.of(context).pushReplacementNamed('/login');
+            onSelected: (value) {
+              if (value == 'logout') {
+                _logout();
+              } else if (value == 'debug') {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const DebugTokenScreen()),
+                );
               }
             },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.red,
-              side: const BorderSide(color: Colors.red),
+          ),
+        ],
+      ),
+      body: conversationsAsync.when(
+        data: (conversations) {
+          if (conversations.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.chat_bubble_outline,
+                    size: 80,
+                    color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '暂无会话',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return RefreshIndicator(
+            onRefresh: () => ref.read(conversationsProvider.notifier).refresh(),
+            child: ListView.builder(
+              itemCount: conversations.length,
+              itemBuilder: (context, index) {
+                final conversation = conversations[index];
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    backgroundImage: conversation.contactAvatar != null
+                        ? NetworkImage(conversation.contactAvatar!)
+                        : null,
+                    child: conversation.contactAvatar == null
+                        ? Text(
+                            conversation.contactUsername[0].toUpperCase(),
+                            style: TextStyle(
+                              color: theme.colorScheme.onPrimaryContainer,
+                            ),
+                          )
+                        : null,
+                  ),
+                  title: Text(
+                    conversation.contactUsername,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    _getMessagePreview(conversation),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  trailing: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        _formatTimestamp(conversation.lastActiveAt),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (conversation.unreadCount > 0) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.error,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          constraints: const BoxConstraints(minWidth: 20),
+                          child: Text(
+                            conversation.unreadCount > 99
+                                ? '99+'
+                                : conversation.unreadCount.toString(),
+                            style: TextStyle(
+                              color: theme.colorScheme.onError,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => ChatScreen(
+                          conversationId: conversation.id,
+                          contactUserId: conversation.contactUserId,
+                          contactUsername: conversation.contactUsername,
+                          contactAvatar: conversation.contactAvatar,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
             ),
-            child: const Text('退出登录'),
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.error_outline,
+                size: 80,
+                color: theme.colorScheme.error,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '加载失败',
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                error.toString(),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () =>
+                    ref.read(conversationsProvider.notifier).refresh(),
+                child: const Text('重试'),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {
+          // TODO: 实现新建会话
+        },
+        child: const Icon(Icons.add_comment),
+      ),
     );
+  }
+
+  String _getMessagePreview(conversation) {
+    switch (conversation.lastMessageType) {
+      case 2:
+        return '[图片]';
+      case 3:
+        return '[视频]';
+      case 4:
+        return '[文件]';
+      case 5:
+        return '[语音]';
+      default:
+        return conversation.lastMessage.isEmpty
+            ? '暂无消息'
+            : conversation.lastMessage;
+    }
   }
 }

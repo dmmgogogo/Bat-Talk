@@ -1,48 +1,64 @@
 import 'package:flutter/material.dart';
-import 'package:hive/hive.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../services/auth_service.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../config/app_config.dart';
-import '../../../services/api_service.dart';
-import '../../../models/user_model.dart';
+import '../../../providers/auth_provider.dart';
 
-class LoginScreen extends StatefulWidget {
+class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
-  final _formKey = GlobalKey<FormState>();
+class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
-  final _apiService = ApiService();
+  final _usernameController = TextEditingController();
 
   bool _isLoading = false;
   bool _codeSent = false;
+  bool _isRegister = false;
+  String? _errorMessage;
+  int _countdown = 0;
+
+  final AuthService _authService = AuthService();
+  final SignalProtocolService _signalService = SignalProtocolService();
 
   @override
   void dispose() {
     _phoneController.dispose();
     _codeController.dispose();
+    _usernameController.dispose();
     super.dispose();
   }
 
   Future<void> _sendCode() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_phoneController.text.isEmpty) {
+      setState(() => _errorMessage = '请输入手机号');
+      return;
+    }
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
     try {
-      await _apiService.post('/auth/register', data: {
-        'phone_number': _phoneController.text,
-        'username': _phoneController.text,
-        'password_hash': '',
-      });
+      if (_isRegister) {
+        await _authService.register(_phoneController.text);
+      } else {
+        await _authService.sendSMS(_phoneController.text, codeType: 'login');
+      }
 
       setState(() {
         _codeSent = true;
-        _isLoading = false;
+        _countdown = 60;
       });
+
+      // 倒计时
+      _startCountdown();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -50,185 +66,235 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
     } catch (e) {
+      setState(
+          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+    } finally {
       setState(() => _isLoading = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('发送失败: $e')),
-        );
-      }
     }
   }
 
-  Future<void> _login() async {
-    if (!_formKey.currentState!.validate()) return;
+  void _startCountdown() {
+    Future.delayed(const Duration(seconds: 1), () {
+      if (_countdown > 0 && mounted) {
+        setState(() => _countdown--);
+        _startCountdown();
+      }
+    });
+  }
 
-    setState(() => _isLoading = true);
+  Future<void> _login() async {
+    if (_codeController.text.isEmpty) {
+      setState(() => _errorMessage = '请输入验证码');
+      return;
+    }
+
+    if (_isRegister && _usernameController.text.isEmpty) {
+      setState(() => _errorMessage = '请输入用户名');
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
     try {
-      final response = await _apiService.post('/auth/login', data: {
-        'phone_number': _phoneController.text,
-        'code': _codeController.text,
-      });
+      if (_isRegister) {
+        final user = await _authService.verifySMS(
+          _phoneController.text,
+          _codeController.text,
+          _usernameController.text,
+        );
+        ref.read(currentUserProvider.notifier).state = user;
+      } else {
+        final user = await _authService.login(
+          _phoneController.text,
+          _codeController.text,
+        );
+        ref.read(currentUserProvider.notifier).state = user;
+      }
 
-      final loginRes = LoginResponse.fromJson(response.data);
+      // 初始化密钥
+      await _signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
 
-      // 保存 token 和用户 ID
-      final box = Hive.box(AppConfig.userBox);
-      await box.put('token', loginRes.token);
-      await box.put('user_id', loginRes.userId);
-      await box.put('refresh_token', loginRes.refreshToken);
-
-      setState(() => _isLoading = false);
-
-      // 跳转到主页
       if (mounted) {
         Navigator.of(context).pushReplacementNamed('/home');
       }
     } catch (e) {
+      setState(
+          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+    } finally {
       setState(() => _isLoading = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('登录失败: $e')),
-        );
-      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24.0),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Logo
-                  Icon(
-                    Icons.lock_outline,
-                    size: 80,
-                    color: Theme.of(context).colorScheme.primary,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Logo
+                Icon(
+                  Icons.lock_outline,
+                  size: 80,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(height: 16),
+
+                // 标题
+                Text(
+                  'Secure Chat',
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '端到端加密聊天',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 48),
+
+                // 手机号输入
+                TextField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: '手机号',
+                    prefixIcon: Icon(Icons.phone),
+                    border: OutlineInputBorder(),
+                  ),
+                  enabled: !_codeSent,
+                ),
+                const SizedBox(height: 16),
+
+                // 验证码输入（已发送后显示）
+                if (_codeSent) ...[
+                  TextField(
+                    controller: _codeController,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      labelText: '验证码',
+                      prefixIcon: Icon(Icons.security),
+                      border: OutlineInputBorder(),
+                      counterText: '',
+                    ),
                   ),
                   const SizedBox(height: 16),
+                ],
 
-                  // 标题
-                  Text(
-                    'Secure Chat',
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '端到端加密聊天',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 48),
-
-                  // 手机号输入
-                  TextFormField(
-                    controller: _phoneController,
-                    keyboardType: TextInputType.phone,
+                // 用户名输入（注册时显示）
+                if (_codeSent && _isRegister) ...[
+                  TextField(
+                    controller: _usernameController,
                     decoration: const InputDecoration(
-                      labelText: '手机号',
-                      hintText: '请输入手机号',
-                      prefixIcon: Icon(Icons.phone),
+                      labelText: '用户名',
+                      prefixIcon: Icon(Icons.person),
                       border: OutlineInputBorder(),
                     ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return '请输入手机号';
-                      }
-                      return null;
-                    },
                   ),
                   const SizedBox(height: 16),
+                ],
 
-                  // 验证码输入（仅在发送验证码后显示）
-                  if (_codeSent) ...[
-                    TextFormField(
-                      controller: _codeController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: '验证码',
-                        hintText: '请输入验证码',
-                        prefixIcon: Icon(Icons.sms),
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return '请输入验证码';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 24),
-                  ],
-
-                  // 按钮
-                  if (!_codeSent)
-                    ElevatedButton(
-                      onPressed: _isLoading ? null : _sendCode,
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                      ),
-                      child: _isLoading
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('获取验证码'),
-                    )
-                  else
-                    ElevatedButton(
-                      onPressed: _isLoading ? null : _login,
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                      ),
-                      child: _isLoading
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('登录'),
-                    ),
-
-                  const SizedBox(height: 24),
-
-                  // 安全提示
+                // 错误信息
+                if (_errorMessage != null) ...[
                   Container(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceVariant,
+                      color: theme.colorScheme.errorContainer,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.security,
-                          size: 20,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            '使用 Signal Protocol 端到端加密\n您的消息完全私密安全',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      _errorMessage!,
+                      style:
+                          TextStyle(color: theme.colorScheme.onErrorContainer),
                     ),
                   ),
+                  const SizedBox(height: 16),
                 ],
-              ),
+
+                // 主按钮
+                if (!_codeSent)
+                  ElevatedButton(
+                    onPressed: _isLoading ? null : _sendCode,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(_isRegister ? '发送验证码' : '获取验证码'),
+                  )
+                else
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ElevatedButton(
+                        onPressed: _isLoading ? null : _login,
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                        ),
+                        child: _isLoading
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Text(_isRegister ? '注册' : '登录'),
+                      ),
+                      const SizedBox(height: 12),
+                      TextButton(
+                        onPressed: _countdown > 0
+                            ? null
+                            : () {
+                                setState(() => _codeSent = false);
+                                _codeController.clear();
+                              },
+                        child: Text(
+                            _countdown > 0 ? '重新发送 ($_countdown秒)' : '重新发送验证码'),
+                      ),
+                    ],
+                  ),
+
+                const SizedBox(height: 24),
+
+                // 切换注册/登录
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(_isRegister ? '已有账号？' : '没有账号？'),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _isRegister = !_isRegister;
+                          _codeSent = false;
+                          _errorMessage = null;
+                        });
+                        _codeController.clear();
+                        _usernameController.clear();
+                      },
+                      child: Text(_isRegister ? '立即登录' : '立即注册'),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),

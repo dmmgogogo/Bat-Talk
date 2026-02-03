@@ -29,9 +29,22 @@ class ApiService {
         if (token != null) {
           options.headers['Authorization'] = 'Bearer $token';
         }
+        // 调试日志
+        print('🔵 请求: ${options.method} ${options.uri}');
+        print('   Token: ${token != null ? "${token.toString().substring(0, 20)}..." : "null"}');
         return handler.next(options);
       },
+      onResponse: (response, handler) {
+        // 调试日志
+        print('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
+        print('   数据: ${response.data.toString().substring(0, response.data.toString().length > 100 ? 100 : response.data.toString().length)}...');
+        return handler.next(response);
+      },
       onError: (error, handler) {
+        // 调试日志
+        print('❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
+        print('   信息: ${error.response?.data}');
+        
         // 统一错误处理
         if (error.response?.statusCode == 401) {
           // Token 过期，清除本地数据

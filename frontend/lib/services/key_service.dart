@@ -1,0 +1,183 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:hive/hive.dart';
+import 'package:logger/logger.dart';
+import '../config/app_config.dart';
+import 'api_service.dart';
+
+/// 密钥管理服务（Signal Protocol 密钥）
+class KeyService {
+  final ApiService _apiService = ApiService();
+  final Logger _logger = Logger();
+  static final KeyService _instance = KeyService._internal();
+
+  factory KeyService() => _instance;
+  KeyService._internal();
+
+  /// 上传身份密钥
+  Future<bool> uploadIdentityKey({
+    required String deviceId,
+    required int registrationId,
+    required String identityKey,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/keys/identity',
+        data: {
+          'device_id': deviceId,
+          'registration_id': registrationId,
+          'identity_key': identityKey,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('身份密钥上传成功');
+        return true;
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('上传身份密钥失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 批量上传 PreKeys
+  Future<Map<String, dynamic>> uploadPreKeys({
+    required String deviceId,
+    required List<Map<String, dynamic>> preKeys,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/keys/prekeys',
+        data: {
+          'device_id': deviceId,
+          'prekeys': preKeys,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        _logger.i('PreKeys 上传成功: ${data['uploaded_count']} 个');
+        return data;
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('上传 PreKeys 失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 上传签名 PreKey
+  Future<bool> uploadSignedPreKey({
+    required String deviceId,
+    required Map<String, dynamic> signedPreKey,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/keys/signed-prekey',
+        data: {
+          'device_id': deviceId,
+          'signed_prekey': signedPreKey,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('签名 PreKey 上传成功');
+        return true;
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('上传签名 PreKey 失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取 PreKey Bundle（用于 X3DH 密钥协商）
+  Future<Map<String, dynamic>> getPreKeyBundle(int contactUserId,
+      {String? deviceId}) async {
+    try {
+      final response = await _apiService.get(
+        '/keys/prekey-bundle/$contactUserId',
+        queryParameters: deviceId != null ? {'device_id': deviceId} : null,
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('获取 PreKey Bundle 成功: 用户 $contactUserId');
+        return response.data['data'];
+      } else {
+        throw Exception(response.data['msg'] ?? '获取失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取 PreKey Bundle 失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 查询密钥状态
+  Future<Map<String, dynamic>> getKeyStatus({String? deviceId}) async {
+    try {
+      final response = await _apiService.get(
+        '/keys/status',
+        queryParameters: deviceId != null ? {'device_id': deviceId} : null,
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        _logger.i('密钥状态: PreKeys 剩余 ${data['remaining_prekeys']} 个');
+        return data;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取密钥状态失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 保存密钥到本地
+  Future<void> saveKeysLocally({
+    required String identityKeyPair,
+    required int registrationId,
+    required String deviceId,
+  }) async {
+    final box = await Hive.openBox(AppConfig.keysBox);
+    await box.put('identity_key_pair', identityKeyPair);
+    await box.put('registration_id', registrationId);
+    await box.put('device_id', deviceId);
+    _logger.i('密钥已保存到本地');
+  }
+
+  /// 从本地获取密钥
+  Future<Map<String, dynamic>?> getLocalKeys() async {
+    final box = await Hive.openBox(AppConfig.keysBox);
+    final identityKeyPair = box.get('identity_key_pair');
+    final registrationId = box.get('registration_id');
+    final deviceId = box.get('device_id');
+
+    if (identityKeyPair == null) {
+      return null;
+    }
+
+    return {
+      'identity_key_pair': identityKeyPair,
+      'registration_id': registrationId,
+      'device_id': deviceId,
+    };
+  }
+
+  /// 错误处理
+  String _handleError(DioException e) {
+    if (e.response != null) {
+      final data = e.response?.data;
+      if (data is Map && data.containsKey('msg')) {
+        return data['msg'];
+      }
+      return '请求失败: ${e.response?.statusCode}';
+    } else {
+      return '网络错误';
+    }
+  }
+}

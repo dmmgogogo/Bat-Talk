@@ -1,31 +1,44 @@
+import 'package:hive/hive.dart';
+
+part 'user_model.g.dart';
+
+@HiveType(typeId: 0)
 class User {
+  @HiveField(0)
   final int id;
+
+  @HiveField(1)
   final String phoneNumber;
+
+  @HiveField(2)
   final String username;
+
+  @HiveField(3)
   final String? avatarUrl;
-  final String status;
+
+  @HiveField(4)
+  final String? status;
+
+  @HiveField(5)
   final String? signature;
-  final DateTime createdAt;
 
   User({
     required this.id,
     required this.phoneNumber,
     required this.username,
     this.avatarUrl,
-    required this.status,
+    this.status,
     this.signature,
-    required this.createdAt,
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
     return User(
-      id: json['id'],
-      phoneNumber: json['phone_number'],
-      username: json['username'],
+      id: json['id'] ?? json['user_id'],
+      phoneNumber: json['phone_number'] ?? '',
+      username: json['username'] ?? '',
       avatarUrl: json['avatar_url'],
-      status: json['status'] ?? 'offline',
+      status: json['status'],
       signature: json['signature'],
-      createdAt: DateTime.parse(json['created_at']),
     );
   }
 
@@ -37,30 +50,24 @@ class User {
       'avatar_url': avatarUrl,
       'status': status,
       'signature': signature,
-      'created_at': createdAt.toIso8601String(),
     };
   }
-}
 
-class LoginResponse {
-  final int userId;
-  final String token;
-  final String refreshToken;
-  final int expiresIn;
-
-  LoginResponse({
-    required this.userId,
-    required this.token,
-    required this.refreshToken,
-    required this.expiresIn,
-  });
-
-  factory LoginResponse.fromJson(Map<String, dynamic> json) {
-    return LoginResponse(
-      userId: json['user_id'],
-      token: json['token'],
-      refreshToken: json['refresh_token'],
-      expiresIn: json['expires_in'],
+  User copyWith({
+    int? id,
+    String? phoneNumber,
+    String? username,
+    String? avatarUrl,
+    String? status,
+    String? signature,
+  }) {
+    return User(
+      id: id ?? this.id,
+      phoneNumber: phoneNumber ?? this.phoneNumber,
+      username: username ?? this.username,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      status: status ?? this.status,
+      signature: signature ?? this.signature,
     );
   }
 }

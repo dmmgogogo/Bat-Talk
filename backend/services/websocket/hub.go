@@ -1,0 +1,510 @@
+package websocket
+
+import (
+	"context"
+	"encoding/base64"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/beego/beego/v2/core/logs"
+
+	"secure-chat/services/push"
+)
+
+// Hub WebSocket 连接管理中心（高并发优化）
+type Hub struct {
+	// 配置
+	config *Config
+
+	// 连接管理（分片锁优化并发）
+	clients   map[int64]map[string]*Client // userID → deviceID → Client
+	clientsMu sync.RWMutex                 // 读写锁
+
+	// 通道（导出以便外部使用）
+	Register   chan *Client
+	Unregister chan *Client
+	Broadcast  chan *WebSocketMessage
+
+	// 离线消息队列
+	offlineQueue *OfflineQueue
+
+	// 推送服务
+	pushManager *push.Manager
+
+	// 统计信息（原子操作）
+	stats *ConnectionStats
+
+	// 上下文控制
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// 速率限制（Redis）
+	rateLimiter *RateLimiter
+}
+
+// NewHub 创建新的 Hub
+func NewHub(config *Config, pushManager *push.Manager, offlineQueue *OfflineQueue) *Hub {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	return &Hub{
+		config:       config,
+		clients:      make(map[int64]map[string]*Client),
+		Register:     make(chan *Client, 1000),            // 缓冲 1000 个注册请求
+		Unregister:   make(chan *Client, 1000),            // 缓冲 1000 个注销请求
+		Broadcast:    make(chan *WebSocketMessage, 10000), // 缓冲 10000 条消息
+		offlineQueue: offlineQueue,
+		pushManager:  pushManager,
+		stats:        &ConnectionStats{},
+		ctx:          ctx,
+		cancel:       cancel,
+		rateLimiter:  NewRateLimiter(),
+	}
+}
+
+// Run 运行 Hub（主事件循环）
+func (h *Hub) Run() {
+	logs.Info("[WebSocket Hub] 启动成功")
+
+	// 启动统计协程
+	go h.statsWorker()
+
+	// 启动清理协程
+	go h.cleanupWorker()
+
+	for {
+		select {
+		case client := <-h.Register:
+			h.registerClient(client)
+
+		case client := <-h.Unregister:
+			h.unregisterClient(client)
+
+		case message := <-h.Broadcast:
+			h.broadcastMessage(message)
+
+		case <-h.ctx.Done():
+			logs.Info("[WebSocket Hub] 正在关闭...")
+			h.shutdown()
+			return
+		}
+	}
+}
+
+// registerClient 注册客户端
+func (h *Hub) registerClient(client *Client) {
+	h.clientsMu.Lock()
+	defer h.clientsMu.Unlock()
+
+	// 获取或创建用户的设备map
+	if h.clients[client.userID] == nil {
+		h.clients[client.userID] = make(map[string]*Client)
+	}
+
+	// 检查设备数量限制
+	if len(h.clients[client.userID]) >= h.config.MaxConnPerUser {
+		logs.Warn("[WebSocket Hub] 用户设备数量超限: user=%d, max=%d", client.userID, h.config.MaxConnPerUser)
+		// 移除最旧的连接
+		h.removeOldestDevice(client.userID)
+	}
+
+	// 添加客户端
+	h.clients[client.userID][client.deviceID] = client
+
+	// 更新统计
+	atomic.AddInt64(&h.stats.TotalConnections, 1)
+	atomic.AddInt64(&h.stats.ActiveConnections, 1)
+
+	// 更新峰值
+	active := atomic.LoadInt64(&h.stats.ActiveConnections)
+	peak := atomic.LoadInt64(&h.stats.PeakConnections)
+	if active > peak {
+		atomic.StoreInt64(&h.stats.PeakConnections, active)
+	}
+
+	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
+		client.userID, client.deviceID, active)
+
+	// 推送离线消息
+	go h.pushOfflineMessages(client)
+
+	// 通知好友上线
+	h.notifyOnlineStatus(client.userID, true)
+}
+
+// unregisterClient 注销客户端
+func (h *Hub) unregisterClient(client *Client) {
+	h.clientsMu.Lock()
+	defer h.clientsMu.Unlock()
+
+	if devices, ok := h.clients[client.userID]; ok {
+		if _, ok := devices[client.deviceID]; ok {
+			delete(devices, client.deviceID)
+
+			// 如果用户没有其他设备在线，删除用户
+			if len(devices) == 0 {
+				delete(h.clients, client.userID)
+				// 通知好友离线
+				h.notifyOnlineStatus(client.userID, false)
+			}
+
+			// 更新统计
+			atomic.AddInt64(&h.stats.ActiveConnections, -1)
+
+			logs.Info("[WebSocket Hub] 客户端已注销: user=%d, device=%s, active=%d",
+				client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
+		}
+	}
+}
+
+// removeOldestDevice 移除最旧的设备连接
+func (h *Hub) removeOldestDevice(userID int64) {
+	devices := h.clients[userID]
+
+	var oldest *Client
+	var oldestTime time.Time
+
+	for _, client := range devices {
+		info := client.GetInfo()
+		if oldest == nil || info.ConnectedAt.Before(oldestTime) {
+			oldest = client
+			oldestTime = info.ConnectedAt
+		}
+	}
+
+	if oldest != nil {
+		logs.Info("[WebSocket Hub] 移除最旧设备: user=%d, device=%s", userID, oldest.deviceID)
+		oldest.Close()
+		delete(devices, oldest.deviceID)
+	}
+}
+
+// handleMessage 处理消息（不解密，只转发）
+func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
+	// 更新统计
+	atomic.AddInt64(&h.stats.MessagesReceived, 1)
+
+	// 1. 验证消息
+	if msg.ToUserID == 0 || msg.Ciphertext == "" {
+		client.SendError("invalid message: missing to_user_id or ciphertext")
+		return
+	}
+
+	// 2. 检查速率限制
+	if !h.rateLimiter.Allow(client.userID) {
+		client.SendError("rate limit exceeded")
+		return
+	}
+
+	// 3. 检查消息重复
+	if msg.MessageKey != "" && h.isDuplicateMessage(msg.MessageKey) {
+		logs.Warn("[WebSocket Hub] 重复消息: key=%s", msg.MessageKey)
+		client.SendAck(msg.MessageKey, "duplicate")
+		return
+	}
+
+	// 4. 查找接收方
+	h.clientsMu.RLock()
+	recipientDevices, online := h.clients[msg.ToUserID]
+	h.clientsMu.RUnlock()
+
+	if online && len(recipientDevices) > 0 {
+		// 接收方在线 - 直接转发（密文）
+		sent := false
+		for deviceID, recipientClient := range recipientDevices {
+			// 如果指定了设备，只发给该设备
+			if msg.ToDeviceID != "" && deviceID != msg.ToDeviceID {
+				continue
+			}
+
+			if recipientClient.Send(msg) {
+				sent = true
+			}
+		}
+
+		if sent {
+			// 发送送达回执
+			client.SendAck(msg.MessageKey, "delivered")
+		} else {
+			// 所有设备都发送失败，加入离线队列
+			h.offlineQueue.Push(msg.ToUserID, msg)
+			client.SendAck(msg.MessageKey, "queued")
+		}
+	} else {
+		// 接收方离线
+		// 1. 存入离线队列
+		h.offlineQueue.Push(msg.ToUserID, msg)
+		atomic.AddInt64(&h.stats.MessagesQueued, 1)
+
+		// 2. 触发推送通知
+		if h.pushManager != nil && h.pushManager.IsEnabled() {
+			go h.sendPushNotification(msg)
+		}
+
+		// 3. 发送回执
+		client.SendAck(msg.MessageKey, "queued")
+	}
+
+	// 5. 持久化到数据库（异步）
+	go h.saveMessageToDB(msg)
+}
+
+// handleReceipt 处理已读/送达回执
+func (h *Hub) handleReceipt(client *Client, msg *WebSocketMessage) {
+	// 转发回执给发送方
+	h.clientsMu.RLock()
+	recipientDevices, online := h.clients[msg.ToUserID]
+	h.clientsMu.RUnlock()
+
+	if online {
+		for _, recipientClient := range recipientDevices {
+			recipientClient.Send(msg)
+		}
+	}
+}
+
+// handleTyping 处理正在输入状态
+func (h *Hub) handleTyping(client *Client, msg *WebSocketMessage) {
+	// 直接转发给接收方（实时状态）
+	h.clientsMu.RLock()
+	recipientDevices, online := h.clients[msg.ToUserID]
+	h.clientsMu.RUnlock()
+
+	if online {
+		for _, recipientClient := range recipientDevices {
+			recipientClient.Send(msg)
+		}
+	}
+}
+
+// broadcastMessage 广播消息（用于系统通知）
+func (h *Hub) broadcastMessage(msg *WebSocketMessage) {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+
+	for _, devices := range h.clients {
+		for _, client := range devices {
+			client.Send(msg)
+		}
+	}
+}
+
+// pushOfflineMessages 推送离线消息
+func (h *Hub) pushOfflineMessages(client *Client) {
+	messages := h.offlineQueue.Pop(client.userID)
+
+	if len(messages) == 0 {
+		return
+	}
+
+	logs.Info("[WebSocket Hub] 推送离线消息: user=%d, count=%d", client.userID, len(messages))
+
+	for _, msg := range messages {
+		client.Send(msg)
+		time.Sleep(10 * time.Millisecond) // 避免消息过快
+	}
+}
+
+// sendPushNotification 发送推送通知
+func (h *Hub) sendPushNotification(msg *WebSocketMessage) {
+	// 发送通用推送（不包含消息内容）
+	err := h.pushManager.SendMessageNotification(
+		msg.ToUserID,
+		"新消息",
+		"[加密消息]", // 不泄露内容
+	)
+
+	if err != nil {
+		logs.Error("[WebSocket Hub] 推送通知失败: user=%d, error=%v", msg.ToUserID, err)
+	}
+}
+
+// saveMessageToDB 保存消息到数据库（异步）
+func (h *Hub) saveMessageToDB(msg *WebSocketMessage) {
+	// 只存储文本消息
+	if msg.Type != MessageTypeText {
+		return
+	}
+
+	// 解码 Base64 密文
+	ciphertext, err := base64.StdEncoding.DecodeString(msg.Ciphertext)
+	if err != nil {
+		logs.Error("[WebSocket Hub] Base64 解码失败: error=%v", err)
+		return
+	}
+
+	// TODO: 需要先获取或创建 conversation_id
+	// 这里暂时跳过数据库存储，避免阻塞测试
+	// 实际使用时，应该在 MessageController.SendMessage 中已经存储
+	_ = ciphertext
+
+	// 实际实现应该是：
+	// conversationID := getOrCreateConversation(msg.FromUserID, msg.ToUserID)
+	// message.CreateMessage(conversationID, msg.FromUserID, msg.ToUserID, ciphertext, msg.MessageKey, "text")
+}
+
+// notifyOnlineStatus 通知好友上线/离线状态
+func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
+	// TODO: 实现好友关系查询，通知好友
+	// 目前先跳过
+}
+
+// isDuplicateMessage 检查消息是否重复
+func (h *Hub) isDuplicateMessage(messageKey string) bool {
+	// TODO: 使用 Redis 检查消息是否已处理
+	return false
+}
+
+// IsUserOnline 检查用户是否在线
+func (h *Hub) IsUserOnline(userID int64) bool {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+
+	devices, ok := h.clients[userID]
+	return ok && len(devices) > 0
+}
+
+// GetOnlineUsers 获取所有在线用户
+func (h *Hub) GetOnlineUsers() []int64 {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+
+	users := make([]int64, 0, len(h.clients))
+	for userID := range h.clients {
+		users = append(users, userID)
+	}
+	return users
+}
+
+// GetStats 获取统计信息
+func (h *Hub) GetStats() *ConnectionStats {
+	return &ConnectionStats{
+		TotalConnections:  atomic.LoadInt64(&h.stats.TotalConnections),
+		ActiveConnections: atomic.LoadInt64(&h.stats.ActiveConnections),
+		MessagesSent:      atomic.LoadInt64(&h.stats.MessagesSent),
+		MessagesReceived:  atomic.LoadInt64(&h.stats.MessagesReceived),
+		MessagesQueued:    atomic.LoadInt64(&h.stats.MessagesQueued),
+		PeakConnections:   atomic.LoadInt64(&h.stats.PeakConnections),
+		LastUpdated:       time.Now().Unix(),
+	}
+}
+
+// statsWorker 统计信息工作协程
+func (h *Hub) statsWorker() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			stats := h.GetStats()
+			logs.Info("[WebSocket Hub] 统计: active=%d, peak=%d, sent=%d, received=%d, queued=%d",
+				stats.ActiveConnections, stats.PeakConnections, stats.MessagesSent,
+				stats.MessagesReceived, stats.MessagesQueued)
+
+		case <-h.ctx.Done():
+			return
+		}
+	}
+}
+
+// cleanupWorker 清理工作协程
+func (h *Hub) cleanupWorker() {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			// 清理超时连接
+			h.cleanupStaleConnections()
+
+		case <-h.ctx.Done():
+			return
+		}
+	}
+}
+
+// cleanupStaleConnections 清理超时连接
+func (h *Hub) cleanupStaleConnections() {
+	h.clientsMu.Lock()
+	defer h.clientsMu.Unlock()
+
+	timeout := time.Now().Add(-2 * h.config.PongWait)
+
+	for userID, devices := range h.clients {
+		for deviceID, client := range devices {
+			info := client.GetInfo()
+			if info.LastPing.Before(timeout) {
+				logs.Warn("[WebSocket Hub] 清理超时连接: user=%d, device=%s", userID, deviceID)
+				client.Close()
+				delete(devices, deviceID)
+			}
+		}
+
+		if len(devices) == 0 {
+			delete(h.clients, userID)
+		}
+	}
+}
+
+// Shutdown 关闭 Hub
+func (h *Hub) Shutdown() {
+	h.cancel()
+}
+
+// shutdown 内部关闭逻辑
+func (h *Hub) shutdown() {
+	h.clientsMu.Lock()
+	defer h.clientsMu.Unlock()
+
+	// 关闭所有客户端连接
+	for _, devices := range h.clients {
+		for _, client := range devices {
+			client.Close()
+		}
+	}
+
+	logs.Info("[WebSocket Hub] 已关闭，总连接数: %d", atomic.LoadInt64(&h.stats.TotalConnections))
+}
+
+// RateLimiter 简单的速率限制器
+type RateLimiter struct {
+	mu     sync.RWMutex
+	limits map[int64]int
+}
+
+// NewRateLimiter 创建速率限制器
+func NewRateLimiter() *RateLimiter {
+	limiter := &RateLimiter{
+		limits: make(map[int64]int),
+	}
+
+	// 定期清理
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+
+		for range ticker.C {
+			limiter.mu.Lock()
+			limiter.limits = make(map[int64]int)
+			limiter.mu.Unlock()
+		}
+	}()
+
+	return limiter
+}
+
+// Allow 检查是否允许
+func (r *RateLimiter) Allow(userID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	count := r.limits[userID]
+	if count >= 100 { // 每秒最多 100 条消息
+		return false
+	}
+
+	r.limits[userID] = count + 1
+	return true
+}

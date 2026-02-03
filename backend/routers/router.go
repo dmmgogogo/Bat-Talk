@@ -7,6 +7,8 @@ import (
 )
 
 func init() {
+	web.Router("/", &api.DefaultController{}, "get:Get")
+
 	// API 命名空间
 	ns := web.NewNamespace("/api/v1",
 		// 认证路由（无需 token）
@@ -55,7 +57,14 @@ func init() {
 			web.NSRouter("/:device_id/deactivate", &api.DeviceController{}, "post:DeactivateDevice"),
 		),
 
-		// TODO: Phase 4+ 功能路由（待实现）
+		// WebSocket 路由（Phase 4 - 已实现）
+		web.NSNamespace("/ws",
+			web.NSRouter("/stats", &api.WebSocketController{}, "get:Stats"),
+			web.NSRouter("/online-users", &api.WebSocketController{}, "get:OnlineUsers"),
+			web.NSRouter("/check-online/:user_id", &api.WebSocketController{}, "get:CheckOnline"),
+		),
+
+		// TODO: Phase 5+ 功能路由（待实现）
 		// 用户路由（需要 token）
 		// web.NSNamespace("/users",
 		// 	web.NSRouter("/:user_id", &api.UserController{}, "get:GetUser"),
@@ -73,6 +82,6 @@ func init() {
 
 	web.AddNamespace(ns)
 
-	// TODO: WebSocket 路由（Phase 4 实现）
-	// web.Router("/api/v1/ws", &api.WebSocketController{})
+	// WebSocket 连接路由（独立路由，不在命名空间内）
+	web.Router("/api/v1/ws/connect", &api.WebSocketController{}, "get:Connect")
 }

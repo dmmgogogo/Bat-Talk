@@ -57,7 +57,7 @@ func (c *SessionController) CreateSession() {
 		var conversationID int64
 		convQuery := `
 			SELECT id FROM conversations
-			WHERE (user1_id = $1 AND user2_id = $2) OR (user1_id = $2 AND user2_id = $1)
+			WHERE (user_1_id = $1 AND user_2_id = $2) OR (user_1_id = $2 AND user_2_id = $1)
 			LIMIT 1
 		`
 		services.DB.QueryRow(convQuery, userID, req.ContactUserID).Scan(&conversationID)
@@ -74,7 +74,7 @@ func (c *SessionController) CreateSession() {
 	var conversationID int64
 	convQuery := `
 		SELECT id FROM conversations
-		WHERE (user1_id = $1 AND user2_id = $2) OR (user1_id = $2 AND user2_id = $1)
+		WHERE (user_1_id = $1 AND user_2_id = $2) OR (user_1_id = $2 AND user_2_id = $1)
 		LIMIT 1
 	`
 	err = services.DB.QueryRow(convQuery, userID, req.ContactUserID).Scan(&conversationID)
@@ -82,7 +82,7 @@ func (c *SessionController) CreateSession() {
 	if err == sql.ErrNoRows {
 		// 创建新会话
 		insertConvQuery := `
-			INSERT INTO conversations (user1_id, user2_id, created_at, updated_at)
+			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
 			VALUES ($1, $2, $3, $4)
 			RETURNING id
 		`
@@ -168,8 +168,8 @@ func (c *SessionController) GetSession() {
 			c.id as conversation_id
 		FROM sessions s
 		LEFT JOIN conversations c ON (
-			(c.user1_id = s.user_id AND c.user2_id = s.contact_user_id) OR
-			(c.user1_id = s.contact_user_id AND c.user2_id = s.user_id)
+			(c.user_1_id = s.user_id AND c.user_2_id = s.contact_user_id) OR
+			(c.user_1_id = s.contact_user_id AND c.user_2_id = s.user_id)
 		)
 		WHERE s.user_id = $1 
 		AND s.contact_user_id = $2 

@@ -56,7 +56,7 @@ func (c *MessageController) SendMessage() {
 	var conversationID int64
 	conversationQuery := `
 		SELECT id FROM conversations
-		WHERE (user1_id = $1 AND user2_id = $2) OR (user1_id = $2 AND user2_id = $1)
+		WHERE (user_1_id = $1 AND user_2_id = $2) OR (user_1_id = $2 AND user_2_id = $1)
 		LIMIT 1
 	`
 	err = services.DB.QueryRow(conversationQuery, senderUserID, req.RecipientUserID).Scan(&conversationID)
@@ -64,7 +64,7 @@ func (c *MessageController) SendMessage() {
 	if err == sql.ErrNoRows {
 		// 创建新会话
 		insertConvQuery := `
-			INSERT INTO conversations (user1_id, user2_id, created_at, updated_at)
+			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
 			VALUES ($1, $2, $3, $4)
 			RETURNING id
 		`
@@ -190,7 +190,7 @@ func (c *MessageController) GetConversations() {
 	conversationsQuery := `
 		SELECT 
 			c.id,
-			CASE WHEN c.user1_id = $1 THEN c.user2_id ELSE c.user1_id END as contact_user_id,
+			CASE WHEN c.user_1_id = $1 THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
 			u.username as contact_username,
 			u.avatar_url as contact_avatar,
 			c.updated_at,
@@ -200,9 +200,9 @@ func (c *MessageController) GetConversations() {
 			 AND m.delivered_at IS NULL) as unread_count
 		FROM conversations c
 		LEFT JOIN users u ON (
-			CASE WHEN c.user1_id = $1 THEN c.user2_id ELSE c.user1_id END = u.id
+			CASE WHEN c.user_1_id = $1 THEN c.user_2_id ELSE c.user_1_id END = u.id
 		)
-		WHERE c.user1_id = $1 OR c.user2_id = $1
+		WHERE c.user_1_id = $1 OR c.user_2_id = $1
 		ORDER BY c.updated_at DESC
 		LIMIT $2 OFFSET $3
 	`
@@ -260,7 +260,7 @@ func (c *MessageController) GetConversations() {
 
 	// 查询总数
 	var total int
-	countQuery := `SELECT COUNT(*) FROM conversations WHERE user1_id = $1 OR user2_id = $1`
+	countQuery := `SELECT COUNT(*) FROM conversations WHERE user_1_id = $1 OR user_2_id = $1`
 	services.DB.QueryRow(countQuery, userID).Scan(&total)
 
 	c.Success(dto.ConversationListResp{
@@ -307,7 +307,7 @@ func (c *MessageController) GetMessages() {
 	checkQuery := `
 		SELECT EXISTS(
 			SELECT 1 FROM conversations 
-			WHERE id = $1 AND (user1_id = $2 OR user2_id = $2)
+			WHERE id = $1 AND (user_1_id = $2 OR user_2_id = $2)
 		)
 	`
 	services.DB.QueryRow(checkQuery, query.ConversationID, userID).Scan(&exists)

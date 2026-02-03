@@ -6,6 +6,8 @@ import (
 	_ "secure-chat/models" // 导入注册所有 ORM 模型
 	_ "secure-chat/routers"
 	"secure-chat/services"
+	"secure-chat/services/push"
+	"secure-chat/services/websocket"
 
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/beego/beego/v2/server/web"
@@ -27,6 +29,11 @@ func main() {
 
 	// 初始化推送服务
 	services.InitPushService()
+
+	// 初始化 WebSocket Hub
+	pushManager := push.GetManager()
+	websocket.InitWebSocketHub(pushManager)
+	defer websocket.ShutdownHub()
 
 	log.Println("Secure Chat Server starting...")
 

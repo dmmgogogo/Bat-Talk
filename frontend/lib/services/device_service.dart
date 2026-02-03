@@ -1,0 +1,120 @@
+import 'package:dio/dio.dart';
+import 'package:logger/logger.dart';
+import 'api_service.dart';
+
+/// 设备管理服务
+class DeviceService {
+  final ApiService _apiService = ApiService();
+  final Logger _logger = Logger();
+  static final DeviceService _instance = DeviceService._internal();
+
+  factory DeviceService() => _instance;
+  DeviceService._internal();
+
+  /// 注册设备
+  Future<Map<String, dynamic>> registerDevice({
+    required String deviceId,
+    required String deviceType,
+    String? deviceName,
+    String? pushToken,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/devices/register',
+        data: {
+          'device_id': deviceId,
+          'device_type': deviceType,
+          'device_name': deviceName,
+          'push_token': pushToken,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        _logger.i('设备注册成功: ${data['device_id']}');
+        return data;
+      } else {
+        throw Exception(response.data['msg'] ?? '注册失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('设备注册失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 更新推送 token
+  Future<bool> updatePushToken({
+    required String deviceId,
+    required String pushToken,
+  }) async {
+    try {
+      final response = await _apiService.put(
+        '/devices/push-token',
+        data: {
+          'device_id': deviceId,
+          'push_token': pushToken,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('推送 token 更新成功');
+        return true;
+      } else {
+        throw Exception(response.data['msg'] ?? '更新失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('更新推送 token 失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取用户设备列表
+  Future<List<Map<String, dynamic>>> getUserDevices() async {
+    try {
+      final response = await _apiService.get('/devices/list');
+
+      if (response.data['code'] == 200) {
+        final devices = (response.data['data'] as List)
+            .map((e) => e as Map<String, dynamic>)
+            .toList();
+        _logger.i('获取设备列表成功: ${devices.length} 个');
+        return devices;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取设备列表失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 停用设备
+  Future<bool> deactivateDevice(String deviceId) async {
+    try {
+      final response = await _apiService.post('/devices/$deviceId/deactivate');
+
+      if (response.data['code'] == 200) {
+        _logger.i('设备停用成功: $deviceId');
+        return true;
+      } else {
+        throw Exception(response.data['msg'] ?? '停用失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('停用设备失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 错误处理
+  String _handleError(DioException e) {
+    if (e.response != null) {
+      final data = e.response?.data;
+      if (data is Map && data.containsKey('msg')) {
+        return data['msg'];
+      }
+      return '请求失败: ${e.response?.statusCode}';
+    } else {
+      return '网络错误';
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'config/app_config.dart';
@@ -14,6 +15,9 @@ void main() async {
   // 打开必要的 Box
   await Hive.openBox(AppConfig.userBox);
   await Hive.openBox(AppConfig.settingsBox);
+
+  // 初始化日期格式化（中文）
+  await initializeDateFormatting('zh_CN', null);
 
   runApp(
     const ProviderScope(
