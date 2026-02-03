@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
-import '../config/app_config.dart';
+import '../../../config/app_config.dart';
 
 class DebugTokenScreen extends StatelessWidget {
   const DebugTokenScreen({super.key});

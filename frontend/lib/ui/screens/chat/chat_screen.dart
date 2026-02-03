@@ -9,16 +9,16 @@ import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
-  final int conversationId;
-  final int contactUserId;
-  final String contactUsername;
+  final int? conversationId;  // 可选，如果有则使用
+  final int contactId;        // 联系人 ID（必需）
+  final String contactName;   // 联系人名称（必需）
   final String? contactAvatar;
 
   const ChatScreen({
     super.key,
-    required this.conversationId,
-    required this.contactUserId,
-    required this.contactUsername,
+    this.conversationId,
+    required this.contactId,
+    required this.contactName,
     this.contactAvatar,
   });
 
