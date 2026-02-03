@@ -311,9 +311,29 @@ func (c *FriendController) GetPendingRequests() {
 		return
 	}
 
+	// 组装返回数据，包含用户信息
+	var result []map[string]interface{}
+	for _, req := range requests {
+		// 查询好友用户信息
+		username, err := social.GetUsernameByID(req.FriendID)
+		if err != nil {
+			logs.Error("[FriendController] 获取用户名失败: %v", err)
+			username = "" // 设置默认值
+		}
+
+		result = append(result, map[string]interface{}{
+			"user_id":      req.FriendID,
+			"username":     username,
+			"status":       req.Status,
+			"is_initiator": req.InitiatorID == userID,
+			"message":      req.Message,
+			"created_at":   req.CreatedAt.Unix(),
+		})
+	}
+
 	c.Success(map[string]interface{}{
-		"requests": requests,
-		"total":    len(requests),
+		"requests": result,
+		"total":    len(result),
 	})
 }
 
