@@ -1,8 +1,8 @@
 package api
 
 import (
+	"github.com/beego/beego/v2/core/logs"
 	"fmt"
-	"log"
 	"math/rand"
 	"time"
 
@@ -47,14 +47,14 @@ func (c *AuthController) SendSMS() {
 
 	smsCode, err := auth.CreateSMSCode(req.PhoneNumber, code, codeType, expiresAt)
 	if err != nil {
-		log.Printf("[SendSMS] Failed to save SMS code: %v", err)
+		logs.Error("[SendSMS] Failed to save SMS code: %v", err)
 		c.Error(conf.SMS_SEND_FAILED)
 		return
 	}
 
 	// TODO: 接入短信服务商（阿里云、腾讯云等）
 	// 当前为开发环境，模拟发送成功
-	log.Printf("[SendSMS] SMS Code for %s (Type: %s): %s (Mock Success)", req.PhoneNumber, codeType, code)
+	logs.Error("[SendSMS] SMS Code for %s (Type: %s): %s (Mock Success)", req.PhoneNumber, codeType, code)
 
 	c.Success(dto.SendSMSResp{
 		SMSID:     smsCode.ID,
@@ -86,14 +86,14 @@ func (c *AuthController) Register() {
 	// 使用 Model 方法保存验证码
 	smsCode, err := auth.CreateSMSCode(req.PhoneNumber, code, "register", expiresAt)
 	if err != nil {
-		log.Printf("[Register] Failed to save SMS code: %v", err)
+		logs.Error("[Register] Failed to save SMS code: %v", err)
 		c.Error(conf.SMS_SEND_FAILED)
 		return
 	}
 
 	// TODO: 接入短信服务商（阿里云、腾讯云等）
 	// 当前为开发环境，模拟发送成功
-	log.Printf("[Register] SMS Code for %s: %s (Mock Success)", req.PhoneNumber, code)
+	logs.Error("[Register] SMS Code for %s: %s (Mock Success)", req.PhoneNumber, code)
 
 	c.Success(dto.RegisterResp{
 		VerificationID: smsCode.ID,
@@ -127,7 +127,7 @@ func (c *AuthController) VerifySMS() {
 	}
 
 	if err != nil {
-		log.Printf("[VerifySMS] Failed to get SMS code: %v", err)
+		logs.Error("[VerifySMS] Failed to get SMS code: %v", err)
 		c.Error(conf.SMS_CODE_INVALID)
 		return
 	}
@@ -139,6 +139,8 @@ func (c *AuthController) VerifySMS() {
 	}
 
 	// 检查验证码是否过期
+	logs.Error("[VerifySMS] DEBUG: Now=%v (%d), ExpiresAt=%v (%d), After=%v",
+		time.Now(), time.Now().Unix(), smsCode.ExpiresAt, smsCode.ExpiresAt.Unix(), time.Now().After(smsCode.ExpiresAt))
 	if time.Now().After(smsCode.ExpiresAt) {
 		c.Error(conf.SMS_CODE_EXPIRED)
 		return
@@ -154,14 +156,14 @@ func (c *AuthController) VerifySMS() {
 	// 使用 Model 方法创建用户
 	user, err := auth.CreateUser(req.PhoneNumber, req.Username)
 	if err != nil {
-		log.Printf("[VerifySMS] Failed to create user: %v", err)
+		logs.Error("[VerifySMS] Failed to create user: %v", err)
 		c.Error(conf.SERVER_ERROR, "创建用户失败")
 		return
 	}
 
 	// 使用 Model 方法标记验证码为已使用
 	if err := auth.MarkSMSCodeAsUsed(smsCode.ID); err != nil {
-		log.Printf("[VerifySMS] Failed to mark SMS code as used: %v", err)
+		logs.Error("[VerifySMS] Failed to mark SMS code as used: %v", err)
 	}
 
 	// 生成 token
@@ -200,14 +202,14 @@ func (c *AuthController) Login() {
 		expiresAt := time.Now().Add(5 * time.Minute)
 
 		auth.CreateSMSCode(req.PhoneNumber, code, "login", expiresAt)
-		log.Printf("[Login] SMS Code for %s: %s", req.PhoneNumber, code)
+		logs.Error("[Login] SMS Code for %s: %s", req.PhoneNumber, code)
 
 		c.Error(conf.USER_NOT_EXIST, "已发送验证码，请先注册")
 		return
 	}
 
 	if err != nil {
-		log.Printf("[Login] Failed to get user: %v", err)
+		logs.Error("[Login] Failed to get user: %v", err)
 		c.Error(conf.SERVER_ERROR)
 		return
 	}
@@ -229,7 +231,7 @@ func (c *AuthController) Login() {
 		expiresAt := time.Now().Add(5 * time.Minute)
 
 		auth.CreateSMSCode(req.PhoneNumber, code, "login", expiresAt)
-		log.Printf("[Login] SMS Code for %s: %s", req.PhoneNumber, code)
+		logs.Error("[Login] SMS Code for %s: %s", req.PhoneNumber, code)
 
 		c.Success(map[string]interface{}{
 			"message": "验证码已发送",

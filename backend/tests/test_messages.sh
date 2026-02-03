@@ -37,7 +37,7 @@ CONTACT_USER_ID=${CONTACT_USER_ID:-2}
 
 SESSION_RESPONSE=$(curl -s -X POST "${BASE_URL}/api/v1/sessions/create" \
   -H "Content-Type: application/json" \
-  -H "token: ${TOKEN}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d "{
     \"contact_user_id\": ${CONTACT_USER_ID},
     \"contact_device_id\": \"test-device-001\",
@@ -71,7 +71,7 @@ ENCRYPTED_MESSAGE=$(echo "Hello, this is an encrypted message! $(date +%s)" | ba
 
 SEND_RESPONSE=$(curl -s -X POST "${BASE_URL}/api/v1/messages/send" \
   -H "Content-Type: application/json" \
-  -H "token: ${TOKEN}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d "{
     \"recipient_user_id\": ${CONTACT_USER_ID},
     \"recipient_device_id\": \"test-device-001\",
@@ -103,7 +103,7 @@ echo "请求: GET /api/v1/messages/conversations"
 echo ""
 
 CONV_LIST_RESPONSE=$(curl -s -X GET "${BASE_URL}/api/v1/messages/conversations?page=1&page_size=10" \
-  -H "token: ${TOKEN}")
+  -H "Authorization: Bearer ${TOKEN}")
 
 echo "响应: ${CONV_LIST_RESPONSE}"
 echo ""
@@ -127,7 +127,7 @@ echo ""
 
 if [ -n "$CONVERSATION_ID" ]; then
     HISTORY_RESPONSE=$(curl -s -X GET "${BASE_URL}/api/v1/messages/history?conversation_id=${CONVERSATION_ID}&limit=20" \
-      -H "token: ${TOKEN}")
+      -H "Authorization: Bearer ${TOKEN}")
     
     echo "响应: ${HISTORY_RESPONSE}"
     echo ""
@@ -156,7 +156,7 @@ if [ -n "$MESSAGE_ID" ]; then
     # 测试已送达
     STATUS_RESPONSE=$(curl -s -X PUT "${BASE_URL}/api/v1/messages/status" \
       -H "Content-Type: application/json" \
-      -H "token: ${TOKEN}" \
+      -H "Authorization: Bearer ${TOKEN}" \
       -d "{
         \"message_ids\": [${MESSAGE_ID}],
         \"status\": \"delivered\"
@@ -176,7 +176,7 @@ if [ -n "$MESSAGE_ID" ]; then
     # 测试已读
     READ_RESPONSE=$(curl -s -X PUT "${BASE_URL}/api/v1/messages/status" \
       -H "Content-Type: application/json" \
-      -H "token: ${TOKEN}" \
+      -H "Authorization: Bearer ${TOKEN}" \
       -d "{
         \"message_ids\": [${MESSAGE_ID}],
         \"status\": \"read\"
@@ -203,7 +203,7 @@ echo "请求: GET /api/v1/messages/pull"
 echo ""
 
 PULL_RESPONSE=$(curl -s -X GET "${BASE_URL}/api/v1/messages/pull?limit=50" \
-  -H "token: ${TOKEN}")
+  -H "Authorization: Bearer ${TOKEN}")
 
 echo "响应: ${PULL_RESPONSE}"
 echo ""
@@ -226,7 +226,7 @@ echo "请求: GET /api/v1/sessions/get"
 echo ""
 
 SESSION_GET_RESPONSE=$(curl -s -X GET "${BASE_URL}/api/v1/sessions/get?contact_user_id=${CONTACT_USER_ID}&contact_device_id=test-device-001" \
-  -H "token: ${TOKEN}")
+  -H "Authorization: Bearer ${TOKEN}")
 
 echo "响应: ${SESSION_GET_RESPONSE}"
 echo ""
@@ -253,7 +253,7 @@ if [ -n "$SESSION_ID" ]; then
     
     UPDATE_SESSION_RESPONSE=$(curl -s -X PUT "${BASE_URL}/api/v1/sessions/update" \
       -H "Content-Type: application/json" \
-      -H "token: ${TOKEN}" \
+      -H "Authorization: Bearer ${TOKEN}" \
       -d "{
         \"session_id\": ${SESSION_ID},
         \"session_data\": \"${UPDATED_SESSION_DATA}\"

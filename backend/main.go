@@ -21,8 +21,8 @@ func main() {
 	initLocales()
 
 	// 初始化数据库连接（统一使用 services 包）
-	services.InitPostgreSQL()
-	defer services.ClosePostgreSQL()
+	services.InitMySQL()
+	defer services.CloseMySQL()
 
 	services.InitRedis()
 	defer services.CloseRedis()

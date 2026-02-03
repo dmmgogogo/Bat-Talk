@@ -1,0 +1,308 @@
+package social
+
+import (
+	"time"
+
+	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
+)
+
+// FriendshipStatus 好友状态
+type FriendshipStatus string
+
+const (
+	FriendshipPending  FriendshipStatus = "pending"  // 待确认
+	FriendshipAccepted FriendshipStatus = "accepted" // 已接受
+	FriendshipBlocked  FriendshipStatus = "blocked"  // 已屏蔽
+	FriendshipDeleted  FriendshipStatus = "deleted"  // 已删除
+)
+
+// Friendship 好友关系模型
+type Friendship struct {
+	ID          int64            `orm:"pk;auto;column(id)" json:"id"`
+	UserID      int64            `orm:"column(user_id);index" json:"user_id"`
+	FriendID    int64            `orm:"column(friend_id);index" json:"friend_id"`
+	Status      FriendshipStatus `orm:"column(status);size(20);index" json:"status"`
+	InitiatorID int64            `orm:"column(initiator_id)" json:"initiator_id"`
+	Message     string           `orm:"column(message);type(text);null" json:"message,omitempty"`
+	CreatedAt   time.Time        `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt   time.Time        `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+}
+
+// TableName 返回表名
+func (f *Friendship) TableName() string {
+	return "friendships"
+}
+
+func init() {
+	orm.RegisterModel(new(Friendship))
+}
+
+// ==========================================
+// 业务方法
+// ==========================================
+
+// SendFriendRequest 发送好友请求
+func SendFriendRequest(userID, friendID int64, message string) (*Friendship, error) {
+	o := orm.NewOrm()
+
+	// 检查是否已存在好友关系
+	existing := &Friendship{}
+	err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		One(existing)
+
+	if err == nil {
+		// 已存在，检查状态
+		if existing.Status == FriendshipDeleted {
+			// 重新发送请求
+			existing.Status = FriendshipPending
+			existing.InitiatorID = userID
+			existing.Message = message
+			_, err = o.Update(existing)
+			return existing, err
+		}
+		logs.Warn("[Friendship] 好友关系已存在: user=%d, friend=%d, status=%s", userID, friendID, existing.Status)
+		return existing, nil
+	}
+
+	// 创建双向好友关系（一方为 pending，另一方也为 pending）
+	friendship1 := &Friendship{
+		UserID:      userID,
+		FriendID:    friendID,
+		Status:      FriendshipPending,
+		InitiatorID: userID,
+		Message:     message,
+	}
+
+	friendship2 := &Friendship{
+		UserID:      friendID,
+		FriendID:    userID,
+		Status:      FriendshipPending,
+		InitiatorID: userID,
+		Message:     message,
+	}
+
+	// 插入两条记录
+	_, err = o.Insert(friendship1)
+	if err != nil {
+		logs.Error("[Friendship] 创建好友请求失败: error=%v", err)
+		return nil, err
+	}
+
+	_, err = o.Insert(friendship2)
+	if err != nil {
+		logs.Error("[Friendship] 创建反向好友请求失败: error=%v", err)
+		return nil, err
+	}
+
+	logs.Info("[Friendship] 好友请求已发送: user=%d → friend=%d", userID, friendID)
+	return friendship1, nil
+}
+
+// AcceptFriendRequest 接受好友请求
+func AcceptFriendRequest(userID, friendID int64) error {
+	o := orm.NewOrm()
+
+	// 更新双方状态为 accepted
+	_, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Update(orm.Params{
+			"status": FriendshipAccepted,
+		})
+
+	if err != nil {
+		logs.Error("[Friendship] 接受好友请求失败: error=%v", err)
+		return err
+	}
+
+	_, err = o.QueryTable(new(Friendship)).
+		Filter("user_id", friendID).
+		Filter("friend_id", userID).
+		Update(orm.Params{
+			"status": FriendshipAccepted,
+		})
+
+	if err != nil {
+		logs.Error("[Friendship] 更新反向好友状态失败: error=%v", err)
+		return err
+	}
+
+	logs.Info("[Friendship] 好友请求已接受: user=%d ↔ friend=%d", userID, friendID)
+	return nil
+}
+
+// RejectFriendRequest 拒绝好友请求
+func RejectFriendRequest(userID, friendID int64) error {
+	o := orm.NewOrm()
+
+	// 删除双方的好友关系记录
+	_, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Delete()
+
+	if err != nil {
+		logs.Error("[Friendship] 拒绝好友请求失败: error=%v", err)
+		return err
+	}
+
+	_, err = o.QueryTable(new(Friendship)).
+		Filter("user_id", friendID).
+		Filter("friend_id", userID).
+		Delete()
+
+	logs.Info("[Friendship] 好友请求已拒绝: user=%d → friend=%d", userID, friendID)
+	return nil
+}
+
+// DeleteFriend 删除好友
+func DeleteFriend(userID, friendID int64) error {
+	o := orm.NewOrm()
+
+	// 更新双方状态为 deleted
+	_, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Update(orm.Params{
+			"status": FriendshipDeleted,
+		})
+
+	if err != nil {
+		logs.Error("[Friendship] 删除好友失败: error=%v", err)
+		return err
+	}
+
+	_, err = o.QueryTable(new(Friendship)).
+		Filter("user_id", friendID).
+		Filter("friend_id", userID).
+		Update(orm.Params{
+			"status": FriendshipDeleted,
+		})
+
+	logs.Info("[Friendship] 好友已删除: user=%d ✗ friend=%d", userID, friendID)
+	return nil
+}
+
+// BlockFriend 屏蔽好友
+func BlockFriend(userID, friendID int64) error {
+	o := orm.NewOrm()
+
+	_, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Update(orm.Params{
+			"status": FriendshipBlocked,
+		})
+
+	if err != nil {
+		logs.Error("[Friendship] 屏蔽好友失败: error=%v", err)
+		return err
+	}
+
+	logs.Info("[Friendship] 好友已屏蔽: user=%d ⊗ friend=%d", userID, friendID)
+	return nil
+}
+
+// UnblockFriend 取消屏蔽好友
+func UnblockFriend(userID, friendID int64) error {
+	o := orm.NewOrm()
+
+	_, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Update(orm.Params{
+			"status": FriendshipAccepted,
+		})
+
+	if err != nil {
+		logs.Error("[Friendship] 取消屏蔽失败: error=%v", err)
+		return err
+	}
+
+	logs.Info("[Friendship] 好友已取消屏蔽: user=%d ✓ friend=%d", userID, friendID)
+	return nil
+}
+
+// GetFriendList 获取好友列表
+func GetFriendList(userID int64, status FriendshipStatus) ([]*Friendship, error) {
+	o := orm.NewOrm()
+
+	var friendships []*Friendship
+	qs := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID)
+
+	if status != "" {
+		qs = qs.Filter("status", status)
+	}
+
+	_, err := qs.OrderBy("-updated_at").All(&friendships)
+	if err != nil {
+		logs.Error("[Friendship] 获取好友列表失败: error=%v", err)
+		return nil, err
+	}
+
+	return friendships, nil
+}
+
+// GetPendingRequests 获取待处理的好友请求（收到的请求）
+func GetPendingRequests(userID int64) ([]*Friendship, error) {
+	o := orm.NewOrm()
+
+	var requests []*Friendship
+	_, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("status", FriendshipPending).
+		Exclude("initiator_id", userID). // 排除自己发送的请求
+		OrderBy("-created_at").
+		All(&requests)
+
+	if err != nil {
+		logs.Error("[Friendship] 获取好友请求失败: error=%v", err)
+		return nil, err
+	}
+
+	return requests, nil
+}
+
+// IsFriend 检查是否是好友
+func IsFriend(userID, friendID int64) bool {
+	o := orm.NewOrm()
+
+	count, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Filter("status", FriendshipAccepted).
+		Count()
+
+	if err != nil {
+		logs.Error("[Friendship] 检查好友关系失败: error=%v", err)
+		return false
+	}
+
+	return count > 0
+}
+
+// GetFriendshipStatus 获取好友关系状态
+func GetFriendshipStatus(userID, friendID int64) (FriendshipStatus, error) {
+	o := orm.NewOrm()
+
+	friendship := &Friendship{}
+	err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		One(friendship)
+
+	if err == orm.ErrNoRows {
+		return "", nil
+	}
+
+	if err != nil {
+		logs.Error("[Friendship] 获取好友状态失败: error=%v", err)
+		return "", err
+	}
+
+	return friendship.Status, nil
+}

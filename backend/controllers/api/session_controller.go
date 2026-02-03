@@ -3,12 +3,13 @@ package api
 import (
 	"database/sql"
 	"encoding/base64"
-	"log"
+	"std-library-slim/dbase"
 	"time"
+
+	"github.com/beego/beego/v2/core/logs"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
-	"secure-chat/services"
 )
 
 // SessionController Session 会话管理控制器
@@ -48,19 +49,19 @@ func (c *SessionController) CreateSession() {
 	var existingSessionID int64
 	checkQuery := `
 		SELECT id FROM sessions
-		WHERE user_id = $1 AND contact_user_id = $2 AND contact_device_id = $3 AND is_active = true
+		WHERE user_id = ? AND contact_user_id = ? AND contact_device_id = ? AND is_active = true
 	`
-	err = services.DB.QueryRow(checkQuery, userID, req.ContactUserID, req.ContactDeviceID).Scan(&existingSessionID)
+	err = dbase.Orm().Raw(checkQuery, userID, req.ContactUserID, req.ContactDeviceID).QueryRow(&existingSessionID)
 
 	if err == nil {
 		// 会话已存在，返回现有会话
 		var conversationID int64
 		convQuery := `
 			SELECT id FROM conversations
-			WHERE (user_1_id = $1 AND user_2_id = $2) OR (user_1_id = $2 AND user_2_id = $1)
+			WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
 			LIMIT 1
 		`
-		services.DB.QueryRow(convQuery, userID, req.ContactUserID).Scan(&conversationID)
+		dbase.Orm().Raw(convQuery, userID, req.ContactUserID).QueryRow(&conversationID)
 
 		c.Success(dto.CreateSessionResp{
 			ConversationID: conversationID,
@@ -74,27 +75,27 @@ func (c *SessionController) CreateSession() {
 	var conversationID int64
 	convQuery := `
 		SELECT id FROM conversations
-		WHERE (user_1_id = $1 AND user_2_id = $2) OR (user_1_id = $2 AND user_2_id = $1)
+		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
 		LIMIT 1
 	`
-	err = services.DB.QueryRow(convQuery, userID, req.ContactUserID).Scan(&conversationID)
+	err = dbase.Orm().Raw(convQuery, userID, req.ContactUserID).QueryRow(&conversationID)
 
 	if err == sql.ErrNoRows {
 		// 创建新会话
 		insertConvQuery := `
 			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
-			VALUES ($1, $2, $3, $4)
+			VALUES (?, ?, ?, ?)
 			RETURNING id
 		`
 		now := time.Now()
-		err = services.DB.QueryRow(insertConvQuery, userID, req.ContactUserID, now, now).Scan(&conversationID)
+		err = dbase.Orm().Raw(insertConvQuery, userID, req.ContactUserID, now, now).QueryRow(&conversationID)
 		if err != nil {
-			log.Printf("[CreateSession]Failed to create conversation: %v", err)
+			logs.Error("[CreateSession]Failed to create conversation: %v", err)
 			c.Error(conf.SERVER_ERROR, "创建会话失败")
 			return
 		}
 	} else if err != nil {
-		log.Printf("[CreateSession]Failed to query conversation: %v", err)
+		logs.Error("[CreateSession]Failed to query conversation: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
 		return
 	}
@@ -108,20 +109,16 @@ func (c *SessionController) CreateSession() {
 			user_id, device_id, contact_user_id, contact_device_id,
 			session_data, is_active, created_at, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, true, $6, $7)
+		VALUES (?, ?, ?, ?, ?, true, ?, ?)
 		RETURNING id
 	`
 
 	var sessionID int64
 	now := time.Now()
-	err = services.DB.QueryRow(
-		insertSessionQuery,
-		userID, deviceID, req.ContactUserID, req.ContactDeviceID,
-		sessionDataBytes, now, now,
-	).Scan(&sessionID)
+	err = dbase.Orm().Raw(insertSessionQuery, userID, deviceID, req.ContactUserID, req.ContactDeviceID, sessionDataBytes, now, now).QueryRow(&sessionID)
 
 	if err != nil {
-		log.Printf("[CreateSession]Failed to insert session: %v", err)
+		logs.Error("[CreateSession]Failed to insert session: %v", err)
 		c.Error(conf.SERVER_ERROR, "保存会话状态失败")
 		return
 	}
@@ -171,9 +168,9 @@ func (c *SessionController) GetSession() {
 			(c.user_1_id = s.user_id AND c.user_2_id = s.contact_user_id) OR
 			(c.user_1_id = s.contact_user_id AND c.user_2_id = s.user_id)
 		)
-		WHERE s.user_id = $1 
-		AND s.contact_user_id = $2 
-		AND s.contact_device_id = $3
+		WHERE s.user_id = ? 
+		AND s.contact_user_id = ? 
+		AND s.contact_device_id = ?
 		AND s.is_active = true
 		LIMIT 1
 	`
@@ -181,15 +178,7 @@ func (c *SessionController) GetSession() {
 	var session dto.SessionInfo
 	var createdAt, updatedAt time.Time
 
-	err = services.DB.QueryRow(sessionQuery, userID, contactUserID, contactDeviceID).Scan(
-		&session.SessionID,
-		&session.ContactUserID,
-		&session.ContactDeviceID,
-		&session.IsActive,
-		&createdAt,
-		&updatedAt,
-		&session.ConversationID,
-	)
+	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(&session)
 
 	if err == sql.ErrNoRows {
 		c.Success(dto.GetSessionResp{
@@ -198,11 +187,12 @@ func (c *SessionController) GetSession() {
 		})
 		return
 	} else if err != nil {
-		log.Printf("[GetSession]Failed to query session: %v", err)
+		logs.Error("[GetSession]Failed to query session: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
 		return
 	}
 
+	// 转换时间戳
 	session.CreatedAt = createdAt.Unix()
 	session.UpdatedAt = updatedAt.Unix()
 
@@ -243,13 +233,13 @@ func (c *SessionController) UpdateSession() {
 	// 更新会话状态
 	updateQuery := `
 		UPDATE sessions 
-		SET session_data = $1, updated_at = $2
-		WHERE id = $3 AND user_id = $4
+		SET session_data = ?, updated_at = ?
+		WHERE id = ? AND user_id = ?
 	`
 
-	result, err := services.DB.Exec(updateQuery, sessionDataBytes, time.Now(), req.SessionID, userID)
+	result, err := dbase.Orm().Raw(updateQuery, sessionDataBytes, time.Now(), req.SessionID, userID).Exec()
 	if err != nil {
-		log.Printf("[UpdateSession]Failed to update session: %v", err)
+		logs.Error("[UpdateSession]Failed to update session: %v", err)
 		c.Error(conf.SERVER_ERROR, "更新会话失败")
 		return
 	}
@@ -295,13 +285,13 @@ func (c *SessionController) DeleteSession() {
 	// 停用会话（软删除）
 	updateQuery := `
 		UPDATE sessions 
-		SET is_active = false, updated_at = $1
-		WHERE user_id = $2 AND contact_user_id = $3 AND contact_device_id = $4
+		SET is_active = false, updated_at = ?
+		WHERE user_id = ? AND contact_user_id = ? AND contact_device_id = ?
 	`
 
-	result, err := services.DB.Exec(updateQuery, time.Now(), userID, req.ContactUserID, contactDeviceID)
+	result, err := dbase.Orm().Raw(updateQuery, time.Now(), userID, req.ContactUserID, contactDeviceID).Exec()
 	if err != nil {
-		log.Printf("[DeleteSession]Failed to delete session: %v", err)
+		logs.Error("[DeleteSession]Failed to delete session: %v", err)
 		c.Error(conf.SERVER_ERROR, "删除会话失败")
 		return
 	}

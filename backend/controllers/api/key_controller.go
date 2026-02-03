@@ -1,15 +1,16 @@
 package api
 
 import (
-	"database/sql"
+	"github.com/beego/beego/v2/client/orm"
+
 	"encoding/base64"
-	"log"
 	"time"
+
+	"github.com/beego/beego/v2/core/logs"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/key"
-	"secure-chat/services"
 )
 
 // KeyController 密钥管理控制器
@@ -38,8 +39,8 @@ func (c *KeyController) UploadIdentityKey() {
 		return
 	}
 
-	// 验证 Base64 编码
-	identityKeyBytes, err := base64.StdEncoding.DecodeString(req.IdentityKey)
+	// 验证 Base64 编码 (仅验证格式，不解码)
+	_, err := base64.StdEncoding.DecodeString(req.IdentityKey)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "身份密钥格式错误")
 		return
@@ -47,36 +48,44 @@ func (c *KeyController) UploadIdentityKey() {
 
 	// 检查是否已存在该设备的身份密钥
 	var existingID int64
-	checkQuery := `SELECT id FROM identity_keys WHERE user_id = $1 AND device_id = $2`
-	err = services.DB.QueryRow(checkQuery, userID, req.DeviceID).Scan(&existingID)
+	checkQuery := `SELECT id FROM identity_keys WHERE user_id = ? AND device_id = ?`
+	err = orm.NewOrm().Raw(checkQuery, userID, req.DeviceID).QueryRow(&existingID)
 
-	if err == sql.ErrNoRows {
-		// 插入新的身份密钥
+	if err != nil && err != orm.ErrNoRows {
+		logs.Error("[UploadIdentityKey]Query error: %v", err)
+		c.Error(conf.SERVER_ERROR, "查询失败")
+		return
+	}
+
+	if err == orm.ErrNoRows {
+		// 插入新的身份密钥（MySQL TEXT类型使用Base64字符串）
 		insertQuery := `
 			INSERT INTO identity_keys (user_id, device_id, registration_id, identity_key, is_active, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, true, $5, $6)
+			VALUES (?, ?, ?, ?, true, ?, ?)
 		`
 		now := time.Now()
-		_, err = services.DB.Exec(insertQuery, userID, req.DeviceID, req.RegistrationID, identityKeyBytes, now, now)
+		logs.Error("[UploadIdentityKey] DEBUG: userID=%d, deviceID=%s, regID=%d, key=%s, now=%v",
+			userID, req.DeviceID, req.RegistrationID, req.IdentityKey, now)
+		_, err = orm.NewOrm().Raw(insertQuery, userID, req.DeviceID, req.RegistrationID, req.IdentityKey, now, now).Exec()
 		if err != nil {
-			log.Printf("[UploadIdentityKey]Failed to insert identity key: %v", err)
+			logs.Error("[UploadIdentityKey]Failed to insert identity key: %v", err)
 			c.Error(conf.SERVER_ERROR, "保存身份密钥失败")
 			return
 		}
 	} else if err != nil {
-		log.Printf("[UploadIdentityKey]Query error: %v", err)
+		logs.Error("[UploadIdentityKey]Query error: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询失败")
 		return
 	} else {
 		// 更新现有身份密钥
 		updateQuery := `
 			UPDATE identity_keys 
-			SET registration_id = $1, identity_key = $2, updated_at = $3
-			WHERE id = $4
+			SET registration_id = ?, identity_key = ?, updated_at = ?
+			WHERE id = ?
 		`
-		_, err = services.DB.Exec(updateQuery, req.RegistrationID, identityKeyBytes, time.Now(), existingID)
+		_, err = orm.NewOrm().Raw(updateQuery, req.RegistrationID, req.IdentityKey, time.Now(), existingID).Exec()
 		if err != nil {
-			log.Printf("[UploadIdentityKey]Failed to update identity key: %v", err)
+			logs.Error("[UploadIdentityKey]Failed to update identity key: %v", err)
 			c.Error(conf.SERVER_ERROR, "更新身份密钥失败")
 			return
 		}
@@ -115,9 +124,9 @@ func (c *KeyController) UploadPreKeys() {
 	}
 
 	// 开始事务
-	tx, err := services.DB.Begin()
+	tx, err := orm.NewOrm().Begin()
 	if err != nil {
-		log.Printf("[UploadPreKeys]Failed to begin transaction: %v", err)
+		logs.Error("[UploadPreKeys]Failed to begin transaction: %v", err)
 		c.Error(conf.SERVER_ERROR, "事务启动失败")
 		return
 	}
@@ -127,32 +136,28 @@ func (c *KeyController) UploadPreKeys() {
 	now := time.Now()
 
 	for _, preKey := range req.PreKeys {
-		// 验证 Base64 编码
-		preKeyBytes, err := base64.StdEncoding.DecodeString(preKey.PublicKey)
-		if err != nil {
-			log.Printf("[UploadPreKeys]Invalid base64 for PreKey %d: %v", preKey.PreKeyID, err)
-			continue
-		}
+		// 直接使用 Base64 字符串，不解码
+		// PreKey 数据直接存为 TEXT (Base64)
 
 		// 检查 PreKey ID 是否已存在
 		var existingID int64
-		checkQuery := `SELECT id FROM prekeys WHERE user_id = $1 AND device_id = $2 AND prekey_id = $3`
-		err = tx.QueryRow(checkQuery, userID, req.DeviceID, preKey.PreKeyID).Scan(&existingID)
+		checkQuery := `SELECT id FROM prekeys WHERE user_id = ? AND device_id = ? AND prekey_id = ?`
+		err = tx.Raw(checkQuery, userID, req.DeviceID, preKey.PreKeyID).QueryRow(&existingID)
 
-		if err == sql.ErrNoRows {
-			// 插入新 PreKey
+		if err == orm.ErrNoRows {
+			// 插入新 PreKey (使用 Base64 字符串)
 			insertQuery := `
 				INSERT INTO prekeys (user_id, device_id, prekey_id, prekey_data, is_used, created_at)
-				VALUES ($1, $2, $3, $4, false, $5)
+				VALUES (?, ?, ?, ?, false, ?)
 			`
-			_, err = tx.Exec(insertQuery, userID, req.DeviceID, preKey.PreKeyID, preKeyBytes, now)
+			_, err = tx.Raw(insertQuery, userID, req.DeviceID, preKey.PreKeyID, preKey.PublicKey, now).Exec()
 			if err != nil {
-				log.Printf("[UploadPreKeys]Failed to insert PreKey %d: %v", preKey.PreKeyID, err)
+				logs.Error("[UploadPreKeys]Failed to insert PreKey %d: %v", preKey.PreKeyID, err)
 				continue
 			}
 			uploadedCount++
 		} else if err != nil {
-			log.Printf("[UploadPreKeys]Query error for PreKey %d: %v", preKey.PreKeyID, err)
+			logs.Error("[UploadPreKeys]Query error for PreKey %d: %v", preKey.PreKeyID, err)
 			continue
 		}
 		// 如果已存在，跳过
@@ -160,15 +165,15 @@ func (c *KeyController) UploadPreKeys() {
 
 	// 提交事务
 	if err := tx.Commit(); err != nil {
-		log.Printf("[UploadPreKeys]Failed to commit transaction: %v", err)
+		logs.Error("[UploadPreKeys]Failed to commit transaction: %v", err)
 		c.Error(conf.SERVER_ERROR, "提交失败")
 		return
 	}
 
 	// 查询剩余 PreKey 数量
 	var remainingCount int
-	countQuery := `SELECT COUNT(*) FROM prekeys WHERE user_id = $1 AND device_id = $2 AND is_used = false`
-	services.DB.QueryRow(countQuery, userID, req.DeviceID).Scan(&remainingCount)
+	countQuery := `SELECT COUNT(*) FROM prekeys WHERE user_id = ? AND device_id = ? AND is_used = false`
+	orm.NewOrm().Raw(countQuery, userID, req.DeviceID).QueryRow(&remainingCount)
 
 	c.Success(dto.UploadPreKeysResp{
 		Success:        true,
@@ -199,35 +204,26 @@ func (c *KeyController) UploadSignedPreKey() {
 	}
 
 	// 验证 Base64 编码
-	publicKeyBytes, err := base64.StdEncoding.DecodeString(req.SignedPreKey.PublicKey)
-	if err != nil {
-		c.Error(conf.PARAMS_ERROR, "公钥格式错误")
-		return
-	}
-
-	signatureBytes, err := base64.StdEncoding.DecodeString(req.SignedPreKey.Signature)
-	if err != nil {
-		c.Error(conf.PARAMS_ERROR, "签名格式错误")
-		return
-	}
+	// 直接使用 Base64 字符串，不解码
+	// SignedPreKey 数据直接存为 TEXT (Base64)
 
 	// TODO: 验证签名是否有效（使用 Identity Key 验证）
 	// 目前先跳过验证，直接保存
 
 	// 将之前的 Signed PreKey 设置为非激活状态
-	deactivateQuery := `UPDATE signed_prekeys SET is_active = false WHERE user_id = $1 AND device_id = $2`
-	services.DB.Exec(deactivateQuery, userID, req.DeviceID)
+	deactivateQuery := `UPDATE signed_prekeys SET is_active = false WHERE user_id = ? AND device_id = ?`
+	orm.NewOrm().Raw(deactivateQuery, userID, req.DeviceID).Exec()
 
-	// 插入新的 Signed PreKey
+	// 插入新的 Signed PreKey (使用 Base64 字符串)
 	insertQuery := `
 		INSERT INTO signed_prekeys (user_id, device_id, signed_prekey_id, signed_prekey_data, signature, is_active, created_at)
-		VALUES ($1, $2, $3, $4, $5, true, $6)
+		VALUES (?, ?, ?, ?, ?, true, ?)
 	`
-	_, err = services.DB.Exec(insertQuery, userID, req.DeviceID, req.SignedPreKey.SignedPreKeyID,
-		publicKeyBytes, signatureBytes, time.Now())
+	_, insertErr := orm.NewOrm().Raw(insertQuery, userID, req.DeviceID, req.SignedPreKey.SignedPreKeyID,
+		req.SignedPreKey.PublicKey, req.SignedPreKey.Signature, time.Now()).Exec()
 
-	if err != nil {
-		log.Printf("[UploadSignedPreKey]Failed to insert signed prekey: %v", err)
+	if insertErr != nil {
+		logs.Error("[UploadSignedPreKey]Failed to insert signed prekey: %v", insertErr)
 		c.Error(conf.SERVER_ERROR, "保存签名 PreKey 失败")
 		return
 	}
@@ -270,19 +266,17 @@ func (c *KeyController) GetPreKeyBundle() {
 	// 查询 Identity Key
 	var identityKey key.IdentityKey
 	identityQuery := `
-		SELECT user_id, device_id, registration_id, identity_key
+		SELECT *
 		FROM identity_keys
-		WHERE user_id = $1 AND device_id = $2 AND is_active = true
+		WHERE user_id = ? AND device_id = ? AND is_active = true
 	`
-	var identityKeyBytes []byte
-	err = services.DB.QueryRow(identityQuery, contactUserID, deviceID).Scan(
-		&identityKey.UserID, &identityKey.DeviceID, &identityKey.RegistrationID, &identityKeyBytes)
+	err = orm.NewOrm().Raw(identityQuery, contactUserID, deviceID).QueryRow(&identityKey)
 
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if err == orm.ErrNoRows {
 			c.Error(conf.IDENTITY_KEY_NOT_FOUND, "用户身份密钥不存在")
 		} else {
-			log.Printf("[GetPreKeyBundle]Failed to query identity key: %v", err)
+			logs.Error("[GetPreKeyBundle]Failed to query identity key: %v", err)
 			c.Error(conf.SERVER_ERROR, "查询失败")
 		}
 		return
@@ -291,21 +285,20 @@ func (c *KeyController) GetPreKeyBundle() {
 	// 查询 Signed PreKey
 	var signedPreKey key.SignedPreKey
 	signedPreKeyQuery := `
-		SELECT signed_prekey_id, signed_prekey_data, signature
+		SELECT *
 		FROM signed_prekeys
-		WHERE user_id = $1 AND device_id = $2 AND is_active = true
+		WHERE user_id = ? AND device_id = ? AND is_active = true
 		ORDER BY created_at DESC
 		LIMIT 1
 	`
 	var signedPreKeyBytes, signatureBytes []byte
-	err = services.DB.QueryRow(signedPreKeyQuery, contactUserID, deviceID).Scan(
-		&signedPreKey.SignedPreKeyID, &signedPreKeyBytes, &signatureBytes)
+	err = orm.NewOrm().Raw(signedPreKeyQuery, contactUserID, deviceID).QueryRow(&signedPreKey)
 
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if err == orm.ErrNoRows {
 			c.Error(conf.SIGNED_PREKEY_INVALID, "用户签名 PreKey 不存在")
 		} else {
-			log.Printf("[GetPreKeyBundle]Failed to query signed prekey: %v", err)
+			logs.Error("[GetPreKeyBundle]Failed to query signed prekey: %v", err)
 			c.Error(conf.SERVER_ERROR, "查询失败")
 		}
 		return
@@ -315,14 +308,14 @@ func (c *KeyController) GetPreKeyBundle() {
 	preKeyQuery := `
 		SELECT id, prekey_id, prekey_data
 		FROM prekeys
-		WHERE user_id = $1 AND device_id = $2 AND is_used = false
+		WHERE user_id = ? AND device_id = ? AND is_used = false
 		ORDER BY created_at ASC
 		LIMIT 1
 	`
 	var preKeyID int64
 	var preKeyDBID int32
 	var preKeyBytes []byte
-	err = services.DB.QueryRow(preKeyQuery, contactUserID, deviceID).Scan(&preKeyID, &preKeyDBID, &preKeyBytes)
+	err = orm.NewOrm().Raw(preKeyQuery, contactUserID, deviceID).QueryRow(&preKeyID, &preKeyDBID, &preKeyBytes)
 
 	var preKeyData *struct {
 		PreKeyID  int32  `json:"prekey_id"`
@@ -331,8 +324,8 @@ func (c *KeyController) GetPreKeyBundle() {
 
 	if err == nil {
 		// 找到可用的 PreKey，标记为已使用
-		updateQuery := `UPDATE prekeys SET is_used = true, used_at = $1, used_for_conversation_with = $2 WHERE id = $3`
-		services.DB.Exec(updateQuery, time.Now(), c.GetCurrentUserID(), preKeyID)
+		updateQuery := `UPDATE prekeys SET is_used = true, used_at = ?, used_for_conversation_with = ? WHERE id = ?`
+		orm.NewOrm().Raw(updateQuery, time.Now(), c.GetCurrentUserID(), preKeyID).Exec()
 
 		preKeyData = &struct {
 			PreKeyID  int32  `json:"prekey_id"`
@@ -349,7 +342,7 @@ func (c *KeyController) GetPreKeyBundle() {
 		UserID:         identityKey.UserID,
 		DeviceID:       identityKey.DeviceID,
 		RegistrationID: identityKey.RegistrationID,
-		IdentityKey:    base64.StdEncoding.EncodeToString(identityKeyBytes),
+		IdentityKey:    identityKey.IdentityKey,
 		PreKey:         preKeyData,
 	}
 
@@ -381,21 +374,21 @@ func (c *KeyController) GetKeyStatus() {
 
 	// 查询是否有 Identity Key
 	var hasIdentityKey bool
-	identityQuery := `SELECT EXISTS(SELECT 1 FROM identity_keys WHERE user_id = $1 AND device_id = $2 AND is_active = true)`
-	services.DB.QueryRow(identityQuery, userID, deviceID).Scan(&hasIdentityKey)
+	identityQuery := `SELECT EXISTS(SELECT 1 FROM identity_keys WHERE user_id = ? AND device_id = ? AND is_active = true)`
+	orm.NewOrm().Raw(identityQuery, userID, deviceID).QueryRow(&hasIdentityKey)
 
 	// 查询是否有 Signed PreKey
 	var hasSignedPreKey bool
 	var signedPreKeyCreatedAt time.Time
-	signedQuery := `SELECT EXISTS(SELECT 1 FROM signed_prekeys WHERE user_id = $1 AND device_id = $2 AND is_active = true), 
+	signedQuery := `SELECT EXISTS(SELECT 1 FROM signed_prekeys WHERE user_id = ? AND device_id = ? AND is_active = true), 
 	                COALESCE(MAX(created_at), NOW())
-	                FROM signed_prekeys WHERE user_id = $1 AND device_id = $2 AND is_active = true`
-	services.DB.QueryRow(signedQuery, userID, deviceID).Scan(&hasSignedPreKey, &signedPreKeyCreatedAt)
+	                FROM signed_prekeys WHERE user_id = ? AND device_id = ? AND is_active = true`
+	orm.NewOrm().Raw(signedQuery, userID, deviceID).QueryRow(&hasSignedPreKey, &signedPreKeyCreatedAt)
 
 	// 查询剩余 PreKey 数量
 	var remainingPreKeys int
-	preKeyQuery := `SELECT COUNT(*) FROM prekeys WHERE user_id = $1 AND device_id = $2 AND is_used = false`
-	services.DB.QueryRow(preKeyQuery, userID, deviceID).Scan(&remainingPreKeys)
+	preKeyQuery := `SELECT COUNT(*) FROM prekeys WHERE user_id = ? AND device_id = ? AND is_used = false`
+	orm.NewOrm().Raw(preKeyQuery, userID, deviceID).QueryRow(&remainingPreKeys)
 
 	// 判断是否需要补充 PreKey（少于 20 个时需要补充）
 	needPreKeyRefill := remainingPreKeys < 20

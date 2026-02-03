@@ -1,29 +1,24 @@
 package websocket
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
+	"std-library-slim/redis"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
-	"github.com/go-redis/redis/v8"
-
-	"secure-chat/services"
 )
 
 // OfflineQueue 离线消息队列（基于 Redis）
 type OfflineQueue struct {
-	client     *redis.Client
-	ctx        context.Context
+	rdb        *redis.Cli
 	expiration time.Duration
 }
 
 // NewOfflineQueue 创建离线消息队列
 func NewOfflineQueue(expiration time.Duration) *OfflineQueue {
 	return &OfflineQueue{
-		client:     services.RedisClient,
-		ctx:        services.GetRedisContext(),
+		rdb:        redis.RDB(),
 		expiration: expiration,
 	}
 }
@@ -45,14 +40,14 @@ func (q *OfflineQueue) Push(userID int64, msg *WebSocketMessage) error {
 	}
 
 	// 推入 Redis List
-	err = q.client.LPush(q.ctx, key, data).Err()
+	_, err = q.rdb.LPush(key, data)
 	if err != nil {
 		logs.Error("[OfflineQueue] 推入 Redis 失败: error=%v", err)
 		return err
 	}
 
 	// 设置过期时间
-	q.client.Expire(q.ctx, key, q.expiration)
+	_, _ = q.rdb.Expire(key, q.expiration)
 
 	logs.Debug("[OfflineQueue] 消息已入队: user=%d, key=%s", userID, msg.MessageKey)
 	return nil
@@ -63,7 +58,7 @@ func (q *OfflineQueue) Pop(userID int64) []*WebSocketMessage {
 	key := q.queueKey(userID)
 
 	// 获取所有消息
-	data, err := q.client.LRange(q.ctx, key, 0, -1).Result()
+	data, err := q.rdb.LRange(key, 0, -1)
 	if err != nil {
 		if err != redis.Nil {
 			logs.Error("[OfflineQueue] 获取消息失败: error=%v", err)
@@ -96,7 +91,7 @@ func (q *OfflineQueue) Pop(userID int64) []*WebSocketMessage {
 	}
 
 	// 删除队列
-	q.client.Del(q.ctx, key)
+	_, _ = q.rdb.Del(key)
 
 	logs.Info("[OfflineQueue] 获取离线消息: user=%d, count=%d", userID, len(messages))
 	return messages
@@ -105,7 +100,7 @@ func (q *OfflineQueue) Pop(userID int64) []*WebSocketMessage {
 // Count 获取离线消息数量
 func (q *OfflineQueue) Count(userID int64) int64 {
 	key := q.queueKey(userID)
-	count, err := q.client.LLen(q.ctx, key).Result()
+	count, err := q.rdb.LLen(key)
 	if err != nil {
 		return 0
 	}
@@ -115,7 +110,8 @@ func (q *OfflineQueue) Count(userID int64) int64 {
 // Clear 清空离线消息
 func (q *OfflineQueue) Clear(userID int64) error {
 	key := q.queueKey(userID)
-	return q.client.Del(q.ctx, key).Err()
+	_, err := q.rdb.Del(key)
+	return err
 }
 
 // queueKey 生成队列键
@@ -128,9 +124,20 @@ func (q *OfflineQueue) GetExpiredKeys() []string {
 	pattern := "offline_queue:user:*"
 	keys := make([]string, 0)
 
-	iter := q.client.Scan(q.ctx, 0, pattern, 100).Iterator()
-	for iter.Next(q.ctx) {
-		keys = append(keys, iter.Val())
+	var cursor uint64
+	for {
+		result, nextCursor, err := q.rdb.Scan(cursor, pattern, 100)
+		if err != nil {
+			logs.Error("[OfflineQueue] Scan 失败: error=%v", err)
+			break
+		}
+
+		keys = append(keys, result...)
+		cursor = nextCursor
+
+		if cursor == 0 {
+			break
+		}
 	}
 
 	return keys

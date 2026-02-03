@@ -40,7 +40,7 @@ IDENTITY_KEY=$(echo "mock_identity_key_data_$(date +%s)" | base64)
 
 IDENTITY_RESPONSE=$(curl -s -X POST "${BASE_URL}/api/v1/keys/identity" \
   -H "Content-Type: application/json" \
-  -H "token: ${TOKEN}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d "{
     \"device_id\": \"test-device-001\",
     \"registration_id\": 12345,
@@ -70,7 +70,7 @@ TIMESTAMP=$(date +%s)
 
 SIGNED_RESPONSE=$(curl -s -X POST "${BASE_URL}/api/v1/keys/signed-prekey" \
   -H "Content-Type: application/json" \
-  -H "token: ${TOKEN}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d "{
     \"device_id\": \"test-device-001\",
     \"signed_prekey\": {
@@ -112,7 +112,7 @@ PREKEYS_JSON="${PREKEYS_JSON}]"
 
 PREKEYS_RESPONSE=$(curl -s -X POST "${BASE_URL}/api/v1/keys/prekeys" \
   -H "Content-Type: application/json" \
-  -H "token: ${TOKEN}" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d "{
     \"device_id\": \"test-device-001\",
     \"prekeys\": ${PREKEYS_JSON}
@@ -140,7 +140,7 @@ echo "4️⃣  测试查询密钥状态..."
 echo "请求: GET /api/v1/keys/status"
 
 STATUS_RESPONSE=$(curl -s -X GET "${BASE_URL}/api/v1/keys/status?device_id=test-device-001" \
-  -H "token: ${TOKEN}")
+  -H "Authorization: Bearer ${TOKEN}")
 
 echo "响应: ${STATUS_RESPONSE}"
 echo ""
@@ -179,7 +179,7 @@ if [ -z "$TARGET_USER_ID" ]; then
     echo "可以先注册另一个用户，然后获取其 PreKey Bundle"
 else
     BUNDLE_RESPONSE=$(curl -s -X GET "${BASE_URL}/api/v1/keys/prekey-bundle/${TARGET_USER_ID}?device_id=test-device-001" \
-      -H "token: ${TOKEN}")
+      -H "Authorization: Bearer ${TOKEN}")
     
     echo "响应: ${BUNDLE_RESPONSE}"
     echo ""

@@ -1,11 +1,15 @@
 package api
 
 import (
+	"github.com/beego/beego/v2/core/logs"
 	"database/sql"
 	"encoding/base64"
 	"fmt"
-	"log"
 	"time"
+
+	"std-library-slim/dbase"
+
+	"github.com/beego/beego/v2/client/orm"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
@@ -56,27 +60,27 @@ func (c *MessageController) SendMessage() {
 	var conversationID int64
 	conversationQuery := `
 		SELECT id FROM conversations
-		WHERE (user_1_id = $1 AND user_2_id = $2) OR (user_1_id = $2 AND user_2_id = $1)
+		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
 		LIMIT 1
 	`
-	err = services.DB.QueryRow(conversationQuery, senderUserID, req.RecipientUserID).Scan(&conversationID)
+	err = dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID).QueryRow(&conversationID)
 
 	if err == sql.ErrNoRows {
 		// 创建新会话
 		insertConvQuery := `
 			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
-			VALUES ($1, $2, $3, $4)
+			VALUES (?, ?, ?, ?)
 			RETURNING id
 		`
 		now := time.Now()
-		err = services.DB.QueryRow(insertConvQuery, senderUserID, req.RecipientUserID, now, now).Scan(&conversationID)
+		err = dbase.Orm().Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).QueryRow(&conversationID)
 		if err != nil {
-			log.Printf("[SendMessage]Failed to create conversation: %v", err)
+			logs.Error("[SendMessage]Failed to create conversation: %v", err)
 			c.Error(conf.SERVER_ERROR, "创建会话失败")
 			return
 		}
 	} else if err != nil {
-		log.Printf("[SendMessage]Failed to query conversation: %v", err)
+		logs.Error("[SendMessage]Failed to query conversation: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
 		return
 	}
@@ -92,7 +96,7 @@ func (c *MessageController) SendMessage() {
 			encrypted_content, message_type, message_key, 
 			is_prekey_message, sent_at, created_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?0, ?1)
 		RETURNING id, sent_at
 	`
 
@@ -100,23 +104,23 @@ func (c *MessageController) SendMessage() {
 	var sentAt time.Time
 	senderDeviceID := "default-device" // TODO: 从 JWT 或请求中获取实际设备 ID
 
-	err = services.DB.QueryRow(
+	err = dbase.Orm().Raw(
 		insertMessageQuery,
 		conversationID, senderUserID, senderDeviceID,
 		req.RecipientUserID, req.RecipientDeviceID,
 		encryptedBytes, req.MessageType, messageKey,
 		req.IsPreKeyMessage, time.Now(), time.Now(),
-	).Scan(&messageID, &sentAt)
+	).QueryRow(&messageID, &sentAt)
 
 	if err != nil {
-		log.Printf("[SendMessage]Failed to insert message: %v", err)
+		logs.Error("[SendMessage]Failed to insert message: %v", err)
 		c.Error(conf.MESSAGE_SEND_FAILED)
 		return
 	}
 
 	// 更新会话的最后活跃时间
-	updateConvQuery := `UPDATE conversations SET updated_at = $1 WHERE id = $2`
-	services.DB.Exec(updateConvQuery, time.Now(), conversationID)
+	updateConvQuery := `UPDATE conversations SET updated_at = ? WHERE id = ?`
+	dbase.Orm().Raw(updateConvQuery, time.Now(), conversationID)
 
 	// 推送通知到接收方（如果用户离线）
 	go func() {
@@ -126,7 +130,7 @@ func (c *MessageController) SendMessage() {
 			// 获取发送者用户名
 			sender, err := auth.GetUserByID(senderUserID)
 			if err != nil {
-				log.Printf("[SendMessage] 获取发送者信息失败: %v", err)
+				logs.Error("[SendMessage] 获取发送者信息失败: %v", err)
 				return
 			}
 
@@ -143,9 +147,9 @@ func (c *MessageController) SendMessage() {
 
 			err = pushManager.SendMessageNotification(req.RecipientUserID, sender.Username, messagePreview)
 			if err != nil {
-				log.Printf("[SendMessage] 推送通知失败: %v", err)
+				logs.Error("[SendMessage] 推送通知失败: %v", err)
 			} else {
-				log.Printf("[SendMessage] 推送通知已发送到用户 %d", req.RecipientUserID)
+				logs.Error("[SendMessage] 推送通知已发送到用户 %d", req.RecipientUserID)
 			}
 		}
 	}()
@@ -190,67 +194,64 @@ func (c *MessageController) GetConversations() {
 	conversationsQuery := `
 		SELECT 
 			c.id,
-			CASE WHEN c.user_1_id = $1 THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
+			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
 			u.username as contact_username,
 			u.avatar_url as contact_avatar,
 			c.updated_at,
 			(SELECT COUNT(*) FROM messages m 
 			 WHERE m.conversation_id = c.id 
-			 AND m.recipient_user_id = $1 
+			 AND m.recipient_user_id = ? 
 			 AND m.delivered_at IS NULL) as unread_count
 		FROM conversations c
 		LEFT JOIN users u ON (
-			CASE WHEN c.user_1_id = $1 THEN c.user_2_id ELSE c.user_1_id END = u.id
+			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
 		)
-		WHERE c.user_1_id = $1 OR c.user_2_id = $1
+		WHERE c.user_1_id = ? OR c.user_2_id = ?
 		ORDER BY c.updated_at DESC
-		LIMIT $2 OFFSET $3
+		LIMIT ? OFFSET ?
 	`
 
-	rows, err := services.DB.Query(conversationsQuery, userID, query.PageSize, offset)
+	var rows []orm.Params
+	_, err := dbase.Orm().Raw(conversationsQuery, userID, query.PageSize, offset).Values(&rows)
 	if err != nil {
-		log.Printf("[GetConversations]Failed to query conversations: %v", err)
+		logs.Error("[GetConversations]Failed to query conversations: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
 		return
 	}
-	defer rows.Close()
 
 	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
 	conversations := make([]dto.ConversationItem, 0)
-	for rows.Next() {
+	for _, row := range rows {
 		var item dto.ConversationItem
-		var updatedAt time.Time
-		var avatarURL sql.NullString
 
-		err := rows.Scan(
-			&item.ConversationID,
-			&item.ContactUserID,
-			&item.ContactUsername,
-			&avatarURL,
-			&updatedAt,
-			&item.UnreadCount,
-		)
-		if err != nil {
-			log.Printf("[GetConversations]Failed to scan row: %v", err)
-			continue
+		// 从 orm.Params 中读取数据
+		item.ConversationID, _ = row["conversation_id"].(int64)
+		item.ContactUserID, _ = row["contact_user_id"].(int64)
+		item.ContactUsername, _ = row["contact_username"].(string)
+
+		if avatar, ok := row["contact_avatar"].(string); ok {
+			item.ContactAvatar = avatar
 		}
 
-		if avatarURL.Valid {
-			item.ContactAvatar = avatarURL.String
+		if updatedAt, ok := row["updated_at"].(time.Time); ok {
+			item.LastActiveAt = updatedAt.Unix()
 		}
-		item.LastActiveAt = updatedAt.Unix()
+
+		if unreadCount, ok := row["unread_count"].(int64); ok {
+			item.UnreadCount = int(unreadCount)
+		}
 
 		// 获取最后一条消息
 		lastMessageQuery := `
 			SELECT encrypted_content, message_type
 			FROM messages
-			WHERE conversation_id = $1
+			WHERE conversation_id = ?
 			ORDER BY sent_at DESC
 			LIMIT 1
 		`
 		var encryptedContent []byte
 		var messageType int
-		err = services.DB.QueryRow(lastMessageQuery, item.ConversationID).Scan(&encryptedContent, &messageType)
+		err = dbase.Orm().Raw(lastMessageQuery, item.ConversationID).QueryRow(&encryptedContent, &messageType)
 		if err == nil {
 			item.LastMessage = base64.StdEncoding.EncodeToString(encryptedContent)
 			item.LastMessageType = messageType
@@ -261,8 +262,8 @@ func (c *MessageController) GetConversations() {
 
 	// 查询总数
 	var total int
-	countQuery := `SELECT COUNT(*) FROM conversations WHERE user_1_id = $1 OR user_2_id = $1`
-	services.DB.QueryRow(countQuery, userID).Scan(&total)
+	countQuery := `SELECT COUNT(*) FROM conversations WHERE user_1_id = ? OR user_2_id = ?`
+	dbase.Orm().Raw(countQuery, userID).QueryRow(&total)
 
 	c.Success(dto.ConversationListResp{
 		Conversations: conversations,
@@ -308,10 +309,10 @@ func (c *MessageController) GetMessages() {
 	checkQuery := `
 		SELECT EXISTS(
 			SELECT 1 FROM conversations 
-			WHERE id = $1 AND (user_1_id = $2 OR user_2_id = $2)
+			WHERE id = ? AND (user_1_id = ? OR user_2_id = ?)
 		)
 	`
-	services.DB.QueryRow(checkQuery, query.ConversationID, userID).Scan(&exists)
+	dbase.Orm().Raw(checkQuery, query.ConversationID, userID).QueryRow(&exists)
 	if !exists {
 		c.Error(conf.CONVERSATION_NOT_FOUND)
 		return
@@ -324,7 +325,7 @@ func (c *MessageController) GetMessages() {
 			encrypted_content, message_type, is_prekey_message,
 			sent_at, delivered_at, read_at
 		FROM messages
-		WHERE conversation_id = $1
+		WHERE conversation_id = ?
 	`
 
 	args := []interface{}{query.ConversationID}
@@ -340,9 +341,10 @@ func (c *MessageController) GetMessages() {
 	messagesQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
-	rows, err := services.DB.Query(messagesQuery, args...)
+	db, _ := services.GetDB()
+	rows, err := db.Query(messagesQuery, args...)
 	if err != nil {
-		log.Printf("[GetMessages]Failed to query messages: %v", err)
+		logs.Error("[GetMessages]Failed to query messages: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询消息失败")
 		return
 	}
@@ -369,7 +371,7 @@ func (c *MessageController) GetMessages() {
 			&readAt,
 		)
 		if err != nil {
-			log.Printf("[GetMessages]Failed to scan row: %v", err)
+			logs.Error("[GetMessages]Failed to scan row: %v", err)
 			continue
 		}
 
@@ -434,17 +436,17 @@ func (c *MessageController) UpdateMessageStatus() {
 	case "delivered":
 		updateQuery = `
 			UPDATE messages 
-			SET delivered_at = $1 
-			WHERE id = ANY($2) 
-			AND recipient_user_id = $3 
+			SET delivered_at = ? 
+			WHERE id = ANY(?) 
+			AND recipient_user_id = ? 
 			AND delivered_at IS NULL
 		`
 	case "read":
 		updateQuery = `
 			UPDATE messages 
-			SET read_at = $1, delivered_at = COALESCE(delivered_at, $1)
-			WHERE id = ANY($2) 
-			AND recipient_user_id = $3 
+			SET read_at = ?, delivered_at = COALESCE(delivered_at, ?)
+			WHERE id = ANY(?) 
+			AND recipient_user_id = ? 
 			AND read_at IS NULL
 		`
 	default:
@@ -452,9 +454,9 @@ func (c *MessageController) UpdateMessageStatus() {
 		return
 	}
 
-	result, err := services.DB.Exec(updateQuery, now, req.MessageIDs, userID)
+	result, err := dbase.Orm().Raw(updateQuery, now, req.MessageIDs, userID).Exec()
 	if err != nil {
-		log.Printf("[UpdateMessageStatus]Failed to update status: %v", err)
+		logs.Error("[UpdateMessageStatus]Failed to update status: %v", err)
 		c.Error(conf.SERVER_ERROR, "更新状态失败")
 		return
 	}
@@ -498,7 +500,7 @@ func (c *MessageController) PullNewMessages() {
 			encrypted_content, message_type, is_prekey_message,
 			sent_at, delivered_at, read_at
 		FROM messages
-		WHERE recipient_user_id = $1
+		WHERE recipient_user_id = ?
 	`
 
 	args := []interface{}{userID}
@@ -514,9 +516,10 @@ func (c *MessageController) PullNewMessages() {
 	messagesQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
 	args = append(args, query.Limit+1)
 
-	rows, err := services.DB.Query(messagesQuery, args...)
+	db, _ := services.GetDB()
+	rows, err := db.Query(messagesQuery, args...)
 	if err != nil {
-		log.Printf("[PullNewMessages]Failed to query messages: %v", err)
+		logs.Error("[PullNewMessages]Failed to query messages: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询消息失败")
 		return
 	}
@@ -543,7 +546,7 @@ func (c *MessageController) PullNewMessages() {
 			&readAt,
 		)
 		if err != nil {
-			log.Printf("[PullNewMessages]Failed to scan row: %v", err)
+			logs.Error("[PullNewMessages]Failed to scan row: %v", err)
 			continue
 		}
 

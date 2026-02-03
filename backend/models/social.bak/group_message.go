@@ -1,0 +1,252 @@
+package social
+
+import (
+	"encoding/base64"
+	"time"
+
+	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
+)
+
+// GroupMessage 群组消息模型
+type GroupMessage struct {
+	ID                int64     `orm:"pk;auto;column(id)" json:"id"`
+	GroupID           int64     `orm:"column(group_id);index" json:"group_id"`
+	FromUserID        int64     `orm:"column(from_user_id);index" json:"from_user_id"`
+	MessageType       int       `orm:"column(message_type);default(1)" json:"message_type"` // 1=文本, 2=图片, 3=文件, 4=语音, 5=视频, 6=系统消息
+	Ciphertext        string    `orm:"column(ciphertext);type(text)" json:"-"`              // Base64 编码存储
+	MessageKey        string    `orm:"column(message_key);size(100);unique" json:"message_key"`
+	EncryptedMetadata string    `orm:"column(encrypted_metadata);type(text);null" json:"-"`
+	IsRecalled        bool      `orm:"column(is_recalled);default(false)" json:"is_recalled"`
+	SentAt            time.Time `orm:"column(sent_at);auto_now_add;type(datetime)" json:"sent_at"`
+}
+
+// TableName 返回表名
+func (gm *GroupMessage) TableName() string {
+	return "group_messages"
+}
+
+// GroupMessageReadStatus 群组消息已读状态
+type GroupMessageReadStatus struct {
+	ID        int64     `orm:"pk;auto;column(id)" json:"id"`
+	GroupID   int64     `orm:"column(group_id);index" json:"group_id"`
+	MessageID int64     `orm:"column(message_id);index" json:"message_id"`
+	UserID    int64     `orm:"column(user_id);index" json:"user_id"`
+	ReadAt    time.Time `orm:"column(read_at);auto_now_add;type(datetime)" json:"read_at"`
+}
+
+// TableName 返回表名
+func (gmrs *GroupMessageReadStatus) TableName() string {
+	return "group_message_read_status"
+}
+
+func init() {
+	orm.RegisterModel(new(GroupMessage), new(GroupMessageReadStatus))
+}
+
+// ==========================================
+// 群组消息业务方法
+// ==========================================
+
+// CreateGroupMessage 创建群组消息
+func CreateGroupMessage(groupID, fromUserID int64, messageType int, ciphertext []byte, messageKey string, encryptedMetadata []byte) (*GroupMessage, error) {
+	o := orm.NewOrm()
+
+	// Base64 编码
+	ciphertextStr := base64.StdEncoding.EncodeToString(ciphertext)
+	metadataStr := ""
+	if len(encryptedMetadata) > 0 {
+		metadataStr = base64.StdEncoding.EncodeToString(encryptedMetadata)
+	}
+
+	message := &GroupMessage{
+		GroupID:           groupID,
+		FromUserID:        fromUserID,
+		MessageType:       messageType,
+		Ciphertext:        ciphertextStr,
+		MessageKey:        messageKey,
+		EncryptedMetadata: metadataStr,
+		IsRecalled:        false,
+	}
+
+	id, err := o.Insert(message)
+	if err != nil {
+		logs.Error("[GroupMessage] 创建群组消息失败: error=%v", err)
+		return nil, err
+	}
+	message.ID = id
+
+	logs.Info("[GroupMessage] 群组消息已创建: group=%d, from=%d, id=%d", groupID, fromUserID, id)
+	return message, nil
+}
+
+// GetGroupMessages 获取群组消息列表
+func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessage, error) {
+	o := orm.NewOrm()
+
+	var messages []*GroupMessage
+	_, err := o.QueryTable(new(GroupMessage)).
+		Filter("group_id", groupID).
+		Filter("is_recalled", false).
+		OrderBy("-sent_at").
+		Limit(limit).
+		Offset(offset).
+		All(&messages)
+
+	if err != nil {
+		logs.Error("[GroupMessage] 获取群组消息失败: error=%v", err)
+		return nil, err
+	}
+
+	return messages, nil
+}
+
+// GetGroupMessageByKey 根据 MessageKey 获取消息
+func GetGroupMessageByKey(messageKey string) (*GroupMessage, error) {
+	o := orm.NewOrm()
+
+	message := &GroupMessage{}
+	err := o.QueryTable(new(GroupMessage)).
+		Filter("message_key", messageKey).
+		One(message)
+
+	if err != nil {
+		if err == orm.ErrNoRows {
+			return nil, nil
+		}
+		logs.Error("[GroupMessage] 获取群组消息失败: error=%v", err)
+		return nil, err
+	}
+
+	return message, nil
+}
+
+// RecallGroupMessage 撤回群组消息
+func RecallGroupMessage(messageID, userID int64) error {
+	o := orm.NewOrm()
+
+	// 检查消息是否存在且是发送方
+	message := &GroupMessage{ID: messageID}
+	err := o.Read(message)
+	if err != nil {
+		logs.Error("[GroupMessage] 消息不存在: error=%v", err)
+		return err
+	}
+
+	if message.FromUserID != userID {
+		logs.Warn("[GroupMessage] 非消息发送方无法撤回: message=%d, user=%d", messageID, userID)
+		return orm.ErrNoRows // TODO: 返回自定义错误
+	}
+
+	// 更新撤回状态
+	_, err = o.QueryTable(new(GroupMessage)).
+		Filter("id", messageID).
+		Update(orm.Params{
+			"is_recalled": true,
+		})
+
+	if err != nil {
+		logs.Error("[GroupMessage] 撤回消息失败: error=%v", err)
+		return err
+	}
+
+	logs.Info("[GroupMessage] 消息已撤回: id=%d, user=%d", messageID, userID)
+	return nil
+}
+
+// MarkGroupMessageAsRead 标记群组消息为已读
+func MarkGroupMessageAsRead(groupID, messageID, userID int64) error {
+	o := orm.NewOrm()
+
+	// 检查是否已标记
+	exists, err := o.QueryTable(new(GroupMessageReadStatus)).
+		Filter("message_id", messageID).
+		Filter("user_id", userID).
+		Exist()
+
+	if err != nil {
+		logs.Error("[GroupMessage] 检查已读状态失败: error=%v", err)
+		return err
+	}
+
+	if exists {
+		return nil
+	}
+
+	// 插入已读记录
+	status := &GroupMessageReadStatus{
+		GroupID:   groupID,
+		MessageID: messageID,
+		UserID:    userID,
+	}
+
+	_, err = o.Insert(status)
+	if err != nil {
+		logs.Error("[GroupMessage] 标记已读失败: error=%v", err)
+		return err
+	}
+
+	return nil
+}
+
+// GetGroupMessageReadCount 获取群组消息已读人数
+func GetGroupMessageReadCount(messageID int64) (int64, error) {
+	o := orm.NewOrm()
+
+	count, err := o.QueryTable(new(GroupMessageReadStatus)).
+		Filter("message_id", messageID).
+		Count()
+
+	if err != nil {
+		logs.Error("[GroupMessage] 获取已读人数失败: error=%v", err)
+		return 0, err
+	}
+
+	return count, nil
+}
+
+// GetUnreadGroupMessagesCount 获取群组未读消息数
+func GetUnreadGroupMessagesCount(groupID, userID int64, since time.Time) (int64, error) {
+	o := orm.NewOrm()
+
+	// 查询在指定时间后的消息
+	var allMessages []*GroupMessage
+	_, err := o.QueryTable(new(GroupMessage)).
+		Filter("group_id", groupID).
+		Filter("sent_at__gt", since).
+		Filter("is_recalled", false).
+		All(&allMessages)
+
+	if err != nil {
+		logs.Error("[GroupMessage] 查询群组消息失败: error=%v", err)
+		return 0, err
+	}
+
+	// 查询已读的消息
+	var readStatuses []*GroupMessageReadStatus
+	_, err = o.QueryTable(new(GroupMessageReadStatus)).
+		Filter("group_id", groupID).
+		Filter("user_id", userID).
+		All(&readStatuses)
+
+	if err != nil {
+		logs.Error("[GroupMessage] 查询已读状态失败: error=%v", err)
+		return 0, err
+	}
+
+	// 构建已读消息 ID map
+	readMap := make(map[int64]bool)
+	for _, status := range readStatuses {
+		readMap[status.MessageID] = true
+	}
+
+	// 计算未读数量
+	unreadCount := int64(0)
+	for _, msg := range allMessages {
+		if msg.FromUserID != userID && !readMap[msg.ID] {
+			unreadCount++
+		}
+	}
+
+	return unreadCount, nil
+}

@@ -1,242 +1,54 @@
 package services
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
-	"fmt"
-	"strings"
-	"time"
+	"secure-chat/services/push"
+	"std-library-slim/dbase"
+	"std-library-slim/json"
+	"std-library-slim/redis"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/beego/beego/v2/server/web"
-	"github.com/go-redis/redis/v8"
-	_ "github.com/lib/pq"
-
-	"secure-chat/services/push"
 )
 
-// 全局数据库连接
-var (
-	DB          *sql.DB
-	RedisClient *redis.Client
-	redisCtx    = context.Background()
-)
-
-// PostgresConfig PostgreSQL 配置结构
-type PostgresConfig struct {
-	AliasName         string `json:"AliasName"`
-	DriverName        string `json:"DriverName"`
-	Host              string `json:"Host"`
-	Port              string `json:"Port"`
-	User              string `json:"User"`
-	Password          string `json:"Password"`
-	DBName            string `json:"DBName"`
-	SslMode           string `json:"SslMode"`
-	MaxIdleConnes     int    `json:"MaxIdleConnes"`
-	MaxOpenConnes     int    `json:"MaxOpenConnes"`
-	MaxLifeTimeConnes int    `json:"MaxLifeTimeConnes"`
-	OrmDebug          bool   `json:"OrmDebug"`
-}
-
-// RedisConfig Redis 配置结构
-type RedisConfig struct {
-	AliasName    string   `json:"AliasName"`
-	IsCluster    bool     `json:"IsCluster"`
-	Addrs        []string `json:"Addrs"`
-	Network      string   `json:"Network"`
-	Username     string   `json:"Username"`
-	Password     string   `json:"Password"`
-	DB           int      `json:"DB"`
-	PoolSize     int      `json:"PoolSize"`
-	MinIdleConns int      `json:"MinIdleConns"`
-}
-
-// InitPostgreSQL 初始化 PostgreSQL
-func InitPostgreSQL() {
-	configStr := web.AppConfig.DefaultString("POSTGRES_CONFIG", "")
-	if configStr == "" {
-		logs.Error("[InitPostgreSQL] POSTGRES_CONFIG not found in app.conf")
-		panic("POSTGRES_CONFIG not configured")
-	}
-
-	var config PostgresConfig
-	err := json.Unmarshal([]byte(configStr), &config)
+// InitMySQL 初始化 MySQL
+func InitMySQL() {
+	opt := dbase.Opt{}
+	err := json.ParseE(web.AppConfig.DefaultString("MYSQL_CONFIG", ""), &opt)
 	if err != nil {
-		logs.Error("[InitPostgreSQL] Failed to parse POSTGRES_CONFIG: %v", err)
+		logs.Error("Failed to init MySQL: %v", err)
 		panic(err)
 	}
-
-	if err := initPostgres(&config); err != nil {
-		logs.Error("[InitPostgreSQL] Failed to initialize: %v", err)
-		panic(err)
-	}
-
-	// 初始化 Beego ORM
-	if err := initBeegoORM(&config); err != nil {
-		logs.Error("[InitPostgreSQL] Failed to initialize ORM: %v", err)
-		panic(err)
-	}
+	dbase.Init(&opt)
 }
 
-// initPostgres 初始化 PostgreSQL 连接
-func initPostgres(c *PostgresConfig) error {
-	// 设置默认值
-	if c.SslMode == "" {
-		c.SslMode = "disable"
-	}
-	if c.MaxIdleConnes == 0 {
-		c.MaxIdleConnes = 5
-	}
-	if c.MaxOpenConnes == 0 {
-		c.MaxOpenConnes = 25
-	}
-
-	// 构建连接字符串
-	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-		c.Host, c.Port, c.User, c.Password, c.DBName, c.SslMode)
-
-	var err error
-	DB, err = sql.Open("postgres", connStr)
-	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
-	}
-
-	// 测试连接
-	if err = DB.Ping(); err != nil {
-		return fmt.Errorf("failed to ping database: %w", err)
-	}
-
-	// 设置连接池参数
-	DB.SetMaxOpenConns(c.MaxOpenConnes)
-	DB.SetMaxIdleConns(c.MaxIdleConnes)
-	if c.MaxLifeTimeConnes > 0 {
-		DB.SetConnMaxLifetime(time.Duration(c.MaxLifeTimeConnes) * time.Second)
-	}
-
-	logs.Info("[PostgreSQL] Connected successfully to %s:%s/%s", c.Host, c.Port, c.DBName)
-	return nil
-}
-
-// initBeegoORM 初始化 Beego ORM
-func initBeegoORM(c *PostgresConfig) error {
-	// 注册数据库驱动
-	dataSource := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
-		c.Host, c.Port, c.User, c.Password, c.DBName, c.SslMode)
-
-	err := orm.RegisterDataBase(c.AliasName, "postgres", dataSource)
-	if err != nil {
-		return fmt.Errorf("failed to register database: %w", err)
-	}
-
-	// 设置调试模式
-	if c.OrmDebug {
-		orm.Debug = true
-	}
-
-	// 设置最大连接数
-	orm.SetMaxIdleConns(c.AliasName, c.MaxIdleConnes)
-	orm.SetMaxOpenConns(c.AliasName, c.MaxOpenConnes)
-
-	logs.Info("[Beego ORM] Initialized successfully")
-	return nil
-}
-
-// ClosePostgreSQL 关闭 PostgreSQL 连接
-func ClosePostgreSQL() {
-	if DB != nil {
-		DB.Close()
-		logs.Info("[PostgreSQL] Connection closed")
-	}
-}
-
-// InitRedis 初始化 Redis
+// InitRedis 初始化Redis
 func InitRedis() {
-	configStr := web.AppConfig.DefaultString("REDIS_CONFIG", "")
-	if configStr == "" {
-		logs.Error("[InitRedis] REDIS_CONFIG not found in app.conf")
-		panic("REDIS_CONFIG not configured")
-	}
-
-	var config RedisConfig
-	err := json.Unmarshal([]byte(configStr), &config)
+	opt := redis.Opt{}
+	err := json.ParseE(web.AppConfig.DefaultString("REDIS_CONFIG", ""), &opt)
 	if err != nil {
-		logs.Error("[InitRedis] Failed to parse REDIS_CONFIG: %v", err)
+		logs.Error("Failed to init Redis: %v", err)
 		panic(err)
 	}
-
-	if err := initRedis(&config); err != nil {
-		logs.Error("[InitRedis] Failed to initialize: %v", err)
-		panic(err)
-	}
+	redis.Init(&opt)
 }
 
-// initRedis 初始化 Redis 连接
-func initRedis(c *RedisConfig) error {
-	// 设置默认值
-	if c.PoolSize == 0 {
-		c.PoolSize = 10
-	}
-	if c.MinIdleConns == 0 {
-		c.MinIdleConns = 5
-	}
-	if len(c.Addrs) == 0 {
-		return fmt.Errorf("redis address is required")
-	}
-
-	// 判断是否为集群模式
-	if c.IsCluster {
-		// 集群模式
-		clusterClient := redis.NewClusterClient(&redis.ClusterOptions{
-			Addrs:        c.Addrs,
-			Username:     c.Username,
-			Password:     c.Password,
-			PoolSize:     c.PoolSize,
-			MinIdleConns: c.MinIdleConns,
-		})
-
-		// 测试连接
-		_, err := clusterClient.Ping(redisCtx).Result()
-		if err != nil {
-			return fmt.Errorf("failed to connect to Redis cluster: %w", err)
-		}
-
-		logs.Warn("[Redis] Cluster mode not fully supported yet")
-		return fmt.Errorf("cluster mode not supported")
-	}
-
-	// 单机模式
-	RedisClient = redis.NewClient(&redis.Options{
-		Addr:         c.Addrs[0],
-		Username:     c.Username,
-		Password:     c.Password,
-		DB:           c.DB,
-		PoolSize:     c.PoolSize,
-		MinIdleConns: c.MinIdleConns,
-	})
-
-	// 测试连接
-	_, err := RedisClient.Ping(redisCtx).Result()
-	if err != nil {
-		return fmt.Errorf("failed to connect to Redis: %w", err)
-	}
-
-	logs.Info("[Redis] Connected successfully to %s (DB: %d)", strings.Join(c.Addrs, ","), c.DB)
-	return nil
+// CloseMySQL 关闭 MySQL 连接
+func CloseMySQL() {
+	// Beego ORM 会自动管理连接池
+	logs.Info("[MySQL] Connection pool managed by Beego ORM")
 }
 
 // CloseRedis 关闭 Redis 连接
 func CloseRedis() {
-	if RedisClient != nil {
-		RedisClient.Close()
-		logs.Info("[Redis] Connection closed")
-	}
+	// redis.RDB() 返回的是全局管理的客户端，无需手动关闭
+	logs.Info("[Redis] Connection pool managed by std-library-slim")
 }
 
-// GetRedisContext 获取 Redis context
-func GetRedisContext() context.Context {
-	return redisCtx
+// GetDB 获取底层 *sql.DB（仅用于复杂多行查询，其他场景请使用 dbase.Orm()）
+func GetDB() (*sql.DB, error) {
+	return orm.GetDB("default")
 }
 
 // InitPushService 初始化推送服务
