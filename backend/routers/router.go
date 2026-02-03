@@ -64,20 +64,42 @@ func init() {
 			web.NSRouter("/check-online/:user_id", &api.WebSocketController{}, "get:CheckOnline"),
 		),
 
-		// TODO: Phase 5+ 功能路由（待实现）
-		// 用户路由（需要 token）
-		// web.NSNamespace("/users",
-		// 	web.NSRouter("/:user_id", &api.UserController{}, "get:GetUser"),
-		// 	web.NSRouter("/:user_id", &api.UserController{}, "put:UpdateUser"),
-		// ),
+		// 好友关系路由（Phase 5 - 已实现）
+		web.NSNamespace("/friends",
+			web.NSRouter("/request", &api.FriendController{}, "post:SendFriendRequest"),
+			web.NSRouter("/accept", &api.FriendController{}, "post:AcceptFriendRequest"),
+			web.NSRouter("/reject", &api.FriendController{}, "post:RejectFriendRequest"),
+			web.NSRouter("/delete", &api.FriendController{}, "delete:DeleteFriend"),
+			web.NSRouter("/block", &api.FriendController{}, "post:BlockFriend"),
+			web.NSRouter("/unblock", &api.FriendController{}, "post:UnblockFriend"),
+			web.NSRouter("/list", &api.FriendController{}, "get:GetFriendList"),
+			web.NSRouter("/requests", &api.FriendController{}, "get:GetPendingRequests"),
+			web.NSRouter("/status", &api.FriendController{}, "get:CheckFriendStatus"),
+		),
 
-		// 群组路由
-		// web.NSNamespace("/groups",
-		// 	web.NSRouter("/", &api.GroupController{}, "post:CreateGroup"),
-		// 	web.NSRouter("/:group_id", &api.GroupController{}, "get:GetGroup"),
-		// 	web.NSRouter("/:group_id/messages", &api.GroupController{}, "get:GetGroupMessages"),
-		// 	web.NSRouter("/:group_id/messages", &api.GroupController{}, "post:SendGroupMessage"),
-		// ),
+		// 群组路由（Phase 5 - 已实现）
+		web.NSNamespace("/groups",
+			// 群组管理
+			web.NSRouter("/create", &api.GroupController{}, "post:CreateGroup"),
+			web.NSRouter("/info", &api.GroupController{}, "get:GetGroup"),
+			web.NSRouter("/update", &api.GroupController{}, "put:UpdateGroup"),
+			web.NSRouter("/delete", &api.GroupController{}, "delete:DeleteGroup"),
+			web.NSRouter("/list", &api.GroupController{}, "get:GetUserGroups"),
+			// 群组成员
+			web.NSRouter("/join", &api.GroupController{}, "post:JoinGroup"),
+			web.NSRouter("/leave", &api.GroupController{}, "post:LeaveGroup"),
+			web.NSRouter("/members", &api.GroupController{}, "get:GetGroupMembers"),
+			web.NSRouter("/invite", &api.GroupController{}, "post:InviteMember"),
+			web.NSRouter("/remove-member", &api.GroupController{}, "post:RemoveMember"),
+			web.NSRouter("/update-role", &api.GroupController{}, "post:UpdateMemberRole"),
+			web.NSRouter("/mute-member", &api.GroupController{}, "post:MuteMember"),
+			web.NSRouter("/unmute-member", &api.GroupController{}, "post:UnmuteMember"),
+			// 群组消息
+			web.NSRouter("/messages/send", &api.GroupController{}, "post:SendGroupMessage"),
+			web.NSRouter("/messages/list", &api.GroupController{}, "get:GetGroupMessages"),
+			web.NSRouter("/messages/recall", &api.GroupController{}, "post:RecallGroupMessage"),
+			web.NSRouter("/messages/mark-read", &api.GroupController{}, "post:MarkGroupMessageAsRead"),
+		),
 	)
 
 	web.AddNamespace(ns)

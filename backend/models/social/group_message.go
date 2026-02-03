@@ -159,15 +159,10 @@ func MarkGroupMessageAsRead(groupID, messageID, userID int64) error {
 	o := orm.NewOrm()
 
 	// 检查是否已标记
-	exists, err := o.QueryTable(new(GroupMessageReadStatus)).
+	exists := o.QueryTable(new(GroupMessageReadStatus)).
 		Filter("message_id", messageID).
 		Filter("user_id", userID).
 		Exist()
-
-	if err != nil {
-		logs.Error("[GroupMessage] 检查已读状态失败: error=%v", err)
-		return err
-	}
 
 	if exists {
 		return nil
@@ -180,7 +175,7 @@ func MarkGroupMessageAsRead(groupID, messageID, userID int64) error {
 		UserID:    userID,
 	}
 
-	_, err = o.Insert(status)
+	_, err := o.Insert(status)
 	if err != nil {
 		logs.Error("[GroupMessage] 标记已读失败: error=%v", err)
 		return err

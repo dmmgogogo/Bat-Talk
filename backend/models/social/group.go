@@ -377,8 +377,6 @@ func UnmuteGroupMember(groupID, userID int64) error {
 
 // IsMuted 检查成员是否被禁言
 func IsMuted(groupID, userID int64) bool {
-	o := orm.NewOrm()
-
 	member, err := GetGroupMember(groupID, userID)
 	if err != nil || member == nil {
 		return false

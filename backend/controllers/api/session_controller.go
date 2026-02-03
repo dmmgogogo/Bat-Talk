@@ -1,7 +1,7 @@
 package api
 
 import (
-	"database/sql"
+	"github.com/beego/beego/v2/client/orm"
 	"encoding/base64"
 	"std-library-slim/dbase"
 	"time"
@@ -80,12 +80,11 @@ func (c *SessionController) CreateSession() {
 	`
 	err = dbase.Orm().Raw(convQuery, userID, req.ContactUserID).QueryRow(&conversationID)
 
-	if err == sql.ErrNoRows {
+	if err == orm.ErrNoRows {
 		// 创建新会话
 		insertConvQuery := `
 			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?)
-			RETURNING id
 		`
 		now := time.Now()
 		err = dbase.Orm().Raw(insertConvQuery, userID, req.ContactUserID, now, now).QueryRow(&conversationID)
@@ -110,7 +109,6 @@ func (c *SessionController) CreateSession() {
 			session_data, is_active, created_at, updated_at
 		)
 		VALUES (?, ?, ?, ?, ?, true, ?, ?)
-		RETURNING id
 	`
 
 	var sessionID int64
@@ -180,7 +178,7 @@ func (c *SessionController) GetSession() {
 
 	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(&session)
 
-	if err == sql.ErrNoRows {
+	if err == orm.ErrNoRows {
 		c.Success(dto.GetSessionResp{
 			Session: nil,
 			Exists:  false,

@@ -1,0 +1,766 @@
+package api
+
+import (
+	"encoding/base64"
+	"fmt"
+	"secure-chat/conf"
+	"secure-chat/models/social"
+	"time"
+
+	"github.com/beego/beego/v2/core/logs"
+)
+
+// GroupController 群组控制器
+type GroupController struct {
+	BaseController
+}
+
+// CreateGroup 创建群组
+// @Title 创建群组
+// @Description 创建新群组
+// @Param body body object true "请求参数 {group_name: string, description: string, avatar: string, is_private: bool, max_members: int}"
+// @Success 200 {object} map[string]interface{} "创建成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/create [post]
+func (c *GroupController) CreateGroup() {
+	var req struct {
+		GroupName   string `json:"group_name" valid:"Required"`
+		Description string `json:"description"`
+		Avatar      string `json:"avatar"`
+		IsPrivate   bool   `json:"is_private"`
+		MaxMembers  int    `json:"max_members"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 创建群组
+	group, err := social.CreateGroup(userID, req.GroupName, req.Description, req.Avatar, req.IsPrivate, req.MaxMembers)
+	if err != nil {
+		logs.Error("[GroupController] 创建群组失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建群组失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"group": group,
+	})
+}
+
+// GetGroup 获取群组信息
+// @Title 获取群组信息
+// @Description 获取指定群组的详细信息
+// @Param group_id query int64 true "群组ID"
+// @Success 200 {object} map[string]interface{} "群组信息"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/info [get]
+func (c *GroupController) GetGroup() {
+	groupID, err := c.GetInt64("group_id")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群组成员
+	if !social.IsGroupMember(groupID, userID) {
+		c.Error(conf.FORBIDDEN, "无权查看此群组")
+		return
+	}
+
+	// 获取群组信息
+	group, err := social.GetGroupByID(groupID)
+	if err != nil {
+		logs.Error("[GroupController] 获取群组信息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取群组信息失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"group": group,
+	})
+}
+
+// UpdateGroup 更新群组信息
+// @Title 更新群组信息
+// @Description 更新群组名称、描述或头像
+// @Param body body object true "请求参数 {group_id: int64, group_name: string, description: string, avatar: string}"
+// @Success 200 {object} map[string]interface{} "更新成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/update [put]
+func (c *GroupController) UpdateGroup() {
+	var req struct {
+		GroupID     int64  `json:"group_id" valid:"Required"`
+		GroupName   string `json:"group_name"`
+		Description string `json:"description"`
+		Avatar      string `json:"avatar"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是管理员
+	if !social.IsGroupAdmin(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅管理员可以修改群组信息")
+		return
+	}
+
+	// 更新群组信息
+	err := social.UpdateGroup(req.GroupID, req.GroupName, req.Description, req.Avatar)
+	if err != nil {
+		logs.Error("[GroupController] 更新群组失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "更新群组失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "群组信息已更新",
+	})
+}
+
+// DeleteGroup 解散群组
+// @Title 解散群组
+// @Description 删除群组（仅群主可操作）
+// @Param body body object true "请求参数 {group_id: int64}"
+// @Success 200 {object} map[string]interface{} "删除成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/delete [delete]
+func (c *GroupController) DeleteGroup() {
+	var req struct {
+		GroupID int64 `json:"group_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群主
+	if !social.IsGroupOwner(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅群主可以解散群组")
+		return
+	}
+
+	// 删除群组
+	err := social.DeleteGroup(req.GroupID)
+	if err != nil {
+		logs.Error("[GroupController] 删除群组失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "删除群组失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "群组已解散",
+	})
+}
+
+// GetUserGroups 获取用户加入的群组列表
+// @Title 获取用户群组列表
+// @Description 获取当前用户加入的所有群组
+// @Success 200 {object} map[string]interface{} "群组列表"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/list [get]
+func (c *GroupController) GetUserGroups() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 获取用户群组列表
+	groups, err := social.GetUserGroups(userID)
+	if err != nil {
+		logs.Error("[GroupController] 获取用户群组失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取用户群组失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"groups": groups,
+		"total":  len(groups),
+	})
+}
+
+// JoinGroup 加入群组
+// @Title 加入群组
+// @Description 通过邀请码加入群组
+// @Param body body object true "请求参数 {invite_code: string} 或 {group_id: int64}"
+// @Success 200 {object} map[string]interface{} "加入成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/join [post]
+func (c *GroupController) JoinGroup() {
+	var req struct {
+		GroupID    int64  `json:"group_id"`
+		InviteCode string `json:"invite_code"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 如果提供了邀请码，通过邀请码查找群组
+	// TODO: 实现邀请码查询逻辑
+
+	// 添加成员
+	err := social.AddGroupMember(req.GroupID, userID, social.RoleMember, "")
+	if err != nil {
+		logs.Error("[GroupController] 加入群组失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "加入群组失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已加入群组",
+	})
+}
+
+// LeaveGroup 退出群组
+// @Title 退出群组
+// @Description 退出指定群组
+// @Param body body object true "请求参数 {group_id: int64}"
+// @Success 200 {object} map[string]interface{} "退出成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/leave [post]
+func (c *GroupController) LeaveGroup() {
+	var req struct {
+		GroupID int64 `json:"group_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 群主不能退出群组，需要先转让群主或解散群组
+	if social.IsGroupOwner(req.GroupID, userID) {
+		c.Error(conf.PARAMS_ERROR, "群主不能退出群组，请先转让群主或解散群组")
+		return
+	}
+
+	// 移除成员
+	err := social.RemoveGroupMember(req.GroupID, userID)
+	if err != nil {
+		logs.Error("[GroupController] 退出群组失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "退出群组失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已退出群组",
+	})
+}
+
+// GetGroupMembers 获取群组成员列表
+// @Title 获取群组成员列表
+// @Description 获取指定群组的所有成员
+// @Param group_id query int64 true "群组ID"
+// @Success 200 {object} map[string]interface{} "成员列表"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/members [get]
+func (c *GroupController) GetGroupMembers() {
+	groupID, err := c.GetInt64("group_id")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群组成员
+	if !social.IsGroupMember(groupID, userID) {
+		c.Error(conf.FORBIDDEN, "无权查看群组成员")
+		return
+	}
+
+	// 获取群组成员
+	members, err := social.GetGroupMembers(groupID)
+	if err != nil {
+		logs.Error("[GroupController] 获取群组成员失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取群组成员失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"members": members,
+		"total":   len(members),
+	})
+}
+
+// InviteMember 邀请成员加入群组
+// @Title 邀请成员
+// @Description 邀请用户加入群组
+// @Param body body object true "请求参数 {group_id: int64, user_id: int64}"
+// @Success 200 {object} map[string]interface{} "邀请成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/invite [post]
+func (c *GroupController) InviteMember() {
+	var req struct {
+		GroupID int64 `json:"group_id" valid:"Required"`
+		UserID  int64 `json:"user_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群组成员（或管理员，根据需求调整）
+	if !social.IsGroupMember(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "无权邀请成员")
+		return
+	}
+
+	// 添加成员
+	err := social.AddGroupMember(req.GroupID, req.UserID, social.RoleMember, "")
+	if err != nil {
+		logs.Error("[GroupController] 邀请成员失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "邀请成员失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已邀请成员加入群组",
+	})
+}
+
+// RemoveMember 移除群组成员
+// @Title 移除群组成员
+// @Description 移除指定成员（管理员权限）
+// @Param body body object true "请求参数 {group_id: int64, user_id: int64}"
+// @Success 200 {object} map[string]interface{} "移除成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/remove-member [post]
+func (c *GroupController) RemoveMember() {
+	var req struct {
+		GroupID int64 `json:"group_id" valid:"Required"`
+		UserID  int64 `json:"user_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是管理员
+	if !social.IsGroupAdmin(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅管理员可以移除成员")
+		return
+	}
+
+	// 移除成员
+	err := social.RemoveGroupMember(req.GroupID, req.UserID)
+	if err != nil {
+		logs.Error("[GroupController] 移除成员失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "移除成员失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已移除群组成员",
+	})
+}
+
+// UpdateMemberRole 更新成员角色
+// @Title 更新成员角色
+// @Description 设置成员角色（群主/管理员/普通成员）
+// @Param body body object true "请求参数 {group_id: int64, user_id: int64, role: string}"
+// @Success 200 {object} map[string]interface{} "更新成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/update-role [post]
+func (c *GroupController) UpdateMemberRole() {
+	var req struct {
+		GroupID int64  `json:"group_id" valid:"Required"`
+		UserID  int64  `json:"user_id" valid:"Required"`
+		Role    string `json:"role" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 仅群主可以设置角色
+	if !social.IsGroupOwner(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅群主可以设置成员角色")
+		return
+	}
+
+	// 更新成员角色
+	role := social.MemberRole(req.Role)
+	err := social.UpdateMemberRole(req.GroupID, req.UserID, role)
+	if err != nil {
+		logs.Error("[GroupController] 更新成员角色失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "更新成员角色失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已更新成员角色",
+	})
+}
+
+// MuteMember 禁言成员
+// @Title 禁言成员
+// @Description 禁言群组成员指定时长（管理员权限）
+// @Param body body object true "请求参数 {group_id: int64, user_id: int64, duration_minutes: int}"
+// @Success 200 {object} map[string]interface{} "禁言成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/mute-member [post]
+func (c *GroupController) MuteMember() {
+	var req struct {
+		GroupID         int64 `json:"group_id" valid:"Required"`
+		UserID          int64 `json:"user_id" valid:"Required"`
+		DurationMinutes int   `json:"duration_minutes" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是管理员
+	if !social.IsGroupAdmin(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅管理员可以禁言成员")
+		return
+	}
+
+	// 计算禁言结束时间
+	mutedUntil := time.Now().Add(time.Duration(req.DurationMinutes) * time.Minute)
+
+	// 禁言成员
+	err := social.MuteGroupMember(req.GroupID, req.UserID, mutedUntil)
+	if err != nil {
+		logs.Error("[GroupController] 禁言成员失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "禁言成员失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg":         "已禁言成员",
+		"muted_until": mutedUntil,
+	})
+}
+
+// UnmuteMember 取消禁言
+// @Title 取消禁言
+// @Description 取消成员禁言状态
+// @Param body body object true "请求参数 {group_id: int64, user_id: int64}"
+// @Success 200 {object} map[string]interface{} "取消禁言成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/unmute-member [post]
+func (c *GroupController) UnmuteMember() {
+	var req struct {
+		GroupID int64 `json:"group_id" valid:"Required"`
+		UserID  int64 `json:"user_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是管理员
+	if !social.IsGroupAdmin(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅管理员可以取消禁言")
+		return
+	}
+
+	// 取消禁言
+	err := social.UnmuteGroupMember(req.GroupID, req.UserID)
+	if err != nil {
+		logs.Error("[GroupController] 取消禁言失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "取消禁言失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已取消禁言",
+	})
+}
+
+// SendGroupMessage 发送群组消息
+// @Title 发送群组消息
+// @Description 向群组发送加密消息
+// @Param body body object true "请求参数 {group_id: int64, message_type: int, encrypted_content: string, encrypted_metadata: string}"
+// @Success 200 {object} map[string]interface{} "发送成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/messages/send [post]
+func (c *GroupController) SendGroupMessage() {
+	var req struct {
+		GroupID           int64  `json:"group_id" valid:"Required"`
+		MessageType       int    `json:"message_type" valid:"Required"`
+		EncryptedContent  string `json:"encrypted_content" valid:"Required"`
+		EncryptedMetadata string `json:"encrypted_metadata"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群组成员
+	if !social.IsGroupMember(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+
+	// 检查是否被禁言
+	if social.IsMuted(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "您已被禁言，无法发送消息")
+		return
+	}
+
+	// 解码 Base64 内容
+	ciphertext, err := base64.StdEncoding.DecodeString(req.EncryptedContent)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "加密内容格式错误")
+		return
+	}
+
+	var metadata []byte
+	if req.EncryptedMetadata != "" {
+		metadata, err = base64.StdEncoding.DecodeString(req.EncryptedMetadata)
+		if err != nil {
+			c.Error(conf.PARAMS_ERROR, "加密元数据格式错误")
+			return
+		}
+	}
+
+	// 生成消息 key
+	messageKey := fmt.Sprintf("group-%d-%d-%d", req.GroupID, userID, time.Now().UnixNano())
+
+	// 创建群组消息
+	message, err := social.CreateGroupMessage(req.GroupID, userID, req.MessageType, ciphertext, messageKey, metadata)
+	if err != nil {
+		logs.Error("[GroupController] 发送群组消息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "发送消息失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"message": message,
+	})
+}
+
+// GetGroupMessages 获取群组消息
+// @Title 获取群组消息
+// @Description 获取群组消息列表
+// @Param group_id query int64 true "群组ID"
+// @Param limit query int false "每页数量(默认20)"
+// @Param offset query int false "偏移量(默认0)"
+// @Success 200 {object} map[string]interface{} "消息列表"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/messages/list [get]
+func (c *GroupController) GetGroupMessages() {
+	groupID, err := c.GetInt64("group_id")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群组成员
+	if !social.IsGroupMember(groupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+
+	limit, _ := c.GetInt("limit", 20)
+	offset, _ := c.GetInt("offset", 0)
+
+	// 获取群组消息
+	messages, err := social.GetGroupMessages(groupID, limit, offset)
+	if err != nil {
+		logs.Error("[GroupController] 获取群组消息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取群组消息失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"messages": messages,
+		"total":    len(messages),
+	})
+}
+
+// RecallGroupMessage 撤回群组消息
+// @Title 撤回群组消息
+// @Description 撤回自己发送的群组消息
+// @Param body body object true "请求参数 {message_id: int64}"
+// @Success 200 {object} map[string]interface{} "撤回成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/messages/recall [post]
+func (c *GroupController) RecallGroupMessage() {
+	var req struct {
+		MessageID int64 `json:"message_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 撤回消息
+	err := social.RecallGroupMessage(req.MessageID, userID)
+	if err != nil {
+		logs.Error("[GroupController] 撤回群组消息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "撤回消息失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "消息已撤回",
+	})
+}
+
+// MarkGroupMessageAsRead 标记群组消息为已读
+// @Title 标记群组消息为已读
+// @Description 标记群组消息为已读状态
+// @Param body body object true "请求参数 {group_id: int64, message_id: int64}"
+// @Success 200 {object} map[string]interface{} "标记成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 500 {object} map[string]interface{} "服务器错误"
+// @router /api/v1/groups/messages/mark-read [post]
+func (c *GroupController) MarkGroupMessageAsRead() {
+	var req struct {
+		GroupID   int64 `json:"group_id" valid:"Required"`
+		MessageID int64 `json:"message_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 标记已读
+	err := social.MarkGroupMessageAsRead(req.GroupID, req.MessageID, userID)
+	if err != nil {
+		logs.Error("[GroupController] 标记消息已读失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "标记已读失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"msg": "已标记为已读",
+	})
+}

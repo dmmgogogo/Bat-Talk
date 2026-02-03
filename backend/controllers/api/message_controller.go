@@ -1,11 +1,12 @@
 package api
 
 import (
-	"github.com/beego/beego/v2/core/logs"
 	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"time"
+
+	"github.com/beego/beego/v2/core/logs"
 
 	"std-library-slim/dbase"
 
@@ -65,12 +66,11 @@ func (c *MessageController) SendMessage() {
 	`
 	err = dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID).QueryRow(&conversationID)
 
-	if err == sql.ErrNoRows {
+	if err == orm.ErrNoRows {
 		// 创建新会话
 		insertConvQuery := `
 			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?)
-			RETURNING id
 		`
 		now := time.Now()
 		err = dbase.Orm().Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).QueryRow(&conversationID)
@@ -97,7 +97,6 @@ func (c *MessageController) SendMessage() {
 			is_prekey_message, sent_at, created_at
 		)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?0, ?1)
-		RETURNING id, sent_at
 	`
 
 	var messageID int64
