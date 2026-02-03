@@ -122,7 +122,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               } else if (value == 'debug') {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => const DebugTokenScreen()),
+                  MaterialPageRoute(
+                      builder: (context) => const DebugTokenScreen()),
                 );
               }
             },
@@ -146,6 +147,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     '暂无会话',
                     style: theme.textTheme.titleMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '开始聊天吧！',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color:
+                          theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
                     ),
                   ),
                 ],

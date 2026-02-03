@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/base64"
+	"strings"
 	"fmt"
 	"time"
 
@@ -64,7 +65,7 @@ func (c *MessageController) SendMessage() {
 		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
 		LIMIT 1
 	`
-	err = dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID).QueryRow(&conversationID)
+	err = dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID, req.RecipientUserID, senderUserID).QueryRow(&conversationID)
 
 	if err == orm.ErrNoRows {
 		// 创建新会话
@@ -92,7 +93,7 @@ func (c *MessageController) SendMessage() {
 	insertMessageQuery := `
 		INSERT INTO messages (
 			conversation_id, sender_user_id, sender_device_id, 
-			recipient_user_id, recipient_device_id,
+			to_user_id, to_device_id,
 			encrypted_content, message_type, message_key, 
 			is_prekey_message, sent_at, created_at
 		)
@@ -199,8 +200,8 @@ func (c *MessageController) GetConversations() {
 			c.updated_at,
 			(SELECT COUNT(*) FROM messages m 
 			 WHERE m.conversation_id = c.id 
-			 AND m.recipient_user_id = ? 
-			 AND m.delivered_at IS NULL) as unread_count
+			 AND m.to_user_id = ? 
+			 AND m.read_at IS NULL) as unread_count
 		FROM conversations c
 		LEFT JOIN users u ON (
 			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
@@ -211,7 +212,7 @@ func (c *MessageController) GetConversations() {
 	`
 
 	var rows []orm.Params
-	_, err := dbase.Orm().Raw(conversationsQuery, userID, query.PageSize, offset).Values(&rows)
+	_, err := dbase.Orm().Raw(conversationsQuery, userID, userID, userID, userID, userID, query.PageSize, offset).Values(&rows)
 	if err != nil {
 		logs.Error("[GetConversations]Failed to query conversations: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
@@ -322,7 +323,7 @@ func (c *MessageController) GetMessages() {
 		SELECT 
 			id, message_key, sender_user_id, sender_device_id,
 			encrypted_content, message_type, is_prekey_message,
-			sent_at, delivered_at, read_at
+			sent_at, read_at, read_at
 		FROM messages
 		WHERE conversation_id = ?
 	`
@@ -431,29 +432,46 @@ func (c *MessageController) UpdateMessageStatus() {
 	var updateQuery string
 	var updatedCount int64
 
+	// MySQL: 构建 IN 子句占位符
+	placeholders := make([]string, len(req.MessageIDs))
+	for i := range placeholders {
+		placeholders[i] = "?"
+	}
+	inClause := strings.Join(placeholders, ",")
+
 	switch req.Status {
 	case "delivered":
-		updateQuery = `
+		updateQuery = fmt.Sprintf(`
 			UPDATE messages 
-			SET delivered_at = ? 
-			WHERE id = ANY(?) 
-			AND recipient_user_id = ? 
-			AND delivered_at IS NULL
-		`
-	case "read":
-		updateQuery = `
-			UPDATE messages 
-			SET read_at = ?, delivered_at = COALESCE(delivered_at, ?)
-			WHERE id = ANY(?) 
-			AND recipient_user_id = ? 
+			SET read_at = ? 
+			WHERE id IN (%s) 
+			AND to_user_id = ? 
 			AND read_at IS NULL
-		`
+		`, inClause)
+	case "read":
+		updateQuery = fmt.Sprintf(`
+			UPDATE messages 
+			SET read_at = ?, read_at = COALESCE(read_at, ?)
+			WHERE id IN (%s) 
+			AND to_user_id = ? 
+			AND read_at IS NULL
+		`, inClause)
 	default:
 		c.Error(conf.PARAMS_ERROR, "无效的状态")
 		return
 	}
 
-	result, err := dbase.Orm().Raw(updateQuery, now, req.MessageIDs, userID).Exec()
+	// 构建参数列表
+	args := []interface{}{now}
+	if req.Status == "read" {
+		args = append(args, now)
+	}
+	for _, id := range req.MessageIDs {
+		args = append(args, id)
+	}
+	args = append(args, userID)
+
+	result, err := dbase.Orm().Raw(updateQuery, args...).Exec()
 	if err != nil {
 		logs.Error("[UpdateMessageStatus]Failed to update status: %v", err)
 		c.Error(conf.SERVER_ERROR, "更新状态失败")
@@ -497,9 +515,9 @@ func (c *MessageController) PullNewMessages() {
 		SELECT 
 			id, message_key, sender_user_id, sender_device_id,
 			encrypted_content, message_type, is_prekey_message,
-			sent_at, delivered_at, read_at
+			sent_at, read_at, read_at
 		FROM messages
-		WHERE recipient_user_id = ?
+		WHERE to_user_id = ?
 	`
 
 	args := []interface{}{userID}
