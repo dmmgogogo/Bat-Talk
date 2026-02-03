@@ -326,7 +326,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
 
   /// 显示添加好友对话框
   void _showAddFriendDialog(BuildContext context) {
-    final userIdController = TextEditingController();
+    final usernameController = TextEditingController();
     final messageController = TextEditingController();
 
     showDialog(
@@ -337,12 +337,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: userIdController,
-              keyboardType: TextInputType.number,
+              controller: usernameController,
               decoration: const InputDecoration(
-                labelText: '用户 ID',
-                hintText: '输入对方的用户 ID',
+                labelText: '用户名',
+                hintText: '输入对方的用户名',
                 border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.person),
               ),
             ),
             const SizedBox(height: 16),
@@ -365,14 +365,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
           ),
           FilledButton(
             onPressed: () async {
-              final userId = int.tryParse(userIdController.text);
-              if (userId == null) {
-                showSnackBar(context, '请输入有效的用户 ID');
+              final username = usernameController.text.trim();
+              if (username.isEmpty) {
+                showSnackBar(context, '请输入用户名');
                 return;
               }
 
               Navigator.pop(context);
-              await _sendFriendRequest(userId, messageController.text.trim());
+              await _sendFriendRequest(username, messageController.text.trim());
             },
             child: const Text('发送'),
           ),
@@ -382,12 +382,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
   }
 
   /// 发送好友请求
-  Future<void> _sendFriendRequest(int friendId, String message) async {
+  Future<void> _sendFriendRequest(String username, String message) async {
     try {
       showLoadingDialog(context, message: '发送中...');
       
-      await ref.read(friendListProvider.notifier).sendRequest(
-            friendId,
+      await ref.read(friendListProvider.notifier).sendRequestByUsername(
+            username,
             message: message.isNotEmpty ? message : null,
           );
       

@@ -73,16 +73,16 @@ func initCORS() {
 	var corsFilter = func(ctx *context.Context) {
 		// 允许所有来源（开发环境）
 		ctx.Output.Header("Access-Control-Allow-Origin", "*")
-		
+
 		// 允许的请求方法
 		ctx.Output.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
-		
+
 		// 允许的请求头
 		ctx.Output.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Authorization, Accept, X-Requested-With")
-		
+
 		// 允许携带凭证
 		ctx.Output.Header("Access-Control-Allow-Credentials", "true")
-		
+
 		// 预检请求缓存时间
 		ctx.Output.Header("Access-Control-Max-Age", "3600")
 

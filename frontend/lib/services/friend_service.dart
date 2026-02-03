@@ -7,7 +7,7 @@ class FriendService {
   final ApiService _apiService = ApiService();
   final Logger _logger = Logger();
 
-  /// 发送好友请求
+  /// 发送好友请求（通过用户ID）
   Future<void> sendFriendRequest({
     required int friendId,
     String? message,
@@ -17,6 +17,31 @@ class FriendService {
         '/friends/request',
         data: {
           'friend_id': friendId,
+          if (message != null) 'message': message,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        _logger.i('好友请求发送成功');
+      } else {
+        throw Exception(response.data['msg'] ?? '发送好友请求失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('发送好友请求失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 发送好友请求（通过用户名）
+  Future<void> sendFriendRequestByUsername({
+    required String username,
+    String? message,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/friends/request',
+        data: {
+          'friend_username': username,
           if (message != null) 'message': message,
         },
       );

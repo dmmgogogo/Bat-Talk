@@ -14,16 +14,17 @@ type FriendController struct {
 
 // SendFriendRequest 发送好友请求
 // @Title 发送好友请求
-// @Description 向指定用户发送好友请求
-// @Param body body object true "请求参数 {friend_id: int64, message: string}"
+// @Description 向指定用户发送好友请求（支持用户名或用户ID）
+// @Param body body object true "请求参数 {friend_id: int64, friend_username: string, message: string}"
 // @Success 200 {object} map[string]interface{} "发送成功"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 500 {object} map[string]interface{} "服务器错误"
 // @router /api/v1/friends/request [post]
 func (c *FriendController) SendFriendRequest() {
 	var req struct {
-		FriendID int64  `json:"friend_id" valid:"Required"`
-		Message  string `json:"message"`
+		FriendID       int64  `json:"friend_id"`        // 好友 ID（可选）
+		FriendUsername string `json:"friend_username"`  // 好友用户名（可选）
+		Message        string `json:"message"`
 	}
 
 	if err := c.ParseJson(&req); err != nil {
@@ -37,13 +38,31 @@ func (c *FriendController) SendFriendRequest() {
 		return
 	}
 
-	if userID == req.FriendID {
+	// 如果提供了用户名，通过用户名查找用户 ID
+	var friendID int64
+	if req.FriendUsername != "" {
+		// 通过用户名查找用户
+		user, err := social.GetUserByUsername(req.FriendUsername)
+		if err != nil {
+			logs.Error("[FriendController] 用户不存在: %v", err)
+			c.Error(conf.PARAMS_ERROR, "用户不存在")
+			return
+		}
+		friendID = user.ID
+	} else if req.FriendID != 0 {
+		friendID = req.FriendID
+	} else {
+		c.Error(conf.PARAMS_ERROR, "请提供用户名或用户ID")
+		return
+	}
+
+	if userID == friendID {
 		c.Error(conf.PARAMS_ERROR, "不能添加自己为好友")
 		return
 	}
 
 	// 发送好友请求
-	friendship, err := social.SendFriendRequest(userID, req.FriendID, req.Message)
+	friendship, err := social.SendFriendRequest(userID, friendID, req.Message)
 	if err != nil {
 		logs.Error("[FriendController] 发送好友请求失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "发送好友请求失败")

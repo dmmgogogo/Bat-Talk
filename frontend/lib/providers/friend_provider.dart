@@ -33,11 +33,24 @@ class FriendListNotifier extends StateNotifier<AsyncValue<List<Friend>>> {
     await loadFriends();
   }
 
-  /// 发送好友请求
+  /// 发送好友请求（通过用户ID）
   Future<void> sendRequest(int friendId, {String? message}) async {
     try {
       await _friendService.sendFriendRequest(
         friendId: friendId,
+        message: message,
+      );
+      await loadFriends();
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// 发送好友请求（通过用户名）
+  Future<void> sendRequestByUsername(String username, {String? message}) async {
+    try {
+      await _friendService.sendFriendRequestByUsername(
+        username: username,
         message: message,
       );
       await loadFriends();
