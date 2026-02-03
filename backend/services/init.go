@@ -13,6 +13,8 @@ import (
 	"github.com/beego/beego/v2/server/web"
 	"github.com/go-redis/redis/v8"
 	_ "github.com/lib/pq"
+
+	"secure-chat/services/push"
 )
 
 // 全局数据库连接
@@ -235,4 +237,40 @@ func CloseRedis() {
 // GetRedisContext 获取 Redis context
 func GetRedisContext() context.Context {
 	return redisCtx
+}
+
+// InitPushService 初始化推送服务
+func InitPushService() {
+	// 读取推送服务配置
+	enabled := web.AppConfig.DefaultBool("push::enabled", false)
+
+	if !enabled {
+		logs.Info("[Push] 推送服务未启用")
+		// 即使未启用，也要初始化一个空的 manager
+		push.InitPushManager(&push.PushConfig{Enabled: false})
+		return
+	}
+
+	config := &push.PushConfig{
+		Enabled: enabled,
+
+		// iOS APNs 配置
+		APNsEnabled:    web.AppConfig.DefaultBool("push::apns_enabled", false),
+		APNsKeyID:      web.AppConfig.DefaultString("push::apns_key_id", ""),
+		APNsTeamID:     web.AppConfig.DefaultString("push::apns_team_id", ""),
+		APNsKeyPath:    web.AppConfig.DefaultString("push::apns_key_path", ""),
+		APNsBundleID:   web.AppConfig.DefaultString("push::apns_bundle_id", ""),
+		APNsProduction: web.AppConfig.DefaultBool("push::apns_production", false),
+
+		// 极光推送配置
+		JPushEnabled:      web.AppConfig.DefaultBool("push::jpush_enabled", false),
+		JPushAppKey:       web.AppConfig.DefaultString("push::jpush_app_key", ""),
+		JPushMasterSecret: web.AppConfig.DefaultString("push::jpush_master_secret", ""),
+	}
+
+	if err := push.InitPushManager(config); err != nil {
+		logs.Error("[Push] 推送服务初始化失败: %v", err)
+		// 不 panic，继续运行但禁用推送
+		push.InitPushManager(&push.PushConfig{Enabled: false})
+	}
 }

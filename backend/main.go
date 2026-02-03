@@ -25,6 +25,9 @@ func main() {
 	services.InitRedis()
 	defer services.CloseRedis()
 
+	// 初始化推送服务
+	services.InitPushService()
+
 	log.Println("Secure Chat Server starting...")
 
 	// 启动 Beego Web 服务器

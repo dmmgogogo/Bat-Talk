@@ -36,16 +36,16 @@ func (u *User) TableName() string {
 
 // Device 设备模型
 type Device struct {
-	ID           int64     `orm:"pk;auto;column(id)" json:"id"`
-	UserID       int64     `orm:"column(user_id);index" json:"user_id"`
-	DeviceID     string    `orm:"column(device_id);size(100);unique" json:"device_id"`
-	DeviceName   string    `orm:"column(device_name);size(100)" json:"device_name"`
-	DeviceType   string    `orm:"column(device_type);size(50)" json:"device_type"`
-	OSVersion    string    `orm:"column(os_version);size(50);null" json:"os_version"`
-	AppVersion   string    `orm:"column(app_version);size(50);null" json:"app_version"`
-	IsActive     bool      `orm:"column(is_active);default(true)" json:"is_active"`
-	LastActiveAt time.Time `orm:"column(last_active_at);type(datetime)" json:"last_active_at"`
-	CreatedAt    time.Time `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	ID         int64      `orm:"pk;auto;column(id)" json:"id"`
+	UserID     int64      `orm:"column(user_id);index" json:"user_id"`
+	DeviceID   string     `orm:"column(device_id);size(100);unique" json:"device_id"`
+	DeviceName string     `orm:"column(device_name);size(100);null" json:"device_name"`
+	DeviceType string     `orm:"column(device_type);size(50);null" json:"device_type"` // ios, android
+	PushToken  string     `orm:"column(push_token);size(500);null" json:"push_token"`   // APNs/FCM/JPush token
+	IsActive   bool       `orm:"column(is_active);default(true)" json:"is_active"`
+	CreatedAt  time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt  time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+	LastSeenAt *time.Time `orm:"column(last_seen_at);null;type(datetime)" json:"last_seen_at,omitempty"`
 }
 
 func (d *Device) TableName() string {
@@ -193,3 +193,135 @@ func MarkSMSCodeAsUsed(smsCodeID int64) error {
 
 	return err
 }
+
+// ==================== Device 业务方法 ====================
+
+// RegisterOrUpdateDevice 注册或更新设备
+func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, pushToken string) (*Device, error) {
+	o := orm.NewOrm()
+
+	device := &Device{}
+	err := o.QueryTable(new(Device).TableName()).
+		Filter("device_id", deviceID).
+		One(device)
+
+	now := time.Now()
+
+	if err == orm.ErrNoRows {
+		// 设备不存在，创建新设备
+		device = &Device{
+			UserID:     userID,
+			DeviceID:   deviceID,
+			DeviceName: deviceName,
+			DeviceType: deviceType,
+			PushToken:  pushToken,
+			IsActive:   true,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+			LastSeenAt: &now,
+		}
+
+		id, err := o.Insert(device)
+		if err != nil {
+			return nil, err
+		}
+		device.ID = id
+		return device, nil
+	} else if err != nil {
+		return nil, err
+	}
+
+	// 设备已存在，更新信息
+	device.UserID = userID
+	device.DeviceName = deviceName
+	device.DeviceType = deviceType
+	device.PushToken = pushToken
+	device.IsActive = true
+	device.UpdatedAt = now
+	device.LastSeenAt = &now
+
+	_, err = o.Update(device, "UserID", "DeviceName", "DeviceType", "PushToken", "IsActive", "UpdatedAt", "LastSeenAt")
+	if err != nil {
+		return nil, err
+	}
+
+	return device, nil
+}
+
+// GetDeviceByID 根据设备 ID 获取设备
+func GetDeviceByID(deviceID string) (*Device, error) {
+	o := orm.NewOrm()
+
+	device := &Device{}
+	err := o.QueryTable(new(Device).TableName()).
+		Filter("device_id", deviceID).
+		Filter("is_active", true).
+		One(device)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return device, nil
+}
+
+// GetUserDevices 获取用户的所有活跃设备
+func GetUserDevices(userID int64) ([]*Device, error) {
+	o := orm.NewOrm()
+
+	var devices []*Device
+	_, err := o.QueryTable(new(Device).TableName()).
+		Filter("user_id", userID).
+		Filter("is_active", true).
+		All(&devices)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return devices, nil
+}
+
+// UpdateDevicePushToken 更新设备推送 token
+func UpdateDevicePushToken(deviceID, pushToken string) error {
+	o := orm.NewOrm()
+
+	_, err := o.QueryTable(new(Device).TableName()).
+		Filter("device_id", deviceID).
+		Update(orm.Params{
+			"push_token": pushToken,
+			"updated_at": time.Now(),
+		})
+
+	return err
+}
+
+// UpdateDeviceLastSeen 更新设备最后活跃时间
+func UpdateDeviceLastSeen(deviceID string) error {
+	o := orm.NewOrm()
+
+	now := time.Now()
+	_, err := o.QueryTable(new(Device).TableName()).
+		Filter("device_id", deviceID).
+		Update(orm.Params{
+			"last_seen_at": now,
+			"updated_at":   now,
+		})
+
+	return err
+}
+
+// DeactivateDevice 停用设备
+func DeactivateDevice(deviceID string) error {
+	o := orm.NewOrm()
+
+	_, err := o.QueryTable(new(Device).TableName()).
+		Filter("device_id", deviceID).
+		Update(orm.Params{
+			"is_active":  false,
+			"updated_at": time.Now(),
+		})
+
+	return err
+}
+

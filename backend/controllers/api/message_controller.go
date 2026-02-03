@@ -9,7 +9,9 @@ import (
 
 	"secure-chat/conf"
 	"secure-chat/dto"
+	"secure-chat/models/auth"
 	"secure-chat/services"
+	"secure-chat/services/push"
 )
 
 // MessageController 消息管理控制器
@@ -115,6 +117,38 @@ func (c *MessageController) SendMessage() {
 	// 更新会话的最后活跃时间
 	updateConvQuery := `UPDATE conversations SET updated_at = $1 WHERE id = $2`
 	services.DB.Exec(updateConvQuery, time.Now(), conversationID)
+
+	// 推送通知到接收方（如果用户离线）
+	go func() {
+		// 异步发送推送通知，避免阻塞主流程
+		pushManager := push.GetManager()
+		if pushManager.IsEnabled() {
+			// 获取发送者用户名
+			sender, err := auth.GetUserByID(senderUserID)
+			if err != nil {
+				log.Printf("[SendMessage] 获取发送者信息失败: %v", err)
+				return
+			}
+
+			// 发送推送通知（"新消息" 提醒，不包含消息内容）
+			messagePreview := "发送了一条消息"
+			switch req.MessageType {
+			case 2: // 图片
+				messagePreview = "[图片]"
+			case 3: // 文件
+				messagePreview = "[文件]"
+			case 4: // 语音
+				messagePreview = "[语音]"
+			}
+
+			err = pushManager.SendMessageNotification(req.RecipientUserID, sender.Username, messagePreview)
+			if err != nil {
+				log.Printf("[SendMessage] 推送通知失败: %v", err)
+			} else {
+				log.Printf("[SendMessage] 推送通知已发送到用户 %d", req.RecipientUserID)
+			}
+		}
+	}()
 
 	c.Success(dto.SendMessageResp{
 		MessageID:  messageID,

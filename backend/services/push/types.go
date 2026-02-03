@@ -1,0 +1,50 @@
+package push
+
+// PushService 推送服务接口
+type PushService interface {
+	// SendNotification 发送推送通知
+	SendNotification(deviceToken, title, body string, data map[string]interface{}) error
+
+	// SendToUser 向用户的所有设备发送推送
+	SendToUser(userID int64, title, body string, data map[string]interface{}) error
+
+	// IsEnabled 是否启用推送服务
+	IsEnabled() bool
+}
+
+// PushNotification 推送通知结构
+type PushNotification struct {
+	Title string                 `json:"title"` // 通知标题
+	Body  string                 `json:"body"`  // 通知内容
+	Data  map[string]interface{} `json:"data"`  // 自定义数据
+}
+
+// PushConfig 推送服务配置
+type PushConfig struct {
+	Enabled bool `json:"enabled"` // 推送服务总开关
+
+	// iOS APNs 配置
+	APNsEnabled    bool   `json:"apns_enabled"`
+	APNsKeyID      string `json:"apns_key_id"`
+	APNsTeamID     string `json:"apns_team_id"`
+	APNsKeyPath    string `json:"apns_key_path"`
+	APNsBundleID   string `json:"apns_bundle_id"`
+	APNsProduction bool   `json:"apns_production"`
+
+	// 极光推送配置
+	JPushEnabled      bool   `json:"jpush_enabled"`
+	JPushAppKey       string `json:"jpush_app_key"`
+	JPushMasterSecret string `json:"jpush_master_secret"`
+}
+
+// DeviceType 设备类型
+const (
+	DeviceTypeIOS     = "ios"
+	DeviceTypeAndroid = "android"
+)
+
+// PushPriority 推送优先级
+const (
+	PriorityHigh   = 10 // 高优先级（立即送达）
+	PriorityNormal = 5  // 普通优先级
+)

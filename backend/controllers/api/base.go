@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"secure-chat/conf"
+	"secure-chat/utils"
 	"slices"
 	"strings"
 
@@ -49,6 +50,34 @@ func (c *BaseController) Prepare() {
 	if slices.Contains(conf.NonLoginPathsBackend, path) {
 		return
 	}
+
+	// 解析 JWT Token
+	authHeader := c.Ctx.Input.Header("Authorization")
+	if authHeader == "" {
+		logs.Error("[BaseController] 缺少 Authorization 请求头")
+		c.Error(conf.UNAUTHORIZED, c.Tr("api.unauthorized"))
+		return
+	}
+
+	// 验证 Bearer 格式
+	tokenString := strings.TrimPrefix(authHeader, "Bearer ")
+	if tokenString == authHeader {
+		logs.Error("[BaseController] Authorization 格式错误")
+		c.Error(conf.UNAUTHORIZED, c.Tr("api.invalid_token"))
+		return
+	}
+
+	// 解析 Token
+	claims, err := utils.ParseToken(tokenString)
+	if err != nil {
+		logs.Error("[BaseController] Token 解析失败: %v", err)
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+
+	// 设置用户 ID
+	c.UserId = claims.UserID
+	logs.Debug("[BaseController] 解析 Token 成功, UserID: %d", c.UserId)
 }
 
 // GetCurrentUserID 获取当前用户ID

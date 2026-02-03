@@ -46,6 +46,15 @@ func init() {
 			web.NSRouter("/delete", &api.SessionController{}, "post:DeleteSession"),
 		),
 
+		// 设备管理路由（Phase 4 - 已实现）
+		web.NSNamespace("/devices",
+			// TODO: 添加认证中间件
+			web.NSRouter("/register", &api.DeviceController{}, "post:RegisterDevice"),
+			web.NSRouter("/push-token", &api.DeviceController{}, "put:UpdatePushToken"),
+			web.NSRouter("/list", &api.DeviceController{}, "get:GetUserDevices"),
+			web.NSRouter("/:device_id/deactivate", &api.DeviceController{}, "post:DeactivateDevice"),
+		),
+
 		// TODO: Phase 4+ 功能路由（待实现）
 		// 用户路由（需要 token）
 		// web.NSNamespace("/users",
