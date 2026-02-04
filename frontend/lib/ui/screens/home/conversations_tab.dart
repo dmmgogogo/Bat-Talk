@@ -239,8 +239,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       context,
                       MaterialPageRoute(
                         builder: (context) => ChatScreen(
+                          conversationId: conversation.id,
                           contactId: conversation.contactUserId,
                           contactName: conversation.contactUsername,
+                          contactAvatar: conversation.contactAvatar,
                         ),
                       ),
                     );

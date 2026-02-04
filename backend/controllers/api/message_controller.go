@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
-	"secure-chat/services"
 	"secure-chat/services/push"
 )
 
@@ -246,11 +244,11 @@ func (c *MessageController) GetConversations() {
 			ORDER BY created_at DESC
 			LIMIT 1
 		`
-		var encryptedContent []byte
-		var messageType int
+		var encryptedContent string
+		var messageType string
 		err = dbase.Orm().Raw(lastMessageQuery, item.ConversationID).QueryRow(&encryptedContent, &messageType)
 		if err == nil {
-			item.LastMessage = base64.StdEncoding.EncodeToString(encryptedContent)
+			item.LastMessage = encryptedContent
 			item.LastMessageType = messageType
 		}
 
@@ -317,13 +315,13 @@ func (c *MessageController) GetMessages() {
 
 	// 定义结构体接收查询结果 - 类型完全确定
 	type MessageRow struct {
-		ID               int64          `orm:"column(id)"`
-		MessageKey       string         `orm:"column(message_key)"`
-		FromUserID       int64          `orm:"column(from_user_id)"`
-		Ciphertext       []byte         `orm:"column(ciphertext)"`
-		MessageType      int            `orm:"column(message_type)"`
-		CreatedAt        time.Time      `orm:"column(created_at)"`
-		ReadAt           *time.Time     `orm:"column(read_at)"`
+		ID          int64      `orm:"column(id)"`
+		MessageKey  string     `orm:"column(message_key)"`
+		FromUserID  int64      `orm:"column(from_user_id)"`
+		Ciphertext  []byte     `orm:"column(ciphertext)"`
+		MessageType int        `orm:"column(message_type)"`
+		CreatedAt   time.Time  `orm:"column(created_at)"`
+		ReadAt      *time.Time `orm:"column(read_at)"`
 	}
 
 	// 构建查询
@@ -496,13 +494,13 @@ func (c *MessageController) PullNewMessages() {
 
 	// 定义结构体接收查询结果 - 类型完全确定
 	type MessageRow struct {
-		ID               int64          `orm:"column(id)"`
-		MessageKey       string         `orm:"column(message_key)"`
-		FromUserID       int64          `orm:"column(from_user_id)"`
-		Ciphertext       []byte         `orm:"column(ciphertext)"`
-		MessageType      int            `orm:"column(message_type)"`
-		CreatedAt        time.Time      `orm:"column(created_at)"`
-		ReadAt           *time.Time     `orm:"column(read_at)"`
+		ID          int64      `orm:"column(id)"`
+		MessageKey  string     `orm:"column(message_key)"`
+		FromUserID  int64      `orm:"column(from_user_id)"`
+		Ciphertext  []byte     `orm:"column(ciphertext)"`
+		MessageType int        `orm:"column(message_type)"`
+		CreatedAt   time.Time  `orm:"column(created_at)"`
+		ReadAt      *time.Time `orm:"column(read_at)"`
 	}
 
 	// 查询新消息 (MySQL 使用 ?)

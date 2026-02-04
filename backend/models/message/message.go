@@ -36,21 +36,21 @@ func (c *Conversation) TableName() string {
 // Message 单聊消息模型
 type Message struct {
 	ID                int64      `orm:"pk;auto;column(id)" json:"id"`
-	ConversationID    int64      `orm:"column(conversation_id);index" json:"conversation_id"`
-	FromUserID        int64      `orm:"column(from_user_id);index" json:"from_user_id"`
-	ToUserID          int64      `orm:"column(to_user_id);index" json:"to_user_id"`
-	Ciphertext        string     `orm:"column(ciphertext);type(text)" json:"-"`                          // Base64 编码存储
-	CiphertextBase64  string     `orm:"-" json:"ciphertext_base64"`                                      // 用于 JSON 响应
-	MessageKey        string     `orm:"column(message_key);size(100);unique;index" json:"message_key"`   // 去重键
-	MessageType       string     `orm:"column(message_type);size(20);default(text)" json:"message_type"` // text, image, file, audio, video
-	MediaURL          string     `orm:"column(media_url);size(500);null" json:"media_url,omitempty"`
-	MediaSize         int64      `orm:"column(media_size);null" json:"media_size,omitempty"`
-	MediaMimeType     string     `orm:"column(media_mime_type);size(100);null" json:"media_mime_type,omitempty"`
-	EncryptedMetadata string     `orm:"column(encrypted_metadata);type(text);null" json:"-"` // Base64 编码存储
-	ReadAt            *time.Time `orm:"column(read_at);null;type(datetime)" json:"read_at,omitempty"`
-	CreatedAt         time.Time  `orm:"column(created_at);auto_now_add;type(datetime);index" json:"created_at"`
-	UpdatedAt         time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
-	DeletedAt         *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
+	ConversationID    int64      `orm:"column(conversation_id);index" json:"conversation_id"`                    // 会话ID
+	FromUserID        int64      `orm:"column(from_user_id);index" json:"from_user_id"`                          // 发送者ID
+	ToUserID          int64      `orm:"column(to_user_id);index" json:"to_user_id"`                              // 接收者ID
+	Ciphertext        string     `orm:"column(ciphertext);type(text)" json:"-"`                                  // Base64 编码存储
+	CiphertextBase64  string     `orm:"-" json:"ciphertext_base64"`                                              // 用于 JSON 响应
+	MessageKey        string     `orm:"column(message_key);size(100);unique;index" json:"message_key"`           // 去重键
+	MessageType       string     `orm:"column(message_type);size(20);default(text)" json:"message_type"`         // text, image, file, audio, video
+	MediaURL          string     `orm:"column(media_url);size(500);null" json:"media_url,omitempty"`             // 媒体URL
+	MediaSize         int64      `orm:"column(media_size);null" json:"media_size,omitempty"`                     // 媒体大小
+	MediaMimeType     string     `orm:"column(media_mime_type);size(100);null" json:"media_mime_type,omitempty"` // 媒体MIME类型
+	EncryptedMetadata string     `orm:"column(encrypted_metadata);type(text);null" json:"-"`                     // Base64 编码存储
+	ReadAt            *time.Time `orm:"column(read_at);null;type(datetime)" json:"read_at,omitempty"`            // 已读时间
+	CreatedAt         time.Time  `orm:"column(created_at);auto_now_add;type(datetime);index" json:"created_at"`  // 创建时间
+	UpdatedAt         time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`            // 更新时间
+	DeletedAt         *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`      // 删除时间
 }
 
 func (m *Message) TableName() string {

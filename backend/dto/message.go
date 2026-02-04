@@ -33,8 +33,8 @@ type ConversationItem struct {
 	ContactUserID   int64  `json:"contact_user_id"`
 	ContactUsername string `json:"contact_username"`
 	ContactAvatar   string `json:"contact_avatar"`
-	LastMessage     string `json:"last_message"`      // 最后一条消息（密文或解密后）
-	LastMessageType int    `json:"last_message_type"` // 最后消息类型
+	LastMessage     string `json:"last_message"`      // 最后一条消息（密文）
+	LastMessageType string `json:"last_message_type"` // 最后消息类型（text, image, file, audio, video）
 	LastActiveAt    int64  `json:"last_active_at"`    // 最后活跃时间
 	UnreadCount     int    `json:"unread_count"`      // 未读消息数
 }
