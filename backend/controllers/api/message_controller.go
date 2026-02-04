@@ -254,7 +254,7 @@ func (c *MessageController) GetConversations() {
 	// 查询总数
 	var total int
 	countQuery := `SELECT COUNT(*) FROM conversations WHERE user_1_id = ? OR user_2_id = ?`
-	dbase.Orm().Raw(countQuery, userID).QueryRow(&total)
+	dbase.Orm().Raw(countQuery, userID, userID).QueryRow(&total)
 
 	c.Success(dto.ConversationListResp{
 		Conversations: conversations,

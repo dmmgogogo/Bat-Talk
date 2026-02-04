@@ -3,6 +3,7 @@ package api
 import (
 	"secure-chat/conf"
 	"secure-chat/models/social"
+	"std-library-slim/json"
 
 	"github.com/beego/beego/v2/core/logs"
 )
@@ -22,8 +23,8 @@ type FriendController struct {
 // @router /api/v1/friends/request [post]
 func (c *FriendController) SendFriendRequest() {
 	var req struct {
-		FriendID       int64  `json:"friend_id"`        // 好友 ID（可选）
-		FriendUsername string `json:"friend_username"`  // 好友用户名（可选）
+		FriendID       int64  `json:"friend_id"`       // 好友 ID（可选）
+		FriendUsername string `json:"friend_username"` // 好友用户名（可选）
 		Message        string `json:"message"`
 	}
 
@@ -284,6 +285,8 @@ func (c *FriendController) GetFriendList() {
 		return
 	}
 
+	logs.Debug("userID: %d, friendships: %v", userID, json.String(friendships))
+
 	// 组装返回数据，包含用户信息
 	var result []map[string]interface{}
 	for _, friend := range friendships {
@@ -331,13 +334,15 @@ func (c *FriendController) GetPendingRequests() {
 		return
 	}
 
+	logs.Debug("userID: %d, requests: %v", userID, json.String(requests))
+
 	// 组装返回数据，包含用户信息
 	var result []map[string]interface{}
 	for _, req := range requests {
 		// 查询好友用户信息
 		username, err := social.GetUsernameByID(req.FriendID)
 		if err != nil {
-			logs.Error("[FriendController] 获取用户名失败: %v", err)
+			logs.Error("[FriendController] 获取用户名失败: %d, %v", req.FriendID, err)
 			username = "" // 设置默认值
 		}
 
