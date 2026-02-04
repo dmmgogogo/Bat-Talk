@@ -72,11 +72,15 @@ class Friend {
   });
 
   factory Friend.fromJson(Map<String, dynamic> json) {
+    // 将空字符串转为 null
+    final avatar = json['avatar'];
+    final nickname = json['nickname'];
+    
     return Friend(
       userId: json['user_id'] as int,
       username: json['username'] as String,
-      nickname: json['nickname'] as String?,
-      avatar: json['avatar'] as String?,
+      nickname: (nickname == null || nickname == '') ? null : nickname as String?,
+      avatar: (avatar == null || avatar == '') ? null : avatar as String?,
       status: FriendStatusExtension.fromString(json['status'] as String),
       isInitiator: json['is_initiator'] as bool,
       message: json['message'] as String?,
