@@ -90,20 +90,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
 
       if (widget.conversationId != null) {
+        // 已有会话，直接添加消息
         ref
             .read(messagesProvider(widget.conversationId!).notifier)
             .addMessage(message);
       } else {
-        // 没有 conversationId，说明是新会话，发送成功后返回会话列表
-        if (mounted) {
+        // 新会话，获取返回的 conversationId 后刷新会话列表
+        final conversationId = result['conversation_id'];
+        if (conversationId != null && mounted) {
+          // 刷新会话列表
+          ref.invalidate(conversationsProvider);
+          
+          // 显示成功提示
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('消息发送成功！请在会话列表查看')),
+            const SnackBar(
+              content: Text('消息发送成功！'),
+              duration: Duration(seconds: 1),
+            ),
           );
-          // 延迟返回，让用户看到提示
-          await Future.delayed(const Duration(milliseconds: 500));
-          if (mounted) {
-            Navigator.pop(context);
-          }
+          
+          // 使用新的 conversationId 替换当前页面
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (context) => ChatScreen(
+                conversationId: conversationId,
+                contactId: widget.contactId,
+                contactName: widget.contactName,
+                contactAvatar: widget.contactAvatar,
+              ),
+            ),
+          );
+          return; // 退出，避免执行后续代码
         }
       }
 

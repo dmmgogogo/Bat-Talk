@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
+import '../../../providers/message_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../chat/chat_screen.dart';
 
@@ -171,17 +172,45 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       ),
       title: Text(friend.displayName),
       subtitle: Text(friend.username),
-      onTap: () {
-        // TODO: 跳转到聊天界面
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ChatScreen(
-              contactId: friend.userId,
-              contactName: friend.displayName,
-            ),
-          ),
-        );
+      onTap: () async {
+        // 跳转到聊天界面
+        // 先尝试从会话列表获取 conversationId
+        try {
+          final conversations = await ref.read(conversationsProvider.future);
+          final existingConversation = conversations.firstWhere(
+            (conv) => conv.contactUserId == friend.userId,
+            orElse: () => conversations.first, // 这里用 first 只是为了类型，实际会被 catch
+          );
+          
+          // 找到现有会话
+          if (mounted) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => ChatScreen(
+                  conversationId: existingConversation.id,
+                  contactId: friend.userId,
+                  contactName: friend.displayName,
+                  contactAvatar: friend.avatar,
+                ),
+              ),
+            );
+          }
+        } catch (e) {
+          // 没有现有会话，创建新会话
+          if (mounted) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => ChatScreen(
+                  contactId: friend.userId,
+                  contactName: friend.displayName,
+                  contactAvatar: friend.avatar,
+                ),
+              ),
+            );
+          }
+        }
       },
       trailing: PopupMenuButton(
         itemBuilder: (context) => [
