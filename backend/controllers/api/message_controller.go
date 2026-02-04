@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -221,7 +222,7 @@ func (c *MessageController) GetConversations() {
 	for _, row := range rows {
 		var item dto.ConversationItem
 
-		// 从 orm.Params 中读取数据 - 使用更健壮的类型转换
+		// 从 orm.Params 中读取数据 - 支持字符串和数字类型
 		// conversation_id
 		switch v := row["conversation_id"].(type) {
 		case int64:
@@ -232,6 +233,13 @@ func (c *MessageController) GetConversations() {
 			item.ConversationID = int64(v)
 		case float64:
 			item.ConversationID = int64(v)
+		case string:
+			// MySQL 可能返回字符串，需要转换
+			if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+				item.ConversationID = id
+			} else {
+				logs.Error("[GetConversations] conversation_id parse error: %v", err)
+			}
 		default:
 			logs.Error("[GetConversations] conversation_id unexpected type: %T, value: %v", v, v)
 		}
@@ -246,6 +254,13 @@ func (c *MessageController) GetConversations() {
 			item.ContactUserID = int64(v)
 		case float64:
 			item.ContactUserID = int64(v)
+		case string:
+			// MySQL 可能返回字符串，需要转换
+			if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+				item.ContactUserID = id
+			} else {
+				logs.Error("[GetConversations] contact_user_id parse error: %v", err)
+			}
 		default:
 			logs.Error("[GetConversations] contact_user_id unexpected type: %T, value: %v", v, v)
 		}
@@ -260,7 +275,7 @@ func (c *MessageController) GetConversations() {
 			item.LastActiveAt = updatedAt.Unix()
 		}
 
-		// unread_count - 使用健壮的类型转换
+		// unread_count - 支持字符串和数字类型
 		switch v := row["unread_count"].(type) {
 		case int64:
 			item.UnreadCount = int(v)
@@ -270,6 +285,10 @@ func (c *MessageController) GetConversations() {
 			item.UnreadCount = int(v)
 		case float64:
 			item.UnreadCount = int(v)
+		case string:
+			if count, err := strconv.Atoi(v); err == nil {
+				item.UnreadCount = count
+			}
 		default:
 			item.UnreadCount = 0
 		}
