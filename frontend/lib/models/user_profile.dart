@@ -1,3 +1,5 @@
+import 'package:secure_chat/utils/json_utils.dart';
+
 class UserProfile {
   final int userId;
   final String username;
@@ -18,18 +20,14 @@ class UserProfile {
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
-    // 处理空字符串转null
-    final nickname = json['nickname'];
-    final avatarUrl = json['avatar_url'];
-    
     return UserProfile(
-      userId: json['user_id'] as int,
-      username: json['username'] as String,
-      nickname: (nickname == null || nickname == '') ? '' : nickname as String,
-      avatarUrl: (avatarUrl == null || avatarUrl == '') ? '' : avatarUrl as String,
-      phoneNumber: json['phone_number'] as String,
-      createdAt: json['created_at'] as int,
-      lastLoginAt: json['last_login_at'] as int? ?? 0,
+      userId: JsonUtils.getInt(json, 'user_id'),
+      username: JsonUtils.getString(json, 'username', defaultValue: 'unknown'),
+      nickname: JsonUtils.getString(json, 'nickname'),
+      avatarUrl: JsonUtils.getString(json, 'avatar_url'),
+      phoneNumber: JsonUtils.getString(json, 'phone_number'),
+      createdAt: JsonUtils.getInt(json, 'created_at'),
+      lastLoginAt: JsonUtils.getInt(json, 'last_login_at'),
     );
   }
 

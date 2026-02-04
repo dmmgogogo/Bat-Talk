@@ -1,4 +1,5 @@
 import 'package:hive/hive.dart';
+import 'package:secure_chat/utils/json_utils.dart';
 
 part 'conversation_model.g.dart';
 
@@ -40,20 +41,15 @@ class Conversation {
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
-    // 将空字符串转为 null
-    final avatar = json['contact_avatar'];
-    final contactAvatar =
-        (avatar == null || avatar == '') ? null : avatar as String?;
-
     return Conversation(
-      id: json['conversation_id'],
-      contactUserId: json['contact_user_id'],
-      contactUsername: json['contact_username'],
-      contactAvatar: contactAvatar,
-      lastMessage: json['last_message'] ?? '',
-      lastMessageType: json['last_message_type'] ?? 1,
-      lastActiveAt: json['last_active_at'],
-      unreadCount: json['unread_count'] ?? 0,
+      id: JsonUtils.getInt(json, 'conversation_id'),
+      contactUserId: JsonUtils.getInt(json, 'contact_user_id'),
+      contactUsername: JsonUtils.getString(json, 'contact_username', defaultValue: 'unknown'),
+      contactAvatar: JsonUtils.getStringOrNull(json, 'contact_avatar'),
+      lastMessage: JsonUtils.getString(json, 'last_message'),
+      lastMessageType: JsonUtils.getInt(json, 'last_message_type', defaultValue: 1),
+      lastActiveAt: JsonUtils.getInt(json, 'last_active_at'),
+      unreadCount: JsonUtils.getInt(json, 'unread_count'),
     );
   }
 

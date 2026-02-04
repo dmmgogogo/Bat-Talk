@@ -1,3 +1,5 @@
+import 'package:secure_chat/utils/json_utils.dart';
+
 /// 好友状态枚举
 enum FriendStatus {
   pending, // 等待确认
@@ -72,21 +74,18 @@ class Friend {
   });
 
   factory Friend.fromJson(Map<String, dynamic> json) {
-    // 将空字符串转为 null
-    final avatar = json['avatar'];
-    final nickname = json['nickname'];
-
     return Friend(
-      userId: json['user_id'] as int,
-      username: json['username'] as String,
-      nickname:
-          (nickname == null || nickname == '') ? null : nickname as String?,
-      avatar: (avatar == null || avatar == '') ? null : avatar as String?,
-      status: FriendStatusExtension.fromString(json['status'] as String),
-      isInitiator: json['is_initiator'] as bool,
-      message: json['message'] as String?,
+      userId: JsonUtils.getInt(json, 'user_id'),
+      username: JsonUtils.getString(json, 'username', defaultValue: 'unknown'),
+      nickname: JsonUtils.getStringOrNull(json, 'nickname'),
+      avatar: JsonUtils.getStringOrNull(json, 'avatar'),
+      status: FriendStatusExtension.fromString(
+        JsonUtils.getString(json, 'status', defaultValue: 'pending'),
+      ),
+      isInitiator: JsonUtils.getBool(json, 'is_initiator'),
+      message: JsonUtils.getStringOrNull(json, 'message'),
       createdAt: DateTime.fromMillisecondsSinceEpoch(
-        (json['created_at'] as int) * 1000,
+        JsonUtils.getInt(json, 'created_at') * 1000,
       ),
     );
   }
