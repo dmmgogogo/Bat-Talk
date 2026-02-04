@@ -6,7 +6,9 @@ class UserService {
   /// 获取当前用户个人信息
   Future<Map<String, dynamic>> getProfile() async {
     final response = await _apiService.get('/auth/profile');
-    return response.data as Map<String, dynamic>;
+    // 后端返回格式: {code: 200, data: {...}, msg: "success"}
+    final result = response.data as Map<String, dynamic>;
+    return result['data'] as Map<String, dynamic>;
   }
 
   /// 更新个人信息
@@ -19,6 +21,8 @@ class UserService {
     if (avatarUrl != null) data['avatar_url'] = avatarUrl;
 
     final response = await _apiService.put('/auth/profile', data: data);
-    return response.data as Map<String, dynamic>;
+    // 后端返回格式: {code: 200, data: {...}, msg: "success"}
+    final result = response.data as Map<String, dynamic>;
+    return result['data'] as Map<String, dynamic>;
   }
 }
