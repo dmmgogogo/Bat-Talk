@@ -119,7 +119,9 @@ func (c *SessionController) CreateSession() {
 	`
 
 	now := time.Now()
-	result, err := dbase.Orm().Raw(insertSessionQuery, userID, deviceID, req.ContactUserID, req.ContactDeviceID, sessionDataBytes, now, now).Exec()
+	// session_data 在数据库中是 text 类型，需要存储 Base64 字符串
+	sessionDataStr := base64.StdEncoding.EncodeToString(sessionDataBytes)
+	result, err := dbase.Orm().Raw(insertSessionQuery, userID, deviceID, req.ContactUserID, req.ContactDeviceID, sessionDataStr, now, now).Exec()
 
 	if err != nil {
 		logs.Error("[CreateSession]Failed to insert session: %v", err)
