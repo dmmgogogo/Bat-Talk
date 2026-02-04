@@ -62,10 +62,16 @@ func (c *MessageController) SendMessage() {
 			VALUES (?, ?, ?, ?)
 		`
 		now := time.Now()
-		err = dbase.Orm().Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).QueryRow(&conversationID)
+		result, err := dbase.Orm().Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).Exec()
 		if err != nil {
 			logs.Error("[SendMessage]Failed to create conversation: %v", err)
 			c.Error(conf.SERVER_ERROR, "创建会话失败")
+			return
+		}
+		conversationID, err = result.LastInsertId()
+		if err != nil {
+			logs.Error("[SendMessage]Failed to get conversation ID: %v", err)
+			c.Error(conf.SERVER_ERROR, "获取会话ID失败")
 			return
 		}
 	} else if err != nil {
@@ -184,7 +190,7 @@ func (c *MessageController) GetConversations() {
 	// 查询会话列表
 	conversationsQuery := `
 		SELECT 
-			c.id,
+			c.id as conversation_id,
 			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
 			u.username as contact_username,
 			u.avatar_url as contact_avatar,
@@ -303,7 +309,7 @@ func (c *MessageController) GetMessages() {
 			WHERE id = ? AND (user_1_id = ? OR user_2_id = ?)
 		)
 	`
-	dbase.Orm().Raw(checkQuery, query.ConversationID, userID).QueryRow(&exists)
+	dbase.Orm().Raw(checkQuery, query.ConversationID, userID, userID).QueryRow(&exists)
 	if !exists {
 		c.Error(conf.CONVERSATION_NOT_FOUND)
 		return
@@ -314,22 +320,19 @@ func (c *MessageController) GetMessages() {
 		SELECT 
 			id, message_key, from_user_id, from_device_id,
 			ciphertext, message_type, is_prekey_message,
-			created_at, read_at, read_at
+			created_at, delivered_at, read_at
 		FROM messages
 		WHERE conversation_id = ?
 	`
 
 	args := []interface{}{query.ConversationID}
-	argIndex := 2
 
 	if query.BeforeMessageID > 0 {
-		messagesQuery += fmt.Sprintf(" AND id < $%d", argIndex)
+		messagesQuery += " AND id < ?"
 		args = append(args, query.BeforeMessageID)
-		argIndex++
 	}
 
-	messagesQuery += " ORDER BY created_at DESC"
-	messagesQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
+	messagesQuery += " ORDER BY created_at DESC LIMIT ?"
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
 	db, _ := services.GetDB()
