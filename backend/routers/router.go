@@ -17,6 +17,7 @@ func init() {
 			web.NSRouter("/register", &api.AuthController{}, "post:Register"),
 			web.NSRouter("/verify-sms", &api.AuthController{}, "post:VerifySMS"),
 			web.NSRouter("/login", &api.AuthController{}, "post:Login"),
+			web.NSRouter("/profile", &api.AuthController{}, "get:GetProfile;put:UpdateProfile"),
 		),
 
 		// 密钥管理路由（Phase 2 - 已实现）
