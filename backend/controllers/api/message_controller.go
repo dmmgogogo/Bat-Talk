@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -188,6 +187,16 @@ func (c *MessageController) GetConversations() {
 
 	offset := (query.Page - 1) * query.PageSize
 
+	// 定义结构体接收查询结果 - 类型完全确定
+	type ConversationRow struct {
+		ConversationID   int64     `orm:"column(conversation_id)"`
+		ContactUserID    int64     `orm:"column(contact_user_id)"`
+		ContactUsername  string    `orm:"column(contact_username)"`
+		ContactAvatar    string    `orm:"column(contact_avatar)"`
+		UpdatedAt        time.Time `orm:"column(updated_at)"`
+		UnreadCount      int       `orm:"column(unread_count)"`
+	}
+
 	// 查询会话列表
 	conversationsQuery := `
 		SELECT 
@@ -209,88 +218,24 @@ func (c *MessageController) GetConversations() {
 		LIMIT ? OFFSET ?
 	`
 
-	var rows []orm.Params
-	_, err := dbase.Orm().Raw(conversationsQuery, userID, userID, userID, userID, userID, query.PageSize, offset).Values(&rows)
+	var rows []ConversationRow
+	_, err := dbase.Orm().Raw(conversationsQuery, userID, userID, userID, userID, userID, query.PageSize, offset).QueryRows(&rows)
 	if err != nil {
-		logs.Error("[GetConversations]Failed to query conversations: %v", err)
+		logs.Error("[GetConversations] Failed to query conversations: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
 		return
 	}
 
 	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
-	conversations := make([]dto.ConversationItem, 0)
+	conversations := make([]dto.ConversationItem, 0, len(rows))
 	for _, row := range rows {
-		var item dto.ConversationItem
-
-		// 从 orm.Params 中读取数据 - 支持字符串和数字类型
-		// conversation_id
-		switch v := row["conversation_id"].(type) {
-		case int64:
-			item.ConversationID = v
-		case int:
-			item.ConversationID = int64(v)
-		case int32:
-			item.ConversationID = int64(v)
-		case float64:
-			item.ConversationID = int64(v)
-		case string:
-			// MySQL 可能返回字符串，需要转换
-			if id, err := strconv.ParseInt(v, 10, 64); err == nil {
-				item.ConversationID = id
-			} else {
-				logs.Error("[GetConversations] conversation_id parse error: %v", err)
-			}
-		default:
-			logs.Error("[GetConversations] conversation_id unexpected type: %T, value: %v", v, v)
-		}
-
-		// contact_user_id
-		switch v := row["contact_user_id"].(type) {
-		case int64:
-			item.ContactUserID = v
-		case int:
-			item.ContactUserID = int64(v)
-		case int32:
-			item.ContactUserID = int64(v)
-		case float64:
-			item.ContactUserID = int64(v)
-		case string:
-			// MySQL 可能返回字符串，需要转换
-			if id, err := strconv.ParseInt(v, 10, 64); err == nil {
-				item.ContactUserID = id
-			} else {
-				logs.Error("[GetConversations] contact_user_id parse error: %v", err)
-			}
-		default:
-			logs.Error("[GetConversations] contact_user_id unexpected type: %T, value: %v", v, v)
-		}
-		
-		item.ContactUsername, _ = row["contact_username"].(string)
-
-		if avatar, ok := row["contact_avatar"].(string); ok {
-			item.ContactAvatar = avatar
-		}
-
-		if updatedAt, ok := row["updated_at"].(time.Time); ok {
-			item.LastActiveAt = updatedAt.Unix()
-		}
-
-		// unread_count - 支持字符串和数字类型
-		switch v := row["unread_count"].(type) {
-		case int64:
-			item.UnreadCount = int(v)
-		case int:
-			item.UnreadCount = v
-		case int32:
-			item.UnreadCount = int(v)
-		case float64:
-			item.UnreadCount = int(v)
-		case string:
-			if count, err := strconv.Atoi(v); err == nil {
-				item.UnreadCount = count
-			}
-		default:
-			item.UnreadCount = 0
+		item := dto.ConversationItem{
+			ConversationID:  row.ConversationID,
+			ContactUserID:   row.ContactUserID,
+			ContactUsername: row.ContactUsername,
+			ContactAvatar:   row.ContactAvatar,
+			LastActiveAt:    row.UpdatedAt.Unix(),
+			UnreadCount:     row.UnreadCount,
 		}
 
 		// 获取最后一条消息
