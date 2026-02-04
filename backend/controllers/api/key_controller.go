@@ -312,10 +312,10 @@ func (c *KeyController) GetPreKeyBundle() {
 		ORDER BY created_at ASC
 		LIMIT 1
 	`
-	var preKeyID int64
-	var preKeyDBID int32
-	var preKeyBytes []byte
-	err = orm.NewOrm().Raw(preKeyQuery, contactUserID, deviceID).QueryRow(&preKeyID, &preKeyDBID, &preKeyBytes)
+	var preKeyDBID int64
+	var preKeyID int32
+	var preKeyDataStr string
+	err = orm.NewOrm().Raw(preKeyQuery, contactUserID, deviceID).QueryRow(&preKeyDBID, &preKeyID, &preKeyDataStr)
 
 	var preKeyData *struct {
 		PreKeyID  int32  `json:"prekey_id"`
@@ -325,14 +325,14 @@ func (c *KeyController) GetPreKeyBundle() {
 	if err == nil {
 		// 找到可用的 PreKey，标记为已使用
 		updateQuery := `UPDATE prekeys SET is_used = true, used_at = ?, used_for_conversation_with = ? WHERE id = ?`
-		orm.NewOrm().Raw(updateQuery, time.Now(), c.GetCurrentUserID(), preKeyID).Exec()
+		orm.NewOrm().Raw(updateQuery, time.Now(), c.GetCurrentUserID(), preKeyDBID).Exec()
 
 		preKeyData = &struct {
 			PreKeyID  int32  `json:"prekey_id"`
 			PublicKey string `json:"public_key"`
 		}{
-			PreKeyID:  preKeyDBID,
-			PublicKey: base64.StdEncoding.EncodeToString(preKeyBytes),
+			PreKeyID:  preKeyID,
+			PublicKey: preKeyDataStr, // 已经是 Base64 格式
 		}
 	}
 	// 如果没有可用的 PreKey，preKeyData 保持为 nil（Signal Protocol 允许）
