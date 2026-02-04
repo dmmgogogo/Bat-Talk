@@ -221,9 +221,35 @@ func (c *MessageController) GetConversations() {
 	for _, row := range rows {
 		var item dto.ConversationItem
 
-		// 从 orm.Params 中读取数据
-		item.ConversationID, _ = row["conversation_id"].(int64)
-		item.ContactUserID, _ = row["contact_user_id"].(int64)
+		// 从 orm.Params 中读取数据 - 使用更健壮的类型转换
+		// conversation_id
+		switch v := row["conversation_id"].(type) {
+		case int64:
+			item.ConversationID = v
+		case int:
+			item.ConversationID = int64(v)
+		case int32:
+			item.ConversationID = int64(v)
+		case float64:
+			item.ConversationID = int64(v)
+		default:
+			logs.Error("[GetConversations] conversation_id unexpected type: %T, value: %v", v, v)
+		}
+
+		// contact_user_id
+		switch v := row["contact_user_id"].(type) {
+		case int64:
+			item.ContactUserID = v
+		case int:
+			item.ContactUserID = int64(v)
+		case int32:
+			item.ContactUserID = int64(v)
+		case float64:
+			item.ContactUserID = int64(v)
+		default:
+			logs.Error("[GetConversations] contact_user_id unexpected type: %T, value: %v", v, v)
+		}
+		
 		item.ContactUsername, _ = row["contact_username"].(string)
 
 		if avatar, ok := row["contact_avatar"].(string); ok {
@@ -234,8 +260,18 @@ func (c *MessageController) GetConversations() {
 			item.LastActiveAt = updatedAt.Unix()
 		}
 
-		if unreadCount, ok := row["unread_count"].(int64); ok {
-			item.UnreadCount = int(unreadCount)
+		// unread_count - 使用健壮的类型转换
+		switch v := row["unread_count"].(type) {
+		case int64:
+			item.UnreadCount = int(v)
+		case int:
+			item.UnreadCount = v
+		case int32:
+			item.UnreadCount = int(v)
+		case float64:
+			item.UnreadCount = int(v)
+		default:
+			item.UnreadCount = 0
 		}
 
 		// 获取最后一条消息
