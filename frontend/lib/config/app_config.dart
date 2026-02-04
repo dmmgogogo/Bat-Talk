@@ -1,11 +1,24 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 /// 应用配置
 class AppConfig {
   // API 配置
-  static const String apiUrl = kDebugMode
-      ? 'http://localhost:8080/api/v1'
-      : 'https://api.securechat.com/api/v1';
+  static String get apiUrl {
+    if (kDebugMode) {
+      // iOS 模拟器无法访问 localhost，需要使用本机 IP
+      if (Platform.isIOS && !kIsWeb) {
+        return 'http://192.168.1.100:8080/api/v1';
+      }
+      // Android 模拟器使用 10.0.2.2 代表宿主机的 localhost
+      if (Platform.isAndroid && !kIsWeb) {
+        return 'http://10.0.2.2:8080/api/v1';
+      }
+      // Web 和其他平台使用 localhost
+      return 'http://localhost:8080/api/v1';
+    }
+    return 'https://api.securechat.com/api/v1';
+  }
 
   static const Duration connectTimeout = Duration(seconds: 30);
   static const Duration receiveTimeout = Duration(seconds: 30);
