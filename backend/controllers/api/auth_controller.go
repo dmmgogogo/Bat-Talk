@@ -251,6 +251,108 @@ func (c *AuthController) Login() {
 	})
 }
 
+// GetProfile 获取当前用户信息
+// @Title 获取用户信息
+// @Description 获取当前登录用户的个人信息
+// @Success 200 {object} dto.UserProfileResp "用户信息"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/auth/profile [get]
+func (c *AuthController) GetProfile() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	user, err := auth.GetUserByID(userID)
+	if err != nil {
+		logs.Error("[GetProfile] Failed to get user: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取用户信息失败")
+		return
+	}
+
+	var lastLoginAt int64
+	if user.LastLoginAt != nil {
+		lastLoginAt = user.LastLoginAt.Unix()
+	}
+
+	c.Success(dto.UserProfileResp{
+		UserID:      user.ID,
+		Username:    user.Username,
+		Nickname:    user.Nickname,
+		AvatarURL:   user.AvatarURL,
+		PhoneNumber: user.PhoneNumber,
+		CreatedAt:   user.CreatedAt.Unix(),
+		LastLoginAt: lastLoginAt,
+	})
+}
+
+// UpdateProfile 更新用户信息
+// @Title 更新用户信息
+// @Description 更新当前用户的个人信息（昵称、头像）
+// @Param body body dto.UpdateProfileReq true "请求参数"
+// @Success 200 {object} dto.UserProfileResp "更新后的用户信息"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/auth/profile [put]
+func (c *AuthController) UpdateProfile() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req dto.UpdateProfileReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	user, err := auth.GetUserByID(userID)
+	if err != nil {
+		logs.Error("[UpdateProfile] Failed to get user: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取用户信息失败")
+		return
+	}
+
+	// 更新字段
+	fieldsToUpdate := []string{}
+	
+	if req.Nickname != nil {
+		user.Nickname = *req.Nickname
+		fieldsToUpdate = append(fieldsToUpdate, "Nickname")
+	}
+	
+	if req.AvatarURL != nil {
+		user.AvatarURL = *req.AvatarURL
+		fieldsToUpdate = append(fieldsToUpdate, "AvatarURL")
+	}
+
+	if len(fieldsToUpdate) > 0 {
+		err = auth.UpdateUser(user, fieldsToUpdate...)
+		if err != nil {
+			logs.Error("[UpdateProfile] Failed to update user: %v", err)
+			c.Error(conf.SERVER_ERROR, "更新用户信息失败")
+			return
+		}
+	}
+
+	var lastLoginAt int64
+	if user.LastLoginAt != nil {
+		lastLoginAt = user.LastLoginAt.Unix()
+	}
+
+	c.Success(dto.UserProfileResp{
+		UserID:      user.ID,
+		Username:    user.Username,
+		Nickname:    user.Nickname,
+		AvatarURL:   user.AvatarURL,
+		PhoneNumber: user.PhoneNumber,
+		CreatedAt:   user.CreatedAt.Unix(),
+		LastLoginAt: lastLoginAt,
+	})
+}
+
 // generateSMSCode 生成6位数字验证码
 func generateSMSCode() string {
 	rand.Seed(time.Now().UnixNano())

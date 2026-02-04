@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../providers/auth_provider.dart';
-import '../../../services/auth_service.dart';
 import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../groups/groups_screen.dart';
+import '../profile/profile_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -14,13 +13,13 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  final AuthService _authService = AuthService();
   int _currentIndex = 0;
 
   final List<Widget> _pages = const [
     ConversationsTab(),
     FriendsScreen(),
     GroupsScreen(),
+    ProfileScreen(),
   ];
 
   @override
@@ -52,6 +51,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             icon: Icon(Icons.groups_outlined),
             selectedIcon: Icon(Icons.groups),
             label: '群组',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: '我的',
           ),
         ],
       ),

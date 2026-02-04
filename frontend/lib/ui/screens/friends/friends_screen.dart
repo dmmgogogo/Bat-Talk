@@ -12,7 +12,8 @@ class FriendsScreen extends ConsumerStatefulWidget {
   ConsumerState<FriendsScreen> createState() => _FriendsScreenState();
 }
 
-class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTickerProviderStateMixin {
+class _FriendsScreenState extends ConsumerState<FriendsScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
   @override
@@ -64,8 +65,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
     return friendsAsync.when(
       data: (friends) {
         // 过滤出已接受的好友
-        final acceptedFriends = friends.where((f) => f.status == FriendStatus.accepted).toList();
-        
+        final acceptedFriends =
+            friends.where((f) => f.status == FriendStatus.accepted).toList();
+
         if (acceptedFriends.isEmpty) {
           return _buildEmptyState(
             icon: Icons.people_outline,
@@ -90,7 +92,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.error_outline, size: 48, color: Theme.of(context).colorScheme.error),
+            Icon(Icons.error_outline,
+                size: 48, color: Theme.of(context).colorScheme.error),
             const SizedBox(height: 16),
             Text('加载失败: $error'),
             const SizedBox(height: 16),
@@ -138,7 +141,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
             Text('加载失败: $error'),
             const SizedBox(height: 16),
             ElevatedButton(
-              onPressed: () => ref.read(pendingRequestsProvider.notifier).refresh(),
+              onPressed: () =>
+                  ref.read(pendingRequestsProvider.notifier).refresh(),
               child: const Text('重试'),
             ),
           ],
@@ -154,10 +158,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
     return ListTile(
       leading: CircleAvatar(
         backgroundColor: theme.colorScheme.primaryContainer,
-        backgroundImage: friend.avatar != null ? NetworkImage(friend.avatar!) : null,
+        backgroundImage:
+            friend.avatar != null ? NetworkImage(friend.avatar!) : null,
         child: friend.avatar == null
             ? Text(
-                friend.displayName.isNotEmpty ? friend.displayName[0].toUpperCase() : 'U',
+                friend.displayName.isNotEmpty
+                    ? friend.displayName[0].toUpperCase()
+                    : 'U',
                 style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
               )
             : null,
@@ -220,11 +227,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
               children: [
                 CircleAvatar(
                   backgroundColor: theme.colorScheme.primaryContainer,
-                  backgroundImage: request.avatar != null ? NetworkImage(request.avatar!) : null,
+                  backgroundImage: request.avatar != null
+                      ? NetworkImage(request.avatar!)
+                      : null,
                   child: request.avatar == null
                       ? Text(
                           request.displayName[0].toUpperCase(),
-                          style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+                          style: TextStyle(
+                              color: theme.colorScheme.onPrimaryContainer),
                         )
                       : null,
                 ),
@@ -383,12 +393,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
   Future<void> _sendFriendRequest(String username, String message) async {
     try {
       showLoadingDialog(context, message: '发送中...');
-      
+
       await ref.read(friendListProvider.notifier).sendRequestByUsername(
             username,
             message: message.isNotEmpty ? message : null,
           );
-      
+
       if (mounted) {
         Navigator.pop(context); // 关闭加载对话框
         showSnackBar(context, '好友请求已发送');
@@ -406,10 +416,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
   Future<void> _acceptRequest(int friendId) async {
     try {
       showLoadingDialog(context, message: '处理中...');
-      
+
       await ref.read(friendListProvider.notifier).acceptRequest(friendId);
       await ref.read(pendingRequestsProvider.notifier).refresh();
-      
+
       if (mounted) {
         Navigator.pop(context);
         showSnackBar(context, '已接受好友请求');
@@ -427,10 +437,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
   Future<void> _rejectRequest(int friendId) async {
     try {
       showLoadingDialog(context, message: '处理中...');
-      
+
       await ref.read(friendListProvider.notifier).rejectRequest(friendId);
       await ref.read(pendingRequestsProvider.notifier).refresh();
-      
+
       if (mounted) {
         Navigator.pop(context);
         showSnackBar(context, '已拒绝好友请求');
@@ -467,7 +477,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
       if (confirmed == true) {
         try {
           showLoadingDialog(context, message: '删除中...');
-          await ref.read(friendListProvider.notifier).deleteFriend(friend.userId);
+          await ref
+              .read(friendListProvider.notifier)
+              .deleteFriend(friend.userId);
           if (mounted) {
             Navigator.pop(context);
             showSnackBar(context, '已删除好友');
@@ -501,7 +513,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
       if (confirmed == true) {
         try {
           showLoadingDialog(context, message: '屏蔽中...');
-          await ref.read(friendListProvider.notifier).blockFriend(friend.userId);
+          await ref
+              .read(friendListProvider.notifier)
+              .blockFriend(friend.userId);
           if (mounted) {
             Navigator.pop(context);
             showSnackBar(context, '已屏蔽好友');

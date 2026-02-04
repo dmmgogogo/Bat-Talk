@@ -9,9 +9,9 @@ import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
-  final int? conversationId;  // 可选，如果有则使用
-  final int contactId;        // 联系人 ID（必需）
-  final String contactName;   // 联系人名称（必需）
+  final int? conversationId; // 可选，如果有则使用
+  final int contactId; // 联系人 ID（必需）
+  final String contactName; // 联系人名称（必需）
   final String? contactAvatar;
 
   const ChatScreen({
@@ -200,7 +200,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final currentUserId = ref.watch(userIdProvider);
     final theme = Theme.of(context);
-    
+
     // 如果没有传入 conversationId，允许直接发送消息（会自动创建会话）
     if (widget.conversationId == null) {
       return Scaffold(
@@ -248,7 +248,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     Icon(
                       Icons.chat_bubble_outline,
                       size: 80,
-                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
+                      color:
+                          theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -261,7 +262,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     Text(
                       '发送第一条消息开始聊天',
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+                        color:
+                            theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
                       ),
                     ),
                   ],
@@ -385,7 +387,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
 
           // 输入框
-          _buildInputArea(theme),        ],
+          _buildInputArea(theme),
+        ],
       ),
     );
   }

@@ -1,9 +1,9 @@
 /// 好友状态枚举
 enum FriendStatus {
-  pending,   // 等待确认
-  accepted,  // 已接受
-  blocked,   // 已屏蔽
-  deleted,   // 已删除
+  pending, // 等待确认
+  accepted, // 已接受
+  blocked, // 已屏蔽
+  deleted, // 已删除
 }
 
 extension FriendStatusExtension on FriendStatus {
@@ -56,8 +56,8 @@ class Friend {
   final String? nickname;
   final String? avatar;
   final FriendStatus status;
-  final bool isInitiator;  // 是否是发起方
-  final String? message;    // 好友请求消息
+  final bool isInitiator; // 是否是发起方
+  final String? message; // 好友请求消息
   final DateTime createdAt;
 
   Friend({
@@ -75,11 +75,12 @@ class Friend {
     // 将空字符串转为 null
     final avatar = json['avatar'];
     final nickname = json['nickname'];
-    
+
     return Friend(
       userId: json['user_id'] as int,
       username: json['username'] as String,
-      nickname: (nickname == null || nickname == '') ? null : nickname as String?,
+      nickname:
+          (nickname == null || nickname == '') ? null : nickname as String?,
       avatar: (avatar == null || avatar == '') ? null : avatar as String?,
       status: FriendStatusExtension.fromString(json['status'] as String),
       isInitiator: json['is_initiator'] as bool,

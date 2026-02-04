@@ -87,9 +87,19 @@ type UserInfoResp struct {
 	Signature   string `json:"signature"`
 }
 
+// UserProfileResp 用户个人资料响应
+type UserProfileResp struct {
+	UserID      int64  `json:"user_id"`
+	Username    string `json:"username"`
+	Nickname    string `json:"nickname"`
+	AvatarURL   string `json:"avatar_url"`
+	PhoneNumber string `json:"phone_number"`
+	CreatedAt   int64  `json:"created_at"`   // 注册时间 Unix时间戳
+	LastLoginAt int64  `json:"last_login_at"` // 最后登录时间 Unix时间戳
+}
+
 // UpdateProfileReq 更新个人资料请求
 type UpdateProfileReq struct {
-	Username  string `json:"username" valid:"MinSize(2);MaxSize(50)"`
-	AvatarURL string `json:"avatar_url"`
-	Signature string `json:"signature" valid:"MaxSize(200)"`
+	Nickname  *string `json:"nickname"`   // 使用指针以区分空字符串和未提供
+	AvatarURL *string `json:"avatar_url"` // 使用指针以区分空字符串和未提供
 }

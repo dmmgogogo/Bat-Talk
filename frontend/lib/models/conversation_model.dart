@@ -42,8 +42,9 @@ class Conversation {
   factory Conversation.fromJson(Map<String, dynamic> json) {
     // 将空字符串转为 null
     final avatar = json['contact_avatar'];
-    final contactAvatar = (avatar == null || avatar == '') ? null : avatar as String?;
-    
+    final contactAvatar =
+        (avatar == null || avatar == '') ? null : avatar as String?;
+
     return Conversation(
       id: json['conversation_id'],
       contactUserId: json['contact_user_id'],

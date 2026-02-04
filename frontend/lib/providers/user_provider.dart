@@ -1,0 +1,48 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:secure_chat/models/user_profile.dart';
+import 'package:secure_chat/services/user_service.dart';
+
+/// 用户信息状态管理
+final userProfileProvider =
+    StateNotifierProvider<UserProfileNotifier, AsyncValue<UserProfile?>>(
+  (ref) => UserProfileNotifier(),
+);
+
+class UserProfileNotifier extends StateNotifier<AsyncValue<UserProfile?>> {
+  final UserService _userService = UserService();
+
+  UserProfileNotifier() : super(const AsyncValue.data(null));
+
+  /// 加载用户信息
+  Future<void> loadProfile() async {
+    state = const AsyncValue.loading();
+    try {
+      final response = await _userService.getProfile();
+      final profile = UserProfile.fromJson(response);
+      state = AsyncValue.data(profile);
+    } catch (e, stack) {
+      state = AsyncValue.error(e, stack);
+    }
+  }
+
+  /// 更新用户信息
+  Future<void> updateProfile({
+    String? nickname,
+    String? avatarUrl,
+  }) async {
+    try {
+      final response = await _userService.updateProfile(
+        nickname: nickname,
+        avatarUrl: avatarUrl,
+      );
+      final profile = UserProfile.fromJson(response);
+      state = AsyncValue.data(profile);
+    } catch (e, stack) {
+      state = AsyncValue.error(e, stack);
+      rethrow;
+    }
+  }
+
+  /// 刷新
+  Future<void> refresh() => loadProfile();
+}
