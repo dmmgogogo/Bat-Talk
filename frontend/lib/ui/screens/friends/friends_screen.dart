@@ -29,8 +29,6 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('好友'),
@@ -65,7 +63,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
 
     return friendsAsync.when(
       data: (friends) {
-        if (friends.isEmpty) {
+        // 过滤出已接受的好友
+        final acceptedFriends = friends.where((f) => f.status == FriendStatus.accepted).toList();
+        
+        if (acceptedFriends.isEmpty) {
           return _buildEmptyState(
             icon: Icons.people_outline,
             message: '暂无好友',
@@ -76,12 +77,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> with SingleTicker
         return RefreshIndicator(
           onRefresh: () => ref.read(friendListProvider.notifier).refresh(),
           child: ListView.builder(
-            itemCount: friends.length,
+            itemCount: acceptedFriends.length,
             itemBuilder: (context, index) {
-              final friend = friends[index];
-              if (friend.status != FriendStatus.accepted) {
-                return const SizedBox.shrink();
-              }
+              final friend = acceptedFriends[index];
               return _buildFriendTile(friend);
             },
           ),
