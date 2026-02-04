@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:logger/logger.dart';
 import '../config/app_config.dart';
@@ -116,7 +117,17 @@ class MessageService {
         }
         
         final messages = messagesList
-            .map((json) => Message.fromJson(json))
+            .map((json) {
+              final message = Message.fromJson(json);
+              // 临时方案：尝试 Base64 解码显示明文
+              try {
+                final decoded = utf8.decode(base64Decode(message.encryptedContent));
+                return message.copyWith(decryptedContent: decoded);
+              } catch (e) {
+                // 解码失败，保持加密状态
+                return message;
+              }
+            })
             .toList();
         _logger.i('获取消息历史成功: ${messages.length} 条');
         return messages;
@@ -184,7 +195,17 @@ class MessageService {
         }
         
         final messages = messagesList
-            .map((json) => Message.fromJson(json))
+            .map((json) {
+              final message = Message.fromJson(json);
+              // 临时方案：尝试 Base64 解码显示明文
+              try {
+                final decoded = utf8.decode(base64Decode(message.encryptedContent));
+                return message.copyWith(decryptedContent: decoded);
+              } catch (e) {
+                // 解码失败，保持加密状态
+                return message;
+              }
+            })
             .toList();
         _logger.i('拉取新消息成功: ${messages.length} 条');
         return messages;
