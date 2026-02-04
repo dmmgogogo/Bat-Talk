@@ -5,6 +5,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'config/app_config.dart';
+import 'services/signal_protocol_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,11 +68,57 @@ class SecureChatApp extends StatelessWidget {
 }
 
 /// 检查用户登录状态
-class AuthCheck extends StatelessWidget {
+class AuthCheck extends StatefulWidget {
   const AuthCheck({super.key});
 
   @override
+  State<AuthCheck> createState() => _AuthCheckState();
+}
+
+class _AuthCheckState extends State<AuthCheck> {
+  bool _isInitializing = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeApp();
+  }
+
+  Future<void> _initializeApp() async {
+    final box = Hive.box(AppConfig.userBox);
+    final token = box.get('token');
+    final userId = box.get('user_id');
+
+    // 如果有 token，初始化 Signal Protocol
+    if (token != null && token.isNotEmpty && userId != null) {
+      try {
+        final signalService = SignalProtocolService();
+        await signalService.initialize(
+          userId: userId,
+          deviceId: AppConfig.defaultDeviceId,
+        );
+        print('✅ Signal Protocol 自动初始化成功');
+      } catch (e) {
+        print('⚠️  Signal Protocol 自动初始化失败: $e');
+        // 不阻止进入应用
+      }
+    }
+
+    setState(() {
+      _isInitializing = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_isInitializing) {
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
 
