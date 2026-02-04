@@ -88,10 +88,16 @@ func (c *SessionController) CreateSession() {
 			VALUES (?, ?, ?, ?)
 		`
 		now := time.Now()
-		err = dbase.Orm().Raw(insertConvQuery, userID, req.ContactUserID, now, now).QueryRow(&conversationID)
+		result, err := dbase.Orm().Raw(insertConvQuery, userID, req.ContactUserID, now, now).Exec()
 		if err != nil {
 			logs.Error("[CreateSession]Failed to create conversation: %v", err)
 			c.Error(conf.SERVER_ERROR, "创建会话失败")
+			return
+		}
+		conversationID, err = result.LastInsertId()
+		if err != nil {
+			logs.Error("[CreateSession]Failed to get conversation ID: %v", err)
+			c.Error(conf.SERVER_ERROR, "获取会话ID失败")
 			return
 		}
 	} else if err != nil {
@@ -112,13 +118,19 @@ func (c *SessionController) CreateSession() {
 		VALUES (?, ?, ?, ?, ?, true, ?, ?)
 	`
 
-	var sessionID int64
 	now := time.Now()
-	err = dbase.Orm().Raw(insertSessionQuery, userID, deviceID, req.ContactUserID, req.ContactDeviceID, sessionDataBytes, now, now).QueryRow(&sessionID)
+	result, err := dbase.Orm().Raw(insertSessionQuery, userID, deviceID, req.ContactUserID, req.ContactDeviceID, sessionDataBytes, now, now).Exec()
 
 	if err != nil {
 		logs.Error("[CreateSession]Failed to insert session: %v", err)
 		c.Error(conf.SERVER_ERROR, "保存会话状态失败")
+		return
+	}
+
+	sessionID, err := result.LastInsertId()
+	if err != nil {
+		logs.Error("[CreateSession]Failed to get session ID: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取会话ID失败")
 		return
 	}
 
