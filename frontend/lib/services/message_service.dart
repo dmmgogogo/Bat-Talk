@@ -5,10 +5,12 @@ import '../config/app_config.dart';
 import '../models/message_model.dart';
 import '../models/conversation_model.dart';
 import 'api_service.dart';
+import 'signal_protocol_service.dart';
 
 /// 消息服务
 class MessageService {
   final ApiService _apiService = ApiService();
+  final SignalProtocolService _signalService = SignalProtocolService();
   final Logger _logger = Logger();
   static final MessageService _instance = MessageService._internal();
 
@@ -65,13 +67,13 @@ class MessageService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
         final conversationsList = data['conversations'] as List?;
-        
+
         // 处理 null 或空列表
         if (conversationsList == null || conversationsList.isEmpty) {
           _logger.i('获取会话列表成功: 暂无会话');
           return [];
         }
-        
+
         final conversations = conversationsList
             .map((json) => Conversation.fromJson(json))
             .toList();
@@ -86,7 +88,7 @@ class MessageService {
     }
   }
 
-  /// 获取消息历史
+  /// 获取消息历史（使用 Signal Protocol 解密）
   Future<List<Message>> getMessages({
     required int conversationId,
     int? beforeMessageId,
@@ -109,26 +111,33 @@ class MessageService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
         final messagesList = data['messages'] as List?;
-        
+
         // 处理 null 或空列表
         if (messagesList == null || messagesList.isEmpty) {
           _logger.i('获取消息历史成功: 暂无消息');
           return [];
         }
-        
-        final messages = messagesList
-            .map((json) {
-              final message = Message.fromJson(json);
-              // 临时方案：尝试 Base64 解码显示明文
-              try {
-                final decoded = utf8.decode(base64Decode(message.encryptedContent));
-                return message.copyWith(decryptedContent: decoded);
-              } catch (e) {
-                // 解码失败，保持加密状态
-                return message;
-              }
-            })
-            .toList();
+
+        // 解密消息
+        final messages = <Message>[];
+        for (var json in messagesList) {
+          final message = Message.fromJson(json);
+
+          // 使用 Signal Protocol 解密
+          try {
+            final decrypted = await _signalService.decryptMessage(
+              encryptedContent: message.encryptedContent,
+              senderUserId: message.senderUserId,
+              senderDeviceId: message.senderDeviceId,
+            );
+            messages.add(message.copyWith(decryptedContent: decrypted));
+          } catch (e) {
+            _logger.w('解密消息 ${message.id} 失败: $e');
+            // 解密失败，保持原样（显示[加密消息]）
+            messages.add(message);
+          }
+        }
+
         _logger.i('获取消息历史成功: ${messages.length} 条');
         return messages;
       } else {
@@ -168,7 +177,7 @@ class MessageService {
     }
   }
 
-  /// 拉取新消息
+  /// 拉取新消息（使用 Signal Protocol 解密）
   Future<List<Message>> pullNewMessages({
     int? afterMessageId,
     int limit = 50,
@@ -187,26 +196,33 @@ class MessageService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
         final messagesList = data['messages'] as List?;
-        
+
         // 处理 null 或空列表
         if (messagesList == null || messagesList.isEmpty) {
           _logger.i('拉取新消息成功: 暂无新消息');
           return [];
         }
-        
-        final messages = messagesList
-            .map((json) {
-              final message = Message.fromJson(json);
-              // 临时方案：尝试 Base64 解码显示明文
-              try {
-                final decoded = utf8.decode(base64Decode(message.encryptedContent));
-                return message.copyWith(decryptedContent: decoded);
-              } catch (e) {
-                // 解码失败，保持加密状态
-                return message;
-              }
-            })
-            .toList();
+
+        // 解密消息
+        final messages = <Message>[];
+        for (var json in messagesList) {
+          final message = Message.fromJson(json);
+
+          // 使用 Signal Protocol 解密
+          try {
+            final decrypted = await _signalService.decryptMessage(
+              encryptedContent: message.encryptedContent,
+              senderUserId: message.senderUserId,
+              senderDeviceId: message.senderDeviceId,
+            );
+            messages.add(message.copyWith(decryptedContent: decrypted));
+          } catch (e) {
+            _logger.w('解密消息 ${message.id} 失败: $e');
+            // 解密失败，保持原样（显示[加密消息]）
+            messages.add(message);
+          }
+        }
+
         _logger.i('拉取新消息成功: ${messages.length} 条');
         return messages;
       } else {
