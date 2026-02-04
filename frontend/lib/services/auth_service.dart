@@ -4,9 +4,11 @@ import 'package:logger/logger.dart';
 import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
+import 'signal_protocol_service.dart';
 
 class AuthService {
   final ApiService _apiService = ApiService();
+  final SignalProtocolService _signalService = SignalProtocolService();
   final Logger _logger = Logger();
   static final AuthService _instance = AuthService._internal();
 
@@ -78,6 +80,19 @@ class AuthService {
         await box.put('user_id', data['user_id']);
         await box.put('expires_in', data['expires_in']);
 
+        // 初始化 Signal Protocol
+        try {
+          await _signalService.initialize(
+            userId: data['user_id'],
+            deviceId: AppConfig.defaultDeviceId,
+          );
+          await _signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+          _logger.i('Signal Protocol 初始化成功');
+        } catch (e) {
+          _logger.w('Signal Protocol 初始化失败，但注册成功: $e');
+          // 不阻止注册流程
+        }
+
         // 创建并返回用户对象
         return User(
           id: data['user_id'],
@@ -113,6 +128,19 @@ class AuthService {
         await box.put('refresh_token', data['refresh_token']);
         await box.put('user_id', data['user_id']);
         await box.put('expires_in', data['expires_in']);
+
+        // 初始化 Signal Protocol
+        try {
+          await _signalService.initialize(
+            userId: data['user_id'],
+            deviceId: AppConfig.defaultDeviceId,
+          );
+          await _signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+          _logger.i('Signal Protocol 初始化成功');
+        } catch (e) {
+          _logger.w('Signal Protocol 初始化失败，但登录成功: $e');
+          // 不阻止登录流程
+        }
 
         // 返回用户对象
         return User(

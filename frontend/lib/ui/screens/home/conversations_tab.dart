@@ -122,7 +122,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
               } else if (value == 'debug') {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => const DebugTokenScreen()),
+                  MaterialPageRoute(
+                      builder: (context) => const DebugTokenScreen()),
                 );
               }
             },
@@ -152,7 +153,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   Text(
                     '开始聊天吧！',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+                      color:
+                          theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
                     ),
                   ),
                 ],
