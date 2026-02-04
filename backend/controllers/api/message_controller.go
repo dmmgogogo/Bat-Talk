@@ -189,12 +189,12 @@ func (c *MessageController) GetConversations() {
 
 	// 定义结构体接收查询结果 - 类型完全确定
 	type ConversationRow struct {
-		ConversationID   int64     `orm:"column(conversation_id)"`
-		ContactUserID    int64     `orm:"column(contact_user_id)"`
-		ContactUsername  string    `orm:"column(contact_username)"`
-		ContactAvatar    string    `orm:"column(contact_avatar)"`
-		UpdatedAt        time.Time `orm:"column(updated_at)"`
-		UnreadCount      int       `orm:"column(unread_count)"`
+		ConversationID  int64     `orm:"column(conversation_id)"`
+		ContactUserID   int64     `orm:"column(contact_user_id)"`
+		ContactUsername string    `orm:"column(contact_username)"`
+		ContactAvatar   string    `orm:"column(contact_avatar)"`
+		UpdatedAt       time.Time `orm:"column(updated_at)"`
+		UnreadCount     int       `orm:"column(unread_count)"`
 	}
 
 	// 查询会话列表
@@ -315,12 +315,23 @@ func (c *MessageController) GetMessages() {
 		return
 	}
 
+	// 定义结构体接收查询结果 - 类型完全确定
+	type MessageRow struct {
+		ID               int64          `orm:"column(id)"`
+		MessageKey       string         `orm:"column(message_key)"`
+		FromUserID       int64          `orm:"column(from_user_id)"`
+		Ciphertext       []byte         `orm:"column(ciphertext)"`
+		MessageType      int            `orm:"column(message_type)"`
+		CreatedAt        time.Time      `orm:"column(created_at)"`
+		ReadAt           *time.Time     `orm:"column(read_at)"`
+	}
+
 	// 构建查询
 	messagesQuery := `
 		SELECT 
-			id, message_key, from_user_id, from_device_id,
-			ciphertext, message_type, is_prekey_message,
-			created_at, delivered_at, read_at
+			id, message_key, from_user_id,
+			ciphertext, message_type,
+			created_at, read_at
 		FROM messages
 		WHERE conversation_id = ?
 	`
@@ -335,49 +346,28 @@ func (c *MessageController) GetMessages() {
 	messagesQuery += " ORDER BY created_at DESC LIMIT ?"
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
-	db, _ := services.GetDB()
-	rows, err := db.Query(messagesQuery, args...)
+	var rows []MessageRow
+	_, err := dbase.Orm().Raw(messagesQuery, args...).QueryRows(&rows)
 	if err != nil {
-		logs.Error("[GetMessages]Failed to query messages: %v", err)
+		logs.Error("[GetMessages] Failed to query messages: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询消息失败")
 		return
 	}
-	defer rows.Close()
 
 	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
-	messages := make([]dto.MessageItem, 0)
-	for rows.Next() {
-		var item dto.MessageItem
-		var encryptedContent []byte
-		var sentAt time.Time
-		var deliveredAt, readAt sql.NullTime
-
-		err := rows.Scan(
-			&item.MessageID,
-			&item.MessageKey,
-			&item.SenderUserID,
-			&item.SenderDeviceID,
-			&encryptedContent,
-			&item.MessageType,
-			&item.IsPreKeyMessage,
-			&sentAt,
-			&deliveredAt,
-			&readAt,
-		)
-		if err != nil {
-			logs.Error("[GetMessages]Failed to scan row: %v", err)
-			continue
+	messages := make([]dto.MessageItem, 0, len(rows))
+	for _, row := range rows {
+		item := dto.MessageItem{
+			MessageID:        row.ID,
+			MessageKey:       row.MessageKey,
+			SenderUserID:     row.FromUserID,
+			EncryptedContent: base64.StdEncoding.EncodeToString(row.Ciphertext),
+			MessageType:      row.MessageType,
+			SentAt:           row.CreatedAt.Unix(),
 		}
 
-		item.EncryptedContent = base64.StdEncoding.EncodeToString(encryptedContent)
-		item.SentAt = sentAt.Unix()
-
-		if deliveredAt.Valid {
-			ts := deliveredAt.Time.Unix()
-			item.DeliveredAt = &ts
-		}
-		if readAt.Valid {
-			ts := readAt.Time.Unix()
+		if row.ReadAt != nil {
+			ts := row.ReadAt.Unix()
 			item.ReadAt = &ts
 		}
 
@@ -504,72 +494,59 @@ func (c *MessageController) PullNewMessages() {
 		query.Limit = 100
 	}
 
-	// 查询新消息
+	// 定义结构体接收查询结果 - 类型完全确定
+	type MessageRow struct {
+		ID               int64          `orm:"column(id)"`
+		MessageKey       string         `orm:"column(message_key)"`
+		FromUserID       int64          `orm:"column(from_user_id)"`
+		Ciphertext       []byte         `orm:"column(ciphertext)"`
+		MessageType      int            `orm:"column(message_type)"`
+		CreatedAt        time.Time      `orm:"column(created_at)"`
+		ReadAt           *time.Time     `orm:"column(read_at)"`
+	}
+
+	// 查询新消息 (MySQL 使用 ?)
 	messagesQuery := `
 		SELECT 
-			id, message_key, from_user_id, from_device_id,
-			ciphertext, message_type, is_prekey_message,
-			created_at, read_at, read_at
+			id, message_key, from_user_id,
+			ciphertext, message_type,
+			created_at, read_at
 		FROM messages
 		WHERE to_user_id = ?
 	`
 
 	args := []interface{}{userID}
-	argIndex := 2
 
 	if query.AfterMessageID > 0 {
-		messagesQuery += fmt.Sprintf(" AND id > $%d", argIndex)
+		messagesQuery += " AND id > ?"
 		args = append(args, query.AfterMessageID)
-		argIndex++
 	}
 
-	messagesQuery += " ORDER BY created_at ASC"
-	messagesQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
+	messagesQuery += " ORDER BY created_at ASC LIMIT ?"
 	args = append(args, query.Limit+1)
 
-	db, _ := services.GetDB()
-	rows, err := db.Query(messagesQuery, args...)
+	var rows []MessageRow
+	_, err := dbase.Orm().Raw(messagesQuery, args...).QueryRows(&rows)
 	if err != nil {
-		logs.Error("[PullNewMessages]Failed to query messages: %v", err)
+		logs.Error("[PullNewMessages] Failed to query messages: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询消息失败")
 		return
 	}
-	defer rows.Close()
 
 	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
-	messages := make([]dto.MessageItem, 0)
-	for rows.Next() {
-		var item dto.MessageItem
-		var encryptedContent []byte
-		var sentAt time.Time
-		var deliveredAt, readAt sql.NullTime
-
-		err := rows.Scan(
-			&item.MessageID,
-			&item.MessageKey,
-			&item.SenderUserID,
-			&item.SenderDeviceID,
-			&encryptedContent,
-			&item.MessageType,
-			&item.IsPreKeyMessage,
-			&sentAt,
-			&deliveredAt,
-			&readAt,
-		)
-		if err != nil {
-			logs.Error("[PullNewMessages]Failed to scan row: %v", err)
-			continue
+	messages := make([]dto.MessageItem, 0, len(rows))
+	for _, row := range rows {
+		item := dto.MessageItem{
+			MessageID:        row.ID,
+			MessageKey:       row.MessageKey,
+			SenderUserID:     row.FromUserID,
+			EncryptedContent: base64.StdEncoding.EncodeToString(row.Ciphertext),
+			MessageType:      row.MessageType,
+			SentAt:           row.CreatedAt.Unix(),
 		}
 
-		item.EncryptedContent = base64.StdEncoding.EncodeToString(encryptedContent)
-		item.SentAt = sentAt.Unix()
-
-		if deliveredAt.Valid {
-			ts := deliveredAt.Time.Unix()
-			item.DeliveredAt = &ts
-		}
-		if readAt.Valid {
-			ts := readAt.Time.Unix()
+		if row.ReadAt != nil {
+			ts := row.ReadAt.Unix()
 			item.ReadAt = &ts
 		}
 
