@@ -37,6 +37,45 @@ class SignalProtocolService {
     _userId = userId;
     _deviceId = deviceId;
     _logger.i('加密服务初始化: user=$userId, device=$deviceId');
+    
+    // 清理可能存在的旧 mock 数据
+    await _cleanupLegacyData();
+  }
+  
+  /// 清理旧的 mock 数据
+  Future<void> _cleanupLegacyData() async {
+    try {
+      final box = await Hive.openBox(AppConfig.sessionsBox);
+      final keysToDelete = <String>[];
+      
+      for (var key in box.keys) {
+        try {
+          final value = box.get(key);
+          if (value != null && value is String) {
+            final data = jsonDecode(value) as Map<String, dynamic>;
+            if (data.containsKey('sessionKey')) {
+              final sessionKey = data['sessionKey'] as String;
+              // 检测 mock 数据
+              if (sessionKey.startsWith('mock_')) {
+                keysToDelete.add(key as String);
+              }
+            }
+          }
+        } catch (e) {
+          // 解析失败的数据也删除
+          keysToDelete.add(key as String);
+        }
+      }
+      
+      if (keysToDelete.isNotEmpty) {
+        for (var key in keysToDelete) {
+          await box.delete(key);
+        }
+        _logger.i('清理了 ${keysToDelete.length} 个旧的 session 数据');
+      }
+    } catch (e) {
+      _logger.w('清理旧数据失败', error: e);
+    }
   }
 
   /// 初始化密钥（首次使用时上传公钥到服务器）
@@ -232,18 +271,47 @@ class SignalProtocolService {
 
   /// 从本地获取会话密钥
   Future<Uint8List?> _getSessionKey(int contactUserId, String contactDeviceId) async {
-    final box = await Hive.openBox(AppConfig.sessionsBox);
-    final key = '${contactUserId}_$contactDeviceId';
-    final sessionData = box.get(key);
+    try {
+      final box = await Hive.openBox(AppConfig.sessionsBox);
+      final key = '${contactUserId}_$contactDeviceId';
+      final sessionData = box.get(key);
 
-    if (sessionData == null) return null;
+      if (sessionData == null) return null;
 
-    final data = jsonDecode(sessionData) as Map<String, dynamic>;
-    if (data.containsKey('sessionKey')) {
-      return Uint8List.fromList(base64Decode(data['sessionKey'] as String));
+      // 尝试解析 JSON
+      final data = jsonDecode(sessionData) as Map<String, dynamic>;
+      if (data.containsKey('sessionKey')) {
+        final sessionKeyStr = data['sessionKey'] as String;
+        
+        // 检查是否是旧的 mock 数据
+        if (sessionKeyStr.startsWith('mock_')) {
+          _logger.w('检测到旧的 mock session key，清除并重新协商');
+          await box.delete(key); // 删除无效数据
+          return null;
+        }
+        
+        // 验证 Base64 格式
+        try {
+          final keyBytes = base64Decode(sessionKeyStr);
+          // AES-256 需要 32 字节密钥
+          if (keyBytes.length != 32) {
+            _logger.w('Session key 长度错误: ${keyBytes.length} bytes，期望 32 bytes');
+            await box.delete(key);
+            return null;
+          }
+          return Uint8List.fromList(keyBytes);
+        } catch (e) {
+          _logger.w('Session key Base64 解码失败', error: e);
+          await box.delete(key);
+          return null;
+        }
+      }
+
+      return null;
+    } catch (e) {
+      _logger.e('获取 session key 失败', error: e);
+      return null; // 出错时返回 null，触发重新协商
     }
-
-    return null;
   }
 
   /// 保存会话密钥到本地
