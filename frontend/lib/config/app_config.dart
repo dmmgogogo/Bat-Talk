@@ -6,15 +6,19 @@ class AppConfig {
   // API 配置
   static String get apiUrl {
     if (kDebugMode) {
+      // Web 平台必须先判断，避免访问 Platform.xxx
+      if (kIsWeb) {
+        return 'http://localhost:8080/api/v1';
+      }
       // iOS 模拟器无法访问 localhost，需要使用本机 IP
-      if (Platform.isIOS && !kIsWeb) {
-        return 'http://192.168.1.100:8080/api/v1';
+      if (Platform.isIOS) {
+        return 'http://192.168.64.1:8080/api/v1';
       }
       // Android 模拟器使用 10.0.2.2 代表宿主机的 localhost
-      if (Platform.isAndroid && !kIsWeb) {
+      if (Platform.isAndroid) {
         return 'http://10.0.2.2:8080/api/v1';
       }
-      // Web 和其他平台使用 localhost
+      // 其他平台使用 localhost
       return 'http://localhost:8080/api/v1';
     }
     return 'https://api.securechat.com/api/v1';

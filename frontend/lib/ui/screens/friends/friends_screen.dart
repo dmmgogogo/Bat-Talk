@@ -172,45 +172,36 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       ),
       title: Text(friend.displayName),
       subtitle: Text(friend.username),
-      onTap: () async {
+      onTap: () {
         // 跳转到聊天界面
         // 先尝试从会话列表获取 conversationId
-        try {
-          final conversations = await ref.read(conversationsProvider.future);
-          final existingConversation = conversations.firstWhere(
-            (conv) => conv.contactUserId == friend.userId,
-            orElse: () => conversations.first, // 这里用 first 只是为了类型，实际会被 catch
-          );
-          
-          // 找到现有会话
-          if (mounted) {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ChatScreen(
-                  conversationId: existingConversation.id,
-                  contactId: friend.userId,
-                  contactName: friend.displayName,
-                  contactAvatar: friend.avatar,
-                ),
-              ),
+        final conversationsAsync = ref.read(conversationsProvider);
+
+        int? conversationId;
+        conversationsAsync.whenData((conversations) {
+          try {
+            final existingConversation = conversations.firstWhere(
+              (conv) => conv.contactUserId == friend.userId,
             );
+            conversationId = existingConversation.id;
+          } catch (e) {
+            // 没找到现有会话
+            conversationId = null;
           }
-        } catch (e) {
-          // 没有现有会话，创建新会话
-          if (mounted) {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ChatScreen(
-                  contactId: friend.userId,
-                  contactName: friend.displayName,
-                  contactAvatar: friend.avatar,
-                ),
-              ),
-            );
-          }
-        }
+        });
+
+        // 导航到聊天界面
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => ChatScreen(
+              conversationId: conversationId,
+              contactId: friend.userId,
+              contactName: friend.displayName,
+              contactAvatar: friend.avatar,
+            ),
+          ),
+        );
       },
       trailing: PopupMenuButton(
         itemBuilder: (context) => [

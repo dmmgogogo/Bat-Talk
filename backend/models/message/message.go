@@ -41,7 +41,7 @@ type Message struct {
 	ToUserID          int64      `orm:"column(to_user_id);index" json:"to_user_id"`                              // 接收者ID
 	Ciphertext        string     `orm:"column(ciphertext);type(text)" json:"-"`                                  // Base64 编码存储
 	CiphertextBase64  string     `orm:"-" json:"ciphertext_base64"`                                              // 用于 JSON 响应
-	MessageKey        string     `orm:"column(message_key);size(100);unique;index" json:"message_key"`           // 去重键
+	MessageKey        string     `orm:"column(message_key);size(100);unique;index" json:"message_key"`           // 去重键（幂等性保证）
 	MessageType       string     `orm:"column(message_type);size(20);default(text)" json:"message_type"`         // text, image, file, audio, video
 	MediaURL          string     `orm:"column(media_url);size(500);null" json:"media_url,omitempty"`             // 媒体URL
 	MediaSize         int64      `orm:"column(media_size);null" json:"media_size,omitempty"`                     // 媒体大小
