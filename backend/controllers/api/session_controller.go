@@ -174,7 +174,7 @@ func (c *SessionController) GetSession() {
 	sessionQuery := `
 		SELECT 
 			s.id, s.contact_user_id, s.contact_device_id,
-			s.is_active, s.created_at, s.updated_at,
+			s.session_data, s.is_active, s.created_at, s.updated_at,
 			c.id as conversation_id
 		FROM sessions s
 		LEFT JOIN conversations c ON (
@@ -191,7 +191,16 @@ func (c *SessionController) GetSession() {
 	var session dto.SessionInfo
 	var createdAt, updatedAt time.Time
 
-	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(&session)
+	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(
+		&session.ID,
+		&session.ContactUserID,
+		&session.ContactDeviceID,
+		&session.SessionData,
+		&session.IsActive,
+		&createdAt,
+		&updatedAt,
+		&session.ConversationID,
+	)
 
 	if err == orm.ErrNoRows {
 		c.Success(dto.GetSessionResp{
