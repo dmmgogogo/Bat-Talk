@@ -30,6 +30,7 @@ type SessionInfo struct {
 	ConversationID  int64  `json:"conversation_id"`
 	ContactUserID   int64  `json:"contact_user_id"`
 	ContactDeviceID string `json:"contact_device_id"`
+	SessionData     string `json:"session_data,omitempty"` // Base64 编码的会话数据
 	IsActive        bool   `json:"is_active"`
 	CreatedAt       int64  `json:"created_at"`
 	UpdatedAt       int64  `json:"updated_at"`
