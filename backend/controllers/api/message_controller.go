@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -318,7 +317,7 @@ func (c *MessageController) GetMessages() {
 		ID          int64      `orm:"column(id)"`
 		MessageKey  string     `orm:"column(message_key)"`
 		FromUserID  int64      `orm:"column(from_user_id)"`
-		Ciphertext  []byte     `orm:"column(ciphertext)"`
+		Ciphertext  string     `orm:"column(ciphertext)"`
 		MessageType int        `orm:"column(message_type)"`
 		CreatedAt   time.Time  `orm:"column(created_at)"`
 		ReadAt      *time.Time `orm:"column(read_at)"`
@@ -359,7 +358,7 @@ func (c *MessageController) GetMessages() {
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,
 			SenderUserID:     row.FromUserID,
-			EncryptedContent: base64.StdEncoding.EncodeToString(row.Ciphertext),
+			EncryptedContent: row.Ciphertext, // ciphertext 本身已是 Base64 字符串，不再二次编码
 			MessageType:      row.MessageType,
 			SentAt:           row.CreatedAt.Unix(),
 		}
@@ -497,7 +496,7 @@ func (c *MessageController) PullNewMessages() {
 		ID          int64      `orm:"column(id)"`
 		MessageKey  string     `orm:"column(message_key)"`
 		FromUserID  int64      `orm:"column(from_user_id)"`
-		Ciphertext  []byte     `orm:"column(ciphertext)"`
+		Ciphertext  string     `orm:"column(ciphertext)"`
 		MessageType int        `orm:"column(message_type)"`
 		CreatedAt   time.Time  `orm:"column(created_at)"`
 		ReadAt      *time.Time `orm:"column(read_at)"`
@@ -538,7 +537,7 @@ func (c *MessageController) PullNewMessages() {
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,
 			SenderUserID:     row.FromUserID,
-			EncryptedContent: base64.StdEncoding.EncodeToString(row.Ciphertext),
+			EncryptedContent: row.Ciphertext, // ciphertext 本身已是 Base64 字符串，不再二次编码
 			MessageType:      row.MessageType,
 			SentAt:           row.CreatedAt.Unix(),
 		}

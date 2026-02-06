@@ -5,6 +5,7 @@ import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
 import 'signal_protocol_service.dart';
+import 'websocket_service.dart';
 
 class AuthService {
   final ApiService _apiService = ApiService();
@@ -93,6 +94,15 @@ class AuthService {
           // 不阻止注册流程
         }
 
+        // 连接 WebSocket
+        try {
+          final wsService = WebSocketService();
+          await wsService.connect();
+          _logger.i('WebSocket 连接成功');
+        } catch (e) {
+          _logger.w('WebSocket 连接失败: $e');
+        }
+
         // 创建并返回用户对象
         return User(
           id: data['user_id'],
@@ -140,6 +150,15 @@ class AuthService {
         } catch (e) {
           _logger.w('Signal Protocol 初始化失败，但登录成功: $e');
           // 不阻止登录流程
+        }
+
+        // 连接 WebSocket
+        try {
+          final wsService = WebSocketService();
+          await wsService.connect();
+          _logger.i('WebSocket 连接成功');
+        } catch (e) {
+          _logger.w('WebSocket 连接失败: $e');
         }
 
         // 返回用户对象

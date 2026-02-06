@@ -4,6 +4,7 @@ import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
+import 'websocket_service.dart';
 
 /// API 服务
 /// 
@@ -117,6 +118,9 @@ class ApiService {
   /// 处理 Token 失效（清除数据并返回登录页）
   void _handleTokenInvalid() {
     _logger.w('🚨 Token 失效，自动退出登录');
+    
+    // 断开 WebSocket
+    WebSocketService().disconnect();
     
     // 清除本地数据
     final box = Hive.box(AppConfig.userBox);

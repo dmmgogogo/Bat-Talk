@@ -1,0 +1,285 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:hive/hive.dart';
+import 'package:logger/logger.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+import '../config/app_config.dart';
+
+/// WebSocket 消息类型（与后端一致）
+class WsMessageType {
+  static const String message = 'message';
+  static const String typing = 'typing';
+  static const String read = 'read';
+  static const String delivery = 'delivery';
+  static const String ack = 'ack';
+  static const String ping = 'ping';
+  static const String pong = 'pong';
+  static const String error = 'error';
+  static const String online = 'online';
+  static const String offline = 'offline';
+}
+
+/// WebSocket 消息结构（与后端一致）
+class WsMessage {
+  final String type;
+  final int? toUserId;
+  final String? toDeviceId;
+  final int? fromUserId;
+  final String? ciphertext;
+  final String? messageKey;
+  final bool? isPreKey;
+  final int timestamp;
+  final String? status;
+  final String? error;
+
+  WsMessage({
+    required this.type,
+    this.toUserId,
+    this.toDeviceId,
+    this.fromUserId,
+    this.ciphertext,
+    this.messageKey,
+    this.isPreKey,
+    required this.timestamp,
+    this.status,
+    this.error,
+  });
+
+  factory WsMessage.fromJson(Map<String, dynamic> json) {
+    return WsMessage(
+      type: json['type'] ?? '',
+      toUserId: json['to_user_id'],
+      toDeviceId: json['to_device_id'],
+      fromUserId: json['from_user_id'],
+      ciphertext: json['ciphertext'],
+      messageKey: json['message_key'],
+      isPreKey: json['is_prekey'],
+      timestamp: json['timestamp'] ?? 0,
+      status: json['status'],
+      error: json['error'],
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    final map = <String, dynamic>{'type': type, 'timestamp': timestamp};
+    if (toUserId != null) map['to_user_id'] = toUserId;
+    if (toDeviceId != null) map['to_device_id'] = toDeviceId;
+    if (ciphertext != null) map['ciphertext'] = ciphertext;
+    if (messageKey != null) map['message_key'] = messageKey;
+    if (isPreKey != null) map['is_prekey'] = isPreKey;
+    return map;
+  }
+}
+
+/// WebSocket 服务 - 实时消息通信
+class WebSocketService {
+  final Logger _logger = Logger();
+
+  static final WebSocketService _instance = WebSocketService._internal();
+  factory WebSocketService() => _instance;
+  WebSocketService._internal();
+
+  WebSocketChannel? _channel;
+  Timer? _pingTimer;
+  Timer? _reconnectTimer;
+  bool _isConnected = false;
+  bool _shouldReconnect = true;
+  int _reconnectAttempts = 0;
+  static const int _maxReconnectAttempts = 10;
+  static const Duration _pingInterval = Duration(seconds: 30);
+
+  // 消息流
+  final _messageController = StreamController<WsMessage>.broadcast();
+  Stream<WsMessage> get messageStream => _messageController.stream;
+
+  /// 是否已连接
+  bool get isConnected => _isConnected;
+
+  /// 获取 WebSocket URL
+  String get _wsUrl {
+    // 从 API URL 推导 WebSocket URL
+    final apiUrl = AppConfig.apiUrl;
+    // http://xxx -> ws://xxx, https://xxx -> wss://xxx
+    final wsScheme = apiUrl.startsWith('https') ? 'wss' : 'ws';
+    final host = apiUrl.replaceFirst(RegExp(r'https?://'), '').replaceFirst('/api/v1', '');
+    return '$wsScheme://$host/api/v1/ws/connect';
+  }
+
+  /// 连接 WebSocket
+  Future<void> connect() async {
+    if (_isConnected) return;
+
+    final box = Hive.box(AppConfig.userBox);
+    final token = box.get('token');
+    if (token == null || token.toString().isEmpty) {
+      _logger.w('WebSocket: 未登录，跳过连接');
+      return;
+    }
+
+    final deviceId = AppConfig.defaultDeviceId;
+    final url = '$_wsUrl?token=$token&device_id=$deviceId';
+
+    try {
+      _logger.i('WebSocket: 正在连接 $_wsUrl');
+      _channel = WebSocketChannel.connect(Uri.parse(url));
+
+      // 监听消息
+      _channel!.stream.listen(
+        _onMessage,
+        onError: _onError,
+        onDone: _onDone,
+      );
+
+      _isConnected = true;
+      _reconnectAttempts = 0;
+      _shouldReconnect = true;
+      _startPingTimer();
+
+      _logger.i('WebSocket: 连接成功');
+    } catch (e) {
+      _logger.e('WebSocket: 连接失败', error: e);
+      _scheduleReconnect();
+    }
+  }
+
+  /// 断开 WebSocket
+  void disconnect() {
+    _shouldReconnect = false;
+    _cleanup();
+    _logger.i('WebSocket: 已断开');
+  }
+
+  /// 发送消息
+  void sendMessage({
+    required int toUserId,
+    required String ciphertext,
+    required String messageKey,
+    String? toDeviceId,
+    bool isPreKey = false,
+  }) {
+    final msg = WsMessage(
+      type: WsMessageType.message,
+      toUserId: toUserId,
+      toDeviceId: toDeviceId ?? AppConfig.defaultDeviceId,
+      ciphertext: ciphertext,
+      messageKey: messageKey,
+      isPreKey: isPreKey,
+      timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+
+    _send(msg);
+  }
+
+  /// 发送正在输入状态
+  void sendTyping(int toUserId) {
+    final msg = WsMessage(
+      type: WsMessageType.typing,
+      toUserId: toUserId,
+      timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+    _send(msg);
+  }
+
+  /// 发送已读回执
+  void sendReadReceipt(int toUserId, String messageKey) {
+    final msg = WsMessage(
+      type: WsMessageType.read,
+      toUserId: toUserId,
+      messageKey: messageKey,
+      timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+    _send(msg);
+  }
+
+  // ============= 内部方法 =============
+
+  void _send(WsMessage msg) {
+    if (!_isConnected || _channel == null) {
+      _logger.w('WebSocket: 未连接，无法发送');
+      return;
+    }
+
+    try {
+      _channel!.sink.add(jsonEncode(msg.toJson()));
+    } catch (e) {
+      _logger.e('WebSocket: 发送失败', error: e);
+    }
+  }
+
+  void _onMessage(dynamic data) {
+    try {
+      final json = jsonDecode(data as String) as Map<String, dynamic>;
+      final msg = WsMessage.fromJson(json);
+
+      switch (msg.type) {
+        case WsMessageType.pong:
+          // 心跳响应，忽略
+          break;
+        case WsMessageType.ack:
+          _logger.d('WebSocket: 消息确认 ${msg.messageKey} -> ${msg.status}');
+          break;
+        case WsMessageType.error:
+          _logger.e('WebSocket: 服务器错误 ${msg.error}');
+          break;
+        default:
+          // 其他消息推送到流
+          _messageController.add(msg);
+      }
+    } catch (e) {
+      _logger.e('WebSocket: 解析消息失败', error: e);
+    }
+  }
+
+  void _onError(dynamic error) {
+    _logger.e('WebSocket: 连接错误', error: error);
+    _isConnected = false;
+    _scheduleReconnect();
+  }
+
+  void _onDone() {
+    _logger.w('WebSocket: 连接已关闭');
+    _isConnected = false;
+    _scheduleReconnect();
+  }
+
+  void _startPingTimer() {
+    _pingTimer?.cancel();
+    _pingTimer = Timer.periodic(_pingInterval, (_) {
+      if (_isConnected) {
+        _send(WsMessage(
+          type: WsMessageType.ping,
+          timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        ));
+      }
+    });
+  }
+
+  void _scheduleReconnect() {
+    if (!_shouldReconnect) return;
+    if (_reconnectAttempts >= _maxReconnectAttempts) {
+      _logger.w('WebSocket: 达到最大重连次数 $_maxReconnectAttempts，停止重连');
+      return;
+    }
+
+    _reconnectTimer?.cancel();
+    final delay = Duration(seconds: (1 << _reconnectAttempts).clamp(1, 30));
+    _reconnectAttempts++;
+
+    _logger.i('WebSocket: ${delay.inSeconds}s 后重连 (第 $_reconnectAttempts 次)');
+    _reconnectTimer = Timer(delay, connect);
+  }
+
+  void _cleanup() {
+    _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _channel?.sink.close();
+    _channel = null;
+    _isConnected = false;
+  }
+
+  /// 释放资源
+  void dispose() {
+    disconnect();
+    _messageController.close();
+  }
+}

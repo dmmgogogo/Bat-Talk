@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +8,7 @@ import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../services/websocket_service.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final int? conversationId; // 可选，如果有则使用
@@ -31,20 +33,68 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
   final MessageService _messageService = MessageService();
   final SignalProtocolService _signalService = SignalProtocolService();
+  final WebSocketService _wsService = WebSocketService();
 
   bool _isSending = false;
+  StreamSubscription<WsMessage>? _wsSubscription;
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _listenWebSocket();
   }
 
   @override
   void dispose() {
+    _wsSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// 监听 WebSocket 新消息
+  void _listenWebSocket() {
+    _wsSubscription = _wsService.messageStream.listen((wsMsg) async {
+      // 只处理来自当前联系人的消息
+      if (wsMsg.type == WsMessageType.message &&
+          wsMsg.fromUserId == widget.contactId &&
+          wsMsg.ciphertext != null) {
+        // 解密消息
+        try {
+          final decrypted = await _signalService.decryptMessage(
+            encryptedContent: wsMsg.ciphertext!,
+            senderUserId: wsMsg.fromUserId!,
+          );
+
+          final message = Message(
+            id: DateTime.now().millisecondsSinceEpoch, // 临时 ID
+            messageKey: wsMsg.messageKey ?? '',
+            senderUserId: wsMsg.fromUserId!,
+            senderDeviceId: AppConfig.defaultDeviceId,
+            encryptedContent: wsMsg.ciphertext!,
+            messageType: AppConfig.messageTypeText,
+            isPreKeyMessage: wsMsg.isPreKey ?? false,
+            sentAt: wsMsg.timestamp,
+            decryptedContent: decrypted,
+          );
+
+          if (widget.conversationId != null && mounted) {
+            ref
+                .read(messagesProvider(widget.conversationId!).notifier)
+                .addMessage(message);
+            _scrollToBottom();
+          }
+        } catch (e) {
+          // 解密失败，刷新消息列表
+          if (widget.conversationId != null && mounted) {
+            ref
+                .read(messagesProvider(widget.conversationId!).notifier)
+                .loadMessages();
+          }
+        }
+      }
+    });
   }
 
   void _onScroll() {

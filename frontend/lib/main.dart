@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:logger/logger.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
+import 'services/websocket_service.dart';
 
 /// 全局导航键，用于在任何地方访问导航
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -89,22 +91,32 @@ class _AuthCheckState extends State<AuthCheck> {
   }
 
   Future<void> _initializeApp() async {
+    final logger = Logger();
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     final userId = box.get('user_id');
 
-    // 如果有 token，初始化 Signal Protocol
+    // 如果有 token，初始化加密服务和 WebSocket
     if (token != null && token.isNotEmpty && userId != null) {
+      // 初始化 Signal Protocol
       try {
         final signalService = SignalProtocolService();
         await signalService.initialize(
           userId: userId,
           deviceId: AppConfig.defaultDeviceId,
         );
-        print('✅ Signal Protocol 自动初始化成功');
+        logger.i('Signal Protocol 自动初始化成功');
       } catch (e) {
-        print('⚠️  Signal Protocol 自动初始化失败: $e');
-        // 不阻止进入应用
+        logger.w('Signal Protocol 自动初始化失败: $e');
+      }
+
+      // 连接 WebSocket
+      try {
+        final wsService = WebSocketService();
+        await wsService.connect();
+        logger.i('WebSocket 自动连接成功');
+      } catch (e) {
+        logger.w('WebSocket 自动连接失败: $e');
       }
     }
 
