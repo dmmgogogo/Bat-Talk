@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
+import 'package:logger/logger.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
 
@@ -19,6 +20,7 @@ import '../main.dart'; // 导入全局导航键
 ///   * 2203: TOKEN_PARSE_ERROR (Token 解析失败)
 class ApiService {
   late final Dio _dio;
+  final Logger _logger = Logger();
   static final ApiService _instance = ApiService._internal();
 
   factory ApiService() => _instance;
@@ -45,15 +47,16 @@ class ApiService {
           options.headers['Authorization'] = 'Bearer $token';
         }
         // 调试日志
-        print('🔵 请求: ${options.method} ${options.uri}');
-        print(
-            '   Token: ${token != null ? "${token.toString().substring(0, 20)}..." : "null"}');
+        _logger.d('🔵 请求: ${options.method} ${options.uri}');
+        if (token != null) {
+          _logger.d('   Token: ${token.toString().substring(0, 20)}...');
+        }
         return handler.next(options);
       },
       onResponse: (response, handler) {
         // 调试日志
-        print('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
-        print('   数据: ${response.data}');
+        _logger.d('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
+        _logger.d('   数据: ${response.data}');
         
         // 检查业务层错误（后端统一返回格式：HTTP 200 + code 字段）
         // code == 200 表示成功，code != 200 表示失败
@@ -63,7 +66,7 @@ class ApiService {
           
           // 检测需要自动登出的错误码
           if (_shouldAutoLogout(code)) {
-            print('🚨 检测到需要登出的错误: code=$code');
+            _logger.w('🚨 检测到需要登出的错误: code=$code');
             _handleTokenInvalid();
           }
         }
@@ -72,8 +75,8 @@ class ApiService {
       },
       onError: (error, handler) {
         // 调试日志
-        print('❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
-        print('   信息: ${error.response?.data}');
+        _logger.e('❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
+        _logger.e('   信息: ${error.response?.data}');
 
         // HTTP 401 错误
         if (error.response?.statusCode == 401) {
@@ -85,7 +88,7 @@ class ApiService {
           final code = data['code'];
           
           if (_shouldAutoLogout(code)) {
-            print('🚨 检测到需要登出的错误: code=$code');
+            _logger.w('🚨 检测到需要登出的错误: code=$code');
             _handleTokenInvalid();
           }
         }
@@ -113,7 +116,7 @@ class ApiService {
 
   /// 处理 Token 失效（清除数据并返回登录页）
   void _handleTokenInvalid() {
-    print('🚨 Token 失效，自动退出登录');
+    _logger.w('🚨 Token 失效，自动退出登录');
     
     // 清除本地数据
     final box = Hive.box(AppConfig.userBox);
@@ -125,7 +128,7 @@ class ApiService {
       Hive.box(AppConfig.keysBox).clear();
       Hive.box(AppConfig.sessionsBox).clear();
     } catch (e) {
-      print('⚠️  清除加密数据失败: $e');
+      _logger.w('⚠️  清除加密数据失败: $e');
     }
     
     // 导航到登录页（移除所有路由栈）
