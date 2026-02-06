@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
+import '../../../services/auth_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../theme/app_skin.dart';
 
@@ -118,29 +121,46 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
+  /// 解码群组消息内容（Base64 → 明文）
+  String _decodeMessageContent(String ciphertext) {
+    try {
+      final bytes = base64Decode(ciphertext);
+      return utf8.decode(bytes);
+    } catch (_) {
+      // 兼容非 Base64 内容（旧消息等）
+      return ciphertext;
+    }
+  }
+
   /// 消息气泡
   Widget _buildMessageBubble(GroupMessage message) {
     final theme = Theme.of(context);
     final timeFormat = DateFormat('HH:mm');
+    final currentUserId = AuthService().getCurrentUserId();
+    final isMe = message.fromUserId == currentUserId;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
-          // 发送者名称
-          Padding(
-            padding: const EdgeInsets.only(left: 8, bottom: 4),
-            child: Text(
-              message.fromUsername,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+          // 发送者名称（仅对方消息显示）
+          if (!isMe)
+            Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 4),
+              child: Text(
+                message.fromUsername,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
 
           // 消息内容
           Row(
+            mainAxisAlignment:
+                isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Flexible(
@@ -150,10 +170,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest
-                        .withOpacity(0.9),
+                    color: isMe
+                        ? theme.colorScheme.primary.withOpacity(0.15)
+                        : theme.colorScheme.surfaceContainerHighest
+                            .withOpacity(0.9),
                     border: Border.all(
-                      color: theme.colorScheme.outlineVariant.withOpacity(0.8),
+                      color: isMe
+                          ? theme.colorScheme.primary.withOpacity(0.3)
+                          : theme.colorScheme.outlineVariant.withOpacity(0.8),
                     ),
                     borderRadius: BorderRadius.circular(16),
                   ),
@@ -170,7 +194,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                         )
                       else
                         Text(
-                          message.ciphertext, // TODO: 解密消息
+                          _decodeMessageContent(message.ciphertext),
                           style: theme.textTheme.bodyMedium,
                         ),
                       const SizedBox(height: 4),
@@ -254,15 +278,29 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  /// 发送消息
-  /// TODO: 实现群组加密（群组密钥分发机制）后启用
+  /// 发送消息（群组消息以明文发送，Base64 编码传输）
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
 
-    // 群组加密功能尚未实现，禁止发送明文消息
-    if (mounted) {
-      showSnackBar(context, '群组加密功能尚未实现，暂不支持发送群消息');
+    _messageController.clear();
+
+    try {
+      // 明文 Base64 编码
+      final encoded = base64Encode(utf8.encode(text));
+      final messageKey = 'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+
+      await ref.read(groupMessagesProvider(widget.groupId).notifier).sendMessage(
+            messageType: 1, // 文本消息
+            ciphertext: encoded,
+            messageKey: messageKey,
+          );
+    } catch (e) {
+      if (mounted) {
+        showSnackBar(context, '发送失败: $e');
+        // 恢复输入框内容
+        _messageController.text = text;
+      }
     }
   }
 
@@ -288,6 +326,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             onTap: () {
               Navigator.pop(context);
               _showGroupMembers();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.person_add),
+            title: const Text('邀请入群'),
+            onTap: () {
+              Navigator.pop(context);
+              _showInviteDialog();
             },
           ),
           ListTile(
@@ -346,6 +392,76 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         ],
       ),
     );
+  }
+
+  /// 显示邀请码对话框
+  void _showInviteDialog() {
+    final groupAsync = ref.read(groupDetailProvider(widget.groupId));
+    groupAsync.whenData((group) {
+      final inviteCode = group.inviteCode ?? '暂无邀请码';
+
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('邀请入群'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '群组: ${group.groupName}',
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      inviteCode,
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 2,
+                          ),
+                    ),
+                    const SizedBox(width: 12),
+                    IconButton(
+                      icon: const Icon(Icons.copy),
+                      tooltip: '复制邀请码',
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: inviteCode));
+                        showSnackBar(context, '邀请码已复制到剪贴板');
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '将邀请码分享给好友，对方可通过邀请码加入群组',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('关闭'),
+            ),
+          ],
+        ),
+      );
+    });
   }
 
   /// 显示群成员列表

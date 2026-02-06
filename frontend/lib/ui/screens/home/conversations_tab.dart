@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../../models/conversation_model.dart';
+import '../../../models/friend_model.dart';
+import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/auth_service.dart';
 import '../chat/chat_screen.dart';
 import '../debug/debug_token_screen.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 
 class ConversationsTab extends ConsumerStatefulWidget {
@@ -26,20 +31,20 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         () => ref.read(conversationsProvider.notifier).loadConversations());
   }
 
-  Future<void> _logout() async {
+  Future<void> _logout(AppText text) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('确认退出'),
-        content: const Text('确定要退出登录吗？'),
+        title: Text(text.t('logout_confirm_title')),
+        content: Text(text.t('logout_confirm_content')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(text.t('cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('退出'),
+            child: Text(text.t('logout')),
           ),
         ],
       ),
@@ -54,73 +59,202 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     }
   }
 
-  String _formatTimestamp(int timestamp) {
+  String _formatTimestamp(int timestamp, AppLanguage language, AppText text) {
     final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
     final now = DateTime.now();
     final diff = now.difference(date);
+    final locale = language == AppLanguage.zh ? 'zh_CN' : 'en_US';
 
     if (diff.inDays == 0) {
       return DateFormat('HH:mm').format(date);
     } else if (diff.inDays == 1) {
-      return '昨天';
+      return text.t('yesterday');
     } else if (diff.inDays < 7) {
-      return DateFormat('EEEE', 'zh_CN').format(date);
+      return DateFormat('EEEE', locale).format(date);
     } else {
       return DateFormat('MM-dd').format(date);
     }
+  }
+
+  void _showNewChatSheet(AppText text) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => Consumer(
+        builder: (context, ref, _) {
+          final friendsAsync = ref.watch(friendListProvider);
+          final theme = Theme.of(context);
+
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(context).size.height * 0.7,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                    child: Row(
+                      children: [
+                        Text(
+                          text.t('select_friend'),
+                          style: theme.textTheme.titleLarge,
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: friendsAsync.when(
+                      data: (friends) {
+                        final acceptedFriends = friends
+                            .where((f) => f.status == FriendStatus.accepted)
+                            .toList();
+
+                        if (acceptedFriends.isEmpty) {
+                          return Center(
+                            child: Text(
+                              text.t('no_chat_friends'),
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          );
+                        }
+
+                        return ListView.separated(
+                          itemCount: acceptedFriends.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final friend = acceptedFriends[index];
+                            return ListTile(
+                              leading: CircleAvatar(
+                                backgroundImage: friend.avatar != null
+                                    ? NetworkImage(friend.avatar!)
+                                    : null,
+                                child: friend.avatar == null
+                                    ? Text(friend.displayName[0].toUpperCase())
+                                    : null,
+                              ),
+                              title: Text(friend.displayName),
+                              subtitle: Text('@${friend.username}'),
+                              onTap: () => _openChatWithFriend(friend),
+                            );
+                          },
+                        );
+                      },
+                      loading: () =>
+                          const Center(child: CircularProgressIndicator()),
+                      error: (error, _) => Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('${text.t('load_friends_failed')}: $error'),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              onPressed: () => ref
+                                  .read(friendListProvider.notifier)
+                                  .loadFriends(),
+                              child: Text(text.t('retry')),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openChatWithFriend(Friend friend) {
+    final conversationsAsync = ref.read(conversationsProvider);
+    int? conversationId;
+
+    if (conversationsAsync is AsyncData<List<Conversation>>) {
+      final conversations = conversationsAsync.value;
+      for (final conversation in conversations) {
+        if (conversation.contactUserId == friend.userId) {
+          conversationId = conversation.id;
+          break;
+        }
+      }
+    }
+
+    Navigator.pop(context); // 关闭好友选择弹窗
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ChatScreen(
+          conversationId: conversationId,
+          contactId: friend.userId,
+          contactName: friend.displayName,
+          contactAvatar: friend.avatar,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationsProvider);
     final theme = Theme.of(context);
+    final language = ref.watch(appLanguageProvider);
+    final text = AppText(language);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('消息'),
+        title: Text(text.t('messages')),
         actions: [
           IconButton(
             icon: const Icon(Icons.search),
             onPressed: () {
               // TODO: 实现搜索功能
             },
+            tooltip: text.t('search'),
           ),
           PopupMenuButton(
             itemBuilder: (context) => [
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'debug',
                 child: Row(
                   children: [
-                    Icon(Icons.bug_report),
-                    SizedBox(width: 8),
-                    Text('调试 Token'),
+                    const Icon(Icons.bug_report),
+                    const SizedBox(width: 8),
+                    Text(text.t('debug_token')),
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'settings',
                 child: Row(
                   children: [
-                    Icon(Icons.settings),
-                    SizedBox(width: 8),
-                    Text('设置'),
+                    const Icon(Icons.settings),
+                    const SizedBox(width: 8),
+                    Text(text.t('settings')),
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'logout',
                 child: Row(
                   children: [
-                    Icon(Icons.logout),
-                    SizedBox(width: 8),
-                    Text('退出登录'),
+                    const Icon(Icons.logout),
+                    const SizedBox(width: 8),
+                    Text(text.t('logout')),
                   ],
                 ),
               ),
             ],
             onSelected: (value) {
               if (value == 'logout') {
-                _logout();
+                _logout(text);
               } else if (value == 'debug') {
                 Navigator.push(
                   context,
@@ -152,14 +286,14 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        '暂无会话',
+                        text.t('empty_conversations'),
                         style: theme.textTheme.titleMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '开始聊天吧！',
+                        text.t('start_chatting'),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant
                               .withOpacity(0.7),
@@ -209,7 +343,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                             ),
                           ),
                           Text(
-                            _formatTimestamp(conversation.lastActiveAt),
+                            _formatTimestamp(
+                                conversation.lastActiveAt, language, text),
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -278,13 +413,13 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 Icon(Icons.error_outline,
                     size: 48, color: theme.colorScheme.error),
                 const SizedBox(height: 16),
-                Text('加载失败: $error'),
+                Text('${text.t('load_failed')}: $error'),
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () => ref
                       .read(conversationsProvider.notifier)
                       .loadConversations(),
-                  child: const Text('重试'),
+                  child: Text(text.t('retry')),
                 ),
               ],
             ),
@@ -292,9 +427,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ),
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          // TODO: 新建会话
-        },
+        onPressed: () => _showNewChatSheet(text),
+        tooltip: text.t('new_chat'),
         child: const Icon(Icons.edit),
       ),
     );

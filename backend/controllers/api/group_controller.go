@@ -92,8 +92,23 @@ func (c *GroupController) GetGroup() {
 		return
 	}
 
+	// 构造响应，附加动态计算的 member_count
+	groupResp := map[string]interface{}{
+		"id":           group.ID,
+		"group_name":   group.GroupName,
+		"description":  group.Description,
+		"avatar":       group.Avatar,
+		"owner_id":     group.OwnerID,
+		"member_count": social.GetGroupMemberCount(group.ID),
+		"max_members":  group.MaxMembers,
+		"is_private":   group.IsPrivate,
+		"invite_code":  group.InviteCode,
+		"created_at":   group.CreatedAt,
+		"updated_at":   group.UpdatedAt,
+	}
+
 	c.Success(map[string]interface{}{
-		"group": group,
+		"group": groupResp,
 	})
 }
 
@@ -209,9 +224,27 @@ func (c *GroupController) GetUserGroups() {
 		return
 	}
 
+	// 为每个群组附加 member_count
+	groupsResp := make([]map[string]interface{}, 0, len(groups))
+	for _, group := range groups {
+		groupsResp = append(groupsResp, map[string]interface{}{
+			"id":           group.ID,
+			"group_name":   group.GroupName,
+			"description":  group.Description,
+			"avatar":       group.Avatar,
+			"owner_id":     group.OwnerID,
+			"member_count": social.GetGroupMemberCount(group.ID),
+			"max_members":  group.MaxMembers,
+			"is_private":   group.IsPrivate,
+			"invite_code":  group.InviteCode,
+			"created_at":   group.CreatedAt,
+			"updated_at":   group.UpdatedAt,
+		})
+	}
+
 	c.Success(map[string]interface{}{
-		"groups": groups,
-		"total":  len(groups),
+		"groups": groupsResp,
+		"total":  len(groupsResp),
 	})
 }
 
@@ -240,11 +273,29 @@ func (c *GroupController) JoinGroup() {
 		return
 	}
 
-	// 如果提供了邀请码，通过邀请码查找群组
-	// TODO: 实现邀请码查询逻辑
+	// 优先通过邀请码查找群组
+	groupID := req.GroupID
+	if req.InviteCode != "" {
+		group, err := social.GetGroupByInviteCode(req.InviteCode)
+		if err != nil {
+			logs.Error("[GroupController] 通过邀请码查询群组失败: %v", err)
+			c.Error(conf.SERVER_ERROR, "查询群组失败")
+			return
+		}
+		if group == nil {
+			c.Error(conf.PARAMS_ERROR, "邀请码无效，找不到对应群组")
+			return
+		}
+		groupID = group.ID
+	}
+
+	if groupID == 0 {
+		c.Error(conf.PARAMS_ERROR, "请提供邀请码或群组ID")
+		return
+	}
 
 	// 添加成员
-	err := social.AddGroupMember(req.GroupID, userID, social.RoleMember, "")
+	err := social.AddGroupMember(groupID, userID, social.RoleMember, "")
 	if err != nil {
 		logs.Error("[GroupController] 加入群组失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "加入群组失败")
@@ -252,7 +303,8 @@ func (c *GroupController) JoinGroup() {
 	}
 
 	c.Success(map[string]interface{}{
-		"msg": "已加入群组",
+		"msg":      "已加入群组",
+		"group_id": groupID,
 	})
 }
 
@@ -585,7 +637,8 @@ func (c *GroupController) SendGroupMessage() {
 	var req struct {
 		GroupID           int64  `json:"group_id" valid:"Required"`
 		MessageType       int    `json:"message_type" valid:"Required"`
-		EncryptedContent  string `json:"encrypted_content" valid:"Required"`
+		EncryptedContent  string `json:"encrypted_content"`
+		Ciphertext        string `json:"ciphertext"`
 		EncryptedMetadata string `json:"encrypted_metadata"`
 	}
 
@@ -612,8 +665,18 @@ func (c *GroupController) SendGroupMessage() {
 		return
 	}
 
+	// 兼容两种字段名: encrypted_content 和 ciphertext
+	contentStr := req.EncryptedContent
+	if contentStr == "" {
+		contentStr = req.Ciphertext
+	}
+	if contentStr == "" {
+		c.Error(conf.PARAMS_ERROR, "消息内容不能为空")
+		return
+	}
+
 	// 解码 Base64 内容
-	ciphertext, err := base64.StdEncoding.DecodeString(req.EncryptedContent)
+	ciphertext, err := base64.StdEncoding.DecodeString(contentStr)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "加密内容格式错误")
 		return
@@ -640,7 +703,9 @@ func (c *GroupController) SendGroupMessage() {
 	}
 
 	c.Success(map[string]interface{}{
-		"message": message,
+		"message_id":  message.ID,
+		"message_key": message.MessageKey,
+		"sent_at":     message.SentAt,
 	})
 }
 

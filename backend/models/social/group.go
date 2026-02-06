@@ -2,7 +2,6 @@ package social
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -63,11 +62,46 @@ func init() {
 // 辅助函数
 // ==========================================
 
-// generateInviteCode 生成邀请码
+// generateInviteCode 生成 8 位大小写字母+数字随机邀请码
 func generateInviteCode() string {
-	bytes := make([]byte, 8)
-	rand.Read(bytes)
-	return hex.EncodeToString(bytes)
+	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	code := make([]byte, 8)
+	randomBytes := make([]byte, 8)
+	rand.Read(randomBytes)
+	for i := 0; i < 8; i++ {
+		code[i] = charset[int(randomBytes[i])%len(charset)]
+	}
+	return string(code)
+}
+
+// GetGroupMemberCount 获取群组成员数量
+func GetGroupMemberCount(groupID int64) int {
+	o := orm.NewOrm()
+	count, err := o.QueryTable(new(GroupMember)).
+		Filter("group_id", groupID).
+		Filter("is_banned", false).
+		Count()
+	if err != nil {
+		return 0
+	}
+	return int(count)
+}
+
+// GetGroupByInviteCode 通过邀请码查询群组
+func GetGroupByInviteCode(inviteCode string) (*Group, error) {
+	o := orm.NewOrm()
+	group := &Group{}
+	err := o.QueryTable(new(Group)).
+		Filter("invite_code", inviteCode).
+		One(group)
+	if err != nil {
+		if err == orm.ErrNoRows {
+			return nil, nil
+		}
+		logs.Error("[Group] 通过邀请码查询群组失败: error=%v", err)
+		return nil, err
+	}
+	return group, nil
 }
 
 // ==========================================

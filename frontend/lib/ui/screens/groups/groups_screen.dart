@@ -5,6 +5,8 @@ import '../../../providers/group_provider.dart';
 import '../../../utils/dialogs.dart';
 import 'group_chat_screen.dart';
 import 'create_group_screen.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 
 class GroupsScreen extends ConsumerWidget {
@@ -13,20 +15,21 @@ class GroupsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final groupsAsync = ref.watch(groupListProvider);
+    final text = AppText(ref.watch(appLanguageProvider));
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('群组'),
+        title: Text(text.t('groups_title')),
         actions: [
           IconButton(
             icon: const Icon(Icons.group_add),
             onPressed: () => _navigateToCreateGroup(context),
-            tooltip: '创建群组',
+            tooltip: text.t('groups_create'),
           ),
           IconButton(
             icon: const Icon(Icons.search),
             onPressed: () => _showSearchDialog(context, ref),
-            tooltip: '搜索群组',
+            tooltip: text.t('groups_search'),
           ),
         ],
       ),
@@ -34,7 +37,7 @@ class GroupsScreen extends ConsumerWidget {
         child: groupsAsync.when(
           data: (groups) {
             if (groups.isEmpty) {
-              return _buildEmptyState(context);
+              return _buildEmptyState(context, text);
             }
 
             return RefreshIndicator(
@@ -44,7 +47,7 @@ class GroupsScreen extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                 itemBuilder: (context, index) {
                   final group = groups[index];
-                  return _buildGroupTile(context, group);
+                  return _buildGroupTile(context, group, text);
                 },
               ),
             );
@@ -57,12 +60,12 @@ class GroupsScreen extends ConsumerWidget {
                 Icon(Icons.error_outline,
                     size: 48, color: Theme.of(context).colorScheme.error),
                 const SizedBox(height: 16),
-                Text('加载失败: $error'),
+                Text('${text.t('load_failed')}: $error'),
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () =>
                       ref.read(groupListProvider.notifier).refresh(),
-                  child: const Text('重试'),
+                  child: Text(text.t('retry')),
                 ),
               ],
             ),
@@ -73,7 +76,7 @@ class GroupsScreen extends ConsumerWidget {
   }
 
   /// 群组项
-  Widget _buildGroupTile(BuildContext context, Group group) {
+  Widget _buildGroupTile(BuildContext context, Group group, AppText text) {
     final theme = Theme.of(context);
 
     return Container(
@@ -96,7 +99,7 @@ class GroupsScreen extends ConsumerWidget {
           ],
         ),
         subtitle: Text(
-          '${group.memberCount} 人 ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
+          '${text.t('groups_people_count').replaceAll('{count}', group.memberCount.toString())} ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
         ),
         trailing: group.unreadCount != null && group.unreadCount! > 0
             ? Container(
@@ -128,7 +131,7 @@ class GroupsScreen extends ConsumerWidget {
   }
 
   /// 空状态
-  Widget _buildEmptyState(BuildContext context) {
+  Widget _buildEmptyState(BuildContext context, AppText text) {
     final theme = Theme.of(context);
 
     return Center(
@@ -145,14 +148,14 @@ class GroupsScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              '暂无群组',
+              text.t('groups_empty'),
               style: theme.textTheme.titleMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              '点击右上角创建或加入群组',
+              text.t('groups_empty_hint'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
               ),
@@ -171,75 +174,72 @@ class GroupsScreen extends ConsumerWidget {
     );
   }
 
-  /// 显示搜索对话框
+  /// 显示加入群组对话框（通过邀请码）
   void _showSearchDialog(BuildContext context, WidgetRef ref) {
-    final groupIdController = TextEditingController();
+    final text = AppText(ref.read(appLanguageProvider));
     final inviteCodeController = TextEditingController();
 
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('加入群组'),
+        title: Text(text.t('groups_join_title')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: groupIdController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '群组 ID',
-                hintText: '输入群组 ID',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
               controller: inviteCodeController,
-              decoration: const InputDecoration(
-                labelText: '邀请码（私密群组需要）',
-                hintText: '输入邀请码',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: text.t('groups_invite_code'),
+                hintText: text.t('groups_invite_code_hint'),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.vpn_key),
               ),
+              textCapitalization: TextCapitalization.none,
+              autocorrect: false,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              text.t('groups_invite_code_help'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(text.t('cancel')),
           ),
           FilledButton(
             onPressed: () async {
-              final groupId = int.tryParse(groupIdController.text);
-              if (groupId == null) {
-                showSnackBar(context, '请输入有效的群组 ID');
+              final inviteCode = inviteCodeController.text.trim();
+              if (inviteCode.isEmpty) {
+                showSnackBar(context, text.t('groups_enter_invite_code'));
                 return;
               }
 
               Navigator.pop(context);
 
               try {
-                showLoadingDialog(context, message: '加入中...');
+                showLoadingDialog(context, message: text.t('groups_join_loading'));
 
-                await ref.read(groupListProvider.notifier).joinGroup(
-                      groupId,
-                      inviteCode: inviteCodeController.text.trim().isNotEmpty
-                          ? inviteCodeController.text.trim()
-                          : null,
+                await ref.read(groupListProvider.notifier).joinGroupByInviteCode(
+                      inviteCode,
                     );
 
                 if (context.mounted) {
                   Navigator.pop(context);
-                  showSnackBar(context, '成功加入群组');
+                  showSnackBar(context, text.t('groups_join_success'));
                 }
               } catch (e) {
                 if (context.mounted) {
                   Navigator.pop(context);
-                  showErrorDialog(context, '加入失败', e.toString());
+                  showErrorDialog(context, text.t('groups_join_failed'), e.toString());
                 }
               }
             },
-            child: const Text('加入'),
+            child: Text(text.t('groups_join_button')),
           ),
         ],
       ),

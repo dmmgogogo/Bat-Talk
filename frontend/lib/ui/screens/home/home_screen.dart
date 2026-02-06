@@ -6,6 +6,8 @@ import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../groups/groups_screen.dart';
 import '../profile/profile_screen.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/websocket_service.dart';
@@ -58,20 +60,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           return;
         }
 
+        final language = ref.read(appLanguageProvider);
+        final text = AppText(language);
+
         // 根据消息类型生成预览
         final msgType = wsMsg.chatMessageType ?? AppConfig.messageTypeText;
         String preview;
         if (msgType == AppConfig.messageTypeImage) {
-          preview = '[图片]';
+          preview = text.t('preview_image');
         } else if (msgType == AppConfig.messageTypeFile) {
-          preview = '[文件]';
+          preview = text.t('preview_file');
         } else if (msgType == AppConfig.messageTypeVideo) {
-          preview = '[视频]';
+          preview = text.t('preview_video');
         } else if (msgType == AppConfig.messageTypeAudio) {
-          preview = '[语音]';
+          preview = text.t('preview_audio');
         } else {
           // 文本消息，尝试解密获取预览
-          preview = '[新消息]';
+          preview = text.t('preview_new_message');
           try {
             final decrypted = await _signalService.decryptMessage(
               encryptedContent: wsMsg.ciphertext!,
@@ -82,7 +87,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 : decrypted;
           } catch (e) {
             _logger.w('解密消息预览失败: $e');
-            preview = '[加密消息]';
+            preview = text.t('preview_encrypted_message');
           }
         }
 
@@ -132,6 +137,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       });
     });
 
+    final language = ref.watch(appLanguageProvider);
+    final text = AppText(language);
+
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
@@ -160,22 +168,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               child: const Icon(Icons.chat_bubble),
             ),
-            label: '消息',
+            label: text.t('messages'),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: '好友',
+          NavigationDestination(
+            icon: const Icon(Icons.people_outline),
+            selectedIcon: const Icon(Icons.people),
+            label: text.t('tab_friends'),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups),
-            label: '群组',
+          NavigationDestination(
+            icon: const Icon(Icons.groups_outlined),
+            selectedIcon: const Icon(Icons.groups),
+            label: text.t('tab_groups'),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: '我的',
+          NavigationDestination(
+            icon: const Icon(Icons.person_outline),
+            selectedIcon: const Icon(Icons.person),
+            label: text.t('tab_me'),
           ),
         ],
       ),

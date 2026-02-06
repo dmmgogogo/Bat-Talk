@@ -238,20 +238,27 @@ class GroupMessage {
 
   factory GroupMessage.fromJson(Map<String, dynamic> json) {
     return GroupMessage(
-      id: json['id'] as int,
-      groupId: json['group_id'] as int,
-      fromUserId: json['from_user_id'] as int,
-      fromUsername: json['from_username'] as String,
-      messageType: json['message_type'] as int,
-      ciphertext: json['ciphertext'] as String,
-      messageKey: json['message_key'] as String,
-      encryptedMetadata: json['encrypted_metadata'] as String?,
-      isRecalled: json['is_recalled'] as bool,
-      readCount: json['read_count'] as int?,
-      sentAt: DateTime.fromMillisecondsSinceEpoch(
-        (json['sent_at'] as int) * 1000,
-      ),
+      id: JsonUtils.getInt(json, 'id'),
+      groupId: JsonUtils.getInt(json, 'group_id'),
+      fromUserId: JsonUtils.getInt(json, 'from_user_id'),
+      fromUsername: JsonUtils.getString(json, 'from_username', defaultValue: '未知用户'),
+      messageType: JsonUtils.getInt(json, 'message_type', defaultValue: 1),
+      ciphertext: JsonUtils.getString(json, 'ciphertext', defaultValue: ''),
+      messageKey: JsonUtils.getString(json, 'message_key', defaultValue: ''),
+      encryptedMetadata: JsonUtils.getStringOrNull(json, 'encrypted_metadata'),
+      isRecalled: JsonUtils.getBool(json, 'is_recalled'),
+      readCount: JsonUtils.getIntOrNull(json, 'read_count'),
+      sentAt: _parseDateTime(json['sent_at']),
     );
+  }
+
+  static DateTime _parseDateTime(dynamic value) {
+    if (value == null) return DateTime.now();
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    if (value is String && value.isNotEmpty) {
+      return DateTime.tryParse(value)?.toLocal() ?? DateTime.now();
+    }
+    return DateTime.now();
   }
 
   Map<String, dynamic> toJson() {
