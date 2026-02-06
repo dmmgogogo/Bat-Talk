@@ -128,7 +128,6 @@
                 <h2>10. 联系我们</h2>
                 <p>如果您对本隐私政策有任何疑问，请联系：</p>
                 <ul>
-                    <li>邮箱: <a href="mailto:support@example.com">support@example.com</a></li>
                     <li>网站: <a href="https://bat-talk.example.com">https://bat-talk.example.com</a></li>
                 </ul>
             </section>

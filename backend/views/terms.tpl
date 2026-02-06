@@ -132,7 +132,6 @@
                 <h2>11. 联系方式</h2>
                 <p>如对本服务条款有任何疑问，请联系：</p>
                 <ul>
-                    <li>邮箱: <a href="mailto:support@example.com">support@example.com</a></li>
                     <li>网站: <a href="https://bat-talk.example.com">https://bat-talk.example.com</a></li>
                 </ul>
             </section>
