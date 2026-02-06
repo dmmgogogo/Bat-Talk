@@ -1,0 +1,24 @@
+[Unit]
+Description=Secure Chat Backend Service
+After=network.target mysql.service redis.service
+Wants=mysql.service redis.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/bat-talk
+ExecStart=/opt/bat-talk/secure-chat
+Restart=always
+RestartSec=5
+StandardOutput=append:/opt/bat-talk/logs/app.log
+StandardError=append:/opt/bat-talk/logs/error.log
+
+# 环境变量
+Environment="BEEGO_RUNMODE=prod"
+
+# 安全设置
+LimitNOFILE=65535
+LimitNPROC=32768
+
+[Install]
+WantedBy=multi-user.target

@@ -1,12 +1,17 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../../config/app_config.dart';
 import '../../../models/conversation_model.dart';
 import '../../../models/friend_model.dart';
+import '../../../models/message_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/message_service.dart';
 import '../chat/chat_screen.dart';
 import '../debug/debug_token_screen.dart';
 import '../../i18n/app_language_provider.dart';
@@ -207,27 +212,109 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   ) async {
     if (conversations.isEmpty) return;
 
-    final result = await showSearch<Conversation?>(
+    final result = await showSearch<_ConversationSearchHit?>(
       context: context,
       delegate: _ConversationSearchDelegate(
-        conversations: conversations,
+        onSearch: (keyword) => _searchConversationMessages(
+          conversations: conversations,
+          keyword: keyword,
+        ),
         text: text,
       ),
     );
 
     if (result == null || !mounted) return;
+    final conversation = result.conversation;
 
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => ChatScreen(
-          conversationId: result.id,
-          contactId: result.contactUserId,
-          contactName: result.contactUsername,
-          contactAvatar: result.contactAvatar,
+          conversationId: conversation.id,
+          contactId: conversation.contactUserId,
+          contactName: conversation.contactUsername,
+          contactAvatar: conversation.contactAvatar,
         ),
       ),
     );
+  }
+
+  Future<List<_ConversationSearchHit>> _searchConversationMessages({
+    required List<Conversation> conversations,
+    required String keyword,
+  }) async {
+    final normalized = keyword.trim().toLowerCase();
+    if (normalized.isEmpty) return [];
+
+    final messageService = ref.read(messageServiceProvider);
+    final futures = conversations.map(
+      (conversation) => _searchSingleConversation(
+        messageService: messageService,
+        conversation: conversation,
+        keyword: normalized,
+      ),
+    );
+
+    final resultGroups = await Future.wait(futures);
+    final merged = resultGroups.expand((hits) => hits).toList()
+      ..sort((a, b) => b.sentAt.compareTo(a.sentAt));
+    return merged;
+  }
+
+  Future<List<_ConversationSearchHit>> _searchSingleConversation({
+    required MessageService messageService,
+    required Conversation conversation,
+    required String keyword,
+  }) async {
+    try {
+      final messages = await messageService.getMessages(
+        conversationId: conversation.id,
+        contactUserId: conversation.contactUserId,
+        limit: 200,
+      );
+
+      final hits = <_ConversationSearchHit>[];
+      for (final message in messages) {
+        final content = _getSearchableContent(message);
+        if (content.isEmpty) continue;
+
+        final lowered = content.toLowerCase();
+        if (!lowered.contains(keyword)) continue;
+
+        hits.add(
+          _ConversationSearchHit(
+            conversation: conversation,
+            snippet: _buildSnippet(content, lowered, keyword),
+            sentAt: message.sentAt,
+          ),
+        );
+      }
+      return hits;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  String _getSearchableContent(Message message) {
+    switch (message.messageType) {
+      case AppConfig.messageTypeText:
+        return message.decryptedContent?.trim() ?? '';
+      default:
+        return '';
+    }
+  }
+
+  String _buildSnippet(String content, String lowered, String keyword) {
+    final index = lowered.indexOf(keyword);
+    if (index < 0) return content.replaceAll('\n', ' ');
+
+    const around = 20;
+    final start = math.max(0, index - around);
+    final end = math.min(content.length, index + keyword.length + around);
+    var snippet = content.substring(start, end).replaceAll('\n', ' ');
+    if (start > 0) snippet = '...$snippet';
+    if (end < content.length) snippet = '$snippet...';
+    return snippet;
   }
 
   @override
@@ -464,27 +551,35 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   }
 }
 
-class _ConversationSearchDelegate extends SearchDelegate<Conversation?> {
-  final List<Conversation> conversations;
+class _ConversationSearchHit {
+  final Conversation conversation;
+  final String snippet;
+  final int sentAt;
+
+  const _ConversationSearchHit({
+    required this.conversation,
+    required this.snippet,
+    required this.sentAt,
+  });
+}
+
+class _ConversationSearchDelegate extends SearchDelegate<_ConversationSearchHit?> {
+  final Future<List<_ConversationSearchHit>> Function(String keyword) onSearch;
   final AppText text;
+  final Map<String, Future<List<_ConversationSearchHit>>> _cache = {};
 
   _ConversationSearchDelegate({
-    required this.conversations,
+    required this.onSearch,
     required this.text,
   });
 
   @override
   String? get searchFieldLabel => text.t('search_hint_conversations');
 
-  List<Conversation> _filterConversations(String q) {
+  Future<List<_ConversationSearchHit>> _search(String q) {
     final keyword = q.trim().toLowerCase();
-    if (keyword.isEmpty) return conversations;
-
-    return conversations.where((conversation) {
-      final name = conversation.contactUsername.toLowerCase();
-      final message = conversation.lastMessage.toLowerCase();
-      return name.contains(keyword) || message.contains(keyword);
-    }).toList();
+    if (keyword.isEmpty) return Future.value(const []);
+    return _cache.putIfAbsent(keyword, () => onSearch(keyword));
   }
 
   @override
@@ -513,39 +608,63 @@ class _ConversationSearchDelegate extends SearchDelegate<Conversation?> {
   Widget buildSuggestions(BuildContext context) => _buildResultList(context);
 
   Widget _buildResultList(BuildContext context) {
-    final results = _filterConversations(query);
-
-    if (results.isEmpty) {
+    if (query.trim().isEmpty) {
       return Center(
-        child: Text(text.t('search_no_results')),
+        child: Text(text.t('search_hint_conversations')),
       );
     }
 
-    return ListView.separated(
-      itemCount: results.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final conversation = results[index];
-        return ListTile(
-          leading: CircleAvatar(
-            backgroundImage: conversation.contactAvatar != null
-                ? NetworkImage(conversation.contactAvatar!)
-                : null,
-            child: conversation.contactAvatar == null
-                ? Text(
-                    conversation.contactUsername.isNotEmpty
-                        ? conversation.contactUsername[0].toUpperCase()
-                        : 'U',
-                  )
-                : null,
-          ),
-          title: Text(conversation.contactUsername),
-          subtitle: Text(
-            conversation.lastMessage,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          onTap: () => close(context, conversation),
+    return FutureBuilder<List<_ConversationSearchHit>>(
+      future: _search(query),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 12),
+                Text(text.t('search_loading')),
+              ],
+            ),
+          );
+        }
+
+        final results = snapshot.data ?? const <_ConversationSearchHit>[];
+        if (results.isEmpty) {
+          return Center(
+            child: Text(text.t('search_no_results')),
+          );
+        }
+
+        return ListView.separated(
+          itemCount: results.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (context, index) {
+            final result = results[index];
+            final conversation = result.conversation;
+            return ListTile(
+              leading: CircleAvatar(
+                backgroundImage: conversation.contactAvatar != null
+                    ? NetworkImage(conversation.contactAvatar!)
+                    : null,
+                child: conversation.contactAvatar == null
+                    ? Text(
+                        conversation.contactUsername.isNotEmpty
+                            ? conversation.contactUsername[0].toUpperCase()
+                            : 'U',
+                      )
+                    : null,
+              ),
+              title: Text(conversation.contactUsername),
+              subtitle: Text(
+                result.snippet,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => close(context, result),
+            );
+          },
         );
       },
     );
