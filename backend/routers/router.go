@@ -7,7 +7,13 @@ import (
 )
 
 func init() {
-	web.Router("/", &api.DefaultController{}, "get:Get")
+	// 页面路由
+	web.Router("/", &api.PageController{}, "get:Index")
+	web.Router("/privacy", &api.PageController{}, "get:Privacy")
+	web.Router("/terms", &api.PageController{}, "get:Terms")
+	
+	// API 健康检查
+	web.Router("/api/health", &api.DefaultController{}, "get:Get")
 
 	// API 命名空间
 	ns := web.NewNamespace("/api/v1",
