@@ -1,9 +1,22 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart'; // 添加 Flutter 导入
+import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
 
+/// API 服务
+/// 
+/// 后端 API 规范：
+/// - HTTP 状态码通常为 200（成功发送响应）
+/// - 真正的成功/失败通过响应体中的 `code` 字段判断：
+///   * code == 200：业务成功
+///   * code != 200：业务失败
+/// 
+/// 错误码规范：
+/// - 2201-2299: Token 相关错误（自动触发登出）
+///   * 2201: TOKEN_INVALID (Token 无效)
+///   * 2202: TOKEN_EXPIRED (Token 已过期)
+///   * 2203: TOKEN_PARSE_ERROR (Token 解析失败)
 class ApiService {
   late final Dio _dio;
   static final ApiService _instance = ApiService._internal();
@@ -42,15 +55,18 @@ class ApiService {
         print('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
         print('   数据: ${response.data}');
         
-        // 检查业务层的 token 错误（即使 HTTP 200）
+        // 检查业务层错误（后端统一返回格式：HTTP 200 + code 字段）
+        // code == 200 表示成功，code != 200 表示失败
         if (response.data is Map) {
           final data = response.data as Map;
           final code = data['code'];
-          final msg = data['msg'];
           
-          // 检测 Token 相关错误
-          if (code == 2201 || // Token 无效错误码
-              (msg != null && _isTokenError(msg.toString()))) {
+          // 检测 Token 相关错误码 (2201-2299)
+          if (code != null && code >= 2201 && code <= 2299) {
+            // 2201: TOKEN_INVALID (Token 无效)
+            // 2202: TOKEN_EXPIRED (Token 已过期)
+            // 2203: TOKEN_PARSE_ERROR (Token 解析失败)
+            print('🚨 检测到 Token 错误: code=$code');
             _handleTokenInvalid();
           }
         }
@@ -59,35 +75,28 @@ class ApiService {
       },
       onError: (error, handler) {
         // 调试日志
-        print(
-            '❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
+        print('❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
         print('   信息: ${error.response?.data}');
 
-        // 统一错误处理
+        // HTTP 401 错误
         if (error.response?.statusCode == 401) {
           _handleTokenInvalid();
-        } else if (error.response != null) {
-          // 检查业务层的 token_invalid 错误
-          final data = error.response?.data;
-          if (data is Map && data['msg'] != null) {
-            if (_isTokenError(data['msg'].toString())) {
-              _handleTokenInvalid();
-            }
+        } 
+        // 检查业务层 Token 错误（可能包装在 HTTP 错误中）
+        else if (error.response?.data is Map) {
+          final data = error.response?.data as Map;
+          final code = data['code'];
+          
+          // Token 相关错误码 (2201-2299)
+          if (code != null && code >= 2201 && code <= 2299) {
+            print('🚨 检测到 Token 错误: code=$code');
+            _handleTokenInvalid();
           }
         }
+        
         return handler.next(error);
       },
     ));
-  }
-
-  /// 判断是否是 Token 相关错误
-  bool _isTokenError(String message) {
-    final msg = message.toLowerCase();
-    return msg.contains('token') && 
-           (msg.contains('无效') || 
-            msg.contains('invalid') || 
-            msg.contains('过期') || 
-            msg.contains('expired'));
   }
 
   /// 处理 Token 失效（清除数据并返回登录页）
