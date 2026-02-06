@@ -53,7 +53,10 @@ class GroupService {
       );
 
       if (response.data['code'] == 200) {
-        final group = Group.fromJson(response.data['data']);
+        final data = response.data['data'];
+        // API 返回 {data: {group: {...}}}，需要取 group 层
+        final groupJson = data['group'] as Map<String, dynamic>? ?? data;
+        final group = Group.fromJson(groupJson);
         _logger.i('获取群组信息成功: ${group.groupName}');
         return group;
       } else {

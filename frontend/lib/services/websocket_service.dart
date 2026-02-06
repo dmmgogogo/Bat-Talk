@@ -28,6 +28,7 @@ class WsMessage {
   final String? ciphertext;
   final String? messageKey;
   final bool? isPreKey;
+  final int? chatMessageType; // 聊天消息类型: 1=文本 2=图片 3=视频 4=文件 5=音频
   final int timestamp;
   final String? status;
   final String? error;
@@ -40,6 +41,7 @@ class WsMessage {
     this.ciphertext,
     this.messageKey,
     this.isPreKey,
+    this.chatMessageType,
     required this.timestamp,
     this.status,
     this.error,
@@ -54,6 +56,7 @@ class WsMessage {
       ciphertext: json['ciphertext'],
       messageKey: json['message_key'],
       isPreKey: json['is_prekey'],
+      chatMessageType: json['chat_message_type'],
       timestamp: json['timestamp'] ?? 0,
       status: json['status'],
       error: json['error'],
@@ -67,6 +70,7 @@ class WsMessage {
     if (ciphertext != null) map['ciphertext'] = ciphertext;
     if (messageKey != null) map['message_key'] = messageKey;
     if (isPreKey != null) map['is_prekey'] = isPreKey;
+    if (chatMessageType != null) map['chat_message_type'] = chatMessageType;
     return map;
   }
 }

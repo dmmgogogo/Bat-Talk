@@ -35,6 +35,7 @@ func init() {
 		web.NSNamespace("/messages",
 			// TODO: 添加认证中间件
 			web.NSRouter("/send", &api.MessageController{}, "post:SendMessage"),
+			web.NSRouter("/upload", &api.MessageController{}, "post:UploadFile"),
 			web.NSRouter("/conversations", &api.MessageController{}, "get:GetConversations"),
 			web.NSRouter("/history", &api.MessageController{}, "get:GetMessages"),
 			web.NSRouter("/status", &api.MessageController{}, "put:UpdateMessageStatus"),

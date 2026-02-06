@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:hive/hive.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
 import '../config/app_config.dart';
 import '../models/message_model.dart';
@@ -50,6 +51,56 @@ class MessageService {
     }
   }
 
+  /// 上传消息附件（图片/文件）
+  ///
+  /// 返回 {"url": "...", "name": "...", "size": 12345}
+  Future<Map<String, dynamic>> uploadMessageFile(XFile file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      final formData = FormData.fromMap({
+        'file': MultipartFile.fromBytes(
+          bytes,
+          filename: file.name,
+        ),
+      });
+
+      final response = await _apiService.upload('/messages/upload', formData);
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>;
+        _logger.i('文件上传成功: ${data['name']}');
+        return data;
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('上传文件失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 根据消息类型生成会话列表预览文本
+  ///
+  /// 对于文本消息，解密后截取前 30 字符
+  /// 对于图片/文件消息，显示 [图片] / [文件] 等占位符
+  String _getMessagePreview(String decryptedContent, int messageType) {
+    switch (messageType) {
+      case AppConfig.messageTypeImage:
+        return '[图片]';
+      case AppConfig.messageTypeVideo:
+        return '[视频]';
+      case AppConfig.messageTypeFile:
+        return '[文件]';
+      case AppConfig.messageTypeAudio:
+        return '[语音]';
+      default:
+        // 文本消息截取预览
+        return decryptedContent.length > 30
+            ? '${decryptedContent.substring(0, 30)}...'
+            : decryptedContent;
+    }
+  }
+
   /// 获取会话列表
   Future<List<Conversation>> getConversations({
     int page = 1,
@@ -82,15 +133,19 @@ class MessageService {
         final decrypted = <Conversation>[];
         for (final conv in conversations) {
           if (conv.lastMessage.isNotEmpty) {
+            // 非文本消息直接显示类型占位符，无需解密
+            if (conv.lastMessageType != AppConfig.messageTypeText) {
+              decrypted.add(conv.copyWith(
+                lastMessage: _getMessagePreview('', conv.lastMessageType),
+              ));
+              continue;
+            }
             try {
               final plaintext = await _signalService.decryptMessage(
                 encryptedContent: conv.lastMessage,
                 contactUserId: conv.contactUserId,
               );
-              // 截取前 30 字符作为预览
-              final preview = plaintext.length > 30
-                  ? '${plaintext.substring(0, 30)}...'
-                  : plaintext;
+              final preview = _getMessagePreview(plaintext, conv.lastMessageType);
               decrypted.add(conv.copyWith(lastMessage: preview));
             } catch (e) {
               // 解密失败，显示占位符而非密文

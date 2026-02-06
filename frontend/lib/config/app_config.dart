@@ -3,25 +3,51 @@ import 'package:flutter/foundation.dart';
 
 /// 应用配置
 class AppConfig {
-  // API 配置
-  static String get apiUrl {
+  // API 配置 - 基础 URL（不含 /api/v1）
+  static String get baseUrl {
     if (kDebugMode) {
-      // Web 平台必须先判断，避免访问 Platform.xxx
       if (kIsWeb) {
-        return 'http://localhost:8080/api/v1';
+        return 'http://localhost:8080';
       }
-      // iOS 模拟器无法访问 localhost，需要使用本机 IP
       if (Platform.isIOS) {
-        return 'http://192.168.64.1:8080/api/v1';
+        return 'http://192.168.64.1:8080';
       }
-      // Android 模拟器使用 10.0.2.2 代表宿主机的 localhost
       if (Platform.isAndroid) {
-        return 'http://10.0.2.2:8080/api/v1';
+        return 'http://10.0.2.2:8080';
       }
-      // 其他平台使用 localhost
-      return 'http://localhost:8080/api/v1';
+      return 'http://localhost:8080';
     }
-    return 'https://api.securechat.com/api/v1';
+    return 'https://api.securechat.com';
+  }
+
+  // API 配置 - 完整 API URL
+  static String get apiUrl => '$baseUrl/api/v1';
+
+  /// 将服务端返回的相对路径解析为完整 URL
+  ///
+  /// 支持处理:
+  /// - 相对路径: "/uploads/messages/xxx.jpg" → "http://host:port/uploads/messages/xxx.jpg"
+  /// - 旧的完整 URL (localhost): 自动替换为当前平台的 baseUrl
+  /// - 已经是正确完整 URL: 原样返回
+  static String resolveFileUrl(String url) {
+    if (url.isEmpty) return url;
+
+    // 已经是完整 URL
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      // 兼容旧数据：替换 localhost 为当前平台的 baseUrl
+      if (url.contains('localhost:8080') || url.contains('127.0.0.1:8080')) {
+        final path = Uri.parse(url).path;
+        return '$baseUrl$path';
+      }
+      return url;
+    }
+
+    // 相对路径，拼接 baseUrl
+    if (url.startsWith('/')) {
+      return '$baseUrl$url';
+    }
+
+    return '$baseUrl/$url';
   }
 
   static const Duration connectTimeout = Duration(seconds: 30);

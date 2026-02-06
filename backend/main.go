@@ -100,6 +100,6 @@ func initCORS() {
 		}
 	}
 
-	// 插入到所有请求之前
-	web.InsertFilter("*", web.BeforeRouter, corsFilter)
+	// 插入到静态文件处理之前，确保静态文件（如 /uploads/）也带 CORS 头
+	web.InsertFilter("*", web.BeforeStatic, corsFilter)
 }

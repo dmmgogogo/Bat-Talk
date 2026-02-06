@@ -6,6 +6,7 @@ import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../groups/groups_screen.dart';
 import '../profile/profile_screen.dart';
+import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -57,19 +58,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           return;
         }
 
-        // 尝试解密获取消息预览
-        String preview = '[新消息]';
-        try {
-          final decrypted = await _signalService.decryptMessage(
-            encryptedContent: wsMsg.ciphertext!,
-            contactUserId: wsMsg.fromUserId!,
-          );
-          preview = decrypted.length > 30
-              ? '${decrypted.substring(0, 30)}...'
-              : decrypted;
-        } catch (e) {
-          _logger.w('解密消息预览失败: $e');
-          preview = '[加密消息]';
+        // 根据消息类型生成预览
+        final msgType = wsMsg.chatMessageType ?? AppConfig.messageTypeText;
+        String preview;
+        if (msgType == AppConfig.messageTypeImage) {
+          preview = '[图片]';
+        } else if (msgType == AppConfig.messageTypeFile) {
+          preview = '[文件]';
+        } else if (msgType == AppConfig.messageTypeVideo) {
+          preview = '[视频]';
+        } else if (msgType == AppConfig.messageTypeAudio) {
+          preview = '[语音]';
+        } else {
+          // 文本消息，尝试解密获取预览
+          preview = '[新消息]';
+          try {
+            final decrypted = await _signalService.decryptMessage(
+              encryptedContent: wsMsg.ciphertext!,
+              contactUserId: wsMsg.fromUserId!,
+            );
+            preview = decrypted.length > 30
+                ? '${decrypted.substring(0, 30)}...'
+                : decrypted;
+          } catch (e) {
+            _logger.w('解密消息预览失败: $e');
+            preview = '[加密消息]';
+          }
         }
 
         // 更新会话列表未读数和最后消息

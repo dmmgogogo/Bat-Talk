@@ -22,17 +22,18 @@ const (
 
 // WebSocketMessage WebSocket 消息结构（传输层，不解密）
 type WebSocketMessage struct {
-	Type       MessageType            `json:"type"`                   // 消息类型
-	ToUserID   int64                  `json:"to_user_id,omitempty"`   // 接收方用户 ID
-	ToDeviceID string                 `json:"to_device_id,omitempty"` // 接收方设备 ID（可选）
-	FromUserID int64                  `json:"from_user_id,omitempty"` // 发送方用户 ID（服务器填充）
-	Ciphertext string                 `json:"ciphertext,omitempty"`   // Signal 加密后的密文（Base64）
-	MessageKey string                 `json:"message_key,omitempty"`  // 消息唯一标识（去重）
-	IsPreKey   bool                   `json:"is_prekey,omitempty"`    // 是否包含 PreKey Bundle
-	Timestamp  int64                  `json:"timestamp"`              // 时间戳
-	Status     string                 `json:"status,omitempty"`       // 消息状态
-	Error      string                 `json:"error,omitempty"`        // 错误信息
-	Metadata   map[string]interface{} `json:"metadata,omitempty"`     // 加密的元数据
+	Type            MessageType            `json:"type"`                        // 消息类型
+	ToUserID        int64                  `json:"to_user_id,omitempty"`        // 接收方用户 ID
+	ToDeviceID      string                 `json:"to_device_id,omitempty"`      // 接收方设备 ID（可选）
+	FromUserID      int64                  `json:"from_user_id,omitempty"`      // 发送方用户 ID（服务器填充）
+	Ciphertext      string                 `json:"ciphertext,omitempty"`        // Signal 加密后的密文（Base64）
+	MessageKey      string                 `json:"message_key,omitempty"`       // 消息唯一标识（去重）
+	IsPreKey        bool                   `json:"is_prekey,omitempty"`         // 是否包含 PreKey Bundle
+	ChatMessageType int                    `json:"chat_message_type,omitempty"` // 聊天消息类型: 1=文本 2=图片 3=视频 4=文件 5=音频
+	Timestamp       int64                  `json:"timestamp"`                   // 时间戳
+	Status          string                 `json:"status,omitempty"`            // 消息状态
+	Error           string                 `json:"error,omitempty"`             // 错误信息
+	Metadata        map[string]interface{} `json:"metadata,omitempty"`          // 加密的元数据
 }
 
 // ClientInfo 客户端连接信息

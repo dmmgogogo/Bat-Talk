@@ -1,7 +1,12 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -125,12 +130,13 @@ func (c *MessageController) SendMessage() {
 		}
 
 		wsMsg := &websocket.WebSocketMessage{
-			Type:       websocket.MessageTypeText,
-			FromUserID: senderUserID,
-			ToUserID:   req.RecipientUserID,
-			Ciphertext: req.EncryptedContent,
-			MessageKey: messageKey,
-			Timestamp:  now.Unix(),
+			Type:            websocket.MessageTypeText,
+			FromUserID:      senderUserID,
+			ToUserID:        req.RecipientUserID,
+			Ciphertext:      req.EncryptedContent,
+			MessageKey:      messageKey,
+			ChatMessageType: req.MessageType,
+			Timestamp:       now.Unix(),
 		}
 
 		// 尝试通过 WebSocket 推送给在线用户
@@ -263,7 +269,7 @@ func (c *MessageController) GetConversations() {
 			LIMIT 1
 		`
 		var encryptedContent string
-		var messageType string
+		var messageType int
 		err = dbase.Orm().Raw(lastMessageQuery, item.ConversationID).QueryRow(&encryptedContent, &messageType)
 		if err == nil {
 			item.LastMessage = encryptedContent
@@ -577,5 +583,108 @@ func (c *MessageController) PullNewMessages() {
 	c.Success(dto.PullNewMessagesResp{
 		Messages: messages,
 		HasMore:  hasMore,
+	})
+}
+
+// UploadFile 上传消息附件（图片/文件）
+// @Title 上传消息附件
+// @Description 上传图片或文件，返回文件 URL 供消息发送使用
+// @Param file formData file true "文件"
+// @Success 200 {object} map[string]interface{} "上传成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/messages/upload [post]
+func (c *MessageController) UploadFile() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	file, header, err := c.GetFile("file")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "请上传文件")
+		return
+	}
+	defer file.Close()
+
+	if header.Size <= 0 {
+		c.Error(conf.PARAMS_ERROR, "文件不能为空")
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+
+	// 图片格式
+	imageExts := map[string]bool{
+		".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+	}
+
+	// 允许的文件格式
+	allowedExts := map[string]bool{
+		".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true,
+		".pdf": true, ".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
+		".ppt": true, ".pptx": true, ".txt": true, ".zip": true, ".rar": true,
+		".7z": true, ".mp3": true, ".mp4": true, ".mov": true, ".avi": true,
+		".csv": true, ".json": true, ".xml": true, ".html": true,
+	}
+
+	if !allowedExts[ext] {
+		c.Error(conf.PARAMS_ERROR, "不支持的文件格式")
+		return
+	}
+
+	// 检查文件大小
+	isImage := imageExts[ext]
+	if isImage && header.Size > 10*1024*1024 {
+		c.Error(conf.PARAMS_ERROR, "图片文件不能超过 10MB")
+		return
+	}
+	if !isImage && header.Size > 50*1024*1024 {
+		c.Error(conf.PARAMS_ERROR, "文件不能超过 50MB")
+		return
+	}
+
+	// 创建存储目录
+	if err := os.MkdirAll("uploads/messages", 0755); err != nil {
+		logs.Error("[UploadFile] 创建目录失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建上传目录失败")
+		return
+	}
+
+	// 生成唯一文件名
+	randomBytes := make([]byte, 8)
+	if _, err := rand.Read(randomBytes); err != nil {
+		logs.Error("[UploadFile] 生成随机文件名失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "生成文件名失败")
+		return
+	}
+
+	filename := fmt.Sprintf("%d_%d_%s%s", userID, time.Now().Unix(), hex.EncodeToString(randomBytes), ext)
+	savePath := filepath.Join("uploads", "messages", filename)
+
+	dst, err := os.Create(savePath)
+	if err != nil {
+		logs.Error("[UploadFile] 创建文件失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "保存文件失败")
+		return
+	}
+	defer dst.Close()
+
+	if _, err := io.Copy(dst, file); err != nil {
+		logs.Error("[UploadFile] 写入文件失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "写入文件失败")
+		return
+	}
+
+	// 返回相对路径，前端根据平台自行拼接完整 URL
+	fileURL := fmt.Sprintf("/uploads/messages/%s", filename)
+
+	logs.Info("[UploadFile] 文件上传成功: user=%d, file=%s, size=%d", userID, filename, header.Size)
+
+	c.Success(map[string]interface{}{
+		"url":  fileURL,
+		"name": header.Filename,
+		"size": header.Size,
 	})
 }
