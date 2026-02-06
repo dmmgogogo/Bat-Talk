@@ -39,7 +39,7 @@ class SecureChatApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey, // 注册全局导航键
-      title: 'Secure Chat',
+      title: 'Bat-Talk｜蝠语',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(

@@ -59,6 +59,6 @@ class AppConfig {
   static const int messageTypeAudio = 5;
 
   // App 信息
-  static const String appName = 'Secure Chat';
+  static const String appName = 'Bat-Talk｜蝠语';
   static const String appVersion = '1.0.0';
 }
