@@ -116,12 +116,11 @@ class WebSocketService {
 
   /// 获取 WebSocket URL
   String get _wsUrl {
-    // 从 API URL 推导 WebSocket URL
-    final apiUrl = AppConfig.apiUrl;
-    // http://xxx -> ws://xxx, https://xxx -> wss://xxx
-    final wsScheme = apiUrl.startsWith('https') ? 'wss' : 'ws';
-    final host = apiUrl.replaceFirst(RegExp(r'https?://'), '').replaceFirst('/api/v1', '');
-    return '$wsScheme://$host/api/v1/ws/connect';
+    // 使用 AppConfig 的 wsUrl，然后添加 /api/v1/ws/connect 路径
+    final baseWsUrl = AppConfig.wsUrl;
+    // AppConfig.wsUrl 返回的是 ws://host/ws 或 wss://host/ws
+    // 我们需要 ws://host/api/v1/ws/connect
+    return baseWsUrl.replaceFirst('/ws', '/api/v1/ws/connect');
   }
 
   /// 连接 WebSocket
@@ -139,7 +138,10 @@ class WebSocketService {
     final url = '$_wsUrl?token=$token&device_id=$deviceId';
 
     try {
-      _logger.i('WebSocket: 正在连接 $_wsUrl');
+      _logger.i('WebSocket: 正在连接 $url');
+      _logger.i('当前环境: ${AppConfig.environmentName}');
+      _logger.i('BaseURL: ${AppConfig.baseUrl}');
+      
       _channel = WebSocketChannel.connect(Uri.parse(url));
 
       // 监听消息
@@ -156,7 +158,7 @@ class WebSocketService {
 
       _logger.i('WebSocket: 连接成功');
     } catch (e) {
-      _logger.e('WebSocket: 连接失败', error: e);
+      _logger.e('WebSocket: 连接失败 - $url', error: e);
       _scheduleReconnect();
     }
   }
