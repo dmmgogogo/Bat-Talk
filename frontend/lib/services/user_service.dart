@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:secure_chat/services/api_service.dart';
 
 class UserService {
@@ -24,5 +26,21 @@ class UserService {
     // 后端返回格式: {code: 200, data: {...}, msg: "success"}
     final result = response.data as Map<String, dynamic>;
     return result['data'] as Map<String, dynamic>;
+  }
+
+  /// 上传头像文件
+  Future<String> uploadAvatar(XFile file) async {
+    final bytes = await file.readAsBytes();
+    final formData = FormData.fromMap({
+      'avatar': MultipartFile.fromBytes(
+        bytes,
+        filename: file.name,
+      ),
+    });
+
+    final response = await _apiService.upload('/auth/avatar', formData);
+    final result = response.data as Map<String, dynamic>;
+    final data = result['data'] as Map<String, dynamic>;
+    return data['avatar_url'] as String;
   }
 }

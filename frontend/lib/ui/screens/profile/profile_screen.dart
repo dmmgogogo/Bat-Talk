@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:secure_chat/providers/user_provider.dart';
 import 'package:secure_chat/utils/dialogs.dart';
@@ -12,6 +13,8 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  final ImagePicker _imagePicker = ImagePicker();
+
   @override
   void initState() {
     super.initState();
@@ -155,7 +158,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       size: 18,
                       color: theme.colorScheme.onPrimary,
                     ),
-                    onPressed: () => _editAvatar(profile.avatarUrl),
+                    onPressed: _showAvatarActionSheet,
                     padding: EdgeInsets.zero,
                   ),
                 ),
@@ -303,49 +306,59 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  /// 编辑头像
-  Future<void> _editAvatar(String currentAvatar) async {
-    final controller = TextEditingController(text: currentAvatar);
-    final result = await showDialog<String>(
+  /// 显示头像操作选项
+  Future<void> _showAvatarActionSheet() async {
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('编辑头像'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: '头像URL',
-            hintText: '请输入头像图片URL',
-          ),
-          maxLines: 3,
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('从相册选择'),
+              onTap: () async {
+                Navigator.pop(context);
+                await _pickAndUploadAvatar(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera),
+              title: const Text('拍照'),
+              onTap: () async {
+                Navigator.pop(context);
+                await _pickAndUploadAvatar(ImageSource.camera);
+              },
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('确定'),
-          ),
-        ],
       ),
     );
+  }
 
-    if (result != null && mounted) {
-      try {
-        showLoadingDialog(context, message: '保存中...');
-        await ref.read(userProfileProvider.notifier).updateProfile(
-              avatarUrl: result,
-            );
-        if (mounted) {
-          Navigator.pop(context); // 关闭loading
-          showSnackBar(context, '头像更新成功');
-        }
-      } catch (e) {
-        if (mounted) {
-          Navigator.pop(context); // 关闭loading
-          showErrorDialog(context, '更新失败', e.toString());
-        }
+  /// 选择并上传头像
+  Future<void> _pickAndUploadAvatar(ImageSource source) async {
+    final file = await _imagePicker.pickImage(
+      source: source,
+      maxWidth: 1024,
+      maxHeight: 1024,
+      imageQuality: 85,
+    );
+
+    if (file == null || !mounted) return;
+
+    try {
+      showLoadingDialog(context, message: '上传头像中...');
+      await ref.read(userProfileProvider.notifier).updateAvatarFile(file);
+      if (mounted) {
+        Navigator.pop(context); // 关闭loading
+        showSnackBar(context, '头像更新成功');
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context); // 关闭loading
+        showErrorDialog(context, '上传失败', e.toString());
       }
     }
   }

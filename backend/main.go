@@ -20,6 +20,7 @@ func main() {
 	// 初始化
 	initLogger()
 	initLocales()
+	initStaticFiles()
 
 	// 添加 CORS 中间件
 	initCORS()
@@ -43,6 +44,12 @@ func main() {
 
 	// 启动 Beego Web 服务器
 	web.Run()
+}
+
+// 初始化静态文件目录
+func initStaticFiles() {
+	// 提供头像等上传文件访问能力: /uploads/** -> ./uploads/**
+	web.SetStaticPath("/uploads", "uploads")
 }
 
 // 初始化多语言

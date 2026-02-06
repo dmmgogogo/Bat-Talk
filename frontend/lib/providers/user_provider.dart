@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:secure_chat/models/user_profile.dart';
 import 'package:secure_chat/services/user_service.dart';
 
@@ -45,4 +46,17 @@ class UserProfileNotifier extends StateNotifier<AsyncValue<UserProfile?>> {
 
   /// 刷新
   Future<void> refresh() => loadProfile();
+
+  /// 上传头像并更新资料
+  Future<void> updateAvatarFile(XFile file) async {
+    try {
+      final avatarUrl = await _userService.uploadAvatar(file);
+      final response = await _userService.updateProfile(avatarUrl: avatarUrl);
+      final profile = UserProfile.fromJson(response);
+      state = AsyncValue.data(profile);
+    } catch (e, stack) {
+      state = AsyncValue.error(e, stack);
+      rethrow;
+    }
+  }
 }

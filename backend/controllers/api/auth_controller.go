@@ -1,9 +1,14 @@
 package api
 
 import (
-	"github.com/beego/beego/v2/core/logs"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
-	"math/rand"
+	"io"
+	mrand "math/rand"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"secure-chat/conf"
@@ -12,6 +17,7 @@ import (
 	"secure-chat/utils"
 
 	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
 )
 
 // AuthController 认证控制器
@@ -317,12 +323,12 @@ func (c *AuthController) UpdateProfile() {
 
 	// 更新字段
 	fieldsToUpdate := []string{}
-	
+
 	if req.Nickname != nil {
 		user.Nickname = *req.Nickname
 		fieldsToUpdate = append(fieldsToUpdate, "Nickname")
 	}
-	
+
 	if req.AvatarURL != nil {
 		user.AvatarURL = *req.AvatarURL
 		fieldsToUpdate = append(fieldsToUpdate, "AvatarURL")
@@ -353,9 +359,106 @@ func (c *AuthController) UpdateProfile() {
 	})
 }
 
+// UploadAvatar 上传头像文件
+// @Title 上传头像
+// @Description 上传头像并更新当前用户头像URL
+// @Param avatar formData file true "头像文件"
+// @Success 200 {object} map[string]interface{} "上传成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/auth/avatar [post]
+func (c *AuthController) UploadAvatar() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	file, header, err := c.GetFile("avatar")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "请上传头像文件")
+		return
+	}
+	defer file.Close()
+
+	const maxAvatarSize = 5 * 1024 * 1024 // 5MB
+	if header.Size <= 0 {
+		c.Error(conf.PARAMS_ERROR, "头像文件不能为空")
+		return
+	}
+	if header.Size > maxAvatarSize {
+		c.Error(conf.PARAMS_ERROR, "头像文件不能超过5MB")
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp":
+	default:
+		c.Error(conf.PARAMS_ERROR, "仅支持 jpg/jpeg/png/webp 格式")
+		return
+	}
+
+	if err := os.MkdirAll("uploads/avatars", 0755); err != nil {
+		logs.Error("[UploadAvatar] 创建目录失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建上传目录失败")
+		return
+	}
+
+	randomBytes := make([]byte, 8)
+	if _, err := rand.Read(randomBytes); err != nil {
+		logs.Error("[UploadAvatar] 生成随机文件名失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "生成文件名失败")
+		return
+	}
+
+	filename := fmt.Sprintf("%d_%d_%s%s", userID, time.Now().Unix(), hex.EncodeToString(randomBytes), ext)
+	savePath := filepath.Join("uploads", "avatars", filename)
+
+	dst, err := os.Create(savePath)
+	if err != nil {
+		logs.Error("[UploadAvatar] 创建文件失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "保存头像失败")
+		return
+	}
+	defer dst.Close()
+
+	if _, err := io.Copy(dst, file); err != nil {
+		logs.Error("[UploadAvatar] 写入文件失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "写入头像失败")
+		return
+	}
+
+	user, err := auth.GetUserByID(userID)
+	if err != nil {
+		logs.Error("[UploadAvatar] 获取用户失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取用户失败")
+		return
+	}
+
+	scheme := "http"
+	if c.Ctx.Request.TLS != nil || strings.EqualFold(c.Ctx.Input.Header("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+
+	avatarPath := "/uploads/avatars/" + filename
+	avatarURL := fmt.Sprintf("%s://%s%s", scheme, c.Ctx.Request.Host, avatarPath)
+
+	user.AvatarURL = avatarURL
+	if err := auth.UpdateUser(user, "AvatarURL"); err != nil {
+		logs.Error("[UploadAvatar] 更新用户头像失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "更新头像失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"avatar_url": avatarURL,
+	})
+}
+
 // generateSMSCode 生成6位数字验证码
 func generateSMSCode() string {
-	rand.Seed(time.Now().UnixNano())
-	code := rand.Intn(900000) + 100000
+	mrand.Seed(time.Now().UnixNano())
+	code := mrand.Intn(900000) + 100000
 	return fmt.Sprintf("%06d", code)
 }
