@@ -5,7 +5,7 @@ import 'package:secure_chat/services/user_service.dart';
 
 /// 用户信息状态管理
 final userProfileProvider =
-    StateNotifierProvider<UserProfileNotifier, AsyncValue<UserProfile?>>(
+    StateNotifierProvider.autoDispose<UserProfileNotifier, AsyncValue<UserProfile?>>(
   (ref) => UserProfileNotifier(),
 );
 

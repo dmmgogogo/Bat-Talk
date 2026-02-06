@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:secure_chat/providers/auth_provider.dart';
 import 'package:secure_chat/providers/user_provider.dart';
+import 'package:secure_chat/services/auth_service.dart';
 import 'package:secure_chat/utils/dialogs.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -14,6 +16,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final ImagePicker _imagePicker = ImagePicker();
+  final AuthService _authService = AuthService();
 
   @override
   void initState() {
@@ -33,7 +36,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.logout),
-            onPressed: () => _handleLogout(context),
+            onPressed: _handleLogout,
           ),
         ],
       ),
@@ -364,7 +367,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   /// 退出登录
-  Future<void> _handleLogout(BuildContext context) async {
+  Future<void> _handleLogout() async {
     final confirmed = await showConfirmDialog(
       context,
       '退出登录',
@@ -372,7 +375,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
 
     if (confirmed == true && mounted) {
-      // TODO: 清理本地数据、token等
+      await _authService.logout();
+      if (!mounted) return;
+      ref.read(currentUserProvider.notifier).state = null;
       Navigator.pushReplacementNamed(context, '/login');
     }
   }

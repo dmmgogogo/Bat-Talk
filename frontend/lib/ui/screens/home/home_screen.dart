@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:logger/logger.dart';
 import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../groups/groups_screen.dart';
 import '../profile/profile_screen.dart';
+import '../../../providers/message_provider.dart';
+import '../../../services/websocket_service.dart';
+import '../../../services/signal_protocol_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -14,6 +19,12 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _currentIndex = 0;
+  StreamSubscription<WsMessage>? _wsSubscription;
+  final _signalService = SignalProtocolService();
+  final _logger = Logger();
+
+  /// 总未读消息数
+  int _totalUnread = 0;
 
   final List<Widget> _pages = const [
     ConversationsTab(),
@@ -23,7 +34,90 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _listenWebSocket();
+  }
+
+  @override
+  void dispose() {
+    _wsSubscription?.cancel();
+    super.dispose();
+  }
+
+  /// 全局监听 WebSocket 消息，更新会话列表未读数
+  void _listenWebSocket() {
+    final wsService = WebSocketService();
+    _wsSubscription = wsService.messageStream.listen((wsMsg) async {
+      if (wsMsg.type == WsMessageType.message &&
+          wsMsg.fromUserId != null &&
+          wsMsg.ciphertext != null) {
+        // 如果用户正在查看该联系人的聊天，不增加未读数
+        if (wsService.activeContactId == wsMsg.fromUserId) {
+          return;
+        }
+
+        // 尝试解密获取消息预览
+        String preview = '[新消息]';
+        try {
+          final decrypted = await _signalService.decryptMessage(
+            encryptedContent: wsMsg.ciphertext!,
+            contactUserId: wsMsg.fromUserId!,
+          );
+          preview = decrypted.length > 30
+              ? '${decrypted.substring(0, 30)}...'
+              : decrypted;
+        } catch (e) {
+          _logger.w('解密消息预览失败: $e');
+          preview = '[加密消息]';
+        }
+
+        // 更新会话列表未读数和最后消息
+        ref.read(conversationsProvider.notifier).onNewMessage(
+              fromUserId: wsMsg.fromUserId!,
+              lastMessage: preview,
+              timestamp: wsMsg.timestamp,
+            );
+
+        // 更新总未读数
+        _updateTotalUnread();
+      }
+    });
+  }
+
+  /// 统计总未读数
+  void _updateTotalUnread() {
+    final conversationsAsync = ref.read(conversationsProvider);
+    conversationsAsync.whenData((conversations) {
+      int total = 0;
+      for (final c in conversations) {
+        total += c.unreadCount;
+      }
+      if (total != _totalUnread) {
+        setState(() {
+          _totalUnread = total;
+        });
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // 监听会话列表变化，更新底栏未读徽章
+    ref.listen(conversationsProvider, (prev, next) {
+      next.whenData((conversations) {
+        int total = 0;
+        for (final c in conversations) {
+          total += c.unreadCount;
+        }
+        if (total != _totalUnread) {
+          setState(() {
+            _totalUnread = total;
+          });
+        }
+      });
+    });
+
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
@@ -36,23 +130,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             _currentIndex = index;
           });
         },
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
+            icon: Badge(
+              isLabelVisible: _totalUnread > 0,
+              label: Text(
+                _totalUnread > 99 ? '99+' : _totalUnread.toString(),
+              ),
+              child: const Icon(Icons.chat_bubble_outline),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: _totalUnread > 0,
+              label: Text(
+                _totalUnread > 99 ? '99+' : _totalUnread.toString(),
+              ),
+              child: const Icon(Icons.chat_bubble),
+            ),
             label: '消息',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.people_outline),
             selectedIcon: Icon(Icons.people),
             label: '好友',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.groups_outlined),
             selectedIcon: Icon(Icons.groups),
             label: '群组',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person),
             label: '我的',

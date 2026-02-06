@@ -28,7 +28,11 @@ class GroupService {
       );
 
       if (response.data['code'] == 200) {
-        final groupId = response.data['data']['group_id'] as int;
+        final data = response.data['data'] as Map<String, dynamic>;
+        final groupId = (data['group_id'] ?? (data['group']?['id'])) as int?;
+        if (groupId == null) {
+          throw Exception('创建群组响应缺少 group_id');
+        }
         _logger.i('群组创建成功: $groupId');
         return groupId;
       } else {

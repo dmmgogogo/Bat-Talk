@@ -85,8 +85,10 @@ case $choice in
         flutter run -d android
         ;;
     3)
-        echo "🚀 启动 Chrome..."
-        flutter run -d chrome
+        echo "🚀 启动 Chrome（使用持久化配置目录）..."
+        CHROME_PROFILE="$(pwd)/.chrome-profile"
+        mkdir -p "$CHROME_PROFILE"
+        flutter run -d chrome --web-port=8090 --web-browser-flag="--user-data-dir=$CHROME_PROFILE"
         ;;
     4)
         echo "📋 查看日志..."

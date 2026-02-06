@@ -18,9 +18,11 @@ void main() async {
   // 初始化 Hive 本地存储
   await Hive.initFlutter();
 
-  // 打开必要的 Box
+  // 打开必要的 Box（包括加密密钥和会话缓存，确保刷新后数据不丢失）
   await Hive.openBox(AppConfig.userBox);
   await Hive.openBox(AppConfig.settingsBox);
+  await Hive.openBox(AppConfig.keysBox);
+  await Hive.openBox(AppConfig.sessionsBox);
 
   // 初始化日期格式化（中文）
   await initializeDateFormatting('zh_CN', null);
@@ -39,7 +41,7 @@ class SecureChatApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey, // 注册全局导航键
-      title: 'Bat-Talk｜蝠语',
+      title: 'Bat-Talk',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -100,34 +102,24 @@ class _AuthCheckState extends State<AuthCheck> {
     if (token != null && token.isNotEmpty && userId != null) {
       final signalService = SignalProtocolService();
 
-      // 密钥算法版本迁移：v3 = 标准 X25519 ECDH
-      const currentKeyVersion = 3;
-      final storedKeyVersion = box.get('key_version', defaultValue: 0);
-      if (storedKeyVersion < currentKeyVersion) {
-        try {
-          // 清除旧的 session 缓存和旧密钥对
-          final sessionsBox = await Hive.openBox(AppConfig.sessionsBox);
-          await sessionsBox.clear();
-          final keysBox = await Hive.openBox(AppConfig.keysBox);
-          await keysBox.clear();
-          await box.put('key_version', currentKeyVersion);
-          logger.i('密钥版本升级 v$storedKeyVersion -> v$currentKeyVersion (X25519 ECDH)');
+      // 初始化加密服务
+      await signalService.initialize(
+          userId: userId, deviceId: AppConfig.defaultDeviceId);
 
-          // 重新生成 X25519 密钥对并上传公钥
-          await signalService.initialize(userId: userId, deviceId: AppConfig.defaultDeviceId);
-          await signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
-          logger.i('X25519 密钥对已重新生成并上传');
-        } catch (e) {
-          logger.w('密钥迁移失败: $e');
-        }
+      // 检查本地是否已有密钥对
+      final keysBox = Hive.box(AppConfig.keysBox);
+      final hasKeyPair = keysBox.get('local_keypair') != null;
+
+      if (!hasKeyPair) {
+        // 首次使用或密钥丢失（如浏览器清除数据）：生成密钥对并上传公钥
+        logger.i('未检测到本地密钥对，生成新的 X25519 密钥对...');
+        final sessionsBox = Hive.box(AppConfig.sessionsBox);
+        await sessionsBox.clear(); // 清除旧的 session 缓存
+        await signalService.initializeKeys(
+            deviceId: AppConfig.defaultDeviceId);
+        logger.i('X25519 密钥对已生成并上传公钥到服务器');
       } else {
-        // 正常初始化
-        try {
-          await signalService.initialize(userId: userId, deviceId: AppConfig.defaultDeviceId);
-          logger.i('加密服务初始化成功');
-        } catch (e) {
-          logger.w('加密服务初始化失败: $e');
-        }
+        logger.i('加密服务初始化成功（密钥对已存在）');
       }
 
       // 连接 WebSocket

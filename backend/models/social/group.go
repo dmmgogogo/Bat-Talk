@@ -89,11 +89,9 @@ func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate
 		OwnerID:     ownerID,
 		MaxMembers:  maxMembers,
 		IsPrivate:   isPrivate,
-	}
-
-	// 如果是私密群组，生成邀请码
-	if isPrivate {
-		group.InviteCode = generateInviteCode()
+		// groups.invite_code 上有唯一索引，MySQL 下空字符串会触发重复键冲突。
+		// 统一生成唯一邀请码，避免公开群写入空字符串导致创建失败。
+		InviteCode: generateInviteCode(),
 	}
 
 	// 插入群组

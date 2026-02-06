@@ -6,7 +6,7 @@ import '../services/auth_service.dart';
 final authServiceProvider = Provider((ref) => AuthService());
 
 /// 当前用户 Provider
-final currentUserProvider = StateProvider<User?>((ref) => null);
+final currentUserProvider = StateProvider.autoDispose<User?>((ref) => null);
 
 /// 登录状态 Provider
 final isLoggedInProvider = Provider<bool>((ref) {

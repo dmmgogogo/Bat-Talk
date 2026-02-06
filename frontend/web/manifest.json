@@ -1,11 +1,11 @@
 {
-    "name": "Bat-Talk｜蝠语",
+    "name": "Bat-Talk",
     "short_name": "Bat-Talk",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#000000",
     "theme_color": "#000000",
-    "description": "端到端加密聊天应用",
+    "description": "回声交流，静默消失",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -151,7 +151,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                 // 标题
                 Text(
-                  'Bat-Talk｜蝠语',
+                  'Bat-Talk',
                   style: theme.textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
@@ -159,7 +159,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '端到端加密聊天',
+                  '回声交流，静默消失',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

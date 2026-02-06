@@ -38,15 +38,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _isSending = false;
   StreamSubscription<WsMessage>? _wsSubscription;
 
+  /// Provider key：会话 ID + 联系人 ID
+  ChatKey get _chatKey => ChatKey(widget.conversationId!, widget.contactId);
+
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
+
+    // 标记当前正在查看的联系人
+    _wsService.activeContactId = widget.contactId;
+
+    // 进入聊天时，清除该会话的未读数
+    Future.microtask(() {
+      ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
+    });
   }
 
   @override
   void dispose() {
+    // 离开聊天时，清除当前查看的联系人标记
+    _wsService.activeContactId = null;
     _wsSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
@@ -64,7 +77,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         try {
           final decrypted = await _signalService.decryptMessage(
             encryptedContent: wsMsg.ciphertext!,
-            senderUserId: wsMsg.fromUserId!,
+            contactUserId: wsMsg.fromUserId!,
           );
 
           final message = Message(
@@ -81,7 +94,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
           if (widget.conversationId != null && mounted) {
             ref
-                .read(messagesProvider(widget.conversationId!).notifier)
+                .read(messagesProvider(_chatKey).notifier)
                 .addMessage(message);
             _scrollToBottom();
           }
@@ -89,7 +102,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           // 解密失败，刷新消息列表
           if (widget.conversationId != null && mounted) {
             ref
-                .read(messagesProvider(widget.conversationId!).notifier)
+                .read(messagesProvider(_chatKey).notifier)
                 .loadMessages();
           }
         }
@@ -102,7 +115,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _scrollController.position.pixels >=
             _scrollController.position.maxScrollExtent - 200) {
       // 加载更多历史消息
-      ref.read(messagesProvider(widget.conversationId!).notifier).loadMore();
+      ref.read(messagesProvider(_chatKey).notifier).loadMore();
     }
   }
 
@@ -142,7 +155,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (widget.conversationId != null) {
         // 已有会话，直接添加消息
         ref
-            .read(messagesProvider(widget.conversationId!).notifier)
+            .read(messagesProvider(_chatKey).notifier)
             .addMessage(message);
       } else {
         // 新会话，获取返回的 conversationId 后刷新会话列表
@@ -344,7 +357,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
 
-    final messagesAsync = ref.watch(messagesProvider(widget.conversationId!));
+    final messagesAsync = ref.watch(messagesProvider(_chatKey));
 
     return Scaffold(
       appBar: AppBar(
@@ -444,7 +457,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ElevatedButton(
                       onPressed: () => ref
                           .read(
-                              messagesProvider(widget.conversationId!).notifier)
+                              messagesProvider(_chatKey).notifier)
                           .loadMessages(),
                       child: const Text('重试'),
                     ),

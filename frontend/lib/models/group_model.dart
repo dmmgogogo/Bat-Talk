@@ -1,8 +1,10 @@
+import '../utils/json_utils.dart';
+
 /// 群组角色枚举
 enum GroupRole {
-  owner,   // 群主
-  admin,   // 管理员
-  member,  // 普通成员
+  owner, // 群主
+  admin, // 管理员
+  member, // 普通成员
 }
 
 extension GroupRoleExtension on GroupRole {
@@ -53,9 +55,9 @@ class Group {
   final int maxMembers;
   final bool isPrivate;
   final String? inviteCode;
-  final GroupRole? myRole;       // 当前用户的角色
-  final bool? isMuted;           // 当前用户是否被禁言
-  final int? unreadCount;        // 未读消息数
+  final GroupRole? myRole; // 当前用户的角色
+  final bool? isMuted; // 当前用户是否被禁言
+  final int? unreadCount; // 未读消息数
   final DateTime createdAt;
 
   Group({
@@ -75,25 +77,39 @@ class Group {
   });
 
   factory Group.fromJson(Map<String, dynamic> json) {
+    final createdAtRaw = json['created_at'];
+    final createdAt = _parseDateTime(createdAtRaw);
+
     return Group(
-      id: json['id'] as int,
-      groupName: json['group_name'] as String,
-      description: json['description'] as String?,
-      avatar: json['avatar'] as String?,
-      ownerId: json['owner_id'] as int,
-      memberCount: json['member_count'] as int,
-      maxMembers: json['max_members'] as int,
-      isPrivate: json['is_private'] as bool,
-      inviteCode: json['invite_code'] as String?,
-      myRole: json['my_role'] != null 
+      id: JsonUtils.getInt(json, 'id'),
+      groupName: JsonUtils.getString(json, 'group_name', defaultValue: '未命名群组'),
+      description: JsonUtils.getStringOrNull(json, 'description'),
+      avatar: JsonUtils.getStringOrNull(json, 'avatar'),
+      ownerId: JsonUtils.getInt(json, 'owner_id'),
+      memberCount: JsonUtils.getInt(json, 'member_count', defaultValue: 1),
+      maxMembers: JsonUtils.getInt(json, 'max_members', defaultValue: 500),
+      isPrivate: JsonUtils.getBool(json, 'is_private'),
+      inviteCode: JsonUtils.getStringOrNull(json, 'invite_code'),
+      myRole: json['my_role'] != null
           ? GroupRoleExtension.fromString(json['my_role'] as String)
           : null,
       isMuted: json['is_muted'] as bool?,
-      unreadCount: json['unread_count'] as int?,
-      createdAt: DateTime.fromMillisecondsSinceEpoch(
-        (json['created_at'] as int) * 1000,
-      ),
+      unreadCount: JsonUtils.getIntOrNull(json, 'unread_count'),
+      createdAt: createdAt,
     );
+  }
+
+  static DateTime _parseDateTime(dynamic value) {
+    if (value == null) return DateTime.now();
+    if (value is int) {
+      // 兼容秒级时间戳
+      return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    }
+    if (value is String && value.isNotEmpty) {
+      // 兼容后端返回的 RFC3339 字符串
+      return DateTime.tryParse(value)?.toLocal() ?? DateTime.now();
+    }
+    return DateTime.now();
   }
 
   Map<String, dynamic> toJson() {
@@ -119,11 +135,11 @@ class Group {
 class GroupMember {
   final int userId;
   final String username;
-  final String? nickname;  // 群昵称
+  final String? nickname; // 群昵称
   final String? avatar;
   final GroupRole role;
   final DateTime joinedAt;
-  final DateTime? mutedUntil;  // 禁言截止时间
+  final DateTime? mutedUntil; // 禁言截止时间
   final bool isMuted;
 
   GroupMember({
@@ -138,22 +154,41 @@ class GroupMember {
   });
 
   factory GroupMember.fromJson(Map<String, dynamic> json) {
+    final joinedAt = _parseDateTime(json['joined_at']);
+    final mutedUntil = _parseNullableDateTime(json['muted_until']);
+    final isMutedByTime =
+        mutedUntil != null && mutedUntil.isAfter(DateTime.now());
+
     return GroupMember(
-      userId: json['user_id'] as int,
-      username: json['username'] as String,
-      nickname: json['nickname'] as String?,
-      avatar: json['avatar'] as String?,
-      role: GroupRoleExtension.fromString(json['role'] as String),
-      joinedAt: DateTime.fromMillisecondsSinceEpoch(
-        (json['joined_at'] as int) * 1000,
+      userId: JsonUtils.getInt(json, 'user_id'),
+      username: JsonUtils.getString(json, 'username', defaultValue: '未知用户'),
+      nickname: JsonUtils.getStringOrNull(json, 'nickname'),
+      avatar: JsonUtils.getStringOrNull(json, 'avatar'),
+      role: GroupRoleExtension.fromString(
+        JsonUtils.getString(json, 'role', defaultValue: 'member'),
       ),
-      mutedUntil: json['muted_until'] != null
-          ? DateTime.fromMillisecondsSinceEpoch(
-              (json['muted_until'] as int) * 1000,
-            )
-          : null,
-      isMuted: json['is_muted'] as bool,
+      joinedAt: joinedAt,
+      mutedUntil: mutedUntil,
+      isMuted: JsonUtils.getBool(json, 'is_muted', defaultValue: isMutedByTime),
     );
+  }
+
+  static DateTime _parseDateTime(dynamic value) {
+    if (value == null) return DateTime.now();
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    if (value is String && value.isNotEmpty) {
+      return DateTime.tryParse(value)?.toLocal() ?? DateTime.now();
+    }
+    return DateTime.now();
+  }
+
+  static DateTime? _parseNullableDateTime(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    if (value is String && value.isNotEmpty) {
+      return DateTime.tryParse(value)?.toLocal();
+    }
+    return null;
   }
 
   Map<String, dynamic> toJson() {

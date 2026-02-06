@@ -94,10 +94,14 @@ class SignalProtocolService {
 
   /// 解密消息（AES-256-GCM）
   /// 失败时直接抛出异常
+  ///
+  /// [contactUserId] 必须是聊天对方的 userId（不是消息的 senderUserId）
+  /// 因为 ECDH 密钥是基于 "我" 和 "对方" 的密钥对派生的，
+  /// 无论消息是我发的还是对方发的，解密都需要使用同一个会话密钥。
   Future<String> decryptMessage({
     required String encryptedContent,
-    required int senderUserId,
-    String? senderDeviceId,
+    required int contactUserId,
+    String? contactDeviceId,
   }) async {
     if (encryptedContent.isEmpty) {
       throw ArgumentError('加密内容为空，无法解密');
@@ -120,9 +124,10 @@ class SignalProtocolService {
     }
 
     // 通过 ECDH 派生会话密钥（本地计算，不请求服务器密钥）
+    // 使用 contactUserId（对方的 ID），确保加密和解密使用同一个密钥
     final sessionKey = await _getOrCreateSessionKey(
-      senderUserId,
-      senderDeviceId ?? AppConfig.defaultDeviceId,
+      contactUserId,
+      contactDeviceId ?? AppConfig.defaultDeviceId,
     );
 
     return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
@@ -208,11 +213,14 @@ class SignalProtocolService {
   /// 从本地获取缓存的会话密钥
   Future<Uint8List?> _getSessionKey(
       int contactUserId, String contactDeviceId) async {
-    final box = await Hive.openBox(AppConfig.sessionsBox);
+    final box = Hive.box(AppConfig.sessionsBox);
     final key = '${contactUserId}_$contactDeviceId';
     final sessionData = box.get(key);
 
-    if (sessionData == null) return null;
+    if (sessionData == null) {
+      _logger.d('Session key 缓存未命中: $key (box有${box.length}条)');
+      return null;
+    }
 
     final data = jsonDecode(sessionData) as Map<String, dynamic>;
     if (!data.containsKey('sessionKey')) return null;
@@ -226,13 +234,14 @@ class SignalProtocolService {
       return null;
     }
 
+    _logger.d('Session key 缓存命中: $key');
     return Uint8List.fromList(keyBytes);
   }
 
   /// 缓存会话密钥到本地
   Future<void> _saveSessionKey(
       int contactUserId, String contactDeviceId, Uint8List sessionKey) async {
-    final box = await Hive.openBox(AppConfig.sessionsBox);
+    final box = Hive.box(AppConfig.sessionsBox);
     final key = '${contactUserId}_$contactDeviceId';
     await box.put(
         key,
@@ -247,7 +256,7 @@ class SignalProtocolService {
   /// 获取或创建 X25519 密钥对
   /// 私钥只存在本地 Hive，永远不上传
   Future<SimpleKeyPair> _getOrCreateKeyPair() async {
-    final box = await Hive.openBox(AppConfig.keysBox);
+    final box = Hive.box(AppConfig.keysBox);
     final stored = box.get('local_keypair');
 
     if (stored != null) {
@@ -255,6 +264,7 @@ class SignalProtocolService {
       final privateKeyBytes = base64Decode(data['privateKey'] as String);
       final publicKeyBytes = base64Decode(data['publicKey'] as String);
 
+      _logger.d('从本地加载 X25519 密钥对 (公钥: ${base64Encode(publicKeyBytes).substring(0, 8)}...)');
       return SimpleKeyPairData(
         privateKeyBytes,
         publicKey:
@@ -264,6 +274,7 @@ class SignalProtocolService {
     }
 
     // 生成新的 X25519 密钥对
+    _logger.w('本地无 X25519 密钥对，生成新的（旧会话密钥将失效！）');
     final keyPair = await _x25519.newKeyPair();
     final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
     final publicKey = await keyPair.extractPublicKey();
@@ -275,7 +286,7 @@ class SignalProtocolService {
           'privateKey': base64Encode(privateKeyBytes),
         }));
 
-    _logger.i('已生成新的 X25519 密钥对');
+    _logger.i('已生成新的 X25519 密钥对 (公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
     return keyPair;
   }
 
@@ -284,7 +295,7 @@ class SignalProtocolService {
   /// 上传 PreKeys（每个也是 X25519 密钥对）
   Future<void> _uploadPreKeys(String deviceId) async {
     final preKeys = <Map<String, dynamic>>[];
-    final box = await Hive.openBox(AppConfig.keysBox);
+    final box = Hive.box(AppConfig.keysBox);
 
     for (int i = 1; i <= AppConfig.preKeyCount; i++) {
       final preKeyPair = await _x25519.newKeyPair();

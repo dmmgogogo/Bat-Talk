@@ -6,7 +6,7 @@ import '../services/friend_service.dart';
 final friendServiceProvider = Provider((ref) => FriendService());
 
 // 好友列表 Provider
-final friendListProvider = StateNotifierProvider<FriendListNotifier, AsyncValue<List<Friend>>>((ref) {
+final friendListProvider = StateNotifierProvider.autoDispose<FriendListNotifier, AsyncValue<List<Friend>>>((ref) {
   return FriendListNotifier(ref.watch(friendServiceProvider));
 });
 
@@ -111,7 +111,7 @@ class FriendListNotifier extends StateNotifier<AsyncValue<List<Friend>>> {
 }
 
 // 待处理好友请求 Provider
-final pendingRequestsProvider = StateNotifierProvider<PendingRequestsNotifier, AsyncValue<List<Friend>>>((ref) {
+final pendingRequestsProvider = StateNotifierProvider.autoDispose<PendingRequestsNotifier, AsyncValue<List<Friend>>>((ref) {
   return PendingRequestsNotifier(ref.watch(friendServiceProvider));
 });
 

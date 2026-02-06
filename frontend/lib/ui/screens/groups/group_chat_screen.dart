@@ -333,64 +333,68 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 显示群成员列表
   void _showGroupMembers() {
-    final membersAsync = ref.read(groupMembersProvider(widget.groupId));
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        minChildSize: 0.5,
-        maxChildSize: 0.9,
-        expand: false,
-        builder: (context, scrollController) {
-          return membersAsync.when(
-            data: (members) => Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '群成员 (${members.length})',
-                        style: Theme.of(context).textTheme.titleLarge,
+      builder: (context) => Consumer(
+        builder: (context, ref, _) {
+          final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
+
+          return DraggableScrollableSheet(
+            initialChildSize: 0.7,
+            minChildSize: 0.5,
+            maxChildSize: 0.9,
+            expand: false,
+            builder: (context, scrollController) {
+              return membersAsync.when(
+                data: (members) => Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '群成员 (${members.length})',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: scrollController,
+                        itemCount: members.length,
+                        itemBuilder: (context, index) {
+                          final member = members[index];
+                          return ListTile(
+                            leading: CircleAvatar(
+                              backgroundImage: member.avatar != null
+                                  ? NetworkImage(member.avatar!)
+                                  : null,
+                              child: member.avatar == null
+                                  ? Text(member.displayName[0].toUpperCase())
+                                  : null,
+                            ),
+                            title: Text(member.displayName),
+                            subtitle: Text(member.role.displayName),
+                            trailing: member.isMuted
+                                ? const Icon(Icons.mic_off, size: 16)
+                                : null,
+                          );
+                        },
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: ListView.builder(
-                    controller: scrollController,
-                    itemCount: members.length,
-                    itemBuilder: (context, index) {
-                      final member = members[index];
-                      return ListTile(
-                        leading: CircleAvatar(
-                          backgroundImage: member.avatar != null
-                              ? NetworkImage(member.avatar!)
-                              : null,
-                          child: member.avatar == null
-                              ? Text(member.displayName[0].toUpperCase())
-                              : null,
-                        ),
-                        title: Text(member.displayName),
-                        subtitle: Text(member.role.displayName),
-                        trailing: member.isMuted
-                            ? const Icon(Icons.mic_off, size: 16)
-                            : null,
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => Center(child: Text('加载失败: $error')),
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, _) => Center(child: Text('加载失败: $error')),
+              );
+            },
           );
         },
       ),

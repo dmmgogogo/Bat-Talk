@@ -178,8 +178,22 @@ class AuthService {
 
   /// 登出
   Future<void> logout() async {
+    // 断开实时连接，避免旧账号消息继续进入
+    WebSocketService().disconnect();
+
     final box = Hive.box(AppConfig.userBox);
     await box.clear();
+
+    // 清理当前会话相关本地缓存，防止账号切换后看到旧数据
+    try {
+      await Hive.box(AppConfig.keysBox).clear();
+      await Hive.box(AppConfig.sessionsBox).clear();
+      await Hive.box(AppConfig.messagesBox).clear();
+      await Hive.box(AppConfig.conversationsBox).clear();
+    } catch (e) {
+      _logger.w('清理本地缓存失败: $e');
+    }
+
     _logger.i('用户已登出');
   }
 

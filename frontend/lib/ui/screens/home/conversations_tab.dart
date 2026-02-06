@@ -46,6 +46,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
 
     if (confirmed == true) {
       await _authService.logout();
+      ref.read(currentUserProvider.notifier).state = null;
       if (mounted) {
         Navigator.of(context).pushReplacementNamed('/login');
       }
@@ -205,7 +206,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                     children: [
                       Expanded(
                         child: Text(
-                          conversation.lastMessage ?? '暂无消息',
+                          conversation.lastMessage,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(

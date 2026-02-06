@@ -52,7 +52,8 @@ func (c *GroupController) CreateGroup() {
 	}
 
 	c.Success(map[string]interface{}{
-		"group": group,
+		"group_id": group.ID,
+		"group":    group,
 	})
 }
 

@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../config/app_config.dart';
 import '../models/message_model.dart';
@@ -76,8 +77,32 @@ class MessageService {
         final conversations = conversationsList
             .map((json) => Conversation.fromJson(json))
             .toList();
-        _logger.i('获取会话列表成功: ${conversations.length} 个');
-        return conversations;
+
+        // 解密每个会话的最后一条消息预览
+        final decrypted = <Conversation>[];
+        for (final conv in conversations) {
+          if (conv.lastMessage.isNotEmpty) {
+            try {
+              final plaintext = await _signalService.decryptMessage(
+                encryptedContent: conv.lastMessage,
+                contactUserId: conv.contactUserId,
+              );
+              // 截取前 30 字符作为预览
+              final preview = plaintext.length > 30
+                  ? '${plaintext.substring(0, 30)}...'
+                  : plaintext;
+              decrypted.add(conv.copyWith(lastMessage: preview));
+            } catch (e) {
+              // 解密失败，显示占位符而非密文
+              decrypted.add(conv.copyWith(lastMessage: '[加密消息]'));
+            }
+          } else {
+            decrypted.add(conv);
+          }
+        }
+
+        _logger.i('获取会话列表成功: ${decrypted.length} 个');
+        return decrypted;
       } else {
         throw Exception(response.data['msg'] ?? '获取失败');
       }
@@ -87,9 +112,20 @@ class MessageService {
     }
   }
 
+  /// 获取当前登录用户 ID
+  int get _currentUserId {
+    final box = Hive.box(AppConfig.userBox);
+    return box.get('user_id', defaultValue: 0);
+  }
+
   /// 获取消息历史（使用 Signal Protocol 解密）
+  ///
+  /// [contactUserId] 聊天对方的 userId，用于正确选择 ECDH 会话密钥。
+  /// 重要：解密时必须使用联系人 ID（对方），而不是消息的 senderUserId。
+  /// 因为无论消息是自己发的还是对方发的，都使用同一个 ECDH 派生的会话密钥。
   Future<List<Message>> getMessages({
     required int conversationId,
+    required int contactUserId,
     int? beforeMessageId,
     int limit = 20,
   }) async {
@@ -122,22 +158,23 @@ class MessageService {
         for (var json in messagesList) {
           final message = Message.fromJson(json);
 
-          // 使用 Signal Protocol 解密
+          // 解密时使用 contactUserId（对方的 ID），而非 senderUserId
+          // ECDH: X25519(我的私钥, 对方公钥) → 会话密钥
+          // 无论消息是我发的还是对方发的，会话密钥都是同一个
           try {
             final decrypted = await _signalService.decryptMessage(
               encryptedContent: message.encryptedContent,
-              senderUserId: message.senderUserId,
-              senderDeviceId: message.senderDeviceId,
+              contactUserId: contactUserId,
             );
             messages.add(message.copyWith(decryptedContent: decrypted));
           } catch (e) {
-            _logger.e('解密消息 ${message.id} 失败: $e');
+            _logger.e('解密消息 ${message.id} 失败 (contact=$contactUserId, sender=${message.senderUserId}): $e');
             // 解密失败的消息仍加入列表，UI 层会显示加密原文
             messages.add(message);
           }
         }
 
-        _logger.i('获取消息历史成功: ${messages.length} 条');
+        _logger.i('获取消息历史成功: ${messages.length} 条 (contact=$contactUserId)');
         return messages;
       } else {
         throw Exception(response.data['msg'] ?? '获取失败');
@@ -177,6 +214,8 @@ class MessageService {
   }
 
   /// 拉取新消息（使用 Signal Protocol 解密）
+  ///
+  /// 拉取的新消息都是从对方发来的，所以 senderUserId 就是联系人 ID
   Future<List<Message>> pullNewMessages({
     int? afterMessageId,
     int limit = 50,
@@ -207,12 +246,11 @@ class MessageService {
         for (var json in messagesList) {
           final message = Message.fromJson(json);
 
-          // 使用 Signal Protocol 解密
+          // 拉取的消息发送者就是联系人
           try {
             final decrypted = await _signalService.decryptMessage(
               encryptedContent: message.encryptedContent,
-              senderUserId: message.senderUserId,
-              senderDeviceId: message.senderDeviceId,
+              contactUserId: message.senderUserId,
             );
             messages.add(message.copyWith(decryptedContent: decrypted));
           } catch (e) {

@@ -7,7 +7,7 @@ import '../services/message_service.dart';
 final messageServiceProvider = Provider((ref) => MessageService());
 
 /// 会话列表 Provider
-final conversationsProvider = StateNotifierProvider<ConversationsNotifier,
+final conversationsProvider = StateNotifierProvider.autoDispose<ConversationsNotifier,
     AsyncValue<List<Conversation>>>((ref) {
   return ConversationsNotifier(ref.watch(messageServiceProvider));
 });
@@ -34,19 +34,86 @@ class ConversationsNotifier
   Future<void> refresh() async {
     await loadConversations();
   }
+
+  /// 收到新消息时更新会话列表（本地更新，不请求服务器）
+  void onNewMessage({
+    required int fromUserId,
+    required String lastMessage,
+    required int timestamp,
+  }) {
+    final currentState = state;
+    if (currentState is! AsyncData<List<Conversation>>) return;
+
+    final conversations = [...currentState.value];
+    final index = conversations.indexWhere(
+      (c) => c.contactUserId == fromUserId,
+    );
+
+    if (index >= 0) {
+      // 已有会话：更新未读数 + 最后消息 + 置顶
+      final updated = conversations[index].copyWith(
+        unreadCount: conversations[index].unreadCount + 1,
+        lastMessage: lastMessage,
+        lastActiveAt: timestamp,
+      );
+      conversations.removeAt(index);
+      conversations.insert(0, updated); // 移到最前面
+    } else {
+      // 新会话：刷新整个列表以获取完整数据
+      loadConversations();
+      return;
+    }
+
+    state = AsyncValue.data(conversations);
+  }
+
+  /// 清除指定会话的未读数
+  void clearUnread(int contactUserId) {
+    final currentState = state;
+    if (currentState is! AsyncData<List<Conversation>>) return;
+
+    final conversations = currentState.value.map((c) {
+      if (c.contactUserId == contactUserId) {
+        return c.copyWith(unreadCount: 0);
+      }
+      return c;
+    }).toList();
+
+    state = AsyncValue.data(conversations);
+  }
 }
 
-/// 消息列表 Provider（按会话 ID）
-final messagesProvider = StateNotifierProvider.family<MessagesNotifier,
-    AsyncValue<List<Message>>, int>((ref, conversationId) {
-  return MessagesNotifier(ref.watch(messageServiceProvider), conversationId);
+/// 消息列表 Provider 参数
+class ChatKey {
+  final int conversationId;
+  final int contactUserId;
+
+  const ChatKey(this.conversationId, this.contactUserId);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatKey &&
+          conversationId == other.conversationId &&
+          contactUserId == other.contactUserId;
+
+  @override
+  int get hashCode => Object.hash(conversationId, contactUserId);
+}
+
+/// 消息列表 Provider（按会话 ID + 联系人 ID）
+final messagesProvider = StateNotifierProvider.autoDispose.family<MessagesNotifier,
+    AsyncValue<List<Message>>, ChatKey>((ref, key) {
+  return MessagesNotifier(
+      ref.watch(messageServiceProvider), key.conversationId, key.contactUserId);
 });
 
 class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   final MessageService _messageService;
   final int conversationId;
+  final int contactUserId;
 
-  MessagesNotifier(this._messageService, this.conversationId)
+  MessagesNotifier(this._messageService, this.conversationId, this.contactUserId)
       : super(const AsyncValue.loading()) {
     loadMessages();
   }
@@ -54,8 +121,10 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   Future<void> loadMessages() async {
     state = const AsyncValue.loading();
     try {
-      final messages =
-          await _messageService.getMessages(conversationId: conversationId);
+      final messages = await _messageService.getMessages(
+        conversationId: conversationId,
+        contactUserId: contactUserId,
+      );
       state = AsyncValue.data(messages);
     } catch (e, stack) {
       state = AsyncValue.error(e, stack);
@@ -71,6 +140,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
           final oldestMessageId = currentMessages.last.id;
           final newMessages = await _messageService.getMessages(
             conversationId: conversationId,
+            contactUserId: contactUserId,
             beforeMessageId: oldestMessageId,
           );
           state = AsyncValue.data([...currentMessages, ...newMessages]);

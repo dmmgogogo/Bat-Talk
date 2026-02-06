@@ -6,7 +6,7 @@ import '../services/group_service.dart';
 final groupServiceProvider = Provider((ref) => GroupService());
 
 // 群组列表 Provider
-final groupListProvider = StateNotifierProvider<GroupListNotifier, AsyncValue<List<Group>>>((ref) {
+final groupListProvider = StateNotifierProvider.autoDispose<GroupListNotifier, AsyncValue<List<Group>>>((ref) {
   return GroupListNotifier(ref.watch(groupServiceProvider));
 });
 
@@ -91,19 +91,19 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
 }
 
 // 群组详情 Provider
-final groupDetailProvider = FutureProvider.family<Group, int>((ref, groupId) async {
+final groupDetailProvider = FutureProvider.autoDispose.family<Group, int>((ref, groupId) async {
   final groupService = ref.watch(groupServiceProvider);
   return await groupService.getGroup(groupId);
 });
 
 // 群组成员列表 Provider
-final groupMembersProvider = FutureProvider.family<List<GroupMember>, int>((ref, groupId) async {
+final groupMembersProvider = FutureProvider.autoDispose.family<List<GroupMember>, int>((ref, groupId) async {
   final groupService = ref.watch(groupServiceProvider);
   return await groupService.getGroupMembers(groupId);
 });
 
 // 群组消息列表 Provider
-final groupMessagesProvider = StateNotifierProvider.family<GroupMessagesNotifier, AsyncValue<List<GroupMessage>>, int>(
+final groupMessagesProvider = StateNotifierProvider.autoDispose.family<GroupMessagesNotifier, AsyncValue<List<GroupMessage>>, int>(
   (ref, groupId) {
     return GroupMessagesNotifier(ref.watch(groupServiceProvider), groupId);
   },

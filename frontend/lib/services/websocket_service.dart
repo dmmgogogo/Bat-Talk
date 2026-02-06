@@ -95,6 +95,10 @@ class WebSocketService {
   /// 是否已连接
   bool get isConnected => _isConnected;
 
+  /// 当前正在查看的聊天联系人 ID（用于判断是否增加未读数）
+  /// 如果用户正在与某人聊天，新消息不应增加未读数
+  int? activeContactId;
+
   /// 获取 WebSocket URL
   String get _wsUrl {
     // 从 API URL 推导 WebSocket URL
