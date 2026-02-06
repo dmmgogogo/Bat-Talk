@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:hive/hive.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
@@ -56,12 +57,23 @@ class MessageService {
   /// 返回 {"url": "...", "name": "...", "size": 12345}
   Future<Map<String, dynamic>> uploadMessageFile(XFile file) async {
     try {
-      final bytes = await file.readAsBytes();
-      final formData = FormData.fromMap({
-        'file': MultipartFile.fromBytes(
+      final MultipartFile multipartFile;
+      if (kIsWeb) {
+        // Web 平台只能用 bytes
+        final bytes = await file.readAsBytes();
+        multipartFile = MultipartFile.fromBytes(
           bytes,
           filename: file.name,
-        ),
+        );
+      } else {
+        // iOS/Android 使用文件路径，更可靠
+        multipartFile = await MultipartFile.fromFile(
+          file.path,
+          filename: file.name,
+        );
+      }
+      final formData = FormData.fromMap({
+        'file': multipartFile,
       });
 
       final response = await _apiService.upload('/messages/upload', formData);

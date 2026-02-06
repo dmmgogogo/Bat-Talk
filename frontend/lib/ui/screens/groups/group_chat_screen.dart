@@ -284,11 +284,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Future<void> _pickFile() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.any,
-      withData: true,
+      withData: kIsWeb, // Web 需要 bytes，移动端用 path
     );
     if (result != null && result.files.isNotEmpty) {
       final file = result.files.first;
-      if (file.bytes != null) {
+      if (!kIsWeb && file.path != null) {
+        // iOS/Android: 直接用文件路径
+        _sendFileMessage(XFile(file.path!, name: file.name));
+      } else if (file.bytes != null) {
+        // Web: 用 bytes
         final xFile = XFile.fromData(
           file.bytes!,
           name: file.name,
