@@ -88,6 +88,9 @@ func (c *WebSocketController) Connect() {
 	// 7. 启动读写协程
 	go client.WritePump()
 	go client.ReadPump()
+
+	// 8. 阻止 Beego 尝试渲染响应（WebSocket 连接已接管）
+	c.StopRun()
 }
 
 // Stats 获取 WebSocket 统计信息
