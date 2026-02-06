@@ -4,6 +4,7 @@ import 'package:secure_chat/utils/json_utils.dart';
 enum FriendStatus {
   pending, // 等待确认
   accepted, // 已接受
+  rejected, // 已拒绝
   blocked, // 已屏蔽
   deleted, // 已删除
 }
@@ -15,6 +16,8 @@ extension FriendStatusExtension on FriendStatus {
         return 'pending';
       case FriendStatus.accepted:
         return 'accepted';
+      case FriendStatus.rejected:
+        return 'rejected';
       case FriendStatus.blocked:
         return 'blocked';
       case FriendStatus.deleted:
@@ -28,6 +31,8 @@ extension FriendStatusExtension on FriendStatus {
         return '待确认';
       case FriendStatus.accepted:
         return '已添加';
+      case FriendStatus.rejected:
+        return '已拒绝';
       case FriendStatus.blocked:
         return '已屏蔽';
       case FriendStatus.deleted:
@@ -41,6 +46,8 @@ extension FriendStatusExtension on FriendStatus {
         return FriendStatus.pending;
       case 'accepted':
         return FriendStatus.accepted;
+      case 'rejected':
+        return FriendStatus.rejected;
       case 'blocked':
         return FriendStatus.blocked;
       case 'deleted':

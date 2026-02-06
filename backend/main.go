@@ -40,7 +40,7 @@ func main() {
 	websocket.InitWebSocketHub(pushManager)
 	defer websocket.ShutdownHub()
 
-	log.Println("Secure Chat Server starting...")
+	log.Println("Secure Chat Server starting...v1.0.1")
 
 	// 启动 Beego Web 服务器
 	web.Run()

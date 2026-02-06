@@ -10,6 +10,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
+import '../../../providers/friend_provider.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/signal_protocol_service.dart';
 
@@ -48,10 +49,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.dispose();
   }
 
+  /// 好友请求未读数
+  int _friendRequestUnread = 0;
+
   /// 全局监听 WebSocket 消息，更新会话列表未读数
   void _listenWebSocket() {
     final wsService = WebSocketService();
     _wsSubscription = wsService.messageStream.listen((wsMsg) async {
+      // === 好友请求通知 ===
+      if (wsMsg.type == WsMessageType.friendRequest) {
+        final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
+        _logger.i('收到好友请求: 来自 $fromUsername');
+
+        // 刷新待处理好友请求列表
+        if (mounted) {
+          ref.invalidate(pendingRequestsProvider);
+          setState(() {
+            _friendRequestUnread++;
+          });
+        }
+        return;
+      }
+
+      // === 好友请求已被接受通知 ===
+      if (wsMsg.type == WsMessageType.friendAccepted) {
+        final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
+        _logger.i('好友请求已被接受: $fromUsername');
+
+        // 刷新好友列表和请求列表
+        if (mounted) {
+          ref.invalidate(friendListProvider);
+          ref.invalidate(pendingRequestsProvider);
+        }
+        return;
+      }
+
+      // === 好友请求已被拒绝通知 ===
+      if (wsMsg.type == WsMessageType.friendRejected) {
+        final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
+        _logger.i('好友请求已被拒绝: $fromUsername');
+
+        // 刷新请求列表，让 A 看到拒绝状态
+        if (mounted) {
+          ref.invalidate(pendingRequestsProvider);
+          setState(() {
+            _friendRequestUnread++;
+          });
+        }
+        return;
+      }
+
+      // === 普通聊天消息 ===
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId != null &&
           wsMsg.ciphertext != null) {
@@ -150,6 +198,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         onDestinationSelected: (index) {
           setState(() {
             _currentIndex = index;
+            // 切换到好友标签时清除好友请求未读数
+            if (index == 1) {
+              _friendRequestUnread = 0;
+            }
           });
         },
         destinations: [
@@ -171,8 +223,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             label: text.t('messages'),
           ),
           NavigationDestination(
-            icon: const Icon(Icons.people_outline),
-            selectedIcon: const Icon(Icons.people),
+            icon: Badge(
+              isLabelVisible: _friendRequestUnread > 0,
+              label: Text(
+                _friendRequestUnread > 9 ? '9+' : _friendRequestUnread.toString(),
+              ),
+              child: const Icon(Icons.people_outline),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: _friendRequestUnread > 0,
+              label: Text(
+                _friendRequestUnread > 9 ? '9+' : _friendRequestUnread.toString(),
+              ),
+              child: const Icon(Icons.people),
+            ),
             label: text.t('tab_friends'),
           ),
           NavigationDestination(

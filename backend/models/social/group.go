@@ -62,8 +62,8 @@ func init() {
 // 辅助函数
 // ==========================================
 
-// generateInviteCode 生成 8 位大小写字母+数字随机邀请码
-func generateInviteCode() string {
+// randomCode 生成 8 位大小写字母+数字随机字符串（不检查唯一性）
+func randomCode() string {
 	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	code := make([]byte, 8)
 	randomBytes := make([]byte, 8)
@@ -72,6 +72,21 @@ func generateInviteCode() string {
 		code[i] = charset[int(randomBytes[i])%len(charset)]
 	}
 	return string(code)
+}
+
+// generateInviteCode 生成全局唯一的 8 位随机邀请码（查库去重，最多重试 10 次）
+func generateInviteCode() string {
+	o := orm.NewOrm()
+	for i := 0; i < 10; i++ {
+		code := randomCode()
+		count, err := o.QueryTable(new(Group)).Filter("invite_code", code).Count()
+		if err != nil || count == 0 {
+			return code
+		}
+		logs.Warn("[Group] 邀请码冲突，重试: code=%s, attempt=%d", code, i+1)
+	}
+	// 极端情况：10 次都冲突，返回最后一次生成的（数据库 unique 约束兜底）
+	return randomCode()
 }
 
 // GetGroupMemberCount 获取群组成员数量
@@ -102,6 +117,16 @@ func GetGroupByInviteCode(inviteCode string) (*Group, error) {
 		return nil, err
 	}
 	return group, nil
+}
+
+// isAlphanumeric 检查字符串是否只包含字母和数字
+func isAlphanumeric(s string) bool {
+	for _, c := range s {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
 }
 
 // ==========================================

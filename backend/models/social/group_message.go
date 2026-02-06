@@ -80,22 +80,68 @@ func CreateGroupMessage(groupID, fromUserID int64, messageType int, ciphertext [
 	return message, nil
 }
 
-// GetGroupMessages 获取群组消息列表
-func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessage, error) {
+// GroupMessageWithUser 带发送者信息的群组消息（用于 API 返回）
+type GroupMessageWithUser struct {
+	ID                int64     `json:"id"`
+	GroupID           int64     `json:"group_id"`
+	FromUserID        int64     `json:"from_user_id"`
+	FromUsername      string    `json:"from_username"`
+	MessageType       int       `json:"message_type"`
+	Ciphertext        string    `json:"ciphertext"`
+	MessageKey        string    `json:"message_key"`
+	EncryptedMetadata string    `json:"encrypted_metadata,omitempty"`
+	IsRecalled        bool      `json:"is_recalled"`
+	SentAt            time.Time `json:"sent_at"`
+}
+
+// GetGroupMessages 获取群组消息列表（包含发送者用户名）
+func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser, error) {
 	o := orm.NewOrm()
 
-	var messages []*GroupMessage
-	_, err := o.QueryTable(new(GroupMessage)).
-		Filter("group_id", groupID).
-		Filter("is_recalled", false).
-		OrderBy("-sent_at").
-		Limit(limit).
-		Offset(offset).
-		All(&messages)
+	var results []struct {
+		ID                int64     `orm:"column(id)"`
+		GroupID           int64     `orm:"column(group_id)"`
+		FromUserID        int64     `orm:"column(from_user_id)"`
+		FromUsername      string    `orm:"column(username)"`
+		MessageType       int       `orm:"column(message_type)"`
+		Ciphertext        string    `orm:"column(ciphertext)"`
+		MessageKey        string    `orm:"column(message_key)"`
+		EncryptedMetadata string    `orm:"column(encrypted_metadata)"`
+		IsRecalled        bool      `orm:"column(is_recalled)"`
+		SentAt            time.Time `orm:"column(sent_at)"`
+	}
+
+	_, err := o.Raw(`
+		SELECT gm.id, gm.group_id, gm.from_user_id,
+		       u.username,
+		       gm.message_type, gm.ciphertext, gm.message_key,
+		       gm.encrypted_metadata, gm.is_recalled, gm.sent_at
+		FROM group_messages gm
+		LEFT JOIN users u ON gm.from_user_id = u.id
+		WHERE gm.group_id = ? AND gm.is_recalled = false
+		ORDER BY gm.sent_at DESC
+		LIMIT ? OFFSET ?
+	`, groupID, limit, offset).QueryRows(&results)
 
 	if err != nil {
 		logs.Error("[GroupMessage] 获取群组消息失败: error=%v", err)
 		return nil, err
+	}
+
+	messages := make([]*GroupMessageWithUser, 0, len(results))
+	for _, r := range results {
+		messages = append(messages, &GroupMessageWithUser{
+			ID:                r.ID,
+			GroupID:           r.GroupID,
+			FromUserID:        r.FromUserID,
+			FromUsername:      r.FromUsername,
+			MessageType:       r.MessageType,
+			Ciphertext:        r.Ciphertext,
+			MessageKey:        r.MessageKey,
+			EncryptedMetadata: r.EncryptedMetadata,
+			IsRecalled:        r.IsRecalled,
+			SentAt:            r.SentAt,
+		})
 	}
 
 	return messages, nil

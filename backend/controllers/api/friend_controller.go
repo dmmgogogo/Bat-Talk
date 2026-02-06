@@ -3,7 +3,9 @@ package api
 import (
 	"secure-chat/conf"
 	"secure-chat/models/social"
+	"secure-chat/services/websocket"
 	"std-library-slim/json"
+	"time"
 
 	"github.com/beego/beego/v2/core/logs"
 )
@@ -70,6 +72,21 @@ func (c *FriendController) SendFriendRequest() {
 		return
 	}
 
+	// 通过 WebSocket 通知对方有新的好友请求
+	fromUsername, _ := social.GetUsernameByID(userID)
+	if hub := websocket.GetHub(); hub != nil {
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeFriendRequest,
+			ToUserID:   friendID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata: map[string]interface{}{
+				"from_username": fromUsername,
+				"message":       req.Message,
+			},
+		})
+	}
+
 	c.Success(map[string]interface{}{
 		"friendship": friendship,
 	})
@@ -107,6 +124,20 @@ func (c *FriendController) AcceptFriendRequest() {
 		return
 	}
 
+	// 通过 WebSocket 通知对方好友请求已被接受
+	acceptorUsername, _ := social.GetUsernameByID(userID)
+	if hub := websocket.GetHub(); hub != nil {
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeFriendAccepted,
+			ToUserID:   req.FriendID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata: map[string]interface{}{
+				"from_username": acceptorUsername,
+			},
+		})
+	}
+
 	c.Success(map[string]interface{}{
 		"msg": "已接受好友请求",
 	})
@@ -142,6 +173,20 @@ func (c *FriendController) RejectFriendRequest() {
 		logs.Error("[FriendController] 拒绝好友请求失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "拒绝好友请求失败")
 		return
+	}
+
+	// 通过 WebSocket 通知请求发起方：你的好友请求已被拒绝
+	rejectorUsername, _ := social.GetUsernameByID(userID)
+	if hub := websocket.GetHub(); hub != nil {
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeFriendRejected,
+			ToUserID:   req.FriendID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata: map[string]interface{}{
+				"from_username": rejectorUsername,
+			},
+		})
 	}
 
 	c.Success(map[string]interface{}{

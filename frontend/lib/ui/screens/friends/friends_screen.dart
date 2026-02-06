@@ -244,6 +244,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
     final isReceived = !request.isInitiator;
+    final isRejected = request.status == FriendStatus.rejected;
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -272,9 +273,34 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        request.displayName,
-                        style: theme.textTheme.titleMedium,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              request.displayName,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          // 方向标签：我发起的 / 对方发起的
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isReceived
+                                  ? theme.colorScheme.tertiaryContainer
+                                  : theme.colorScheme.secondaryContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              isReceived ? '收到' : '已发送',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: isReceived
+                                    ? theme.colorScheme.onTertiaryContainer
+                                    : theme.colorScheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       Text(
                         request.username,
@@ -285,15 +311,37 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 ),
               ],
             ),
-            if (request.message != null) ...[
+            if (request.message != null && request.message!.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
-                request.message!,
-                style: theme.textTheme.bodyMedium,
+                '留言: ${request.message!}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
-            if (isReceived) ...[
-              const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            // 根据状态显示不同操作区域
+            if (isRejected) ...[
+              // 已拒绝状态
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    isReceived ? '你已拒绝该请求' : '对方已拒绝',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                  if (!isReceived)
+                    TextButton(
+                      onPressed: () => _resendFriendRequest(request),
+                      child: const Text('重新申请'),
+                    ),
+                ],
+              ),
+            ] else if (isReceived) ...[
+              // 收到的待处理请求
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -309,7 +357,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 ],
               ),
             ] else ...[
-              const SizedBox(height: 12),
+              // 自己发出的待处理请求
               Text(
                 text.t('friends_waiting'),
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -443,6 +491,28 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       if (mounted) {
         Navigator.pop(context);
         showErrorDialog(context, text.t('update_failed'), e.toString());
+      }
+    }
+  }
+
+  /// 重新发送好友请求（被拒绝后）
+  Future<void> _resendFriendRequest(Friend friend) async {
+    try {
+      showLoadingDialog(context, message: '发送中...');
+
+      await ref
+          .read(friendListProvider.notifier)
+          .sendRequestByUsername(friend.username);
+      await ref.read(pendingRequestsProvider.notifier).refresh();
+
+      if (mounted) {
+        Navigator.pop(context);
+        showSnackBar(context, '已重新发送好友请求');
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context);
+        showErrorDialog(context, '发送失败', e.toString());
       }
     }
   }

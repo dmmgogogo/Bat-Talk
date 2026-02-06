@@ -13,6 +13,7 @@ type FriendshipStatus string
 const (
 	FriendshipPending  FriendshipStatus = "pending"  // 待确认
 	FriendshipAccepted FriendshipStatus = "accepted" // 已接受
+	FriendshipRejected FriendshipStatus = "rejected" // 已拒绝
 	FriendshipBlocked  FriendshipStatus = "blocked"  // 已屏蔽
 	FriendshipDeleted  FriendshipStatus = "deleted"  // 已删除
 )
@@ -55,12 +56,23 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 
 	if err == nil {
 		// 已存在，检查状态
-		if existing.Status == FriendshipDeleted {
-			// 重新发送请求
+		if existing.Status == FriendshipDeleted || existing.Status == FriendshipRejected {
+			// 重新发送请求（已删除或已拒绝的情况）
 			existing.Status = FriendshipPending
 			existing.InitiatorID = userID
 			existing.Message = message
 			_, err = o.Update(existing)
+
+			// 同时更新反向记录
+			_, _ = o.QueryTable(new(Friendship)).
+				Filter("user_id", friendID).
+				Filter("friend_id", userID).
+				Update(orm.Params{
+					"status":       FriendshipPending,
+					"initiator_id": userID,
+					"message":      message,
+				})
+
 			return existing, err
 		}
 		logs.Warn("[Friendship] 好友关系已存在: user=%d, friend=%d, status=%s", userID, friendID, existing.Status)
@@ -138,11 +150,13 @@ func AcceptFriendRequest(userID, friendID int64) error {
 func RejectFriendRequest(userID, friendID int64) error {
 	o := orm.NewOrm()
 
-	// 删除双方的好友关系记录
+	// 更新双方状态为 rejected（保留记录，方便双方查看）
 	_, err := o.QueryTable(new(Friendship)).
 		Filter("user_id", userID).
 		Filter("friend_id", friendID).
-		Delete()
+		Update(orm.Params{
+			"status": FriendshipRejected,
+		})
 
 	if err != nil {
 		logs.Error("[Friendship] 拒绝好友请求失败: error=%v", err)
@@ -152,7 +166,13 @@ func RejectFriendRequest(userID, friendID int64) error {
 	_, err = o.QueryTable(new(Friendship)).
 		Filter("user_id", friendID).
 		Filter("friend_id", userID).
-		Delete()
+		Update(orm.Params{
+			"status": FriendshipRejected,
+		})
+
+	if err != nil {
+		logs.Error("[Friendship] 更新反向拒绝状态失败: error=%v", err)
+	}
 
 	logs.Info("[Friendship] 好友请求已拒绝: user=%d → friend=%d", userID, friendID)
 	return nil
@@ -247,15 +267,14 @@ func GetFriendList(userID int64, status FriendshipStatus) ([]*Friendship, error)
 	return friendships, nil
 }
 
-// GetPendingRequests 获取待处理的好友请求（收到的请求）
+// GetPendingRequests 获取好友请求列表（包含自己发出的和收到的、pending 和 rejected 状态）
 func GetPendingRequests(userID int64) ([]*Friendship, error) {
 	o := orm.NewOrm()
 
 	var requests []*Friendship
 	_, err := o.QueryTable(new(Friendship)).
 		Filter("user_id", userID).
-		Filter("status", FriendshipPending).
-		Exclude("initiator_id", userID). // 排除自己发送的请求
+		Filter("status__in", FriendshipPending, FriendshipRejected).
 		OrderBy("-created_at").
 		All(&requests)
 

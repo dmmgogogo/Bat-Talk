@@ -17,6 +17,9 @@ class WsMessageType {
   static const String error = 'error';
   static const String online = 'online';
   static const String offline = 'offline';
+  static const String friendRequest = 'friend_request';
+  static const String friendAccepted = 'friend_accepted';
+  static const String friendRejected = 'friend_rejected';
 }
 
 /// WebSocket 消息结构（与后端一致）
@@ -32,6 +35,7 @@ class WsMessage {
   final int timestamp;
   final String? status;
   final String? error;
+  final Map<String, dynamic>? metadata; // 附加元数据
 
   WsMessage({
     required this.type,
@@ -45,6 +49,7 @@ class WsMessage {
     required this.timestamp,
     this.status,
     this.error,
+    this.metadata,
   });
 
   factory WsMessage.fromJson(Map<String, dynamic> json) {
@@ -60,6 +65,7 @@ class WsMessage {
       timestamp: json['timestamp'] ?? 0,
       status: json['status'],
       error: json['error'],
+      metadata: json['metadata'] as Map<String, dynamic>?,
     );
   }
 
@@ -71,6 +77,7 @@ class WsMessage {
     if (messageKey != null) map['message_key'] = messageKey;
     if (isPreKey != null) map['is_prekey'] = isPreKey;
     if (chatMessageType != null) map['chat_message_type'] = chatMessageType;
+    if (metadata != null) map['metadata'] = metadata;
     return map;
   }
 }

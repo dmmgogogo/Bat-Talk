@@ -16,8 +16,11 @@ const (
 	MessageTypePing     MessageType = "ping"     // 心跳 Ping
 	MessageTypePong     MessageType = "pong"     // 心跳 Pong
 	MessageTypeError    MessageType = "error"    // 错误消息
-	MessageTypeOnline   MessageType = "online"   // 上线通知
-	MessageTypeOffline  MessageType = "offline"  // 离线通知
+	MessageTypeOnline         MessageType = "online"          // 上线通知
+	MessageTypeOffline        MessageType = "offline"         // 离线通知
+	MessageTypeFriendRequest  MessageType = "friend_request"  // 好友请求通知
+	MessageTypeFriendAccepted MessageType = "friend_accepted" // 好友请求已接受通知
+	MessageTypeFriendRejected MessageType = "friend_rejected" // 好友请求已拒绝通知
 )
 
 // WebSocketMessage WebSocket 消息结构（传输层，不解密）
