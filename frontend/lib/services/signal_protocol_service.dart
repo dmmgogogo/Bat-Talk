@@ -238,11 +238,33 @@ class SignalProtocolService {
     );
 
     if (remoteSession != null && remoteSession['session_data'] != null) {
-      final sessionData = jsonDecode(utf8.decode(base64Decode(remoteSession['session_data'] as String))) as Map<String, dynamic>;
-      if (sessionData.containsKey('sessionKey')) {
-        final keyBytes = base64Decode(sessionData['sessionKey'] as String);
-        await _saveSessionKey(contactUserId, contactDeviceId, Uint8List.fromList(keyBytes));
-        return Uint8List.fromList(keyBytes);
+      try {
+        final sessionData = jsonDecode(utf8.decode(base64Decode(remoteSession['session_data'] as String))) as Map<String, dynamic>;
+        if (sessionData.containsKey('sessionKey')) {
+          final sessionKeyStr = sessionData['sessionKey'] as String;
+          
+          // 验证不是旧的 mock 数据
+          if (sessionKeyStr.startsWith('mock_')) {
+            _logger.w('服务器返回了旧的 mock session key，忽略并重新协商');
+            // 删除服务器上的旧 session
+            try {
+              await _sessionService.deleteSession(
+                contactUserId: contactUserId,
+                contactDeviceId: contactDeviceId,
+              );
+            } catch (_) {}
+          } else {
+            final keyBytes = base64Decode(sessionKeyStr);
+            if (keyBytes.length == 32) {
+              await _saveSessionKey(contactUserId, contactDeviceId, Uint8List.fromList(keyBytes));
+              return Uint8List.fromList(keyBytes);
+            } else {
+              _logger.w('服务器返回的 session key 长度错误: ${keyBytes.length}');
+            }
+          }
+        }
+      } catch (e) {
+        _logger.w('解析服务器 session 数据失败: $e');
       }
     }
 
