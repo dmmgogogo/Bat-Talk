@@ -61,12 +61,9 @@ class ApiService {
           final data = response.data as Map;
           final code = data['code'];
           
-          // 检测 Token 相关错误码 (2201-2299)
-          if (code != null && code >= 2201 && code <= 2299) {
-            // 2201: TOKEN_INVALID (Token 无效)
-            // 2202: TOKEN_EXPIRED (Token 已过期)
-            // 2203: TOKEN_PARSE_ERROR (Token 解析失败)
-            print('🚨 检测到 Token 错误: code=$code');
+          // 检测需要自动登出的错误码
+          if (_shouldAutoLogout(code)) {
+            print('🚨 检测到需要登出的错误: code=$code');
             _handleTokenInvalid();
           }
         }
@@ -82,14 +79,13 @@ class ApiService {
         if (error.response?.statusCode == 401) {
           _handleTokenInvalid();
         } 
-        // 检查业务层 Token 错误（可能包装在 HTTP 错误中）
+        // 检查业务层错误码
         else if (error.response?.data is Map) {
           final data = error.response?.data as Map;
           final code = data['code'];
           
-          // Token 相关错误码 (2201-2299)
-          if (code != null && code >= 2201 && code <= 2299) {
-            print('🚨 检测到 Token 错误: code=$code');
+          if (_shouldAutoLogout(code)) {
+            print('🚨 检测到需要登出的错误: code=$code');
             _handleTokenInvalid();
           }
         }
@@ -97,6 +93,22 @@ class ApiService {
         return handler.next(error);
       },
     ));
+  }
+
+  /// 判断是否需要自动登出
+  /// 只有特定的认证错误需要清除数据并返回登录页
+  bool _shouldAutoLogout(dynamic code) {
+    if (code == null) return false;
+    
+    // 需要自动登出的错误码列表
+    const autoLogoutCodes = [
+      401,   // HTTP UNAUTHORIZED
+      2201,  // TOKEN_INVALID (Token 无效)
+      2202,  // TOKEN_EXPIRED (Token 已过期)
+      2203,  // TOKEN_PARSE_ERROR (Token 解析失败)
+    ];
+    
+    return autoLogoutCodes.contains(code);
   }
 
   /// 处理 Token 失效（清除数据并返回登录页）
