@@ -174,6 +174,18 @@ class SignalProtocolService {
     String? senderDeviceId,
   }) async {
     try {
+      // 检查加密内容是否为空
+      if (encryptedContent.isEmpty) {
+        _logger.w('加密内容为空');
+        return '[空消息]';
+      }
+
+      // 检查是否是旧的 mock 格式（encrypted_xxx_明文）
+      if (encryptedContent.startsWith('encrypted_')) {
+        _logger.w('检测到旧的 mock 加密格式，无法解密');
+        return '[旧消息格式，无法解密]';
+      }
+
       // 解析加密数据
       final decoded = jsonDecode(utf8.decode(base64Decode(encryptedContent))) as Map<String, dynamic>;
       final ivBase64 = decoded['iv'] as String;
@@ -186,7 +198,9 @@ class SignalProtocolService {
       );
 
       if (sessionKey == null) {
-        throw Exception('会话密钥不存在，无法解密');
+        _logger.w('会话密钥不存在，尝试重新协商');
+        // 旧消息没有对应的 session key，无法解密
+        return '[会话密钥不存在，无法解密历史消息]';
       }
 
       // 使用 AES-256-GCM 解密
@@ -198,9 +212,14 @@ class SignalProtocolService {
       final plaintext = encrypter.decrypt(encrypted, iv: iv);
 
       return plaintext;
+    } on FormatException catch (e) {
+      // JSON 解析失败或 Base64 解码失败
+      _logger.w('消息格式错误: $e');
+      return '[消息格式错误，无法解密]';
     } catch (e) {
+      // 其他解密错误
       _logger.e('解密失败', error: e);
-      rethrow;
+      return '[解密失败]';
     }
   }
 
