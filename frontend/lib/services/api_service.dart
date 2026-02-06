@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart'; // 添加 Flutter 导入
 import 'package:hive/hive.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
@@ -40,6 +41,20 @@ class ApiService {
         // 调试日志
         print('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
         print('   数据: ${response.data}');
+        
+        // 检查业务层的 token 错误（即使 HTTP 200）
+        if (response.data is Map) {
+          final data = response.data as Map;
+          final code = data['code'];
+          final msg = data['msg'];
+          
+          // 检测 Token 相关错误
+          if (code == 2201 || // Token 无效错误码
+              (msg != null && _isTokenError(msg.toString()))) {
+            _handleTokenInvalid();
+          }
+        }
+        
         return handler.next(response);
       },
       onError: (error, handler) {
@@ -55,9 +70,7 @@ class ApiService {
           // 检查业务层的 token_invalid 错误
           final data = error.response?.data;
           if (data is Map && data['msg'] != null) {
-            final msg = data['msg'].toString().toLowerCase();
-            if (msg.contains('token') && 
-                (msg.contains('无效') || msg.contains('invalid') || msg.contains('过期') || msg.contains('expired'))) {
+            if (_isTokenError(data['msg'].toString())) {
               _handleTokenInvalid();
             }
           }
@@ -65,6 +78,16 @@ class ApiService {
         return handler.next(error);
       },
     ));
+  }
+
+  /// 判断是否是 Token 相关错误
+  bool _isTokenError(String message) {
+    final msg = message.toLowerCase();
+    return msg.contains('token') && 
+           (msg.contains('无效') || 
+            msg.contains('invalid') || 
+            msg.contains('过期') || 
+            msg.contains('expired'));
   }
 
   /// 处理 Token 失效（清除数据并返回登录页）
