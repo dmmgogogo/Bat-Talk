@@ -6,6 +6,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../services/auth_service.dart';
 import '../chat/chat_screen.dart';
 import '../debug/debug_token_screen.dart';
+import '../../theme/app_skin.dart';
 
 class ConversationsTab extends ConsumerStatefulWidget {
   const ConversationsTab({super.key});
@@ -131,147 +132,162 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ),
         ],
       ),
-      body: conversationsAsync.when(
-        data: (conversations) {
-          if (conversations.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.chat_bubble_outline,
-                    size: 80,
-                    color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '暂无会话',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '开始聊天吧！',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color:
-                          theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          return RefreshIndicator(
-            onRefresh: () => ref.read(conversationsProvider.notifier).refresh(),
-            child: ListView.builder(
-              itemCount: conversations.length,
-              itemBuilder: (context, index) {
-                final conversation = conversations[index];
-                return ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: theme.colorScheme.primaryContainer,
-                    backgroundImage: conversation.contactAvatar != null
-                        ? NetworkImage(conversation.contactAvatar!)
-                        : null,
-                    child: conversation.contactAvatar == null
-                        ? Text(
-                            conversation.contactUsername.isNotEmpty
-                                ? conversation.contactUsername[0].toUpperCase()
-                                : 'U',
-                            style: TextStyle(
-                              color: theme.colorScheme.onPrimaryContainer,
-                            ),
-                          )
-                        : null,
-                  ),
-                  title: Row(
+      body: AppSkin.background(
+        child: conversationsAsync.when(
+          data: (conversations) {
+            if (conversations.isEmpty) {
+              return Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
+                  decoration: AppSkin.panelDecoration(context),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Expanded(
-                        child: Text(
-                          conversation.contactUsername,
-                          style: theme.textTheme.titleMedium,
-                        ),
+                      Icon(
+                        Icons.chat_bubble_outline,
+                        size: 80,
+                        color:
+                            theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
                       ),
+                      const SizedBox(height: 16),
                       Text(
-                        _formatTimestamp(conversation.lastActiveAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
+                        '暂无会话',
+                        style: theme.textTheme.titleMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                  ),
-                  subtitle: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          conversation.lastMessage,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '开始聊天吧！',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant
+                              .withOpacity(0.7),
                         ),
                       ),
-                      if (conversation.unreadCount > 0)
-                        Container(
-                          margin: const EdgeInsets.only(left: 8),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.error,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            conversation.unreadCount > 99
-                                ? '99+'
-                                : conversation.unreadCount.toString(),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onError,
-                              fontWeight: FontWeight.bold,
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return RefreshIndicator(
+              onRefresh: () =>
+                  ref.read(conversationsProvider.notifier).refresh(),
+              child: ListView.builder(
+                itemCount: conversations.length,
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
+                itemBuilder: (context, index) {
+                  final conversation = conversations[index];
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: AppSkin.panelDecoration(context),
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: theme.colorScheme.primaryContainer,
+                        backgroundImage: conversation.contactAvatar != null
+                            ? NetworkImage(conversation.contactAvatar!)
+                            : null,
+                        child: conversation.contactAvatar == null
+                            ? Text(
+                                conversation.contactUsername.isNotEmpty
+                                    ? conversation.contactUsername[0]
+                                        .toUpperCase()
+                                    : 'U',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onPrimaryContainer,
+                                ),
+                              )
+                            : null,
+                      ),
+                      title: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              conversation.contactUsername,
+                              style: theme.textTheme.titleMedium,
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => ChatScreen(
-                          conversationId: conversation.id,
-                          contactId: conversation.contactUserId,
-                          contactName: conversation.contactUsername,
-                          contactAvatar: conversation.contactAvatar,
-                        ),
+                          Text(
+                            _formatTimestamp(conversation.lastActiveAt),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
-                    );
-                  },
-                );
-              },
-            ),
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stack) => Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.error_outline,
-                  size: 48, color: theme.colorScheme.error),
-              const SizedBox(height: 16),
-              Text('加载失败: $error'),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: () => ref
-                    .read(conversationsProvider.notifier)
-                    .loadConversations(),
-                child: const Text('重试'),
+                      subtitle: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              conversation.lastMessage,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          if (conversation.unreadCount > 0)
+                            Container(
+                              margin: const EdgeInsets.only(left: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.error,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                conversation.unreadCount > 99
+                                    ? '99+'
+                                    : conversation.unreadCount.toString(),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onError,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => ChatScreen(
+                              conversationId: conversation.id,
+                              contactId: conversation.contactUserId,
+                              contactName: conversation.contactUsername,
+                              contactAvatar: conversation.contactAvatar,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
               ),
-            ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, stack) => Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.error_outline,
+                    size: 48, color: theme.colorScheme.error),
+                const SizedBox(height: 16),
+                Text('加载失败: $error'),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () => ref
+                      .read(conversationsProvider.notifier)
+                      .loadConversations(),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

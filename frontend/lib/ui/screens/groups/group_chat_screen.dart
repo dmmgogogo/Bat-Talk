@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
 import '../../../utils/dialogs.dart';
+import '../../theme/app_skin.dart';
 
 class GroupChatScreen extends ConsumerStatefulWidget {
   final int groupId;
@@ -56,53 +57,63 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // 消息列表
-          Expanded(
-            child: messagesAsync.when(
-              data: (messages) {
-                if (messages.isEmpty) {
-                  return const Center(
-                    child: Text('暂无消息\n开始聊天吧！'),
-                  );
-                }
+      body: AppSkin.background(
+        child: Column(
+          children: [
+            // 消息列表
+            Expanded(
+              child: messagesAsync.when(
+                data: (messages) {
+                  if (messages.isEmpty) {
+                    return Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 20,
+                        ),
+                        decoration: AppSkin.panelDecoration(context),
+                        child: const Text('暂无消息\n开始聊天吧！'),
+                      ),
+                    );
+                  }
 
-                return ListView.builder(
-                  controller: _scrollController,
-                  reverse: true,
-                  padding: const EdgeInsets.all(16),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final message = messages[messages.length - 1 - index];
-                    return _buildMessageBubble(message);
-                  },
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, stack) => Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.error_outline, size: 48),
-                    const SizedBox(height: 16),
-                    Text('加载失败: $error'),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () => ref
-                          .read(groupMessagesProvider(widget.groupId).notifier)
-                          .refresh(),
-                      child: const Text('重试'),
-                    ),
-                  ],
+                  return ListView.builder(
+                    controller: _scrollController,
+                    reverse: true,
+                    padding: const EdgeInsets.all(16),
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final message = messages[messages.length - 1 - index];
+                      return _buildMessageBubble(message);
+                    },
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, stack) => Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.error_outline, size: 48),
+                      const SizedBox(height: 16),
+                      Text('加载失败: $error'),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () => ref
+                            .read(
+                                groupMessagesProvider(widget.groupId).notifier)
+                            .refresh(),
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
 
-          // 输入框
-          _buildInputArea(),
-        ],
+            // 输入框
+            _buildInputArea(),
+          ],
+        ),
       ),
     );
   }
@@ -139,7 +150,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceVariant,
+                    color: theme.colorScheme.surfaceContainerHighest
+                        .withOpacity(0.9),
+                    border: Border.all(
+                      color: theme.colorScheme.outlineVariant.withOpacity(0.8),
+                    ),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Column(
@@ -198,9 +213,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
+        color: theme.colorScheme.surface.withOpacity(0.92),
         border: Border(
-          top: BorderSide(color: theme.colorScheme.outlineVariant),
+          top: BorderSide(
+            color: theme.colorScheme.secondary.withOpacity(0.16),
+          ),
         ),
       ),
       child: Row(

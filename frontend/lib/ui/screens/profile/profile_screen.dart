@@ -6,6 +6,10 @@ import 'package:secure_chat/providers/auth_provider.dart';
 import 'package:secure_chat/providers/user_provider.dart';
 import 'package:secure_chat/services/auth_service.dart';
 import 'package:secure_chat/utils/dialogs.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
+import '../../theme/app_skin.dart';
+import '../../theme/theme_skin_provider.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -22,17 +26,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     // 加载用户信息
-    Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
+    Future.microtask(
+        () => ref.read(userProfileProvider.notifier).loadProfile());
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final profileAsync = ref.watch(userProfileProvider);
+    final currentSkin = ref.watch(appThemeSkinProvider);
+    final currentLanguage = ref.watch(appLanguageProvider);
+    final text = AppText(currentLanguage);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('个人中心'),
+        leading: IconButton(
+          icon: const Icon(Icons.language),
+          onPressed: () => _showLanguagePicker(currentLanguage),
+          tooltip: text.t('language'),
+        ),
+        title: Text(text.t('profile_title')),
         actions: [
           IconButton(
             icon: const Icon(Icons.logout),
@@ -40,86 +53,112 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ],
       ),
-      body: profileAsync.when(
-        data: (profile) {
-          if (profile == null) {
-            return const Center(child: Text('未登录'));
-          }
+      body: AppSkin.background(
+        child: profileAsync.when(
+          data: (profile) {
+            if (profile == null) {
+              return Center(child: Text(text.t('not_logged_in')));
+            }
 
-          return RefreshIndicator(
-            onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
-            child: ListView(
-              padding: const EdgeInsets.all(16),
+            return RefreshIndicator(
+              onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  // 头像区域
+                  _buildAvatarSection(profile, theme),
+                  const SizedBox(height: 24),
+
+                  // 基本信息卡片
+                  _buildInfoCard(
+                    title: text.t('basic_info'),
+                    children: [
+                      _buildInfoTile(
+                        icon: Icons.person,
+                        label: text.t('username'),
+                        value: profile.username,
+                        theme: theme,
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.badge,
+                        label: text.t('nickname'),
+                        value: profile.nickname.isEmpty
+                            ? text.t('not_set')
+                            : profile.nickname,
+                        theme: theme,
+                        onTap: () => _editNickname(profile.nickname, text),
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.phone,
+                        label: text.t('phone'),
+                        value: _maskPhoneNumber(profile.phoneNumber),
+                        theme: theme,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 账号信息卡片
+                  _buildInfoCard(
+                    title: text.t('account_info'),
+                    children: [
+                      _buildInfoTile(
+                        icon: Icons.calendar_today,
+                        label: text.t('register_time'),
+                        value: _formatDate(profile.createdAt),
+                        theme: theme,
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.access_time,
+                        label: text.t('last_login'),
+                        value: profile.lastLoginAt > 0
+                            ? _formatDate(profile.lastLoginAt)
+                            : text.t('never_logged_in'),
+                        theme: theme,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  _buildInfoCard(
+                    title: text.t('appearance_settings'),
+                    children: [
+                      _buildInfoTile(
+                        icon: Icons.palette_outlined,
+                        label: text.t('theme_style'),
+                        value: _skinLabel(currentSkin, text),
+                        theme: theme,
+                        onTap: () => _showSkinPicker(currentSkin, text),
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.translate,
+                        label: text.t('language_settings'),
+                        value: _languageLabel(currentLanguage, text),
+                        theme: theme,
+                        onTap: () => _showLanguagePicker(currentLanguage),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, stack) => Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                // 头像区域
-                _buildAvatarSection(profile, theme),
-                const SizedBox(height: 24),
-
-                // 基本信息卡片
-                _buildInfoCard(
-                  title: '基本信息',
-                  children: [
-                    _buildInfoTile(
-                      icon: Icons.person,
-                      label: '用户名',
-                      value: profile.username,
-                      theme: theme,
-                    ),
-                    _buildInfoTile(
-                      icon: Icons.badge,
-                      label: '昵称',
-                      value: profile.nickname.isEmpty ? '未设置' : profile.nickname,
-                      theme: theme,
-                      onTap: () => _editNickname(profile.nickname),
-                    ),
-                    _buildInfoTile(
-                      icon: Icons.phone,
-                      label: '手机号',
-                      value: _maskPhoneNumber(profile.phoneNumber),
-                      theme: theme,
-                    ),
-                  ],
-                ),
+                const Icon(Icons.error_outline, size: 64, color: Colors.red),
                 const SizedBox(height: 16),
-
-                // 账号信息卡片
-                _buildInfoCard(
-                  title: '账号信息',
-                  children: [
-                    _buildInfoTile(
-                      icon: Icons.calendar_today,
-                      label: '注册时间',
-                      value: _formatDate(profile.createdAt),
-                      theme: theme,
-                    ),
-                    _buildInfoTile(
-                      icon: Icons.access_time,
-                      label: '最后登录',
-                      value: profile.lastLoginAt > 0
-                          ? _formatDate(profile.lastLoginAt)
-                          : '从未登录',
-                      theme: theme,
-                    ),
-                  ],
+                Text('${text.t('load_failed')}: $error'),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () =>
+                      ref.read(userProfileProvider.notifier).refresh(),
+                  child: Text(text.t('retry')),
                 ),
               ],
             ),
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stack) => Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error_outline, size: 64, color: Colors.red),
-              const SizedBox(height: 16),
-              Text('加载失败: $error'),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: () => ref.read(userProfileProvider.notifier).refresh(),
-                child: const Text('重试'),
-              ),
-            ],
           ),
         ),
       ),
@@ -192,7 +231,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required String title,
     required List<Widget> children,
   }) {
-    return Card(
+    return Container(
+      decoration: AppSkin.panelDecoration(context),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -263,28 +303,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   /// 编辑昵称
-  Future<void> _editNickname(String currentNickname) async {
+  Future<void> _editNickname(String currentNickname, AppText text) async {
     final controller = TextEditingController(text: currentNickname);
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('编辑昵称'),
+        title: Text(text.t('edit_nickname')),
         content: TextField(
           controller: controller,
-          decoration: const InputDecoration(
-            labelText: '昵称',
-            hintText: '请输入昵称',
+          decoration: InputDecoration(
+            labelText: text.t('nickname'),
+            hintText: text.t('nickname_hint'),
           ),
           maxLength: 50,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(text.t('cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('确定'),
+            child: Text(text.t('confirm')),
           ),
         ],
       ),
@@ -292,26 +332,104 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     if (result != null && mounted) {
       try {
-        showLoadingDialog(context, message: '保存中...');
+        showLoadingDialog(context, message: text.t('saving'));
         await ref.read(userProfileProvider.notifier).updateProfile(
               nickname: result,
             );
         if (mounted) {
           Navigator.pop(context); // 关闭loading
-          showSnackBar(context, '昵称更新成功');
+          showSnackBar(context, text.t('nickname_updated'));
         }
       } catch (e) {
         if (mounted) {
           Navigator.pop(context); // 关闭loading
-          showErrorDialog(context, '更新失败', e.toString());
+          showErrorDialog(context, text.t('update_failed'), e.toString());
         }
       }
+    }
+  }
+
+  String _skinLabel(AppThemeSkin skin, AppText text) {
+    switch (skin) {
+      case AppThemeSkin.classic:
+        return text.t('theme_classic');
+      case AppThemeSkin.darkTech:
+        return text.t('theme_dark_tech');
+    }
+  }
+
+  Future<void> _showSkinPicker(AppThemeSkin currentSkin, AppText text) async {
+    final result = await showModalBottomSheet<AppThemeSkin>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.classic,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_classic')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.darkTech,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_dark_tech')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      await ref.read(appThemeSkinProvider.notifier).setSkin(result);
+    }
+  }
+
+  String _languageLabel(AppLanguage language, AppText text) {
+    switch (language) {
+      case AppLanguage.en:
+        return text.t('language_english');
+      case AppLanguage.zh:
+        return text.t('language_chinese');
+    }
+  }
+
+  Future<void> _showLanguagePicker(AppLanguage currentLanguage) async {
+    final text = AppText(currentLanguage);
+    final result = await showModalBottomSheet<AppLanguage>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RadioListTile<AppLanguage>(
+              value: AppLanguage.en,
+              groupValue: currentLanguage,
+              title: Text(text.t('language_english')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppLanguage>(
+              value: AppLanguage.zh,
+              groupValue: currentLanguage,
+              title: Text(text.t('language_chinese')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result != null && mounted) {
+      await ref.read(appLanguageProvider.notifier).setLanguage(result);
     }
   }
 
   /// 显示头像操作选项
   Future<void> _showAvatarActionSheet() async {
     if (!mounted) return;
+    final text = AppText(ref.read(appLanguageProvider));
 
     await showModalBottomSheet<void>(
       context: context,
@@ -320,7 +438,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.photo_library),
-              title: const Text('从相册选择'),
+              title: Text(text.t('pick_from_gallery')),
               onTap: () async {
                 Navigator.pop(context);
                 await _pickAndUploadAvatar(ImageSource.gallery);
@@ -328,7 +446,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.photo_camera),
-              title: const Text('拍照'),
+              title: Text(text.t('take_photo')),
               onTap: () async {
                 Navigator.pop(context);
                 await _pickAndUploadAvatar(ImageSource.camera);
@@ -342,6 +460,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   /// 选择并上传头像
   Future<void> _pickAndUploadAvatar(ImageSource source) async {
+    final text = AppText(ref.read(appLanguageProvider));
     final file = await _imagePicker.pickImage(
       source: source,
       maxWidth: 1024,
@@ -352,26 +471,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (file == null || !mounted) return;
 
     try {
-      showLoadingDialog(context, message: '上传头像中...');
+      showLoadingDialog(context, message: text.t('uploading_avatar'));
       await ref.read(userProfileProvider.notifier).updateAvatarFile(file);
       if (mounted) {
         Navigator.pop(context); // 关闭loading
-        showSnackBar(context, '头像更新成功');
+        showSnackBar(context, text.t('avatar_updated'));
       }
     } catch (e) {
       if (mounted) {
         Navigator.pop(context); // 关闭loading
-        showErrorDialog(context, '上传失败', e.toString());
+        showErrorDialog(context, text.t('upload_failed'), e.toString());
       }
     }
   }
 
   /// 退出登录
   Future<void> _handleLogout() async {
+    final text = AppText(ref.read(appLanguageProvider));
     final confirmed = await showConfirmDialog(
       context,
-      '退出登录',
-      '确定要退出登录吗？',
+      text.t('logout_title'),
+      text.t('logout_confirm'),
     );
 
     if (confirmed == true && mounted) {

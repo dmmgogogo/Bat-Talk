@@ -4,6 +4,7 @@ import '../../../services/auth_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/auth_provider.dart';
+import '../../theme/app_skin.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -133,120 +134,108 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Logo
-                Icon(
-                  Icons.lock_outline,
-                  size: 80,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(height: 16),
-
-                // 标题
-                Text(
-                  'Bat-Talk',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '回声交流，静默消失',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 48),
-
-                // 手机号输入
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: '手机号',
-                    prefixIcon: Icon(Icons.phone),
-                    border: OutlineInputBorder(),
-                  ),
-                  enabled: !_codeSent,
-                ),
-                const SizedBox(height: 16),
-
-                // 验证码输入（已发送后显示）
-                if (_codeSent) ...[
-                  TextField(
-                    controller: _codeController,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    decoration: const InputDecoration(
-                      labelText: '验证码',
-                      prefixIcon: Icon(Icons.security),
-                      border: OutlineInputBorder(),
-                      counterText: '',
+      body: AppSkin.background(
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24.0),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 460),
+                padding: const EdgeInsets.all(22),
+                decoration: AppSkin.panelDecoration(context),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Logo
+                    Icon(
+                      Icons.lock_outline,
+                      size: 80,
+                      color: theme.colorScheme.primary,
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
+                    const SizedBox(height: 16),
 
-                // 用户名输入（注册时显示）
-                if (_codeSent && _isRegister) ...[
-                  TextField(
-                    controller: _usernameController,
-                    decoration: const InputDecoration(
-                      labelText: '用户名',
-                      prefixIcon: Icon(Icons.person),
-                      border: OutlineInputBorder(),
+                    // 标题
+                    Text(
+                      'Bat-Talk',
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.center,
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      '回声交流，静默消失',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 48),
 
-                // 错误信息
-                if (_errorMessage != null) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(8),
+                    // 手机号输入
+                    TextField(
+                      controller: _phoneController,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        labelText: '手机号',
+                        prefixIcon: Icon(Icons.phone),
+                        border: OutlineInputBorder(),
+                      ),
+                      enabled: !_codeSent,
                     ),
-                    child: Text(
-                      _errorMessage!,
-                      style:
-                          TextStyle(color: theme.colorScheme.onErrorContainer),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                ],
+                    const SizedBox(height: 16),
 
-                // 主按钮
-                if (!_codeSent)
-                  ElevatedButton(
-                    onPressed: _isLoading ? null : _sendCode,
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                    ),
-                    child: _isLoading
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(_isRegister ? '发送验证码' : '获取验证码'),
-                  )
-                else
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
+                    // 验证码输入（已发送后显示）
+                    if (_codeSent) ...[
+                      TextField(
+                        controller: _codeController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        decoration: const InputDecoration(
+                          labelText: '验证码',
+                          prefixIcon: Icon(Icons.security),
+                          border: OutlineInputBorder(),
+                          counterText: '',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+
+                    // 用户名输入（注册时显示）
+                    if (_codeSent && _isRegister) ...[
+                      TextField(
+                        controller: _usernameController,
+                        decoration: const InputDecoration(
+                          labelText: '用户名',
+                          prefixIcon: Icon(Icons.person),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+
+                    // 错误信息
+                    if (_errorMessage != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.errorContainer,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _errorMessage!,
+                          style: TextStyle(
+                              color: theme.colorScheme.onErrorContainer),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+
+                    // 主按钮
+                    if (!_codeSent)
                       ElevatedButton(
-                        onPressed: _isLoading ? null : _login,
+                        onPressed: _isLoading ? null : _sendCode,
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
                         ),
@@ -257,44 +246,65 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : Text(_isRegister ? '注册' : '登录'),
+                            : Text(_isRegister ? '发送验证码' : '获取验证码'),
+                      )
+                    else
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ElevatedButton(
+                            onPressed: _isLoading ? null : _login,
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                            ),
+                            child: _isLoading
+                                ? const SizedBox(
+                                    height: 20,
+                                    width: 20,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : Text(_isRegister ? '注册' : '登录'),
+                          ),
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: _countdown > 0
+                                ? null
+                                : () {
+                                    setState(() => _codeSent = false);
+                                    _codeController.clear();
+                                  },
+                            child: Text(_countdown > 0
+                                ? '重新发送 ($_countdown秒)'
+                                : '重新发送验证码'),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      TextButton(
-                        onPressed: _countdown > 0
-                            ? null
-                            : () {
-                                setState(() => _codeSent = false);
-                                _codeController.clear();
-                              },
-                        child: Text(
-                            _countdown > 0 ? '重新发送 ($_countdown秒)' : '重新发送验证码'),
-                      ),
-                    ],
-                  ),
 
-                const SizedBox(height: 24),
+                    const SizedBox(height: 24),
 
-                // 切换注册/登录
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(_isRegister ? '已有账号？' : '没有账号？'),
-                    TextButton(
-                      onPressed: () {
-                        setState(() {
-                          _isRegister = !_isRegister;
-                          _codeSent = false;
-                          _errorMessage = null;
-                        });
-                        _codeController.clear();
-                        _usernameController.clear();
-                      },
-                      child: Text(_isRegister ? '立即登录' : '立即注册'),
+                    // 切换注册/登录
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(_isRegister ? '已有账号？' : '没有账号？'),
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              _isRegister = !_isRegister;
+                              _codeSent = false;
+                              _errorMessage = null;
+                            });
+                            _codeController.clear();
+                            _usernameController.clear();
+                          },
+                          child: Text(_isRegister ? '立即登录' : '立即注册'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

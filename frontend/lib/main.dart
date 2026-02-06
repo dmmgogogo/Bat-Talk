@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
+import 'ui/i18n/app_language_provider.dart';
+import 'ui/theme/app_skin.dart';
+import 'ui/theme/theme_skin_provider.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
@@ -34,38 +38,33 @@ void main() async {
   );
 }
 
-class SecureChatApp extends StatelessWidget {
+class SecureChatApp extends ConsumerWidget {
   const SecureChatApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final skin = ref.watch(appThemeSkinProvider);
+    final language = ref.watch(appLanguageProvider);
+    final isDarkTech = skin == AppThemeSkin.darkTech;
+
     return MaterialApp(
       navigatorKey: navigatorKey, // 注册全局导航键
       title: 'Bat-Talk',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.blue,
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-          centerTitle: true,
-          elevation: 0,
-        ),
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.blue,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-          centerTitle: true,
-          elevation: 0,
-        ),
-      ),
-      themeMode: ThemeMode.system,
+      theme: isDarkTech ? AppSkin.darkTechTheme() : AppSkin.defaultLightTheme(),
+      darkTheme:
+          isDarkTech ? AppSkin.darkTechTheme() : AppSkin.defaultDarkTheme(),
+      themeMode: isDarkTech ? ThemeMode.dark : ThemeMode.system,
+      locale: Locale(language.code),
+      supportedLocales: const [
+        Locale('en'),
+        Locale('zh'),
+      ],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       home: const AuthCheck(),
       routes: {
         '/login': (context) => const LoginScreen(),
@@ -115,8 +114,7 @@ class _AuthCheckState extends State<AuthCheck> {
         logger.i('未检测到本地密钥对，生成新的 X25519 密钥对...');
         final sessionsBox = Hive.box(AppConfig.sessionsBox);
         await sessionsBox.clear(); // 清除旧的 session 缓存
-        await signalService.initializeKeys(
-            deviceId: AppConfig.defaultDeviceId);
+        await signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
         logger.i('X25519 密钥对已生成并上传公钥到服务器');
       } else {
         logger.i('加密服务初始化成功（密钥对已存在）');

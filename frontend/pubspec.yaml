@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
 
   # 真实 AES 加密（替代复杂的 Signal Protocol）
   encrypt: ^5.0.3
@@ -36,10 +38,11 @@ dependencies:
   image_picker: ^1.0.7
   file_picker: ^6.1.1
   flutter_svg: ^2.0.9
+  emoji_picker_flutter: ^2.2.0
 
   # 工具库
   uuid: ^4.3.3
-  intl: ^0.18.1
+  intl: ^0.19.0
   logger: ^2.0.2
   crypto: ^3.0.3
 

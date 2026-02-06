@@ -5,6 +5,7 @@ import '../../../providers/group_provider.dart';
 import '../../../utils/dialogs.dart';
 import 'group_chat_screen.dart';
 import 'create_group_screen.dart';
+import '../../theme/app_skin.dart';
 
 class GroupsScreen extends ConsumerWidget {
   const GroupsScreen({super.key});
@@ -29,37 +30,42 @@ class GroupsScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: groupsAsync.when(
-        data: (groups) {
-          if (groups.isEmpty) {
-            return _buildEmptyState(context);
-          }
+      body: AppSkin.background(
+        child: groupsAsync.when(
+          data: (groups) {
+            if (groups.isEmpty) {
+              return _buildEmptyState(context);
+            }
 
-          return RefreshIndicator(
-            onRefresh: () => ref.read(groupListProvider.notifier).refresh(),
-            child: ListView.builder(
-              itemCount: groups.length,
-              itemBuilder: (context, index) {
-                final group = groups[index];
-                return _buildGroupTile(context, group);
-              },
-            ),
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stack) => Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.error_outline, size: 48, color: Theme.of(context).colorScheme.error),
-              const SizedBox(height: 16),
-              Text('加载失败: $error'),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: () => ref.read(groupListProvider.notifier).refresh(),
-                child: const Text('重试'),
+            return RefreshIndicator(
+              onRefresh: () => ref.read(groupListProvider.notifier).refresh(),
+              child: ListView.builder(
+                itemCount: groups.length,
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
+                itemBuilder: (context, index) {
+                  final group = groups[index];
+                  return _buildGroupTile(context, group);
+                },
               ),
-            ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, stack) => Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.error_outline,
+                    size: 48, color: Theme.of(context).colorScheme.error),
+                const SizedBox(height: 16),
+                Text('加载失败: $error'),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () =>
+                      ref.read(groupListProvider.notifier).refresh(),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -70,49 +76,54 @@ class GroupsScreen extends ConsumerWidget {
   Widget _buildGroupTile(BuildContext context, Group group) {
     final theme = Theme.of(context);
 
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: theme.colorScheme.secondaryContainer,
-        backgroundImage: group.avatar != null ? NetworkImage(group.avatar!) : null,
-        child: group.avatar == null
-            ? Icon(Icons.group, color: theme.colorScheme.onSecondaryContainer)
-            : null,
-      ),
-      title: Row(
-        children: [
-          Expanded(child: Text(group.groupName)),
-          if (group.isPrivate)
-            Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
-        ],
-      ),
-      subtitle: Text(
-        '${group.memberCount} 人 ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
-      ),
-      trailing: group.unreadCount != null && group.unreadCount! > 0
-          ? Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.error,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                group.unreadCount! > 99 ? '99+' : '${group.unreadCount}',
-                style: TextStyle(
-                  color: theme.colorScheme.onError,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: AppSkin.panelDecoration(context),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: theme.colorScheme.secondaryContainer,
+          backgroundImage:
+              group.avatar != null ? NetworkImage(group.avatar!) : null,
+          child: group.avatar == null
+              ? Icon(Icons.group, color: theme.colorScheme.onSecondaryContainer)
+              : null,
+        ),
+        title: Row(
+          children: [
+            Expanded(child: Text(group.groupName)),
+            if (group.isPrivate)
+              Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
+          ],
+        ),
+        subtitle: Text(
+          '${group.memberCount} 人 ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
+        ),
+        trailing: group.unreadCount != null && group.unreadCount! > 0
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.error,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              ),
-            )
-          : null,
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => GroupChatScreen(groupId: group.id),
-          ),
-        );
-      },
+                child: Text(
+                  group.unreadCount! > 99 ? '99+' : '${group.unreadCount}',
+                  style: TextStyle(
+                    color: theme.colorScheme.onError,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              )
+            : null,
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => GroupChatScreen(groupId: group.id),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -121,29 +132,33 @@ class GroupsScreen extends ConsumerWidget {
     final theme = Theme.of(context);
 
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.groups_outlined,
-            size: 80,
-            color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            '暂无群组',
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        decoration: AppSkin.panelDecoration(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.groups_outlined,
+              size: 80,
+              color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '点击右上角创建或加入群组',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+            const SizedBox(height: 16),
+            Text(
+              '暂无群组',
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            Text(
+              '点击右上角创建或加入群组',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -202,17 +217,17 @@ class GroupsScreen extends ConsumerWidget {
               }
 
               Navigator.pop(context);
-              
+
               try {
                 showLoadingDialog(context, message: '加入中...');
-                
+
                 await ref.read(groupListProvider.notifier).joinGroup(
                       groupId,
                       inviteCode: inviteCodeController.text.trim().isNotEmpty
                           ? inviteCodeController.text.trim()
                           : null,
                     );
-                
+
                 if (context.mounted) {
                   Navigator.pop(context);
                   showSnackBar(context, '成功加入群组');

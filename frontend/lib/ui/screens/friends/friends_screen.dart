@@ -5,6 +5,7 @@ import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../chat/chat_screen.dart';
+import '../../theme/app_skin.dart';
 
 class FriendsScreen extends ConsumerStatefulWidget {
   const FriendsScreen({super.key});
@@ -52,8 +53,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildFriendList(),
-          _buildPendingRequests(),
+          AppSkin.background(child: _buildFriendList()),
+          AppSkin.background(child: _buildPendingRequests()),
         ],
       ),
     );
@@ -156,77 +157,77 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   Widget _buildFriendTile(Friend friend) {
     final theme = Theme.of(context);
 
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: theme.colorScheme.primaryContainer,
-        backgroundImage:
-            friend.avatar != null ? NetworkImage(friend.avatar!) : null,
-        child: friend.avatar == null
-            ? Text(
-                friend.displayName.isNotEmpty
-                    ? friend.displayName[0].toUpperCase()
-                    : 'U',
-                style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
-              )
-            : null,
-      ),
-      title: Text(friend.displayName),
-      subtitle: Text(friend.username),
-      onTap: () {
-        // 跳转到聊天界面
-        // 先尝试从会话列表获取 conversationId
-        final conversationsAsync = ref.read(conversationsProvider);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      decoration: AppSkin.panelDecoration(context),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: theme.colorScheme.primaryContainer,
+          backgroundImage:
+              friend.avatar != null ? NetworkImage(friend.avatar!) : null,
+          child: friend.avatar == null
+              ? Text(
+                  friend.displayName.isNotEmpty
+                      ? friend.displayName[0].toUpperCase()
+                      : 'U',
+                  style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+                )
+              : null,
+        ),
+        title: Text(friend.displayName),
+        subtitle: Text(friend.username),
+        onTap: () {
+          final conversationsAsync = ref.read(conversationsProvider);
 
-        int? conversationId;
-        conversationsAsync.whenData((conversations) {
-          try {
-            final existingConversation = conversations.firstWhere(
-              (conv) => conv.contactUserId == friend.userId,
-            );
-            conversationId = existingConversation.id;
-          } catch (e) {
-            // 没找到现有会话
-            conversationId = null;
-          }
-        });
+          int? conversationId;
+          conversationsAsync.whenData((conversations) {
+            try {
+              final existingConversation = conversations.firstWhere(
+                (conv) => conv.contactUserId == friend.userId,
+              );
+              conversationId = existingConversation.id;
+            } catch (e) {
+              conversationId = null;
+            }
+          });
 
-        // 导航到聊天界面
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ChatScreen(
-              conversationId: conversationId,
-              contactId: friend.userId,
-              contactName: friend.displayName,
-              contactAvatar: friend.avatar,
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => ChatScreen(
+                conversationId: conversationId,
+                contactId: friend.userId,
+                contactName: friend.displayName,
+                contactAvatar: friend.avatar,
+              ),
             ),
-          ),
-        );
-      },
-      trailing: PopupMenuButton(
-        itemBuilder: (context) => [
-          const PopupMenuItem(
-            value: 'delete',
-            child: Row(
-              children: [
-                Icon(Icons.person_remove),
-                SizedBox(width: 8),
-                Text('删除好友'),
-              ],
+          );
+        },
+        trailing: PopupMenuButton(
+          itemBuilder: (context) => [
+            const PopupMenuItem(
+              value: 'delete',
+              child: Row(
+                children: [
+                  Icon(Icons.person_remove),
+                  SizedBox(width: 8),
+                  Text('删除好友'),
+                ],
+              ),
             ),
-          ),
-          const PopupMenuItem(
-            value: 'block',
-            child: Row(
-              children: [
-                Icon(Icons.block),
-                SizedBox(width: 8),
-                Text('屏蔽好友'),
-              ],
+            const PopupMenuItem(
+              value: 'block',
+              child: Row(
+                children: [
+                  Icon(Icons.block),
+                  SizedBox(width: 8),
+                  Text('屏蔽好友'),
+                ],
+              ),
             ),
-          ),
-        ],
-        onSelected: (value) => _handleFriendAction(value as String, friend),
+          ],
+          onSelected: (value) => _handleFriendAction(value, friend),
+        ),
       ),
     );
   }
@@ -323,31 +324,35 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final theme = Theme.of(context);
 
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            icon,
-            size: 80,
-            color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            message,
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+        decoration: AppSkin.panelDecoration(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 80,
+              color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
             ),
-          ),
-          if (subMessage != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 16),
             Text(
-              subMessage,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+              message,
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            if (subMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                subMessage,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
