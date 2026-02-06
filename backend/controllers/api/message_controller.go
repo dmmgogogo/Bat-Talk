@@ -491,6 +491,56 @@ func (c *MessageController) UpdateMessageStatus() {
 	})
 }
 
+// MarkConversationRead 标记会话所有消息为已读
+// @Title 标记会话已读
+// @Description 将指定会话中所有未读消息标记为已读
+// @Param conversation_id body int64 true "会话ID"
+// @Success 200 {object} map[string]interface{} "标记成功"
+// @router /api/v1/messages/conversation-read [put]
+func (c *MessageController) MarkConversationRead() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req struct {
+		ConversationID int64 `json:"conversation_id"`
+	}
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	if req.ConversationID == 0 {
+		c.Error(conf.PARAMS_ERROR, "会话ID不能为空")
+		return
+	}
+
+	now := time.Now()
+	updateQuery := `
+		UPDATE messages 
+		SET read_at = ? 
+		WHERE conversation_id = ? 
+		AND to_user_id = ? 
+		AND read_at IS NULL
+	`
+
+	result, err := dbase.Orm().Raw(updateQuery, now, req.ConversationID, userID).Exec()
+	if err != nil {
+		logs.Error("[MarkConversationRead] 标记已读失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "标记已读失败")
+		return
+	}
+
+	updatedCount, _ := result.RowsAffected()
+	logs.Info("[MarkConversationRead] user=%d, conversation=%d, marked=%d", userID, req.ConversationID, updatedCount)
+
+	c.Success(map[string]interface{}{
+		"updated_count": updatedCount,
+	})
+}
+
 // PullNewMessages 拉取新消息
 // @Title 拉取新消息
 // @Description 拉取指定消息 ID 之后的新消息

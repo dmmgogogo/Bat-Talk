@@ -11,8 +11,10 @@ import '../../i18n/app_text.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/friend_provider.dart';
+import '../../../providers/group_provider.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../models/group_model.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -51,6 +53,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 好友请求未读数
   int _friendRequestUnread = 0;
+
+  /// 群组未读总数
+  int _groupTotalUnread = 0;
 
   /// 全局监听 WebSocket 消息，更新会话列表未读数
   void _listenWebSocket() {
@@ -95,6 +100,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           setState(() {
             _friendRequestUnread++;
           });
+        }
+        return;
+      }
+
+      // === 群组消息通知 ===
+      if (wsMsg.type == WsMessageType.groupMessage) {
+        final groupId = wsMsg.metadata?['group_id'];
+        final messageId = wsMsg.metadata?['message_id'];
+        final fromUsername = wsMsg.metadata?['from_username'] ?? '';
+
+        if (groupId != null) {
+          final gid = groupId is int ? groupId : int.tryParse(groupId.toString()) ?? 0;
+          final mid = messageId is int ? messageId : int.tryParse(messageId.toString()) ?? 0;
+
+          // 构建 GroupMessage 对象插入到聊天列表
+          final newMessage = GroupMessage(
+            id: mid,
+            groupId: gid,
+            fromUserId: wsMsg.fromUserId ?? 0,
+            fromUsername: fromUsername,
+            messageType: wsMsg.chatMessageType ?? 1,
+            ciphertext: wsMsg.ciphertext ?? '',
+            messageKey: wsMsg.messageKey ?? '',
+            isRecalled: false,
+            sentAt: DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
+          );
+
+          // 如果当前正在查看该群组聊天，实时插入消息
+          if (wsService.activeGroupId == gid) {
+            try {
+              ref.read(groupMessagesProvider(gid).notifier).addMessage(newMessage);
+            } catch (_) {
+              // provider 可能未激活，忽略
+            }
+          } else {
+            // 不在该群组聊天界面，增加未读数
+            ref.read(groupUnreadProvider.notifier).increment(gid);
+            _updateGroupUnread();
+          }
         }
         return;
       }
@@ -152,6 +196,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
+  /// 统计群组总未读数
+  void _updateGroupUnread() {
+    final total = ref.read(groupUnreadProvider.notifier).totalUnread;
+    if (total != _groupTotalUnread && mounted) {
+      setState(() {
+        _groupTotalUnread = total;
+      });
+    }
+  }
+
   /// 统计总未读数
   void _updateTotalUnread() {
     final conversationsAsync = ref.read(conversationsProvider);
@@ -183,6 +237,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           });
         }
       });
+    });
+
+    // 监听群组未读数变化
+    ref.listen(groupUnreadProvider, (prev, next) {
+      final total = next.values.fold(0, (sum, v) => sum + v);
+      if (total != _groupTotalUnread) {
+        setState(() {
+          _groupTotalUnread = total;
+        });
+      }
     });
 
     final language = ref.watch(appLanguageProvider);
@@ -240,8 +304,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             label: text.t('tab_friends'),
           ),
           NavigationDestination(
-            icon: const Icon(Icons.groups_outlined),
-            selectedIcon: const Icon(Icons.groups),
+            icon: Badge(
+              isLabelVisible: _groupTotalUnread > 0,
+              label: Text(
+                _groupTotalUnread > 99 ? '99+' : _groupTotalUnread.toString(),
+              ),
+              child: const Icon(Icons.groups_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: _groupTotalUnread > 0,
+              label: Text(
+                _groupTotalUnread > 99 ? '99+' : _groupTotalUnread.toString(),
+              ),
+              child: const Icon(Icons.groups),
+            ),
             label: text.t('tab_groups'),
           ),
           NavigationDestination(

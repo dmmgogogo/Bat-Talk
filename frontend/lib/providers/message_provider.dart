@@ -67,19 +67,26 @@ class ConversationsNotifier
     state = AsyncValue.data(conversations);
   }
 
-  /// 清除指定会话的未读数
+  /// 清除指定会话的未读数（本地 + 通知后端标记已读）
   void clearUnread(int contactUserId) {
     final currentState = state;
     if (currentState is! AsyncData<List<Conversation>>) return;
 
+    int? conversationId;
     final conversations = currentState.value.map((c) {
       if (c.contactUserId == contactUserId) {
+        conversationId = c.id;
         return c.copyWith(unreadCount: 0);
       }
       return c;
     }).toList();
 
     state = AsyncValue.data(conversations);
+
+    // 通知后端标记该会话所有消息为已读
+    if (conversationId != null) {
+      _messageService.markConversationRead(conversationId!);
+    }
   }
 }
 

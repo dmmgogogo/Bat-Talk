@@ -47,7 +47,7 @@ class GroupsScreen extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                 itemBuilder: (context, index) {
                   final group = groups[index];
-                  return _buildGroupTile(context, group, text);
+                  return _buildGroupTile(context, ref, group, text);
                 },
               ),
             );
@@ -76,8 +76,12 @@ class GroupsScreen extends ConsumerWidget {
   }
 
   /// 群组项
-  Widget _buildGroupTile(BuildContext context, Group group, AppText text) {
+  Widget _buildGroupTile(BuildContext context, WidgetRef ref, Group group, AppText text) {
     final theme = Theme.of(context);
+    // 合并 API 未读数 和 WebSocket 本地未读数
+    final wsUnread = ref.watch(groupUnreadProvider)[group.id] ?? 0;
+    final apiUnread = group.unreadCount ?? 0;
+    final totalUnread = apiUnread + wsUnread;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -101,7 +105,7 @@ class GroupsScreen extends ConsumerWidget {
         subtitle: Text(
           '${text.t('groups_people_count').replaceAll('{count}', group.memberCount.toString())} ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
         ),
-        trailing: group.unreadCount != null && group.unreadCount! > 0
+        trailing: totalUnread > 0
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -109,7 +113,7 @@ class GroupsScreen extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  group.unreadCount! > 99 ? '99+' : '${group.unreadCount}',
+                  totalUnread > 99 ? '99+' : '$totalUnread',
                   style: TextStyle(
                     color: theme.colorScheme.onError,
                     fontSize: 12,
@@ -119,6 +123,8 @@ class GroupsScreen extends ConsumerWidget {
               )
             : null,
         onTap: () {
+          // 清除该群组的本地未读数
+          ref.read(groupUnreadProvider.notifier).clear(group.id);
           Navigator.push(
             context,
             MaterialPageRoute(

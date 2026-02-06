@@ -268,6 +268,28 @@ class MessageService {
     }
   }
 
+  /// 标记会话所有消息为已读
+  Future<void> markConversationRead(int conversationId) async {
+    try {
+      final response = await _apiService.post(
+        '/messages/conversation-read',
+        data: {
+          'conversation_id': conversationId,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final updatedCount = response.data['data']?['updated_count'] ?? 0;
+        _logger.i('标记会话已读成功: conversation=$conversationId, count=$updatedCount');
+      } else {
+        _logger.w('标记会话已读失败: ${response.data['msg']}');
+      }
+    } catch (e) {
+      _logger.w('标记会话已读异常: $e');
+      // 不抛异常，标记已读失败不应阻止用户操作
+    }
+  }
+
   /// 拉取新消息（使用 Signal Protocol 解密）
   ///
   /// 拉取的新消息都是从对方发来的，所以 senderUserId 就是联系人 ID

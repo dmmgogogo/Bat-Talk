@@ -21,6 +21,7 @@ const (
 	MessageTypeFriendRequest  MessageType = "friend_request"  // 好友请求通知
 	MessageTypeFriendAccepted MessageType = "friend_accepted" // 好友请求已接受通知
 	MessageTypeFriendRejected MessageType = "friend_rejected" // 好友请求已拒绝通知
+	MessageTypeGroupMessage   MessageType = "group_message"   // 群组消息通知
 )
 
 // WebSocketMessage WebSocket 消息结构（传输层，不解密）

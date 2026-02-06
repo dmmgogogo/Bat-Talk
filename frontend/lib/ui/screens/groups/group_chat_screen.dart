@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:intl/intl.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/group_service.dart';
+import '../../../services/websocket_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../theme/app_skin.dart';
 
@@ -24,9 +27,56 @@ class GroupChatScreen extends ConsumerStatefulWidget {
 class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  StreamSubscription<WsMessage>? _wsSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    // 标记当前正在查看的群组
+    WebSocketService().activeGroupId = widget.groupId;
+    // 清除本地未读数
+    ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
+    // 通知后端标记该群组所有消息为已读
+    GroupService().markAllGroupMessagesRead(widget.groupId);
+    // 监听 WebSocket 群消息（本群的实时更新）
+    _listenGroupMessages();
+  }
+
+  void _listenGroupMessages() {
+    _wsSubscription = WebSocketService().messageStream.listen((wsMsg) {
+      if (wsMsg.type == WsMessageType.groupMessage) {
+        final groupId = wsMsg.metadata?['group_id'];
+        if (groupId != null) {
+          final gid = groupId is int ? groupId : int.tryParse(groupId.toString()) ?? 0;
+          if (gid == widget.groupId) {
+            final messageId = wsMsg.metadata?['message_id'];
+            final fromUsername = wsMsg.metadata?['from_username'] ?? '';
+            final mid = messageId is int ? messageId : int.tryParse(messageId.toString()) ?? 0;
+
+            final newMessage = GroupMessage(
+              id: mid,
+              groupId: gid,
+              fromUserId: wsMsg.fromUserId ?? 0,
+              fromUsername: fromUsername,
+              messageType: wsMsg.chatMessageType ?? 1,
+              ciphertext: wsMsg.ciphertext ?? '',
+              messageKey: wsMsg.messageKey ?? '',
+              isRecalled: false,
+              sentAt: DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
+            );
+
+            ref.read(groupMessagesProvider(widget.groupId).notifier).addMessage(newMessage);
+          }
+        }
+      }
+    });
+  }
 
   @override
   void dispose() {
+    // 清除活跃群组标记
+    WebSocketService().activeGroupId = null;
+    _wsSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -86,7 +136,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     padding: const EdgeInsets.all(16),
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
-                      final message = messages[messages.length - 1 - index];
+                      // messages 已按 sent_at DESC 排序（最新在前）
+                      // reverse: true 使 index 0 在底部 → 最新消息在底部 ✓
+                      final message = messages[index];
                       return _buildMessageBubble(message);
                     },
                   );
@@ -132,100 +184,195 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 消息气泡
+  /// 格式化时间
+  String _formatTime(DateTime dateTime) {
+    final now = DateTime.now();
+    final diff = now.difference(dateTime);
+    final timeStr = DateFormat('HH:mm').format(dateTime);
+
+    if (diff.inDays == 0) {
+      return timeStr;
+    } else if (diff.inDays == 1) {
+      return '昨天 $timeStr';
+    } else if (diff.inDays < 7) {
+      final weekday = DateFormat('EEEE', 'zh_CN').format(dateTime);
+      return '$weekday $timeStr';
+    } else {
+      return DateFormat('MM-dd HH:mm').format(dateTime);
+    }
+  }
+
+  /// 消息气泡（参考私聊样式）
   Widget _buildMessageBubble(GroupMessage message) {
     final theme = Theme.of(context);
-    final timeFormat = DateFormat('HH:mm');
     final currentUserId = AuthService().getCurrentUserId();
     final isMe = message.fromUserId == currentUserId;
 
+    // 获取用户名首字母作为头像
+    final avatarLetter = message.fromUsername.isNotEmpty
+        ? message.fromUsername[0].toUpperCase()
+        : 'U';
+
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment:
-            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        mainAxisAlignment:
+            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // 发送者名称（仅对方消息显示）
-          if (!isMe)
-            Padding(
-              padding: const EdgeInsets.only(left: 8, bottom: 4),
+          // 对方头像（左侧）
+          if (!isMe) ...[
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: theme.colorScheme.primaryContainer,
               child: Text(
-                message.fromUsername,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                avatarLetter,
+                style: TextStyle(
+                  color: theme.colorScheme.onPrimaryContainer,
+                  fontSize: 12,
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+          ],
 
-          // 消息内容
-          Row(
-            mainAxisAlignment:
-                isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isMe
-                        ? theme.colorScheme.primary.withOpacity(0.15)
-                        : theme.colorScheme.surfaceContainerHighest
-                            .withOpacity(0.9),
-                    border: Border.all(
-                      color: isMe
-                          ? theme.colorScheme.primary.withOpacity(0.3)
-                          : theme.colorScheme.outlineVariant.withOpacity(0.8),
+          // 消息内容列
+          Flexible(
+            child: Column(
+              crossAxisAlignment:
+                  isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [
+                // 发送者名称（仅对方消息显示）
+                if (!isMe)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      message.fromUsername,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                    borderRadius: BorderRadius.circular(16),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (message.isRecalled)
-                        Text(
-                          '消息已撤回',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontStyle: FontStyle.italic,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        )
-                      else
-                        Text(
-                          _decodeMessageContent(message.ciphertext),
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            timeFormat.format(message.sentAt),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (message.readCount != null &&
-                              message.readCount! > 0) ...[
-                            const SizedBox(width: 8),
-                            Text(
-                              '${message.readCount} 人已读',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.secondary,
-                              ),
-                            ),
-                          ],
-                        ],
+
+                // 消息气泡
+                _buildBubbleContent(message, isMe, theme),
+
+                // 时间 + 已读状态（气泡外下方）
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _formatTime(message.sentAt),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontSize: 11,
+                      ),
+                    ),
+                    if (isMe) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        (message.readCount != null && message.readCount! > 0)
+                            ? Icons.done_all
+                            : Icons.done,
+                        size: 14,
+                        color: (message.readCount != null && message.readCount! > 0)
+                            ? theme.colorScheme.secondary
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ],
-                  ),
+                    if (message.readCount != null && message.readCount! > 0) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '${message.readCount}人已读',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.secondary,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // 自己头像（右侧）
+          if (isMe) ...[
+            const SizedBox(width: 8),
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: theme.colorScheme.primaryContainer,
+              child: Text(
+                'M',
+                style: TextStyle(
+                  color: theme.colorScheme.onPrimaryContainer,
+                  fontSize: 12,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  /// 构建气泡内容（与私聊同款样式）
+  Widget _buildBubbleContent(GroupMessage message, bool isMe, ThemeData theme) {
+    if (message.isRecalled) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Text(
+          '消息已撤回',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontStyle: FontStyle.italic,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        gradient: isMe
+            ? LinearGradient(
+                colors: [
+                  theme.colorScheme.secondary,
+                  theme.colorScheme.primary,
+                ],
+              )
+            : null,
+        color: isMe
+            ? null
+            : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+        border: Border.all(
+          color: isMe
+              ? theme.colorScheme.secondary.withOpacity(0.12)
+              : theme.colorScheme.outlineVariant.withOpacity(0.7),
+        ),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(18),
+          topRight: const Radius.circular(18),
+          bottomLeft:
+              isMe ? const Radius.circular(18) : const Radius.circular(4),
+          bottomRight:
+              isMe ? const Radius.circular(4) : const Radius.circular(18),
+        ),
+      ),
+      child: Text(
+        _decodeMessageContent(message.ciphertext),
+        style: TextStyle(
+          color: isMe
+              ? theme.colorScheme.onSecondary
+              : theme.colorScheme.onSurface,
+          fontSize: 16,
+        ),
       ),
     );
   }

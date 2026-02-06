@@ -5,6 +5,31 @@ import '../services/group_service.dart';
 // GroupService 实例
 final groupServiceProvider = Provider((ref) => GroupService());
 
+/// 群组未读消息数 Provider（group_id -> unread_count）
+final groupUnreadProvider = StateNotifierProvider<GroupUnreadNotifier, Map<int, int>>((ref) {
+  return GroupUnreadNotifier();
+});
+
+class GroupUnreadNotifier extends StateNotifier<Map<int, int>> {
+  GroupUnreadNotifier() : super({});
+
+  /// 增加某群组未读数
+  void increment(int groupId) {
+    final current = state[groupId] ?? 0;
+    state = {...state, groupId: current + 1};
+  }
+
+  /// 清除某群组未读数
+  void clear(int groupId) {
+    if (state.containsKey(groupId)) {
+      state = {...state, groupId: 0};
+    }
+  }
+
+  /// 获取总未读数
+  int get totalUnread => state.values.fold(0, (sum, v) => sum + v);
+}
+
 // 群组列表 Provider
 final groupListProvider = StateNotifierProvider.autoDispose<GroupListNotifier, AsyncValue<List<Group>>>((ref) {
   return GroupListNotifier(ref.watch(groupServiceProvider));
@@ -200,6 +225,20 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     } catch (e) {
       rethrow;
     }
+  }
+
+  /// 添加一条新消息（WebSocket 实时推送用）
+  void addMessage(GroupMessage message) {
+    state.whenData((currentMessages) {
+      // 避免重复（通过 messageKey 去重）
+      final exists = currentMessages.any((m) => m.messageKey == message.messageKey);
+      if (!exists) {
+        // 按时间排序插入（newest first）
+        final updated = [...currentMessages, message];
+        updated.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        state = AsyncValue.data(updated);
+      }
+    });
   }
 
   /// 刷新

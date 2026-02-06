@@ -20,6 +20,7 @@ class WsMessageType {
   static const String friendRequest = 'friend_request';
   static const String friendAccepted = 'friend_accepted';
   static const String friendRejected = 'friend_rejected';
+  static const String groupMessage = 'group_message';
 }
 
 /// WebSocket 消息结构（与后端一致）
@@ -109,6 +110,9 @@ class WebSocketService {
   /// 当前正在查看的聊天联系人 ID（用于判断是否增加未读数）
   /// 如果用户正在与某人聊天，新消息不应增加未读数
   int? activeContactId;
+
+  /// 当前正在查看的群组 ID（用于判断是否应增加未读数）
+  int? activeGroupId;
 
   /// 获取 WebSocket URL
   String get _wsUrl {

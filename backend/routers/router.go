@@ -39,6 +39,7 @@ func init() {
 			web.NSRouter("/conversations", &api.MessageController{}, "get:GetConversations"),
 			web.NSRouter("/history", &api.MessageController{}, "get:GetMessages"),
 			web.NSRouter("/status", &api.MessageController{}, "put:UpdateMessageStatus"),
+			web.NSRouter("/conversation-read", &api.MessageController{}, "post:MarkConversationRead"),
 			web.NSRouter("/pull", &api.MessageController{}, "get:PullNewMessages"),
 		),
 
@@ -102,6 +103,7 @@ func init() {
 			web.NSRouter("/messages/list", &api.GroupController{}, "get:GetGroupMessages"),
 			web.NSRouter("/messages/recall", &api.GroupController{}, "post:RecallGroupMessage"),
 			web.NSRouter("/messages/mark-read", &api.GroupController{}, "post:MarkGroupMessageAsRead"),
+			web.NSRouter("/messages/mark-all-read", &api.GroupController{}, "post:MarkAllGroupMessagesRead"),
 		),
 	)
 

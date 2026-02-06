@@ -246,48 +246,55 @@ func GetGroupMessageReadCount(messageID int64) (int64, error) {
 	return count, nil
 }
 
-// GetUnreadGroupMessagesCount 获取群组未读消息数
-func GetUnreadGroupMessagesCount(groupID, userID int64, since time.Time) (int64, error) {
+// GetUnreadGroupMessagesCount 获取群组未读消息数（高效 SQL 查询）
+// 统计不是自己发的、未撤回、且不在已读表中的消息数量
+func GetUnreadGroupMessagesCount(groupID, userID int64) (int64, error) {
 	o := orm.NewOrm()
 
-	// 查询在指定时间后的消息
-	var allMessages []*GroupMessage
-	_, err := o.QueryTable(new(GroupMessage)).
-		Filter("group_id", groupID).
-		Filter("sent_at__gt", since).
-		Filter("is_recalled", false).
-		All(&allMessages)
+	var count int64
+	err := o.Raw(`
+		SELECT COUNT(*) FROM group_messages gm
+		WHERE gm.group_id = ?
+		AND gm.from_user_id != ?
+		AND gm.is_recalled = false
+		AND gm.id NOT IN (
+			SELECT message_id FROM group_message_read_status
+			WHERE group_id = ? AND user_id = ?
+		)
+	`, groupID, userID, groupID, userID).QueryRow(&count)
 
 	if err != nil {
-		logs.Error("[GroupMessage] 查询群组消息失败: error=%v", err)
+		logs.Error("[GroupMessage] 查询群组未读数失败: group=%d, user=%d, error=%v", groupID, userID, err)
 		return 0, err
 	}
 
-	// 查询已读的消息
-	var readStatuses []*GroupMessageReadStatus
-	_, err = o.QueryTable(new(GroupMessageReadStatus)).
-		Filter("group_id", groupID).
-		Filter("user_id", userID).
-		All(&readStatuses)
+	return count, nil
+}
+
+// MarkAllGroupMessagesAsRead 批量标记群组所有未读消息为已读
+// 使用 INSERT ... SELECT 一次性插入所有未读消息的已读记录
+func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {
+	o := orm.NewOrm()
+
+	result, err := o.Raw(`
+		INSERT INTO group_message_read_status (group_id, message_id, user_id, read_at)
+		SELECT ?, gm.id, ?, NOW()
+		FROM group_messages gm
+		WHERE gm.group_id = ?
+		AND gm.from_user_id != ?
+		AND gm.is_recalled = false
+		AND gm.id NOT IN (
+			SELECT message_id FROM group_message_read_status
+			WHERE group_id = ? AND user_id = ?
+		)
+	`, groupID, userID, groupID, userID, groupID, userID).Exec()
 
 	if err != nil {
-		logs.Error("[GroupMessage] 查询已读状态失败: error=%v", err)
+		logs.Error("[GroupMessage] 批量标记群组消息已读失败: group=%d, user=%d, error=%v", groupID, userID, err)
 		return 0, err
 	}
 
-	// 构建已读消息 ID map
-	readMap := make(map[int64]bool)
-	for _, status := range readStatuses {
-		readMap[status.MessageID] = true
-	}
-
-	// 计算未读数量
-	unreadCount := int64(0)
-	for _, msg := range allMessages {
-		if msg.FromUserID != userID && !readMap[msg.ID] {
-			unreadCount++
-		}
-	}
-
-	return unreadCount, nil
+	affected, _ := result.RowsAffected()
+	logs.Info("[GroupMessage] 批量标记已读: group=%d, user=%d, count=%d", groupID, userID, affected)
+	return affected, nil
 }

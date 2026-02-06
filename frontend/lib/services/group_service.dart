@@ -492,6 +492,28 @@ class GroupService {
     }
   }
 
+  /// 标记群组所有消息为已读
+  Future<void> markAllGroupMessagesRead(int groupId) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/messages/mark-all-read',
+        data: {
+          'group_id': groupId,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final count = response.data['data']?['updated_count'] ?? 0;
+        _logger.i('批量标记群消息已读: group=$groupId, count=$count');
+      } else {
+        _logger.w('批量标记群消息已读失败: ${response.data['msg']}');
+      }
+    } catch (e) {
+      _logger.w('批量标记群消息已读异常: $e');
+      // 不抛异常，不阻止用户操作
+    }
+  }
+
   /// 错误处理
   String _handleError(DioException error) {
     if (error.response?.data != null) {

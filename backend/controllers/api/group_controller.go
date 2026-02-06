@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"secure-chat/conf"
 	"secure-chat/models/social"
+	"secure-chat/services/websocket"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -224,9 +225,10 @@ func (c *GroupController) GetUserGroups() {
 		return
 	}
 
-	// 为每个群组附加 member_count
+	// 为每个群组附加 member_count 和 unread_count
 	groupsResp := make([]map[string]interface{}, 0, len(groups))
 	for _, group := range groups {
+		unreadCount, _ := social.GetUnreadGroupMessagesCount(group.ID, userID)
 		groupsResp = append(groupsResp, map[string]interface{}{
 			"id":           group.ID,
 			"group_name":   group.GroupName,
@@ -237,6 +239,7 @@ func (c *GroupController) GetUserGroups() {
 			"max_members":  group.MaxMembers,
 			"is_private":   group.IsPrivate,
 			"invite_code":  group.InviteCode,
+			"unread_count": unreadCount,
 			"created_at":   group.CreatedAt,
 			"updated_at":   group.UpdatedAt,
 		})
@@ -702,6 +705,39 @@ func (c *GroupController) SendGroupMessage() {
 		return
 	}
 
+	// 通过 WebSocket 广播给所有群成员（排除发送者自己）
+	fromUsername, _ := social.GetUsernameByID(userID)
+	go func() {
+		members, err := social.GetGroupMembers(req.GroupID)
+		if err != nil {
+			logs.Error("[GroupController] 获取群成员失败，无法广播: %v", err)
+			return
+		}
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		for _, member := range members {
+			if member.UserID == userID {
+				continue // 跳过发送者
+			}
+			hub.SendToUser(&websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeGroupMessage,
+				ToUserID:   member.UserID,
+				FromUserID: userID,
+				Ciphertext: contentStr,
+				MessageKey: messageKey,
+				Timestamp:  message.SentAt.Unix(),
+				ChatMessageType: req.MessageType,
+				Metadata: map[string]interface{}{
+					"group_id":      req.GroupID,
+					"message_id":    message.ID,
+					"from_username": fromUsername,
+				},
+			})
+		}
+	}()
+
 	c.Success(map[string]interface{}{
 		"message_id":  message.ID,
 		"message_key": message.MessageKey,
@@ -828,5 +864,46 @@ func (c *GroupController) MarkGroupMessageAsRead() {
 
 	c.Success(map[string]interface{}{
 		"msg": "已标记为已读",
+	})
+}
+
+// MarkAllGroupMessagesRead 标记群组所有消息为已读
+// @Title 标记群组所有消息已读
+// @Description 将指定群组中所有未读消息批量标记为已读
+// @Param body body object true "请求参数 {group_id: int64}"
+// @Success 200 {object} map[string]interface{} "标记成功"
+// @router /api/v1/groups/messages/mark-all-read [post]
+func (c *GroupController) MarkAllGroupMessagesRead() {
+	var req struct {
+		GroupID int64 `json:"group_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群成员
+	if !social.IsGroupMember(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+
+	// 批量标记已读
+	count, err := social.MarkAllGroupMessagesAsRead(req.GroupID, userID)
+	if err != nil {
+		logs.Error("[GroupController] 批量标记群消息已读失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "标记已读失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"updated_count": count,
 	})
 }
