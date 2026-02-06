@@ -49,7 +49,7 @@ class SecureChatApp extends ConsumerWidget {
 
     return MaterialApp(
       navigatorKey: navigatorKey, // 注册全局导航键
-      title: 'Bat-Talk',
+      title: 'Bat Talk',
       debugShowCheckedModeBanner: false,
       theme: isDarkTech ? AppSkin.darkTechTheme() : AppSkin.defaultLightTheme(),
       darkTheme:
@@ -92,6 +92,7 @@ class _AuthCheckState extends State<AuthCheck> {
   }
 
   Future<void> _initializeApp() async {
+    final startedAt = DateTime.now();
     final logger = Logger();
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
@@ -130,6 +131,13 @@ class _AuthCheckState extends State<AuthCheck> {
       }
     }
 
+    // 保证启动动画有足够展示时长，避免一闪而过
+    final elapsed = DateTime.now().difference(startedAt);
+    const minSplash = Duration(milliseconds: 1400);
+    if (elapsed < minSplash) {
+      await Future.delayed(minSplash - elapsed);
+    }
+
     setState(() {
       _isInitializing = false;
     });
@@ -138,11 +146,7 @@ class _AuthCheckState extends State<AuthCheck> {
   @override
   Widget build(BuildContext context) {
     if (_isInitializing) {
-      return const Scaffold(
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
-      );
+      return const _BootSplashScreen();
     }
 
     final box = Hive.box(AppConfig.userBox);
@@ -154,5 +158,119 @@ class _AuthCheckState extends State<AuthCheck> {
     } else {
       return const LoginScreen();
     }
+  }
+}
+
+class _BootSplashScreen extends StatefulWidget {
+  const _BootSplashScreen();
+
+  @override
+  State<_BootSplashScreen> createState() => _BootSplashScreenState();
+}
+
+class _BootSplashScreenState extends State<_BootSplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _logoOpacity;
+  late final Animation<double> _logoScale;
+  late final Animation<double> _ringScale;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+
+    _logoOpacity = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.18, 1, curve: Curves.easeOut),
+    );
+    _logoScale = Tween<double>(begin: 0.88, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
+    );
+    _ringScale = Tween<double>(begin: 0.3, end: 1.35).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF050A17),
+              Color(0xFF0A1328),
+            ],
+          ),
+        ),
+        child: Center(
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  Transform.scale(
+                    scale: _ringScale.value,
+                    child: Opacity(
+                      opacity: (1 - _controller.value) * 0.28,
+                      child: Container(
+                        width: 210,
+                        height: 210,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFF00C8FF).withOpacity(0.9),
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  FadeTransition(
+                    opacity: _logoOpacity,
+                    child: Transform.scale(
+                      scale: _logoScale.value,
+                      child: Container(
+                        width: 140,
+                        height: 140,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.28),
+                          borderRadius: BorderRadius.circular(24),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF00C8FF).withOpacity(0.22),
+                              blurRadius: 38,
+                              spreadRadius: 8,
+                            ),
+                          ],
+                        ),
+                        padding: const EdgeInsets.all(16),
+                        child: Image.asset(
+                          'assets/icon/app_icon.png',
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }

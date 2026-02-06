@@ -157,7 +157,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                     // 标题
                     Text(
-                      'Bat-Talk',
+                      'Bat Talk',
                       style: theme.textTheme.headlineMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),

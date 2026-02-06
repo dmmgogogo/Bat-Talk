@@ -2,15 +2,28 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:url_launcher/url_launcher.dart';
+import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/group_service.dart';
+import '../../../services/message_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../theme/app_skin.dart';
+import '../chat/image_viewer_screen.dart';
 
 class GroupChatScreen extends ConsumerStatefulWidget {
   final int groupId;
@@ -27,19 +40,35 @@ class GroupChatScreen extends ConsumerStatefulWidget {
 class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final MessageService _messageService = MessageService();
+  final ImagePicker _imagePicker = ImagePicker();
+  final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
+
+  bool _isSending = false;
+  bool _isUploading = false;
+  bool _showEmojiPicker = false;
+  bool _isDownloading = false;
 
   @override
   void initState() {
     super.initState();
     // 标记当前正在查看的群组
     WebSocketService().activeGroupId = widget.groupId;
-    // 清除本地未读数
-    ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
+    // 延迟清除未读数，避免在 widget tree 构建期间修改 provider
+    Future.microtask(() {
+      ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
+    });
     // 通知后端标记该群组所有消息为已读
     GroupService().markAllGroupMessagesRead(widget.groupId);
     // 监听 WebSocket 群消息（本群的实时更新）
     _listenGroupMessages();
+    // 监听焦点变化：键盘弹出时关闭表情面板
+    _focusNode.addListener(() {
+      if (_focusNode.hasFocus && _showEmojiPicker) {
+        setState(() => _showEmojiPicker = false);
+      }
+    });
   }
 
   void _listenGroupMessages() {
@@ -47,11 +76,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (wsMsg.type == WsMessageType.groupMessage) {
         final groupId = wsMsg.metadata?['group_id'];
         if (groupId != null) {
-          final gid = groupId is int ? groupId : int.tryParse(groupId.toString()) ?? 0;
+          final gid = groupId is int
+              ? groupId
+              : int.tryParse(groupId.toString()) ?? 0;
           if (gid == widget.groupId) {
             final messageId = wsMsg.metadata?['message_id'];
             final fromUsername = wsMsg.metadata?['from_username'] ?? '';
-            final mid = messageId is int ? messageId : int.tryParse(messageId.toString()) ?? 0;
+            final mid = messageId is int
+                ? messageId
+                : int.tryParse(messageId.toString()) ?? 0;
 
             final newMessage = GroupMessage(
               id: mid,
@@ -62,10 +95,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               ciphertext: wsMsg.ciphertext ?? '',
               messageKey: wsMsg.messageKey ?? '',
               isRecalled: false,
-              sentAt: DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
+              sentAt: DateTime.fromMillisecondsSinceEpoch(
+                  wsMsg.timestamp * 1000),
             );
 
-            ref.read(groupMessagesProvider(widget.groupId).notifier).addMessage(newMessage);
+            ref
+                .read(groupMessagesProvider(widget.groupId).notifier)
+                .addMessage(newMessage);
           }
         }
       }
@@ -74,18 +110,374 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   @override
   void dispose() {
-    // 清除活跃群组标记
     WebSocketService().activeGroupId = null;
     _wsSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
+
+  // ============= 发送逻辑 =============
+
+  /// 发送文本消息
+  Future<void> _sendMessage() async {
+    final text = _messageController.text.trim();
+    if (text.isEmpty || _isSending) return;
+
+    _messageController.clear();
+    setState(() => _isSending = true);
+
+    try {
+      final encoded = base64Encode(utf8.encode(text));
+      final messageKey =
+          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
+            messageType: AppConfig.messageTypeText,
+            ciphertext: encoded,
+            messageKey: messageKey,
+          );
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        showSnackBar(context, '发送失败: $e');
+        _messageController.text = text;
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  /// 发送图片消息
+  Future<void> _sendImageMessage(XFile imageFile) async {
+    setState(() => _isUploading = true);
+    try {
+      // 1. 上传文件（复用私聊的上传接口）
+      final uploadResult = await _messageService.uploadMessageFile(imageFile);
+
+      // 2. 构建 JSON payload → Base64
+      final payload = jsonEncode({
+        'url': uploadResult['url'],
+        'name': uploadResult['name'],
+        'size': uploadResult['size'],
+      });
+      final encoded = base64Encode(utf8.encode(payload));
+      final messageKey =
+          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+
+      // 3. 发送群组消息
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
+            messageType: AppConfig.messageTypeImage,
+            ciphertext: encoded,
+            messageKey: messageKey,
+          );
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) showSnackBar(context, '发送图片失败: $e');
+    } finally {
+      if (mounted) setState(() => _isUploading = false);
+    }
+  }
+
+  /// 发送文件消息
+  Future<void> _sendFileMessage(XFile file) async {
+    setState(() => _isUploading = true);
+    try {
+      final uploadResult = await _messageService.uploadMessageFile(file);
+      final payload = jsonEncode({
+        'url': uploadResult['url'],
+        'name': uploadResult['name'],
+        'size': uploadResult['size'],
+      });
+      final encoded = base64Encode(utf8.encode(payload));
+      final messageKey =
+          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
+            messageType: AppConfig.messageTypeFile,
+            ciphertext: encoded,
+            messageKey: messageKey,
+          );
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) showSnackBar(context, '发送文件失败: $e');
+    } finally {
+      if (mounted) setState(() => _isUploading = false);
+    }
+  }
+
+  // ============= 附件选择 =============
+
+  void _showAttachmentMenu() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _AttachmentOption(
+                icon: Icons.camera_alt,
+                label: '拍照',
+                color: Colors.blue,
+                onTap: () {
+                  Navigator.pop(context);
+                  _pickImageFromCamera();
+                },
+              ),
+              _AttachmentOption(
+                icon: Icons.photo_library,
+                label: '相册',
+                color: Colors.green,
+                onTap: () {
+                  Navigator.pop(context);
+                  _pickImageFromGallery();
+                },
+              ),
+              _AttachmentOption(
+                icon: Icons.insert_drive_file,
+                label: '文件',
+                color: Colors.orange,
+                onTap: () {
+                  Navigator.pop(context);
+                  _pickFile();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickImageFromCamera() async {
+    final image = await _imagePicker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1920,
+      maxHeight: 1920,
+      imageQuality: 85,
+    );
+    if (image != null) _sendImageMessage(image);
+  }
+
+  Future<void> _pickImageFromGallery() async {
+    final image = await _imagePicker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1920,
+      maxHeight: 1920,
+      imageQuality: 85,
+    );
+    if (image != null) _sendImageMessage(image);
+  }
+
+  Future<void> _pickFile() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.any,
+      withData: true,
+    );
+    if (result != null && result.files.isNotEmpty) {
+      final file = result.files.first;
+      if (file.bytes != null) {
+        final xFile = XFile.fromData(
+          file.bytes!,
+          name: file.name,
+          length: file.size,
+        );
+        _sendFileMessage(xFile);
+      }
+    }
+  }
+
+  // ============= 表情 =============
+
+  void _toggleEmojiPicker() {
+    if (_showEmojiPicker) {
+      setState(() => _showEmojiPicker = false);
+      _focusNode.requestFocus();
+    } else {
+      _focusNode.unfocus();
+      setState(() => _showEmojiPicker = true);
+    }
+  }
+
+  void _onEmojiSelected(Category? category, Emoji emoji) {
+    final text = _messageController.text;
+    final selection = _messageController.selection;
+    final newText = text.replaceRange(
+      selection.start < 0 ? text.length : selection.start,
+      selection.end < 0 ? text.length : selection.end,
+      emoji.emoji,
+    );
+    _messageController.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(
+        offset: (selection.start < 0 ? text.length : selection.start) +
+            emoji.emoji.length,
+      ),
+    );
+  }
+
+  // ============= 工具方法 =============
+
+  void _scrollToBottom() {
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  /// 解码群组消息内容（Base64 → 明文）
+  String _decodeMessageContent(String ciphertext) {
+    try {
+      final bytes = base64Decode(ciphertext);
+      return utf8.decode(bytes);
+    } catch (_) {
+      return ciphertext;
+    }
+  }
+
+  /// 解析媒体消息的 JSON payload（Base64 → JSON）
+  Map<String, dynamic>? _parseMediaPayload(String ciphertext) {
+    try {
+      final decoded = _decodeMessageContent(ciphertext);
+      return jsonDecode(decoded) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _formatTime(DateTime dateTime) {
+    final now = DateTime.now();
+    final diff = now.difference(dateTime);
+    final timeStr = DateFormat('HH:mm').format(dateTime);
+
+    if (diff.inDays == 0) {
+      return timeStr;
+    } else if (diff.inDays == 1) {
+      return '昨天 $timeStr';
+    } else if (diff.inDays < 7) {
+      final weekday = DateFormat('EEEE', 'zh_CN').format(dateTime);
+      return '$weekday $timeStr';
+    } else {
+      return DateFormat('MM-dd HH:mm').format(dateTime);
+    }
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  IconData _getFileIcon(String fileName) {
+    final ext = fileName.split('.').last.toLowerCase();
+    switch (ext) {
+      case 'pdf':
+        return Icons.picture_as_pdf;
+      case 'doc':
+      case 'docx':
+        return Icons.description;
+      case 'xls':
+      case 'xlsx':
+        return Icons.table_chart;
+      case 'ppt':
+      case 'pptx':
+        return Icons.slideshow;
+      case 'zip':
+      case 'rar':
+      case '7z':
+        return Icons.folder_zip;
+      case 'mp3':
+      case 'wav':
+      case 'aac':
+        return Icons.audio_file;
+      case 'mp4':
+      case 'mov':
+      case 'avi':
+        return Icons.video_file;
+      case 'txt':
+        return Icons.text_snippet;
+      default:
+        return Icons.insert_drive_file;
+    }
+  }
+
+  /// 下载并打开/分享文件
+  Future<void> _downloadAndOpenFile(String url, String fileName) async {
+    if (_isDownloading) return;
+
+    // Web 平台直接用 url_launcher 在新标签页打开
+    if (kIsWeb) {
+      try {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('打开链接失败: $e')),
+          );
+        }
+      }
+      return;
+    }
+
+    // 移动端：用 dio 下载到临时目录，再通过系统分享
+    setState(() => _isDownloading = true);
+    try {
+      final dir = await getTemporaryDirectory();
+      final filePath = '${dir.path}/$fileName';
+
+      await Dio().download(url, filePath);
+
+      if (!mounted) return;
+      setState(() => _isDownloading = false);
+
+      // 使用系统分享面板让用户选择打开方式
+      try {
+        await Share.shareXFiles([XFile(filePath)]);
+      } catch (_) {
+        // share_plus 不可用时（如未重新编译），降级用 url_launcher 打开
+        try {
+          await launchUrl(Uri.parse(url),
+              mode: LaunchMode.externalApplication);
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('文件已下载: $fileName')),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isDownloading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('下载失败: $e')),
+        );
+      }
+    }
+  }
+
+  // ============= UI 构建 =============
 
   @override
   Widget build(BuildContext context) {
     final groupAsync = ref.watch(groupDetailProvider(widget.groupId));
     final messagesAsync = ref.watch(groupMessagesProvider(widget.groupId));
+    final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -96,7 +488,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               Text(group.groupName),
               Text(
                 '${group.memberCount} 人',
-                style: Theme.of(context).textTheme.bodySmall,
+                style: theme.textTheme.bodySmall,
               ),
             ],
           ),
@@ -121,9 +513,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     return Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 20,
-                        ),
+                            horizontal: 24, vertical: 20),
                         decoration: AppSkin.panelDecoration(context),
                         child: const Text('暂无消息\n开始聊天吧！'),
                       ),
@@ -136,14 +526,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     padding: const EdgeInsets.all(16),
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
-                      // messages 已按 sent_at DESC 排序（最新在前）
-                      // reverse: true 使 index 0 在底部 → 最新消息在底部 ✓
                       final message = messages[index];
                       return _buildMessageBubble(message);
                     },
                   );
                 },
-                loading: () => const Center(child: CircularProgressIndicator()),
+                loading: () =>
+                    const Center(child: CircularProgressIndicator()),
                 error: (error, stack) => Center(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -154,8 +543,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       const SizedBox(height: 16),
                       ElevatedButton(
                         onPressed: () => ref
-                            .read(
-                                groupMessagesProvider(widget.groupId).notifier)
+                            .read(groupMessagesProvider(widget.groupId)
+                                .notifier)
                             .refresh(),
                         child: const Text('重试'),
                       ),
@@ -166,49 +555,157 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ),
 
             // 输入框
-            _buildInputArea(),
+            _buildInputArea(theme),
+
+            // 表情选择器
+            if (_showEmojiPicker) _buildEmojiPicker(theme),
           ],
         ),
       ),
     );
   }
 
-  /// 解码群组消息内容（Base64 → 明文）
-  String _decodeMessageContent(String ciphertext) {
-    try {
-      final bytes = base64Decode(ciphertext);
-      return utf8.decode(bytes);
-    } catch (_) {
-      // 兼容非 Base64 内容（旧消息等）
-      return ciphertext;
-    }
+  /// 输入区域（与私聊同款）
+  Widget _buildInputArea(ThemeData theme) {
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withOpacity(0.92),
+        border: Border(
+          top: BorderSide(
+            color: theme.colorScheme.secondary.withOpacity(0.15),
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            offset: const Offset(0, -2),
+            blurRadius: 18,
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 上传进度
+            if (_isUploading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: LinearProgressIndicator(),
+              ),
+            Row(
+              children: [
+                // 表情按钮
+                IconButton(
+                  icon: Icon(
+                    _showEmojiPicker
+                        ? Icons.keyboard
+                        : Icons.emoji_emotions_outlined,
+                  ),
+                  onPressed: _toggleEmojiPicker,
+                ),
+                // 附件按钮
+                IconButton(
+                  icon: const Icon(Icons.add_circle_outline),
+                  onPressed: _isUploading ? null : _showAttachmentMenu,
+                ),
+                // 输入框
+                Expanded(
+                  child: TextField(
+                    controller: _messageController,
+                    focusNode: _focusNode,
+                    decoration: InputDecoration(
+                      hintText: '输入消息...',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        borderSide: BorderSide.none,
+                      ),
+                      filled: true,
+                      fillColor: theme.colorScheme.surfaceContainerHighest
+                          .withOpacity(0.6),
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                    ),
+                    maxLines: null,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendMessage(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // 发送按钮
+                Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      colors: [
+                        theme.colorScheme.secondary,
+                        theme.colorScheme.primary,
+                      ],
+                    ),
+                  ),
+                  child: IconButton(
+                    icon: _isSending
+                        ? SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: theme.colorScheme.onSecondary,
+                            ),
+                          )
+                        : Icon(Icons.send_rounded,
+                            color: theme.colorScheme.onSecondary),
+                    onPressed: _isSending ? null : _sendMessage,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
-  /// 格式化时间
-  String _formatTime(DateTime dateTime) {
-    final now = DateTime.now();
-    final diff = now.difference(dateTime);
-    final timeStr = DateFormat('HH:mm').format(dateTime);
-
-    if (diff.inDays == 0) {
-      return timeStr;
-    } else if (diff.inDays == 1) {
-      return '昨天 $timeStr';
-    } else if (diff.inDays < 7) {
-      final weekday = DateFormat('EEEE', 'zh_CN').format(dateTime);
-      return '$weekday $timeStr';
-    } else {
-      return DateFormat('MM-dd HH:mm').format(dateTime);
-    }
+  /// 表情选择器
+  Widget _buildEmojiPicker(ThemeData theme) {
+    return SizedBox(
+      height: 260,
+      child: EmojiPicker(
+        onEmojiSelected: _onEmojiSelected,
+        config: Config(
+          height: 260,
+          emojiViewConfig: EmojiViewConfig(
+            columns: 8,
+            emojiSizeMax: 28 *
+                (foundation.defaultTargetPlatform == TargetPlatform.iOS
+                    ? 1.20
+                    : 1.0),
+            backgroundColor: theme.colorScheme.surface,
+          ),
+          categoryViewConfig: CategoryViewConfig(
+            backgroundColor: theme.colorScheme.surface,
+            indicatorColor: theme.colorScheme.primary,
+            iconColorSelected: theme.colorScheme.primary,
+            iconColor: theme.colorScheme.onSurfaceVariant,
+          ),
+          bottomActionBarConfig: const BottomActionBarConfig(enabled: false),
+          searchViewConfig: SearchViewConfig(
+            backgroundColor: theme.colorScheme.surface,
+            buttonIconColor: theme.colorScheme.primary,
+          ),
+        ),
+      ),
+    );
   }
 
-  /// 消息气泡（参考私聊样式）
+  // ============= 消息气泡 =============
+
   Widget _buildMessageBubble(GroupMessage message) {
     final theme = Theme.of(context);
     final currentUserId = AuthService().getCurrentUserId();
     final isMe = message.fromUserId == currentUserId;
-
-    // 获取用户名首字母作为头像
     final avatarLetter = message.fromUsername.isNotEmpty
         ? message.fromUsername[0].toUpperCase()
         : 'U';
@@ -220,29 +717,22 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // 对方头像（左侧）
           if (!isMe) ...[
             CircleAvatar(
               radius: 16,
               backgroundColor: theme.colorScheme.primaryContainer,
-              child: Text(
-                avatarLetter,
-                style: TextStyle(
-                  color: theme.colorScheme.onPrimaryContainer,
-                  fontSize: 12,
-                ),
-              ),
+              child: Text(avatarLetter,
+                  style: TextStyle(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontSize: 12)),
             ),
             const SizedBox(width: 8),
           ],
-
-          // 消息内容列
           Flexible(
             child: Column(
               crossAxisAlignment:
                   isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
-                // 发送者名称（仅对方消息显示）
                 if (!isMe)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
@@ -254,21 +744,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       ),
                     ),
                   ),
-
-                // 消息气泡
                 _buildBubbleContent(message, isMe, theme),
-
-                // 时间 + 已读状态（气泡外下方）
                 const SizedBox(height: 4),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       _formatTime(message.sentAt),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
-                      ),
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 11),
                     ),
                     if (isMe) ...[
                       const SizedBox(width: 4),
@@ -277,40 +761,34 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                             ? Icons.done_all
                             : Icons.done,
                         size: 14,
-                        color: (message.readCount != null && message.readCount! > 0)
+                        color: (message.readCount != null &&
+                                message.readCount! > 0)
                             ? theme.colorScheme.secondary
                             : theme.colorScheme.onSurfaceVariant,
                       ),
                     ],
-                    if (message.readCount != null && message.readCount! > 0) ...[
+                    if (message.readCount != null &&
+                        message.readCount! > 0) ...[
                       const SizedBox(width: 4),
-                      Text(
-                        '${message.readCount}人已读',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.secondary,
-                          fontSize: 11,
-                        ),
-                      ),
+                      Text('${message.readCount}人已读',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.secondary,
+                              fontSize: 11)),
                     ],
                   ],
                 ),
               ],
             ),
           ),
-
-          // 自己头像（右侧）
           if (isMe) ...[
             const SizedBox(width: 8),
             CircleAvatar(
               radius: 16,
               backgroundColor: theme.colorScheme.primaryContainer,
-              child: Text(
-                'M',
-                style: TextStyle(
-                  color: theme.colorScheme.onPrimaryContainer,
-                  fontSize: 12,
-                ),
-              ),
+              child: Text('M',
+                  style: TextStyle(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontSize: 12)),
             ),
           ],
         ],
@@ -318,8 +796,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  /// 构建气泡内容（与私聊同款样式）
-  Widget _buildBubbleContent(GroupMessage message, bool isMe, ThemeData theme) {
+  /// 构建气泡内容（根据消息类型分发）
+  Widget _buildBubbleContent(
+      GroupMessage message, bool isMe, ThemeData theme) {
     if (message.isRecalled) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -327,26 +806,33 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
           borderRadius: BorderRadius.circular(18),
         ),
-        child: Text(
-          '消息已撤回',
-          style: theme.textTheme.bodyMedium?.copyWith(
-            fontStyle: FontStyle.italic,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+        child: Text('消息已撤回',
+            style: theme.textTheme.bodyMedium?.copyWith(
+                fontStyle: FontStyle.italic,
+                color: theme.colorScheme.onSurfaceVariant)),
       );
     }
 
+    switch (message.messageType) {
+      case AppConfig.messageTypeImage:
+        return _buildImageBubble(message, isMe, theme);
+      case AppConfig.messageTypeFile:
+        return _buildFileBubble(message, isMe, theme);
+      default:
+        return _buildTextBubble(message, isMe, theme);
+    }
+  }
+
+  /// 文本消息气泡
+  Widget _buildTextBubble(GroupMessage message, bool isMe, ThemeData theme) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         gradient: isMe
-            ? LinearGradient(
-                colors: [
-                  theme.colorScheme.secondary,
-                  theme.colorScheme.primary,
-                ],
-              )
+            ? LinearGradient(colors: [
+                theme.colorScheme.secondary,
+                theme.colorScheme.primary,
+              ])
             : null,
         color: isMe
             ? null
@@ -377,81 +863,194 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  /// 输入区域
-  Widget _buildInputArea() {
-    final theme = Theme.of(context);
+  /// 图片消息气泡
+  Widget _buildImageBubble(GroupMessage message, bool isMe, ThemeData theme) {
+    final payload = _parseMediaPayload(message.ciphertext);
+    final rawUrl = payload?['url'] as String?;
 
-    return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface.withOpacity(0.92),
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.secondary.withOpacity(0.16),
+    if (rawUrl == null) return _buildTextBubble(message, isMe, theme);
+
+    final url = AppConfig.resolveFileUrl(rawUrl);
+
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ImageViewerScreen(
+              imageUrl: url,
+              heroTag: 'grp_img_${message.id}',
+            ),
+          ),
+        );
+      },
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 220, maxHeight: 300),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft:
+                isMe ? const Radius.circular(18) : const Radius.circular(4),
+            bottomRight:
+                isMe ? const Radius.circular(4) : const Radius.circular(18),
           ),
         ),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            onPressed: () {
-              // TODO: 添加附件
-              showSnackBar(context, '附件功能待实现');
-            },
-          ),
-          Expanded(
-            child: TextField(
-              controller: _messageController,
-              decoration: const InputDecoration(
-                hintText: '输入消息...',
-                border: InputBorder.none,
+        clipBehavior: Clip.antiAlias,
+        child: Hero(
+          tag: 'grp_img_${message.id}',
+          child: CachedNetworkImage(
+            imageUrl: url,
+            fit: BoxFit.cover,
+            placeholder: (context, url) => Container(
+              width: 180,
+              height: 120,
+              color: theme.colorScheme.surfaceContainerHighest,
+              child: const Center(
+                  child: CircularProgressIndicator(strokeWidth: 2)),
+            ),
+            errorWidget: (context, url, error) => Container(
+              width: 180,
+              height: 120,
+              color: theme.colorScheme.surfaceContainerHighest,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.broken_image,
+                      color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(height: 4),
+                  Text('图片加载失败',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant)),
+                ],
               ),
-              maxLines: 5,
-              minLines: 1,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _sendMessage(),
             ),
           ),
-          IconButton(
-            icon: Icon(
-              Icons.send,
-              color: theme.colorScheme.primary,
-            ),
-            onPressed: _sendMessage,
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  /// 发送消息（群组消息以明文发送，Base64 编码传输）
-  Future<void> _sendMessage() async {
-    final text = _messageController.text.trim();
-    if (text.isEmpty) return;
+  /// 文件消息气泡
+  Widget _buildFileBubble(GroupMessage message, bool isMe, ThemeData theme) {
+    final payload = _parseMediaPayload(message.ciphertext);
+    final name = payload?['name'] as String? ?? '未知文件';
+    final size = payload?['size'] as int? ?? 0;
+    final rawUrl = payload?['url'] as String?;
 
-    _messageController.clear();
-
-    try {
-      // 明文 Base64 编码
-      final encoded = base64Encode(utf8.encode(text));
-      final messageKey = 'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
-
-      await ref.read(groupMessagesProvider(widget.groupId).notifier).sendMessage(
-            messageType: 1, // 文本消息
-            ciphertext: encoded,
-            messageKey: messageKey,
-          );
-    } catch (e) {
-      if (mounted) {
-        showSnackBar(context, '发送失败: $e');
-        // 恢复输入框内容
-        _messageController.text = text;
-      }
-    }
+    return GestureDetector(
+      onTap: () {
+        if (rawUrl != null && !_isDownloading) {
+          final url = AppConfig.resolveFileUrl(rawUrl);
+          _downloadAndOpenFile(url, name);
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        constraints: const BoxConstraints(maxWidth: 260),
+        decoration: BoxDecoration(
+          gradient: isMe
+              ? LinearGradient(colors: [
+                  theme.colorScheme.secondary,
+                  theme.colorScheme.primary,
+                ])
+              : null,
+          color: isMe
+              ? null
+              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+          border: Border.all(
+            color: isMe
+                ? theme.colorScheme.secondary.withOpacity(0.12)
+                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+          ),
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft:
+                isMe ? const Radius.circular(18) : const Radius.circular(4),
+            bottomRight:
+                isMe ? const Radius.circular(4) : const Radius.circular(18),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: (isMe
+                        ? theme.colorScheme.onPrimary
+                        : theme.colorScheme.primary)
+                    .withOpacity(0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                _getFileIcon(name),
+                color: isMe
+                    ? theme.colorScheme.onSecondary
+                    : theme.colorScheme.primary,
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: TextStyle(
+                      color: isMe
+                          ? theme.colorScheme.onSecondary
+                          : theme.colorScheme.onSurface,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _formatFileSize(size),
+                    style: TextStyle(
+                      color: (isMe
+                              ? theme.colorScheme.onSecondary
+                              : theme.colorScheme.onSurfaceVariant)
+                          .withOpacity(0.7),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            _isDownloading
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: isMe
+                          ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                          : theme.colorScheme.primary,
+                    ),
+                  )
+                : Icon(
+                    Icons.download_rounded,
+                    color: isMe
+                        ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                        : theme.colorScheme.primary,
+                    size: 20,
+                  ),
+          ],
+        ),
+      ),
+    );
   }
 
-  /// 显示群组菜单
+  // ============= 群组管理菜单 =============
+
   void _showGroupMenu(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -463,7 +1062,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             title: const Text('群组信息'),
             onTap: () {
               Navigator.pop(context);
-              // TODO: 显示群组详情
               showSnackBar(context, '群组详情功能待实现');
             },
           ),
@@ -488,14 +1086,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             title: const Text('群组设置'),
             onTap: () {
               Navigator.pop(context);
-              // TODO: 群组设置
               showSnackBar(context, '群组设置功能待实现');
             },
           ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.exit_to_app, color: Colors.red),
-            title: const Text('退出群组', style: TextStyle(color: Colors.red)),
+            title:
+                const Text('退出群组', style: TextStyle(color: Colors.red)),
             onTap: () async {
               Navigator.pop(context);
               final confirmed = await showDialog<bool>(
@@ -523,8 +1121,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       .read(groupListProvider.notifier)
                       .leaveGroup(widget.groupId);
                   if (mounted) {
-                    Navigator.pop(context); // 关闭加载对话框
-                    Navigator.pop(context); // 返回群组列表
+                    Navigator.pop(context);
+                    Navigator.pop(context);
                     showSnackBar(context, '已退出群组');
                   }
                 } catch (e) {
@@ -541,12 +1139,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  /// 显示邀请码对话框
   void _showInviteDialog() {
     final groupAsync = ref.read(groupDetailProvider(widget.groupId));
     groupAsync.whenData((group) {
       final inviteCode = group.inviteCode ?? '暂无邀请码';
-
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
@@ -554,36 +1150,38 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                '群组: ${group.groupName}',
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
+              Text('群组: ${group.groupName}',
+                  style: Theme.of(context).textTheme.bodyLarge),
               const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 20, vertical: 14),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                  ),
+                      color:
+                          Theme.of(context).colorScheme.outlineVariant),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      inviteCode,
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 2,
-                          ),
-                    ),
+                    Text(inviteCode,
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineSmall
+                            ?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 2)),
                     const SizedBox(width: 12),
                     IconButton(
                       icon: const Icon(Icons.copy),
                       tooltip: '复制邀请码',
                       onPressed: () {
-                        Clipboard.setData(ClipboardData(text: inviteCode));
+                        Clipboard.setData(
+                            ClipboardData(text: inviteCode));
                         showSnackBar(context, '邀请码已复制到剪贴板');
                       },
                     ),
@@ -591,13 +1189,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              Text(
-                '将邀请码分享给好友，对方可通过邀请码加入群组',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                textAlign: TextAlign.center,
-              ),
+              Text('将邀请码分享给好友，对方可通过邀请码加入群组',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurfaceVariant),
+                  textAlign: TextAlign.center),
             ],
           ),
           actions: [
@@ -611,15 +1208,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     });
   }
 
-  /// 显示群成员列表
   void _showGroupMembers() {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (context) => Consumer(
         builder: (context, ref, _) {
-          final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
-
+          final membersAsync =
+              ref.watch(groupMembersProvider(widget.groupId));
           return DraggableScrollableSheet(
             initialChildSize: 0.7,
             minChildSize: 0.5,
@@ -634,10 +1230,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '群成员 (${members.length})',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
+                          Text('群成员 (${members.length})',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge),
                           IconButton(
                             icon: const Icon(Icons.close),
                             onPressed: () => Navigator.pop(context),
@@ -657,7 +1253,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                   ? NetworkImage(member.avatar!)
                                   : null,
                               child: member.avatar == null
-                                  ? Text(member.displayName[0].toUpperCase())
+                                  ? Text(member.displayName[0]
+                                      .toUpperCase())
                                   : null,
                             ),
                             title: Text(member.displayName),
@@ -671,12 +1268,53 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     ),
                   ],
                 ),
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, _) => Center(child: Text('加载失败: $error')),
+                loading: () =>
+                    const Center(child: CircularProgressIndicator()),
+                error: (error, _) =>
+                    Center(child: Text('加载失败: $error')),
               );
             },
           );
         },
+      ),
+    );
+  }
+}
+
+// ============= 附件选项组件 =============
+
+class _AttachmentOption extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _AttachmentOption({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(icon, color: color, size: 28),
+          ),
+          const SizedBox(height: 8),
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+        ],
       ),
     );
   }

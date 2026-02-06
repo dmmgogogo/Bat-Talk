@@ -8,7 +8,7 @@ PHONE_NUMBER="13800138$(date +%N | cut -c1-3)"
 SMS_CODE="111111"  # 固定验证码
 
 echo "=========================================="
-echo "  Bat-Talk - API 测试"
+echo "  Bat Talk - API 测试"
 echo "=========================================="
 echo "📱 测试手机号: ${PHONE_NUMBER}"
 echo "🔑 固定验证码: ${SMS_CODE}"

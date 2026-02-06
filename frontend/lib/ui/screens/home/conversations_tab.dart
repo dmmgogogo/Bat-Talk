@@ -201,6 +201,35 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 
+  Future<void> _openConversationSearch(
+    List<Conversation> conversations,
+    AppText text,
+  ) async {
+    if (conversations.isEmpty) return;
+
+    final result = await showSearch<Conversation?>(
+      context: context,
+      delegate: _ConversationSearchDelegate(
+        conversations: conversations,
+        text: text,
+      ),
+    );
+
+    if (result == null || !mounted) return;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ChatScreen(
+          conversationId: result.id,
+          contactId: result.contactUserId,
+          contactName: result.contactUsername,
+          contactAvatar: result.contactAvatar,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationsProvider);
@@ -214,9 +243,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         actions: [
           IconButton(
             icon: const Icon(Icons.search),
-            onPressed: () {
-              // TODO: 实现搜索功能
-            },
+            onPressed: () => conversationsAsync.whenData(
+              (conversations) => _openConversationSearch(conversations, text),
+            ),
             tooltip: text.t('search'),
           ),
           PopupMenuButton(
@@ -431,6 +460,94 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         tooltip: text.t('new_chat'),
         child: const Icon(Icons.edit),
       ),
+    );
+  }
+}
+
+class _ConversationSearchDelegate extends SearchDelegate<Conversation?> {
+  final List<Conversation> conversations;
+  final AppText text;
+
+  _ConversationSearchDelegate({
+    required this.conversations,
+    required this.text,
+  });
+
+  @override
+  String? get searchFieldLabel => text.t('search_hint_conversations');
+
+  List<Conversation> _filterConversations(String q) {
+    final keyword = q.trim().toLowerCase();
+    if (keyword.isEmpty) return conversations;
+
+    return conversations.where((conversation) {
+      final name = conversation.contactUsername.toLowerCase();
+      final message = conversation.lastMessage.toLowerCase();
+      return name.contains(keyword) || message.contains(keyword);
+    }).toList();
+  }
+
+  @override
+  List<Widget>? buildActions(BuildContext context) {
+    return [
+      if (query.isNotEmpty)
+        IconButton(
+          icon: const Icon(Icons.clear),
+          onPressed: () => query = '',
+        ),
+    ];
+  }
+
+  @override
+  Widget? buildLeading(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.arrow_back),
+      onPressed: () => close(context, null),
+    );
+  }
+
+  @override
+  Widget buildResults(BuildContext context) => _buildResultList(context);
+
+  @override
+  Widget buildSuggestions(BuildContext context) => _buildResultList(context);
+
+  Widget _buildResultList(BuildContext context) {
+    final results = _filterConversations(query);
+
+    if (results.isEmpty) {
+      return Center(
+        child: Text(text.t('search_no_results')),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: results.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final conversation = results[index];
+        return ListTile(
+          leading: CircleAvatar(
+            backgroundImage: conversation.contactAvatar != null
+                ? NetworkImage(conversation.contactAvatar!)
+                : null,
+            child: conversation.contactAvatar == null
+                ? Text(
+                    conversation.contactUsername.isNotEmpty
+                        ? conversation.contactUsername[0].toUpperCase()
+                        : 'U',
+                  )
+                : null,
+          ),
+          title: Text(conversation.contactUsername),
+          subtitle: Text(
+            conversation.lastMessage,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onTap: () => close(context, conversation),
+        );
+      },
     );
   }
 }

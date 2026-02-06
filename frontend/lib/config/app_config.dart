@@ -10,7 +10,8 @@ class AppConfig {
         return 'http://localhost:8080';
       }
       if (Platform.isIOS) {
-        return 'http://192.168.64.1:8080';
+        // return 'http://192.168.64.1:8080';
+        return 'http://192.168.1.100:8080';
       }
       if (Platform.isAndroid) {
         return 'http://10.0.2.2:8080';
@@ -85,6 +86,6 @@ class AppConfig {
   static const int messageTypeAudio = 5;
 
   // App 信息
-  static const String appName = 'Bat-Talk';
+  static const String appName = 'Bat Talk';
   static const String appVersion = '1.0.0';
 }

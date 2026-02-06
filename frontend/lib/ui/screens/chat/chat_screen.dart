@@ -8,6 +8,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/foundation.dart' as foundation;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/message_provider.dart';
@@ -46,6 +51,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   bool _isSending = false;
   bool _isUploading = false;
+  bool _isDownloading = false;
   bool _showEmojiPicker = false;
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
@@ -457,6 +463,61 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return DateFormat('HH:mm').format(date);
   }
 
+  /// 下载并打开/分享文件
+  Future<void> _downloadAndOpenFile(String url, String fileName) async {
+    if (_isDownloading) return;
+
+    // Web 平台直接用 url_launcher 在新标签页打开
+    if (kIsWeb) {
+      try {
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('打开链接失败: $e')),
+          );
+        }
+      }
+      return;
+    }
+
+    // 移动端：用 dio 下载到临时目录，再通过系统分享
+    setState(() => _isDownloading = true);
+    try {
+      final dir = await getTemporaryDirectory();
+      final filePath = '${dir.path}/$fileName';
+
+      await Dio().download(url, filePath);
+
+      if (!mounted) return;
+      setState(() => _isDownloading = false);
+
+      // 使用系统分享面板让用户选择打开方式
+      try {
+        await Share.shareXFiles([XFile(filePath)]);
+      } catch (_) {
+        // share_plus 不可用时（如未重新编译），降级用 url_launcher 打开
+        try {
+          await launchUrl(Uri.parse(url),
+              mode: LaunchMode.externalApplication);
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('文件已下载: $fileName')),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isDownloading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('下载失败: $e')),
+        );
+      }
+    }
+  }
+
   // ============= UI 构建 =============
 
   Widget _buildInputArea(ThemeData theme) {
@@ -758,6 +819,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         message: message,
                         isMine: isMine,
                         formatTime: _formatTime,
+                        onDownloadFile: _downloadAndOpenFile,
+                        isDownloading: _isDownloading,
                       );
                     },
                   );
@@ -844,11 +907,15 @@ class _MessageBubble extends StatelessWidget {
   final Message message;
   final bool isMine;
   final String Function(int) formatTime;
+  final Future<void> Function(String url, String fileName) onDownloadFile;
+  final bool isDownloading;
 
   const _MessageBubble({
     required this.message,
     required this.isMine,
     required this.formatTime,
+    required this.onDownloadFile,
+    this.isDownloading = false,
   });
 
   /// 解析媒体消息的 JSON payload
@@ -1078,89 +1145,117 @@ class _MessageBubble extends StatelessWidget {
     final payload = _parseMediaPayload();
     final name = payload?['name'] as String? ?? '未知文件';
     final size = payload?['size'] as int? ?? 0;
+    final rawUrl = payload?['url'] as String?;
 
-    return Container(
-      padding: const EdgeInsets.all(12),
-      constraints: const BoxConstraints(maxWidth: 260),
-      decoration: BoxDecoration(
-        gradient: isMine
-            ? LinearGradient(
-                colors: [
-                  theme.colorScheme.secondary,
-                  theme.colorScheme.primary,
-                ],
-              )
-            : null,
-        color: isMine
-            ? null
-            : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
-        border: Border.all(
+    return GestureDetector(
+      onTap: () {
+        if (rawUrl != null && !isDownloading) {
+          final url = AppConfig.resolveFileUrl(rawUrl);
+          onDownloadFile(url, name);
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        constraints: const BoxConstraints(maxWidth: 260),
+        decoration: BoxDecoration(
+          gradient: isMine
+              ? LinearGradient(
+                  colors: [
+                    theme.colorScheme.secondary,
+                    theme.colorScheme.primary,
+                  ],
+                )
+              : null,
           color: isMine
-              ? theme.colorScheme.secondary.withOpacity(0.12)
-              : theme.colorScheme.outlineVariant.withOpacity(0.7),
-        ),
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(18),
-          topRight: const Radius.circular(18),
-          bottomLeft:
-              isMine ? const Radius.circular(18) : const Radius.circular(4),
-          bottomRight:
-              isMine ? const Radius.circular(4) : const Radius.circular(18),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: (isMine
-                      ? theme.colorScheme.onPrimary
-                      : theme.colorScheme.primary)
-                  .withOpacity(0.15),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(
-              _getFileIcon(name),
-              color: isMine
-                  ? theme.colorScheme.onSecondary
-                  : theme.colorScheme.primary,
-              size: 24,
-            ),
+              ? null
+              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+          border: Border.all(
+            color: isMine
+                ? theme.colorScheme.secondary.withOpacity(0.12)
+                : theme.colorScheme.outlineVariant.withOpacity(0.7),
           ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: TextStyle(
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft:
+                isMine ? const Radius.circular(18) : const Radius.circular(4),
+            bottomRight:
+                isMine ? const Radius.circular(4) : const Radius.circular(18),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: (isMine
+                        ? theme.colorScheme.onPrimary
+                        : theme.colorScheme.primary)
+                    .withOpacity(0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                _getFileIcon(name),
+                color: isMine
+                    ? theme.colorScheme.onSecondary
+                    : theme.colorScheme.primary,
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: TextStyle(
+                      color: isMine
+                          ? theme.colorScheme.onSecondary
+                          : theme.colorScheme.onSurface,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _formatFileSize(size),
+                    style: TextStyle(
+                      color: (isMine
+                              ? theme.colorScheme.onSecondary
+                              : theme.colorScheme.onSurfaceVariant)
+                          .withOpacity(0.7),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            isDownloading
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: isMine
+                          ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                          : theme.colorScheme.primary,
+                    ),
+                  )
+                : Icon(
+                    Icons.download_rounded,
                     color: isMine
-                        ? theme.colorScheme.onSecondary
-                        : theme.colorScheme.onSurface,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
+                        ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                        : theme.colorScheme.primary,
+                    size: 20,
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _formatFileSize(size),
-                  style: TextStyle(
-                    color: (isMine
-                            ? theme.colorScheme.onSecondary
-                            : theme.colorScheme.onSurfaceVariant)
-                        .withOpacity(0.7),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
