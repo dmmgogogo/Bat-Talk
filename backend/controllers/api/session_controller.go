@@ -191,16 +191,7 @@ func (c *SessionController) GetSession() {
 	var session dto.SessionInfo
 	var createdAt, updatedAt time.Time
 
-	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(
-		&session.ID,
-		&session.ContactUserID,
-		&session.ContactDeviceID,
-		&session.SessionData,
-		&session.IsActive,
-		&createdAt,
-		&updatedAt,
-		&session.ConversationID,
-	)
+	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(&session)
 
 	if err == orm.ErrNoRows {
 		c.Success(dto.GetSessionResp{

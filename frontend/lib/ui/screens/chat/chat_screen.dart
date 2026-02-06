@@ -100,7 +100,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         if (conversationId != null && mounted) {
           // 刷新会话列表
           ref.invalidate(conversationsProvider);
-          
+
           // 显示成功提示
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -108,7 +108,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               duration: Duration(seconds: 1),
             ),
           );
-          
+
           // 使用新的 conversationId 替换当前页面
           Navigator.pushReplacement(
             context,

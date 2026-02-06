@@ -127,7 +127,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               ),
             ),
           ),
-          
+
           // 消息内容
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -168,7 +168,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          if (message.readCount != null && message.readCount! > 0) ...[
+                          if (message.readCount != null &&
+                              message.readCount! > 0) ...[
                             const SizedBox(width: 8),
                             Text(
                               '${message.readCount} 人已读',
@@ -246,14 +247,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final messageKey = 'msg_${DateTime.now().millisecondsSinceEpoch}';
 
     try {
-      await ref.read(groupMessagesProvider(widget.groupId).notifier).sendMessage(
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
             messageType: 1, // 1 = 文本消息
             ciphertext: ciphertext,
             messageKey: messageKey,
           );
 
       _messageController.clear();
-      
+
       // 滚动到底部
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -354,7 +357,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   /// 显示群成员列表
   void _showGroupMembers() {
     final membersAsync = ref.read(groupMembersProvider(widget.groupId));
-    
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,

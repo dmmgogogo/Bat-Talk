@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:hive/hive.dart';
 import '../config/app_config.dart';
+import '../main.dart'; // 导入全局导航键
 
 class ApiService {
   late final Dio _dio;
@@ -49,14 +50,48 @@ class ApiService {
 
         // 统一错误处理
         if (error.response?.statusCode == 401) {
-          // Token 过期，清除本地数据
-          final box = Hive.box(AppConfig.userBox);
-          box.delete('token');
-          box.delete('user_id');
+          _handleTokenInvalid();
+        } else if (error.response != null) {
+          // 检查业务层的 token_invalid 错误
+          final data = error.response?.data;
+          if (data is Map && data['msg'] != null) {
+            final msg = data['msg'].toString().toLowerCase();
+            if (msg.contains('token') && 
+                (msg.contains('无效') || msg.contains('invalid') || msg.contains('过期') || msg.contains('expired'))) {
+              _handleTokenInvalid();
+            }
+          }
         }
         return handler.next(error);
       },
     ));
+  }
+
+  /// 处理 Token 失效（清除数据并返回登录页）
+  void _handleTokenInvalid() {
+    print('🚨 Token 失效，自动退出登录');
+    
+    // 清除本地数据
+    final box = Hive.box(AppConfig.userBox);
+    box.delete('token');
+    box.delete('user_id');
+    
+    // 清除加密相关数据
+    try {
+      Hive.box(AppConfig.keysBox).clear();
+      Hive.box(AppConfig.sessionsBox).clear();
+    } catch (e) {
+      print('⚠️  清除加密数据失败: $e');
+    }
+    
+    // 导航到登录页（移除所有路由栈）
+    final context = navigatorKey.currentContext;
+    if (context != null) {
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        '/login',
+        (route) => false, // 移除所有路由
+      );
+    }
   }
 
   // GET 请求

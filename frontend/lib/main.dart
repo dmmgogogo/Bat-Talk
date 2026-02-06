@@ -7,6 +7,9 @@ import 'ui/screens/home/home_screen.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 
+/// 全局导航键，用于在任何地方访问导航
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -33,6 +36,7 @@ class SecureChatApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: navigatorKey, // 注册全局导航键
       title: 'Secure Chat',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
