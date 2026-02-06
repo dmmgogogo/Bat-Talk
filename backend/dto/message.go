@@ -13,10 +13,11 @@ type SendMessageReq struct {
 
 // SendMessageResp 发送消息响应
 type SendMessageResp struct {
-	MessageID  int64  `json:"message_id"`
-	MessageKey string `json:"message_key"` // 消息去重 key
-	SentAt     int64  `json:"sent_at"`     // 发送时间戳
-	Status     string `json:"status"`      // sent, delivered, read
+	MessageID      int64  `json:"message_id"`
+	MessageKey     string `json:"message_key"`     // 消息去重 key
+	SentAt         int64  `json:"sent_at"`         // 发送时间戳
+	Status         string `json:"status"`          // sent, delivered, read
+	ConversationID int64  `json:"conversation_id"` // 会话 ID
 }
 
 // ============= 获取会话列表 =============

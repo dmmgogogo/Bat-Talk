@@ -170,7 +170,8 @@ func (c *SessionController) GetSession() {
 		contactDeviceID = "default-device"
 	}
 
-	// 查询会话
+	// 双向查询会话：先查自己创建的，再查对方创建的
+	// 这样确保两个用户能共享同一个 session key
 	sessionQuery := `
 		SELECT 
 			s.id, s.contact_user_id, s.contact_device_id,
@@ -189,25 +190,46 @@ func (c *SessionController) GetSession() {
 	`
 
 	var session dto.SessionInfo
-	var createdAt, updatedAt time.Time
 
 	err = dbase.Orm().Raw(sessionQuery, userID, contactUserID, contactDeviceID).QueryRow(&session)
 
 	if err == orm.ErrNoRows {
-		c.Success(dto.GetSessionResp{
-			Session: nil,
-			Exists:  false,
-		})
-		return
+		// 自己没有 session，尝试查找对方创建的 session（双向查询）
+		reverseQuery := `
+			SELECT 
+				s.id, s.contact_user_id, s.contact_device_id,
+				s.session_data, s.is_active, s.created_at, s.updated_at,
+				c.id as conversation_id
+			FROM sessions s
+			LEFT JOIN conversations c ON (
+				(c.user_1_id = s.user_id AND c.user_2_id = s.contact_user_id) OR
+				(c.user_1_id = s.contact_user_id AND c.user_2_id = s.user_id)
+			)
+			WHERE s.user_id = ? 
+			AND s.contact_user_id = ? 
+			AND s.is_active = true
+			LIMIT 1
+		`
+		err = dbase.Orm().Raw(reverseQuery, contactUserID, userID).QueryRow(&session)
+
+		if err == orm.ErrNoRows {
+			c.Success(dto.GetSessionResp{
+				Session: nil,
+				Exists:  false,
+			})
+			return
+		} else if err != nil {
+			logs.Error("[GetSession]Failed to reverse query session: %v", err)
+			c.Error(conf.SERVER_ERROR, "查询会话失败")
+			return
+		}
+
+		logs.Info("[GetSession] 通过双向查询找到对方创建的 session: user=%d, contact=%d", userID, contactUserID)
 	} else if err != nil {
 		logs.Error("[GetSession]Failed to query session: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
 		return
 	}
-
-	// 转换时间戳
-	session.CreatedAt = createdAt.Unix()
-	session.UpdatedAt = updatedAt.Unix()
 
 	c.Success(dto.GetSessionResp{
 		Session: &session,

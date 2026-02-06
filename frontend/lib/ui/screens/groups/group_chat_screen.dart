@@ -238,37 +238,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 发送消息
+  /// TODO: 实现群组加密（群组密钥分发机制）后启用
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
 
-    // TODO: 加密消息
-    final ciphertext = text; // 临时使用明文
-    final messageKey = 'msg_${DateTime.now().millisecondsSinceEpoch}';
-
-    try {
-      await ref
-          .read(groupMessagesProvider(widget.groupId).notifier)
-          .sendMessage(
-            messageType: 1, // 1 = 文本消息
-            ciphertext: ciphertext,
-            messageKey: messageKey,
-          );
-
-      _messageController.clear();
-
-      // 滚动到底部
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        showSnackBar(context, '发送失败: $e');
-      }
+    // 群组加密功能尚未实现，禁止发送明文消息
+    if (mounted) {
+      showSnackBar(context, '群组加密功能尚未实现，暂不支持发送群消息');
     }
   }
 

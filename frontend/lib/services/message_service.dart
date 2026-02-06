@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:logger/logger.dart';
 import '../config/app_config.dart';
@@ -132,8 +131,8 @@ class MessageService {
             );
             messages.add(message.copyWith(decryptedContent: decrypted));
           } catch (e) {
-            _logger.w('解密消息 ${message.id} 失败: $e');
-            // 解密失败，保持原样（显示[加密消息]）
+            _logger.e('解密消息 ${message.id} 失败: $e');
+            // 解密失败的消息仍加入列表，UI 层会显示加密原文
             messages.add(message);
           }
         }
@@ -217,8 +216,8 @@ class MessageService {
             );
             messages.add(message.copyWith(decryptedContent: decrypted));
           } catch (e) {
-            _logger.w('解密消息 ${message.id} 失败: $e');
-            // 解密失败，保持原样（显示[加密消息]）
+            _logger.e('解密消息 ${message.id} 失败: $e');
+            // 解密失败的消息仍加入列表，UI 层会显示加密原文
             messages.add(message);
           }
         }

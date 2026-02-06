@@ -68,7 +68,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           );
 
           final message = Message(
-            id: DateTime.now().millisecondsSinceEpoch, // 临时 ID
+            id: DateTime.now().millisecondsSinceEpoch, // WebSocket 实时消息本地 ID，下次拉取会被服务器 ID 替换
             messageKey: wsMsg.messageKey ?? '',
             senderUserId: wsMsg.fromUserId!,
             senderDeviceId: AppConfig.defaultDeviceId,

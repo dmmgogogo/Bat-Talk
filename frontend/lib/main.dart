@@ -98,16 +98,36 @@ class _AuthCheckState extends State<AuthCheck> {
 
     // 如果有 token，初始化加密服务和 WebSocket
     if (token != null && token.isNotEmpty && userId != null) {
-      // 初始化 Signal Protocol
-      try {
-        final signalService = SignalProtocolService();
-        await signalService.initialize(
-          userId: userId,
-          deviceId: AppConfig.defaultDeviceId,
-        );
-        logger.i('Signal Protocol 自动初始化成功');
-      } catch (e) {
-        logger.w('Signal Protocol 自动初始化失败: $e');
+      final signalService = SignalProtocolService();
+
+      // 密钥算法版本迁移：v3 = 标准 X25519 ECDH
+      const currentKeyVersion = 3;
+      final storedKeyVersion = box.get('key_version', defaultValue: 0);
+      if (storedKeyVersion < currentKeyVersion) {
+        try {
+          // 清除旧的 session 缓存和旧密钥对
+          final sessionsBox = await Hive.openBox(AppConfig.sessionsBox);
+          await sessionsBox.clear();
+          final keysBox = await Hive.openBox(AppConfig.keysBox);
+          await keysBox.clear();
+          await box.put('key_version', currentKeyVersion);
+          logger.i('密钥版本升级 v$storedKeyVersion -> v$currentKeyVersion (X25519 ECDH)');
+
+          // 重新生成 X25519 密钥对并上传公钥
+          await signalService.initialize(userId: userId, deviceId: AppConfig.defaultDeviceId);
+          await signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+          logger.i('X25519 密钥对已重新生成并上传');
+        } catch (e) {
+          logger.w('密钥迁移失败: $e');
+        }
+      } else {
+        // 正常初始化
+        try {
+          await signalService.initialize(userId: userId, deviceId: AppConfig.defaultDeviceId);
+          logger.i('加密服务初始化成功');
+        } catch (e) {
+          logger.w('加密服务初始化失败: $e');
+        }
       }
 
       // 连接 WebSocket

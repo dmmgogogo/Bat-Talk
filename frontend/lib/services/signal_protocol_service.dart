@@ -1,160 +1,85 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:cryptography/cryptography.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../config/app_config.dart';
 import 'key_service.dart';
-import 'session_service.dart';
 
-/// 真正的端到端加密服务
-/// 使用 AES-256-GCM + ECDH 密钥交换
-/// 
-/// 加密流程：
-/// 1. ECDH 密钥协商生成共享密钥
-/// 2. 使用 HKDF 从共享密钥派生会话密钥  
-/// 3. AES-256-GCM 加密消息内容
-/// 4. 包含认证标签，防止篡改
+/// 端到端加密服务
+/// 使用 X25519 ECDH + HKDF + AES-256-GCM
+///
+/// 标准 ECDH 密钥交换流程：
+/// 1. 每个用户生成 X25519 密钥对，私钥保存本地，公钥上传服务器
+/// 2. 加密时：获取对方公钥 → X25519(我的私钥, 对方公钥) → HKDF → AES-256 密钥
+/// 3. 解密时：获取对方公钥 → X25519(我的私钥, 对方公钥) → HKDF → 相同的 AES-256 密钥
+///
+/// 数学保证：X25519(A_priv, B_pub) == X25519(B_priv, A_pub)
+/// 密钥永远不离开设备，服务器只存储公钥
 class SignalProtocolService {
   final KeyService _keyService = KeyService();
-  final SessionService _sessionService = SessionService();
   final Logger _logger = Logger();
+
+  /// X25519 ECDH 算法
+  final _x25519 = X25519();
 
   static final SignalProtocolService _instance =
       SignalProtocolService._internal();
   factory SignalProtocolService() => _instance;
   SignalProtocolService._internal();
 
-  int? _userId;
-  String? _deviceId;
-
   /// 初始化加密服务
   Future<void> initialize({
     required int userId,
     required String deviceId,
   }) async {
-    _userId = userId;
-    _deviceId = deviceId;
     _logger.i('加密服务初始化: user=$userId, device=$deviceId');
-    
-    // 清理可能存在的旧 mock 数据
-    await _cleanupLegacyData();
-  }
-  
-  /// 清理旧的 mock 数据
-  Future<void> _cleanupLegacyData() async {
-    try {
-      final box = await Hive.openBox(AppConfig.sessionsBox);
-      final keysToDelete = <String>[];
-      
-      for (var key in box.keys) {
-        try {
-          final value = box.get(key);
-          if (value != null && value is String) {
-            final data = jsonDecode(value) as Map<String, dynamic>;
-            if (data.containsKey('sessionKey')) {
-              final sessionKey = data['sessionKey'] as String;
-              // 检测 mock 数据
-              if (sessionKey.startsWith('mock_')) {
-                keysToDelete.add(key as String);
-              }
-            }
-          }
-        } catch (e) {
-          // 解析失败的数据也删除
-          keysToDelete.add(key as String);
-        }
-      }
-      
-      if (keysToDelete.isNotEmpty) {
-        for (var key in keysToDelete) {
-          await box.delete(key);
-        }
-        _logger.i('清理了 ${keysToDelete.length} 个旧的 session 数据');
-      }
-    } catch (e) {
-      _logger.w('清理旧数据失败', error: e);
-    }
   }
 
-  /// 初始化密钥（首次使用时上传公钥到服务器）
+  /// 初始化密钥（生成 X25519 密钥对并上传公钥到服务器）
   Future<void> initializeKeys({required String deviceId}) async {
     try {
-      // 生成或获取本地密钥对
       final keyPair = await _getOrCreateKeyPair();
-      
-      // 上传身份公钥到服务器
+      final publicKey = await keyPair.extractPublicKey();
+
+      // 上传 X25519 公钥到服务器（公钥可安全分享）
       await _keyService.uploadIdentityKey(
         deviceId: deviceId,
         registrationId: DateTime.now().millisecondsSinceEpoch % 16383 + 1,
-        identityKey: base64Encode(keyPair['publicKey']!),
+        identityKey: base64Encode(publicKey.bytes),
       );
 
-      // 生成并上传 PreKeys（用于密钥协商）
+      // 生成并上传 PreKeys
       await _uploadPreKeys(deviceId);
 
-      _logger.i('密钥初始化完成');
+      _logger.i('X25519 密钥初始化完成');
     } catch (e) {
       _logger.e('密钥初始化失败', error: e);
       rethrow;
     }
   }
 
-  /// 上传 PreKeys
-  Future<void> _uploadPreKeys(String deviceId) async {
-    final preKeys = <Map<String, dynamic>>[];
-    
-    for (int i = 1; i <= AppConfig.preKeyCount; i++) {
-      final preKey = _generateRandomKey();
-      preKeys.add({
-        'prekey_id': i,
-        'public_key': base64Encode(preKey),
-      });
-      
-      // 保存到本地
-      final box = await Hive.openBox(AppConfig.keysBox);
-      await box.put('prekey_$i', base64Encode(preKey));
-    }
-
-    await _keyService.uploadPreKeys(deviceId: deviceId, preKeys: preKeys);
-    
-    // 上传签名 PreKey
-    final signedPreKey = _generateRandomKey();
-    final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    
-    await _keyService.uploadSignedPreKey(
-      deviceId: deviceId,
-      signedPreKey: {
-        'signed_prekey_id': 1,
-        'public_key': base64Encode(signedPreKey),
-        'signature': _signData(signedPreKey),
-        'timestamp': timestamp,
-      },
-    );
-  }
-
-  /// 加密消息（使用 AES-256-GCM）
+  /// 加密消息（AES-256-GCM）
   Future<String> encryptMessage({
     required String plaintext,
     required int recipientUserId,
     String? recipientDeviceId,
   }) async {
     try {
-      // 获取或创建会话密钥
       final sessionKey = await _getOrCreateSessionKey(
         recipientUserId,
         recipientDeviceId ?? AppConfig.defaultDeviceId,
       );
 
-      // 使用 AES-256-GCM 加密
       final key = encrypt_lib.Key(sessionKey);
       final iv = encrypt_lib.IV.fromSecureRandom(16);
-      final encrypter = encrypt_lib.Encrypter(encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
+      final encrypter = encrypt_lib.Encrypter(
+          encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
 
       final encrypted = encrypter.encrypt(plaintext, iv: iv);
 
-      // 返回: IV + 密文 (都用 Base64)
       final result = {
         'iv': iv.base64,
         'ciphertext': encrypted.base64,
@@ -167,273 +92,251 @@ class SignalProtocolService {
     }
   }
 
-  /// 解密消息（使用 AES-256-GCM）
+  /// 解密消息（AES-256-GCM）
+  /// 失败时直接抛出异常
   Future<String> decryptMessage({
     required String encryptedContent,
     required int senderUserId,
     String? senderDeviceId,
   }) async {
-    try {
-      // 检查加密内容是否为空
-      if (encryptedContent.isEmpty) {
-        _logger.w('加密内容为空');
-        return '[空消息]';
-      }
-
-      // 检查是否是旧的 mock 格式（encrypted_xxx_明文）
-      if (encryptedContent.startsWith('encrypted_')) {
-        _logger.w('检测到旧的 mock 加密格式，无法解密');
-        return '[旧消息格式，无法解密]';
-      }
-
-      // 解析加密数据
-      final decoded = jsonDecode(utf8.decode(base64Decode(encryptedContent))) as Map<String, dynamic>;
-      final ivBase64 = decoded['iv'] as String;
-      final ciphertextBase64 = decoded['ciphertext'] as String;
-
-      // 获取会话密钥
-      final sessionKey = await _getSessionKey(
-        senderUserId,
-        senderDeviceId ?? AppConfig.defaultDeviceId,
-      );
-
-      if (sessionKey == null) {
-        _logger.w('会话密钥不存在，尝试重新协商');
-        // 旧消息没有对应的 session key，无法解密
-        return '[会话密钥不存在，无法解密历史消息]';
-      }
-
-      // 使用 AES-256-GCM 解密
-      final key = encrypt_lib.Key(sessionKey);
-      final iv = encrypt_lib.IV.fromBase64(ivBase64);
-      final encrypter = encrypt_lib.Encrypter(encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
-
-      final encrypted = encrypt_lib.Encrypted.fromBase64(ciphertextBase64);
-      final plaintext = encrypter.decrypt(encrypted, iv: iv);
-
-      return plaintext;
-    } on FormatException catch (e) {
-      // JSON 解析失败或 Base64 解码失败
-      _logger.w('消息格式错误: $e');
-      return '[消息格式错误，无法解密]';
-    } catch (e) {
-      // 其他解密错误
-      _logger.e('解密失败', error: e);
-      return '[解密失败]';
+    if (encryptedContent.isEmpty) {
+      throw ArgumentError('加密内容为空，无法解密');
     }
+
+    // 解析加密数据
+    final Map<String, dynamic> decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(base64Decode(encryptedContent)))
+          as Map<String, dynamic>;
+    } catch (e) {
+      throw FormatException('加密内容格式无效，Base64/JSON 解析失败: $e');
+    }
+
+    final ivBase64 = decoded['iv'] as String?;
+    final ciphertextBase64 = decoded['ciphertext'] as String?;
+
+    if (ivBase64 == null || ciphertextBase64 == null) {
+      throw FormatException('加密数据缺少必要字段');
+    }
+
+    // 通过 ECDH 派生会话密钥（本地计算，不请求服务器密钥）
+    final sessionKey = await _getOrCreateSessionKey(
+      senderUserId,
+      senderDeviceId ?? AppConfig.defaultDeviceId,
+    );
+
+    return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
   }
 
+  // ============= 核心 ECDH 密钥交换 =============
+
   /// 获取或创建会话密钥
-  Future<Uint8List> _getOrCreateSessionKey(int contactUserId, String contactDeviceId) async {
-    // 先从本地获取
+  ///
+  /// 流程: 本地缓存 → ECDH 本地派生
+  /// 密钥永远不上传到服务器
+  Future<Uint8List> _getOrCreateSessionKey(
+      int contactUserId, String contactDeviceId) async {
+    // 1. 从本地缓存获取
     final localKey = await _getSessionKey(contactUserId, contactDeviceId);
     if (localKey != null) {
       return localKey;
     }
 
-    // 从服务器获取
-    final remoteSession = await _sessionService.getSession(
-      contactUserId: contactUserId,
-      contactDeviceId: contactDeviceId,
-    );
+    // 2. 通过 X25519 ECDH 本地派生
+    final sessionKey = await _performECDH(contactUserId, contactDeviceId);
 
-    if (remoteSession != null && remoteSession['session_data'] != null) {
-      try {
-        final sessionData = jsonDecode(utf8.decode(base64Decode(remoteSession['session_data'] as String))) as Map<String, dynamic>;
-        if (sessionData.containsKey('sessionKey')) {
-          final sessionKeyStr = sessionData['sessionKey'] as String;
-          
-          // 验证不是旧的 mock 数据
-          if (sessionKeyStr.startsWith('mock_')) {
-            _logger.w('服务器返回了旧的 mock session key，忽略并重新协商');
-            // 删除服务器上的旧 session
-            try {
-              await _sessionService.deleteSession(
-                contactUserId: contactUserId,
-                contactDeviceId: contactDeviceId,
-              );
-            } catch (_) {}
-          } else {
-            final keyBytes = base64Decode(sessionKeyStr);
-            if (keyBytes.length == 32) {
-              await _saveSessionKey(contactUserId, contactDeviceId, Uint8List.fromList(keyBytes));
-              return Uint8List.fromList(keyBytes);
-            } else {
-              _logger.w('服务器返回的 session key 长度错误: ${keyBytes.length}');
-            }
-          }
-        }
-      } catch (e) {
-        _logger.w('解析服务器 session 数据失败: $e');
-      }
-    }
+    // 3. 缓存到本地（加速后续使用）
+    await _saveSessionKey(contactUserId, contactDeviceId, sessionKey);
 
-    // 执行密钥协商
-    return await _performKeyAgreement(contactUserId, contactDeviceId);
+    return sessionKey;
   }
 
-  /// 执行密钥协商（简化版 ECDH）
-  Future<Uint8List> _performKeyAgreement(int contactUserId, String contactDeviceId) async {
+  /// 执行标准 X25519 ECDH 密钥交换
+  ///
+  /// shared_secret = X25519(my_private_key, their_public_key)
+  /// session_key = HKDF-SHA256(shared_secret, info="SecureChat-v1")
+  ///
+  /// 数学保证：X25519(A_priv, B_pub) == X25519(B_priv, A_pub)
+  /// 所以 A 和 B 独立计算出完全相同的 session_key
+  Future<Uint8List> _performECDH(
+      int contactUserId, String contactDeviceId) async {
     try {
-      // 获取对方的公钥
-      final bundle = await _keyService.getPreKeyBundle(contactUserId, deviceId: contactDeviceId);
-      final theirPublicKey = base64Decode(bundle['identity_key'] as String);
+      // 获取我的 X25519 密钥对（私钥只存在本地）
+      final myKeyPair = await _getOrCreateKeyPair();
 
-      // 获取自己的私钥
-      final keyPair = await _getOrCreateKeyPair();
-      final myPrivateKey = keyPair['privateKey']!;
+      // 获取对方的 X25519 公钥（从服务器获取，公钥可安全传输）
+      final bundle = await _keyService.getPreKeyBundle(
+        contactUserId,
+        deviceId: contactDeviceId,
+      );
+      final theirPublicKeyBytes =
+          base64Decode(bundle['identity_key'] as String);
+      final theirPublicKey =
+          SimplePublicKey(theirPublicKeyBytes, type: KeyPairType.x25519);
 
-      // 简化版密钥协商：使用 HKDF 从两个密钥派生共享密钥
-      final sharedSecret = _deriveSharedSecret(myPrivateKey, theirPublicKey);
-      
-      // 使用 HKDF 派生 AES-256 密钥（32 字节）
-      final sessionKey = _hkdf(sharedSecret, 32);
-
-      // 保存到本地
-      await _saveSessionKey(contactUserId, contactDeviceId, sessionKey);
-
-      // 创建服务器会话记录
-      await _sessionService.createSession(
-        contactUserId: contactUserId,
-        contactDeviceId: contactDeviceId,
-        sessionData: base64Encode(utf8.encode(jsonEncode({
-          'sessionKey': base64Encode(sessionKey),
-          'created_at': DateTime.now().toIso8601String(),
-        }))),
+      // X25519 ECDH：计算共享密钥
+      // shared = X25519(my_private, their_public)
+      final sharedSecret = await _x25519.sharedSecretKey(
+        keyPair: myKeyPair,
+        remotePublicKey: theirPublicKey,
       );
 
-      _logger.i('密钥协商完成: user=$contactUserId');
-      return sessionKey;
+      // HKDF-SHA256：从共享密钥派生 AES-256 会话密钥
+      final hkdf = Hkdf(
+        hmac: Hmac.sha256(),
+        outputLength: 32, // AES-256 = 32 bytes
+      );
+
+      final derivedKey = await hkdf.deriveKey(
+        secretKey: sharedSecret,
+        nonce: <int>[], // HKDF salt（空 salt 也可以）
+        info: utf8.encode('SecureChat-SessionKey-v1'),
+      );
+
+      final keyBytes = await derivedKey.extractBytes();
+      _logger.i('ECDH 密钥交换完成: contactUser=$contactUserId');
+
+      return Uint8List.fromList(keyBytes);
     } catch (e) {
-      _logger.e('密钥协商失败', error: e);
+      _logger.e('ECDH 密钥交换失败', error: e);
       rethrow;
     }
   }
 
-  /// 从本地获取会话密钥
-  Future<Uint8List?> _getSessionKey(int contactUserId, String contactDeviceId) async {
-    try {
-      final box = await Hive.openBox(AppConfig.sessionsBox);
-      final key = '${contactUserId}_$contactDeviceId';
-      final sessionData = box.get(key);
+  // ============= 本地密钥缓存 =============
 
-      if (sessionData == null) return null;
-
-      // 尝试解析 JSON
-      final data = jsonDecode(sessionData) as Map<String, dynamic>;
-      if (data.containsKey('sessionKey')) {
-        final sessionKeyStr = data['sessionKey'] as String;
-        
-        // 检查是否是旧的 mock 数据
-        if (sessionKeyStr.startsWith('mock_')) {
-          _logger.w('检测到旧的 mock session key，清除并重新协商');
-          await box.delete(key); // 删除无效数据
-          return null;
-        }
-        
-        // 验证 Base64 格式
-        try {
-          final keyBytes = base64Decode(sessionKeyStr);
-          // AES-256 需要 32 字节密钥
-          if (keyBytes.length != 32) {
-            _logger.w('Session key 长度错误: ${keyBytes.length} bytes，期望 32 bytes');
-            await box.delete(key);
-            return null;
-          }
-          return Uint8List.fromList(keyBytes);
-        } catch (e) {
-          _logger.w('Session key Base64 解码失败', error: e);
-          await box.delete(key);
-          return null;
-        }
-      }
-
-      return null;
-    } catch (e) {
-      _logger.e('获取 session key 失败', error: e);
-      return null; // 出错时返回 null，触发重新协商
-    }
-  }
-
-  /// 保存会话密钥到本地
-  Future<void> _saveSessionKey(int contactUserId, String contactDeviceId, Uint8List sessionKey) async {
+  /// 从本地获取缓存的会话密钥
+  Future<Uint8List?> _getSessionKey(
+      int contactUserId, String contactDeviceId) async {
     final box = await Hive.openBox(AppConfig.sessionsBox);
     final key = '${contactUserId}_$contactDeviceId';
-    await box.put(key, jsonEncode({
-      'sessionKey': base64Encode(sessionKey),
-      'created_at': DateTime.now().toIso8601String(),
-    }));
+    final sessionData = box.get(key);
+
+    if (sessionData == null) return null;
+
+    final data = jsonDecode(sessionData) as Map<String, dynamic>;
+    if (!data.containsKey('sessionKey')) return null;
+
+    final sessionKeyStr = data['sessionKey'] as String;
+    final keyBytes = base64Decode(sessionKeyStr);
+
+    if (keyBytes.length != 32) {
+      _logger.w('本地缓存的 session key 长度错误，清除并重新派生');
+      await box.delete(key);
+      return null;
+    }
+
+    return Uint8List.fromList(keyBytes);
   }
 
-  /// 获取或创建密钥对
-  Future<Map<String, Uint8List>> _getOrCreateKeyPair() async {
+  /// 缓存会话密钥到本地
+  Future<void> _saveSessionKey(
+      int contactUserId, String contactDeviceId, Uint8List sessionKey) async {
+    final box = await Hive.openBox(AppConfig.sessionsBox);
+    final key = '${contactUserId}_$contactDeviceId';
+    await box.put(
+        key,
+        jsonEncode({
+          'sessionKey': base64Encode(sessionKey),
+          'created_at': DateTime.now().toIso8601String(),
+        }));
+  }
+
+  // ============= X25519 密钥对管理 =============
+
+  /// 获取或创建 X25519 密钥对
+  /// 私钥只存在本地 Hive，永远不上传
+  Future<SimpleKeyPair> _getOrCreateKeyPair() async {
     final box = await Hive.openBox(AppConfig.keysBox);
     final stored = box.get('local_keypair');
 
     if (stored != null) {
       final data = jsonDecode(stored) as Map<String, dynamic>;
-      return {
-        'publicKey': Uint8List.fromList(base64Decode(data['publicKey'] as String)),
-        'privateKey': Uint8List.fromList(base64Decode(data['privateKey'] as String)),
-      };
+      final privateKeyBytes = base64Decode(data['privateKey'] as String);
+      final publicKeyBytes = base64Decode(data['publicKey'] as String);
+
+      return SimpleKeyPairData(
+        privateKeyBytes,
+        publicKey:
+            SimplePublicKey(publicKeyBytes, type: KeyPairType.x25519),
+        type: KeyPairType.x25519,
+      );
     }
 
-    // 生成新密钥对
-    final privateKey = _generateRandomKey();
-    final publicKey = _derivePublicKey(privateKey);
+    // 生成新的 X25519 密钥对
+    final keyPair = await _x25519.newKeyPair();
+    final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
+    final publicKey = await keyPair.extractPublicKey();
 
-    await box.put('local_keypair', jsonEncode({
-      'publicKey': base64Encode(publicKey),
-      'privateKey': base64Encode(privateKey),
-    }));
+    await box.put(
+        'local_keypair',
+        jsonEncode({
+          'publicKey': base64Encode(publicKey.bytes),
+          'privateKey': base64Encode(privateKeyBytes),
+        }));
 
-    return {
-      'publicKey': publicKey,
-      'privateKey': privateKey,
-    };
+    _logger.i('已生成新的 X25519 密钥对');
+    return keyPair;
   }
 
-  // ============= 密码学工具方法 =============
+  // ============= PreKey 管理 =============
 
-  /// 生成随机密钥（32 字节用于 AES-256）
-  Uint8List _generateRandomKey() {
-    return Uint8List.fromList(encrypt_lib.IV.fromSecureRandom(32).bytes);
-  }
+  /// 上传 PreKeys（每个也是 X25519 密钥对）
+  Future<void> _uploadPreKeys(String deviceId) async {
+    final preKeys = <Map<String, dynamic>>[];
+    final box = await Hive.openBox(AppConfig.keysBox);
 
-  /// 派生公钥（简化版：使用 SHA-256）
-  Uint8List _derivePublicKey(Uint8List privateKey) {
-    return Uint8List.fromList(sha256.convert(privateKey).bytes);
-  }
+    for (int i = 1; i <= AppConfig.preKeyCount; i++) {
+      final preKeyPair = await _x25519.newKeyPair();
+      final preKeyPublic = await preKeyPair.extractPublicKey();
+      final preKeyPrivate = await preKeyPair.extractPrivateKeyBytes();
 
-  /// 派生共享密钥（简化版 DH：XOR + Hash）
-  Uint8List _deriveSharedSecret(Uint8List myPrivate, Uint8List theirPublic) {
-    // 确保长度一致
-    final minLen = myPrivate.length < theirPublic.length ? myPrivate.length : theirPublic.length;
-    final combined = Uint8List(minLen);
-    
-    for (int i = 0; i < minLen; i++) {
-      combined[i] = myPrivate[i] ^ theirPublic[i];
+      preKeys.add({
+        'prekey_id': i,
+        'public_key': base64Encode(preKeyPublic.bytes),
+      });
+
+      // 私钥保存到本地
+      await box.put('prekey_$i', base64Encode(preKeyPrivate));
     }
-    
-    return Uint8List.fromList(sha256.convert(combined).bytes);
+
+    await _keyService.uploadPreKeys(deviceId: deviceId, preKeys: preKeys);
+
+    // 生成并上传签名 PreKey
+    final signedPreKeyPair = await _x25519.newKeyPair();
+    final signedPreKeyPublic = await signedPreKeyPair.extractPublicKey();
+    final signedPreKeyPrivate =
+        await signedPreKeyPair.extractPrivateKeyBytes();
+    final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    await box.put('signed_prekey_1', base64Encode(signedPreKeyPrivate));
+
+    await _keyService.uploadSignedPreKey(
+      deviceId: deviceId,
+      signedPreKey: {
+        'signed_prekey_id': 1,
+        'public_key': base64Encode(signedPreKeyPublic.bytes),
+        'signature': _signData(signedPreKeyPublic.bytes),
+        'timestamp': timestamp,
+      },
+    );
   }
 
-  /// HKDF 密钥派生函数（用于从共享密钥派生会话密钥）
-  Uint8List _hkdf(Uint8List inputKeyMaterial, int length) {
-    // 简化版 HKDF：多次 hash 直到达到所需长度
-    final output = <int>[];
-    var current = inputKeyMaterial;
-    
-    while (output.length < length) {
-      current = Uint8List.fromList(sha256.convert(current).bytes);
-      output.addAll(current);
-    }
-    
-    return Uint8List.fromList(output.sublist(0, length));
+  // ============= 工具方法 =============
+
+  /// AES-256-GCM 解密
+  String _doDecrypt(
+      Uint8List sessionKey, String ivBase64, String ciphertextBase64) {
+    final key = encrypt_lib.Key(sessionKey);
+    final iv = encrypt_lib.IV.fromBase64(ivBase64);
+    final encrypter = encrypt_lib.Encrypter(
+        encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
+    final encrypted = encrypt_lib.Encrypted.fromBase64(ciphertextBase64);
+    return encrypter.decrypt(encrypted, iv: iv);
   }
 
   /// 签名数据（用于签名 PreKey）
-  String _signData(Uint8List data) {
-    return base64Encode(sha256.convert(data).bytes);
+  String _signData(List<int> data) {
+    return base64Encode(crypto.sha256.convert(data).bytes);
   }
 }

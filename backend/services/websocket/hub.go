@@ -355,6 +355,34 @@ func (h *Hub) isDuplicateMessage(messageKey string) bool {
 	return false
 }
 
+// SendToUser 发送消息给指定用户的所有设备
+// 返回是否成功发送（用户在线且至少一个设备收到）
+func (h *Hub) SendToUser(msg *WebSocketMessage) bool {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+
+	devices, online := h.clients[msg.ToUserID]
+	if !online || len(devices) == 0 {
+		return false
+	}
+
+	sent := false
+	for deviceID, client := range devices {
+		// 如果指定了设备，只发给该设备
+		if msg.ToDeviceID != "" && deviceID != msg.ToDeviceID {
+			continue
+		}
+		if client.Send(msg) {
+			sent = true
+		}
+	}
+
+	if sent {
+		atomic.AddInt64(&h.stats.MessagesSent, 1)
+	}
+	return sent
+}
+
 // IsUserOnline 检查用户是否在线
 func (h *Hub) IsUserOnline(userID int64) bool {
 	h.clientsMu.RLock()

@@ -15,6 +15,7 @@ import (
 	"secure-chat/dto"
 	"secure-chat/models/auth"
 	"secure-chat/services/push"
+	"secure-chat/services/websocket"
 )
 
 // MessageController 消息管理控制器
@@ -116,43 +117,61 @@ func (c *MessageController) SendMessage() {
 	updateConvQuery := `UPDATE conversations SET updated_at = ? WHERE id = ?`
 	dbase.Orm().Raw(updateConvQuery, time.Now(), conversationID)
 
-	// 推送通知到接收方（如果用户离线）
+	// 通过 WebSocket 实时推送给接收方
 	go func() {
-		// 异步发送推送通知，避免阻塞主流程
-		pushManager := push.GetManager()
-		if pushManager.IsEnabled() {
-			// 获取发送者用户名
-			sender, err := auth.GetUserByID(senderUserID)
-			if err != nil {
-				logs.Error("[SendMessage] 获取发送者信息失败: %v", err)
-				return
-			}
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
 
-			// 发送推送通知（"新消息" 提醒，不包含消息内容）
-			messagePreview := "发送了一条消息"
-			switch req.MessageType {
-			case 2: // 图片
-				messagePreview = "[图片]"
-			case 3: // 文件
-				messagePreview = "[文件]"
-			case 4: // 语音
-				messagePreview = "[语音]"
-			}
+		wsMsg := &websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeText,
+			FromUserID: senderUserID,
+			ToUserID:   req.RecipientUserID,
+			Ciphertext: req.EncryptedContent,
+			MessageKey: messageKey,
+			Timestamp:  now.Unix(),
+		}
 
-			err = pushManager.SendMessageNotification(req.RecipientUserID, sender.Username, messagePreview)
-			if err != nil {
-				logs.Error("[SendMessage] 推送通知失败: %v", err)
-			} else {
-				logs.Error("[SendMessage] 推送通知已发送到用户 %d", req.RecipientUserID)
+		// 尝试通过 WebSocket 推送给在线用户
+		delivered := hub.SendToUser(wsMsg)
+		if delivered {
+			logs.Info("[SendMessage] WebSocket 实时推送成功: from=%d, to=%d, key=%s", senderUserID, req.RecipientUserID, messageKey)
+		} else {
+			// 用户离线，发送推送通知
+			logs.Info("[SendMessage] 接收方离线: to=%d, key=%s", req.RecipientUserID, messageKey)
+			pushManager := push.GetManager()
+			if pushManager.IsEnabled() {
+				sender, senderErr := auth.GetUserByID(senderUserID)
+				if senderErr != nil {
+					logs.Error("[SendMessage] 获取发送者信息失败: %v", senderErr)
+					return
+				}
+
+				messagePreview := "发送了一条消息"
+				switch req.MessageType {
+				case 2:
+					messagePreview = "[图片]"
+				case 3:
+					messagePreview = "[文件]"
+				case 4:
+					messagePreview = "[语音]"
+				}
+
+				pushErr := pushManager.SendMessageNotification(req.RecipientUserID, sender.Username, messagePreview)
+				if pushErr != nil {
+					logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
+				}
 			}
 		}
 	}()
 
 	c.Success(dto.SendMessageResp{
-		MessageID:  messageID,
-		MessageKey: messageKey,
-		SentAt:     now.Unix(),
-		Status:     "sent",
+		MessageID:      messageID,
+		MessageKey:     messageKey,
+		SentAt:         now.Unix(),
+		Status:         "sent",
+		ConversationID: conversationID,
 	})
 }
 
