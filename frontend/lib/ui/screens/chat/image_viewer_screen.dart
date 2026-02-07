@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 
 /// 全屏图片查看器
-class ImageViewerScreen extends StatelessWidget {
+class ImageViewerScreen extends ConsumerWidget {
   final String imageUrl;
   final String? heroTag;
 
@@ -13,8 +16,9 @@ class ImageViewerScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final text = AppText(ref.watch(appLanguageProvider));
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -34,15 +38,15 @@ class ImageViewerScreen extends StatelessWidget {
           child: heroTag != null
               ? Hero(
                   tag: heroTag!,
-                  child: _buildImage(theme),
+                  child: _buildImage(theme, text),
                 )
-              : _buildImage(theme),
+              : _buildImage(theme, text),
         ),
       ),
     );
   }
 
-  Widget _buildImage(ThemeData theme) {
+  Widget _buildImage(ThemeData theme, AppText text) {
     return CachedNetworkImage(
       imageUrl: imageUrl,
       fit: BoxFit.contain,
@@ -55,7 +59,7 @@ class ImageViewerScreen extends StatelessWidget {
           const Icon(Icons.broken_image, size: 64, color: Colors.white54),
           const SizedBox(height: 16),
           Text(
-            '图片加载失败',
+            text.t('image_load_failed'),
             style: TextStyle(color: Colors.white.withOpacity(0.7)),
           ),
         ],

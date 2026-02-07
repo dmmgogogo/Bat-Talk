@@ -401,6 +401,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         return text.t('language_english');
       case AppLanguage.zh:
         return text.t('language_chinese');
+      case AppLanguage.ja:
+        return text.t('language_japanese');
     }
   }
 
@@ -422,6 +424,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               value: AppLanguage.zh,
               groupValue: currentLanguage,
               title: Text(text.t('language_chinese')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppLanguage>(
+              value: AppLanguage.ja,
+              groupValue: currentLanguage,
+              title: Text(text.t('language_japanese')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
           ],

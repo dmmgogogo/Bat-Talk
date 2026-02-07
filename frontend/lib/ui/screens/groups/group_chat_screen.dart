@@ -22,6 +22,8 @@ import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../chat/image_viewer_screen.dart';
 
@@ -49,6 +51,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isUploading = false;
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
+
+  AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void initState() {
@@ -143,7 +147,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       _scrollToBottom();
     } catch (e) {
       if (mounted) {
-        showSnackBar(context, '发送失败: $e');
+        showSnackBar(context, '${_text.t('send_failed')}: $e');
         _messageController.text = text;
       }
     } finally {
@@ -178,7 +182,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           );
       _scrollToBottom();
     } catch (e) {
-      if (mounted) showSnackBar(context, '发送图片失败: $e');
+      if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: $e');
     } finally {
       if (mounted) setState(() => _isUploading = false);
     }
@@ -207,7 +211,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           );
       _scrollToBottom();
     } catch (e) {
-      if (mounted) showSnackBar(context, '发送文件失败: $e');
+      if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: $e');
     } finally {
       if (mounted) setState(() => _isUploading = false);
     }
@@ -229,7 +233,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             children: [
               _AttachmentOption(
                 icon: Icons.camera_alt,
-                label: '拍照',
+                label: _text.t('take_photo'),
                 color: Colors.blue,
                 onTap: () {
                   Navigator.pop(context);
@@ -238,7 +242,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               ),
               _AttachmentOption(
                 icon: Icons.photo_library,
-                label: '相册',
+                label: _text.t('pick_from_gallery'),
                 color: Colors.green,
                 onTap: () {
                   Navigator.pop(context);
@@ -247,7 +251,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               ),
               _AttachmentOption(
                 icon: Icons.insert_drive_file,
-                label: '文件',
+                label: _text.t('attach_file'),
                 color: Colors.orange,
                 onTap: () {
                   Navigator.pop(context);
@@ -364,17 +368,22 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  String _formatTime(DateTime dateTime) {
+  String _formatTime(DateTime dateTime, AppLanguage language, AppText text) {
     final now = DateTime.now();
     final diff = now.difference(dateTime);
     final timeStr = DateFormat('HH:mm').format(dateTime);
+    final locale = switch (language) {
+      AppLanguage.zh => 'zh_CN',
+      AppLanguage.ja => 'ja_JP',
+      AppLanguage.en => 'en_US',
+    };
 
     if (diff.inDays == 0) {
       return timeStr;
     } else if (diff.inDays == 1) {
-      return '昨天 $timeStr';
+      return '${text.t('yesterday')} $timeStr';
     } else if (diff.inDays < 7) {
-      final weekday = DateFormat('EEEE', 'zh_CN').format(dateTime);
+      final weekday = DateFormat('EEEE', locale).format(dateTime);
       return '$weekday $timeStr';
     } else {
       return DateFormat('MM-dd HH:mm').format(dateTime);
@@ -431,7 +440,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('打开链接失败: $e')),
+            SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
           );
         }
       }
@@ -460,7 +469,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         } catch (_) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('文件已下载: $fileName')),
+              SnackBar(
+                  content: Text('${_text.t('file_downloaded')}: $fileName')),
             );
           }
         }
@@ -469,7 +479,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (mounted) {
         setState(() => _isDownloading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('下载失败: $e')),
+          SnackBar(content: Text('${_text.t('download_failed')}: $e')),
         );
       }
     }
@@ -482,6 +492,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final groupAsync = ref.watch(groupDetailProvider(widget.groupId));
     final messagesAsync = ref.watch(groupMessagesProvider(widget.groupId));
     final theme = Theme.of(context);
+    final language = ref.watch(appLanguageProvider);
+    final text = AppText(language);
 
     return Scaffold(
       appBar: AppBar(
@@ -491,13 +503,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             children: [
               Text(group.groupName),
               Text(
-                '${group.memberCount} 人',
+                text
+                    .t('groups_people_count')
+                    .replaceAll('{count}', group.memberCount.toString()),
                 style: theme.textTheme.bodySmall,
               ),
             ],
           ),
-          loading: () => const Text('加载中...'),
-          error: (_, __) => const Text('群组'),
+          loading: () => Text(text.t('loading')),
+          error: (_, __) => Text(text.t('tab_groups')),
         ),
         actions: [
           IconButton(
@@ -519,7 +533,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 24, vertical: 20),
                         decoration: AppSkin.panelDecoration(context),
-                        child: const Text('暂无消息\n开始聊天吧！'),
+                        child: Text(
+                          '${text.t('no_messages')}\n${text.t('start_chatting')}',
+                          textAlign: TextAlign.center,
+                        ),
                       ),
                     );
                   }
@@ -543,14 +560,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     children: [
                       const Icon(Icons.error_outline, size: 48),
                       const SizedBox(height: 16),
-                      Text('加载失败: $error'),
+                      Text('${text.t('load_failed')}: $error'),
                       const SizedBox(height: 16),
                       ElevatedButton(
                         onPressed: () => ref
                             .read(groupMessagesProvider(widget.groupId)
                                 .notifier)
                             .refresh(),
-                        child: const Text('重试'),
+                        child: Text(text.t('retry')),
                       ),
                     ],
                   ),
@@ -559,7 +576,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ),
 
             // 输入框
-            _buildInputArea(theme),
+            _buildInputArea(theme, text),
 
             // 表情选择器
             if (_showEmojiPicker) _buildEmojiPicker(theme),
@@ -570,7 +587,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 输入区域（与私聊同款）
-  Widget _buildInputArea(ThemeData theme) {
+  Widget _buildInputArea(ThemeData theme, AppText text) {
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface.withOpacity(0.92),
@@ -621,7 +638,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     controller: _messageController,
                     focusNode: _focusNode,
                     decoration: InputDecoration(
-                      hintText: '输入消息...',
+                      hintText: text.t('input_message_hint'),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(18),
                         borderSide: BorderSide.none,
@@ -708,6 +725,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   Widget _buildMessageBubble(GroupMessage message) {
     final theme = Theme.of(context);
+    final text = _text;
+    final language = ref.read(appLanguageProvider);
     final currentUserId = AuthService().getCurrentUserId();
     final isMe = message.fromUserId == currentUserId;
     final avatarLetter = message.fromUsername.isNotEmpty
@@ -754,7 +773,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      _formatTime(message.sentAt),
+                      _formatTime(message.sentAt, language, text),
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 11),
                     ),
@@ -774,7 +793,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     if (message.readCount != null &&
                         message.readCount! > 0) ...[
                       const SizedBox(width: 4),
-                      Text('${message.readCount}人已读',
+                      Text(
+                          text.t('group_read_count').replaceAll(
+                              '{count}', '${message.readCount}'),
                           style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.secondary,
                               fontSize: 11)),
@@ -810,7 +831,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
           borderRadius: BorderRadius.circular(18),
         ),
-        child: Text('消息已撤回',
+        child: Text(_text.t('group_message_recalled'),
             style: theme.textTheme.bodyMedium?.copyWith(
                 fontStyle: FontStyle.italic,
                 color: theme.colorScheme.onSurfaceVariant)),
@@ -923,7 +944,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   Icon(Icons.broken_image,
                       color: theme.colorScheme.onSurfaceVariant),
                   const SizedBox(height: 4),
-                  Text('图片加载失败',
+                  Text(_text.t('image_load_failed'),
                       style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
                 ],
@@ -938,7 +959,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   /// 文件消息气泡
   Widget _buildFileBubble(GroupMessage message, bool isMe, ThemeData theme) {
     final payload = _parseMediaPayload(message.ciphertext);
-    final name = payload?['name'] as String? ?? '未知文件';
+    final name = payload?['name'] as String? ?? _text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
 
@@ -1063,15 +1084,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         children: [
           ListTile(
             leading: const Icon(Icons.info),
-            title: const Text('群组信息'),
+            title: Text(_text.t('group_info')),
             onTap: () {
               Navigator.pop(context);
-              showSnackBar(context, '群组详情功能待实现');
+              showSnackBar(context, _text.t('group_info_todo'));
             },
           ),
           ListTile(
             leading: const Icon(Icons.people),
-            title: const Text('群成员'),
+            title: Text(_text.t('group_members')),
             onTap: () {
               Navigator.pop(context);
               _showGroupMembers();
@@ -1079,7 +1100,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.person_add),
-            title: const Text('邀请入群'),
+            title: Text(_text.t('group_invite')),
             onTap: () {
               Navigator.pop(context);
               _showInviteDialog();
@@ -1087,32 +1108,32 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.settings),
-            title: const Text('群组设置'),
+            title: Text(_text.t('group_settings')),
             onTap: () {
               Navigator.pop(context);
-              showSnackBar(context, '群组设置功能待实现');
+              showSnackBar(context, _text.t('group_settings_todo'));
             },
           ),
           const Divider(),
           ListTile(
             leading: const Icon(Icons.exit_to_app, color: Colors.red),
-            title:
-                const Text('退出群组', style: TextStyle(color: Colors.red)),
+            title: Text(_text.t('group_leave'),
+                style: const TextStyle(color: Colors.red)),
             onTap: () async {
               Navigator.pop(context);
               final confirmed = await showDialog<bool>(
                 context: context,
                 builder: (context) => AlertDialog(
-                  title: const Text('退出群组'),
-                  content: const Text('确定要退出该群组吗？'),
+                  title: Text(_text.t('group_leave')),
+                  content: Text(_text.t('group_leave_confirm')),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.pop(context, false),
-                      child: const Text('取消'),
+                      child: Text(_text.t('cancel')),
                     ),
                     FilledButton(
                       onPressed: () => Navigator.pop(context, true),
-                      child: const Text('退出'),
+                      child: Text(_text.t('group_leave')),
                     ),
                   ],
                 ),
@@ -1120,19 +1141,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
               if (confirmed == true && mounted) {
                 try {
-                  showLoadingDialog(context, message: '退出中...');
+                  showLoadingDialog(context, message: _text.t('group_leaving'));
                   await ref
                       .read(groupListProvider.notifier)
                       .leaveGroup(widget.groupId);
                   if (mounted) {
                     Navigator.pop(context);
                     Navigator.pop(context);
-                    showSnackBar(context, '已退出群组');
+                    showSnackBar(context, _text.t('group_left_success'));
                   }
                 } catch (e) {
                   if (mounted) {
                     Navigator.pop(context);
-                    showErrorDialog(context, '退出失败', e.toString());
+                    showErrorDialog(
+                        context, _text.t('group_leave_failed'), e.toString());
                   }
                 }
               }
@@ -1146,15 +1168,17 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   void _showInviteDialog() {
     final groupAsync = ref.read(groupDetailProvider(widget.groupId));
     groupAsync.whenData((group) {
-      final inviteCode = group.inviteCode ?? '暂无邀请码';
+      final inviteCode = group.inviteCode ?? _text.t('group_no_invite_code');
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('邀请入群'),
+          title: Text(_text.t('group_invite')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('群组: ${group.groupName}',
+              Text(_text
+                  .t('group_name_label')
+                  .replaceAll('{name}', group.groupName),
                   style: Theme.of(context).textTheme.bodyLarge),
               const SizedBox(height: 16),
               Container(
@@ -1182,18 +1206,18 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     const SizedBox(width: 12),
                     IconButton(
                       icon: const Icon(Icons.copy),
-                      tooltip: '复制邀请码',
+                      tooltip: _text.t('group_copy_invite_code'),
                       onPressed: () {
                         Clipboard.setData(
                             ClipboardData(text: inviteCode));
-                        showSnackBar(context, '邀请码已复制到剪贴板');
+                        showSnackBar(context, _text.t('group_invite_code_copied'));
                       },
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              Text('将邀请码分享给好友，对方可通过邀请码加入群组',
+              Text(_text.t('group_invite_tip'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context)
                           .colorScheme
@@ -1204,7 +1228,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('关闭'),
+              child: Text(_text.t('close')),
             ),
           ],
         ),
@@ -1234,7 +1258,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('群成员 (${members.length})',
+                          Text(
+                              _text.t('group_members_count').replaceAll(
+                                  '{count}', members.length.toString()),
                               style: Theme.of(context)
                                   .textTheme
                                   .titleLarge),
@@ -1275,7 +1301,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 loading: () =>
                     const Center(child: CircularProgressIndicator()),
                 error: (error, _) =>
-                    Center(child: Text('加载失败: $error')),
+                    Center(child: Text('${_text.t('load_failed')}: $error')),
               );
             },
           );

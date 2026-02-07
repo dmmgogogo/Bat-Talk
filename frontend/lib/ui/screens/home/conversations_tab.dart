@@ -68,7 +68,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
     final now = DateTime.now();
     final diff = now.difference(date);
-    final locale = language == AppLanguage.zh ? 'zh_CN' : 'en_US';
+    final locale = switch (language) {
+      AppLanguage.zh => 'zh_CN',
+      AppLanguage.ja => 'ja_JP',
+      AppLanguage.en => 'en_US',
+    };
 
     if (diff.inDays == 0) {
       return DateFormat('HH:mm').format(date);

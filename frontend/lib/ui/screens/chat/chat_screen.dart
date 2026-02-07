@@ -21,6 +21,8 @@ import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/audio_service.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import 'image_viewer_screen.dart';
 import 'widgets/voice_recorder_button.dart';
@@ -60,6 +62,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _isRecording = false;
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
+
+  AppText get _text => AppText(ref.read(appLanguageProvider));
 
   /// Provider key：会话 ID + 联系人 ID
   ChatKey get _chatKey => ChatKey(widget.conversationId!, widget.contactId);
@@ -189,7 +193,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('发送失败: ${e.toString()}')),
+          SnackBar(content: Text('${_text.t('send_failed')}: ${e.toString()}')),
         );
       }
     } finally {
@@ -242,7 +246,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('发送图片失败: ${e.toString()}')),
+          SnackBar(
+              content: Text('${_text.t('send_image_failed')}: ${e.toString()}')),
         );
       }
     } finally {
@@ -295,7 +300,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('发送文件失败: ${e.toString()}')),
+          SnackBar(
+              content: Text('${_text.t('send_file_failed')}: ${e.toString()}')),
         );
       }
     } finally {
@@ -367,7 +373,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('发送语音失败: ${e.toString()}')),
+          SnackBar(
+              content: Text('${_text.t('send_voice_failed')}: ${e.toString()}')),
         );
       }
     } finally {
@@ -384,8 +391,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (conversationId != null && mounted) {
         ref.invalidate(conversationsProvider);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('消息发送成功！'),
+          SnackBar(
+            content: Text(_text.t('message_send_success')),
             duration: Duration(seconds: 1),
           ),
         );
@@ -420,7 +427,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             children: [
               _AttachmentOption(
                 icon: Icons.camera_alt,
-                label: '拍照',
+                label: _text.t('take_photo'),
                 color: Colors.blue,
                 onTap: () {
                   Navigator.pop(context);
@@ -429,7 +436,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               _AttachmentOption(
                 icon: Icons.photo_library,
-                label: '相册',
+                label: _text.t('pick_from_gallery'),
                 color: Colors.green,
                 onTap: () {
                   Navigator.pop(context);
@@ -438,7 +445,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               _AttachmentOption(
                 icon: Icons.insert_drive_file,
-                label: '文件',
+                label: _text.t('attach_file'),
                 color: Colors.orange,
                 onTap: () {
                   Navigator.pop(context);
@@ -555,7 +562,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('打开链接失败: $e')),
+            SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
           );
         }
       }
@@ -584,7 +591,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         } catch (_) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('文件已下载: $fileName')),
+              SnackBar(
+                  content: Text('${_text.t('file_downloaded')}: $fileName')),
             );
           }
         }
@@ -593,7 +601,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) {
         setState(() => _isDownloading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('下载失败: $e')),
+          SnackBar(content: Text('${_text.t('download_failed')}: $e')),
         );
       }
     }
@@ -601,7 +609,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   // ============= UI 构建 =============
 
-  Widget _buildInputArea(ThemeData theme) {
+  Widget _buildInputArea(ThemeData theme, AppText text) {
     // 录音模式：显示录音控制面板替换整个输入栏
     if (_isRecording) {
       return VoiceRecordingPanel(
@@ -665,7 +673,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     controller: _messageController,
                     focusNode: _focusNode,
                     decoration: InputDecoration(
-                      hintText: '输入消息...',
+                      hintText: text.t('input_message_hint'),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(18),
                         borderSide: BorderSide.none,
@@ -773,7 +781,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _buildAppBar(ThemeData theme) {
+  Widget _buildAppBar(ThemeData theme, AppText text) {
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
@@ -811,7 +819,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         // 语音通话按钮
         IconButton(
           icon: const Icon(Icons.call),
-          tooltip: '语音通话',
+          tooltip: text.t('voice_call'),
           onPressed: () {
             Navigator.push(
               context,
@@ -840,13 +848,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final currentUserId = ref.watch(userIdProvider);
     final theme = Theme.of(context);
+    final text = AppText(ref.watch(appLanguageProvider));
 
     // 如果没有传入 conversationId，允许直接发送消息（会自动创建会话）
     if (widget.conversationId == null) {
       return Scaffold(
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(kToolbarHeight),
-          child: _buildAppBar(theme),
+          child: _buildAppBar(theme, text),
         ),
         body: AppSkin.background(
           child: Column(
@@ -868,14 +877,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          '开始新的对话',
+                          text.t('chat_start_new_conversation'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '发送第一条消息开始聊天',
+                          text.t('chat_send_first_message'),
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant
                                 .withOpacity(0.7),
@@ -886,7 +895,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ),
                 ),
               ),
-              _buildInputArea(theme),
+              _buildInputArea(theme, text),
               if (_showEmojiPicker) _buildEmojiPicker(theme),
             ],
           ),
@@ -899,7 +908,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Scaffold(
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(kToolbarHeight),
-        child: _buildAppBar(theme),
+        child: _buildAppBar(theme, text),
       ),
       body: AppSkin.background(
         child: Column(
@@ -927,7 +936,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             ),
                             const SizedBox(height: 16),
                             Text(
-                              '暂无消息',
+                              text.t('no_messages'),
                               style: theme.textTheme.titleMedium?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
@@ -953,6 +962,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         formatTime: _formatTime,
                         onDownloadFile: _downloadAndOpenFile,
                         isDownloading: _isDownloading,
+                        text: text,
                       );
                     },
                   );
@@ -965,13 +975,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       Icon(Icons.error_outline,
                           size: 64, color: theme.colorScheme.error),
                       const SizedBox(height: 16),
-                      Text('加载失败: ${error.toString()}'),
+                      Text('${text.t('load_failed')}: ${error.toString()}'),
                       const SizedBox(height: 16),
                       ElevatedButton(
                         onPressed: () => ref
                             .read(messagesProvider(_chatKey).notifier)
                             .loadMessages(),
-                        child: const Text('重试'),
+                        child: Text(text.t('retry')),
                       ),
                     ],
                   ),
@@ -980,7 +990,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
 
             // 输入框
-            _buildInputArea(theme),
+            _buildInputArea(theme, text),
 
             // 表情选择器
             if (_showEmojiPicker) _buildEmojiPicker(theme),
@@ -1041,6 +1051,7 @@ class _MessageBubble extends StatelessWidget {
   final String Function(int) formatTime;
   final Future<void> Function(String url, String fileName) onDownloadFile;
   final bool isDownloading;
+  final AppText text;
 
   const _MessageBubble({
     required this.message,
@@ -1048,6 +1059,7 @@ class _MessageBubble extends StatelessWidget {
     required this.formatTime,
     required this.onDownloadFile,
     this.isDownloading = false,
+    required this.text,
   });
 
   /// 解析媒体消息的 JSON payload
@@ -1190,7 +1202,7 @@ class _MessageBubble extends StatelessWidget {
         ),
       ),
       child: Text(
-        message.decryptedContent ?? '[加密消息]',
+        message.decryptedContent ?? text.t('preview_encrypted_message'),
         style: TextStyle(
           color: isMine
               ? theme.colorScheme.onSecondary
@@ -1278,7 +1290,7 @@ class _MessageBubble extends StatelessWidget {
                   Icon(Icons.broken_image,
                       color: theme.colorScheme.onSurfaceVariant),
                   const SizedBox(height: 4),
-                  Text('图片加载失败',
+                  Text(text.t('image_load_failed'),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       )),
@@ -1294,7 +1306,7 @@ class _MessageBubble extends StatelessWidget {
   /// 文件消息气泡
   Widget _buildFileContent(BuildContext context, ThemeData theme) {
     final payload = _parseMediaPayload();
-    final name = payload?['name'] as String? ?? '未知文件';
+    final name = payload?['name'] as String? ?? text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
 

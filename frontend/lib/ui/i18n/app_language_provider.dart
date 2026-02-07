@@ -4,7 +4,8 @@ import '../../config/app_config.dart';
 
 enum AppLanguage {
   en('en'),
-  zh('zh');
+  zh('zh'),
+  ja('ja');
 
   final String code;
   const AppLanguage(this.code);
@@ -18,8 +19,9 @@ class AppLanguageNotifier extends StateNotifier<AppLanguage> {
   static AppLanguage _readInitialLanguage() {
     final box = Hive.box(AppConfig.settingsBox);
     final raw = box.get(_languageKey) as String?;
-    if (raw == AppLanguage.zh.code) {
-      return AppLanguage.zh;
+    if (raw == AppLanguage.zh.code) return AppLanguage.zh;
+    if (raw == AppLanguage.ja.code) {
+      return AppLanguage.ja;
     }
     return AppLanguage.en;
   }

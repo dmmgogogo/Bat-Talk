@@ -30,8 +30,10 @@ void main() async {
   await Hive.openBox(AppConfig.keysBox);
   await Hive.openBox(AppConfig.sessionsBox);
 
-  // 初始化日期格式化（中文）
+  // 初始化日期格式化（多语言）
+  await initializeDateFormatting('en_US', null);
   await initializeDateFormatting('zh_CN', null);
+  await initializeDateFormatting('ja_JP', null);
 
   runApp(
     const ProviderScope(
@@ -81,6 +83,7 @@ class SecureChatApp extends ConsumerWidget {
       supportedLocales: const [
         Locale('en'),
         Locale('zh'),
+        Locale('ja'),
       ],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
