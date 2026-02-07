@@ -5,6 +5,7 @@ import '../../config/app_config.dart';
 enum AppThemeSkin {
   classic,
   darkTech,
+  stellarGray,
 }
 
 class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
@@ -18,7 +19,14 @@ class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
     if (raw == AppThemeSkin.darkTech.name) {
       return AppThemeSkin.darkTech;
     }
-    return AppThemeSkin.classic;
+    if (raw == AppThemeSkin.classic.name) {
+      return AppThemeSkin.classic;
+    }
+    if (raw == AppThemeSkin.stellarGray.name) {
+      return AppThemeSkin.stellarGray;
+    }
+    // 默认皮肤改为星空灰
+    return AppThemeSkin.stellarGray;
   }
 
   Future<void> setSkin(AppThemeSkin skin) async {

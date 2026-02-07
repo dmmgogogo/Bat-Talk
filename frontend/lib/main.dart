@@ -45,16 +45,36 @@ class SecureChatApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final skin = ref.watch(appThemeSkinProvider);
     final language = ref.watch(appLanguageProvider);
-    final isDarkTech = skin == AppThemeSkin.darkTech;
+
+    final ThemeData lightTheme;
+    final ThemeData darkTheme;
+    final ThemeMode themeMode;
+
+    switch (skin) {
+      case AppThemeSkin.darkTech:
+        lightTheme = AppSkin.darkTechTheme();
+        darkTheme = AppSkin.darkTechTheme();
+        themeMode = ThemeMode.dark;
+        break;
+      case AppThemeSkin.stellarGray:
+        lightTheme = AppSkin.stellarGrayTheme();
+        darkTheme = AppSkin.stellarGrayTheme();
+        themeMode = ThemeMode.dark;
+        break;
+      case AppThemeSkin.classic:
+        lightTheme = AppSkin.defaultLightTheme();
+        darkTheme = AppSkin.defaultDarkTheme();
+        themeMode = ThemeMode.system;
+        break;
+    }
 
     return MaterialApp(
       navigatorKey: navigatorKey, // 注册全局导航键
       title: 'Bat Talk',
       debugShowCheckedModeBanner: false,
-      theme: isDarkTech ? AppSkin.darkTechTheme() : AppSkin.defaultLightTheme(),
-      darkTheme:
-          isDarkTech ? AppSkin.darkTechTheme() : AppSkin.defaultDarkTheme(),
-      themeMode: isDarkTech ? ThemeMode.dark : ThemeMode.system,
+      theme: lightTheme,
+      darkTheme: darkTheme,
+      themeMode: themeMode,
       locale: Locale(language.code),
       supportedLocales: const [
         Locale('en'),

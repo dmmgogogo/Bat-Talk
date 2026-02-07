@@ -355,6 +355,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         return text.t('theme_classic');
       case AppThemeSkin.darkTech:
         return text.t('theme_dark_tech');
+      case AppThemeSkin.stellarGray:
+        return text.t('theme_stellar_gray');
     }
   }
 
@@ -375,6 +377,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               value: AppThemeSkin.darkTech,
               groupValue: currentSkin,
               title: Text(text.t('theme_dark_tech')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.stellarGray,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_stellar_gray')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
           ],
