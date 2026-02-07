@@ -6,10 +6,13 @@ import 'package:secure_chat/providers/auth_provider.dart';
 import 'package:secure_chat/providers/user_provider.dart';
 import 'package:secure_chat/services/auth_service.dart';
 import 'package:secure_chat/utils/dialogs.dart';
+import '../../../config/app_config.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/theme_skin_provider.dart';
+import '../../widgets/debug_tap_to_reveal.dart';
+import '../debug/debug_log_screen.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -139,6 +142,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ],
                   ),
+
+                  // 版本号（点击 10 次打开调试日志）
+                  const SizedBox(height: 32),
+                  Center(
+                    child: DebugTapToReveal(
+                      requiredTaps: 10,
+                      onUnlocked: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const DebugLogScreen(),
+                          ),
+                        );
+                      },
+                      child: Text(
+                        '${AppConfig.appName} v${AppConfig.appVersion}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant
+                              .withOpacity(0.4),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                 ],
               ),
             );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,7 @@ import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
 import 'services/call_service.dart';
 import 'ui/screens/call/incoming_call_overlay.dart';
+import 'utils/debug_log_buffer.dart';
 
 /// 全局导航键，用于在任何地方访问导航
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -35,9 +37,26 @@ void main() async {
   await initializeDateFormatting('zh_CN', null);
   await initializeDateFormatting('ja_JP', null);
 
-  runApp(
-    const ProviderScope(
-      child: SecureChatApp(),
+  // 通过 Zone 拦截所有 print() 输出，写入内存日志缓冲区
+  // 这样真机上也能通过 App 内调试日志查看器看到全部日志
+  runZonedGuarded(
+    () {
+      runApp(
+        const ProviderScope(
+          child: SecureChatApp(),
+        ),
+      );
+    },
+    (error, stack) {
+      // 未捕获的异常也写入日志缓冲区
+      DebugLogBuffer.instance.add('❌ Uncaught: $error');
+      DebugLogBuffer.instance.add(stack.toString());
+    },
+    zoneSpecification: ZoneSpecification(
+      print: (self, parent, zone, line) {
+        parent.print(zone, line); // 正常输出到控制台（flutter run 可见）
+        DebugLogBuffer.instance.add(line); // 同时写入内存缓冲区
+      },
     ),
   );
 }
