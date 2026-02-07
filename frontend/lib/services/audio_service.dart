@@ -56,16 +56,17 @@ class AudioService {
         return false;
       }
 
-      // Web 端使用 opus/webm（浏览器原生支持），移动端使用 aac/m4a
+      // Web 端使用 WAV（所有平台都能播放），移动端使用 AAC/M4A
+      // 注意: Web 的 opus/webm 格式在 iOS 上无法播放，所以改用 WAV
       String path;
       RecordConfig config;
 
       if (kIsWeb) {
-        path = 'voice_message.webm';
+        path = 'voice_message.wav';
         config = const RecordConfig(
-          encoder: AudioEncoder.opus,
+          encoder: AudioEncoder.wav,
           bitRate: 128000,
-          sampleRate: 48000,
+          sampleRate: 16000, // 16kHz 足够语音，60秒约 1.9MB
           numChannels: 1,
         );
       } else {

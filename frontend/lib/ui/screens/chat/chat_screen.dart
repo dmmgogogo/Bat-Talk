@@ -313,14 +313,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
       if (kIsWeb) {
         // Web 端：record 返回 blob URL，需要先用 Dio 读取 bytes 再上传
-        // 绕过 XFile，避免 blob URL 导致文件名丢失
         final blobResponse = await Dio().get<List<int>>(
           record.path,
           options: Options(responseType: ResponseType.bytes),
         );
         uploadResult = await _messageService.uploadBytes(
           bytes: blobResponse.data!,
-          filename: '$filename.webm',
+          filename: '$filename.wav', // WAV 格式，所有平台可播放
         );
       } else {
         // 移动端：直接用文件路径上传
