@@ -1,0 +1,115 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Go workspace file
+go.work
+
+# Dependency directories
+vendor/
+
+# Go build cache
+.cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+tmp/
+temp/
+/tmp
+
+# Backend specific
+backend/logs/*
+!backend/logs/.gitkeep
+
+# Frontend specific
+frontend/build/
+frontend/.dart_tool/
+frontend/.flutter-plugins
+frontend/.flutter-plugins-dependencies
+frontend/.packages
+frontend/pubspec.lock
+frontend/.pub-cache/
+frontend/.pub/
+frontend/coverage/
+
+# Global gitignore may contain a broad "app" rule.
+# Explicitly keep Flutter Android app launcher assets tracked.
+!frontend/android/
+!frontend/android/app/
+!frontend/android/app/src/
+!frontend/android/app/src/main/
+!frontend/android/app/src/main/res/
+!frontend/android/app/src/main/res/mipmap-anydpi-v26/
+!frontend/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+!frontend/android/app/src/main/res/mipmap-mdpi/
+!frontend/android/app/src/main/res/mipmap-mdpi/ic_launcher.png
+!frontend/android/app/src/main/res/mipmap-hdpi/
+!frontend/android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+!frontend/android/app/src/main/res/mipmap-xhdpi/
+!frontend/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
+!frontend/android/app/src/main/res/mipmap-xxhdpi/
+!frontend/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+!frontend/android/app/src/main/res/mipmap-xxxhdpi/
+!frontend/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+!frontend/android/app/src/main/res/drawable-mdpi/
+!frontend/android/app/src/main/res/drawable-mdpi/ic_launcher_foreground.png
+!frontend/android/app/src/main/res/drawable-hdpi/
+!frontend/android/app/src/main/res/drawable-hdpi/ic_launcher_foreground.png
+!frontend/android/app/src/main/res/drawable-xhdpi/
+!frontend/android/app/src/main/res/drawable-xhdpi/ic_launcher_foreground.png
+!frontend/android/app/src/main/res/drawable-xxhdpi/
+!frontend/android/app/src/main/res/drawable-xxhdpi/ic_launcher_foreground.png
+!frontend/android/app/src/main/res/drawable-xxxhdpi/
+!frontend/android/app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Docker
+*.pid
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+backend/DEPLOY.md
+backend/deploy.sh
+backend/init_server.sh
+backend/nginx/bat-talk.conf
+backend/quick_deploy.sh
+backend/README_DEPLOY.md
+backend/secure-chat
+/backend/uploads
+backend/setup_database.sh
+backend/secure-chat
+backend/deploy_prod.sh
