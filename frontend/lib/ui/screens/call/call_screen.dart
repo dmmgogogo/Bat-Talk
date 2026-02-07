@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../services/call_service.dart';
+import '../../../services/ringtone_service.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 
 /// 语音通话界面
-class CallScreen extends StatefulWidget {
+class CallScreen extends ConsumerStatefulWidget {
   final int contactId;
   final String contactName;
   final String? contactAvatar;
@@ -18,12 +23,13 @@ class CallScreen extends StatefulWidget {
   });
 
   @override
-  State<CallScreen> createState() => _CallScreenState();
+  ConsumerState<CallScreen> createState() => _CallScreenState();
 }
 
-class _CallScreenState extends State<CallScreen>
+class _CallScreenState extends ConsumerState<CallScreen>
     with SingleTickerProviderStateMixin {
   final CallService _callService = CallService();
+  final RingtoneService _ringtoneService = RingtoneService();
   CallState _callState = CallState.idle;
   bool _isMuted = false;
   bool _isSpeakerOn = false;
@@ -31,6 +37,9 @@ class _CallScreenState extends State<CallScreen>
   Timer? _durationTimer;
   StreamSubscription<CallStateEvent>? _stateSub;
   late AnimationController _pulseController;
+  bool _isPopping = false; // 防止重复 pop
+
+  AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void initState() {
@@ -47,11 +56,16 @@ class _CallScreenState extends State<CallScreen>
     // 发起或准备接听
     if (widget.isOutgoing) {
       _callService.makeCall(widget.contactId);
+      // 只在 Web 端播放回铃音（iOS/Android 上 just_audio 和 WebRTC 音频会话冲突）
+      if (kIsWeb) {
+        _ringtoneService.playRingback();
+      }
     }
   }
 
   @override
   void dispose() {
+    _ringtoneService.stopAll();
     _stateSub?.cancel();
     _durationTimer?.cancel();
     _pulseController.dispose();
@@ -66,14 +80,48 @@ class _CallScreenState extends State<CallScreen>
     });
 
     if (event.state == CallState.connected) {
+      // 接通后停止回铃音
+      _ringtoneService.stopAll();
       _startDurationTimer();
     }
 
     if (event.state == CallState.ended) {
+      _ringtoneService.stopAll();
       _durationTimer?.cancel();
-      // 延迟关闭页面
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted) Navigator.of(context).pop();
+
+      // 根据结束原因显示提示
+      final reason = event.endReason;
+      String? toastMsg;
+      if (reason == CallEndReason.offline) {
+        toastMsg = _text.t('call_offline');
+      } else if (reason == CallEndReason.busy) {
+        toastMsg = _text.t('call_busy');
+      } else if (reason == CallEndReason.rejected) {
+        toastMsg = _text.t('call_rejected');
+      } else if (reason == CallEndReason.timeout) {
+        toastMsg = _text.t('call_timeout');
+      } else if (reason == CallEndReason.error) {
+        toastMsg = _text.t('call_error');
+      }
+
+      if (toastMsg != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(toastMsg),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+
+      // 延迟关闭页面（用 addPostFrameCallback 避免 !_debugLocked）
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted && !_isPopping) {
+          _isPopping = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) Navigator.of(context).pop();
+          });
+        }
       });
     }
   }
@@ -98,23 +146,24 @@ class _CallScreenState extends State<CallScreen>
   String _getStatusText() {
     switch (_callState) {
       case CallState.idle:
-        return '准备中...';
+        return _text.t('call_preparing');
       case CallState.outgoing:
-        return '正在呼叫...';
+        return _text.t('call_calling');
       case CallState.incoming:
-        return '来电...';
+        return _text.t('call_incoming');
       case CallState.ringing:
-        return '对方振铃中...';
+        return _text.t('call_ringing');
       case CallState.connected:
         return _formatDuration(_duration);
       case CallState.ended:
-        return '通话结束';
+        return _text.t('call_ended');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final text = AppText(ref.watch(appLanguageProvider));
 
     return Scaffold(
       backgroundColor: const Color(0xFF0A1328),
@@ -135,7 +184,7 @@ class _CallScreenState extends State<CallScreen>
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  '端到端加密通话',
+                  text.t('call_e2e_encrypted'),
                   style: TextStyle(
                     color: Colors.greenAccent.withOpacity(0.7),
                     fontSize: 12,
@@ -220,9 +269,9 @@ class _CallScreenState extends State<CallScreen>
 
             // 控制按钮
             if (_callState == CallState.incoming)
-              _buildIncomingControls(theme)
+              _buildIncomingControls(theme, text)
             else
-              _buildCallControls(theme),
+              _buildCallControls(theme, text),
 
             const SizedBox(height: 60),
           ],
@@ -247,7 +296,7 @@ class _CallScreenState extends State<CallScreen>
   }
 
   /// 来电时的控制按钮（接听 + 拒绝）
-  Widget _buildIncomingControls(ThemeData theme) {
+  Widget _buildIncomingControls(ThemeData theme, AppText text) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 60),
       child: Row(
@@ -257,7 +306,7 @@ class _CallScreenState extends State<CallScreen>
           _buildCircleButton(
             icon: Icons.call_end,
             color: Colors.red,
-            label: '拒绝',
+            label: text.t('call_reject'),
             size: 64,
             onTap: () => _callService.rejectCall(),
           ),
@@ -265,7 +314,7 @@ class _CallScreenState extends State<CallScreen>
           _buildCircleButton(
             icon: Icons.call,
             color: Colors.green,
-            label: '接听',
+            label: text.t('call_answer'),
             size: 64,
             onTap: () => _callService.answerCall(),
           ),
@@ -275,7 +324,7 @@ class _CallScreenState extends State<CallScreen>
   }
 
   /// 通话中的控制按钮
-  Widget _buildCallControls(ThemeData theme) {
+  Widget _buildCallControls(ThemeData theme, AppText text) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 40),
       child: Row(
@@ -288,7 +337,7 @@ class _CallScreenState extends State<CallScreen>
                 ? Colors.white.withOpacity(0.3)
                 : Colors.white.withOpacity(0.1),
             iconColor: _isMuted ? Colors.red : Colors.white,
-            label: '静音',
+            label: text.t('call_mute'),
             onTap: () {
               _callService.toggleMute();
               setState(() => _isMuted = !_isMuted);
@@ -298,7 +347,7 @@ class _CallScreenState extends State<CallScreen>
           _buildCircleButton(
             icon: Icons.call_end,
             color: Colors.red,
-            label: '挂断',
+            label: text.t('call_hangup'),
             size: 64,
             onTap: () => _callService.hangup(),
           ),
@@ -309,7 +358,7 @@ class _CallScreenState extends State<CallScreen>
                 ? Colors.white.withOpacity(0.3)
                 : Colors.white.withOpacity(0.1),
             iconColor: _isSpeakerOn ? Colors.blue : Colors.white,
-            label: '免提',
+            label: text.t('call_speaker'),
             onTap: () {
               _callService.toggleSpeaker();
               setState(() => _isSpeakerOn = !_isSpeakerOn);

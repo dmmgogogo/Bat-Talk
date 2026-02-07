@@ -16,6 +16,9 @@ class AppLanguageNotifier extends StateNotifier<AppLanguage> {
 
   AppLanguageNotifier() : super(_readInitialLanguage());
 
+  /// 从 Hive 直接读取当前语言（供非 Widget 代码使用）
+  static AppLanguage currentLanguage() => _readInitialLanguage();
+
   static AppLanguage _readInitialLanguage() {
     final box = Hive.box(AppConfig.settingsBox);
     final raw = box.get(_languageKey) as String?;

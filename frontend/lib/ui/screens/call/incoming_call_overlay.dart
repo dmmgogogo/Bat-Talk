@@ -1,35 +1,31 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
 import '../../../models/friend_model.dart';
 import '../../../services/call_service.dart';
 import '../../../services/friend_service.dart';
+import '../../../services/ringtone_service.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import 'call_screen.dart';
 
 /// 来电弹窗管理器
-///
-/// 在 App 全局监听 CallService 来电事件，弹出来电通知。
-/// 通常在 HomeScreen 初始化时调用 [IncomingCallManager.initialize]。
 class IncomingCallManager {
   static final IncomingCallManager _instance = IncomingCallManager._internal();
   factory IncomingCallManager() => _instance;
   IncomingCallManager._internal();
 
   final CallService _callService = CallService();
+  final RingtoneService _ringtoneService = RingtoneService();
   final Logger _logger = Logger();
   StreamSubscription<CallStateEvent>? _sub;
   bool _isShowing = false;
 
-  /// 全局导航 Key
   static GlobalKey<NavigatorState>? navigatorKey;
-
-  /// 好友名称缓存: userId -> displayName
   static final Map<int, String> _friendNameCache = {};
-
-  /// 好友头像缓存: userId -> avatar url
   static final Map<int, String?> _friendAvatarCache = {};
 
-  /// 更新好友缓存（在好友列表加载后调用）
   static void updateFriendCache(List<Friend> friends) {
     _friendNameCache.clear();
     _friendAvatarCache.clear();
@@ -39,27 +35,25 @@ class IncomingCallManager {
     }
   }
 
-  /// 获取好友显示名称
   static String getFriendName(int userId) {
-    return _friendNameCache[userId] ?? '用户 $userId';
+    final cached = _friendNameCache[userId];
+    if (cached != null) return cached;
+    // 使用多语言的 fallback
+    final text = AppText(AppLanguageNotifier.currentLanguage());
+    return text.t('call_user_fallback').replaceAll('{id}', '$userId');
   }
 
-  /// 获取好友头像
   static String? getFriendAvatar(int userId) {
     return _friendAvatarCache[userId];
   }
 
-  /// 初始化来电监听
   void initialize(GlobalKey<NavigatorState> navKey) {
     navigatorKey = navKey;
     _sub?.cancel();
     _sub = _callService.stateStream.listen(_onCallState);
-
-    // 预加载好友名称缓存
     _loadFriendCache();
   }
 
-  /// 从 FriendService 加载好友缓存
   Future<void> _loadFriendCache() async {
     try {
       final friends = await FriendService().getFriendList();
@@ -71,6 +65,7 @@ class IncomingCallManager {
   }
 
   void _onCallState(CallStateEvent event) {
+    // 来电 → 立即弹窗（不用 addPostFrameCallback，避免延迟丢失来电）
     if (event.state == CallState.incoming && !_isShowing) {
       _showIncomingCallDialog(event.remoteUserId ?? 0);
     }
@@ -82,50 +77,84 @@ class IncomingCallManager {
 
     _isShowing = true;
     final callerName = getFriendName(callerUserId);
+    final text = AppText(AppLanguageNotifier.currentLanguage());
+
+    // 只在 Web 端播放铃声（iOS/Android 上 just_audio 会和 WebRTC 音频会话冲突）
+    if (kIsWeb) {
+      _ringtoneService.playRingtone();
+    }
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => _IncomingCallDialog(
         callerName: callerName,
+        text: text,
         onAccept: () {
-          Navigator.of(ctx).pop();
+          if (!_isShowing) return;
+          // 1. 停铃声
+          _ringtoneService.stopRingtone();
           _isShowing = false;
-          // 跳转到通话页面
-          navigatorKey?.currentState?.push(
-            MaterialPageRoute(
-              builder: (_) => CallScreen(
-                contactId: callerUserId,
-                contactName: getFriendName(callerUserId),
-                contactAvatar: getFriendAvatar(callerUserId),
-                isOutgoing: false,
-              ),
-            ),
-          );
-          _callService.answerCall();
+
+          // 用 addPostFrameCallback 确保 pop 不会在导航锁期间执行
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            // 先关弹窗
+            if (navigatorKey?.currentState?.canPop() == true) {
+              navigatorKey!.currentState!.pop();
+            }
+
+            // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              navigatorKey?.currentState?.push(
+                MaterialPageRoute(
+                  builder: (_) => CallScreen(
+                    contactId: callerUserId,
+                    contactName: getFriendName(callerUserId),
+                    contactAvatar: getFriendAvatar(callerUserId),
+                    isOutgoing: false,
+                  ),
+                ),
+              );
+              // push 之后再接听（确保铃声已完全释放，不会和 WebRTC 冲突）
+              _callService.answerCall();
+            });
+          });
         },
         onReject: () {
-          Navigator.of(ctx).pop();
+          if (!_isShowing) return;
+          _ringtoneService.stopRingtone();
           _isShowing = false;
+
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (navigatorKey?.currentState?.canPop() == true) {
+              navigatorKey!.currentState!.pop();
+            }
+          });
           _callService.rejectCall();
         },
       ),
-    ).then((_) => _isShowing = false);
+    ).then((_) {
+      _isShowing = false;
+      _ringtoneService.stopRingtone();
+    });
   }
 
   void dispose() {
     _sub?.cancel();
+    _ringtoneService.stopRingtone();
   }
 }
 
-/// 来电弹窗
+/// 来电弹窗 Widget
 class _IncomingCallDialog extends StatefulWidget {
   final String callerName;
+  final AppText text;
   final VoidCallback onAccept;
   final VoidCallback onReject;
 
   const _IncomingCallDialog({
     required this.callerName,
+    required this.text,
     required this.onAccept,
     required this.onReject,
   });
@@ -138,6 +167,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
     with SingleTickerProviderStateMixin {
   late AnimationController _anim;
   StreamSubscription<CallStateEvent>? _stateSub;
+  bool _dismissed = false;
 
   @override
   void initState() {
@@ -147,10 +177,17 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
 
-    // 如果通话状态变了（比如对方挂断），自动关闭弹窗
+    // 监听通话状态变化，自动关闭弹窗（如对方取消呼叫）
     _stateSub = CallService().stateStream.listen((event) {
-      if (event.state != CallState.incoming && mounted) {
-        Navigator.of(context).pop();
+      if (event.state != CallState.incoming && mounted && !_dismissed) {
+        _dismissed = true;
+        // 用 addPostFrameCallback 确保不在构建期间 pop
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            final nav = Navigator.of(context, rootNavigator: true);
+            if (nav.canPop()) nav.pop();
+          }
+        });
       }
     });
   }
@@ -165,6 +202,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final text = widget.text;
 
     return Center(
       child: Material(
@@ -199,7 +237,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    '加密语音通话',
+                    text.t('call_encrypted_voice'),
                     style: TextStyle(
                       color: Colors.greenAccent.withOpacity(0.7),
                       fontSize: 11,
@@ -210,7 +248,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
 
               const SizedBox(height: 20),
 
-              // 头像
+              // 头像动画
               AnimatedBuilder(
                 animation: _anim,
                 builder: (_, __) {
@@ -256,20 +294,23 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
 
               const SizedBox(height: 4),
 
-              const Text(
-                '语音通话',
-                style: TextStyle(color: Colors.white60, fontSize: 14),
+              Text(
+                text.t('voice_call'),
+                style: const TextStyle(color: Colors.white60, fontSize: 14),
               ),
 
               const SizedBox(height: 24),
 
-              // 接听 / 拒绝按钮
+              // 接听 / 拒绝
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  // 拒绝
                   GestureDetector(
-                    onTap: widget.onReject,
+                    onTap: () {
+                      if (_dismissed) return;
+                      _dismissed = true;
+                      widget.onReject();
+                    },
                     child: Container(
                       width: 56,
                       height: 56,
@@ -284,9 +325,12 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
                       ),
                     ),
                   ),
-                  // 接听
                   GestureDetector(
-                    onTap: widget.onAccept,
+                    onTap: () {
+                      if (_dismissed) return;
+                      _dismissed = true;
+                      widget.onAccept();
+                    },
                     child: Container(
                       width: 56,
                       height: 56,
