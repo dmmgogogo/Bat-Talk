@@ -316,7 +316,8 @@ class CallService {
   // ============= 信令处理 =============
 
   void _handleCallAnswer(WsMessage msg) async {
-    if (_state != CallState.outgoing) return;
+    // outgoing（还没振铃）或 ringing（对方已振铃）都可以接收 answer
+    if (_state != CallState.outgoing && _state != CallState.ringing) return;
 
     try {
       _ringTimer?.cancel();

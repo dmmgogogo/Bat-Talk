@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/friend_model.dart';
 import '../services/friend_service.dart';
+import '../ui/screens/call/incoming_call_overlay.dart';
 
 // FriendService 实例
 final friendServiceProvider = Provider((ref) => FriendService());
@@ -22,6 +23,8 @@ class FriendListNotifier extends StateNotifier<AsyncValue<List<Friend>>> {
     state = const AsyncValue.loading();
     try {
       final friends = await _friendService.getFriendList();
+      // 同步更新来电弹窗的好友名称缓存
+      IncomingCallManager.updateFriendCache(friends);
       state = AsyncValue.data(friends);
     } catch (e, stack) {
       state = AsyncValue.error(e, stack);
