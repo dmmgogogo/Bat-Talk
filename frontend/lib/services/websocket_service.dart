@@ -21,6 +21,15 @@ class WsMessageType {
   static const String friendAccepted = 'friend_accepted';
   static const String friendRejected = 'friend_rejected';
   static const String groupMessage = 'group_message';
+
+  // WebRTC 通话信令
+  static const String callOffer = 'call_offer';
+  static const String callAnswer = 'call_answer';
+  static const String callIce = 'call_ice';
+  static const String callHangup = 'call_hangup';
+  static const String callRinging = 'call_ringing';
+  static const String callBusy = 'call_busy';
+  static const String callReject = 'call_reject';
 }
 
 /// WebSocket 消息结构（与后端一致）
@@ -196,6 +205,23 @@ class WebSocketService {
     final msg = WsMessage(
       type: WsMessageType.typing,
       toUserId: toUserId,
+      timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    );
+    _send(msg);
+  }
+
+  /// 发送通话信令
+  void sendCallSignal({
+    required String type,
+    required int toUserId,
+    String? ciphertext,
+    Map<String, dynamic>? metadata,
+  }) {
+    final msg = WsMessage(
+      type: type,
+      toUserId: toUserId,
+      ciphertext: ciphertext,
+      metadata: metadata,
       timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
     );
     _send(msg);

@@ -12,7 +12,7 @@ class AppConfig {
   // 当前环境 - 修改这里可以切换环境
   // 开发时改为 AppEnvironment.development
   // 打正式包时改为 AppEnvironment.production
-  static const AppEnvironment currentEnvironment = AppEnvironment.production;
+  static const AppEnvironment currentEnvironment = AppEnvironment.development;
 
   // API 配置 - 基础 URL（不含 /api/v1）
   static String get baseUrl {
@@ -124,6 +124,17 @@ class AppConfig {
   static const int messageTypeVideo = 3;
   static const int messageTypeFile = 4;
   static const int messageTypeAudio = 5;
+
+  // WebRTC / 语音通话配置
+  static const int maxVoiceMessageDuration = 60; // 最长语音消息秒数
+  static const int callRingTimeout = 30; // 来电振铃超时秒数
+
+  /// ICE 服务器列表（用于 NAT 穿透）
+  static const List<Map<String, dynamic>> iceServers = [
+    {'urls': 'stun:stun.l.google.com:19302'},
+    {'urls': 'stun:stun1.l.google.com:19302'},
+    {'urls': 'stun:stun2.l.google.com:19302'},
+  ];
 
   // App 信息
   static const String appName = 'Bat Talk';

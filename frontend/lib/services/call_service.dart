@@ -1,0 +1,494 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:logger/logger.dart';
+import '../config/app_config.dart';
+import 'websocket_service.dart';
+
+/// 通话状态
+enum CallState {
+  idle, // 空闲
+  outgoing, // 发起中（等待对方接听）
+  incoming, // 来电中（等待用户接听）
+  ringing, // 对方已振铃
+  connected, // 通话中
+  ended, // 已结束
+}
+
+/// 通话结束原因
+enum CallEndReason {
+  hangup, // 正常挂断
+  rejected, // 对方拒接
+  busy, // 对方忙线
+  timeout, // 超时未接
+  error, // 错误
+  offline, // 对方离线
+}
+
+/// 通话状态变化事件
+class CallStateEvent {
+  final CallState state;
+  final int? remoteUserId;
+  final CallEndReason? endReason;
+
+  CallStateEvent({
+    required this.state,
+    this.remoteUserId,
+    this.endReason,
+  });
+}
+
+/// WebRTC 语音通话服务
+class CallService {
+  final Logger _logger = Logger();
+  static final CallService _instance = CallService._internal();
+  factory CallService() => _instance;
+  CallService._internal();
+
+  final WebSocketService _wsService = WebSocketService();
+
+  // WebRTC
+  RTCPeerConnection? _peerConnection;
+  MediaStream? _localStream;
+  MediaStream? _remoteStream;
+
+  // 通话状态
+  CallState _state = CallState.idle;
+  int? _remoteUserId;
+  bool _isMuted = false;
+  bool _isSpeakerOn = false;
+  Timer? _ringTimer;
+  DateTime? _callStartTime;
+
+  // 流控制器
+  final _stateController = StreamController<CallStateEvent>.broadcast();
+  final _remoteStreamController = StreamController<MediaStream?>.broadcast();
+
+  /// 通话状态流
+  Stream<CallStateEvent> get stateStream => _stateController.stream;
+
+  /// 远程媒体流
+  Stream<MediaStream?> get remoteStreamStream =>
+      _remoteStreamController.stream;
+
+  /// 当前通话状态
+  CallState get state => _state;
+
+  /// 是否静音
+  bool get isMuted => _isMuted;
+
+  /// 是否外放
+  bool get isSpeakerOn => _isSpeakerOn;
+
+  /// 通话时长（秒）
+  int get callDuration {
+    if (_callStartTime == null) return 0;
+    return DateTime.now().difference(_callStartTime!).inSeconds;
+  }
+
+  /// 远程用户 ID
+  int? get remoteUserId => _remoteUserId;
+
+  StreamSubscription<WsMessage>? _wsSub;
+
+  /// 初始化（监听 WebSocket 通话信令）
+  void initialize() {
+    _wsSub?.cancel();
+    _wsSub = _wsService.messageStream.listen(_handleWsMessage);
+    _logger.i('CallService 已初始化');
+  }
+
+  /// 处理 WebSocket 中的通话信令
+  void _handleWsMessage(WsMessage msg) {
+    switch (msg.type) {
+      case WsMessageType.callOffer:
+        _handleIncomingCall(msg);
+        break;
+      case WsMessageType.callAnswer:
+        _handleCallAnswer(msg);
+        break;
+      case WsMessageType.callIce:
+        _handleIceCandidate(msg);
+        break;
+      case WsMessageType.callHangup:
+        _handleRemoteHangup(msg);
+        break;
+      case WsMessageType.callRinging:
+        _handleRinging(msg);
+        break;
+      case WsMessageType.callBusy:
+        _handleBusy(msg);
+        break;
+      case WsMessageType.callReject:
+        _handleRejected(msg);
+        break;
+    }
+  }
+
+  // ============= 发起通话 =============
+
+  /// 发起语音通话
+  Future<void> makeCall(int recipientUserId) async {
+    if (_state != CallState.idle) {
+      _logger.w('当前正在通话中');
+      return;
+    }
+
+    try {
+      _remoteUserId = recipientUserId;
+      _setState(CallState.outgoing);
+
+      // 1. 创建 PeerConnection
+      await _createPeerConnection();
+
+      // 2. 获取本地音频流
+      _localStream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': false,
+      });
+
+      // 3. 添加音频轨道到 PeerConnection
+      _localStream!.getAudioTracks().forEach((track) {
+        _peerConnection!.addTrack(track, _localStream!);
+      });
+
+      // 4. 创建 Offer
+      final offer = await _peerConnection!.createOffer({
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': false,
+      });
+      await _peerConnection!.setLocalDescription(offer);
+
+      // 5. 通过 WebSocket 发送 Offer
+      _wsService.sendCallSignal(
+        type: WsMessageType.callOffer,
+        toUserId: recipientUserId,
+        ciphertext: jsonEncode({
+          'sdp': offer.sdp,
+          'type': offer.type,
+        }),
+      );
+
+      // 6. 启动超时计时器
+      _startRingTimer();
+
+      _logger.i('发起通话: to=$recipientUserId');
+    } catch (e) {
+      _logger.e('发起通话失败', error: e);
+      _endCall(CallEndReason.error);
+    }
+  }
+
+  // ============= 接听来电 =============
+
+  /// 处理来电
+  void _handleIncomingCall(WsMessage msg) {
+    if (_state != CallState.idle) {
+      // 忙线
+      _wsService.sendCallSignal(
+        type: WsMessageType.callBusy,
+        toUserId: msg.fromUserId!,
+      );
+      return;
+    }
+
+    _remoteUserId = msg.fromUserId;
+    _setState(CallState.incoming);
+
+    // 保存 Offer 到 metadata
+    _pendingOffer = msg.ciphertext;
+
+    // 通知对方振铃
+    _wsService.sendCallSignal(
+      type: WsMessageType.callRinging,
+      toUserId: msg.fromUserId!,
+    );
+
+    // 超时自动挂断
+    _startRingTimer();
+
+    _logger.i('收到来电: from=${msg.fromUserId}');
+  }
+
+  String? _pendingOffer;
+
+  /// 接听通话
+  Future<void> answerCall() async {
+    if (_state != CallState.incoming || _pendingOffer == null) return;
+
+    try {
+      _ringTimer?.cancel();
+
+      // 1. 创建 PeerConnection
+      await _createPeerConnection();
+
+      // 2. 获取本地音频流
+      _localStream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': false,
+      });
+
+      _localStream!.getAudioTracks().forEach((track) {
+        _peerConnection!.addTrack(track, _localStream!);
+      });
+
+      // 3. 设置远程 Offer
+      final offerData = jsonDecode(_pendingOffer!) as Map<String, dynamic>;
+      final offer = RTCSessionDescription(
+        offerData['sdp'] as String,
+        offerData['type'] as String,
+      );
+      await _peerConnection!.setRemoteDescription(offer);
+
+      // 4. 创建 Answer
+      final answer = await _peerConnection!.createAnswer({
+        'offerToReceiveAudio': true,
+        'offerToReceiveVideo': false,
+      });
+      await _peerConnection!.setLocalDescription(answer);
+
+      // 5. 发送 Answer
+      _wsService.sendCallSignal(
+        type: WsMessageType.callAnswer,
+        toUserId: _remoteUserId!,
+        ciphertext: jsonEncode({
+          'sdp': answer.sdp,
+          'type': answer.type,
+        }),
+      );
+
+      _setState(CallState.connected);
+      _callStartTime = DateTime.now();
+      _pendingOffer = null;
+
+      _logger.i('已接听通话');
+    } catch (e) {
+      _logger.e('接听通话失败', error: e);
+      _endCall(CallEndReason.error);
+    }
+  }
+
+  /// 拒接来电
+  void rejectCall() {
+    if (_state != CallState.incoming) return;
+
+    _wsService.sendCallSignal(
+      type: WsMessageType.callReject,
+      toUserId: _remoteUserId!,
+    );
+
+    _endCall(CallEndReason.rejected);
+    _logger.i('已拒接通话');
+  }
+
+  // ============= 通话控制 =============
+
+  /// 挂断通话
+  void hangup() {
+    if (_remoteUserId != null) {
+      _wsService.sendCallSignal(
+        type: WsMessageType.callHangup,
+        toUserId: _remoteUserId!,
+      );
+    }
+    _endCall(CallEndReason.hangup);
+  }
+
+  /// 切换静音
+  void toggleMute() {
+    _isMuted = !_isMuted;
+    _localStream?.getAudioTracks().forEach((track) {
+      track.enabled = !_isMuted;
+    });
+    _logger.i('静音: $_isMuted');
+  }
+
+  /// 切换扬声器
+  void toggleSpeaker() {
+    _isSpeakerOn = !_isSpeakerOn;
+    _localStream?.getAudioTracks().forEach((track) {
+      // WebRTC 不直接支持切换扬声器，但可以设置
+      // 在 Flutter WebRTC 中可以使用 Helper
+    });
+    _logger.i('扬声器: $_isSpeakerOn');
+  }
+
+  // ============= 信令处理 =============
+
+  void _handleCallAnswer(WsMessage msg) async {
+    if (_state != CallState.outgoing) return;
+
+    try {
+      _ringTimer?.cancel();
+
+      final answerData = jsonDecode(msg.ciphertext!) as Map<String, dynamic>;
+      final answer = RTCSessionDescription(
+        answerData['sdp'] as String,
+        answerData['type'] as String,
+      );
+
+      await _peerConnection!.setRemoteDescription(answer);
+
+      _setState(CallState.connected);
+      _callStartTime = DateTime.now();
+
+      _logger.i('对方已接听');
+    } catch (e) {
+      _logger.e('处理 Answer 失败', error: e);
+      _endCall(CallEndReason.error);
+    }
+  }
+
+  void _handleIceCandidate(WsMessage msg) async {
+    if (_peerConnection == null) return;
+
+    try {
+      final iceData = jsonDecode(msg.ciphertext!) as Map<String, dynamic>;
+      final candidate = RTCIceCandidate(
+        iceData['candidate'] as String,
+        iceData['sdpMid'] as String?,
+        iceData['sdpMLineIndex'] as int?,
+      );
+
+      await _peerConnection!.addCandidate(candidate);
+    } catch (e) {
+      _logger.e('添加 ICE 候选失败', error: e);
+    }
+  }
+
+  void _handleRemoteHangup(WsMessage msg) {
+    _endCall(CallEndReason.hangup);
+    _logger.i('对方已挂断');
+  }
+
+  void _handleRinging(WsMessage msg) {
+    if (_state == CallState.outgoing) {
+      _setState(CallState.ringing);
+      _logger.i('对方振铃中...');
+    }
+  }
+
+  void _handleBusy(WsMessage msg) {
+    final reason = msg.metadata?['reason'];
+    if (reason == 'offline') {
+      _endCall(CallEndReason.offline);
+    } else {
+      _endCall(CallEndReason.busy);
+    }
+    _logger.i('对方忙线/离线');
+  }
+
+  void _handleRejected(WsMessage msg) {
+    _endCall(CallEndReason.rejected);
+    _logger.i('对方拒接');
+  }
+
+  // ============= 内部方法 =============
+
+  Future<void> _createPeerConnection() async {
+    final config = {
+      'iceServers': AppConfig.iceServers,
+      'sdpSemantics': 'unified-plan',
+    };
+
+    _peerConnection = await createPeerConnection(config);
+
+    // 监听 ICE 候选
+    _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
+      if (_remoteUserId != null) {
+        _wsService.sendCallSignal(
+          type: WsMessageType.callIce,
+          toUserId: _remoteUserId!,
+          ciphertext: jsonEncode({
+            'candidate': candidate.candidate,
+            'sdpMid': candidate.sdpMid,
+            'sdpMLineIndex': candidate.sdpMLineIndex,
+          }),
+        );
+      }
+    };
+
+    // 监听远程媒体流
+    _peerConnection!.onTrack = (RTCTrackEvent event) {
+      if (event.streams.isNotEmpty) {
+        _remoteStream = event.streams[0];
+        _remoteStreamController.add(_remoteStream);
+        _logger.i('收到远程音频流');
+      }
+    };
+
+    // 监听连接状态
+    _peerConnection!.onConnectionState = (RTCPeerConnectionState state) {
+      _logger.i('PeerConnection 状态: $state');
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
+          state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+        _endCall(CallEndReason.error);
+      }
+    };
+  }
+
+  void _setState(CallState newState) {
+    _state = newState;
+    _stateController.add(CallStateEvent(
+      state: newState,
+      remoteUserId: _remoteUserId,
+    ));
+  }
+
+  void _startRingTimer() {
+    _ringTimer?.cancel();
+    _ringTimer = Timer(
+      const Duration(seconds: AppConfig.callRingTimeout),
+      () {
+        if (_state == CallState.outgoing || _state == CallState.ringing) {
+          hangup();
+          _endCall(CallEndReason.timeout);
+        } else if (_state == CallState.incoming) {
+          rejectCall();
+        }
+      },
+    );
+  }
+
+  void _endCall(CallEndReason reason) {
+    _ringTimer?.cancel();
+
+    // 关闭 PeerConnection
+    _peerConnection?.close();
+    _peerConnection = null;
+
+    // 停止本地媒体流
+    _localStream?.getTracks().forEach((track) => track.stop());
+    _localStream?.dispose();
+    _localStream = null;
+
+    // 清理远程流
+    _remoteStream = null;
+    _remoteStreamController.add(null);
+
+    _pendingOffer = null;
+    _callStartTime = null;
+    _isMuted = false;
+    _isSpeakerOn = false;
+
+    final prevState = _state;
+    _state = CallState.idle;
+    _stateController.add(CallStateEvent(
+      state: CallState.ended,
+      remoteUserId: _remoteUserId,
+      endReason: reason,
+    ));
+
+    _remoteUserId = null;
+
+    _logger.i('通话结束: reason=$reason, prevState=$prevState');
+  }
+
+  /// 释放资源
+  void dispose() {
+    _wsSub?.cancel();
+    hangup();
+    _stateController.close();
+    _remoteStreamController.close();
+  }
+}

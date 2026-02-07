@@ -277,6 +277,57 @@ func (h *Hub) handleTyping(client *Client, msg *WebSocketMessage) {
 	}
 }
 
+// handleCallSignal 处理 WebRTC 通话信令（纯转发，不存库、不排队）
+func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
+	if msg.ToUserID == 0 {
+		client.SendError("invalid call signal: missing to_user_id")
+		return
+	}
+
+	// 查找接收方
+	h.clientsMu.RLock()
+	recipientDevices, online := h.clients[msg.ToUserID]
+	h.clientsMu.RUnlock()
+
+	if online && len(recipientDevices) > 0 {
+		// 接收方在线，转发信令到所有设备
+		sent := false
+		for _, recipientClient := range recipientDevices {
+			if recipientClient.Send(msg) {
+				sent = true
+			}
+		}
+
+		if !sent {
+			// 所有设备发送失败
+			client.Send(&WebSocketMessage{
+				Type:      MessageTypeCallBusy,
+				ToUserID:  client.userID,
+				Timestamp: msg.Timestamp,
+			})
+		}
+	} else {
+		// 接收方离线 - 回复忙线/不可达
+		client.Send(&WebSocketMessage{
+			Type:      MessageTypeCallBusy,
+			ToUserID:  client.userID,
+			Timestamp: msg.Timestamp,
+			Metadata:  map[string]interface{}{"reason": "offline"},
+		})
+
+		// 如果是 Offer（来电），发推送通知
+		if msg.Type == MessageTypeCallOffer && h.pushManager != nil && h.pushManager.IsEnabled() {
+			go h.pushManager.SendMessageNotification(
+				msg.ToUserID,
+				"来电",
+				"[语音通话]",
+			)
+		}
+	}
+
+	logs.Debug("[WebSocket Hub] 通话信令: type=%s, from=%d, to=%d", msg.Type, msg.FromUserID, msg.ToUserID)
+}
+
 // broadcastMessage 广播消息（用于系统通知）
 func (h *Hub) broadcastMessage(msg *WebSocketMessage) {
 	h.clientsMu.RLock()
@@ -381,6 +432,15 @@ func (h *Hub) SendToUser(msg *WebSocketMessage) bool {
 		atomic.AddInt64(&h.stats.MessagesSent, 1)
 	}
 	return sent
+}
+
+// QueueOfflineNotification 将通知类消息（好友请求/接受/拒绝等）存入离线队列
+// 用户上线后会自动投递
+func (h *Hub) QueueOfflineNotification(userID int64, msg *WebSocketMessage) {
+	if h.offlineQueue != nil {
+		h.offlineQueue.Push(userID, msg)
+		atomic.AddInt64(&h.stats.MessagesQueued, 1)
+	}
 }
 
 // IsUserOnline 检查用户是否在线

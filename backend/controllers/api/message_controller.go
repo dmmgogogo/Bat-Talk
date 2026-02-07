@@ -677,6 +677,8 @@ func (c *MessageController) UploadFile() {
 		".ppt": true, ".pptx": true, ".txt": true, ".zip": true, ".rar": true,
 		".7z": true, ".mp3": true, ".mp4": true, ".mov": true, ".avi": true,
 		".csv": true, ".json": true, ".xml": true, ".html": true,
+		// 语音消息格式
+		".m4a": true, ".aac": true, ".webm": true, ".ogg": true, ".wav": true, ".opus": true,
 	}
 
 	if !allowedExts[ext] {

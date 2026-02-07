@@ -91,6 +91,36 @@ class MessageService {
     }
   }
 
+  /// 上传原始字节数据（Web 端语音消息专用）
+  ///
+  /// Web 端的 record 包返回 blob URL，无法可靠地通过 XFile 传递文件名，
+  /// 因此直接传 bytes + filename 绕过 XFile。
+  Future<Map<String, dynamic>> uploadBytes({
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    try {
+      final multipartFile = MultipartFile.fromBytes(
+        bytes,
+        filename: filename,
+      );
+      final formData = FormData.fromMap({'file': multipartFile});
+
+      final response = await _apiService.upload('/messages/upload', formData);
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>;
+        _logger.i('字节上传成功: ${data['name']}');
+        return data;
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('字节上传失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
   /// 根据消息类型生成会话列表预览文本
   ///
   /// 对于文本消息，解密后截取前 30 字符

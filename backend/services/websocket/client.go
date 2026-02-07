@@ -101,6 +101,13 @@ func (c *Client) ReadPump() {
 			// 正在输入状态
 			c.hub.handleTyping(c, &msg)
 
+		case MessageTypeCallOffer, MessageTypeCallAnswer,
+			MessageTypeCallICE, MessageTypeCallHangup,
+			MessageTypeCallRinging, MessageTypeCallBusy,
+			MessageTypeCallReject:
+			// WebRTC 通话信令 - 纯转发
+			c.hub.handleCallSignal(c, &msg)
+
 		default:
 			logs.Warn("[WebSocket] 未知消息类型: type=%s, user=%d", msg.Type, c.userID)
 		}

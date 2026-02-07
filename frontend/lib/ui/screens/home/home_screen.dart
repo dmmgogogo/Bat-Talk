@@ -15,6 +15,7 @@ import '../../../providers/group_provider.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../models/group_model.dart';
+import '../../../models/friend_model.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -43,6 +44,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _listenWebSocket();
+    _loadInitialFriendRequestCount();
+  }
+
+  /// 启动时从 API 拉取未读好友请求数量，防止离线期间丢失 WebSocket 通知
+  Future<void> _loadInitialFriendRequestCount() async {
+    try {
+      final requests = await ref.read(friendServiceProvider).getPendingRequests();
+      // 只统计收到的 pending 请求（不是自己发起的）
+      final receivedPending = requests
+          .where((r) => !r.isInitiator && r.status == FriendStatus.pending)
+          .length;
+      if (mounted && receivedPending > 0) {
+        setState(() {
+          _friendRequestUnread = receivedPending;
+        });
+      }
+    } catch (e) {
+      _logger.w('加载好友请求数量失败: $e');
+    }
   }
 
   @override

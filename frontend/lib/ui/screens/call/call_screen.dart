@@ -1,0 +1,357 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../services/call_service.dart';
+
+/// 语音通话界面
+class CallScreen extends StatefulWidget {
+  final int contactId;
+  final String contactName;
+  final String? contactAvatar;
+  final bool isOutgoing;
+
+  const CallScreen({
+    super.key,
+    required this.contactId,
+    required this.contactName,
+    this.contactAvatar,
+    required this.isOutgoing,
+  });
+
+  @override
+  State<CallScreen> createState() => _CallScreenState();
+}
+
+class _CallScreenState extends State<CallScreen>
+    with SingleTickerProviderStateMixin {
+  final CallService _callService = CallService();
+  CallState _callState = CallState.idle;
+  bool _isMuted = false;
+  bool _isSpeakerOn = false;
+  int _duration = 0;
+  Timer? _durationTimer;
+  StreamSubscription<CallStateEvent>? _stateSub;
+  late AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    )..repeat(reverse: true);
+
+    // 监听通话状态
+    _stateSub = _callService.stateStream.listen(_onCallStateChanged);
+
+    // 发起或准备接听
+    if (widget.isOutgoing) {
+      _callService.makeCall(widget.contactId);
+    }
+  }
+
+  @override
+  void dispose() {
+    _stateSub?.cancel();
+    _durationTimer?.cancel();
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  void _onCallStateChanged(CallStateEvent event) {
+    if (!mounted) return;
+
+    setState(() {
+      _callState = event.state;
+    });
+
+    if (event.state == CallState.connected) {
+      _startDurationTimer();
+    }
+
+    if (event.state == CallState.ended) {
+      _durationTimer?.cancel();
+      // 延迟关闭页面
+      Future.delayed(const Duration(seconds: 1), () {
+        if (mounted) Navigator.of(context).pop();
+      });
+    }
+  }
+
+  void _startDurationTimer() {
+    _durationTimer?.cancel();
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() {
+          _duration = _callService.callDuration;
+        });
+      }
+    });
+  }
+
+  String _formatDuration(int seconds) {
+    final min = seconds ~/ 60;
+    final sec = seconds % 60;
+    return '${min.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+  }
+
+  String _getStatusText() {
+    switch (_callState) {
+      case CallState.idle:
+        return '准备中...';
+      case CallState.outgoing:
+        return '正在呼叫...';
+      case CallState.incoming:
+        return '来电...';
+      case CallState.ringing:
+        return '对方振铃中...';
+      case CallState.connected:
+        return _formatDuration(_duration);
+      case CallState.ended:
+        return '通话结束';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A1328),
+      body: SafeArea(
+        child: Column(
+          children: [
+            // 顶部信息
+            const SizedBox(height: 60),
+
+            // 加密标识
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 14,
+                  color: Colors.greenAccent.withOpacity(0.7),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '端到端加密通话',
+                  style: TextStyle(
+                    color: Colors.greenAccent.withOpacity(0.7),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 40),
+
+            // 头像
+            AnimatedBuilder(
+              animation: _pulseController,
+              builder: (context, child) {
+                final isRinging = _callState == CallState.outgoing ||
+                    _callState == CallState.ringing ||
+                    _callState == CallState.incoming;
+                final scale = isRinging
+                    ? 1.0 + _pulseController.value * 0.08
+                    : 1.0;
+
+                return Transform.scale(
+                  scale: scale,
+                  child: Container(
+                    width: 120,
+                    height: 120,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          theme.colorScheme.primary.withOpacity(0.3),
+                          theme.colorScheme.secondary.withOpacity(0.3),
+                        ],
+                      ),
+                      border: Border.all(
+                        color: theme.colorScheme.secondary.withOpacity(0.3),
+                        width: 2,
+                      ),
+                    ),
+                    child: widget.contactAvatar != null
+                        ? ClipOval(
+                            child: Image.network(
+                              widget.contactAvatar!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => _buildAvatarText(theme),
+                            ),
+                          )
+                        : _buildAvatarText(theme),
+                  ),
+                );
+              },
+            ),
+
+            const SizedBox(height: 24),
+
+            // 联系人名称
+            Text(
+              widget.contactName,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 24,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            // 通话状态
+            Text(
+              _getStatusText(),
+              style: TextStyle(
+                color: _callState == CallState.connected
+                    ? Colors.greenAccent
+                    : Colors.white70,
+                fontSize: 16,
+              ),
+            ),
+
+            const Spacer(),
+
+            // 控制按钮
+            if (_callState == CallState.incoming)
+              _buildIncomingControls(theme)
+            else
+              _buildCallControls(theme),
+
+            const SizedBox(height: 60),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAvatarText(ThemeData theme) {
+    return Center(
+      child: Text(
+        widget.contactName.isNotEmpty
+            ? widget.contactName[0].toUpperCase()
+            : '?',
+        style: TextStyle(
+          color: theme.colorScheme.secondary,
+          fontSize: 48,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  /// 来电时的控制按钮（接听 + 拒绝）
+  Widget _buildIncomingControls(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 60),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          // 拒绝
+          _buildCircleButton(
+            icon: Icons.call_end,
+            color: Colors.red,
+            label: '拒绝',
+            size: 64,
+            onTap: () => _callService.rejectCall(),
+          ),
+          // 接听
+          _buildCircleButton(
+            icon: Icons.call,
+            color: Colors.green,
+            label: '接听',
+            size: 64,
+            onTap: () => _callService.answerCall(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 通话中的控制按钮
+  Widget _buildCallControls(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 40),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          // 静音
+          _buildCircleButton(
+            icon: _isMuted ? Icons.mic_off : Icons.mic,
+            color: _isMuted
+                ? Colors.white.withOpacity(0.3)
+                : Colors.white.withOpacity(0.1),
+            iconColor: _isMuted ? Colors.red : Colors.white,
+            label: '静音',
+            onTap: () {
+              _callService.toggleMute();
+              setState(() => _isMuted = !_isMuted);
+            },
+          ),
+          // 挂断
+          _buildCircleButton(
+            icon: Icons.call_end,
+            color: Colors.red,
+            label: '挂断',
+            size: 64,
+            onTap: () => _callService.hangup(),
+          ),
+          // 扬声器
+          _buildCircleButton(
+            icon: _isSpeakerOn ? Icons.volume_up : Icons.volume_down,
+            color: _isSpeakerOn
+                ? Colors.white.withOpacity(0.3)
+                : Colors.white.withOpacity(0.1),
+            iconColor: _isSpeakerOn ? Colors.blue : Colors.white,
+            label: '免提',
+            onTap: () {
+              _callService.toggleSpeaker();
+              setState(() => _isSpeakerOn = !_isSpeakerOn);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCircleButton({
+    required IconData icon,
+    required Color color,
+    required String label,
+    Color iconColor = Colors.white,
+    double size = 56,
+    required VoidCallback onTap,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color,
+            ),
+            child: Icon(icon, color: iconColor, size: size * 0.45),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          label,
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 12,
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,237 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../../../services/audio_service.dart';
+
+/// 语音录制按钮（点击开始录音）
+///
+/// 点击 → 通知父组件进入录音模式
+class VoiceRecorderButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const VoiceRecorderButton({super.key, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
+        ),
+        child: Icon(
+          Icons.mic,
+          color: theme.colorScheme.onSurfaceVariant,
+          size: 22,
+        ),
+      ),
+    );
+  }
+}
+
+/// 录音中的控制面板（替换整个输入栏）
+///
+/// 显示: [取消] ---- 🎙 00:11 ---- [发送]
+class VoiceRecordingPanel extends StatefulWidget {
+  final void Function(VoiceRecordResult result) onSend;
+  final VoidCallback onCancel;
+
+  const VoiceRecordingPanel({
+    super.key,
+    required this.onSend,
+    required this.onCancel,
+  });
+
+  @override
+  State<VoiceRecordingPanel> createState() => _VoiceRecordingPanelState();
+}
+
+class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
+    with SingleTickerProviderStateMixin {
+  final AudioService _audioService = AudioService();
+  int _duration = 0;
+  StreamSubscription<int>? _durationSub;
+  late AnimationController _pulseController;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    )..repeat(reverse: true);
+    _startRecording();
+  }
+
+  @override
+  void dispose() {
+    _durationSub?.cancel();
+    _pulseController.dispose();
+    // 如果组件销毁时还在录音，取消录音
+    if (_started && _audioService.isRecording) {
+      _audioService.cancelRecording();
+    }
+    super.dispose();
+  }
+
+  Future<void> _startRecording() async {
+    final ok = await _audioService.startRecording();
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法录音，请检查麦克风权限')),
+        );
+        widget.onCancel();
+      }
+      return;
+    }
+
+    _started = true;
+    _durationSub = _audioService.recordDurationStream.listen((d) {
+      if (mounted) setState(() => _duration = d);
+      // 最长 60 秒自动发送
+      if (d >= 60) _send();
+    });
+  }
+
+  Future<void> _send() async {
+    _durationSub?.cancel();
+    final result = await _audioService.stopRecording();
+    if (result != null) {
+      widget.onSend(result);
+    } else {
+      widget.onCancel();
+    }
+  }
+
+  Future<void> _cancel() async {
+    _durationSub?.cancel();
+    await _audioService.cancelRecording();
+    _started = false;
+    widget.onCancel();
+  }
+
+  String _formatDuration(int seconds) {
+    final min = seconds ~/ 60;
+    final sec = seconds % 60;
+    return '${min.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withOpacity(0.92),
+        border: Border(
+          top: BorderSide(
+            color: theme.colorScheme.secondary.withOpacity(0.15),
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            offset: const Offset(0, -2),
+            blurRadius: 18,
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            // 取消按钮
+            GestureDetector(
+              onTap: _cancel,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: theme.colorScheme.error.withOpacity(0.12),
+                ),
+                child: Icon(
+                  Icons.delete_outline,
+                  color: theme.colorScheme.error,
+                  size: 22,
+                ),
+              ),
+            ),
+
+            // 中间录音状态
+            Expanded(
+              child: AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, _) {
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // 脉冲红点
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: theme.colorScheme.error.withOpacity(
+                            0.5 + _pulseController.value * 0.5,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      // 计时器
+                      Text(
+                        _formatDuration(_duration),
+                        style: TextStyle(
+                          color: theme.colorScheme.onSurface,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+
+            // 发送按钮
+            GestureDetector(
+              onTap: _duration >= 1 ? _send : null,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: _duration >= 1
+                      ? LinearGradient(
+                          colors: [
+                            theme.colorScheme.secondary,
+                            theme.colorScheme.primary,
+                          ],
+                        )
+                      : null,
+                  color: _duration < 1
+                      ? theme.colorScheme.surfaceContainerHighest
+                      : null,
+                ),
+                child: Icon(
+                  Icons.send_rounded,
+                  color: _duration >= 1
+                      ? theme.colorScheme.onSecondary
+                      : theme.colorScheme.onSurfaceVariant.withOpacity(0.4),
+                  size: 22,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

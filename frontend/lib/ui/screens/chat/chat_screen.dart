@@ -20,8 +20,12 @@ import '../../../providers/auth_provider.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
+import '../../../services/audio_service.dart';
 import '../../theme/app_skin.dart';
 import 'image_viewer_screen.dart';
+import 'widgets/voice_recorder_button.dart';
+import 'widgets/voice_message_bubble.dart';
+import '../call/call_screen.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final int? conversationId; // 可选，如果有则使用
@@ -53,6 +57,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _isUploading = false;
   bool _isDownloading = false;
   bool _showEmojiPicker = false;
+  bool _isRecording = false;
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
 
@@ -298,6 +303,79 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// 发送语音消息
+  Future<void> _sendVoiceMessage(VoiceRecordResult record) async {
+    setState(() => _isUploading = true);
+    try {
+      // 1. 上传语音文件
+      final Map<String, dynamic> uploadResult;
+      final filename = 'voice_${DateTime.now().millisecondsSinceEpoch}';
+
+      if (kIsWeb) {
+        // Web 端：record 返回 blob URL，需要先用 Dio 读取 bytes 再上传
+        // 绕过 XFile，避免 blob URL 导致文件名丢失
+        final blobResponse = await Dio().get<List<int>>(
+          record.path,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        uploadResult = await _messageService.uploadBytes(
+          bytes: blobResponse.data!,
+          filename: '$filename.webm',
+        );
+      } else {
+        // 移动端：直接用文件路径上传
+        uploadResult = await _messageService.uploadMessageFile(
+          XFile(record.path, name: '$filename.m4a'),
+        );
+      }
+
+      // 2. 构建 JSON payload（包含 URL 和时长）
+      final payload = jsonEncode({
+        'url': uploadResult['url'],
+        'name': uploadResult['name'],
+        'size': uploadResult['size'],
+        'duration': record.duration,
+      });
+
+      // 3. 加密
+      final encryptedContent = await _signalService.encryptMessage(
+        plaintext: payload,
+        recipientUserId: widget.contactId,
+      );
+
+      // 4. 发送消息
+      final result = await _messageService.sendMessage(
+        recipientUserId: widget.contactId,
+        encryptedContent: encryptedContent,
+        messageType: AppConfig.messageTypeAudio,
+      );
+
+      // 5. 本地添加消息
+      final message = Message(
+        id: result['message_id'],
+        messageKey: result['message_key'],
+        senderUserId: ref.read(userIdProvider)!,
+        senderDeviceId: AppConfig.defaultDeviceId,
+        encryptedContent: encryptedContent,
+        messageType: AppConfig.messageTypeAudio,
+        isPreKeyMessage: false,
+        sentAt: result['sent_at'],
+        decryptedContent: payload,
+      );
+
+      _handleSentMessage(message, result);
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('发送语音失败: ${e.toString()}')),
+        );
+      }
+    } finally {
+      setState(() => _isUploading = false);
+    }
+  }
+
   /// 处理发送成功后的消息（共用逻辑）
   void _handleSentMessage(Message message, Map<String, dynamic> result) {
     if (widget.conversationId != null) {
@@ -525,6 +603,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   // ============= UI 构建 =============
 
   Widget _buildInputArea(ThemeData theme) {
+    // 录音模式：显示录音控制面板替换整个输入栏
+    if (_isRecording) {
+      return VoiceRecordingPanel(
+        onSend: (result) {
+          setState(() => _isRecording = false);
+          _sendVoiceMessage(result);
+        },
+        onCancel: () {
+          setState(() => _isRecording = false);
+        },
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface.withOpacity(0.92),
@@ -594,39 +685,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                // 发送按钮
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [
-                        theme.colorScheme.secondary,
-                        theme.colorScheme.primary,
-                      ],
-                    ),
-                  ),
-                  child: IconButton(
-                    icon: _isSending
-                        ? SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: theme.colorScheme.onSecondary,
-                            ),
-                          )
-                        : Icon(
-                            Icons.send_rounded,
-                            color: theme.colorScheme.onSecondary,
-                          ),
-                    onPressed: _isSending ? null : _sendMessage,
-                  ),
-                ),
+                // 发送按钮 / 语音录制按钮
+                _buildSendOrVoiceButton(theme),
               ],
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// 根据输入框内容切换发送按钮 / 语音录制按钮
+  Widget _buildSendOrVoiceButton(ThemeData theme) {
+    return ListenableBuilder(
+      listenable: _messageController,
+      builder: (context, _) {
+        final hasText = _messageController.text.trim().isNotEmpty;
+
+        if (hasText || _isSending) {
+          // 有文字时显示发送按钮
+          return Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [
+                  theme.colorScheme.secondary,
+                  theme.colorScheme.primary,
+                ],
+              ),
+            ),
+            child: IconButton(
+              icon: _isSending
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: theme.colorScheme.onSecondary,
+                      ),
+                    )
+                  : Icon(
+                      Icons.send_rounded,
+                      color: theme.colorScheme.onSecondary,
+                    ),
+              onPressed: _isSending ? null : _sendMessage,
+            ),
+          );
+        }
+
+        // 无文字时显示语音录制按钮
+        return VoiceRecorderButton(
+          onTap: () => setState(() => _isRecording = true),
+        );
+      },
     );
   }
 
@@ -698,6 +809,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ],
       ),
       actions: [
+        // 语音通话按钮
+        IconButton(
+          icon: const Icon(Icons.call),
+          tooltip: '语音通话',
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CallScreen(
+                  contactId: widget.contactId,
+                  contactName: widget.contactName,
+                  contactAvatar: widget.contactAvatar,
+                  isOutgoing: true,
+                ),
+              ),
+            );
+          },
+        ),
         IconButton(
           icon: const Icon(Icons.more_vert),
           onPressed: () {
@@ -1024,6 +1153,8 @@ class _MessageBubble extends StatelessWidget {
         return _buildImageContent(context, theme);
       case AppConfig.messageTypeFile:
         return _buildFileContent(context, theme);
+      case AppConfig.messageTypeAudio:
+        return _buildVoiceContent(context, theme);
       default:
         return _buildTextContent(theme);
     }
@@ -1068,6 +1199,23 @@ class _MessageBubble extends StatelessWidget {
           fontSize: 16,
         ),
       ),
+    );
+  }
+
+  /// 语音消息气泡
+  Widget _buildVoiceContent(BuildContext context, ThemeData theme) {
+    final payload = _parseMediaPayload();
+    final rawUrl = payload?['url'] as String?;
+    final duration = payload?['duration'] as int? ?? 0;
+
+    if (rawUrl == null) {
+      return _buildTextContent(theme); // fallback
+    }
+
+    return VoiceMessageBubble(
+      audioUrl: rawUrl,
+      duration: duration,
+      isMine: isMine,
     );
   }
 

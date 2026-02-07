@@ -22,6 +22,15 @@ const (
 	MessageTypeFriendAccepted MessageType = "friend_accepted" // 好友请求已接受通知
 	MessageTypeFriendRejected MessageType = "friend_rejected" // 好友请求已拒绝通知
 	MessageTypeGroupMessage   MessageType = "group_message"   // 群组消息通知
+
+	// WebRTC 通话信令类型
+	MessageTypeCallOffer   MessageType = "call_offer"   // 通话 SDP Offer
+	MessageTypeCallAnswer  MessageType = "call_answer"  // 通话 SDP Answer
+	MessageTypeCallICE     MessageType = "call_ice"     // ICE 候选
+	MessageTypeCallHangup  MessageType = "call_hangup"  // 挂断
+	MessageTypeCallRinging MessageType = "call_ringing" // 振铃
+	MessageTypeCallBusy    MessageType = "call_busy"    // 忙线
+	MessageTypeCallReject  MessageType = "call_reject"  // 拒接
 )
 
 // WebSocketMessage WebSocket 消息结构（传输层，不解密）

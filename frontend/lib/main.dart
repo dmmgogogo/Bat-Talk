@@ -12,6 +12,8 @@ import 'ui/theme/theme_skin_provider.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
+import 'services/call_service.dart';
+import 'ui/screens/call/incoming_call_overlay.dart';
 
 /// 全局导航键，用于在任何地方访问导航
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -146,6 +148,14 @@ class _AuthCheckState extends State<AuthCheck> {
         final wsService = WebSocketService();
         await wsService.connect();
         logger.i('WebSocket 自动连接成功');
+
+        // 初始化通话服务（监听来电信令）
+        final callService = CallService();
+        callService.initialize();
+
+        // 初始化来电弹窗管理器
+        IncomingCallManager().initialize(navigatorKey);
+        logger.i('通话服务已初始化');
       } catch (e) {
         logger.w('WebSocket 自动连接失败: $e');
       }
