@@ -12,7 +12,7 @@ class AppConfig {
   // 当前环境 - 修改这里可以切换环境
   // 开发时改为 AppEnvironment.development
   // 打正式包时改为 AppEnvironment.production
-  static const AppEnvironment currentEnvironment = AppEnvironment.development;
+  static const AppEnvironment currentEnvironment = AppEnvironment.production;
 
   // API 配置 - 基础 URL（不含 /api/v1）
   static String get baseUrl {
