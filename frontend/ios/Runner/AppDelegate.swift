@@ -15,24 +15,12 @@ import UserNotifications
   ) -> Bool {
     if let remoteNotification = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {
       pendingNotificationTap = parseNotificationData(remoteNotification)
+      NSLog("[Push] launchOptions remoteNotification: \(remoteNotification)")
+      NSLog("[Push] parsed initial payload: \(String(describing: pendingNotificationTap))")
     }
 
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().delegate = self
-      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
-        if let error = error {
-          NSLog("[Push] requestAuthorization error: \(error.localizedDescription)")
-        }
-        if granted {
-          DispatchQueue.main.async {
-            application.registerForRemoteNotifications()
-          }
-        }
-      }
-    } else {
-      let settings = UIUserNotificationSettings(types: [.alert, .badge, .sound], categories: nil)
-      application.registerUserNotificationSettings(settings)
-      application.registerForRemoteNotifications()
     }
 
     GeneratedPluginRegistrant.register(with: self)
@@ -46,6 +34,9 @@ import UserNotifications
           result("apns")
         case "getPushToken":
           result(self?.apnsTokenHex)
+        case "requestPushPermission":
+          self?.requestPushPermission()
+          result(true)
         case "getInitialNotificationTap":
           result(self?.consumePendingNotificationTap())
         default:
@@ -74,6 +65,14 @@ import UserNotifications
     super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 
+  override func applicationDidBecomeActive(_ application: UIApplication) {
+    application.applicationIconBadgeNumber = 0
+    if #available(iOS 10.0, *) {
+      UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+    super.applicationDidBecomeActive(application)
+  }
+
   @available(iOS 10.0, *)
   override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
@@ -90,8 +89,11 @@ import UserNotifications
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let payload = parseNotificationData(response.notification.request.content.userInfo)
+    NSLog("[Push] didReceive notification tap userInfo: \(response.notification.request.content.userInfo)")
+    NSLog("[Push] parsed tap payload: \(payload)")
     pendingNotificationTap = payload
     DispatchQueue.main.async { [weak self] in
+      UIApplication.shared.applicationIconBadgeNumber = 0
       self?.pushChannel?.invokeMethod("onNotificationTap", arguments: payload)
     }
     completionHandler()
@@ -105,18 +107,47 @@ import UserNotifications
 
   private func parseNotificationData(_ userInfo: [AnyHashable: Any]) -> [String: Any] {
     var data: [String: Any] = [:]
-    if let type = userInfo["type"] as? String {
+
+    let source: [AnyHashable: Any]
+    if let nested = userInfo["data"] as? [AnyHashable: Any] {
+      source = nested
+    } else {
+      source = userInfo
+    }
+
+    if let type = source["type"] as? String {
       data["type"] = type
     }
-    if let fromUserID = userInfo["from_user_id"] {
+    if let fromUserID = source["from_user_id"] {
       data["from_user_id"] = fromUserID
     }
-    if let conversationID = userInfo["conversation_id"] {
+    if let conversationID = source["conversation_id"] {
       data["conversation_id"] = conversationID
     }
-    if let fromUsername = userInfo["from_username"] as? String {
+    if let fromUsername = source["from_username"] as? String {
       data["from_username"] = fromUsername
     }
     return data
+  }
+
+  private func requestPushPermission() {
+    if #available(iOS 10.0, *) {
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
+        if let error = error {
+          NSLog("[Push] requestAuthorization error: \(error.localizedDescription)")
+        }
+        if granted {
+          DispatchQueue.main.async {
+            UIApplication.shared.registerForRemoteNotifications()
+          }
+        }
+      }
+    } else {
+      DispatchQueue.main.async {
+        let settings = UIUserNotificationSettings(types: [.alert, .badge, .sound], categories: nil)
+        UIApplication.shared.registerUserNotificationSettings(settings)
+        UIApplication.shared.registerForRemoteNotifications()
+      }
+    }
   }
 }

@@ -184,10 +184,12 @@ class GroupsScreen extends ConsumerWidget {
   void _showSearchDialog(BuildContext context, WidgetRef ref) {
     final text = AppText(ref.read(appLanguageProvider));
     final inviteCodeController = TextEditingController();
+    // 保存外层（页面级）context，dialog builder 内部的 context 会在 pop 后 unmounted
+    final parentContext = context;
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(text.t('groups_join_title')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -206,42 +208,44 @@ class GroupsScreen extends ConsumerWidget {
             const SizedBox(height: 8),
             Text(
               text.t('groups_invite_code_help'),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+              style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
                   ),
             ),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text(text.t('cancel')),
           ),
           FilledButton(
             onPressed: () async {
               final inviteCode = inviteCodeController.text.trim();
               if (inviteCode.isEmpty) {
-                showSnackBar(context, text.t('groups_enter_invite_code'));
+                showSnackBar(dialogContext, text.t('groups_enter_invite_code'));
                 return;
               }
 
-              Navigator.pop(context);
+              // 先关闭表单对话框
+              Navigator.pop(dialogContext);
 
               try {
-                showLoadingDialog(context, message: text.t('groups_join_loading'));
+                // 用外层 context 显示 loading（此 context 属于页面，不会因 dialog 关闭而 unmounted）
+                showLoadingDialog(parentContext, message: text.t('groups_join_loading'));
 
                 await ref.read(groupListProvider.notifier).joinGroupByInviteCode(
                       inviteCode,
                     );
 
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  showSnackBar(context, text.t('groups_join_success'));
+                if (parentContext.mounted) {
+                  Navigator.pop(parentContext); // 关闭 loading
+                  showSnackBar(parentContext, text.t('groups_join_success'));
                 }
               } catch (e) {
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  showErrorDialog(context, text.t('groups_join_failed'), e.toString());
+                if (parentContext.mounted) {
+                  Navigator.pop(parentContext); // 关闭 loading
+                  showErrorDialog(parentContext, text.t('groups_join_failed'), e.toString());
                 }
               }
             },

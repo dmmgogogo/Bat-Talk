@@ -35,6 +35,10 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getPushProvider" -> result.success("fcm")
+                    "requestPushPermission" -> {
+                        maybeRequestNotificationPermission()
+                        result.success(true)
+                    }
                     "getPushToken" -> {
                         FirebaseMessaging.getInstance().token
                             .addOnCompleteListener { task ->

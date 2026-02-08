@@ -35,6 +35,8 @@ class PushTokenService {
       return null;
     }
 
+    await _requestPushPermission();
+
     final provider = await _resolveProvider();
     final token = await _resolveToken();
     return PushRegistration(
@@ -66,6 +68,14 @@ class PushTokenService {
     } catch (e) {
       _logger.w('[PushToken] getPushToken not implemented: $e');
       return null;
+    }
+  }
+
+  Future<void> _requestPushPermission() async {
+    try {
+      await _channel.invokeMethod('requestPushPermission');
+    } catch (e) {
+      _logger.w('[PushToken] requestPushPermission not implemented: $e');
     }
   }
 }

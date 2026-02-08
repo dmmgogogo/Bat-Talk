@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +23,112 @@ import 'utils/debug_log_buffer.dart';
 
 /// 全局导航键，用于在任何地方访问导航
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+final _pushTapRouter = _PushTapRouter();
+
+class _PushTapRouter {
+  static const MethodChannel _channel = MethodChannel('secure_chat/push');
+  bool _initialized = false;
+  Map<String, dynamic>? _pendingPayload;
+  int _retryCount = 0;
+  static const int _maxRetry = 10;
+
+  void init() {
+    if (_initialized) return;
+    _initialized = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'onNotificationTap') return;
+      final args = call.arguments;
+      if (args is! Map) return;
+      final payload = args.map((key, value) => MapEntry('$key', value));
+      DebugLogBuffer.instance.add('[PushTap] onNotificationTap: $payload');
+      openFromPayload(payload);
+    });
+  }
+
+  Future<void> consumeInitialTap() async {
+    try {
+      final data =
+          await _channel.invokeMethod<dynamic>('getInitialNotificationTap');
+      if (data is! Map) return;
+      final payload = data.map((key, value) => MapEntry('$key', value));
+      DebugLogBuffer.instance.add('[PushTap] initial tap: $payload');
+      openFromPayload(payload);
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  void flushPending() {
+    final payload = _pendingPayload;
+    if (payload == null) return;
+    DebugLogBuffer.instance.add('[PushTap] flush pending: $payload');
+    if (_open(payload)) {
+      _pendingPayload = null;
+      _retryCount = 0;
+      return;
+    }
+    _retryFlush();
+  }
+
+  void _retryFlush() {
+    if (_pendingPayload == null) return;
+    if (_retryCount >= _maxRetry) {
+      DebugLogBuffer.instance.add('[PushTap] give up pending payload');
+      return;
+    }
+    _retryCount++;
+    Future<void>.delayed(const Duration(milliseconds: 300), flushPending);
+  }
+
+  void openFromPayload(Map<String, dynamic> payload) {
+    if (!_open(payload)) {
+      _pendingPayload = payload;
+      _retryCount = 0;
+      _retryFlush();
+    }
+  }
+
+  bool _open(Map<String, dynamic> payload) {
+    final box = Hive.box(AppConfig.userBox);
+    final token = box.get('token');
+    if (token == null || token.toString().isEmpty) return false;
+
+    final type = payload['type']?.toString();
+    final isMessage =
+        type == null || type.isEmpty || type == 'message' || type == 'chat';
+    if (!isMessage) return false;
+
+    final contactId = _asInt(payload['from_user_id']);
+    if (contactId == null || contactId <= 0) return false;
+
+    final conversationId = _asInt(payload['conversation_id']);
+    final contactName =
+        payload['from_username']?.toString().trim().isNotEmpty == true
+            ? payload['from_username'].toString()
+            : 'User $contactId';
+
+    final nav = navigatorKey.currentState;
+    if (nav == null) return false;
+
+    nav.push(
+      MaterialPageRoute(
+        builder: (context) => ChatScreen(
+          conversationId: conversationId,
+          contactId: contactId,
+          contactName: contactName,
+        ),
+      ),
+    );
+    return true;
+  }
+
+  int? _asInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+}
 
 void main() {
   // 通过 Zone 拦截所有 print() 输出，写入内存日志缓冲区
@@ -65,11 +173,46 @@ void main() {
   );
 }
 
-class SecureChatApp extends ConsumerWidget {
+class SecureChatApp extends ConsumerStatefulWidget {
   const SecureChatApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SecureChatApp> createState() => _SecureChatAppState();
+}
+
+class _SecureChatAppState extends ConsumerState<SecureChatApp>
+    with WidgetsBindingObserver {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _pushTapRouter.flushPending();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _pushTapRouter.init();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pushTapRouter.flushPending();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _pushTapRouter.flushPending();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final skin = ref.watch(appThemeSkinProvider);
     final language = ref.watch(appLanguageProvider);
 
@@ -132,28 +275,19 @@ class AuthCheck extends StatefulWidget {
 
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
-  static const MethodChannel _pushChannel = MethodChannel('secure_chat/push');
-  bool _pushHandlerBound = false;
 
   @override
   void initState() {
     super.initState();
-    _bindPushTapHandler();
     _initializeApp();
-  }
-
-  @override
-  void dispose() {
-    if (_pushHandlerBound) {
-      _pushChannel.setMethodCallHandler(null);
-      _pushHandlerBound = false;
-    }
-    super.dispose();
   }
 
   Future<void> _initializeApp() async {
     final startedAt = DateTime.now();
     final logger = createLogger();
+
+    await _warmUpLocalNetworkPermission(logger);
+
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     final userId = box.get('user_id');
@@ -197,7 +331,10 @@ class _AuthCheckState extends State<AuthCheck> {
 
     if (isLoggedIn) {
       // 冷启动场景：用户点击通知启动 App
-      _consumeInitialPushTap();
+      _pushTapRouter.consumeInitialTap();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _pushTapRouter.flushPending();
+      });
     }
 
     // ── 阶段2：延迟初始化（UI 已显示，后台完成网络连接） ──
@@ -209,71 +346,23 @@ class _AuthCheckState extends State<AuthCheck> {
     }
   }
 
-  void _bindPushTapHandler() {
-    _pushChannel.setMethodCallHandler((call) async {
-      if (call.method != 'onNotificationTap') return;
-      final args = call.arguments;
-      if (args is! Map) return;
-      final payload = args.map((key, value) => MapEntry('$key', value));
-      _openChatFromPushPayload(payload);
-    });
-    _pushHandlerBound = true;
-  }
+  Future<void> _warmUpLocalNetworkPermission(Logger logger) async {
+    if (kIsWeb || !Platform.isIOS || AppConfig.isProduction) {
+      return;
+    }
 
-  Future<void> _consumeInitialPushTap() async {
     try {
-      final data =
-          await _pushChannel.invokeMethod<dynamic>('getInitialNotificationTap');
-      if (data is! Map) return;
-      final payload = data.map((key, value) => MapEntry('$key', value));
-      _openChatFromPushPayload(payload);
-    } catch (_) {
-      // ignore
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 2);
+      final req = await client.getUrl(Uri.parse(AppConfig.baseUrl));
+      req.followRedirects = false;
+      final resp = await req.close();
+      await resp.drain();
+      client.close(force: true);
+      logger.i('已触发本地网络权限探测');
+    } catch (e) {
+      logger.i('本地网络权限探测完成: $e');
     }
-  }
-
-  void _openChatFromPushPayload(Map<String, dynamic> payload) {
-    final box = Hive.box(AppConfig.userBox);
-    final token = box.get('token');
-    if (token == null || token.toString().isEmpty) {
-      return;
-    }
-
-    final type = payload['type']?.toString() ?? '';
-    if (type != 'message') {
-      return;
-    }
-
-    final contactId = _asInt(payload['from_user_id']);
-    if (contactId == null || contactId <= 0) {
-      return;
-    }
-    final conversationId = _asInt(payload['conversation_id']);
-    final contactName =
-        payload['from_username']?.toString().trim().isNotEmpty == true
-            ? payload['from_username'].toString()
-            : 'User $contactId';
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final nav = navigatorKey.currentState;
-      if (nav == null) return;
-      nav.push(
-        MaterialPageRoute(
-          builder: (context) => ChatScreen(
-            conversationId: conversationId,
-            contactId: contactId,
-            contactName: contactName,
-          ),
-        ),
-      );
-    });
-  }
-
-  int? _asInt(dynamic value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    if (value is String) return int.tryParse(value);
-    return null;
   }
 
   /// 延迟初始化：WebSocket 连接、通话服务（不阻塞 UI 渲染）
