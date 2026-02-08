@@ -13,6 +13,7 @@ import (
 type Manager struct {
 	enabled      bool
 	apnsService  *APNsService
+	fcmService   *FCMService
 	jpushService *JPushService
 }
 
@@ -42,13 +43,21 @@ func InitPushManager(config *PushConfig) error {
 		return err
 	}
 
+	// 初始化 FCM 推送服务
+	fcmService, err := NewFCMService(config)
+	if err != nil {
+		logs.Error("[Push] FCM 服务初始化失败: %v", err)
+		return err
+	}
+
 	globalManager = &Manager{
 		enabled:      true,
 		apnsService:  apnsService,
+		fcmService:   fcmService,
 		jpushService: jpushService,
 	}
 
-	logs.Info("[Push] 推送服务初始化成功 (APNs: %v, JPush: %v)", apnsService.IsEnabled(), jpushService.IsEnabled())
+	logs.Info("[Push] 推送服务初始化成功 (APNs: %v, FCM: %v, JPush: %v)", apnsService.IsEnabled(), fcmService.IsEnabled(), jpushService.IsEnabled())
 	return nil
 }
 
@@ -156,13 +165,10 @@ func (m *Manager) sendToDeviceRecord(device *auth.Device, title, body string, da
 		}
 		return fmt.Errorf("JPush 服务未启用")
 	case PushProviderFCM:
-		// 预留 FCM 通道：当前代码库尚未接入 FCM provider
-		// 暂时降级到 JPush，便于 Android 先跑通双通道数据模型
-		logs.Warn("[Push] FCM provider 未接入，device=%s 降级走 JPush", device.DeviceID)
-		if m.jpushService != nil && m.jpushService.IsEnabled() {
-			return m.jpushService.SendNotification(device.PushToken, title, body, data)
+		if m.fcmService != nil && m.fcmService.IsEnabled() {
+			return m.fcmService.SendNotification(device.PushToken, title, body, data)
 		}
-		return fmt.Errorf("FCM 未接入且 JPush 未启用")
+		return fmt.Errorf("FCM 服务未启用")
 	default:
 		return fmt.Errorf("不支持的推送通道: %s", provider)
 	}

@@ -35,6 +35,11 @@ type PushConfig struct {
 	JPushEnabled      bool   `json:"jpush_enabled"`
 	JPushAppKey       string `json:"jpush_app_key"`
 	JPushMasterSecret string `json:"jpush_master_secret"`
+
+	// Firebase Cloud Messaging 配置（HTTP v1）
+	FCMEnabled            bool   `json:"fcm_enabled"`
+	FCMProjectID          string `json:"fcm_project_id"`
+	FCMServiceAccountPath string `json:"fcm_service_account_path"`
 }
 
 // DeviceType 设备类型

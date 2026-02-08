@@ -104,6 +104,10 @@ frontend/coverage/
 .env.local
 .env.*.local
 
+# Push credentials
+backend/conf/android/*.json
+backend/conf/ios/*.p8
+
 # Docker
 *.pid
 
@@ -122,3 +126,4 @@ backend/secure-chat
 backend/setup_database.sh
 backend/secure-chat
 backend/deploy_prod.sh
+frontend/android/app/google-services.json

@@ -240,7 +240,10 @@ class AudioService {
       if (!kIsWeb) {
         final dir = await getTemporaryDirectory();
         final cacheKey = originalUrl.hashCode.toRadixString(16);
-        final cacheFile = File('${dir.path}/dec_voice_$cacheKey');
+        // 从 URL 提取扩展名（iOS AVPlayer 需要正确扩展名才能识别格式）
+        final urlPath = Uri.tryParse(url)?.path ?? url;
+        final ext = urlPath.contains('.') ? urlPath.substring(urlPath.lastIndexOf('.')) : '.m4a';
+        final cacheFile = File('${dir.path}/dec_voice_$cacheKey$ext');
         if (await cacheFile.exists()) {
           playPath = cacheFile.path;
         } else {

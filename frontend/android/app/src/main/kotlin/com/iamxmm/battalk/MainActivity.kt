@@ -1,4 +1,4 @@
-package com.example.frontend
+package com.iamxmm.battalk
 
 import io.flutter.embedding.android.FlutterActivity
 

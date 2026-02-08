@@ -78,6 +78,11 @@ func InitPushService() {
 		JPushEnabled:      web.AppConfig.DefaultBool("push::jpush_enabled", false),
 		JPushAppKey:       web.AppConfig.DefaultString("push::jpush_app_key", ""),
 		JPushMasterSecret: web.AppConfig.DefaultString("push::jpush_master_secret", ""),
+
+		// FCM 配置（HTTP v1）
+		FCMEnabled:            web.AppConfig.DefaultBool("push::fcm_enabled", false),
+		FCMProjectID:          web.AppConfig.DefaultString("push::fcm_project_id", ""),
+		FCMServiceAccountPath: web.AppConfig.DefaultString("push::fcm_service_account_path", ""),
 	}
 
 	if err := push.InitPushManager(config); err != nil {

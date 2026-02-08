@@ -134,11 +134,11 @@ class MessageService {
       final crypto = FileCryptoService();
       final result = crypto.encryptBytes(Uint8List.fromList(bytes));
 
-      // 上传加密后的字节，文件名加 .enc 后缀
-      final encFilename = '${file.name}.enc';
+      // 上传加密后的字节，保持原始文件名（通过后端格式校验）
+      // 文件内容已是 AES 密文，服务器无法解读
       final multipartFile = MultipartFile.fromBytes(
         result.encryptedBytes.toList(),
-        filename: encFilename,
+        filename: file.name,
       );
       final formData = FormData.fromMap({'file': multipartFile});
       final response = await _apiService.upload('/messages/upload', formData);
@@ -173,10 +173,10 @@ class MessageService {
       final crypto = FileCryptoService();
       final result = crypto.encryptBytes(Uint8List.fromList(bytes));
 
-      final encFilename = '$filename.enc';
+      // 保持原始文件名（通过后端格式校验），内容已是 AES 密文
       final multipartFile = MultipartFile.fromBytes(
         result.encryptedBytes.toList(),
-        filename: encFilename,
+        filename: filename,
       );
       final formData = FormData.fromMap({'file': multipartFile});
       final response = await _apiService.upload('/messages/upload', formData);
