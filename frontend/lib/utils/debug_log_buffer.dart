@@ -1,8 +1,12 @@
 import 'dart:collection';
+import 'package:logger/logger.dart';
 
 /// 内存环形日志缓冲区
 ///
-/// 在 main() 中通过 Zone 拦截所有 print() 输出并存入缓冲区，
+/// 两种方式捕获日志（双保险）：
+/// 1. Zone 拦截 print()（debug 模式有效）
+/// 2. 自定义 LogOutput 直接写入（profile/release 模式也有效）
+///
 /// 真机上可通过 DebugLogScreen 查看。
 class DebugLogBuffer {
   DebugLogBuffer._();
@@ -91,4 +95,38 @@ class LogEntry {
   final String message;
 
   const LogEntry({required this.time, required this.message});
+}
+
+/// 自定义 LogOutput：同时写控制台 + 内存缓冲区
+///
+/// 用法：在 main() 中调用 `BufferedLogOutput.install()` 即可。
+/// 之后所有 `Logger()` 创建的实例都会自动使用此 Output。
+class BufferedLogOutput extends LogOutput {
+  BufferedLogOutput._();
+  static final BufferedLogOutput _instance = BufferedLogOutput._();
+
+  /// 安装：让后续所有 Logger() 实例使用此 Output
+  ///
+  /// 通过替换 Logger 的默认构造行为实现。
+  /// 返回 LogOutput 实例，可传给 Logger(output: ...)。
+  static LogOutput get instance => _instance;
+
+  @override
+  void output(OutputEvent event) {
+    for (final line in event.lines) {
+      // 1. 正常输出到控制台（flutter run / Xcode 可见）
+      // ignore: avoid_print
+      print(line);
+      // 2. 写入内存缓冲区（真机 App 内可见）
+      DebugLogBuffer.instance.add(line);
+    }
+  }
+}
+
+/// 创建带缓冲输出的 Logger（替代直接 Logger()）
+///
+/// 用法：将所有 `Logger()` 替换为 `createLogger()`
+/// 或者在构造时指定 `Logger(output: BufferedLogOutput.instance)`
+Logger createLogger() {
+  return Logger(output: BufferedLogOutput.instance);
 }

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
 import 'websocket_service.dart';
@@ -21,7 +22,7 @@ import 'websocket_service.dart';
 ///   * 2203: TOKEN_PARSE_ERROR (Token 解析失败)
 class ApiService {
   late final Dio _dio;
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final ApiService _instance = ApiService._internal();
 
   factory ApiService() => _instance;

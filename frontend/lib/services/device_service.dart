@@ -1,11 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import 'api_service.dart';
 
 /// 设备管理服务
 class DeviceService {
   final ApiService _apiService = ApiService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final DeviceService _instance = DeviceService._internal();
 
   factory DeviceService() => _instance;

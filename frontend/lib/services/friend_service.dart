@@ -1,11 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../models/friend_model.dart';
 import 'api_service.dart';
 
 class FriendService {
   final ApiService _apiService = ApiService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
 
   /// 发送好友请求（通过用户ID）
   Future<void> sendFriendRequest({

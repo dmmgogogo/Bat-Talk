@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'websocket_service.dart';
 
@@ -40,7 +41,7 @@ class CallStateEvent {
 
 /// WebRTC 语音通话服务
 class CallService {
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final CallService _instance = CallService._internal();
   factory CallService() => _instance;
   CallService._internal();

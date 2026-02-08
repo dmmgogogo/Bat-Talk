@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
@@ -10,7 +11,7 @@ import 'websocket_service.dart';
 class AuthService {
   final ApiService _apiService = ApiService();
   final SignalProtocolService _signalService = SignalProtocolService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final AuthService _instance = AuthService._internal();
 
   factory AuthService() => _instance;

@@ -4,7 +4,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:logger/logger.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
@@ -20,27 +19,29 @@ import 'utils/debug_log_buffer.dart';
 /// 全局导航键，用于在任何地方访问导航
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-
-  // 初始化 Hive 本地存储
-  await Hive.initFlutter();
-
-  // 打开必要的 Box（包括加密密钥和会话缓存，确保刷新后数据不丢失）
-  await Hive.openBox(AppConfig.userBox);
-  await Hive.openBox(AppConfig.settingsBox);
-  await Hive.openBox(AppConfig.keysBox);
-  await Hive.openBox(AppConfig.sessionsBox);
-
-  // 初始化日期格式化（多语言）
-  await initializeDateFormatting('en_US', null);
-  await initializeDateFormatting('zh_CN', null);
-  await initializeDateFormatting('ja_JP', null);
-
+void main() {
   // 通过 Zone 拦截所有 print() 输出，写入内存日志缓冲区
-  // 这样真机上也能通过 App 内调试日志查看器看到全部日志
+  // 所有初始化代码都必须在 Zone 内部，确保 Flutter 引擎绑定在自定义 Zone
   runZonedGuarded(
-    () {
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+
+      // 初始化 Hive 本地存储
+      await Hive.initFlutter();
+
+      // 打开必要的 Box（包括加密密钥和会话缓存，确保刷新后数据不丢失）
+      await Hive.openBox(AppConfig.userBox);
+      await Hive.openBox(AppConfig.settingsBox);
+      await Hive.openBox(AppConfig.keysBox);
+      await Hive.openBox(AppConfig.sessionsBox);
+
+      // 初始化日期格式化（多语言）
+      await initializeDateFormatting('en_US', null);
+      await initializeDateFormatting('zh_CN', null);
+      await initializeDateFormatting('ja_JP', null);
+
+      DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
+
       runApp(
         const ProviderScope(
           child: SecureChatApp(),
@@ -137,7 +138,7 @@ class _AuthCheckState extends State<AuthCheck> {
 
   Future<void> _initializeApp() async {
     final startedAt = DateTime.now();
-    final logger = Logger();
+    final logger = createLogger();
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     final userId = box.get('user_id');

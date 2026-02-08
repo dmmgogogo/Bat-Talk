@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
+import '../../../utils/debug_log_buffer.dart';
 import '../../../models/friend_model.dart';
 import '../../../services/call_service.dart';
 import '../../../services/friend_service.dart';
@@ -18,7 +19,7 @@ class IncomingCallManager {
 
   final CallService _callService = CallService();
   final RingtoneService _ringtoneService = RingtoneService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   StreamSubscription<CallStateEvent>? _sub;
   bool _isShowing = false;
 

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:hive/hive.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../models/message_model.dart';
 import '../models/conversation_model.dart';
@@ -13,7 +14,7 @@ import 'signal_protocol_service.dart';
 class MessageService {
   final ApiService _apiService = ApiService();
   final SignalProtocolService _signalService = SignalProtocolService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final MessageService _instance = MessageService._internal();
 
   factory MessageService() => _instance;

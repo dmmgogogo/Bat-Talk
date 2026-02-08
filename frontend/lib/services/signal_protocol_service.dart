@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'key_service.dart';
 
@@ -20,7 +21,7 @@ import 'key_service.dart';
 /// 密钥永远不离开设备，服务器只存储公钥
 class SignalProtocolService {
   final KeyService _keyService = KeyService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
 
   /// X25519 ECDH 算法
   final _x25519 = X25519();

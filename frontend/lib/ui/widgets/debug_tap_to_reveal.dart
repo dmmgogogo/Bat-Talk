@@ -34,7 +34,7 @@ class DebugTapToReveal extends StatefulWidget {
   /// 达到次数后的回调
   final VoidCallback onUnlocked;
 
-  /// 接近解锁时是否显示倒计时提示（剩余 3 次开始）
+  /// 接近解锁时是否显示倒计时提示（剩余 3 次开始），默认关闭更隐蔽
   final bool showCountdownHint;
 
   /// 被包裹的子 Widget
@@ -45,7 +45,7 @@ class DebugTapToReveal extends StatefulWidget {
     this.requiredTaps = 10,
     this.timeout = const Duration(seconds: 2),
     this.cooldown = const Duration(seconds: 3),
-    this.showCountdownHint = true,
+    this.showCountdownHint = false,
     required this.onUnlocked,
     required this.child,
   });

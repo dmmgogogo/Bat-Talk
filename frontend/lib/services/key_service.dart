@@ -2,13 +2,14 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
 
 /// 密钥管理服务（Signal Protocol 密钥）
 class KeyService {
   final ApiService _apiService = ApiService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final KeyService _instance = KeyService._internal();
 
   factory KeyService() => _instance;

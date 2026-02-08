@@ -1,11 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../models/group_model.dart';
 import 'api_service.dart';
 
 class GroupService {
   final ApiService _apiService = ApiService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
 
   /// 创建群组
   Future<int> createGroup({

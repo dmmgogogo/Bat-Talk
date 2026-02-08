@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/app_config.dart';
 
@@ -94,7 +95,7 @@ class WsMessage {
 
 /// WebSocket 服务 - 实时消息通信
 class WebSocketService {
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
 
   static final WebSocketService _instance = WebSocketService._internal();
   factory WebSocketService() => _instance;

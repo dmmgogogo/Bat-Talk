@@ -21,21 +21,18 @@ class AppConfig {
       return 'https://bat-talk.example.com';
     }
 
-    // 开发环境
-    if (kDebugMode) {
-      if (kIsWeb) {
-        return 'http://localhost:8080';
-      }
-      if (Platform.isIOS) {
-        // return 'http://192.168.64.1:8080';
-        return 'http://192.168.1.100:8080';
-      }
-      if (Platform.isAndroid) {
-        return 'http://10.0.2.2:8080';
-      }
+    // 开发环境 - 根据 currentEnvironment 判断，不依赖 kDebugMode
+    // 这样 flutter run --profile 也能连测试服
+    if (kIsWeb) {
       return 'http://localhost:8080';
     }
-    return 'https://bat-talk.example.com';
+    if (!kIsWeb && Platform.isIOS) {
+      return 'http://192.168.1.100:8080';
+    }
+    if (!kIsWeb && Platform.isAndroid) {
+      return 'http://10.0.2.2:8080';
+    }
+    return 'http://localhost:8080';
   }
 
   // 获取环境名称（用于调试）

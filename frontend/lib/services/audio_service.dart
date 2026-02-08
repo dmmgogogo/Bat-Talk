@@ -3,12 +3,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 /// 语音录制和播放服务
 class AudioService {
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final AudioService _instance = AudioService._internal();
   factory AudioService() => _instance;
   AudioService._internal();

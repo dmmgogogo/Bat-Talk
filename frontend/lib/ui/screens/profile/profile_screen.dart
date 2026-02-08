@@ -148,6 +148,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   Center(
                     child: DebugTapToReveal(
                       requiredTaps: 10,
+                      showCountdownHint: false,
                       onUnlocked: () {
                         Navigator.push(
                           context,

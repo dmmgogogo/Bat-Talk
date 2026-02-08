@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:logger/logger.dart';
+import '../../../utils/debug_log_buffer.dart';
 import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../groups/groups_screen.dart';
@@ -28,7 +28,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _currentIndex = 0;
   StreamSubscription<WsMessage>? _wsSubscription;
   final _signalService = SignalProtocolService();
-  final _logger = Logger();
+  final _logger = createLogger();
 
   /// 总未读消息数
   int _totalUnread = 0;

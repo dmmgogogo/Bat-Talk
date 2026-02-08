@@ -1,12 +1,13 @@
 import 'package:dio/dio.dart';
 import 'package:logger/logger.dart';
+import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
 
 /// Session 会话管理服务
 class SessionService {
   final ApiService _apiService = ApiService();
-  final Logger _logger = Logger();
+  final Logger _logger = createLogger();
   static final SessionService _instance = SessionService._internal();
 
   factory SessionService() => _instance;
