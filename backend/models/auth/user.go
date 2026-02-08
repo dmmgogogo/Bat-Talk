@@ -42,6 +42,7 @@ type Device struct {
 	DeviceID   string     `orm:"column(device_id);size(100);unique" json:"device_id"`
 	DeviceName string     `orm:"column(device_name);size(100);null" json:"device_name"`
 	DeviceType string     `orm:"column(device_type);size(50);null" json:"device_type"` // ios, android
+	PushProvider string   `orm:"column(push_provider);size(20);default(auto)" json:"push_provider"` // apns, fcm, jpush, auto
 	PushToken  string     `orm:"column(push_token);size(500);null" json:"push_token"`  // APNs/FCM/JPush token
 	IsActive   bool       `orm:"column(is_active);default(true)" json:"is_active"`
 	CreatedAt  time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
@@ -240,8 +241,9 @@ func MarkSMSCodeAsUsed(smsCodeID int64) error {
 // ==================== Device 业务方法 ====================
 
 // RegisterOrUpdateDevice 注册或更新设备
-func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, pushToken string) (*Device, error) {
+func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
 	o := orm.NewOrm()
+	pushProvider = normalizePushProvider(deviceType, pushProvider)
 
 	device := &Device{}
 	err := o.QueryTable(new(Device).TableName()).
@@ -257,6 +259,7 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 			DeviceID:   deviceID,
 			DeviceName: deviceName,
 			DeviceType: deviceType,
+			PushProvider: pushProvider,
 			PushToken:  pushToken,
 			IsActive:   true,
 			CreatedAt:  now,
@@ -278,12 +281,13 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 	device.UserID = userID
 	device.DeviceName = deviceName
 	device.DeviceType = deviceType
+	device.PushProvider = pushProvider
 	device.PushToken = pushToken
 	device.IsActive = true
 	device.UpdatedAt = now
 	device.LastSeenAt = &now
 
-	_, err = o.Update(device, "UserID", "DeviceName", "DeviceType", "PushToken", "IsActive", "UpdatedAt", "LastSeenAt")
+	_, err = o.Update(device, "UserID", "DeviceName", "DeviceType", "PushProvider", "PushToken", "IsActive", "UpdatedAt", "LastSeenAt")
 	if err != nil {
 		return nil, err
 	}
@@ -326,17 +330,36 @@ func GetUserDevices(userID int64) ([]*Device, error) {
 }
 
 // UpdateDevicePushToken 更新设备推送 token
-func UpdateDevicePushToken(deviceID, pushToken string) error {
+func UpdateDevicePushToken(deviceID, pushProvider, pushToken string) error {
 	o := orm.NewOrm()
+	params := orm.Params{
+		"push_token": pushToken,
+		"updated_at": time.Now(),
+	}
+	if pushProvider != "" {
+		params["push_provider"] = pushProvider
+	}
 
 	_, err := o.QueryTable(new(Device).TableName()).
 		Filter("device_id", deviceID).
-		Update(orm.Params{
-			"push_token": pushToken,
-			"updated_at": time.Now(),
-		})
+		Update(params)
 
 	return err
+}
+
+func normalizePushProvider(deviceType, pushProvider string) string {
+	provider := strings.ToLower(strings.TrimSpace(pushProvider))
+	if provider == "" || provider == "auto" {
+		switch strings.ToLower(strings.TrimSpace(deviceType)) {
+		case "ios":
+			return "apns"
+		case "android":
+			return "fcm"
+		default:
+			return "auto"
+		}
+	}
+	return provider
 }
 
 // UpdateDeviceLastSeen 更新设备最后活跃时间

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"strings"
+
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/beego/beego/v2/core/validation"
 
@@ -34,6 +36,15 @@ func (c *DeviceController) RegisterDevice() {
 		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_device_type"))
 		return
 	}
+	req.PushProvider = strings.ToLower(strings.TrimSpace(req.PushProvider))
+	if req.PushProvider != "" &&
+		req.PushProvider != "auto" &&
+		req.PushProvider != "apns" &&
+		req.PushProvider != "fcm" &&
+		req.PushProvider != "jpush" {
+		c.Error(conf.PARAMS_ERROR, "invalid push provider")
+		return
+	}
 
 	// 获取当前登录用户 ID
 	userID := c.GetCurrentUserID()
@@ -44,6 +55,7 @@ func (c *DeviceController) RegisterDevice() {
 		req.DeviceID,
 		req.DeviceName,
 		req.DeviceType,
+		req.PushProvider,
 		req.PushToken,
 	)
 	if err != nil {
@@ -57,6 +69,7 @@ func (c *DeviceController) RegisterDevice() {
 		DeviceID:   device.DeviceID,
 		DeviceName: device.DeviceName,
 		DeviceType: device.DeviceType,
+		PushProvider: device.PushProvider,
 		IsActive:   device.IsActive,
 		CreatedAt:  device.CreatedAt.Unix(),
 	}
@@ -80,8 +93,18 @@ func (c *DeviceController) UpdatePushToken() {
 		return
 	}
 
+	req.PushProvider = strings.ToLower(strings.TrimSpace(req.PushProvider))
+	if req.PushProvider != "" &&
+		req.PushProvider != "auto" &&
+		req.PushProvider != "apns" &&
+		req.PushProvider != "fcm" &&
+		req.PushProvider != "jpush" {
+		c.Error(conf.PARAMS_ERROR, "invalid push provider")
+		return
+	}
+
 	// 更新推送 token
-	err := auth.UpdateDevicePushToken(req.DeviceID, req.PushToken)
+	err := auth.UpdateDevicePushToken(req.DeviceID, req.PushProvider, req.PushToken)
 	if err != nil {
 		logs.Error("[UpdatePushToken] 更新推送 token 失败: %v", err)
 		c.Error(conf.SERVER_ERROR, c.Tr("api.operation_failed"))

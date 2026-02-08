@@ -43,6 +43,14 @@ const (
 	DeviceTypeAndroid = "android"
 )
 
+// PushProvider 推送通道
+const (
+	PushProviderAuto  = "auto"
+	PushProviderAPNS  = "apns"
+	PushProviderFCM   = "fcm"
+	PushProviderJPush = "jpush"
+)
+
 // PushPriority 推送优先级
 const (
 	PriorityHigh   = 10 // 高优先级（立即送达）
