@@ -301,19 +301,18 @@ class _AuthCheckState extends State<AuthCheck> {
       await signalService.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
 
-      // 检查本地是否已有密钥对
+      // 检查本地是否已有密钥对（按 环境+userId 隔离存储）
       final keysBox = Hive.box(AppConfig.keysBox);
-      final hasKeyPair = keysBox.get('local_keypair') != null;
+      final envPrefix = AppConfig.currentEnvironment == AppEnvironment.production ? 'prod' : 'dev';
+      final hasKeyPair = keysBox.get('${envPrefix}_u${userId}_local_keypair') != null;
 
       if (!hasKeyPair) {
-        // 首次使用：只生成身份密钥对并上传，PreKey 延迟到后台生成
-        logger.i('未检测到本地密钥对，生成新的 X25519 密钥对...');
-        final sessionsBox = Hive.box(AppConfig.sessionsBox);
-        await sessionsBox.clear();
+        // 首次使用：只生成身份密钥对并上传
+        logger.i('未检测到本地密钥对 (user=$userId)，生成新的 X25519 密钥对...');
         await signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
         logger.i('X25519 密钥对已生成并上传公钥到服务器');
       } else {
-        logger.i('加密服务初始化成功（密钥对已存在）');
+        logger.i('加密服务初始化成功（密钥对已存在, user=$userId）');
       }
     }
 

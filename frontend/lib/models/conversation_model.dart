@@ -1,5 +1,5 @@
 import 'package:hive/hive.dart';
-import 'package:secure_chat/utils/json_utils.dart';
+import '../utils/json_utils.dart';
 
 part 'conversation_model.g.dart';
 

@@ -1,4 +1,4 @@
-import 'package:secure_chat/utils/json_utils.dart';
+import '../utils/json_utils.dart';
 
 /// 好友状态枚举
 enum FriendStatus {

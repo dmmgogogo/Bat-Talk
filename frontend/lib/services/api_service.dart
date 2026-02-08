@@ -116,25 +116,20 @@ class ApiService {
     return autoLogoutCodes.contains(code);
   }
 
-  /// 处理 Token 失效（清除数据并返回登录页）
+  /// 处理 Token 失效（清除登录态并返回登录页）
+  ///
+  /// 只清除 token，不清除 keysBox / sessionsBox。
+  /// 密钥按 userId 隔离存储，永不删除。
   void _handleTokenInvalid() {
     _logger.w('🚨 Token 失效，自动退出登录');
     
     // 断开 WebSocket
     WebSocketService().disconnect();
     
-    // 清除本地数据
+    // 只清除登录态
     final box = Hive.box(AppConfig.userBox);
     box.delete('token');
     box.delete('user_id');
-    
-    // 清除加密相关数据
-    try {
-      Hive.box(AppConfig.keysBox).clear();
-      Hive.box(AppConfig.sessionsBox).clear();
-    } catch (e) {
-      _logger.w('⚠️  清除加密数据失败: $e');
-    }
     
     // 导航到登录页（移除所有路由栈）
     final context = navigatorKey.currentContext;

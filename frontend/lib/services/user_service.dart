@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:secure_chat/services/api_service.dart';
+import 'api_service.dart';
 
 class UserService {
   final ApiService _apiService = ApiService();

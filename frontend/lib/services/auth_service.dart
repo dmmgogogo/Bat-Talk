@@ -152,6 +152,7 @@ class AuthService {
         await box.put('expires_in', data['expires_in']);
 
         // 初始化 Signal Protocol
+        // 密钥按 userId 隔离存储，切换账号会自动读取对应用户的密钥
         try {
           await _signalService.initialize(
             userId: data['user_id'],
@@ -193,6 +194,9 @@ class AuthService {
   }
 
   /// 登出
+  ///
+  /// 密钥按 userId 隔离存储（keysBox / sessionsBox），永不删除。
+  /// 切换账号后重新登录会自动读取对应用户的密钥。
   Future<void> logout() async {
     // 断开实时连接，避免旧账号消息继续进入
     WebSocketService().disconnect();
@@ -200,17 +204,16 @@ class AuthService {
     final box = Hive.box(AppConfig.userBox);
     await box.clear();
 
-    // 清理当前会话相关本地缓存，防止账号切换后看到旧数据
+    // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
+    // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
     try {
-      await Hive.box(AppConfig.keysBox).clear();
-      await Hive.box(AppConfig.sessionsBox).clear();
       await Hive.box(AppConfig.messagesBox).clear();
       await Hive.box(AppConfig.conversationsBox).clear();
     } catch (e) {
       _logger.w('清理本地缓存失败: $e');
     }
 
-    _logger.i('用户已登出');
+    _logger.i('用户已登出（密钥按用户隔离保留）');
   }
 
   /// 检查是否已登录

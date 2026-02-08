@@ -26,6 +26,18 @@ class SignalProtocolService {
   /// X25519 ECDH 算法
   final _x25519 = X25519();
 
+  /// 当前用户 ID（用于密钥隔离）
+  int? _userId;
+
+  /// 按 环境+userId 隔离的 Hive key 前缀
+  /// 开发服 userId=1 → "dev_u1_"，正式服 userId=1 → "prod_u1_"
+  /// 避免不同环境相同 userId 的密钥冲突
+  String get _keyPrefix {
+    assert(_userId != null, 'SignalProtocolService 未初始化，请先调用 initialize()');
+    final env = AppConfig.currentEnvironment == AppEnvironment.production ? 'prod' : 'dev';
+    return '${env}_u${_userId}_';
+  }
+
   static final SignalProtocolService _instance =
       SignalProtocolService._internal();
   factory SignalProtocolService() => _instance;
@@ -36,7 +48,8 @@ class SignalProtocolService {
     required int userId,
     required String deviceId,
   }) async {
-    _logger.i('加密服务初始化: user=$userId, device=$deviceId');
+    _userId = userId;
+    _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=${_keyPrefix}');
   }
 
   /// 初始化密钥（生成 X25519 密钥对并上传公钥到服务器）
@@ -211,11 +224,11 @@ class SignalProtocolService {
 
   // ============= 本地密钥缓存 =============
 
-  /// 从本地获取缓存的会话密钥
+  /// 从本地获取缓存的会话密钥（按 userId 隔离）
   Future<Uint8List?> _getSessionKey(
       int contactUserId, String contactDeviceId) async {
     final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${contactUserId}_$contactDeviceId';
+    final key = '${_keyPrefix}${contactUserId}_$contactDeviceId';
     final sessionData = box.get(key);
 
     if (sessionData == null) {
@@ -239,11 +252,11 @@ class SignalProtocolService {
     return Uint8List.fromList(keyBytes);
   }
 
-  /// 缓存会话密钥到本地
+  /// 缓存会话密钥到本地（按 userId 隔离）
   Future<void> _saveSessionKey(
       int contactUserId, String contactDeviceId, Uint8List sessionKey) async {
     final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${contactUserId}_$contactDeviceId';
+    final key = '${_keyPrefix}${contactUserId}_$contactDeviceId';
     await box.put(
         key,
         jsonEncode({
@@ -256,16 +269,19 @@ class SignalProtocolService {
 
   /// 获取或创建 X25519 密钥对
   /// 私钥只存在本地 Hive，永远不上传
+  /// 密钥按 userId 隔离存储，不同账号拥有独立的密钥对
   Future<SimpleKeyPair> _getOrCreateKeyPair() async {
     final box = Hive.box(AppConfig.keysBox);
-    final stored = box.get('local_keypair');
+    final prefixedKey = '${_keyPrefix}local_keypair';
+
+    final stored = box.get(prefixedKey);
 
     if (stored != null) {
       final data = jsonDecode(stored) as Map<String, dynamic>;
       final privateKeyBytes = base64Decode(data['privateKey'] as String);
       final publicKeyBytes = base64Decode(data['publicKey'] as String);
 
-      _logger.d('从本地加载 X25519 密钥对 (公钥: ${base64Encode(publicKeyBytes).substring(0, 8)}...)');
+      _logger.d('从本地加载 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKeyBytes).substring(0, 8)}...)');
       return SimpleKeyPairData(
         privateKeyBytes,
         publicKey:
@@ -275,19 +291,19 @@ class SignalProtocolService {
     }
 
     // 生成新的 X25519 密钥对
-    _logger.w('本地无 X25519 密钥对，生成新的（旧会话密钥将失效！）');
+    _logger.w('本地无 X25519 密钥对 (user=$_userId)，生成新的');
     final keyPair = await _x25519.newKeyPair();
     final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
     final publicKey = await keyPair.extractPublicKey();
 
     await box.put(
-        'local_keypair',
+        prefixedKey,
         jsonEncode({
           'publicKey': base64Encode(publicKey.bytes),
           'privateKey': base64Encode(privateKeyBytes),
         }));
 
-    _logger.i('已生成新的 X25519 密钥对 (公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
+    _logger.i('已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
     return keyPair;
   }
 
@@ -321,11 +337,11 @@ class SignalProtocolService {
     });
     final preKeyDataList = await Future.wait(extractFutures);
 
-    // 批量写入 Hive（一次性 putAll 而非逐个 put）
+    // 批量写入 Hive（一次性 putAll 而非逐个 put，按 userId 隔离）
     final hiveEntries = <String, String>{};
     final uploadList = <Map<String, dynamic>>[];
     for (final data in preKeyDataList) {
-      hiveEntries['prekey_${data.id}'] = data.privateKeyBase64;
+      hiveEntries['${_keyPrefix}prekey_${data.id}'] = data.privateKeyBase64;
       uploadList.add({
         'prekey_id': data.id,
         'public_key': data.publicKeyBase64,
@@ -343,7 +359,7 @@ class SignalProtocolService {
         await signedPreKeyPair.extractPrivateKeyBytes();
     final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-    await box.put('signed_prekey_1', base64Encode(signedPreKeyPrivate));
+    await box.put('${_keyPrefix}signed_prekey_1', base64Encode(signedPreKeyPrivate));
 
     await _keyService.uploadSignedPreKey(
       deviceId: deviceId,

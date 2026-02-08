@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:secure_chat/models/user_profile.dart';
-import 'package:secure_chat/services/user_service.dart';
+import '../models/user_profile.dart';
+import '../services/user_service.dart';
 
 /// 用户信息状态管理
 final userProfileProvider =

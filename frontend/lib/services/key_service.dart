@@ -138,25 +138,28 @@ class KeyService {
     }
   }
 
-  /// 保存密钥到本地
+  /// 保存密钥到本地（按 userId 隔离）
   Future<void> saveKeysLocally({
+    required int userId,
     required String identityKeyPair,
     required int registrationId,
     required String deviceId,
   }) async {
     final box = await Hive.openBox(AppConfig.keysBox);
-    await box.put('identity_key_pair', identityKeyPair);
-    await box.put('registration_id', registrationId);
-    await box.put('device_id', deviceId);
-    _logger.i('密钥已保存到本地');
+    final prefix = 'u${userId}_';
+    await box.put('${prefix}identity_key_pair', identityKeyPair);
+    await box.put('${prefix}registration_id', registrationId);
+    await box.put('${prefix}device_id', deviceId);
+    _logger.i('密钥已保存到本地 (user=$userId)');
   }
 
-  /// 从本地获取密钥
-  Future<Map<String, dynamic>?> getLocalKeys() async {
+  /// 从本地获取密钥（按 userId 隔离）
+  Future<Map<String, dynamic>?> getLocalKeys({required int userId}) async {
     final box = await Hive.openBox(AppConfig.keysBox);
-    final identityKeyPair = box.get('identity_key_pair');
-    final registrationId = box.get('registration_id');
-    final deviceId = box.get('device_id');
+    final prefix = 'u${userId}_';
+    final identityKeyPair = box.get('${prefix}identity_key_pair');
+    final registrationId = box.get('${prefix}registration_id');
+    final deviceId = box.get('${prefix}device_id');
 
     if (identityKeyPair == null) {
       return null;
