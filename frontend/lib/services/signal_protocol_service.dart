@@ -58,6 +58,10 @@ class SignalProtocolService {
       final keyPair = await _getOrCreateKeyPair();
       final publicKey = await keyPair.extractPublicKey();
 
+      // 清除当前用户的 session key 缓存
+      // 确保登录后首次通信使用最新的 ECDH 派生（对方可能更换了密钥对）
+      await _clearUserSessionCache();
+
       // 上传 X25519 公钥到服务器（公钥可安全分享）
       await _keyService.uploadIdentityKey(
         deviceId: deviceId,
@@ -139,12 +143,20 @@ class SignalProtocolService {
 
     // 通过 ECDH 派生会话密钥（本地计算，不请求服务器密钥）
     // 使用 contactUserId（对方的 ID），确保加密和解密使用同一个密钥
-    final sessionKey = await _getOrCreateSessionKey(
-      contactUserId,
-      contactDeviceId ?? AppConfig.defaultDeviceId,
-    );
+    final deviceId = contactDeviceId ?? AppConfig.defaultDeviceId;
+    final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
 
-    return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+    try {
+      return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+    } catch (e) {
+      // 解密失败：可能是缓存的 session key 过期（对方更换了密钥对）
+      // 清除缓存 → 重新 ECDH 派生 → 再试一次
+      _logger.w('解密失败，尝试重新派生 session key: contactUser=$contactUserId, error=$e');
+      await _deleteSessionKey(contactUserId, deviceId);
+      final freshKey = await _performECDH(contactUserId, deviceId);
+      await _saveSessionKey(contactUserId, deviceId, freshKey);
+      return _doDecrypt(freshKey, ivBase64, ciphertextBase64);
+    }
   }
 
   // ============= 核心 ECDH 密钥交换 =============
@@ -263,6 +275,29 @@ class SignalProtocolService {
           'sessionKey': base64Encode(sessionKey),
           'created_at': DateTime.now().toIso8601String(),
         }));
+  }
+
+  /// 删除指定联系人的 session key 缓存
+  Future<void> _deleteSessionKey(
+      int contactUserId, String contactDeviceId) async {
+    final box = Hive.box(AppConfig.sessionsBox);
+    final key = '${_keyPrefix}${contactUserId}_$contactDeviceId';
+    await box.delete(key);
+  }
+
+  /// 清除当前用户的所有 session key 缓存
+  /// 登录时调用，确保下次通信使用最新的 ECDH 派生
+  Future<void> _clearUserSessionCache() async {
+    final box = Hive.box(AppConfig.sessionsBox);
+    final prefix = _keyPrefix;
+    final keysToDelete =
+        box.keys.where((k) => k.toString().startsWith(prefix)).toList();
+    for (final key in keysToDelete) {
+      await box.delete(key);
+    }
+    if (keysToDelete.isNotEmpty) {
+      _logger.i('已清除 ${keysToDelete.length} 个 session key 缓存 (prefix=$prefix)');
+    }
   }
 
   // ============= X25519 密钥对管理 =============
