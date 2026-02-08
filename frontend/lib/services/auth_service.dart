@@ -8,10 +8,13 @@ import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
+import 'call_service.dart';
 import 'device_service.dart';
 import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
+import '../main.dart' show navigatorKey;
+import '../ui/screens/call/incoming_call_overlay.dart';
 
 class AuthService {
   final ApiService _apiService = ApiService();
@@ -103,11 +106,13 @@ class AuthService {
           // 不阻止注册流程
         }
 
-        // 连接 WebSocket
+        // 连接 WebSocket + 初始化通话服务
         try {
           final wsService = WebSocketService();
           await wsService.connect();
-          _logger.i('WebSocket 连接成功');
+          CallService().initialize();
+          IncomingCallManager().initialize(navigatorKey);
+          _logger.i('WebSocket + 通话服务已初始化');
         } catch (e) {
           _logger.w('WebSocket 连接失败: $e');
         }
@@ -166,11 +171,13 @@ class AuthService {
           // 不阻止登录流程
         }
 
-        // 连接 WebSocket
+        // 连接 WebSocket + 初始化通话服务
         try {
           final wsService = WebSocketService();
           await wsService.connect();
-          _logger.i('WebSocket 连接成功');
+          CallService().initialize();
+          IncomingCallManager().initialize(navigatorKey);
+          _logger.i('WebSocket + 通话服务已初始化');
         } catch (e) {
           _logger.w('WebSocket 连接失败: $e');
         }
