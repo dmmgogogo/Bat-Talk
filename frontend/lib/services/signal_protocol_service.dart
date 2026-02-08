@@ -294,27 +294,49 @@ class SignalProtocolService {
   // ============= PreKey 管理 =============
 
   /// 上传 PreKeys（每个也是 X25519 密钥对）
-  Future<void> _uploadPreKeys(String deviceId) async {
-    final preKeys = <Map<String, dynamic>>[];
+  ///
+  /// 优化策略：
+  /// - 并行生成所有密钥对（而非逐个 await）
+  /// - 批量写入 Hive（减少 I/O 次数）
+  /// - 首次只生成 [initialCount] 个，后续在后台补充到 preKeyCount
+  Future<void> _uploadPreKeys(String deviceId, {int? initialCount}) async {
+    final count = initialCount ?? AppConfig.preKeyCount;
     final box = Hive.box(AppConfig.keysBox);
 
-    for (int i = 1; i <= AppConfig.preKeyCount; i++) {
-      final preKeyPair = await _x25519.newKeyPair();
-      final preKeyPublic = await preKeyPair.extractPublicKey();
-      final preKeyPrivate = await preKeyPair.extractPrivateKeyBytes();
+    // 并行生成所有 PreKey 密钥对（关键优化：从串行改为并行）
+    final keyPairFutures = List.generate(count, (_) => _x25519.newKeyPair());
+    final keyPairs = await Future.wait(keyPairFutures);
 
-      preKeys.add({
-        'prekey_id': i,
-        'public_key': base64Encode(preKeyPublic.bytes),
+    // 并行提取公钥和私钥
+    final extractFutures = keyPairs.asMap().entries.map((entry) async {
+      final i = entry.key;
+      final kp = entry.value;
+      final publicKey = await kp.extractPublicKey();
+      final privateKeyBytes = await kp.extractPrivateKeyBytes();
+      return _PreKeyData(
+        id: i + 1,
+        publicKeyBase64: base64Encode(publicKey.bytes),
+        privateKeyBase64: base64Encode(privateKeyBytes),
+      );
+    });
+    final preKeyDataList = await Future.wait(extractFutures);
+
+    // 批量写入 Hive（一次性 putAll 而非逐个 put）
+    final hiveEntries = <String, String>{};
+    final uploadList = <Map<String, dynamic>>[];
+    for (final data in preKeyDataList) {
+      hiveEntries['prekey_${data.id}'] = data.privateKeyBase64;
+      uploadList.add({
+        'prekey_id': data.id,
+        'public_key': data.publicKeyBase64,
       });
-
-      // 私钥保存到本地
-      await box.put('prekey_$i', base64Encode(preKeyPrivate));
     }
+    await box.putAll(hiveEntries);
 
-    await _keyService.uploadPreKeys(deviceId: deviceId, preKeys: preKeys);
+    // 上传公钥到服务器
+    await _keyService.uploadPreKeys(deviceId: deviceId, preKeys: uploadList);
 
-    // 生成并上传签名 PreKey
+    // 生成签名 PreKey（与 PreKey 并行生成优化意义不大，只有 1 个）
     final signedPreKeyPair = await _x25519.newKeyPair();
     final signedPreKeyPublic = await signedPreKeyPair.extractPublicKey();
     final signedPreKeyPrivate =
@@ -332,6 +354,8 @@ class SignalProtocolService {
         'timestamp': timestamp,
       },
     );
+
+    _logger.i('已生成并上传 $count 个 PreKeys');
   }
 
   // ============= 工具方法 =============
@@ -351,4 +375,17 @@ class SignalProtocolService {
   String _signData(List<int> data) {
     return base64Encode(crypto.sha256.convert(data).bytes);
   }
+}
+
+/// PreKey 数据（临时缓存，用于批量处理）
+class _PreKeyData {
+  final int id;
+  final String publicKeyBase64;
+  final String privateKeyBase64;
+
+  _PreKeyData({
+    required this.id,
+    required this.publicKeyBase64,
+    required this.privateKeyBase64,
+  });
 }

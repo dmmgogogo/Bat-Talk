@@ -152,6 +152,12 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" {
+		c.Error(conf.PARAMS_ERROR, "用户名不能为空")
+		return
+	}
+
 	// 使用 Model 方法检查手机号是否已注册
 	_, err = auth.GetUserByPhoneNumber(req.PhoneNumber)
 	if err == nil {
@@ -159,9 +165,25 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
+	// 使用 Model 方法检查用户名是否已占用
+	_, err = auth.GetUserByUsername(req.Username)
+	if err == nil {
+		c.Error(conf.USERNAME_TAKEN)
+		return
+	}
+
 	// 使用 Model 方法创建用户
 	user, err := auth.CreateUser(req.PhoneNumber, req.Username)
 	if err != nil {
+		// 并发场景下，依赖数据库唯一约束兜底
+		if auth.IsDuplicatePhoneError(err) {
+			c.Error(conf.PHONE_ALREADY_EXISTS)
+			return
+		}
+		if auth.IsDuplicateUsernameError(err) {
+			c.Error(conf.USERNAME_TAKEN)
+			return
+		}
 		logs.Error("[VerifySMS] Failed to create user: %v", err)
 		c.Error(conf.SERVER_ERROR, "创建用户失败")
 		return

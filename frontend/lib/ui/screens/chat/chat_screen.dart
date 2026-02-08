@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1167,47 +1168,61 @@ class _MessageBubble extends StatelessWidget {
       case AppConfig.messageTypeAudio:
         return _buildVoiceContent(context, theme);
       default:
-        return _buildTextContent(theme);
+        return _buildTextContent(context, theme);
     }
   }
 
   /// 文本消息气泡
-  Widget _buildTextContent(ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        gradient: isMine
-            ? LinearGradient(
-                colors: [
-                  theme.colorScheme.secondary,
-                  theme.colorScheme.primary,
-                ],
-              )
-            : null,
-        color: isMine
-            ? null
-            : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
-        border: Border.all(
+  Widget _buildTextContent(BuildContext context, ThemeData theme) {
+    final content = message.decryptedContent ?? text.t('preview_encrypted_message');
+    return GestureDetector(
+      onLongPress: () async {
+        if (content.trim().isEmpty) return;
+        await Clipboard.setData(ClipboardData(text: content));
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(text.t('copied_to_clipboard')),
+            duration: const Duration(seconds: 1),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          gradient: isMine
+              ? LinearGradient(
+                  colors: [
+                    theme.colorScheme.secondary,
+                    theme.colorScheme.primary,
+                  ],
+                )
+              : null,
           color: isMine
-              ? theme.colorScheme.secondary.withOpacity(0.12)
-              : theme.colorScheme.outlineVariant.withOpacity(0.7),
+              ? null
+              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+          border: Border.all(
+            color: isMine
+                ? theme.colorScheme.secondary.withOpacity(0.12)
+                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+          ),
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft:
+                isMine ? const Radius.circular(18) : const Radius.circular(4),
+            bottomRight:
+                isMine ? const Radius.circular(4) : const Radius.circular(18),
+          ),
         ),
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(18),
-          topRight: const Radius.circular(18),
-          bottomLeft:
-              isMine ? const Radius.circular(18) : const Radius.circular(4),
-          bottomRight:
-              isMine ? const Radius.circular(4) : const Radius.circular(18),
-        ),
-      ),
-      child: Text(
-        message.decryptedContent ?? text.t('preview_encrypted_message'),
-        style: TextStyle(
-          color: isMine
-              ? theme.colorScheme.onSecondary
-              : theme.colorScheme.onSurface,
-          fontSize: 16,
+        child: Text(
+          content,
+          style: TextStyle(
+            color: isMine
+                ? theme.colorScheme.onSecondary
+                : theme.colorScheme.onSurface,
+            fontSize: 16,
+          ),
         ),
       ),
     );
@@ -1220,7 +1235,7 @@ class _MessageBubble extends StatelessWidget {
     final duration = payload?['duration'] as int? ?? 0;
 
     if (rawUrl == null) {
-      return _buildTextContent(theme); // fallback
+      return _buildTextContent(context, theme); // fallback
     }
 
     return VoiceMessageBubble(
@@ -1236,7 +1251,7 @@ class _MessageBubble extends StatelessWidget {
     final rawUrl = payload?['url'] as String?;
 
     if (rawUrl == null) {
-      return _buildTextContent(theme); // fallback
+      return _buildTextContent(context, theme); // fallback
     }
 
     // 解析为当前平台的完整 URL

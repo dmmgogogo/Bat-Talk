@@ -413,6 +413,19 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     );
   }
 
+  /// 解析后端错误为友好文案
+  String _friendlyError(String raw) {
+    final msg = raw.replaceFirst('Exception: ', '');
+    if (msg.contains('不能添加自己')) return 'You cannot add yourself as a friend';
+    if (msg.contains('用户不存在')) return 'User not found';
+    if (msg.contains('已经是好友') || msg.contains('already')) {
+      return 'Already friends or request pending';
+    }
+    if (msg.contains('请提供用户名')) return 'Please enter a username';
+    if (msg.contains('发送好友请求失败')) return 'Request failed, please try again';
+    return msg;
+  }
+
   /// 显示添加好友对话框
   void _showAddFriendDialog(BuildContext context) {
     final text = AppText(ref.read(appLanguageProvider));
@@ -421,78 +434,38 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(text.t('friends_add_title')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: usernameController,
-              decoration: InputDecoration(
-                labelText: text.t('friends_username'),
-                hintText: text.t('friends_username_hint'),
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.person),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: messageController,
-              maxLines: 3,
-              maxLength: 200,
-              decoration: InputDecoration(
-                labelText: text.t('friends_verify_message'),
-                hintText: text.t('friends_verify_hint'),
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(text.t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final username = usernameController.text.trim();
-              if (username.isEmpty) {
-                showSnackBar(context, text.t('friends_username'));
-                return;
-              }
-
-              Navigator.pop(context);
-              await _sendFriendRequest(username, messageController.text.trim());
-            },
-            child: Text(text.t('friends_send')),
-          ),
-        ],
-      ),
+      builder: (dialogContext) {
+        return _AddFriendDialog(
+          text: text,
+          usernameController: usernameController,
+          messageController: messageController,
+          onSend: () async {
+            final username = usernameController.text.trim();
+            if (username.isEmpty) {
+              return 'Please enter a username';
+            }
+            try {
+              await ref
+                  .read(friendListProvider.notifier)
+                  .sendRequestByUsername(
+                    username,
+                    message: messageController.text.trim().isNotEmpty
+                        ? messageController.text.trim()
+                        : null,
+                  );
+              return null; // 成功
+            } catch (e) {
+              return _friendlyError(e.toString());
+            }
+          },
+          onSuccess: () {
+            Navigator.pop(dialogContext);
+            showSnackBar(context, text.t('friends_sent'));
+            _tabController.animateTo(1);
+          },
+        );
+      },
     );
-  }
-
-  /// 发送好友请求
-  Future<void> _sendFriendRequest(String username, String message) async {
-    final text = AppText(ref.read(appLanguageProvider));
-    try {
-      showLoadingDialog(context, message: text.t('friends_send_loading'));
-
-      await ref.read(friendListProvider.notifier).sendRequestByUsername(
-            username,
-            message: message.isNotEmpty ? message : null,
-          );
-
-      if (mounted) {
-        Navigator.pop(context); // 关闭加载对话框
-        showSnackBar(context, text.t('friends_sent'));
-        _tabController.animateTo(1); // 切换到请求列表
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.pop(context);
-        showErrorDialog(context, text.t('update_failed'), e.toString());
-      }
-    }
   }
 
   /// 重新发送好友请求（被拒绝后）
@@ -640,5 +613,127 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         }
       }
     }
+  }
+}
+
+/// 添加好友对话框（支持内联错误提示）
+class _AddFriendDialog extends StatefulWidget {
+  final AppText text;
+  final TextEditingController usernameController;
+  final TextEditingController messageController;
+  final Future<String?> Function() onSend; // 返回 null=成功, String=错误消息
+  final VoidCallback onSuccess;
+
+  const _AddFriendDialog({
+    required this.text,
+    required this.usernameController,
+    required this.messageController,
+    required this.onSend,
+    required this.onSuccess,
+  });
+
+  @override
+  State<_AddFriendDialog> createState() => _AddFriendDialogState();
+}
+
+class _AddFriendDialogState extends State<_AddFriendDialog> {
+  String? _errorText;
+  bool _isSending = false;
+
+  Future<void> _handleSend() async {
+    setState(() {
+      _errorText = null;
+      _isSending = true;
+    });
+
+    final error = await widget.onSend();
+
+    if (!mounted) return;
+
+    if (error != null) {
+      setState(() {
+        _errorText = error;
+        _isSending = false;
+      });
+    } else {
+      setState(() => _isSending = false);
+      widget.onSuccess();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final t = widget.text;
+
+    return AlertDialog(
+      title: Text(t.t('friends_add_title')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: widget.usernameController,
+            decoration: InputDecoration(
+              labelText: t.t('friends_username'),
+              hintText: t.t('friends_username_hint'),
+              border: const OutlineInputBorder(),
+              prefixIcon: const Icon(Icons.person),
+            ),
+            onChanged: (_) {
+              if (_errorText != null) setState(() => _errorText = null);
+            },
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: widget.messageController,
+            maxLines: 3,
+            maxLength: 200,
+            decoration: InputDecoration(
+              labelText: t.t('friends_verify_message'),
+              hintText: t.t('friends_verify_hint'),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          // 内联错误提示
+          if (_errorText != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.cancel, color: theme.colorScheme.error, size: 16),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _errorText!,
+                    style: TextStyle(
+                      color: theme.colorScheme.error,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSending ? null : () => Navigator.pop(context),
+          child: Text(t.t('cancel')),
+        ),
+        FilledButton(
+          onPressed: _isSending ? null : _handleSend,
+          child: _isSending
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : Text(t.t('friends_send')),
+        ),
+      ],
+    );
   }
 }

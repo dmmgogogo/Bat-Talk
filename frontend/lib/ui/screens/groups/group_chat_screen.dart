@@ -850,39 +850,53 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 文本消息气泡
   Widget _buildTextBubble(GroupMessage message, bool isMe, ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        gradient: isMe
-            ? LinearGradient(colors: [
-                theme.colorScheme.secondary,
-                theme.colorScheme.primary,
-              ])
-            : null,
-        color: isMe
-            ? null
-            : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
-        border: Border.all(
+    final content = _decodeMessageContent(message.ciphertext);
+    return GestureDetector(
+      onLongPress: () async {
+        if (content.trim().isEmpty) return;
+        await Clipboard.setData(ClipboardData(text: content));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_text.t('copied_to_clipboard')),
+            duration: const Duration(seconds: 1),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          gradient: isMe
+              ? LinearGradient(colors: [
+                  theme.colorScheme.secondary,
+                  theme.colorScheme.primary,
+                ])
+              : null,
           color: isMe
-              ? theme.colorScheme.secondary.withOpacity(0.12)
-              : theme.colorScheme.outlineVariant.withOpacity(0.7),
+              ? null
+              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+          border: Border.all(
+            color: isMe
+                ? theme.colorScheme.secondary.withOpacity(0.12)
+                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+          ),
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft:
+                isMe ? const Radius.circular(18) : const Radius.circular(4),
+            bottomRight:
+                isMe ? const Radius.circular(4) : const Radius.circular(18),
+          ),
         ),
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(18),
-          topRight: const Radius.circular(18),
-          bottomLeft:
-              isMe ? const Radius.circular(18) : const Radius.circular(4),
-          bottomRight:
-              isMe ? const Radius.circular(4) : const Radius.circular(18),
-        ),
-      ),
-      child: Text(
-        _decodeMessageContent(message.ciphertext),
-        style: TextStyle(
-          color: isMe
-              ? theme.colorScheme.onSecondary
-              : theme.colorScheme.onSurface,
-          fontSize: 16,
+        child: Text(
+          content,
+          style: TextStyle(
+            color: isMe
+                ? theme.colorScheme.onSecondary
+                : theme.colorScheme.onSurface,
+            fontSize: 16,
+          ),
         ),
       ),
     );

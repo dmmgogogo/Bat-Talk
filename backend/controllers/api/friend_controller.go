@@ -75,7 +75,7 @@ func (c *FriendController) SendFriendRequest() {
 	// 通过 WebSocket 通知对方有新的好友请求
 	fromUsername, _ := social.GetUsernameByID(userID)
 	if hub := websocket.GetHub(); hub != nil {
-		hub.SendToUser(&websocket.WebSocketMessage{
+		wsMsg := &websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeFriendRequest,
 			ToUserID:   friendID,
 			FromUserID: userID,
@@ -84,7 +84,12 @@ func (c *FriendController) SendFriendRequest() {
 				"from_username": fromUsername,
 				"message":       req.Message,
 			},
-		})
+		}
+		if !hub.SendToUser(wsMsg) {
+			// 用户离线，存入离线队列，上线后自动投递
+			hub.QueueOfflineNotification(friendID, wsMsg)
+			logs.Info("[FriendController] 好友请求通知已入离线队列: to=%d", friendID)
+		}
 	}
 
 	c.Success(map[string]interface{}{
@@ -127,7 +132,7 @@ func (c *FriendController) AcceptFriendRequest() {
 	// 通过 WebSocket 通知对方好友请求已被接受
 	acceptorUsername, _ := social.GetUsernameByID(userID)
 	if hub := websocket.GetHub(); hub != nil {
-		hub.SendToUser(&websocket.WebSocketMessage{
+		wsMsg := &websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeFriendAccepted,
 			ToUserID:   req.FriendID,
 			FromUserID: userID,
@@ -135,7 +140,11 @@ func (c *FriendController) AcceptFriendRequest() {
 			Metadata: map[string]interface{}{
 				"from_username": acceptorUsername,
 			},
-		})
+		}
+		if !hub.SendToUser(wsMsg) {
+			hub.QueueOfflineNotification(req.FriendID, wsMsg)
+			logs.Info("[FriendController] 好友接受通知已入离线队列: to=%d", req.FriendID)
+		}
 	}
 
 	c.Success(map[string]interface{}{
@@ -178,7 +187,7 @@ func (c *FriendController) RejectFriendRequest() {
 	// 通过 WebSocket 通知请求发起方：你的好友请求已被拒绝
 	rejectorUsername, _ := social.GetUsernameByID(userID)
 	if hub := websocket.GetHub(); hub != nil {
-		hub.SendToUser(&websocket.WebSocketMessage{
+		wsMsg := &websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeFriendRejected,
 			ToUserID:   req.FriendID,
 			FromUserID: userID,
@@ -186,7 +195,11 @@ func (c *FriendController) RejectFriendRequest() {
 			Metadata: map[string]interface{}{
 				"from_username": rejectorUsername,
 			},
-		})
+		}
+		if !hub.SendToUser(wsMsg) {
+			hub.QueueOfflineNotification(req.FriendID, wsMsg)
+			logs.Info("[FriendController] 好友拒绝通知已入离线队列: to=%d", req.FriendID)
+		}
 	}
 
 	c.Success(map[string]interface{}{

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -41,7 +42,7 @@ type Device struct {
 	DeviceID   string     `orm:"column(device_id);size(100);unique" json:"device_id"`
 	DeviceName string     `orm:"column(device_name);size(100);null" json:"device_name"`
 	DeviceType string     `orm:"column(device_type);size(50);null" json:"device_type"` // ios, android
-	PushToken  string     `orm:"column(push_token);size(500);null" json:"push_token"`   // APNs/FCM/JPush token
+	PushToken  string     `orm:"column(push_token);size(500);null" json:"push_token"`  // APNs/FCM/JPush token
 	IsActive   bool       `orm:"column(is_active);default(true)" json:"is_active"`
 	CreatedAt  time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
 	UpdatedAt  time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
@@ -101,6 +102,23 @@ func GetUserByPhoneNumber(phoneNumber string) (*User, error) {
 	return user, nil
 }
 
+// GetUserByUsername 根据用户名获取用户
+func GetUserByUsername(username string) (*User, error) {
+	o := orm.NewOrm()
+
+	user := &User{}
+	err := o.QueryTable(new(User).TableName()).
+		Filter("username", username).
+		Filter("deleted_at__isnull", true).
+		One(user)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return user, nil
+}
+
 // CreateUser 创建用户
 func CreateUser(phoneNumber, username string) (*User, error) {
 	o := orm.NewOrm()
@@ -120,6 +138,31 @@ func CreateUser(phoneNumber, username string) (*User, error) {
 
 	user.ID = id
 	return user, nil
+}
+
+// IsDuplicatePhoneError 是否为手机号唯一约束冲突
+func IsDuplicatePhoneError(err error) bool {
+	return isDuplicateKeyErrorFor(err, "phone_number")
+}
+
+// IsDuplicateUsernameError 是否为用户名唯一约束冲突
+func IsDuplicateUsernameError(err error) bool {
+	return isDuplicateKeyErrorFor(err, "username")
+}
+
+func isDuplicateKeyErrorFor(err error, column string) bool {
+	if err == nil {
+		return false
+	}
+
+	msg := strings.ToLower(err.Error())
+	// MySQL 常见冲突：Error 1062 (23000): Duplicate entry ... for key ...
+	if !(strings.Contains(msg, "duplicate") || strings.Contains(msg, "1062")) {
+		return false
+	}
+
+	col := strings.ToLower(column)
+	return strings.Contains(msg, col) || strings.Contains(msg, "users."+col)
 }
 
 // UpdateUser 更新用户信息
@@ -324,4 +367,3 @@ func DeactivateDevice(deviceID string) error {
 
 	return err
 }
-

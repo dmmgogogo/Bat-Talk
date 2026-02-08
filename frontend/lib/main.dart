@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:logger/logger.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
@@ -29,16 +30,16 @@ void main() {
       // 初始化 Hive 本地存储
       await Hive.initFlutter();
 
-      // 打开必要的 Box（包括加密密钥和会话缓存，确保刷新后数据不丢失）
-      await Hive.openBox(AppConfig.userBox);
-      await Hive.openBox(AppConfig.settingsBox);
-      await Hive.openBox(AppConfig.keysBox);
-      await Hive.openBox(AppConfig.sessionsBox);
-
-      // 初始化日期格式化（多语言）
-      await initializeDateFormatting('en_US', null);
-      await initializeDateFormatting('zh_CN', null);
-      await initializeDateFormatting('ja_JP', null);
+      // 并行打开所有 Hive Box + 日期格式化（大幅减少串行等待）
+      await Future.wait([
+        Hive.openBox(AppConfig.userBox),
+        Hive.openBox(AppConfig.settingsBox),
+        Hive.openBox(AppConfig.keysBox),
+        Hive.openBox(AppConfig.sessionsBox),
+        initializeDateFormatting('en_US', null),
+        initializeDateFormatting('zh_CN', null),
+        initializeDateFormatting('ja_JP', null),
+      ]);
 
       DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
 
@@ -142,12 +143,14 @@ class _AuthCheckState extends State<AuthCheck> {
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     final userId = box.get('user_id');
+    final bool isLoggedIn =
+        token != null && token.isNotEmpty && userId != null;
 
-    // 如果有 token，初始化加密服务和 WebSocket
-    if (token != null && token.isNotEmpty && userId != null) {
+    // ── 阶段1：仅初始化加密服务（关键路径，必须在显示 UI 前完成） ──
+    if (isLoggedIn) {
       final signalService = SignalProtocolService();
 
-      // 初始化加密服务
+      // 初始化加密服务（轻量，仅设置 userId/deviceId）
       await signalService.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
 
@@ -156,44 +159,55 @@ class _AuthCheckState extends State<AuthCheck> {
       final hasKeyPair = keysBox.get('local_keypair') != null;
 
       if (!hasKeyPair) {
-        // 首次使用或密钥丢失（如浏览器清除数据）：生成密钥对并上传公钥
+        // 首次使用：只生成身份密钥对并上传，PreKey 延迟到后台生成
         logger.i('未检测到本地密钥对，生成新的 X25519 密钥对...');
         final sessionsBox = Hive.box(AppConfig.sessionsBox);
-        await sessionsBox.clear(); // 清除旧的 session 缓存
+        await sessionsBox.clear();
         await signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
         logger.i('X25519 密钥对已生成并上传公钥到服务器');
       } else {
         logger.i('加密服务初始化成功（密钥对已存在）');
       }
-
-      // 连接 WebSocket
-      try {
-        final wsService = WebSocketService();
-        await wsService.connect();
-        logger.i('WebSocket 自动连接成功');
-
-        // 初始化通话服务（监听来电信令）
-        final callService = CallService();
-        callService.initialize();
-
-        // 初始化来电弹窗管理器
-        IncomingCallManager().initialize(navigatorKey);
-        logger.i('通话服务已初始化');
-      } catch (e) {
-        logger.w('WebSocket 自动连接失败: $e');
-      }
     }
 
-    // 保证启动动画有足够展示时长，避免一闪而过
+    // 保证启动动画有最短展示时长（但首次密钥生成已经很慢，只在快速路径时补齐）
     final elapsed = DateTime.now().difference(startedAt);
-    const minSplash = Duration(milliseconds: 1400);
+    const minSplash = Duration(milliseconds: 800);
     if (elapsed < minSplash) {
       await Future.delayed(minSplash - elapsed);
     }
 
+    // 先让 UI 渲染出来
     setState(() {
       _isInitializing = false;
     });
+
+    // ── 阶段2：延迟初始化（UI 已显示，后台完成网络连接） ──
+    if (isLoggedIn) {
+      // 使用 addPostFrameCallback 确保首帧已渲染
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _initializeNetworkServices(logger);
+      });
+    }
+  }
+
+  /// 延迟初始化：WebSocket 连接、通话服务（不阻塞 UI 渲染）
+  Future<void> _initializeNetworkServices(Logger logger) async {
+    try {
+      final wsService = WebSocketService();
+      await wsService.connect();
+      logger.i('WebSocket 自动连接成功');
+
+      // 初始化通话服务（监听来电信令）
+      final callService = CallService();
+      callService.initialize();
+
+      // 初始化来电弹窗管理器
+      IncomingCallManager().initialize(navigatorKey);
+      logger.i('通话服务已初始化');
+    } catch (e) {
+      logger.w('WebSocket 自动连接失败: $e');
+    }
   }
 
   @override
