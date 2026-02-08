@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -18,6 +18,7 @@ import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../services/file_crypto_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
@@ -26,6 +27,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import 'image_viewer_screen.dart';
+import 'widgets/encrypted_image.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
 import '../call/call_screen.dart';
@@ -206,14 +208,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _sendImageMessage(XFile imageFile) async {
     setState(() => _isUploading = true);
     try {
-      // 1. 上传文件
-      final uploadResult = await _messageService.uploadMessageFile(imageFile);
+      // 1. 加密并上传文件
+      final uploadResult = await _messageService.uploadEncryptedFile(imageFile);
 
-      // 2. 构建 JSON payload
+      // 2. 构建 JSON payload（包含 file_key / file_iv 用于接收方解密）
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
         'size': uploadResult['size'],
+        'file_key': uploadResult['file_key'],
+        'file_iv': uploadResult['file_iv'],
       });
 
       // 3. 加密
@@ -260,14 +264,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _sendFileMessage(XFile file) async {
     setState(() => _isUploading = true);
     try {
-      // 1. 上传文件
-      final uploadResult = await _messageService.uploadMessageFile(file);
+      // 1. 加密并上传文件
+      final uploadResult = await _messageService.uploadEncryptedFile(file);
 
-      // 2. 构建 JSON payload
+      // 2. 构建 JSON payload（包含 file_key / file_iv 用于接收方解密）
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
         'size': uploadResult['size'],
+        'file_key': uploadResult['file_key'],
+        'file_iv': uploadResult['file_iv'],
       });
 
       // 3. 加密
@@ -314,7 +320,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _sendVoiceMessage(VoiceRecordResult record) async {
     setState(() => _isUploading = true);
     try {
-      // 1. 上传语音文件
+      // 1. 加密并上传语音文件
       final Map<String, dynamic> uploadResult;
       final filename = 'voice_${DateTime.now().millisecondsSinceEpoch}';
 
@@ -324,23 +330,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           record.path,
           options: Options(responseType: ResponseType.bytes),
         );
-        uploadResult = await _messageService.uploadBytes(
+        uploadResult = await _messageService.uploadEncryptedBytes(
           bytes: blobResponse.data!,
           filename: '$filename.wav', // WAV 格式，所有平台可播放
         );
       } else {
-        // 移动端：直接用文件路径上传
-        uploadResult = await _messageService.uploadMessageFile(
+        // 移动端：直接用文件路径加密上传
+        uploadResult = await _messageService.uploadEncryptedFile(
           XFile(record.path, name: '$filename.m4a'),
         );
       }
 
-      // 2. 构建 JSON payload（包含 URL 和时长）
+      // 2. 构建 JSON payload（包含 URL、时长、file_key/file_iv 用于接收方解密）
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
         'size': uploadResult['size'],
         'duration': record.duration,
+        'file_key': uploadResult['file_key'],
+        'file_iv': uploadResult['file_iv'],
       });
 
       // 3. 加密
@@ -394,7 +402,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(_text.t('message_send_success')),
-            duration: Duration(seconds: 1),
+            duration: const Duration(seconds: 1),
           ),
         );
         Navigator.pushReplacement(
@@ -553,18 +561,57 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   /// 下载并打开/分享文件
-  Future<void> _downloadAndOpenFile(String url, String fileName) async {
+  ///
+  /// 支持加密文件：如果提供了 [fileKey] 和 [fileIv]，
+  /// 会先下载密文再解密后保存。
+  Future<void> _downloadAndOpenFile(
+    String url,
+    String fileName, {
+    String? fileKey,
+    String? fileIv,
+  }) async {
     if (_isDownloading) return;
 
-    // Web 平台直接用 url_launcher 在新标签页打开
+    final isEncrypted = fileKey != null && fileIv != null;
+
+    // Web 平台：加密文件需要下载解密后创建 blob 下载
     if (kIsWeb) {
-      try {
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
+      if (isEncrypted) {
+        // Web 加密文件：下载 → 解密 → 触发浏览器下载
+        try {
+          setState(() => _isDownloading = true);
+          final response = await Dio().get<List<int>>(
+            url,
+            options: Options(responseType: ResponseType.bytes),
           );
+          final crypto = FileCryptoService();
+          final decrypted = crypto.decryptBytes(
+            Uint8List.fromList(response.data!),
+            fileKey,
+            fileIv,
+          );
+          // Web 端用 url_launcher 打开 data URI
+          final base64Data = base64Encode(decrypted);
+          final dataUri = Uri.parse('data:application/octet-stream;base64,$base64Data');
+          await launchUrl(dataUri, mode: LaunchMode.externalApplication);
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${_text.t('download_failed')}: $e')),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _isDownloading = false);
+        }
+      } else {
+        try {
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
+            );
+          }
         }
       }
       return;
@@ -576,7 +623,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final dir = await getTemporaryDirectory();
       final filePath = '${dir.path}/$fileName';
 
-      await Dio().download(url, filePath);
+      if (isEncrypted) {
+        // 下载密文 → 解密 → 写入文件
+        final response = await Dio().get<List<int>>(
+          url,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final crypto = FileCryptoService();
+        final decrypted = crypto.decryptBytes(
+          Uint8List.fromList(response.data!),
+          fileKey,
+          fileIv,
+        );
+        await File(filePath).writeAsBytes(decrypted);
+      } else {
+        // 非加密：直接下载
+        await Dio().download(url, filePath);
+      }
 
       if (!mounted) return;
       setState(() => _isDownloading = false);
@@ -1050,7 +1113,7 @@ class _MessageBubble extends StatelessWidget {
   final Message message;
   final bool isMine;
   final String Function(int) formatTime;
-  final Future<void> Function(String url, String fileName) onDownloadFile;
+  final Future<void> Function(String url, String fileName, {String? fileKey, String? fileIv}) onDownloadFile;
   final bool isDownloading;
   final AppText text;
 
@@ -1242,6 +1305,8 @@ class _MessageBubble extends StatelessWidget {
       audioUrl: rawUrl,
       duration: duration,
       isMine: isMine,
+      fileKey: payload?['file_key'] as String?,
+      fileIv: payload?['file_iv'] as String?,
     );
   }
 
@@ -1249,13 +1314,12 @@ class _MessageBubble extends StatelessWidget {
   Widget _buildImageContent(BuildContext context, ThemeData theme) {
     final payload = _parseMediaPayload();
     final rawUrl = payload?['url'] as String?;
+    final fileKey = payload?['file_key'] as String?;
+    final fileIv = payload?['file_iv'] as String?;
 
     if (rawUrl == null) {
       return _buildTextContent(context, theme); // fallback
     }
-
-    // 解析为当前平台的完整 URL
-    final url = AppConfig.resolveFileUrl(rawUrl);
 
     return GestureDetector(
       onTap: () {
@@ -1263,8 +1327,10 @@ class _MessageBubble extends StatelessWidget {
           context,
           MaterialPageRoute(
             builder: (_) => ImageViewerScreen(
-              imageUrl: url,
+              imageUrl: rawUrl,
               heroTag: 'img_${message.id}',
+              fileKey: fileKey,
+              fileIv: fileIv,
             ),
           ),
         );
@@ -1284,8 +1350,10 @@ class _MessageBubble extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Hero(
           tag: 'img_${message.id}',
-          child: CachedNetworkImage(
-            imageUrl: url,
+          child: EncryptedImage(
+            imageUrl: rawUrl,
+            fileKey: fileKey,
+            fileIv: fileIv,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
               width: 180,
@@ -1324,12 +1392,14 @@ class _MessageBubble extends StatelessWidget {
     final name = payload?['name'] as String? ?? text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
+    final fileKey = payload?['file_key'] as String?;
+    final fileIv = payload?['file_iv'] as String?;
 
     return GestureDetector(
       onTap: () {
         if (rawUrl != null && !isDownloading) {
           final url = AppConfig.resolveFileUrl(rawUrl);
-          onDownloadFile(url, name);
+          onDownloadFile(url, name, fileKey: fileKey, fileIv: fileIv);
         }
       },
       child: Container(

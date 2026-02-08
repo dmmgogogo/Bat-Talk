@@ -66,12 +66,12 @@ func (c *DeviceController) RegisterDevice() {
 
 	// 返回响应
 	resp := dto.RegisterDeviceResp{
-		DeviceID:   device.DeviceID,
-		DeviceName: device.DeviceName,
-		DeviceType: device.DeviceType,
+		DeviceID:     device.DeviceID,
+		DeviceName:   device.DeviceName,
+		DeviceType:   device.DeviceType,
 		PushProvider: device.PushProvider,
-		IsActive:   device.IsActive,
-		CreatedAt:  device.CreatedAt.Unix(),
+		IsActive:     device.IsActive,
+		CreatedAt:    device.CreatedAt.Unix(),
 	}
 
 	logs.Info("[RegisterDevice] 用户 %d 注册设备成功: %s", userID, device.DeviceID)

@@ -1,0 +1,71 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:logger/logger.dart';
+
+import '../utils/debug_log_buffer.dart';
+
+class PushRegistration {
+  final String provider; // apns, fcm, jpush
+  final String? token;
+
+  const PushRegistration({
+    required this.provider,
+    this.token,
+  });
+}
+
+/// 推送 token 服务（双通道架构）
+///
+/// 当前通过 MethodChannel 读取原生 token/provider：
+/// - getPushToken
+/// - getPushProvider
+/// 未接入原生实现时会安全降级，仅上报 provider。
+class PushTokenService {
+  static const MethodChannel _channel = MethodChannel('secure_chat/push');
+  final Logger _logger = createLogger();
+  static final PushTokenService _instance = PushTokenService._internal();
+
+  factory PushTokenService() => _instance;
+  PushTokenService._internal();
+
+  Future<PushRegistration?> getRegistration() async {
+    if (kIsWeb) {
+      return null;
+    }
+
+    final provider = await _resolveProvider();
+    final token = await _resolveToken();
+    return PushRegistration(
+      provider: provider,
+      token: token?.trim().isEmpty == true ? null : token,
+    );
+  }
+
+  Future<String> _resolveProvider() async {
+    try {
+      final provider = await _channel.invokeMethod<String>('getPushProvider');
+      if (provider != null && provider.trim().isNotEmpty) {
+        return provider.trim().toLowerCase();
+      }
+    } catch (e) {
+      _logger.w('[PushToken] getPushProvider not implemented: $e');
+    }
+
+    if (Platform.isIOS) return 'apns';
+    if (Platform.isAndroid) return 'fcm';
+    return 'fcm';
+  }
+
+  Future<String?> _resolveToken() async {
+    try {
+      final token = await _channel.invokeMethod<String>('getPushToken');
+      if (token == null || token.trim().isEmpty) return null;
+      return token.trim();
+    } catch (e) {
+      _logger.w('[PushToken] getPushToken not implemented: $e');
+      return null;
+    }
+  }
+}

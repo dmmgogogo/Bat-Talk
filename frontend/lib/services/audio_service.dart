@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'file_crypto_service.dart';
 
 /// 语音录制和播放服务
 class AudioService {
@@ -204,6 +207,96 @@ class AudioService {
     }
   }
 
+  /// 播放加密语音消息（下载 → 解密 → 播放）
+  ///
+  /// [url] 加密文件的完整 URL
+  /// [fileKey] AES 密钥 (base64)
+  /// [fileIv] AES IV (base64)
+  /// [originalUrl] 用于识别播放状态的原始 URL key
+  Future<void> playEncryptedVoice(String url, String fileKey, String fileIv, String originalUrl) async {
+    try {
+      // 如果正在播放同一个，则暂停
+      if (_currentPlayingUrl == originalUrl && _player.playing) {
+        await _player.pause();
+        _playStateController.add(AudioPlayState(url: originalUrl, isPlaying: false));
+        return;
+      }
+
+      // 如果正在播放其他的，先停止
+      if (_player.playing) {
+        await _player.stop();
+        if (_currentPlayingUrl != null) {
+          _playStateController.add(
+            AudioPlayState(url: _currentPlayingUrl!, isPlaying: false),
+          );
+        }
+      }
+
+      _currentPlayingUrl = originalUrl;
+      _playStateController.add(AudioPlayState(url: originalUrl, isPlaying: true));
+
+      // 检查是否已有解密的缓存文件
+      String playPath;
+      if (!kIsWeb) {
+        final dir = await getTemporaryDirectory();
+        final cacheKey = originalUrl.hashCode.toRadixString(16);
+        final cacheFile = File('${dir.path}/dec_voice_$cacheKey');
+        if (await cacheFile.exists()) {
+          playPath = cacheFile.path;
+        } else {
+          // 下载加密文件
+          _logger.i('下载加密语音: $url');
+          final response = await Dio().get<List<int>>(
+            url,
+            options: Options(responseType: ResponseType.bytes),
+          );
+          // 解密
+          final crypto = FileCryptoService();
+          final decrypted = crypto.decryptBytes(
+            Uint8List.fromList(response.data!),
+            fileKey,
+            fileIv,
+          );
+          // 缓存到临时文件
+          await cacheFile.writeAsBytes(decrypted);
+          playPath = cacheFile.path;
+        }
+        await _player.setFilePath(playPath);
+      } else {
+        // Web 端：下载 → 解密 → 用 data URI 播放
+        _logger.i('Web 下载加密语音: $url');
+        final response = await Dio().get<List<int>>(
+          url,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final crypto = FileCryptoService();
+        final decrypted = crypto.decryptBytes(
+          Uint8List.fromList(response.data!),
+          fileKey,
+          fileIv,
+        );
+        // 使用 StreamAudioSource
+        await _player.setAudioSource(_BytesAudioSource(decrypted));
+      }
+
+      _player.play();
+
+      // 监听播放完成
+      _player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed) {
+          _currentPlayingUrl = null;
+          _playStateController.add(
+            AudioPlayState(url: originalUrl, isPlaying: false),
+          );
+        }
+      });
+    } catch (e) {
+      _logger.e('播放加密语音失败', error: e);
+      _currentPlayingUrl = null;
+      _playStateController.add(AudioPlayState(url: originalUrl, isPlaying: false));
+    }
+  }
+
   /// 停止播放
   Future<void> stopPlaying() async {
     if (_player.playing) {
@@ -241,4 +334,24 @@ class AudioPlayState {
   final bool isPlaying;
 
   AudioPlayState({required this.url, required this.isPlaying});
+}
+
+/// 从内存字节播放的 AudioSource（Web 端用）
+class _BytesAudioSource extends StreamAudioSource {
+  final Uint8List _bytes;
+
+  _BytesAudioSource(this._bytes);
+
+  @override
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    start ??= 0;
+    end ??= _bytes.length;
+    return StreamAudioResponse(
+      sourceLength: _bytes.length,
+      contentLength: end - start,
+      offset: start,
+      stream: Stream.value(_bytes.sublist(start, end)),
+      contentType: 'audio/wav',
+    );
+  }
 }

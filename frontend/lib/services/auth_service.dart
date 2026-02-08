@@ -1,16 +1,23 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
+import 'device_service.dart';
+import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 
 class AuthService {
   final ApiService _apiService = ApiService();
   final SignalProtocolService _signalService = SignalProtocolService();
+  final DeviceService _deviceService = DeviceService();
+  final PushTokenService _pushTokenService = PushTokenService();
   final Logger _logger = createLogger();
   static final AuthService _instance = AuthService._internal();
 
@@ -104,6 +111,9 @@ class AuthService {
           _logger.w('WebSocket 连接失败: $e');
         }
 
+        // 注册设备（推送）
+        await _registerCurrentDevice();
+
         // 创建并返回用户对象
         return User(
           id: data['user_id'],
@@ -161,6 +171,9 @@ class AuthService {
         } catch (e) {
           _logger.w('WebSocket 连接失败: $e');
         }
+
+        // 注册设备（推送）
+        await _registerCurrentDevice();
 
         // 返回用户对象
         return User(
@@ -232,5 +245,34 @@ class AuthService {
     } else {
       return '网络错误，请检查网络连接';
     }
+  }
+
+  Future<void> _registerCurrentDevice() async {
+    try {
+      final registration = await _pushTokenService.getRegistration();
+      if (registration == null) {
+        _logger.i('[Push] 当前平台无需注册推送设备');
+        return;
+      }
+
+      final deviceType = _resolveDeviceType();
+      await _deviceService.registerDevice(
+        deviceId: AppConfig.defaultDeviceId,
+        deviceType: deviceType,
+        deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
+        pushProvider: registration.provider,
+        pushToken: registration.token,
+      );
+      _logger.i(
+          '[Push] 设备注册成功: type=$deviceType, provider=${registration.provider}, token=${registration.token == null ? 'empty' : 'set'}');
+    } catch (e) {
+      _logger.w('[Push] 设备注册失败（不影响登录）: $e');
+    }
+  }
+
+  String _resolveDeviceType() {
+    if (kIsWeb) return 'android';
+    if (Platform.isIOS) return 'ios';
+    return 'android';
   }
 }

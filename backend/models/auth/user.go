@@ -37,17 +37,17 @@ func (u *User) TableName() string {
 
 // Device 设备模型
 type Device struct {
-	ID         int64      `orm:"pk;auto;column(id)" json:"id"`
-	UserID     int64      `orm:"column(user_id);index" json:"user_id"`
-	DeviceID   string     `orm:"column(device_id);size(100);unique" json:"device_id"`
-	DeviceName string     `orm:"column(device_name);size(100);null" json:"device_name"`
-	DeviceType string     `orm:"column(device_type);size(50);null" json:"device_type"` // ios, android
-	PushProvider string   `orm:"column(push_provider);size(20);default(auto)" json:"push_provider"` // apns, fcm, jpush, auto
-	PushToken  string     `orm:"column(push_token);size(500);null" json:"push_token"`  // APNs/FCM/JPush token
-	IsActive   bool       `orm:"column(is_active);default(true)" json:"is_active"`
-	CreatedAt  time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
-	UpdatedAt  time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
-	LastSeenAt *time.Time `orm:"column(last_seen_at);null;type(datetime)" json:"last_seen_at,omitempty"`
+	ID           int64      `orm:"pk;auto;column(id)" json:"id"`
+	UserID       int64      `orm:"column(user_id);index" json:"user_id"`
+	DeviceID     string     `orm:"column(device_id);size(100);unique" json:"device_id"`
+	DeviceName   string     `orm:"column(device_name);size(100);null" json:"device_name"`
+	DeviceType   string     `orm:"column(device_type);size(50);null" json:"device_type"`              // ios, android
+	PushProvider string     `orm:"column(push_provider);size(20);default(auto)" json:"push_provider"` // apns, fcm, jpush, auto
+	PushToken    string     `orm:"column(push_token);size(500);null" json:"push_token"`               // APNs/FCM/JPush token
+	IsActive     bool       `orm:"column(is_active);default(true)" json:"is_active"`
+	CreatedAt    time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt    time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+	LastSeenAt   *time.Time `orm:"column(last_seen_at);null;type(datetime)" json:"last_seen_at,omitempty"`
 }
 
 func (d *Device) TableName() string {
@@ -255,16 +255,16 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 	if err == orm.ErrNoRows {
 		// 设备不存在，创建新设备
 		device = &Device{
-			UserID:     userID,
-			DeviceID:   deviceID,
-			DeviceName: deviceName,
-			DeviceType: deviceType,
+			UserID:       userID,
+			DeviceID:     deviceID,
+			DeviceName:   deviceName,
+			DeviceType:   deviceType,
 			PushProvider: pushProvider,
-			PushToken:  pushToken,
-			IsActive:   true,
-			CreatedAt:  now,
-			UpdatedAt:  now,
-			LastSeenAt: &now,
+			PushToken:    pushToken,
+			IsActive:     true,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+			LastSeenAt:   &now,
 		}
 
 		id, err := o.Insert(device)

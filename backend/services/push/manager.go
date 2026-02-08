@@ -2,6 +2,7 @@ package push
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/beego/beego/v2/core/logs"
 
@@ -82,25 +83,7 @@ func (m *Manager) SendToDevice(deviceID, title, body string, data map[string]int
 		return nil
 	}
 
-	// 根据设备类型选择推送服务
-	switch device.DeviceType {
-	case DeviceTypeIOS:
-		if m.apnsService != nil && m.apnsService.IsEnabled() {
-			return m.apnsService.SendNotification(device.PushToken, title, body, data)
-		}
-		logs.Warn("[Push] APNs 服务未启用")
-
-	case DeviceTypeAndroid:
-		if m.jpushService != nil && m.jpushService.IsEnabled() {
-			return m.jpushService.SendNotification(device.PushToken, title, body, data)
-		}
-		logs.Warn("[Push] 极光推送服务未启用")
-
-	default:
-		return fmt.Errorf("不支持的设备类型: %s", device.DeviceType)
-	}
-
-	return nil
+	return m.sendToDeviceRecord(device, title, body, data)
 }
 
 // SendToUser 向用户的所有设备发送推送
@@ -121,22 +104,13 @@ func (m *Manager) SendToUser(userID int64, title, body string, data map[string]i
 		return nil
 	}
 
-	// 分别向 iOS 和 Android 设备推送
 	var errors []string
-
-	// iOS 设备推送
-	if m.apnsService != nil && m.apnsService.IsEnabled() {
-		err := m.apnsService.SendToUser(userID, title, body, data)
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("APNs: %v", err))
+	for _, device := range devices {
+		if device.PushToken == "" {
+			continue
 		}
-	}
-
-	// Android 设备推送
-	if m.jpushService != nil && m.jpushService.IsEnabled() {
-		err := m.jpushService.SendToUser(userID, title, body, data)
-		if err != nil {
-			errors = append(errors, fmt.Sprintf("JPush: %v", err))
+		if err := m.sendToDeviceRecord(device, title, body, data); err != nil {
+			errors = append(errors, fmt.Sprintf("%s(%s): %v", device.DeviceID, device.PushProvider, err))
 		}
 	}
 
@@ -166,6 +140,47 @@ func (m *Manager) SendMessageNotification(toUserID int64, fromUsername, messageP
 	}
 
 	return m.SendToUser(toUserID, title, body, data)
+}
+
+func (m *Manager) sendToDeviceRecord(device *auth.Device, title, body string, data map[string]interface{}) error {
+	provider := normalizeProvider(device.DeviceType, device.PushProvider)
+	switch provider {
+	case PushProviderAPNS:
+		if m.apnsService != nil && m.apnsService.IsEnabled() {
+			return m.apnsService.SendNotification(device.PushToken, title, body, data)
+		}
+		return fmt.Errorf("APNs 服务未启用")
+	case PushProviderJPush:
+		if m.jpushService != nil && m.jpushService.IsEnabled() {
+			return m.jpushService.SendNotification(device.PushToken, title, body, data)
+		}
+		return fmt.Errorf("JPush 服务未启用")
+	case PushProviderFCM:
+		// 预留 FCM 通道：当前代码库尚未接入 FCM provider
+		// 暂时降级到 JPush，便于 Android 先跑通双通道数据模型
+		logs.Warn("[Push] FCM provider 未接入，device=%s 降级走 JPush", device.DeviceID)
+		if m.jpushService != nil && m.jpushService.IsEnabled() {
+			return m.jpushService.SendNotification(device.PushToken, title, body, data)
+		}
+		return fmt.Errorf("FCM 未接入且 JPush 未启用")
+	default:
+		return fmt.Errorf("不支持的推送通道: %s", provider)
+	}
+}
+
+func normalizeProvider(deviceType, provider string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" || p == PushProviderAuto {
+		switch strings.ToLower(strings.TrimSpace(deviceType)) {
+		case DeviceTypeIOS:
+			return PushProviderAPNS
+		case DeviceTypeAndroid:
+			return PushProviderFCM
+		default:
+			return PushProviderJPush
+		}
+	}
+	return p
 }
 
 // SendSystemNotification 发送系统通知

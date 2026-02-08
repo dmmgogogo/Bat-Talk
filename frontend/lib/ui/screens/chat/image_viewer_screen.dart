@@ -1,23 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import 'widgets/encrypted_image.dart';
 
 /// 全屏图片查看器
+///
+/// 支持加密和非加密图片。
 class ImageViewerScreen extends ConsumerWidget {
   final String imageUrl;
   final String? heroTag;
+  final String? fileKey;
+  final String? fileIv;
 
   const ImageViewerScreen({
     super.key,
     required this.imageUrl,
     this.heroTag,
+    this.fileKey,
+    this.fileIv,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
     return Scaffold(
@@ -38,17 +43,19 @@ class ImageViewerScreen extends ConsumerWidget {
           child: heroTag != null
               ? Hero(
                   tag: heroTag!,
-                  child: _buildImage(theme, text),
+                  child: _buildImage(text),
                 )
-              : _buildImage(theme, text),
+              : _buildImage(text),
         ),
       ),
     );
   }
 
-  Widget _buildImage(ThemeData theme, AppText text) {
-    return CachedNetworkImage(
+  Widget _buildImage(AppText text) {
+    return EncryptedImage(
       imageUrl: imageUrl,
+      fileKey: fileKey,
+      fileIv: fileIv,
       fit: BoxFit.contain,
       placeholder: (context, url) => const Center(
         child: CircularProgressIndicator(color: Colors.white),

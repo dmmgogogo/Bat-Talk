@@ -17,6 +17,7 @@ class DeviceService {
     required String deviceId,
     required String deviceType,
     String? deviceName,
+    String? pushProvider,
     String? pushToken,
   }) async {
     try {
@@ -26,6 +27,7 @@ class DeviceService {
           'device_id': deviceId,
           'device_type': deviceType,
           'device_name': deviceName,
+          'push_provider': pushProvider,
           'push_token': pushToken,
         },
       );
@@ -46,6 +48,7 @@ class DeviceService {
   /// 更新推送 token
   Future<bool> updatePushToken({
     required String deviceId,
+    String? pushProvider,
     required String pushToken,
   }) async {
     try {
@@ -53,6 +56,7 @@ class DeviceService {
         '/devices/push-token',
         data: {
           'device_id': deviceId,
+          'push_provider': pushProvider,
           'push_token': pushToken,
         },
       );

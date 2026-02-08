@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:hive/hive.dart';
@@ -8,6 +9,7 @@ import '../config/app_config.dart';
 import '../models/message_model.dart';
 import '../models/conversation_model.dart';
 import 'api_service.dart';
+import 'file_crypto_service.dart';
 import 'signal_protocol_service.dart';
 
 /// 消息服务
@@ -118,6 +120,82 @@ class MessageService {
       }
     } on DioException catch (e) {
       _logger.e('字节上传失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 加密上传文件（E2EE）
+  ///
+  /// 先用 AES-256-GCM 加密文件内容，再上传密文。
+  /// 返回 {"url": "...", "name": "...", "size": 12345, "file_key": "...", "file_iv": "..."}
+  Future<Map<String, dynamic>> uploadEncryptedFile(XFile file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      final crypto = FileCryptoService();
+      final result = crypto.encryptBytes(Uint8List.fromList(bytes));
+
+      // 上传加密后的字节，文件名加 .enc 后缀
+      final encFilename = '${file.name}.enc';
+      final multipartFile = MultipartFile.fromBytes(
+        result.encryptedBytes.toList(),
+        filename: encFilename,
+      );
+      final formData = FormData.fromMap({'file': multipartFile});
+      final response = await _apiService.upload('/messages/upload', formData);
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>;
+        _logger.i('加密文件上传成功: ${data['name']}');
+        return {
+          'url': data['url'],
+          'name': file.name, // 原始文件名（给接收方显示）
+          'size': bytes.length, // 原始文件大小
+          'file_key': result.fileKey,
+          'file_iv': result.fileIv,
+        };
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('加密文件上传失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 加密上传原始字节数据（E2EE）- Web 端语音消息专用
+  ///
+  /// 返回 {"url": "...", "name": "...", "size": 12345, "file_key": "...", "file_iv": "..."}
+  Future<Map<String, dynamic>> uploadEncryptedBytes({
+    required List<int> bytes,
+    required String filename,
+  }) async {
+    try {
+      final crypto = FileCryptoService();
+      final result = crypto.encryptBytes(Uint8List.fromList(bytes));
+
+      final encFilename = '$filename.enc';
+      final multipartFile = MultipartFile.fromBytes(
+        result.encryptedBytes.toList(),
+        filename: encFilename,
+      );
+      final formData = FormData.fromMap({'file': multipartFile});
+      final response = await _apiService.upload('/messages/upload', formData);
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>;
+        _logger.i('加密字节上传成功: ${data['name']}');
+        return {
+          'url': data['url'],
+          'name': filename, // 原始文件名
+          'size': bytes.length, // 原始大小
+          'file_key': result.fileKey,
+          'file_iv': result.fileIv,
+        };
+      } else {
+        throw Exception(response.data['msg'] ?? '上传失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('加密字节上传失败', error: e);
       throw Exception(_handleError(e));
     }
   }
