@@ -194,6 +194,13 @@ func (c *AuthController) VerifySMS() {
 		logs.Error("[VerifySMS] Failed to mark SMS code as used: %v", err)
 	}
 
+	// 设置首次登录时间
+	now := time.Now()
+	user.LastLoginAt = &now
+	if _, err := orm.NewOrm().Update(user, "LastLoginAt"); err != nil {
+		logs.Warn("[VerifySMS] 更新最后登录时间失败: %v", err)
+	}
+
 	// 生成 token
 	token, _ := utils.GenerateToken(user.ID, "default-device")
 	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device")
@@ -265,6 +272,13 @@ func (c *AuthController) Login() {
 			"message": "验证码已发送",
 		})
 		return
+	}
+
+	// 更新最后登录时间
+	now := time.Now()
+	user.LastLoginAt = &now
+	if _, err := orm.NewOrm().Update(user, "LastLoginAt"); err != nil {
+		logs.Warn("[Login] 更新最后登录时间失败: %v", err)
 	}
 
 	// 生成 token
