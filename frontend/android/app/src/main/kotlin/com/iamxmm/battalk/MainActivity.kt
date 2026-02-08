@@ -1,6 +1,7 @@
 package com.iamxmm.battalk
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
@@ -16,6 +17,9 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_POST_NOTIFICATIONS = 1001
     }
 
+    private var pushChannel: MethodChannel? = null
+    private var pendingNotificationTap: Map<String, Any?>? = null
+
     override fun onStart() {
         super.onStart()
         maybeRequestNotificationPermission()
@@ -24,8 +28,11 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PUSH_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PUSH_CHANNEL)
+        pushChannel = channel
+        handleNotificationIntent(intent, dispatchToFlutter = false)
+
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getPushProvider" -> result.success("fcm")
                     "getPushToken" -> {
@@ -42,9 +49,19 @@ class MainActivity : FlutterActivity() {
                                 result.success(task.result)
                             }
                     }
+                    "getInitialNotificationTap" -> {
+                        result.success(pendingNotificationTap)
+                        pendingNotificationTap = null
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent, dispatchToFlutter = true)
     }
 
     private fun maybeRequestNotificationPermission() {
@@ -63,5 +80,29 @@ class MainActivity : FlutterActivity() {
             arrayOf(Manifest.permission.POST_NOTIFICATIONS),
             REQUEST_POST_NOTIFICATIONS
         )
+    }
+
+    private fun handleNotificationIntent(intent: Intent?, dispatchToFlutter: Boolean) {
+        if (intent == null) return
+
+        val type = intent.getStringExtra("type")
+        val fromUserIdRaw = intent.extras?.get("from_user_id")
+        val conversationIdRaw = intent.extras?.get("conversation_id")
+        val fromUsername = intent.getStringExtra("from_username")
+
+        if (type == null && fromUserIdRaw == null && conversationIdRaw == null && fromUsername == null) {
+            return
+        }
+
+        val payload = mutableMapOf<String, Any?>()
+        if (type != null) payload["type"] = type
+        if (fromUserIdRaw != null) payload["from_user_id"] = fromUserIdRaw
+        if (conversationIdRaw != null) payload["conversation_id"] = conversationIdRaw
+        if (fromUsername != null) payload["from_username"] = fromUsername
+
+        pendingNotificationTap = payload
+        if (dispatchToFlutter) {
+            pushChannel?.invokeMethod("onNotificationTap", payload)
+        }
     }
 }

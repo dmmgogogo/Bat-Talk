@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -10,6 +11,7 @@ import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/theme/app_skin.dart';
 import 'ui/theme/theme_skin_provider.dart';
+import 'ui/screens/chat/chat_screen.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
@@ -130,11 +132,23 @@ class AuthCheck extends StatefulWidget {
 
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
+  static const MethodChannel _pushChannel = MethodChannel('secure_chat/push');
+  bool _pushHandlerBound = false;
 
   @override
   void initState() {
     super.initState();
+    _bindPushTapHandler();
     _initializeApp();
+  }
+
+  @override
+  void dispose() {
+    if (_pushHandlerBound) {
+      _pushChannel.setMethodCallHandler(null);
+      _pushHandlerBound = false;
+    }
+    super.dispose();
   }
 
   Future<void> _initializeApp() async {
@@ -143,8 +157,7 @@ class _AuthCheckState extends State<AuthCheck> {
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     final userId = box.get('user_id');
-    final bool isLoggedIn =
-        token != null && token.isNotEmpty && userId != null;
+    final bool isLoggedIn = token != null && token.isNotEmpty && userId != null;
 
     // ── 阶段1：仅初始化加密服务（关键路径，必须在显示 UI 前完成） ──
     if (isLoggedIn) {
@@ -182,6 +195,11 @@ class _AuthCheckState extends State<AuthCheck> {
       _isInitializing = false;
     });
 
+    if (isLoggedIn) {
+      // 冷启动场景：用户点击通知启动 App
+      _consumeInitialPushTap();
+    }
+
     // ── 阶段2：延迟初始化（UI 已显示，后台完成网络连接） ──
     if (isLoggedIn) {
       // 使用 addPostFrameCallback 确保首帧已渲染
@@ -189,6 +207,73 @@ class _AuthCheckState extends State<AuthCheck> {
         _initializeNetworkServices(logger);
       });
     }
+  }
+
+  void _bindPushTapHandler() {
+    _pushChannel.setMethodCallHandler((call) async {
+      if (call.method != 'onNotificationTap') return;
+      final args = call.arguments;
+      if (args is! Map) return;
+      final payload = args.map((key, value) => MapEntry('$key', value));
+      _openChatFromPushPayload(payload);
+    });
+    _pushHandlerBound = true;
+  }
+
+  Future<void> _consumeInitialPushTap() async {
+    try {
+      final data =
+          await _pushChannel.invokeMethod<dynamic>('getInitialNotificationTap');
+      if (data is! Map) return;
+      final payload = data.map((key, value) => MapEntry('$key', value));
+      _openChatFromPushPayload(payload);
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  void _openChatFromPushPayload(Map<String, dynamic> payload) {
+    final box = Hive.box(AppConfig.userBox);
+    final token = box.get('token');
+    if (token == null || token.toString().isEmpty) {
+      return;
+    }
+
+    final type = payload['type']?.toString() ?? '';
+    if (type != 'message') {
+      return;
+    }
+
+    final contactId = _asInt(payload['from_user_id']);
+    if (contactId == null || contactId <= 0) {
+      return;
+    }
+    final conversationId = _asInt(payload['conversation_id']);
+    final contactName =
+        payload['from_username']?.toString().trim().isNotEmpty == true
+            ? payload['from_username'].toString()
+            : 'User $contactId';
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final nav = navigatorKey.currentState;
+      if (nav == null) return;
+      nav.push(
+        MaterialPageRoute(
+          builder: (context) => ChatScreen(
+            conversationId: conversationId,
+            contactId: contactId,
+            contactName: contactName,
+          ),
+        ),
+      );
+    });
+  }
+
+  int? _asInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
   }
 
   /// 延迟初始化：WebSocket 连接、通话服务（不阻塞 UI 渲染）

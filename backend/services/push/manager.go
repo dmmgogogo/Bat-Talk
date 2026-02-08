@@ -131,8 +131,19 @@ func (m *Manager) SendToUser(userID int64, title, body string, data map[string]i
 	return nil
 }
 
-// SendMessageNotification 发送消息通知（专门用于聊天消息）
+// SendMessageNotification 发送消息通知（兼容旧调用）
 func (m *Manager) SendMessageNotification(toUserID int64, fromUsername, messagePreview string) error {
+	return m.SendChatNotification(toUserID, 0, 0, fromUsername, messagePreview)
+}
+
+// SendChatNotification 发送聊天通知（包含跳转元数据）
+func (m *Manager) SendChatNotification(
+	toUserID int64,
+	fromUserID int64,
+	conversationID int64,
+	fromUsername,
+	messagePreview string,
+) error {
 	if !m.enabled {
 		logs.Debug("[Push] 推送服务未启用，跳过推送")
 		return nil
@@ -146,6 +157,12 @@ func (m *Manager) SendMessageNotification(toUserID int64, fromUsername, messageP
 	data := map[string]interface{}{
 		"type":          "message",
 		"from_username": fromUsername,
+	}
+	if fromUserID > 0 {
+		data["from_user_id"] = fromUserID
+	}
+	if conversationID > 0 {
+		data["conversation_id"] = conversationID
 	}
 
 	return m.SendToUser(toUserID, title, body, data)

@@ -164,7 +164,13 @@ func (c *MessageController) SendMessage() {
 					messagePreview = "[语音]"
 				}
 
-				pushErr := pushManager.SendMessageNotification(req.RecipientUserID, sender.Username, messagePreview)
+				pushErr := pushManager.SendChatNotification(
+					req.RecipientUserID,
+					senderUserID,
+					conversationID,
+					sender.Username,
+					messagePreview,
+				)
 				if pushErr != nil {
 					logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
 				}
