@@ -1,8 +1,5 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:hive/hive.dart';
-import 'package:uuid/uuid.dart';
 
 /// 环境配置
 enum AppEnvironment {
@@ -103,38 +100,10 @@ class AppConfig {
   static const String sessionsBox = 'sessions';
 
   // Signal Protocol / 设备标识配置
-  static String? _cachedDeviceId;
-  static const String _deviceIdStorageKey = 'device_id';
-  static String get defaultDeviceId {
-    if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
-      return _cachedDeviceId!;
-    }
-
-    final fallback = 'device-${const Uuid().v4()}';
-    const legacyDeviceId = 'default-device';
-
-    try {
-      if (Hive.isBoxOpen(settingsBox)) {
-        final box = Hive.box(settingsBox);
-        final existing = box.get(_deviceIdStorageKey) as String?;
-        if (existing != null &&
-            existing.isNotEmpty &&
-            existing != legacyDeviceId) {
-          _cachedDeviceId = existing;
-          return existing;
-        }
-
-        _cachedDeviceId = fallback;
-        unawaited(box.put(_deviceIdStorageKey, fallback));
-        return _cachedDeviceId!;
-      }
-    } catch (_) {
-      // Ignore and fallback to in-memory device id.
-    }
-
-    _cachedDeviceId = fallback;
-    return _cachedDeviceId!;
-  }
+  // 固定 device ID：当前密钥协商协议不支持多设备（sender 无法得知 recipient 的 device_id），
+  // 使用随机 UUID 会导致 GetPreKeyBundle 查不到对方密钥。
+  // 未来实现多设备时需要先改造协议（服务端返回所有设备列表 + 逐设备加密）。
+  static const String defaultDeviceId = 'default-device';
   static const int preKeyCount = 100; // 每次上传的 PreKey 数量
   static const int preKeyRefillThreshold = 20; // 低于此数量时补充
   static const Duration signedPreKeyRotationInterval = Duration(days: 30);

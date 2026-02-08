@@ -24,7 +24,8 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   int _currentIndex = 0;
   StreamSubscription<WsMessage>? _wsSubscription;
   final _signalService = SignalProtocolService();
@@ -43,6 +44,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _listenWebSocket();
     _loadInitialFriendRequestCount();
   }
@@ -50,7 +52,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// 启动时从 API 拉取未读好友请求数量，防止离线期间丢失 WebSocket 通知
   Future<void> _loadInitialFriendRequestCount() async {
     try {
-      final requests = await ref.read(friendServiceProvider).getPendingRequests();
+      final requests =
+          await ref.read(friendServiceProvider).getPendingRequests();
       // 只统计收到的 pending 请求（不是自己发起的）
       final receivedPending = requests
           .where((r) => !r.isInitiator && r.status == FriendStatus.pending)
@@ -67,8 +70,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _wsSubscription?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncAfterResume();
+    }
+  }
+
+  Future<void> _syncAfterResume() async {
+    if (_resumeSyncRunning) return;
+
+    final now = DateTime.now();
+    final last = _lastResumeSyncAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 2)) {
+      return;
+    }
+
+    _resumeSyncRunning = true;
+    _lastResumeSyncAt = now;
+    try {
+      await WebSocketService().connect();
+      await ref.read(conversationsProvider.notifier).refresh();
+      await ref.read(groupListProvider.notifier).refresh();
+      _logger.i('前台恢复后已完成会话/群组同步');
+    } catch (e) {
+      _logger.w('前台恢复同步失败: $e');
+    } finally {
+      _resumeSyncRunning = false;
+    }
   }
 
   /// 好友请求未读数
@@ -76,6 +110,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 群组未读总数
   int _groupTotalUnread = 0;
+  DateTime? _lastResumeSyncAt;
+  bool _resumeSyncRunning = false;
 
   /// 全局监听 WebSocket 消息，更新会话列表未读数
   void _listenWebSocket() {
@@ -131,8 +167,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final fromUsername = wsMsg.metadata?['from_username'] ?? '';
 
         if (groupId != null) {
-          final gid = groupId is int ? groupId : int.tryParse(groupId.toString()) ?? 0;
-          final mid = messageId is int ? messageId : int.tryParse(messageId.toString()) ?? 0;
+          final gid =
+              groupId is int ? groupId : int.tryParse(groupId.toString()) ?? 0;
+          final mid = messageId is int
+              ? messageId
+              : int.tryParse(messageId.toString()) ?? 0;
 
           // 构建 GroupMessage 对象插入到聊天列表
           final newMessage = GroupMessage(
@@ -150,7 +189,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           // 如果当前正在查看该群组聊天，实时插入消息
           if (wsService.activeGroupId == gid) {
             try {
-              ref.read(groupMessagesProvider(gid).notifier).addMessage(newMessage);
+              ref
+                  .read(groupMessagesProvider(gid).notifier)
+                  .addMessage(newMessage);
             } catch (_) {
               // provider 可能未激活，忽略
             }
@@ -310,14 +351,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             icon: Badge(
               isLabelVisible: _friendRequestUnread > 0,
               label: Text(
-                _friendRequestUnread > 9 ? '9+' : _friendRequestUnread.toString(),
+                _friendRequestUnread > 9
+                    ? '9+'
+                    : _friendRequestUnread.toString(),
               ),
               child: const Icon(Icons.people_outline),
             ),
             selectedIcon: Badge(
               isLabelVisible: _friendRequestUnread > 0,
               label: Text(
-                _friendRequestUnread > 9 ? '9+' : _friendRequestUnread.toString(),
+                _friendRequestUnread > 9
+                    ? '9+'
+                    : _friendRequestUnread.toString(),
               ),
               child: const Icon(Icons.people),
             ),

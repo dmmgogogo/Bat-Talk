@@ -263,7 +263,7 @@ func (c *KeyController) GetPreKeyBundle() {
 		deviceID = "default-device" // 默认设备
 	}
 
-	// 查询 Identity Key
+	// 查询 Identity Key（优先精确匹配 device_id，找不到则兜底查任意设备）
 	var identityKey key.IdentityKey
 	identityQuery := `
 		SELECT *
@@ -271,6 +271,22 @@ func (c *KeyController) GetPreKeyBundle() {
 		WHERE user_id = ? AND device_id = ? AND is_active = true
 	`
 	err = orm.NewOrm().Raw(identityQuery, contactUserID, deviceID).QueryRow(&identityKey)
+
+	if err == orm.ErrNoRows {
+		// 兜底：查找该用户任意设备的活跃密钥（兼容 device_id 不一致的情况）
+		fallbackQuery := `
+			SELECT *
+			FROM identity_keys
+			WHERE user_id = ? AND is_active = true
+			ORDER BY created_at DESC
+			LIMIT 1
+		`
+		err = orm.NewOrm().Raw(fallbackQuery, contactUserID).QueryRow(&identityKey)
+		if err == nil {
+			deviceID = identityKey.DeviceID // 用实际找到的 device_id 继续后续查询
+			logs.Info("[GetPreKeyBundle] 兜底匹配 identity key: user=%d, device=%s", contactUserID, deviceID)
+		}
+	}
 
 	if err != nil {
 		if err == orm.ErrNoRows {

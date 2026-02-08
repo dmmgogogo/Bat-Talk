@@ -14,6 +14,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../utils/debug_log_buffer.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/message_provider.dart';
@@ -50,12 +51,14 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final MessageService _messageService = MessageService();
   final SignalProtocolService _signalService = SignalProtocolService();
   final WebSocketService _wsService = WebSocketService();
+  final _logger = createLogger();
   final ImagePicker _imagePicker = ImagePicker();
 
   bool _isSending = false;
@@ -65,6 +68,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _isRecording = false;
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
+  DateTime? _lastResumeSyncAt;
+  bool _resumeSyncRunning = false;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
@@ -74,6 +79,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
 
@@ -95,6 +101,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // 离开聊天时，清除当前查看的联系人标记
     _wsService.activeContactId = null;
     _wsSubscription?.cancel();
@@ -102,6 +109,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _scrollController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncMessagesAfterResume();
+    }
+  }
+
+  Future<void> _syncMessagesAfterResume() async {
+    if (widget.conversationId == null || _resumeSyncRunning) return;
+
+    final now = DateTime.now();
+    final last = _lastResumeSyncAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 2)) {
+      return;
+    }
+
+    _resumeSyncRunning = true;
+    _lastResumeSyncAt = now;
+    try {
+      await _wsService.connect();
+      await ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+      await ref.read(conversationsProvider.notifier).refresh();
+      ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
+      _logger.i('聊天页前台恢复后已同步消息');
+    } catch (e) {
+      _logger.w('聊天页前台恢复同步失败: $e');
+    } finally {
+      _resumeSyncRunning = false;
+    }
   }
 
   /// 监听 WebSocket 新消息
@@ -252,7 +290,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('${_text.t('send_image_failed')}: ${e.toString()}')),
+              content:
+                  Text('${_text.t('send_image_failed')}: ${e.toString()}')),
         );
       }
     } finally {
@@ -383,7 +422,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('${_text.t('send_voice_failed')}: ${e.toString()}')),
+              content:
+                  Text('${_text.t('send_voice_failed')}: ${e.toString()}')),
         );
       }
     } finally {
@@ -592,7 +632,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           );
           // Web 端用 url_launcher 打开 data URI
           final base64Data = base64Encode(decrypted);
-          final dataUri = Uri.parse('data:application/octet-stream;base64,$base64Data');
+          final dataUri =
+              Uri.parse('data:application/octet-stream;base64,$base64Data');
           await launchUrl(dataUri, mode: LaunchMode.externalApplication);
         } catch (e) {
           if (mounted) {
@@ -650,8 +691,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       } catch (_) {
         // share_plus 不可用时（如未重新编译），降级用 url_launcher 打开
         try {
-          await launchUrl(Uri.parse(url),
-              mode: LaunchMode.externalApplication);
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
         } catch (_) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -1113,7 +1153,8 @@ class _MessageBubble extends StatelessWidget {
   final Message message;
   final bool isMine;
   final String Function(int) formatTime;
-  final Future<void> Function(String url, String fileName, {String? fileKey, String? fileIv}) onDownloadFile;
+  final Future<void> Function(String url, String fileName,
+      {String? fileKey, String? fileIv}) onDownloadFile;
   final bool isDownloading;
   final AppText text;
 
@@ -1237,7 +1278,8 @@ class _MessageBubble extends StatelessWidget {
 
   /// 文本消息气泡
   Widget _buildTextContent(BuildContext context, ThemeData theme) {
-    final content = message.decryptedContent ?? text.t('preview_encrypted_message');
+    final content =
+        message.decryptedContent ?? text.t('preview_encrypted_message');
     return GestureDetector(
       onLongPress: () async {
         if (content.trim().isEmpty) return;
