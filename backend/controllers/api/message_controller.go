@@ -168,6 +168,8 @@ func (c *MessageController) SendMessage() {
 				if pushErr != nil {
 					logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
 				}
+			} else {
+				logs.Warn("[SendMessage] 推送管理器未启用，跳过离线推送: to=%d, key=%s", req.RecipientUserID, messageKey)
 			}
 		}
 	}()

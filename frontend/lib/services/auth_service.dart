@@ -95,7 +95,8 @@ class AuthService {
             userId: data['user_id'],
             deviceId: AppConfig.defaultDeviceId,
           );
-          await _signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+          await _signalService.initializeKeys(
+              deviceId: AppConfig.defaultDeviceId);
           _logger.i('Signal Protocol 初始化成功');
         } catch (e) {
           _logger.w('Signal Protocol 初始化失败，但注册成功: $e');
@@ -156,7 +157,8 @@ class AuthService {
             userId: data['user_id'],
             deviceId: AppConfig.defaultDeviceId,
           );
-          await _signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+          await _signalService.initializeKeys(
+              deviceId: AppConfig.defaultDeviceId);
           _logger.i('Signal Protocol 初始化成功');
         } catch (e) {
           _logger.w('Signal Protocol 初始化失败，但登录成功: $e');
@@ -265,9 +267,35 @@ class AuthService {
       );
       _logger.i(
           '[Push] 设备注册成功: type=$deviceType, provider=${registration.provider}, token=${registration.token == null ? 'empty' : 'set'}');
+
+      // iOS 首次授权时 token 可能稍后才可用，补一次延迟刷新。
+      if (registration.token == null || registration.token!.isEmpty) {
+        _refreshPushTokenLater(deviceId: AppConfig.defaultDeviceId);
+      }
     } catch (e) {
       _logger.w('[Push] 设备注册失败（不影响登录）: $e');
     }
+  }
+
+  void _refreshPushTokenLater({required String deviceId}) {
+    Future<void>.delayed(const Duration(seconds: 3), () async {
+      try {
+        final registration = await _pushTokenService.getRegistration();
+        final token = registration?.token;
+        if (registration == null || token == null || token.isEmpty) {
+          _logger.i('[Push] 延迟刷新 token 仍为空，跳过更新');
+          return;
+        }
+        await _deviceService.updatePushToken(
+          deviceId: deviceId,
+          pushProvider: registration.provider,
+          pushToken: token,
+        );
+        _logger.i('[Push] 延迟刷新 token 成功');
+      } catch (e) {
+        _logger.w('[Push] 延迟刷新 token 失败: $e');
+      }
+    });
   }
 
   String _resolveDeviceType() {

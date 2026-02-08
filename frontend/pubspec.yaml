@@ -45,7 +45,7 @@ dependencies:
   just_audio: ^0.9.40
 
   # 实时语音通话 (WebRTC)
-  flutter_webrtc: ^0.12.4
+  flutter_webrtc: 0.12.1
   permission_handler: ^11.3.1
 
   # 工具库
