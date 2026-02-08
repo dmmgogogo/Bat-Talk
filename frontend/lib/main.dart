@@ -94,6 +94,15 @@ class _PushTapRouter {
     if (token == null || token.toString().isEmpty) return false;
 
     final type = payload['type']?.toString();
+
+    // 来电推送：只需确保 WebSocket 重连，来电 offer 会通过 WS 投递
+    // IncomingCallManager 会自动弹出来电弹窗
+    if (type == 'call' || type == 'voice_call') {
+      DebugLogBuffer.instance.add('[PushTap] call type, ensuring WS reconnect');
+      WebSocketService().connect();
+      return true;
+    }
+
     final isMessage =
         type == null || type.isEmpty || type == 'message' || type == 'chat';
     if (!isMessage) return false;

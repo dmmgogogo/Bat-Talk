@@ -136,6 +136,23 @@ func (m *Manager) SendMessageNotification(toUserID int64, fromUsername, messageP
 	return m.SendChatNotification(toUserID, 0, 0, fromUsername, messagePreview)
 }
 
+// SendCallNotification 发送来电推送通知
+// data 携带 type=call，前端收到后只重连 WebSocket，不跳转聊天页
+func (m *Manager) SendCallNotification(toUserID int64, callerUserID int64, callerName string) error {
+	if !m.enabled {
+		return nil
+	}
+
+	title := "来电"
+	body := fmt.Sprintf("%s 的语音通话", callerName)
+	data := map[string]interface{}{
+		"type":         "call",
+		"from_user_id": callerUserID,
+	}
+
+	return m.SendToUser(toUserID, title, body, data)
+}
+
 // SendChatNotification 发送聊天通知（包含跳转元数据）
 func (m *Manager) SendChatNotification(
 	toUserID int64,
