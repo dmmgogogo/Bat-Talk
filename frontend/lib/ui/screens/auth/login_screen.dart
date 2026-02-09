@@ -4,6 +4,8 @@ import '../../../services/auth_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/auth_provider.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -26,6 +28,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   final AuthService _authService = AuthService();
   final SignalProtocolService _signalService = SignalProtocolService();
+  AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void dispose() {
@@ -37,7 +40,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _sendCode() async {
     if (_phoneController.text.isEmpty) {
-      setState(() => _errorMessage = '请输入手机号');
+      setState(() => _errorMessage = _text.t('login_phone_required'));
       return;
     }
 
@@ -63,7 +66,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('验证码已发送')),
+          SnackBar(content: Text(_text.t('login_code_sent'))),
         );
       }
     } catch (e) {
@@ -85,12 +88,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _login() async {
     if (_codeController.text.isEmpty) {
-      setState(() => _errorMessage = '请输入验证码');
+      setState(() => _errorMessage = _text.t('login_code_required'));
       return;
     }
 
     if (_isRegister && _usernameController.text.isEmpty) {
-      setState(() => _errorMessage = '请输入用户名');
+      setState(() => _errorMessage = _text.t('login_username_required'));
       return;
     }
 
@@ -132,6 +135,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final language = ref.watch(appLanguageProvider);
+    final text = AppText(language);
 
     return Scaffold(
       body: AppSkin.background(
@@ -147,6 +152,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: PopupMenuButton<AppLanguage>(
+                        icon: const Icon(Icons.language),
+                        tooltip: text.t('language'),
+                        onSelected: (lang) => ref
+                            .read(appLanguageProvider.notifier)
+                            .setLanguage(lang),
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: AppLanguage.en,
+                            child: Text(text.t('language_english')),
+                          ),
+                          PopupMenuItem(
+                            value: AppLanguage.zh,
+                            child: Text(text.t('language_chinese')),
+                          ),
+                          PopupMenuItem(
+                            value: AppLanguage.ja,
+                            child: Text(text.t('language_japanese')),
+                          ),
+                        ],
+                      ),
+                    ),
                     // Logo
                     Icon(
                       Icons.lock_outline,
@@ -165,7 +194,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '回声交流，静默消失',
+                      text.t('login_slogan'),
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -177,10 +206,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     TextField(
                       controller: _phoneController,
                       keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
-                        labelText: '手机号',
-                        prefixIcon: Icon(Icons.phone),
-                        border: OutlineInputBorder(),
+                      decoration: InputDecoration(
+                        labelText: text.t('login_phone_label'),
+                        prefixIcon: const Icon(Icons.phone),
+                        border: const OutlineInputBorder(),
                       ),
                       enabled: !_codeSent,
                     ),
@@ -192,10 +221,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         controller: _codeController,
                         keyboardType: TextInputType.number,
                         maxLength: 6,
-                        decoration: const InputDecoration(
-                          labelText: '验证码',
-                          prefixIcon: Icon(Icons.security),
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          labelText: text.t('login_code_label'),
+                          prefixIcon: const Icon(Icons.security),
+                          border: const OutlineInputBorder(),
                           counterText: '',
                         ),
                       ),
@@ -206,10 +235,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     if (_codeSent && _isRegister) ...[
                       TextField(
                         controller: _usernameController,
-                        decoration: const InputDecoration(
-                          labelText: '用户名',
-                          prefixIcon: Icon(Icons.person),
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          labelText: text.t('login_username_label'),
+                          prefixIcon: const Icon(Icons.person),
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -246,7 +275,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : Text(_isRegister ? '发送验证码' : '获取验证码'),
+                            : Text(_isRegister
+                                ? text.t('login_send_code')
+                                : text.t('login_get_code')),
                       )
                     else
                       Column(
@@ -264,7 +295,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     child: CircularProgressIndicator(
                                         strokeWidth: 2),
                                   )
-                                : Text(_isRegister ? '注册' : '登录'),
+                                : Text(_isRegister
+                                    ? text.t('login_register')
+                                    : text.t('login_login')),
                           ),
                           const SizedBox(height: 12),
                           TextButton(
@@ -275,8 +308,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     _codeController.clear();
                                   },
                             child: Text(_countdown > 0
-                                ? '重新发送 ($_countdown秒)'
-                                : '重新发送验证码'),
+                                ? text
+                                    .t('login_resend_countdown')
+                                    .replaceAll('{seconds}', '$_countdown')
+                                : text.t('login_resend_code')),
                           ),
                         ],
                       ),
@@ -287,7 +322,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(_isRegister ? '已有账号？' : '没有账号？'),
+                        Text(_isRegister
+                            ? text.t('login_has_account')
+                            : text.t('login_no_account')),
                         TextButton(
                           onPressed: () {
                             setState(() {
@@ -298,7 +335,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             _codeController.clear();
                             _usernameController.clear();
                           },
-                          child: Text(_isRegister ? '立即登录' : '立即注册'),
+                          child: Text(_isRegister
+                              ? text.t('login_switch_to_login')
+                              : text.t('login_switch_to_register')),
                         ),
                       ],
                     ),

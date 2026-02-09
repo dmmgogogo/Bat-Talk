@@ -164,7 +164,7 @@ class AppSkin {
           borderSide: const BorderSide(color: _accent, width: 1.4),
         ),
       ),
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: _surfaceStrong.withOpacity(0.75),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -258,7 +258,7 @@ class AppSkin {
           borderSide: const BorderSide(color: _stellarAccent, width: 1.3),
         ),
       ),
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: _stellarSurfaceStrong.withOpacity(0.82),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),

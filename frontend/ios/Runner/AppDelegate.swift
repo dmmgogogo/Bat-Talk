@@ -2,7 +2,7 @@ import Flutter
 import UIKit
 import UserNotifications
 
-@UIApplicationMain
+@main
 @objc class AppDelegate: FlutterAppDelegate {
   private let pushChannelName = "secure_chat/push"
   private var apnsTokenHex: String?
