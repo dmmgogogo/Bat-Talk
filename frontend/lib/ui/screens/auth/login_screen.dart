@@ -16,6 +16,7 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
+  static const AssetImage _batLogo = AssetImage('assets/icon/bat-talk.png');
   final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
   final _usernameController = TextEditingController();
@@ -29,6 +30,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final AuthService _authService = AuthService();
   final SignalProtocolService _signalService = SignalProtocolService();
   AppText get _text => AppText(ref.read(appLanguageProvider));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    precacheImage(_batLogo, context);
+  }
 
   @override
   void dispose() {
@@ -177,22 +184,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     // Logo
-                    Icon(
-                      Icons.lock_outline,
-                      size: 80,
-                      color: theme.colorScheme.primary,
+                    Image(
+                      image: _batLogo,
+                      width: 80,
+                      height: 80,
+                      fit: BoxFit.contain,
                     ),
                     const SizedBox(height: 16),
 
-                    // 标题
-                    Text(
-                      'Bat Talk',
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
                     Text(
                       text.t('login_slogan'),
                       style: theme.textTheme.bodyMedium?.copyWith(
