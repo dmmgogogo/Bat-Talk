@@ -144,14 +144,14 @@ class WebSocketService {
       return;
     }
 
-    final deviceId = AppConfig.defaultDeviceId;
+    const deviceId = AppConfig.defaultDeviceId;
     final url = '$_wsUrl?token=$token&device_id=$deviceId';
 
     try {
       _logger.i('WebSocket: 正在连接 $url');
       _logger.i('当前环境: ${AppConfig.environmentName}');
       _logger.i('BaseURL: ${AppConfig.baseUrl}');
-      
+
       _channel = WebSocketChannel.connect(Uri.parse(url));
 
       // 监听消息

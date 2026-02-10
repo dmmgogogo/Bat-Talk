@@ -34,7 +34,9 @@ class SignalProtocolService {
   /// 避免不同环境相同 userId 的密钥冲突
   String get _keyPrefix {
     assert(_userId != null, 'SignalProtocolService 未初始化，请先调用 initialize()');
-    final env = AppConfig.currentEnvironment == AppEnvironment.production ? 'prod' : 'dev';
+    const env = AppConfig.currentEnvironment == AppEnvironment.production
+        ? 'prod'
+        : 'dev';
     return '${env}_u${_userId}_';
   }
 
@@ -49,7 +51,7 @@ class SignalProtocolService {
     required String deviceId,
   }) async {
     _userId = userId;
-    _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=${_keyPrefix}');
+    _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=$_keyPrefix');
   }
 
   /// 初始化密钥（生成 X25519 密钥对并上传公钥到服务器）
@@ -138,7 +140,7 @@ class SignalProtocolService {
     final ciphertextBase64 = decoded['ciphertext'] as String?;
 
     if (ivBase64 == null || ciphertextBase64 == null) {
-      throw FormatException('加密数据缺少必要字段');
+      throw const FormatException('加密数据缺少必要字段');
     }
 
     // 通过 ECDH 派生会话密钥（本地计算，不请求服务器密钥）
@@ -151,7 +153,8 @@ class SignalProtocolService {
     } catch (e) {
       // 解密失败：可能是缓存的 session key 过期（对方更换了密钥对）
       // 清除缓存 → 重新 ECDH 派生 → 再试一次
-      _logger.w('解密失败，尝试重新派生 session key: contactUser=$contactUserId, error=$e');
+      _logger
+          .w('解密失败，尝试重新派生 session key: contactUser=$contactUserId, error=$e');
       await _deleteSessionKey(contactUserId, deviceId);
       final freshKey = await _performECDH(contactUserId, deviceId);
       await _saveSessionKey(contactUserId, deviceId, freshKey);
@@ -240,7 +243,7 @@ class SignalProtocolService {
   Future<Uint8List?> _getSessionKey(
       int contactUserId, String contactDeviceId) async {
     final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${_keyPrefix}${contactUserId}_$contactDeviceId';
+    final key = '$_keyPrefix${contactUserId}_$contactDeviceId';
     final sessionData = box.get(key);
 
     if (sessionData == null) {
@@ -268,7 +271,7 @@ class SignalProtocolService {
   Future<void> _saveSessionKey(
       int contactUserId, String contactDeviceId, Uint8List sessionKey) async {
     final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${_keyPrefix}${contactUserId}_$contactDeviceId';
+    final key = '$_keyPrefix${contactUserId}_$contactDeviceId';
     await box.put(
         key,
         jsonEncode({
@@ -281,7 +284,7 @@ class SignalProtocolService {
   Future<void> _deleteSessionKey(
       int contactUserId, String contactDeviceId) async {
     final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${_keyPrefix}${contactUserId}_$contactDeviceId';
+    final key = '$_keyPrefix${contactUserId}_$contactDeviceId';
     await box.delete(key);
   }
 
@@ -316,11 +319,11 @@ class SignalProtocolService {
       final privateKeyBytes = base64Decode(data['privateKey'] as String);
       final publicKeyBytes = base64Decode(data['publicKey'] as String);
 
-      _logger.d('从本地加载 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKeyBytes).substring(0, 8)}...)');
+      _logger.d(
+          '从本地加载 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKeyBytes).substring(0, 8)}...)');
       return SimpleKeyPairData(
         privateKeyBytes,
-        publicKey:
-            SimplePublicKey(publicKeyBytes, type: KeyPairType.x25519),
+        publicKey: SimplePublicKey(publicKeyBytes, type: KeyPairType.x25519),
         type: KeyPairType.x25519,
       );
     }
@@ -338,7 +341,8 @@ class SignalProtocolService {
           'privateKey': base64Encode(privateKeyBytes),
         }));
 
-    _logger.i('已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
+    _logger.i(
+        '已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
     return keyPair;
   }
 
@@ -390,11 +394,11 @@ class SignalProtocolService {
     // 生成签名 PreKey（与 PreKey 并行生成优化意义不大，只有 1 个）
     final signedPreKeyPair = await _x25519.newKeyPair();
     final signedPreKeyPublic = await signedPreKeyPair.extractPublicKey();
-    final signedPreKeyPrivate =
-        await signedPreKeyPair.extractPrivateKeyBytes();
+    final signedPreKeyPrivate = await signedPreKeyPair.extractPrivateKeyBytes();
     final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-    await box.put('${_keyPrefix}signed_prekey_1', base64Encode(signedPreKeyPrivate));
+    await box.put(
+        '${_keyPrefix}signed_prekey_1', base64Encode(signedPreKeyPrivate));
 
     await _keyService.uploadSignedPreKey(
       deviceId: deviceId,

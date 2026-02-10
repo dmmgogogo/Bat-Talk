@@ -312,7 +312,7 @@ class _AuthCheckState extends State<AuthCheck> {
 
       // 检查本地是否已有密钥对（按 环境+userId 隔离存储）
       final keysBox = Hive.box(AppConfig.keysBox);
-      final envPrefix = AppConfig.currentEnvironment == AppEnvironment.production ? 'prod' : 'dev';
+      const envPrefix = AppConfig.currentEnvironment == AppEnvironment.production ? 'prod' : 'dev';
       final hasKeyPair = keysBox.get('${envPrefix}_u${userId}_local_keypair') != null;
 
       if (!hasKeyPair) {
