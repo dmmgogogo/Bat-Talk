@@ -22,6 +22,7 @@ import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../../services/report_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -853,15 +854,44 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final content = _decodeMessageContent(message.ciphertext);
     return GestureDetector(
       onLongPress: () async {
-        if (content.trim().isEmpty) return;
-        await Clipboard.setData(ClipboardData(text: content));
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_text.t('copied_to_clipboard')),
-            duration: const Duration(seconds: 1),
+        if (content.trim().isEmpty && isMe) return;
+        final action = await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (content.trim().isNotEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.copy),
+                    title: Text(_text.t('copy')),
+                    onTap: () => Navigator.pop(ctx, 'copy'),
+                  ),
+                if (!isMe)
+                  ListTile(
+                    leading: const Icon(Icons.flag, color: Colors.orange),
+                    title: Text(_text.t('report_message')),
+                    onTap: () => Navigator.pop(ctx, 'report'),
+                  ),
+              ],
+            ),
           ),
         );
+        if (action == 'copy') {
+          await Clipboard.setData(ClipboardData(text: content));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(_text.t('copied_to_clipboard')),
+              duration: const Duration(seconds: 1),
+            ),
+          );
+        } else if (action == 'report') {
+          _showReportDialog(
+            reportedUserId: message.fromUserId,
+            messageId: message.id,
+          );
+        }
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -1086,6 +1116,94 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         ),
       ),
     );
+  }
+
+  // ============= 举报 =============
+
+  Future<void> _showReportDialog({
+    required int reportedUserId,
+    int? messageId,
+  }) async {
+    final theme = Theme.of(context);
+    String? selectedReason;
+    final descriptionController = TextEditingController();
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(_text.t('report_user')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_text.t('report_reason_label'),
+                    style: theme.textTheme.bodyMedium),
+                const SizedBox(height: 8),
+                ...['spam', 'harassment', 'inappropriate', 'other'].map(
+                  (reason) => RadioListTile<String>(
+                    value: reason,
+                    groupValue: selectedReason,
+                    title: Text(_text.t('report_reason_$reason')),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (value) {
+                      setDialogState(() => selectedReason = value);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: descriptionController,
+                  maxLines: 3,
+                  maxLength: 500,
+                  decoration: InputDecoration(
+                    labelText: _text.t('report_description'),
+                    hintText: _text.t('report_description_hint'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(_text.t('cancel')),
+            ),
+            TextButton(
+              onPressed: selectedReason == null
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
+              child: Text(_text.t('report_submit')),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result == true && selectedReason != null && mounted) {
+      try {
+        await ReportService().submitReport(
+          reportedUserId: reportedUserId,
+          messageId: messageId,
+          reason: selectedReason!,
+          description: descriptionController.text,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(_text.t('report_submitted'))),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${_text.t('report_failed')}: $e')),
+          );
+        }
+      }
+    }
   }
 
   // ============= 群组管理菜单 =============

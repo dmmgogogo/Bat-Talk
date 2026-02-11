@@ -103,3 +103,10 @@ type UpdateProfileReq struct {
 	Nickname  *string `json:"nickname"`   // 使用指针以区分空字符串和未提供
 	AvatarURL *string `json:"avatar_url"` // 使用指针以区分空字符串和未提供
 }
+
+// ============= 删除账号 =============
+
+// DeleteAccountReq 删除账号请求
+type DeleteAccountReq struct {
+	Confirmation string `json:"confirmation" valid:"Required"` // 必须输入 "DELETE" 确认
+}

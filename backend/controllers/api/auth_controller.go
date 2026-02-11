@@ -492,6 +492,46 @@ func (c *AuthController) UploadAvatar() {
 	})
 }
 
+// DeleteAccount 删除账号
+// @Title 删除账号
+// @Description 软删除当前用户账号，匿名化个人数据
+// @Param body body dto.DeleteAccountReq true "请求参数"
+// @Success 200 {object} map[string]interface{} "删除成功"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @router /api/v1/auth/account [delete]
+func (c *AuthController) DeleteAccount() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req dto.DeleteAccountReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	// 确认删除
+	if req.Confirmation != "DELETE" {
+		c.Error(conf.PARAMS_ERROR, "请输入 DELETE 确认删除账号")
+		return
+	}
+
+	// 执行软删除
+	if err := auth.SoftDeleteUser(userID); err != nil {
+		logs.Error("[DeleteAccount] Failed to delete account for user %d: %v", userID, err)
+		c.Error(conf.SERVER_ERROR, "删除账号失败")
+		return
+	}
+
+	logs.Info("[DeleteAccount] User %d account deleted successfully", userID)
+	c.Success(map[string]interface{}{
+		"message": "账号已删除",
+	})
+}
+
 // generateSMSCode 生成6位数字验证码
 func generateSMSCode() string {
 	mrand.Seed(time.Now().UnixNano())

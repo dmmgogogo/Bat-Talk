@@ -1,5 +1,15 @@
 package dto
 
+// ============= 举报 =============
+
+// ReportUserReq 举报用户请求
+type ReportUserReq struct {
+	ReportedUserID int64  `json:"reported_user_id" valid:"Required"`
+	MessageID      *int64 `json:"message_id"`                                                    // 可选：关联消息ID
+	Reason         string `json:"reason" valid:"Required;In(spam,harassment,inappropriate,other)"` // 举报原因
+	Description    string `json:"description" valid:"MaxSize(500)"`                               // 详细描述
+}
+
 // ============= 好友管理 =============
 
 // SendFriendRequestReq 发送好友请求

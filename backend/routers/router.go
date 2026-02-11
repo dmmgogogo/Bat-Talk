@@ -25,6 +25,7 @@ func init() {
 			web.NSRouter("/login", &api.AuthController{}, "post:Login"),
 			web.NSRouter("/profile", &api.AuthController{}, "get:GetProfile;put:UpdateProfile"),
 			web.NSRouter("/avatar", &api.AuthController{}, "post:UploadAvatar"),
+			web.NSRouter("/account", &api.AuthController{}, "delete:DeleteAccount"),
 		),
 
 		// 密钥管理路由（Phase 2 - 已实现）
@@ -85,6 +86,11 @@ func init() {
 			web.NSRouter("/list", &api.FriendController{}, "get:GetFriendList"),
 			web.NSRouter("/requests", &api.FriendController{}, "get:GetPendingRequests"),
 			web.NSRouter("/status", &api.FriendController{}, "get:CheckFriendStatus"),
+		),
+
+		// 举报路由
+		web.NSNamespace("/reports",
+			web.NSRouter("/submit", &api.ReportController{}, "post:SubmitReport"),
 		),
 
 		// 群组路由（Phase 5 - 已实现）

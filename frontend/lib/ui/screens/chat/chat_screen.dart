@@ -24,6 +24,8 @@ import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/audio_service.dart';
+import '../../../services/report_service.dart';
+import '../../../providers/friend_provider.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -711,6 +713,137 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  // ============= 举报 & 屏蔽 =============
+
+  Future<void> _handleBlockUser(AppText text) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.t('block_user')),
+        content: Text(
+          text.t('block_user_confirm').replaceAll('{name}', widget.contactName),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(text.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text(text.t('block_user')),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      try {
+        await ref.read(friendListProvider.notifier).blockFriend(widget.contactId);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(text.t('user_blocked'))),
+          );
+          Navigator.pop(context); // 返回上一页
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${text.t('block_failed')}: $e')),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _showReportDialog({
+    required BuildContext context,
+    required int reportedUserId,
+    required AppText text,
+    required ThemeData theme,
+    int? messageId,
+  }) async {
+    String? selectedReason;
+    final descriptionController = TextEditingController();
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(text.t('report_user')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(text.t('report_reason_label'),
+                    style: theme.textTheme.bodyMedium),
+                const SizedBox(height: 8),
+                ...['spam', 'harassment', 'inappropriate', 'other'].map(
+                  (reason) => RadioListTile<String>(
+                    value: reason,
+                    groupValue: selectedReason,
+                    title: Text(text.t('report_reason_$reason')),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (value) {
+                      setDialogState(() => selectedReason = value);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: descriptionController,
+                  maxLines: 3,
+                  maxLength: 500,
+                  decoration: InputDecoration(
+                    labelText: text.t('report_description'),
+                    hintText: text.t('report_description_hint'),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(text.t('cancel')),
+            ),
+            TextButton(
+              onPressed: selectedReason == null
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
+              child: Text(text.t('report_submit')),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (result == true && selectedReason != null && mounted) {
+      try {
+        await ReportService().submitReport(
+          reportedUserId: reportedUserId,
+          messageId: messageId,
+          reason: selectedReason!,
+          description: descriptionController.text,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(text.t('report_submitted'))),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${text.t('report_failed')}: $e')),
+          );
+        }
+      }
+    }
+  }
+
   // ============= UI 构建 =============
 
   Widget _buildInputArea(ThemeData theme, AppText text) {
@@ -938,11 +1071,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             );
           },
         ),
-        IconButton(
+        PopupMenuButton<String>(
           icon: const Icon(Icons.more_vert),
-          onPressed: () {
-            // TODO: 显示更多选项
+          onSelected: (value) {
+            switch (value) {
+              case 'block':
+                _handleBlockUser(text);
+                break;
+              case 'report':
+                _showReportDialog(
+                  context: context,
+                  reportedUserId: widget.contactId,
+                  text: text,
+                  theme: Theme.of(context),
+                );
+                break;
+            }
           },
+          itemBuilder: (context) => [
+            PopupMenuItem(
+              value: 'block',
+              child: Row(
+                children: [
+                  const Icon(Icons.block, size: 20),
+                  const SizedBox(width: 8),
+                  Text(text.t('block_user')),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'report',
+              child: Row(
+                children: [
+                  const Icon(Icons.flag, size: 20),
+                  const SizedBox(width: 8),
+                  Text(text.t('report_user')),
+                ],
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -1067,6 +1234,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                         onDownloadFile: _downloadAndOpenFile,
                         isDownloading: _isDownloading,
                         text: text,
+                        onReport: isMine
+                            ? null
+                            : () => _showReportDialog(
+                                  context: context,
+                                  reportedUserId: message.senderUserId,
+                                  text: text,
+                                  theme: theme,
+                                  messageId: message.id,
+                                ),
                       );
                     },
                   );
@@ -1157,6 +1333,7 @@ class _MessageBubble extends StatelessWidget {
       {String? fileKey, String? fileIv}) onDownloadFile;
   final bool isDownloading;
   final AppText text;
+  final VoidCallback? onReport;
 
   const _MessageBubble({
     required this.message,
@@ -1165,6 +1342,7 @@ class _MessageBubble extends StatelessWidget {
     required this.onDownloadFile,
     this.isDownloading = false,
     required this.text,
+    this.onReport,
   });
 
   /// 解析媒体消息的 JSON payload
@@ -1282,15 +1460,41 @@ class _MessageBubble extends StatelessWidget {
         message.decryptedContent ?? text.t('preview_encrypted_message');
     return GestureDetector(
       onLongPress: () async {
-        if (content.trim().isEmpty) return;
-        await Clipboard.setData(ClipboardData(text: content));
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(text.t('copied_to_clipboard')),
-            duration: const Duration(seconds: 1),
+        if (content.trim().isEmpty && onReport == null) return;
+        final action = await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (content.trim().isNotEmpty)
+                  ListTile(
+                    leading: const Icon(Icons.copy),
+                    title: Text(text.t('copy')),
+                    onTap: () => Navigator.pop(ctx, 'copy'),
+                  ),
+                if (onReport != null)
+                  ListTile(
+                    leading: const Icon(Icons.flag, color: Colors.orange),
+                    title: Text(text.t('report_message')),
+                    onTap: () => Navigator.pop(ctx, 'report'),
+                  ),
+              ],
+            ),
           ),
         );
+        if (action == 'copy') {
+          await Clipboard.setData(ClipboardData(text: content));
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(text.t('copied_to_clipboard')),
+              duration: const Duration(seconds: 1),
+            ),
+          );
+        } else if (action == 'report') {
+          onReport?.call();
+        }
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),

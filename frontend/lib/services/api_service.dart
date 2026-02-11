@@ -158,8 +158,8 @@ class ApiService {
   }
 
   // DELETE 请求
-  Future<Response> delete(String path) async {
-    return await _dio.delete(path);
+  Future<Response> delete(String path, {dynamic data}) async {
+    return await _dio.delete(path, data: data);
   }
 
   // 上传文件

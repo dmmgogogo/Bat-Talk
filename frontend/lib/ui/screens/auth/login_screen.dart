@@ -1,5 +1,7 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../config/app_config.dart';
@@ -24,6 +26,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _isLoading = false;
   bool _codeSent = false;
   bool _isRegister = false;
+  bool _eulaAccepted = false;
   String? _errorMessage;
   int _countdown = 0;
 
@@ -101,6 +104,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (_isRegister && _usernameController.text.isEmpty) {
       setState(() => _errorMessage = _text.t('login_username_required'));
+      return;
+    }
+
+    if (_isRegister && !_eulaAccepted) {
+      setState(() => _errorMessage = _text.t('eula_must_accept'));
       return;
     }
 
@@ -240,7 +248,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           border: const OutlineInputBorder(),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // EULA 同意勾选（注册时显示）
+                    if (_isRegister) ...[
+                      _buildEulaCheckbox(text, theme),
+                      const SizedBox(height: 12),
                     ],
 
                     // 错误信息
@@ -330,6 +344,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               _isRegister = !_isRegister;
                               _codeSent = false;
                               _errorMessage = null;
+                              _eulaAccepted = false;
                             });
                             _codeController.clear();
                             _usernameController.clear();
@@ -348,5 +363,62 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildEulaCheckbox(AppText text, ThemeData theme) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 24,
+          height: 24,
+          child: Checkbox(
+            value: _eulaAccepted,
+            onChanged: (value) {
+              setState(() => _eulaAccepted = value ?? false);
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: RichText(
+            text: TextSpan(
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              children: [
+                TextSpan(text: text.t('eula_prefix')),
+                TextSpan(
+                  text: text.t('eula_terms'),
+                  style: TextStyle(
+                    color: theme.colorScheme.primary,
+                    decoration: TextDecoration.underline,
+                  ),
+                  recognizer: TapGestureRecognizer()
+                    ..onTap = () => _openUrl('${AppConfig.baseUrl}/terms'),
+                ),
+                TextSpan(text: text.t('eula_and')),
+                TextSpan(
+                  text: text.t('eula_privacy'),
+                  style: TextStyle(
+                    color: theme.colorScheme.primary,
+                    decoration: TextDecoration.underline,
+                  ),
+                  recognizer: TapGestureRecognizer()
+                    ..onTap = () => _openUrl('${AppConfig.baseUrl}/privacy'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openUrl(String url) async {
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
   }
 }

@@ -223,6 +223,27 @@ class AuthService {
     _logger.i('用户已登出（密钥按用户隔离保留）');
   }
 
+  /// 删除账号
+  Future<void> deleteAccount() async {
+    try {
+      final response = await _apiService.delete(
+        '/auth/account',
+        data: {'confirmation': 'DELETE'},
+      );
+
+      if (response.data['code'] == 200) {
+        // 删除成功，清除本地数据
+        await logout();
+        _logger.i('账号已删除');
+      } else {
+        throw Exception(response.data['msg'] ?? '删除账号失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('删除账号失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
   /// 检查是否已登录
   bool isLoggedIn() {
     final box = Hive.box(AppConfig.userBox);

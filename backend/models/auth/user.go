@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -179,6 +180,46 @@ func UpdateUser(user *User, fields ...string) error {
 
 	_, err := o.Update(user)
 	return err
+}
+
+// SoftDeleteUser 软删除用户（匿名化个人数据，停用账号）
+func SoftDeleteUser(userID int64) error {
+	o := orm.NewOrm()
+
+	user := &User{ID: userID}
+	err := o.Read(user)
+	if err != nil {
+		return err
+	}
+
+	now := time.Now()
+	ts := now.Unix()
+
+	// 匿名化个人数据
+	user.PhoneNumber = fmt.Sprintf("deleted_%d_%d", userID, ts)
+	user.Username = fmt.Sprintf("deleted_user_%d", userID)
+	user.Nickname = ""
+	user.AvatarURL = ""
+	user.PublicKey = ""
+	user.IsActive = false
+	user.DeletedAt = &now
+	user.UpdatedAt = now
+
+	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "AvatarURL", "PublicKey", "IsActive", "DeletedAt", "UpdatedAt")
+	if err != nil {
+		return err
+	}
+
+	// 停用所有设备
+	_, _ = o.QueryTable(new(Device).TableName()).
+		Filter("user_id", userID).
+		Update(orm.Params{
+			"is_active":  false,
+			"push_token": "",
+			"updated_at": now,
+		})
+
+	return nil
 }
 
 // ==================== SMSCode 业务方法 ====================

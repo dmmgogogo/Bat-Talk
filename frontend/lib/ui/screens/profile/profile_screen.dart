@@ -143,6 +143,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ],
                   ),
 
+                  // 删除账号
+                  const SizedBox(height: 24),
+                  _buildDeleteAccountButton(text, theme),
+
                   // 版本号（点击 10 次打开调试日志）
                   const SizedBox(height: 32),
                   Center(
@@ -525,6 +529,103 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (mounted) {
         Navigator.pop(context); // 关闭loading
         showErrorDialog(context, text.t('upload_failed'), e.toString());
+      }
+    }
+  }
+
+  /// 构建删除账号按钮
+  Widget _buildDeleteAccountButton(AppText text, ThemeData theme) {
+    return Center(
+      child: TextButton.icon(
+        onPressed: () => _handleDeleteAccount(text),
+        icon: const Icon(Icons.delete_forever, color: Colors.red),
+        label: Text(
+          text.t('delete_account'),
+          style: const TextStyle(color: Colors.red),
+        ),
+      ),
+    );
+  }
+
+  /// 处理删除账号
+  Future<void> _handleDeleteAccount(AppText text) async {
+    // 第一步确认
+    final firstConfirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.t('delete_account')),
+        content: Text(text.t('delete_account_warning')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(text.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text(text.t('delete_account_continue')),
+          ),
+        ],
+      ),
+    );
+
+    if (firstConfirm != true || !mounted) return;
+
+    // 第二步：输入 DELETE 确认
+    final controller = TextEditingController();
+    final finalConfirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(text.t('delete_account_confirm_title')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(text.t('delete_account_confirm_hint')),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                hintText: 'DELETE',
+                border: OutlineInputBorder(),
+              ),
+              autofocus: true,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(text.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () {
+              if (controller.text == 'DELETE') {
+                Navigator.pop(context, true);
+              }
+            },
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text(text.t('delete_account_final')),
+          ),
+        ],
+      ),
+    );
+
+    if (finalConfirm != true || !mounted) return;
+
+    // 执行删除
+    try {
+      showLoadingDialog(context, message: text.t('delete_account_loading'));
+      await _authService.deleteAccount();
+      if (!mounted) return;
+      Navigator.pop(context); // 关闭loading
+      ref.read(currentUserProvider.notifier).state = null;
+      Navigator.pushReplacementNamed(context, '/login');
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context); // 关闭loading
+        showErrorDialog(
+            context, text.t('delete_account_failed'), e.toString());
       }
     }
   }
