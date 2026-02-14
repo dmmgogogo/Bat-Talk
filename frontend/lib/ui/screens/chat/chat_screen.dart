@@ -150,6 +150,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 监听 WebSocket 新消息
   void _listenWebSocket() {
     _wsSubscription = _wsService.messageStream.listen((wsMsg) async {
+      // 对方已屏蔽你：发送被拦截，提醒发送方
+      if (wsMsg.type == WsMessageType.messageBlocked &&
+          wsMsg.toUserId == widget.contactId &&
+          mounted) {
+        final text = AppText(ref.read(appLanguageProvider));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(text.t('message_blocked_by_recipient'))),
+          );
+        }
+        return;
+      }
       // 只处理来自当前联系人的消息
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId == widget.contactId &&
@@ -748,7 +760,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     if (confirmed == true && mounted) {
       try {
-        await ref.read(friendListProvider.notifier).blockFriend(widget.contactId);
+        await ref
+            .read(friendListProvider.notifier)
+            .blockFriend(widget.contactId);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(text.t('user_blocked'))),
@@ -1103,13 +1117,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           itemBuilder: (context) {
             final friends = ref.read(friendListProvider).valueOrNull ?? [];
             final isBlocked = friends.any((f) =>
-                f.userId == widget.contactId && f.status == FriendStatus.blocked);
+                f.userId == widget.contactId &&
+                f.status == FriendStatus.blocked);
             return [
               PopupMenuItem(
                 value: isBlocked ? 'unblock' : 'block',
                 child: Row(
                   children: [
-                    Icon(isBlocked ? Icons.block_outlined : Icons.block, size: 20),
+                    Icon(isBlocked ? Icons.block_outlined : Icons.block,
+                        size: 20),
                     const SizedBox(width: 8),
                     Text(isBlocked
                         ? text.t('friends_unblock')
@@ -1136,7 +1152,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<void> _handleUnblockUser(AppText text) async {
     try {
-      await ref.read(friendListProvider.notifier).unblockFriend(widget.contactId);
+      await ref
+          .read(friendListProvider.notifier)
+          .unblockFriend(widget.contactId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(text.t('friends_unblock_success'))),
@@ -1211,10 +1229,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final messagesAsync = ref.watch(messagesProvider(_chatKey));
     final myAvatarUrl = ref.watch(userProfileProvider).valueOrNull?.avatarUrl;
-    final contactAvatarUrl = widget.contactAvatar != null &&
-            widget.contactAvatar!.isNotEmpty
-        ? widget.contactAvatar
-        : null;
+    final contactAvatarUrl =
+        widget.contactAvatar != null && widget.contactAvatar!.isNotEmpty
+            ? widget.contactAvatar
+            : null;
 
     return Scaffold(
       appBar: PreferredSize(
@@ -1265,17 +1283,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
                       final message = messages[index];
-                      // 私聊仅两人：发送方是对方(contactId)则为对方消息，否则为己方（不依赖 currentUserId，避免 iOS 上未就绪或类型不一致）
-                      final isMine = message.senderUserId != widget.contactId;
+                      // 以「发送者是否为当前用户」判断左右（与 AuthService.getCurrentUserId 统一 int 类型，避免 iOS/H5 差异）
+                      // currentUserId 未就绪时回退为「发送者 != 联系人」
+                      final currentUserId = ref.watch(userIdProvider);
+                      final isMine = currentUserId != null
+                          ? message.senderUserId == currentUserId
+                          : message.senderUserId != widget.contactId;
 
                       return _MessageBubble(
                         message: message,
                         isMine: isMine,
                         contactAvatarUrl: contactAvatarUrl,
-                        myAvatarUrl: myAvatarUrl != null &&
-                                myAvatarUrl.isNotEmpty
-                            ? myAvatarUrl
-                            : null,
+                        myAvatarUrl:
+                            myAvatarUrl != null && myAvatarUrl.isNotEmpty
+                                ? myAvatarUrl
+                                : null,
                         formatTime: _formatTime,
                         onDownloadFile: _downloadAndOpenFile,
                         isDownloading: _isDownloading,
@@ -1427,10 +1449,10 @@ class _MessageBubble extends StatelessWidget {
             CircleAvatar(
               radius: 16,
               backgroundColor: theme.colorScheme.primaryContainer,
-              backgroundImage: (contactAvatarUrl != null &&
-                      contactAvatarUrl!.isNotEmpty)
-                  ? NetworkImage(contactAvatarUrl!)
-                  : null,
+              backgroundImage:
+                  (contactAvatarUrl != null && contactAvatarUrl!.isNotEmpty)
+                      ? NetworkImage(contactAvatarUrl!)
+                      : null,
               child: (contactAvatarUrl == null || contactAvatarUrl!.isEmpty)
                   ? Text(
                       'U',

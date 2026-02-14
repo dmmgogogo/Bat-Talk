@@ -219,9 +219,15 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 		return
 	}
 
-	// 3.5 接收方已屏蔽发送方：不转发、不入队、不落库，仅回执
+	// 3.5 接收方已屏蔽发送方：不转发、不入队、不落库，回执 blocked 并提醒发送方
 	if social.IsBlocked(msg.ToUserID, client.userID) {
-		client.SendAck(msg.MessageKey, "delivered")
+		client.SendAck(msg.MessageKey, "blocked")
+		client.Send(&WebSocketMessage{
+			Type:      MessageTypeMessageBlocked,
+			ToUserID:  msg.ToUserID,
+			Error:     "对方已屏蔽你的消息",
+			Timestamp: time.Now().UnixMilli(),
+		})
 		return
 	}
 

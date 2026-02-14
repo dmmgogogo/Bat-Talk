@@ -1,5 +1,6 @@
 import 'package:hive/hive.dart';
 
+import '../utils/json_utils.dart';
 part 'message_model.g.dart';
 
 @HiveType(typeId: 2)
@@ -53,16 +54,16 @@ class Message {
 
   factory Message.fromJson(Map<String, dynamic> json) {
     return Message(
-      id: json['message_id'],
-      messageKey: json['message_key'],
-      senderUserId: json['sender_user_id'],
-      senderDeviceId: json['sender_device_id'],
-      encryptedContent: json['encrypted_content'],
-      messageType: json['message_type'],
-      isPreKeyMessage: json['is_prekey_message'] ?? false,
-      sentAt: json['sent_at'],
-      deliveredAt: json['delivered_at'],
-      readAt: json['read_at'],
+      id: JsonUtils.getInt(json, 'message_id'),
+      messageKey: JsonUtils.getString(json, 'message_key', defaultValue: ''),
+      senderUserId: JsonUtils.getInt(json, 'sender_user_id'),
+      senderDeviceId: JsonUtils.getString(json, 'sender_device_id', defaultValue: ''),
+      encryptedContent: JsonUtils.getString(json, 'encrypted_content', defaultValue: ''),
+      messageType: JsonUtils.getInt(json, 'message_type'),
+      isPreKeyMessage: JsonUtils.getBool(json, 'is_prekey_message', defaultValue: false),
+      sentAt: JsonUtils.getInt(json, 'sent_at'),
+      deliveredAt: JsonUtils.getIntOrNull(json, 'delivered_at'),
+      readAt: JsonUtils.getIntOrNull(json, 'read_at'),
     );
   }
 

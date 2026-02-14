@@ -19,7 +19,6 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
-	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 )
@@ -385,12 +384,9 @@ func (c *MessageController) GetMessages() {
 		return
 	}
 
-	// 初始化为空切片，过滤掉来自被当前用户屏蔽的发送方的消息
+	// 历史消息不做屏蔽过滤，保证双方消息都返回（左右布局正确）；屏蔽仅对新消息生效（WebSocket 已过滤）
 	messages := make([]dto.MessageItem, 0, len(rows))
 	for _, row := range rows {
-		if social.IsBlocked(userID, row.FromUserID) {
-			continue
-		}
 		item := dto.MessageItem{
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,
@@ -615,12 +611,9 @@ func (c *MessageController) PullNewMessages() {
 		return
 	}
 
-	// 初始化为空切片，过滤掉来自被当前用户屏蔽的发送方的消息
+	// 拉取新消息也不做屏蔽过滤，与 GetMessages 一致
 	messages := make([]dto.MessageItem, 0, len(rows))
 	for _, row := range rows {
-		if social.IsBlocked(userID, row.FromUserID) {
-			continue
-		}
 		item := dto.MessageItem{
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,

@@ -244,9 +244,15 @@ class AuthService {
   }
 
   /// 获取当前用户 ID
+  /// 统一转为 int?，避免 iOS 与 H5 行为差异（Hive 可能返回 double/String 导致聊天 isMine 判断错误）
   int? getCurrentUserId() {
     final box = Hive.box(AppConfig.userBox);
-    return box.get('user_id');
+    final raw = box.get('user_id');
+    if (raw == null) return null;
+    if (raw is int) return raw;
+    if (raw is double) return raw.toInt();
+    if (raw is String) return int.tryParse(raw);
+    return null;
   }
 
   /// 获取当前 token
