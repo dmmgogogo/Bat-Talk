@@ -19,6 +19,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 )
@@ -46,6 +47,12 @@ func (c *MessageController) SendMessage() {
 	senderUserID := c.GetCurrentUserID()
 	if senderUserID == 0 {
 		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 接收方已屏蔽发送方：拒绝发送，不入库、不推送
+	if social.IsBlocked(req.RecipientUserID, senderUserID) {
+		c.Error(conf.MESSAGE_SEND_FAILED, "对方已屏蔽你的消息")
 		return
 	}
 

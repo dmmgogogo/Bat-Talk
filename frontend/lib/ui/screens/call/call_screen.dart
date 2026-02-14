@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../services/call_service.dart';
@@ -56,10 +55,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
     // 发起或准备接听
     if (widget.isOutgoing) {
       _callService.makeCall(widget.contactId);
-      // 只在 Web 端播放回铃音（iOS/Android 上 just_audio 和 WebRTC 音频会话冲突）
-      if (kIsWeb) {
-        _ringtoneService.playRingback();
-      }
+      _ringtoneService.playRingback();
     }
   }
 

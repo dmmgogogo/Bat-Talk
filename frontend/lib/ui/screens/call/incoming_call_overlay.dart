@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
 import '../../../utils/debug_log_buffer.dart';
@@ -80,10 +79,7 @@ class IncomingCallManager {
     final callerName = getFriendName(callerUserId);
     final text = AppText(AppLanguageNotifier.currentLanguage());
 
-    // 只在 Web 端播放铃声（iOS/Android 上 just_audio 会和 WebRTC 音频会话冲突）
-    if (kIsWeb) {
-      _ringtoneService.playRingtone();
-    }
+    _ringtoneService.playRingtone();
 
     showDialog(
       context: context,
