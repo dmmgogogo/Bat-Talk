@@ -13,6 +13,7 @@ import '../../../providers/message_provider.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../services/websocket_service.dart';
+import '../../../services/message_sound_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
@@ -117,11 +118,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void _listenWebSocket() {
     final wsService = WebSocketService();
     _wsSubscription = wsService.messageStream.listen((wsMsg) async {
-      // === 好友请求通知 ===
+      // === 好友请求通知（被添加的人 B 收到，播音效；发起人 A 不播）===
       if (wsMsg.type == WsMessageType.friendRequest) {
         final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
         _logger.i('收到好友请求: 来自 $fromUsername');
 
+        MessageSoundService().playReceiveSound();
         // 刷新待处理好友请求列表
         if (mounted) {
           ref.invalidate(pendingRequestsProvider);
@@ -132,11 +134,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         return;
       }
 
-      // === 好友请求已被接受通知 ===
+      // === 好友请求已被接受通知（发起请求的人 A 收到，播音效）===
       if (wsMsg.type == WsMessageType.friendAccepted) {
         final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
         _logger.i('好友请求已被接受: $fromUsername');
 
+        MessageSoundService().playReceiveSound();
         // 刷新好友列表和请求列表
         if (mounted) {
           ref.invalidate(friendListProvider);
@@ -145,11 +148,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         return;
       }
 
-      // === 好友请求已被拒绝通知 ===
+      // === 好友请求已被拒绝通知（发起请求的人 A 收到，播音效；点拒绝的 B 不播）===
       if (wsMsg.type == WsMessageType.friendRejected) {
         final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
         _logger.i('好友请求已被拒绝: $fromUsername');
 
+        MessageSoundService().playReceiveSound();
         // 刷新请求列表，让 A 看到拒绝状态
         if (mounted) {
           ref.invalidate(pendingRequestsProvider);

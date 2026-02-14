@@ -24,6 +24,40 @@ class MessageSoundService {
     );
   }
 
+  /// 发送语音消息成功时播放（使用 whoosh 资源音效）
+  void playSendVoiceSound() {
+    _playAsset('assets/sounds/dragon-studio-clean-whoosh-382726.mp3');
+  }
+
+  /// 播放资源文件中的音频
+  void _playAsset(String assetPath) {
+    try {
+      _player?.stop();
+      _player?.dispose();
+      _player = null;
+
+      final player = AudioPlayer();
+      _player = player;
+
+      player.setAudioSource(AudioSource.asset(assetPath)).then((_) async {
+        await player.setVolume(0.8);
+        await player.play();
+      }).catchError((e) {
+        _logger.w('消息音效播放失败: $e');
+        if (_player == player) _player = null;
+      });
+
+      player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed) {
+          player.dispose();
+          if (_player == player) _player = null;
+        }
+      });
+    } catch (e) {
+      _logger.w('消息音效播放失败: $e');
+    }
+  }
+
   /// 收到新消息时播放
   void playReceiveSound() {
     _playTone(
