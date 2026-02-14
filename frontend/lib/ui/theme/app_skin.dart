@@ -114,12 +114,12 @@ class AppSkin {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: _bgBottom,
+      scaffoldBackgroundColor: _bgTop,
       fontFamily: 'Avenir Next',
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         elevation: 0,
-        backgroundColor: Colors.transparent,
+        backgroundColor: _bgTop,
         foregroundColor: _text,
       ),
       navigationBarTheme: NavigationBarThemeData(
@@ -207,12 +207,12 @@ class AppSkin {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: _stellarBottom,
+      scaffoldBackgroundColor: _stellarTop,
       fontFamily: 'Avenir Next',
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         elevation: 0,
-        backgroundColor: Colors.transparent,
+        backgroundColor: _stellarTop,
         foregroundColor: _stellarText,
       ),
       navigationBarTheme: NavigationBarThemeData(
@@ -230,8 +230,9 @@ class AppSkin {
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           return IconThemeData(
-            color:
-                states.contains(WidgetState.selected) ? _stellarAccent : _stellarMuted,
+            color: states.contains(WidgetState.selected)
+                ? _stellarAccent
+                : _stellarMuted,
           );
         }),
       ),

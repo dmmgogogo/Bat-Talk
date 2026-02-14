@@ -25,8 +25,8 @@ class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
     if (raw == AppThemeSkin.stellarGray.name) {
       return AppThemeSkin.stellarGray;
     }
-    // 默认皮肤改为星空灰
-    return AppThemeSkin.stellarGray;
+    // 首次启动默认使用暗色科技风
+    return AppThemeSkin.darkTech;
   }
 
   Future<void> setSkin(AppThemeSkin skin) async {
