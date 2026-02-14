@@ -21,6 +21,7 @@ import '../../../services/auth_service.dart';
 import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/websocket_service.dart';
+import '../../../services/message_sound_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
 import '../../i18n/app_language_provider.dart';
@@ -107,6 +108,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ref
                 .read(groupMessagesProvider(widget.groupId).notifier)
                 .addMessage(newMessage);
+            MessageSoundService().playReceiveSound();
           }
         }
       }
@@ -145,6 +147,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
+      MessageSoundService().playSendSound();
       _scrollToBottom();
     } catch (e) {
       if (mounted) {
@@ -181,6 +184,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
+      MessageSoundService().playSendSound();
       _scrollToBottom();
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: $e');
@@ -210,6 +214,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
+      MessageSoundService().playSendSound();
       _scrollToBottom();
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: $e');

@@ -24,6 +24,7 @@ import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/audio_service.dart';
+import '../../../services/message_sound_service.dart';
 import '../../../services/report_service.dart';
 import '../../../providers/friend_provider.dart';
 import '../../i18n/app_language_provider.dart';
@@ -175,6 +176,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           if (widget.conversationId != null && mounted) {
             ref.read(messagesProvider(_chatKey).notifier).addMessage(message);
             _scrollToBottom();
+            MessageSoundService().playReceiveSound();
           }
         } catch (e) {
           // 解密失败，刷新消息列表
@@ -435,6 +437,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 处理发送成功后的消息（共用逻辑）
   void _handleSentMessage(Message message, Map<String, dynamic> result) {
+    MessageSoundService().playSendSound();
     if (widget.conversationId != null) {
       ref.read(messagesProvider(_chatKey).notifier).addMessage(message);
     } else {
