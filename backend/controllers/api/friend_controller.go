@@ -2,6 +2,7 @@ package api
 
 import (
 	"secure-chat/conf"
+	"secure-chat/models/auth"
 	"secure-chat/models/social"
 	"secure-chat/services/websocket"
 	"std-library-slim/json"
@@ -345,19 +346,30 @@ func (c *FriendController) GetFriendList() {
 
 	logs.Debug("userID: %d, friendships: %v", userID, json.String(friendships))
 
-	// 组装返回数据，包含用户信息
+	// 组装返回数据，包含用户信息（含昵称、头像）
 	var result []map[string]interface{}
 	for _, friend := range friendships {
-		// 查询好友用户信息
-		username, err := social.GetUsernameByID(friend.FriendID)
-		if err != nil {
-			logs.Error("[FriendController] 获取用户名失败: %v", err)
-			username = "" // 设置默认值
+		user, err := auth.GetUserByID(friend.FriendID)
+		username := ""
+		nickname := ""
+		avatar := ""
+		if err == nil && user != nil {
+			username = user.Username
+			if user.Nickname != "" {
+				nickname = user.Nickname
+			}
+			if user.AvatarURL != "" {
+				avatar = user.AvatarURL
+			}
+		} else {
+			username, _ = social.GetUsernameByID(friend.FriendID)
 		}
 
 		result = append(result, map[string]interface{}{
 			"user_id":      friend.FriendID,
 			"username":     username,
+			"nickname":     nickname,
+			"avatar":       avatar,
 			"status":       friend.Status,
 			"is_initiator": friend.InitiatorID == userID,
 			"message":      friend.Message,
@@ -394,19 +406,30 @@ func (c *FriendController) GetPendingRequests() {
 
 	logs.Debug("userID: %d, requests: %v", userID, json.String(requests))
 
-	// 组装返回数据，包含用户信息
+	// 组装返回数据，包含用户信息（含昵称、头像）
 	var result []map[string]interface{}
 	for _, req := range requests {
-		// 查询好友用户信息
-		username, err := social.GetUsernameByID(req.FriendID)
-		if err != nil {
-			logs.Error("[FriendController] 获取用户名失败: %d, %v", req.FriendID, err)
-			username = "" // 设置默认值
+		user, err := auth.GetUserByID(req.FriendID)
+		username := ""
+		nickname := ""
+		avatar := ""
+		if err == nil && user != nil {
+			username = user.Username
+			if user.Nickname != "" {
+				nickname = user.Nickname
+			}
+			if user.AvatarURL != "" {
+				avatar = user.AvatarURL
+			}
+		} else {
+			username, _ = social.GetUsernameByID(req.FriendID)
 		}
 
 		result = append(result, map[string]interface{}{
 			"user_id":      req.FriendID,
 			"username":     username,
+			"nickname":     nickname,
+			"avatar":       avatar,
 			"status":       req.Status,
 			"is_initiator": req.InitiatorID == userID,
 			"message":      req.Message,

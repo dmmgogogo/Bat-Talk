@@ -497,6 +497,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Widget build(BuildContext context) {
     final groupAsync = ref.watch(groupDetailProvider(widget.groupId));
     final messagesAsync = ref.watch(groupMessagesProvider(widget.groupId));
+    final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
+    final memberAvatarMap = <int, String?>{};
+    if (membersAsync.value != null) {
+      for (final m in membersAsync.value!) {
+        memberAvatarMap[m.userId] = (m.avatar != null && m.avatar!.isNotEmpty)
+            ? AppConfig.resolveFileUrl(m.avatar!)
+            : null;
+      }
+    }
     final theme = Theme.of(context);
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
@@ -554,7 +563,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
                       final message = messages[index];
-                      return _buildMessageBubble(message);
+                      return _buildMessageBubble(message, memberAvatarMap);
                     },
                   );
                 },
@@ -729,7 +738,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   // ============= 消息气泡 =============
 
-  Widget _buildMessageBubble(GroupMessage message) {
+  Widget _buildMessageBubble(
+      GroupMessage message, Map<int, String?> memberAvatarMap) {
     final theme = Theme.of(context);
     final text = _text;
     final language = ref.read(appLanguageProvider);
@@ -738,6 +748,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final avatarLetter = message.fromUsername.isNotEmpty
         ? message.fromUsername[0].toUpperCase()
         : 'U';
+    final senderAvatarUrl = memberAvatarMap[message.fromUserId];
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -749,11 +760,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           if (!isMe) ...[
             CircleAvatar(
               radius: 16,
+              backgroundImage: senderAvatarUrl != null && senderAvatarUrl.isNotEmpty
+                  ? NetworkImage(senderAvatarUrl)
+                  : null,
               backgroundColor: theme.colorScheme.primaryContainer,
-              child: Text(avatarLetter,
-                  style: TextStyle(
-                      color: theme.colorScheme.onPrimaryContainer,
-                      fontSize: 12)),
+              child: senderAvatarUrl == null || senderAvatarUrl.isEmpty
+                  ? Text(avatarLetter,
+                      style: TextStyle(
+                          color: theme.colorScheme.onPrimaryContainer,
+                          fontSize: 12))
+                  : null,
             ),
             const SizedBox(width: 8),
           ],
@@ -1414,12 +1430,17 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                         itemCount: members.length,
                         itemBuilder: (context, index) {
                           final member = members[index];
+                          final avatarUrl = (member.avatar != null &&
+                                  member.avatar!.isNotEmpty)
+                              ? AppConfig.resolveFileUrl(member.avatar!)
+                              : null;
                           return ListTile(
                             leading: CircleAvatar(
-                              backgroundImage: member.avatar != null
-                                  ? NetworkImage(member.avatar!)
+                              backgroundImage: avatarUrl != null
+                                  ? NetworkImage(avatarUrl)
                                   : null,
-                              child: member.avatar == null
+                              child: (member.avatar == null ||
+                                      member.avatar!.isEmpty)
                                   ? Text(member.displayName[0]
                                       .toUpperCase())
                                   : null,

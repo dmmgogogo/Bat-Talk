@@ -163,7 +163,8 @@ class GroupMember {
       userId: JsonUtils.getInt(json, 'user_id'),
       username: JsonUtils.getString(json, 'username', defaultValue: '未知用户'),
       nickname: JsonUtils.getStringOrNull(json, 'nickname'),
-      avatar: JsonUtils.getStringOrNull(json, 'avatar'),
+      avatar: JsonUtils.getStringOrNull(json, 'avatar') ??
+          JsonUtils.getStringOrNull(json, 'avatar_url'),
       role: GroupRoleExtension.fromString(
         JsonUtils.getString(json, 'role', defaultValue: 'member'),
       ),

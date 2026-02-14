@@ -89,9 +89,10 @@ class GroupsScreen extends ConsumerWidget {
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: theme.colorScheme.secondaryContainer,
-          backgroundImage:
-              group.avatar != null ? NetworkImage(group.avatar!) : null,
-          child: group.avatar == null
+          backgroundImage: (group.avatar != null && group.avatar!.isNotEmpty)
+              ? NetworkImage(group.avatar!)
+              : null,
+          child: (group.avatar == null || group.avatar!.isEmpty)
               ? Icon(Icons.group, color: theme.colorScheme.onSecondaryContainer)
               : null,
         ),

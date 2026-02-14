@@ -181,9 +181,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: theme.colorScheme.primaryContainer,
-          backgroundImage:
-              friend.avatar != null ? NetworkImage(friend.avatar!) : null,
-          child: friend.avatar == null
+          backgroundImage: (friend.avatar != null && friend.avatar!.isNotEmpty)
+              ? NetworkImage(friend.avatar!)
+              : null,
+          child: (friend.avatar == null || friend.avatar!.isEmpty)
               ? Text(
                   friend.displayName.isNotEmpty
                       ? friend.displayName[0].toUpperCase()
@@ -216,7 +217,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 conversationId: conversationId,
                 contactId: friend.userId,
                 contactName: friend.displayName,
-                contactAvatar: friend.avatar,
+                contactAvatar: (friend.avatar != null && friend.avatar!.isNotEmpty) ? friend.avatar : null,
               ),
             ),
           );
@@ -256,8 +257,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     return ListTile(
       leading: CircleAvatar(
         backgroundColor: theme.colorScheme.surfaceContainerHighest,
-        backgroundImage: friend.avatar != null ? NetworkImage(friend.avatar!) : null,
-        child: friend.avatar == null
+        backgroundImage: (friend.avatar != null && friend.avatar!.isNotEmpty)
+            ? NetworkImage(friend.avatar!)
+            : null,
+        child: (friend.avatar == null || friend.avatar!.isEmpty)
             ? Text(
                 friend.displayName.isNotEmpty ? friend.displayName[0].toUpperCase() : '?',
                 style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
@@ -304,10 +307,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               children: [
                 CircleAvatar(
                   backgroundColor: theme.colorScheme.primaryContainer,
-                  backgroundImage: request.avatar != null
+                  backgroundImage: (request.avatar != null && request.avatar!.isNotEmpty)
                       ? NetworkImage(request.avatar!)
                       : null,
-                  child: request.avatar == null
+                  child: (request.avatar == null || request.avatar!.isEmpty)
                       ? Text(
                           request.displayName[0].toUpperCase(),
                           style: TextStyle(
