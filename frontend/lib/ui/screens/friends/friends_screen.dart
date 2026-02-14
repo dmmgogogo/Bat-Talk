@@ -71,11 +71,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
     return friendsAsync.when(
       data: (friends) {
-        // 过滤出已接受的好友
         final acceptedFriends =
             friends.where((f) => f.status == FriendStatus.accepted).toList();
+        final blockedFriends =
+            friends.where((f) => f.status == FriendStatus.blocked).toList();
 
-        if (acceptedFriends.isEmpty) {
+        if (acceptedFriends.isEmpty && blockedFriends.isEmpty) {
           return _buildEmptyState(
             icon: Icons.people_outline,
             message: text.t('friends_empty'),
@@ -85,12 +86,22 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
         return RefreshIndicator(
           onRefresh: () => ref.read(friendListProvider.notifier).refresh(),
-          child: ListView.builder(
-            itemCount: acceptedFriends.length,
-            itemBuilder: (context, index) {
-              final friend = acceptedFriends[index];
-              return _buildFriendTile(friend);
-            },
+          child: ListView(
+            children: [
+              ...acceptedFriends.map((f) => _buildFriendTile(f)),
+              if (blockedFriends.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                  child: Text(
+                    text.t('friends_blocked_section'),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
+                  ),
+                ),
+                ...blockedFriends.map((f) => _buildBlockedTile(f, text)),
+              ],
+            ],
           ),
         );
       },
@@ -237,6 +248,42 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         ),
       ),
     );
+  }
+
+  /// 已屏蔽用户项（仅显示取消屏蔽）
+  Widget _buildBlockedTile(Friend friend, AppText text) {
+    final theme = Theme.of(context);
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+        backgroundImage: friend.avatar != null ? NetworkImage(friend.avatar!) : null,
+        child: friend.avatar == null
+            ? Text(
+                friend.displayName.isNotEmpty ? friend.displayName[0].toUpperCase() : '?',
+                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+              )
+            : null,
+      ),
+      title: Text(friend.displayName),
+      subtitle: Text(friend.username, style: theme.textTheme.bodySmall),
+      trailing: TextButton(
+        onPressed: () => _handleUnblock(friend, text),
+        child: Text(text.t('friends_unblock')),
+      ),
+    );
+  }
+
+  Future<void> _handleUnblock(Friend friend, AppText text) async {
+    try {
+      await ref.read(friendListProvider.notifier).unblockFriend(friend.userId);
+      if (mounted) {
+        showSnackBar(context, text.t('friends_unblock_success'));
+      }
+    } catch (e) {
+      if (mounted) {
+        showErrorDialog(context, text.t('friends_action_failed'), e.toString());
+      }
+    }
   }
 
   /// 好友请求项

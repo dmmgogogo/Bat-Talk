@@ -19,6 +19,7 @@ import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/user_provider.dart';
 import '../../../services/file_crypto_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -26,6 +27,7 @@ import '../../../services/websocket_service.dart';
 import '../../../services/audio_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../services/report_service.dart';
+import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -1085,6 +1087,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               case 'block':
                 _handleBlockUser(text);
                 break;
+              case 'unblock':
+                _handleUnblockUser(text);
+                break;
               case 'report':
                 _showReportDialog(
                   context: context,
@@ -1095,36 +1100,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 break;
             }
           },
-          itemBuilder: (context) => [
-            PopupMenuItem(
-              value: 'block',
-              child: Row(
-                children: [
-                  const Icon(Icons.block, size: 20),
-                  const SizedBox(width: 8),
-                  Text(text.t('block_user')),
-                ],
+          itemBuilder: (context) {
+            final friends = ref.read(friendListProvider).valueOrNull ?? [];
+            final isBlocked = friends.any((f) =>
+                f.userId == widget.contactId && f.status == FriendStatus.blocked);
+            return [
+              PopupMenuItem(
+                value: isBlocked ? 'unblock' : 'block',
+                child: Row(
+                  children: [
+                    Icon(isBlocked ? Icons.block_outlined : Icons.block, size: 20),
+                    const SizedBox(width: 8),
+                    Text(isBlocked
+                        ? text.t('friends_unblock')
+                        : text.t('block_user')),
+                  ],
+                ),
               ),
-            ),
-            PopupMenuItem(
-              value: 'report',
-              child: Row(
-                children: [
-                  const Icon(Icons.flag, size: 20),
-                  const SizedBox(width: 8),
-                  Text(text.t('report_user')),
-                ],
+              PopupMenuItem(
+                value: 'report',
+                child: Row(
+                  children: [
+                    const Icon(Icons.flag, size: 20),
+                    const SizedBox(width: 8),
+                    Text(text.t('report_user')),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ];
+          },
         ),
       ],
     );
   }
 
+  Future<void> _handleUnblockUser(AppText text) async {
+    try {
+      await ref.read(friendListProvider.notifier).unblockFriend(widget.contactId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(text.t('friends_unblock_success'))),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${text.t('friends_action_failed')}: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final currentUserId = ref.watch(userIdProvider);
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
@@ -1182,6 +1210,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     final messagesAsync = ref.watch(messagesProvider(_chatKey));
+    final myAvatarUrl = ref.watch(userProfileProvider).valueOrNull?.avatarUrl;
+    final contactAvatarUrl = widget.contactAvatar != null &&
+            widget.contactAvatar!.isNotEmpty
+        ? widget.contactAvatar
+        : null;
 
     return Scaffold(
       appBar: PreferredSize(
@@ -1232,11 +1265,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
                       final message = messages[index];
-                      final isMine = message.senderUserId == currentUserId;
+                      // 私聊仅两人：发送方是对方(contactId)则为对方消息，否则为己方（不依赖 currentUserId，避免 iOS 上未就绪或类型不一致）
+                      final isMine = message.senderUserId != widget.contactId;
 
                       return _MessageBubble(
                         message: message,
                         isMine: isMine,
+                        contactAvatarUrl: contactAvatarUrl,
+                        myAvatarUrl: myAvatarUrl != null &&
+                                myAvatarUrl.isNotEmpty
+                            ? myAvatarUrl
+                            : null,
                         formatTime: _formatTime,
                         onDownloadFile: _downloadAndOpenFile,
                         isDownloading: _isDownloading,
@@ -1335,6 +1374,8 @@ class _AttachmentOption extends StatelessWidget {
 class _MessageBubble extends StatelessWidget {
   final Message message;
   final bool isMine;
+  final String? contactAvatarUrl;
+  final String? myAvatarUrl;
   final String Function(int) formatTime;
   final Future<void> Function(String url, String fileName,
       {String? fileKey, String? fileIv}) onDownloadFile;
@@ -1345,6 +1386,8 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
     required this.isMine,
+    this.contactAvatarUrl,
+    this.myAvatarUrl,
     required this.formatTime,
     required this.onDownloadFile,
     this.isDownloading = false,
@@ -1384,13 +1427,19 @@ class _MessageBubble extends StatelessWidget {
             CircleAvatar(
               radius: 16,
               backgroundColor: theme.colorScheme.primaryContainer,
-              child: Text(
-                'U',
-                style: TextStyle(
-                  color: theme.colorScheme.onPrimaryContainer,
-                  fontSize: 12,
-                ),
-              ),
+              backgroundImage: (contactAvatarUrl != null &&
+                      contactAvatarUrl!.isNotEmpty)
+                  ? NetworkImage(contactAvatarUrl!)
+                  : null,
+              child: (contactAvatarUrl == null || contactAvatarUrl!.isEmpty)
+                  ? Text(
+                      'U',
+                      style: TextStyle(
+                        color: theme.colorScheme.onPrimaryContainer,
+                        fontSize: 12,
+                      ),
+                    )
+                  : null,
             ),
             const SizedBox(width: 8),
           ],
@@ -1434,13 +1483,18 @@ class _MessageBubble extends StatelessWidget {
             CircleAvatar(
               radius: 16,
               backgroundColor: theme.colorScheme.primaryContainer,
-              child: Text(
-                'M',
-                style: TextStyle(
-                  color: theme.colorScheme.onPrimaryContainer,
-                  fontSize: 12,
-                ),
-              ),
+              backgroundImage: (myAvatarUrl != null && myAvatarUrl!.isNotEmpty)
+                  ? NetworkImage(myAvatarUrl!)
+                  : null,
+              child: (myAvatarUrl == null || myAvatarUrl!.isEmpty)
+                  ? Text(
+                      'M',
+                      style: TextStyle(
+                        color: theme.colorScheme.onPrimaryContainer,
+                        fontSize: 12,
+                      ),
+                    )
+                  : null,
             ),
           ],
         ],

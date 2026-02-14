@@ -19,6 +19,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 )
@@ -384,23 +385,24 @@ func (c *MessageController) GetMessages() {
 		return
 	}
 
-	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
+	// 初始化为空切片，过滤掉来自被当前用户屏蔽的发送方的消息
 	messages := make([]dto.MessageItem, 0, len(rows))
 	for _, row := range rows {
+		if social.IsBlocked(userID, row.FromUserID) {
+			continue
+		}
 		item := dto.MessageItem{
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,
 			SenderUserID:     row.FromUserID,
-			EncryptedContent: row.Ciphertext, // ciphertext 本身已是 Base64 字符串，不再二次编码
+			EncryptedContent: row.Ciphertext,
 			MessageType:      row.MessageType,
 			SentAt:           row.CreatedAt.Unix(),
 		}
-
 		if row.ReadAt != nil {
 			ts := row.ReadAt.Unix()
 			item.ReadAt = &ts
 		}
-
 		messages = append(messages, item)
 	}
 
@@ -613,23 +615,24 @@ func (c *MessageController) PullNewMessages() {
 		return
 	}
 
-	// 初始化为空切片，确保 JSON 返回 [] 而不是 null
+	// 初始化为空切片，过滤掉来自被当前用户屏蔽的发送方的消息
 	messages := make([]dto.MessageItem, 0, len(rows))
 	for _, row := range rows {
+		if social.IsBlocked(userID, row.FromUserID) {
+			continue
+		}
 		item := dto.MessageItem{
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,
 			SenderUserID:     row.FromUserID,
-			EncryptedContent: row.Ciphertext, // ciphertext 本身已是 Base64 字符串，不再二次编码
+			EncryptedContent: row.Ciphertext,
 			MessageType:      row.MessageType,
 			SentAt:           row.CreatedAt.Unix(),
 		}
-
 		if row.ReadAt != nil {
 			ts := row.ReadAt.Unix()
 			item.ReadAt = &ts
 		}
-
 		messages = append(messages, item)
 	}
 

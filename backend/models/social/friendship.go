@@ -226,6 +226,20 @@ func BlockFriend(userID, friendID int64) error {
 	return nil
 }
 
+// IsBlocked 是否已屏蔽：userID 是否将 friendID 设为屏蔽
+func IsBlocked(userID, friendID int64) bool {
+	o := orm.NewOrm()
+	n, err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		Filter("status", FriendshipBlocked).
+		Count()
+	if err != nil {
+		return false
+	}
+	return n > 0
+}
+
 // UnblockFriend 取消屏蔽好友
 func UnblockFriend(userID, friendID int64) error {
 	o := orm.NewOrm()

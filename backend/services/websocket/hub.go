@@ -9,6 +9,7 @@ import (
 
 	"github.com/beego/beego/v2/core/logs"
 
+	"secure-chat/models/social"
 	"secure-chat/services/push"
 )
 
@@ -215,6 +216,12 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 	if msg.MessageKey != "" && h.isDuplicateMessage(msg.MessageKey) {
 		logs.Warn("[WebSocket Hub] 重复消息: key=%s", msg.MessageKey)
 		client.SendAck(msg.MessageKey, "duplicate")
+		return
+	}
+
+	// 3.5 接收方已屏蔽发送方：不转发、不入队、不落库，仅回执
+	if social.IsBlocked(msg.ToUserID, client.userID) {
+		client.SendAck(msg.MessageKey, "delivered")
 		return
 	}
 
@@ -468,7 +475,7 @@ func (h *Hub) broadcastMessage(msg *WebSocketMessage) {
 	}
 }
 
-// pushOfflineMessages 推送离线消息
+// pushOfflineMessages 推送离线消息（过滤掉被当前用户屏蔽的发送方消息）
 func (h *Hub) pushOfflineMessages(client *Client) {
 	messages := h.offlineQueue.Pop(client.userID)
 
@@ -476,11 +483,17 @@ func (h *Hub) pushOfflineMessages(client *Client) {
 		return
 	}
 
-	logs.Info("[WebSocket Hub] 推送离线消息: user=%d, count=%d", client.userID, len(messages))
-
+	var sent int
 	for _, msg := range messages {
+		if social.IsBlocked(client.userID, msg.FromUserID) {
+			continue
+		}
 		client.Send(msg)
+		sent++
 		time.Sleep(10 * time.Millisecond) // 避免消息过快
+	}
+	if sent > 0 {
+		logs.Info("[WebSocket Hub] 推送离线消息: user=%d, sent=%d, dropped_blocked=%d", client.userID, sent, len(messages)-sent)
 	}
 }
 

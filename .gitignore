@@ -127,3 +127,5 @@ backend/setup_database.sh
 backend/secure-chat
 backend/deploy_prod.sh
 frontend/android/app/google-services.json
+frontend/bat-talk-production.apk
+*.apk

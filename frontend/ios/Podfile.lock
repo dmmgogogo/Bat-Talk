@@ -40,9 +40,9 @@ PODS:
   - Flutter (1.0.0)
   - flutter_secure_storage (6.0.0):
     - Flutter
-  - flutter_webrtc (0.11.8):
+  - flutter_webrtc (0.12.6):
     - Flutter
-    - WebRTC-SDK (= 125.6422.05)
+    - WebRTC-SDK (= 125.6422.06)
   - image_picker_ios (0.0.1):
     - Flutter
   - just_audio (0.0.1):
@@ -69,7 +69,7 @@ PODS:
   - SwiftyGif (5.4.5)
   - url_launcher_ios (0.0.1):
     - Flutter
-  - WebRTC-SDK (125.6422.05)
+  - WebRTC-SDK (125.6422.06)
 
 DEPENDENCIES:
   - audio_session (from `.symlinks/plugins/audio_session/ios`)
@@ -136,7 +136,7 @@ SPEC CHECKSUMS:
   file_picker: a0560bc09d61de87f12d246fc47d2119e6ef37be
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
   flutter_secure_storage: 1ed9476fba7e7a782b22888f956cce43e2c62f13
-  flutter_webrtc: 765610ac3807918c82f0e14f2dbdaa9c2b8f4e03
+  flutter_webrtc: 57f32415b8744e806f9c2a96ccdb60c6a627ba33
   image_picker_ios: 7fe1ff8e34c1790d6fff70a32484959f563a928a
   just_audio: 4e391f57b79cad2b0674030a00453ca5ce817eed
   path_provider_foundation: 080d55be775b7414fd5a5ef3ac137b97b097e564
@@ -148,8 +148,8 @@ SPEC CHECKSUMS:
   sqflite: c35dad70033b8862124f8337cc994a809fcd9fa3
   SwiftyGif: 706c60cf65fa2bc5ee0313beece843c8eb8194d4
   url_launcher_ios: 694010445543906933d732453a59da0a173ae33d
-  WebRTC-SDK: 1990a1a595bd0b59c17485ce13ff17f575732c12
+  WebRTC-SDK: 79942c006ea64f6fb48d7da8a4786dfc820bc1db
 
-PODFILE CHECKSUM: 2ce94b75eb4b8ed65b43fdddba1aced675a7139f
+PODFILE CHECKSUM: f4da23703cd7d2b2799f75ef42c7fb3ba1040bc5
 
 COCOAPODS: 1.16.2
