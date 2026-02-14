@@ -19,6 +19,7 @@ func init() {
 	ns := web.NewNamespace("/api/v1",
 		// 认证路由（无需 token）
 		web.NSNamespace("/auth",
+			web.NSRouter("/math-challenge", &api.AuthController{}, "post:MathChallenge"),
 			web.NSRouter("/send-sms", &api.AuthController{}, "post:SendSMS"),
 			web.NSRouter("/register", &api.AuthController{}, "post:Register"),
 			web.NSRouter("/verify-sms", &api.AuthController{}, "post:VerifySMS"),

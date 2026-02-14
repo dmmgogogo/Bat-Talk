@@ -25,6 +25,34 @@ type AuthController struct {
 	BaseController
 }
 
+// MathChallenge 获取口算题（替代发送短信验证码）
+// @Title 获取口算题
+// @Description 返回一道 10 以内加减乘除题与 math_token，提交注册/登录时带 answer + math_token
+// @Param body body dto.MathChallengeReq true "请求参数"
+// @Success 200 {object} dto.MathChallengeResp "口算题"
+// @router /api/v1/auth/math-challenge [post]
+func (c *AuthController) MathChallenge() {
+	var req dto.MathChallengeReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+	if req.Scene == "" {
+		req.Scene = "login"
+	}
+	problem, answer := utils.GenerateMathChallenge()
+	mathToken, err := utils.SignMathToken(answer)
+	if err != nil {
+		logs.Error("[MathChallenge] SignMathToken: %v", err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+	c.Success(dto.MathChallengeResp{
+		Problem:   problem,
+		MathToken: mathToken,
+	})
+}
+
 // SendSMS 发送短信验证码
 // @Title 发送短信验证码
 // @Description 发送短信验证码到手机号
@@ -108,14 +136,13 @@ func (c *AuthController) Register() {
 	})
 }
 
-// VerifySMS 验证短信验证码（第二步：完成注册）
-// @Title 验证短信验证码
-// @Description 验证短信验证码并完成用户注册
+// VerifySMS 验证口算答案并完成注册
+// @Title 验证并完成注册
+// @Description 校验 math_token 与口算答案，通过则创建用户并返回 token
 // @Param body body dto.VerifySMSReq true "请求参数"
 // @Success 200 {object} dto.VerifySMSResp "注册成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2101 {object} map[string]interface{} "验证码无效"
-// @Failure 2102 {object} map[string]interface{} "验证码已过期"
+// @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @Failure 2003 {object} map[string]interface{} "手机号已被注册"
 // @router /api/v1/auth/verify-sms [post]
 func (c *AuthController) VerifySMS() {
@@ -125,30 +152,13 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	// 使用 Model 方法获取最新验证码
-	smsCode, err := auth.GetLatestSMSCode(req.PhoneNumber, "register")
-	if err == orm.ErrNoRows || smsCode.Code != req.Code {
-		c.Error(conf.SMS_CODE_INVALID)
-		return
-	}
-
+	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {
-		logs.Error("[VerifySMS] Failed to get SMS code: %v", err)
-		c.Error(conf.SMS_CODE_INVALID)
+		c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
 		return
 	}
-
-	// 检查验证码是否已使用
-	if smsCode.IsUsed {
-		c.Error(conf.SMS_CODE_USED)
-		return
-	}
-
-	// 检查验证码是否过期
-	logs.Error("[VerifySMS] DEBUG: Now=%v (%d), ExpiresAt=%v (%d), After=%v",
-		time.Now(), time.Now().Unix(), smsCode.ExpiresAt, smsCode.ExpiresAt.Unix(), time.Now().After(smsCode.ExpiresAt))
-	if time.Now().After(smsCode.ExpiresAt) {
-		c.Error(conf.SMS_CODE_EXPIRED)
+	if req.Answer != expectedAnswer {
+		c.Error(conf.SMS_CODE_INVALID, "答案错误")
 		return
 	}
 
@@ -189,11 +199,6 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	// 使用 Model 方法标记验证码为已使用
-	if err := auth.MarkSMSCodeAsUsed(smsCode.ID); err != nil {
-		logs.Error("[VerifySMS] Failed to mark SMS code as used: %v", err)
-	}
-
 	// 设置首次登录时间
 	now := time.Now()
 	user.LastLoginAt = &now
@@ -213,14 +218,14 @@ func (c *AuthController) VerifySMS() {
 	})
 }
 
-// Login 用户登录
+// Login 用户登录（口算答案 + math_token）
 // @Title 用户登录
-// @Description 用户通过手机号和短信验证码登录
+// @Description 用户通过手机号与口算答案登录
 // @Param body body dto.LoginReq true "请求参数"
 // @Success 200 {object} dto.LoginResp "登录成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2001 {object} map[string]interface{} "用户不存在"
-// @Failure 2101 {object} map[string]interface{} "验证码无效"
+// @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @router /api/v1/auth/login [post]
 func (c *AuthController) Login() {
 	var req dto.LoginReq
@@ -229,48 +234,24 @@ func (c *AuthController) Login() {
 		return
 	}
 
-	// 使用 Model 方法检查用户是否存在
-	user, err := auth.GetUserByPhoneNumber(req.PhoneNumber)
-	if err == orm.ErrNoRows {
-		// 用户不存在，发送验证码（允许注册）
-		code := generateSMSCode()
-		expiresAt := time.Now().Add(5 * time.Minute)
-
-		auth.CreateSMSCode(req.PhoneNumber, code, "login", expiresAt)
-		logs.Error("[Login] SMS Code for %s: %s", req.PhoneNumber, code)
-
-		c.Error(conf.USER_NOT_EXIST, "已发送验证码，请先注册")
+	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
+	if err != nil {
+		c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
+		return
+	}
+	if req.Answer != expectedAnswer {
+		c.Error(conf.SMS_CODE_INVALID, "答案错误")
 		return
 	}
 
+	user, err := auth.GetUserByPhoneNumber(req.PhoneNumber)
+	if err == orm.ErrNoRows {
+		c.Error(conf.USER_NOT_EXIST, "用户不存在，请先注册")
+		return
+	}
 	if err != nil {
 		logs.Error("[Login] Failed to get user: %v", err)
 		c.Error(conf.SERVER_ERROR)
-		return
-	}
-
-	// 验证验证码
-	if req.Code != "" {
-		// 使用 Model 方法获取验证码
-		smsCode, err := auth.GetLatestSMSCode(req.PhoneNumber, "login")
-		if err != nil || smsCode.Code != req.Code || time.Now().After(smsCode.ExpiresAt) {
-			c.Error(conf.SMS_CODE_INVALID)
-			return
-		}
-
-		// 标记验证码为已使用
-		auth.MarkSMSCodeAsUsed(smsCode.ID)
-	} else {
-		// 未提供验证码，发送验证码
-		code := generateSMSCode()
-		expiresAt := time.Now().Add(5 * time.Minute)
-
-		auth.CreateSMSCode(req.PhoneNumber, code, "login", expiresAt)
-		logs.Error("[Login] SMS Code for %s: %s", req.PhoneNumber, code)
-
-		c.Success(map[string]interface{}{
-			"message": "验证码已发送",
-		})
 		return
 	}
 

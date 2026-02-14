@@ -20,15 +20,16 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   static const AssetImage _batLogo = AssetImage('assets/icon/bat-talk.png');
   final _phoneController = TextEditingController();
-  final _codeController = TextEditingController();
+  final _answerController = TextEditingController();
   final _usernameController = TextEditingController();
 
   bool _isLoading = false;
-  bool _codeSent = false;
+  bool _challengeShown = false;
+  String _mathProblem = '';
+  String _mathToken = '';
   bool _isRegister = false;
   bool _eulaAccepted = false;
   String? _errorMessage;
-  int _countdown = 0;
 
   final AuthService _authService = AuthService();
   final SignalProtocolService _signalService = SignalProtocolService();
@@ -43,12 +44,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void dispose() {
     _phoneController.dispose();
-    _codeController.dispose();
+    _answerController.dispose();
     _usernameController.dispose();
     super.dispose();
   }
 
-  Future<void> _sendCode() async {
+  Future<void> _getMathChallenge() async {
     if (_phoneController.text.isEmpty) {
       setState(() => _errorMessage = _text.t('login_phone_required'));
       return;
@@ -60,45 +61,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
-      if (_isRegister) {
-        await _authService.register(_phoneController.text);
-      } else {
-        await _authService.sendSMS(_phoneController.text, codeType: 'login');
-      }
-
-      setState(() {
-        _codeSent = true;
-        _countdown = 60;
-      });
-
-      // 倒计时
-      _startCountdown();
-
+      final scene = _isRegister ? 'register' : 'login';
+      final data = await _authService.getMathChallenge(
+        _phoneController.text.trim(),
+        scene: scene,
+      );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_text.t('login_code_sent'))),
-        );
+        setState(() {
+          _mathProblem = data['problem'] as String? ?? '';
+          _mathToken = data['math_token'] as String? ?? '';
+          _challengeShown = true;
+        });
       }
     } catch (e) {
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  void _startCountdown() {
-    Future.delayed(const Duration(seconds: 1), () {
-      if (_countdown > 0 && mounted) {
-        setState(() => _countdown--);
-        _startCountdown();
-      }
-    });
-  }
-
-  Future<void> _login() async {
-    if (_codeController.text.isEmpty) {
-      setState(() => _errorMessage = _text.t('login_code_required'));
+  Future<void> _submit() async {
+    final answerStr = _answerController.text.trim();
+    if (answerStr.isEmpty) {
+      setState(() => _errorMessage = _text.t('login_answer_required'));
+      return;
+    }
+    final answer = int.tryParse(answerStr);
+    if (answer == null) {
+      setState(() => _errorMessage = _text.t('login_answer_invalid'));
       return;
     }
 
@@ -118,18 +109,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
+      final phone = _phoneController.text.trim();
       if (_isRegister) {
         final user = await _authService.verifySMS(
-          _phoneController.text,
-          _codeController.text,
-          _usernameController.text,
+          phone,
+          answer,
+          _mathToken,
+          _usernameController.text.trim(),
         );
         ref.read(currentUserProvider.notifier).state = user;
       } else {
-        final user = await _authService.login(
-          _phoneController.text,
-          _codeController.text,
-        );
+        final user = await _authService.login(phone, answer, _mathToken);
         ref.read(currentUserProvider.notifier).state = user;
       }
 
@@ -192,7 +182,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     // Logo
-                    Image(
+                    const Image(
                       image: _batLogo,
                       width: 80,
                       height: 80,
@@ -218,28 +208,39 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         prefixIcon: const Icon(Icons.phone),
                         border: const OutlineInputBorder(),
                       ),
-                      enabled: !_codeSent,
+                      enabled: !_challengeShown,
                     ),
                     const SizedBox(height: 16),
 
-                    // 验证码输入（已发送后显示）
-                    if (_codeSent) ...[
+                    // 口算题与答案输入
+                    if (_challengeShown) ...[
+                      Text(
+                        text.t('login_math_question'),
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _mathProblem,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       TextField(
-                        controller: _codeController,
+                        controller: _answerController,
                         keyboardType: TextInputType.number,
-                        maxLength: 6,
                         decoration: InputDecoration(
-                          labelText: text.t('login_code_label'),
-                          prefixIcon: const Icon(Icons.security),
+                          labelText: text.t('login_math_answer_label'),
+                          hintText: text.t('login_math_answer_hint'),
+                          prefixIcon: const Icon(Icons.calculate),
                           border: const OutlineInputBorder(),
-                          counterText: '',
                         ),
                       ),
                       const SizedBox(height: 16),
                     ],
 
                     // 用户名输入（注册时显示）
-                    if (_codeSent && _isRegister) ...[
+                    if (_challengeShown && _isRegister) ...[
                       TextField(
                         controller: _usernameController,
                         decoration: InputDecoration(
@@ -275,9 +276,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ],
 
                     // 主按钮
-                    if (!_codeSent)
+                    if (!_challengeShown)
                       ElevatedButton(
-                        onPressed: _isLoading ? null : _sendCode,
+                        onPressed: _isLoading ? null : _getMathChallenge,
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
                         ),
@@ -288,16 +289,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : Text(_isRegister
-                                ? text.t('login_send_code')
-                                : text.t('login_get_code')),
+                            : Text(text.t('login_math_get_problem')),
                       )
                     else
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           ElevatedButton(
-                            onPressed: _isLoading ? null : _login,
+                            onPressed: _isLoading ? null : _submit,
                             style: ElevatedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 16),
                             ),
@@ -314,17 +313,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                           const SizedBox(height: 12),
                           TextButton(
-                            onPressed: _countdown > 0
+                            onPressed: _isLoading
                                 ? null
-                                : () {
-                                    setState(() => _codeSent = false);
-                                    _codeController.clear();
+                                : () async {
+                                    setState(() {
+                                      _answerController.clear();
+                                      _errorMessage = null;
+                                    });
+                                    await _getMathChallenge();
                                   },
-                            child: Text(_countdown > 0
-                                ? text
-                                    .t('login_resend_countdown')
-                                    .replaceAll('{seconds}', '$_countdown')
-                                : text.t('login_resend_code')),
+                            child: Text(text.t('login_math_refresh')),
                           ),
                         ],
                       ),
@@ -342,11 +340,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           onPressed: () {
                             setState(() {
                               _isRegister = !_isRegister;
-                              _codeSent = false;
+                              _challengeShown = false;
+                              _mathProblem = '';
+                              _mathToken = '';
                               _errorMessage = null;
                               _eulaAccepted = false;
                             });
-                            _codeController.clear();
+                            _answerController.clear();
                             _usernameController.clear();
                           },
                           child: Text(_isRegister

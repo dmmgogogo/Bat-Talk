@@ -54,6 +54,7 @@ const (
 
 // NonLoginPathsBackend 无需登录的后端路径
 var NonLoginPathsBackend = []string{
+	"/api/v1/auth/math-challenge",
 	"/api/v1/auth/send-sms",
 	"/api/v1/auth/register",
 	"/api/v1/auth/verify-sms",

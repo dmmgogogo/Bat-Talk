@@ -1,5 +1,19 @@
 package dto
 
+// ============= 口算验证 =============
+
+// MathChallengeReq 获取口算题请求
+type MathChallengeReq struct {
+	PhoneNumber string `json:"phone_number" valid:"Required;Mobile"`
+	Scene       string `json:"scene"` // register, login
+}
+
+// MathChallengeResp 口算题响应
+type MathChallengeResp struct {
+	Problem   string `json:"problem"`    // 如 "3 + 5 = ?"
+	MathToken string `json:"math_token"` // 提交时与 answer 一起回传
+}
+
 // ============= 发送短信 =============
 
 // SendSMSReq 发送短信验证码请求
@@ -31,11 +45,12 @@ type RegisterResp struct {
 
 // ============= 验证短信 =============
 
-// VerifySMSReq 验证短信验证码请求
+// VerifySMSReq 验证请求（口算答案 + math_token，完成注册）
 type VerifySMSReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required;Mobile"`
-	Code        string `json:"code" valid:"Required;Length(6)"`
 	Username    string `json:"username" valid:"Required;MinSize(2);MaxSize(50)"`
+	Answer     int    `json:"answer"`     // 口算答案
+	MathToken  string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
 }
 
 // VerifySMSResp 验证短信响应（注册成功）
@@ -48,10 +63,11 @@ type VerifySMSResp struct {
 
 // ============= 登录 =============
 
-// LoginReq 用户登录请求
+// LoginReq 用户登录请求（口算答案 + math_token）
 type LoginReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required;Mobile"`
-	Code        string `json:"code" valid:"Required;Length(6)"`
+	Answer    int    `json:"answer"`     // 口算答案
+	MathToken string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
 }
 
 // LoginResp 用户登录响应

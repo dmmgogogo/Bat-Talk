@@ -27,58 +27,49 @@ class AuthService {
   factory AuthService() => _instance;
   AuthService._internal();
 
-  /// 发送短信验证码
-  Future<Map<String, dynamic>> sendSMS(String phoneNumber,
-      {String codeType = 'register'}) async {
+  /// 口算题结果
+  static Map<String, dynamic> mathChallengeFromData(Map<String, dynamic> data) {
+    return {
+      'problem': data['problem'] as String? ?? '',
+      'math_token': data['math_token'] as String? ?? '',
+    };
+  }
+
+  /// 获取口算题（替代发送短信）
+  Future<Map<String, dynamic>> getMathChallenge(String phoneNumber,
+      {String scene = 'login'}) async {
     try {
       final response = await _apiService.post(
-        '/auth/send-sms',
+        '/auth/math-challenge',
         data: {
           'phone_number': phoneNumber,
-          'code_type': codeType,
+          'scene': scene,
         },
       );
 
       if (response.data['code'] == 200) {
-        return response.data['data'];
+        return mathChallengeFromData(
+            Map<String, dynamic>.from(response.data['data'] as Map));
       } else {
-        throw Exception(response.data['msg'] ?? '发送失败');
+        throw Exception(response.data['msg'] ?? '获取题目失败');
       }
     } on DioException catch (e) {
-      _logger.e('发送短信失败', error: e);
+      _logger.e('获取口算题失败', error: e);
       throw Exception(_handleError(e));
     }
   }
 
-  /// 注册（发送验证码）
-  Future<Map<String, dynamic>> register(String phoneNumber) async {
-    try {
-      final response = await _apiService.post(
-        '/auth/register',
-        data: {'phone_number': phoneNumber},
-      );
-
-      if (response.data['code'] == 200) {
-        return response.data['data'];
-      } else {
-        throw Exception(response.data['msg'] ?? '注册失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('注册失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
-  /// 验证短信验证码（完成注册）
+  /// 验证口算答案并完成注册
   Future<User> verifySMS(
-      String phoneNumber, String code, String username) async {
+      String phoneNumber, int answer, String mathToken, String username) async {
     try {
       final response = await _apiService.post(
         '/auth/verify-sms',
         data: {
           'phone_number': phoneNumber,
-          'code': code,
           'username': username,
+          'answer': answer,
+          'math_token': mathToken,
         },
       );
 
@@ -135,14 +126,15 @@ class AuthService {
     }
   }
 
-  /// 登录
-  Future<User> login(String phoneNumber, String code) async {
+  /// 登录（口算答案 + math_token）
+  Future<User> login(String phoneNumber, int answer, String mathToken) async {
     try {
       final response = await _apiService.post(
         '/auth/login',
         data: {
           'phone_number': phoneNumber,
-          'code': code,
+          'answer': answer,
+          'math_token': mathToken,
         },
       );
 
