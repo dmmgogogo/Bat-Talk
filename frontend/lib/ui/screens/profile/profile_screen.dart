@@ -9,6 +9,7 @@ import '../../../providers/user_provider.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/support_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../../utils/debug_log_buffer.dart';
 import '../../../config/app_config.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -807,12 +808,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     AppText text, {
     required BuildContext sheetContext,
   }) async {
-    final debugLogs = <String>[];
     void logStep(String message) {
       final line =
           '[IAP] ${DateTime.now().toIso8601String().substring(11, 19)} $message';
-      debugLogs.add(line);
-      debugPrint(line);
+      DebugLogBuffer.instance.add(line);
     }
 
     if (!isIos) {
@@ -850,13 +849,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           context,
           '${text.t('support_payment_failed')}: $e',
         );
-        if (debugLogs.isNotEmpty) {
-          showErrorDialog(
-            context,
-            'IAP Debug',
-            debugLogs.join('\n'),
-          );
-        }
       }
     }
   }

@@ -140,7 +140,7 @@ class _PushTapRouter {
 }
 
 void main() {
-  // 通过 Zone 拦截所有 print() 输出，写入内存日志缓冲区
+  // 通过 Zone 拦截所有 print() 输出，统一写入内存日志缓冲区
   // 所有初始化代码都必须在 Zone 内部，确保 Flutter 引擎绑定在自定义 Zone
   runZonedGuarded(
     () async {
@@ -175,8 +175,7 @@ void main() {
     },
     zoneSpecification: ZoneSpecification(
       print: (self, parent, zone, line) {
-        parent.print(zone, line); // 正常输出到控制台（flutter run 可见）
-        DebugLogBuffer.instance.add(line); // 同时写入内存缓冲区
+        DebugLogBuffer.instance.add(line);
       },
     ),
   );
@@ -312,8 +311,12 @@ class _AuthCheckState extends State<AuthCheck> {
 
       // 检查本地是否已有密钥对（按 环境+userId 隔离存储）
       final keysBox = Hive.box(AppConfig.keysBox);
-      const envPrefix = AppConfig.currentEnvironment == AppEnvironment.production ? 'prod' : 'dev';
-      final hasKeyPair = keysBox.get('${envPrefix}_u${userId}_local_keypair') != null;
+      const envPrefix =
+          AppConfig.currentEnvironment == AppEnvironment.production
+              ? 'prod'
+              : 'dev';
+      final hasKeyPair =
+          keysBox.get('${envPrefix}_u${userId}_local_keypair') != null;
 
       if (!hasKeyPair) {
         // 首次使用：只生成身份密钥对并上传

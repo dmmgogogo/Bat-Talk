@@ -97,7 +97,7 @@ class LogEntry {
   const LogEntry({required this.time, required this.message});
 }
 
-/// 自定义 LogOutput：同时写控制台 + 内存缓冲区
+/// 自定义 LogOutput：写入内存缓冲区（不输出到控制台）
 ///
 /// 用法：在 main() 中调用 `BufferedLogOutput.install()` 即可。
 /// 之后所有 `Logger()` 创建的实例都会自动使用此 Output。
@@ -114,10 +114,7 @@ class BufferedLogOutput extends LogOutput {
   @override
   void output(OutputEvent event) {
     for (final line in event.lines) {
-      // 1. 正常输出到控制台（flutter run / Xcode 可见）
-      // ignore: avoid_print
-      print(line);
-      // 2. 写入内存缓冲区（真机 App 内可见）
+      // 统一写入内存缓冲区（真机 App 内可见）
       DebugLogBuffer.instance.add(line);
     }
   }
