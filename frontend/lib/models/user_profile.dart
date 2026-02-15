@@ -8,6 +8,9 @@ class UserProfile {
   final String phoneNumber;
   final int createdAt;
   final int lastLoginAt;
+  final int vip;
+  final double supportTotalAmount;
+  final int supportLevel;
 
   UserProfile({
     required this.userId,
@@ -17,6 +20,9 @@ class UserProfile {
     required this.phoneNumber,
     required this.createdAt,
     required this.lastLoginAt,
+    this.vip = 0,
+    this.supportTotalAmount = 0,
+    this.supportLevel = 0,
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
@@ -28,6 +34,10 @@ class UserProfile {
       phoneNumber: JsonUtils.getString(json, 'phone_number'),
       createdAt: JsonUtils.getInt(json, 'created_at'),
       lastLoginAt: JsonUtils.getInt(json, 'last_login_at'),
+      vip: JsonUtils.getInt(json, 'vip', defaultValue: 0),
+      supportTotalAmount:
+          JsonUtils.getDouble(json, 'support_total_amount', defaultValue: 0),
+      supportLevel: JsonUtils.getInt(json, 'support_level', defaultValue: 0),
     );
   }
 
@@ -40,9 +50,14 @@ class UserProfile {
       'phone_number': phoneNumber,
       'created_at': createdAt,
       'last_login_at': lastLoginAt,
+      'vip': vip,
+      'support_total_amount': supportTotalAmount,
+      'support_level': supportLevel,
     };
   }
 
   /// 显示名称（昵称优先，否则用户名）
   String get displayName => nickname.isNotEmpty ? nickname : username;
+
+  bool get isSupporter => supportTotalAmount > 0 || vip > 0;
 }
