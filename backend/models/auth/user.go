@@ -116,12 +116,23 @@ func GetUserByPhoneNumber(phoneNumber string) (*User, error) {
 		Filter("phone_number", phoneNumber).
 		Filter("deleted_at__isnull", true).
 		One(user)
-
-	if err != nil {
-		return nil, err
+	if err == nil {
+		return user, nil
 	}
 
-	return user, nil
+	// 兼容历史数据：旧数据可能未带 "+" 前缀
+	legacyPhone := strings.TrimPrefix(phoneNumber, "+")
+	if legacyPhone != phoneNumber {
+		errLegacy := o.QueryTable(new(User).TableName()).
+			Filter("phone_number", legacyPhone).
+			Filter("deleted_at__isnull", true).
+			One(user)
+		if errLegacy == nil {
+			return user, nil
+		}
+	}
+
+	return nil, err
 }
 
 // GetUserByUsername 根据用户名获取用户

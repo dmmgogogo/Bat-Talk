@@ -41,6 +41,12 @@ func (c *AuthController) MathChallenge() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
+		return
+	}
+	req.PhoneNumber = normalizedPhone
 	if req.Scene == "" {
 		req.Scene = "login"
 	}
@@ -71,6 +77,12 @@ func (c *AuthController) SendSMS() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
+		return
+	}
+	req.PhoneNumber = normalizedPhone
 
 	// 固定验证码为 111111 (开发环境)
 	// TODO: 生产环境接入短信服务商后改为随机生成
@@ -115,6 +127,12 @@ func (c *AuthController) Register() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
+		return
+	}
+	req.PhoneNumber = normalizedPhone
 
 	// 固定验证码为 111111 (开发环境)
 	// TODO: 生产环境接入短信服务商后改为随机生成
@@ -155,6 +173,12 @@ func (c *AuthController) VerifySMS() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
+		return
+	}
+	req.PhoneNumber = normalizedPhone
 
 	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {
@@ -169,6 +193,10 @@ func (c *AuthController) VerifySMS() {
 	req.Username = strings.TrimSpace(req.Username)
 	if req.Username == "" {
 		c.Error(conf.PARAMS_ERROR, "用户名不能为空")
+		return
+	}
+	if len([]rune(req.Username)) < 6 {
+		c.Error(conf.PARAMS_ERROR, "用户名长度必须大于等于6位")
 		return
 	}
 
@@ -237,6 +265,12 @@ func (c *AuthController) Login() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
+		return
+	}
+	req.PhoneNumber = normalizedPhone
 
 	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {

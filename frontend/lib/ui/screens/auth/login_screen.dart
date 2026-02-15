@@ -22,6 +22,75 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phoneController = TextEditingController();
   final _answerController = TextEditingController();
   final _usernameController = TextEditingController();
+  static const List<_DialCodeOption> _dialCodeOptions = [
+    _DialCodeOption('+1', 'United States / Canada'),
+    _DialCodeOption('+7', 'Russia / Kazakhstan'),
+    _DialCodeOption('+20', 'Egypt'),
+    _DialCodeOption('+27', 'South Africa'),
+    _DialCodeOption('+30', 'Greece'),
+    _DialCodeOption('+31', 'Netherlands'),
+    _DialCodeOption('+32', 'Belgium'),
+    _DialCodeOption('+33', 'France'),
+    _DialCodeOption('+34', 'Spain'),
+    _DialCodeOption('+36', 'Hungary'),
+    _DialCodeOption('+39', 'Italy'),
+    _DialCodeOption('+40', 'Romania'),
+    _DialCodeOption('+41', 'Switzerland'),
+    _DialCodeOption('+43', 'Austria'),
+    _DialCodeOption('+44', 'United Kingdom'),
+    _DialCodeOption('+45', 'Denmark'),
+    _DialCodeOption('+46', 'Sweden'),
+    _DialCodeOption('+47', 'Norway'),
+    _DialCodeOption('+48', 'Poland'),
+    _DialCodeOption('+49', 'Germany'),
+    _DialCodeOption('+51', 'Peru'),
+    _DialCodeOption('+52', 'Mexico'),
+    _DialCodeOption('+53', 'Cuba'),
+    _DialCodeOption('+54', 'Argentina'),
+    _DialCodeOption('+55', 'Brazil'),
+    _DialCodeOption('+56', 'Chile'),
+    _DialCodeOption('+57', 'Colombia'),
+    _DialCodeOption('+58', 'Venezuela'),
+    _DialCodeOption('+60', 'Malaysia'),
+    _DialCodeOption('+61', 'Australia'),
+    _DialCodeOption('+62', 'Indonesia'),
+    _DialCodeOption('+63', 'Philippines'),
+    _DialCodeOption('+64', 'New Zealand'),
+    _DialCodeOption('+65', 'Singapore'),
+    _DialCodeOption('+66', 'Thailand'),
+    _DialCodeOption('+81', 'Japan'),
+    _DialCodeOption('+82', 'South Korea'),
+    _DialCodeOption('+84', 'Vietnam'),
+    _DialCodeOption('+86', 'China'),
+    _DialCodeOption('+90', 'Turkey'),
+    _DialCodeOption('+91', 'India'),
+    _DialCodeOption('+92', 'Pakistan'),
+    _DialCodeOption('+93', 'Afghanistan'),
+    _DialCodeOption('+94', 'Sri Lanka'),
+    _DialCodeOption('+95', 'Myanmar'),
+    _DialCodeOption('+98', 'Iran'),
+    _DialCodeOption('+212', 'Morocco'),
+    _DialCodeOption('+213', 'Algeria'),
+    _DialCodeOption('+216', 'Tunisia'),
+    _DialCodeOption('+218', 'Libya'),
+    _DialCodeOption('+351', 'Portugal'),
+    _DialCodeOption('+352', 'Luxembourg'),
+    _DialCodeOption('+353', 'Ireland'),
+    _DialCodeOption('+354', 'Iceland'),
+    _DialCodeOption('+355', 'Albania'),
+    _DialCodeOption('+358', 'Finland'),
+    _DialCodeOption('+359', 'Bulgaria'),
+    _DialCodeOption('+370', 'Lithuania'),
+    _DialCodeOption('+371', 'Latvia'),
+    _DialCodeOption('+372', 'Estonia'),
+    _DialCodeOption('+380', 'Ukraine'),
+    _DialCodeOption('+420', 'Czech Republic'),
+    _DialCodeOption('+852', 'Hong Kong'),
+    _DialCodeOption('+853', 'Macau'),
+    _DialCodeOption('+855', 'Cambodia'),
+    _DialCodeOption('+886', 'Taiwan'),
+  ];
+  String _selectedDialCode = '+1';
 
   bool _isLoading = false;
   bool _challengeShown = false;
@@ -50,8 +119,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _getMathChallenge() async {
-    if (_phoneController.text.isEmpty) {
-      setState(() => _errorMessage = _text.t('login_phone_required'));
+    final phoneError = _validatePhone();
+    if (phoneError != null) {
+      setState(() => _errorMessage = phoneError);
       return;
     }
 
@@ -63,7 +133,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       final scene = _isRegister ? 'register' : 'login';
       final data = await _authService.getMathChallenge(
-        _phoneController.text.trim(),
+        _buildFullPhoneNumber(),
         scene: scene,
       );
       if (mounted) {
@@ -82,6 +152,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    final phoneError = _validatePhone();
+    if (phoneError != null) {
+      setState(() => _errorMessage = phoneError);
+      return;
+    }
+
     final answerStr = _answerController.text.trim();
     if (answerStr.isEmpty) {
       setState(() => _errorMessage = _text.t('login_answer_required'));
@@ -98,6 +174,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
+    if (_isRegister && _usernameController.text.trim().runes.length < 6) {
+      setState(() => _errorMessage = _text.t('login_username_length_invalid'));
+      return;
+    }
+
     if (_isRegister && !_eulaAccepted) {
       setState(() => _errorMessage = _text.t('eula_must_accept'));
       return;
@@ -109,7 +190,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
-      final phone = _phoneController.text.trim();
+      final phone = _buildFullPhoneNumber();
       if (_isRegister) {
         final user = await _authService.verifySMS(
           phone,
@@ -199,16 +280,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     const SizedBox(height: 48),
 
-                    // 手机号输入
-                    TextField(
-                      controller: _phoneController,
-                      keyboardType: TextInputType.phone,
-                      decoration: InputDecoration(
-                        labelText: text.t('login_phone_label'),
-                        prefixIcon: const Icon(Icons.phone),
-                        border: const OutlineInputBorder(),
-                      ),
-                      enabled: !_challengeShown,
+                    // 手机号输入（区号 + 本地号码）
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 104,
+                          child: InkWell(
+                            onTap: _challengeShown
+                                ? null
+                                : () => _showDialCodePicker(text),
+                            borderRadius: BorderRadius.circular(12),
+                            child: InputDecorator(
+                              decoration: InputDecoration(
+                                labelText: text.t('login_country_code_label'),
+                                border: const OutlineInputBorder(),
+                                enabled: !_challengeShown,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _selectedDialCode,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const Icon(Icons.arrow_drop_down),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _phoneController,
+                            keyboardType: TextInputType.phone,
+                            decoration: InputDecoration(
+                              labelText: text.t('login_phone_label'),
+                              hintText: text.t('login_phone_hint'),
+                              prefixIcon: const Icon(Icons.phone),
+                              border: const OutlineInputBorder(),
+                            ),
+                            enabled: !_challengeShown,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
 
@@ -365,6 +482,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
+  String _buildFullPhoneNumber() {
+    final localRaw = _phoneController.text.trim();
+    final localDigits = localRaw.replaceAll(RegExp(r'[^\d]'), '');
+    return '$_selectedDialCode$localDigits';
+  }
+
+  String? _validatePhone() {
+    final localRaw = _phoneController.text.trim();
+    if (localRaw.isEmpty) {
+      return _text.t('login_phone_required');
+    }
+    final localDigits = localRaw.replaceAll(RegExp(r'[^\d]'), '');
+    final totalDigits =
+        _selectedDialCode.replaceAll(RegExp(r'[^\d]'), '').length +
+            localDigits.length;
+
+    if (localDigits.isEmpty) {
+      return _text.t('login_phone_invalid');
+    }
+    if (totalDigits < 8 || totalDigits > 15) {
+      return _text.t('login_phone_length_invalid');
+    }
+    return null;
+  }
+
   Widget _buildEulaCheckbox(AppText text, ThemeData theme) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -415,10 +557,110 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
+  Future<void> _showDialCodePicker(AppText text) async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => _DialCodePickerSheet(
+        text: text,
+        options: _dialCodeOptions,
+      ),
+    );
+
+    if (selected == null || !mounted || selected == _selectedDialCode) return;
+    setState(() => _selectedDialCode = selected);
+  }
+
   Future<void> _openUrl(String url) async {
     final uri = Uri.parse(url);
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
+  }
+}
+
+class _DialCodeOption {
+  final String code;
+  final String country;
+
+  const _DialCodeOption(this.code, this.country);
+}
+
+class _DialCodePickerSheet extends StatefulWidget {
+  final AppText text;
+  final List<_DialCodeOption> options;
+
+  const _DialCodePickerSheet({
+    required this.text,
+    required this.options,
+  });
+
+  @override
+  State<_DialCodePickerSheet> createState() => _DialCodePickerSheetState();
+}
+
+class _DialCodePickerSheetState extends State<_DialCodePickerSheet> {
+  String _keyword = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.options.where((option) {
+      if (_keyword.isEmpty) return true;
+      return option.code.toLowerCase().contains(_keyword) ||
+          option.country.toLowerCase().contains(_keyword);
+    }).toList();
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: TextField(
+                onChanged: (value) =>
+                    setState(() => _keyword = value.trim().toLowerCase()),
+                decoration: InputDecoration(
+                  hintText: widget.text.t('login_country_code_search_hint'),
+                  prefixIcon: const Icon(Icons.search),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  widget.text.t('login_country_code_select'),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Text(
+                        widget.text.t('login_country_code_no_results'),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final item = filtered[index];
+                        return ListTile(
+                          title: Text('${item.code}  ${item.country}'),
+                          onTap: () => Navigator.of(context).pop(item.code),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
