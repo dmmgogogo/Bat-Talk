@@ -200,7 +200,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               // provider 可能未激活，忽略
             }
           } else {
-            // 不在该群组聊天界面，增加未读数
+            // 不在该群组聊天界面，增加未读数并播音效
+            MessageSoundService().playReceiveSound();
             ref.read(groupUnreadProvider.notifier).increment(gid);
             _updateGroupUnread();
           }
@@ -212,10 +213,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId != null &&
           wsMsg.ciphertext != null) {
-        // 如果用户正在查看该联系人的聊天，不增加未读数
+        // 如果用户正在查看该联系人的聊天，由 ChatScreen 播音效，此处不处理未读
         if (wsService.activeContactId == wsMsg.fromUserId) {
           return;
         }
+        // 未在该会话界面时：收到即播音效
+        MessageSoundService().playReceiveSound();
 
         final language = ref.read(appLanguageProvider);
         final text = AppText(language);

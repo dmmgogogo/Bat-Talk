@@ -149,6 +149,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           );
       MessageSoundService().playSendSound();
       _scrollToBottom();
+      if (mounted) _focusNode.requestFocus();
     } catch (e) {
       if (mounted) {
         showSnackBar(context, '${_text.t('send_failed')}: $e');

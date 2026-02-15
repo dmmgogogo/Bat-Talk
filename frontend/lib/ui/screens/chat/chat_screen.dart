@@ -249,6 +249,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _handleSentMessage(message, result);
       _messageController.clear();
       _scrollToBottom();
+      if (mounted) _focusNode.requestFocus();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

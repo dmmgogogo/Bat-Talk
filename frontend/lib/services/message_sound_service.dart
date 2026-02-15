@@ -13,20 +13,17 @@ class MessageSoundService {
   final Logger _logger = createLogger();
   AudioPlayer? _player;
 
-  /// 发送消息成功时播放（双音：880Hz + 1320Hz，类似微信发送音效）
+  static const String _sendSoundAsset =
+      'assets/sounds/dragon-studio-clean-whoosh-382726.mp3';
+
+  /// 发送消息成功时播放（whoosh 音效，文本/图片/语音等统一使用）
   void playSendSound() {
-    _playDualTone(
-      freq1: 880,
-      freq2: 1320,
-      toneDurationSeconds: 0.06,
-      gapSeconds: 0.02,
-      amplitude: 0.22,
-    );
+    _playAsset(_sendSoundAsset);
   }
 
-  /// 发送语音消息成功时播放（使用 whoosh 资源音效）
+  /// 发送语音消息成功时播放（与 playSendSound 相同音效）
   void playSendVoiceSound() {
-    _playAsset('assets/sounds/dragon-studio-clean-whoosh-382726.mp3');
+    _playAsset(_sendSoundAsset);
   }
 
   /// 播放资源文件中的音频
@@ -67,48 +64,6 @@ class MessageSoundService {
     );
   }
 
-  void _playDualTone({
-    required double freq1,
-    required double freq2,
-    required double toneDurationSeconds,
-    double gapSeconds = 0.02,
-    double amplitude = 0.22,
-  }) {
-    try {
-      _player?.stop();
-      _player?.dispose();
-      _player = null;
-
-      final wavBytes = _generateDualToneWav(
-        freq1: freq1,
-        freq2: freq2,
-        toneDurationSeconds: toneDurationSeconds,
-        gapSeconds: gapSeconds,
-        amplitude: amplitude,
-      );
-
-      final player = AudioPlayer();
-      _player = player;
-
-      player.setAudioSource(_WavAudioSource(wavBytes)).then((_) async {
-        await player.setVolume(0.8);
-        await player.play();
-      }).catchError((e) {
-        _logger.w('消息音效播放失败: $e');
-        if (_player == player) _player = null;
-      });
-
-      player.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          player.dispose();
-          if (_player == player) _player = null;
-        }
-      });
-    } catch (e) {
-      _logger.w('消息音效播放失败: $e');
-    }
-  }
-
   void _playTone({
     required double freq,
     required double durationSeconds,
@@ -145,51 +100,6 @@ class MessageSoundService {
     } catch (e) {
       _logger.w('消息音效播放失败: $e');
     }
-  }
-
-  /// 双音 WAV：先 freq1 一声，短暂间隔，再 freq2 一声（类似微信发送音效）
-  static Uint8List _generateDualToneWav({
-    required double freq1,
-    required double freq2,
-    required double toneDurationSeconds,
-    double gapSeconds = 0.02,
-    double amplitude = 0.22,
-  }) {
-    const sampleRate = 22050;
-    const bitsPerSample = 16;
-    const numChannels = 1;
-
-    final toneSamples = (sampleRate * toneDurationSeconds).toInt();
-    final gapSamples = (sampleRate * gapSeconds).toInt();
-    final totalSamples = toneSamples * 2 + gapSamples;
-    final pcmData = Int16List(totalSamples);
-
-    const fadeSamples = 80;
-
-    for (int i = 0; i < totalSamples; i++) {
-      double sample = 0;
-      if (i < toneSamples) {
-        final t = i / sampleRate;
-        sample = sin(2 * pi * freq1 * t) * amplitude;
-        double envelope = 1.0;
-        if (i < fadeSamples) envelope = i / fadeSamples;
-        else if (i > toneSamples - fadeSamples) envelope = (toneSamples - i) / fadeSamples;
-        sample *= envelope;
-      } else if (i < toneSamples + gapSamples) {
-        sample = 0;
-      } else {
-        final j = i - toneSamples - gapSamples;
-        final t = j / sampleRate;
-        sample = sin(2 * pi * freq2 * t) * amplitude;
-        double envelope = 1.0;
-        if (j < fadeSamples) envelope = j / fadeSamples;
-        else if (j > toneSamples - fadeSamples) envelope = (toneSamples - j) / fadeSamples;
-        sample *= envelope;
-      }
-      pcmData[i] = (sample * 32767).toInt().clamp(-32768, 32767);
-    }
-
-    return _buildWav(pcmData, sampleRate, numChannels, bitsPerSample);
   }
 
   static Uint8List _generateBeepWav({
