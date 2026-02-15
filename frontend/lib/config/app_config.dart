@@ -14,6 +14,10 @@ class AppConfig {
   // 打正式包时改为 AppEnvironment.production
   static const AppEnvironment currentEnvironment = AppEnvironment.production;
 
+  // App 信息
+  static const String appName = 'Bat Talk';
+  static const String appVersion = '1.1.1+3';
+
   // API 配置 - 基础 URL（不含 /api/v1）
   static String get baseUrl {
     // 正式环境
@@ -88,16 +92,16 @@ class AppConfig {
     return '$scheme://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}/ws';
   }
 
-  static const Duration connectTimeout = Duration(seconds: 30);
-  static const Duration receiveTimeout = Duration(seconds: 30);
+  static const Duration connectTimeout = Duration(seconds: 30); // 连接超时时间
+  static const Duration receiveTimeout = Duration(seconds: 30); // 接收超时时间
 
   // Hive Box 名称
-  static const String userBox = 'user';
-  static const String settingsBox = 'settings';
-  static const String messagesBox = 'messages';
-  static const String conversationsBox = 'conversations';
-  static const String keysBox = 'keys';
-  static const String sessionsBox = 'sessions';
+  static const String userBox = 'user'; // 用户信息
+  static const String settingsBox = 'settings'; // 设置
+  static const String messagesBox = 'messages'; // 消息
+  static const String conversationsBox = 'conversations'; // 会话
+  static const String keysBox = 'keys'; // 密钥
+  static const String sessionsBox = 'sessions'; // 会话
 
   // Signal Protocol / 设备标识配置
   // 固定 device ID：当前密钥协商协议不支持多设备（sender 无法得知 recipient 的 device_id），
@@ -109,21 +113,21 @@ class AppConfig {
   static const Duration signedPreKeyRotationInterval = Duration(days: 30);
 
   // 消息配置
-  static const int messagePageSize = 20;
-  static const int conversationPageSize = 20;
-  static const int maxMessageLength = 10000;
+  static const int messagePageSize = 20; // 每页消息数量
+  static const int conversationPageSize = 20; // 每页会话数量
+  static const int maxMessageLength = 10000; // 最大消息长度
 
   // 文件上传配置
   static const int maxImageSize = 10 * 1024 * 1024; // 10MB
-  static const int maxVideoSize = 100 * 1024 * 1024; // 100MB
-  static const int maxFileSize = 50 * 1024 * 1024; // 50MB
+  static const int maxVideoSize = 100 * 1024 * 1024; // 100MB 最大视频大小
+  static const int maxFileSize = 50 * 1024 * 1024; // 50MB 最大文件大小
 
   // 消息类型
-  static const int messageTypeText = 1;
-  static const int messageTypeImage = 2;
-  static const int messageTypeVideo = 3;
-  static const int messageTypeFile = 4;
-  static const int messageTypeAudio = 5;
+  static const int messageTypeText = 1; // 文本消息
+  static const int messageTypeImage = 2; // 图片消息
+  static const int messageTypeVideo = 3; // 视频消息
+  static const int messageTypeFile = 4; // 文件消息
+  static const int messageTypeAudio = 5; // 语音消息
 
   // WebRTC / 语音通话配置
   static const int maxVoiceMessageDuration = 60; // 最长语音消息秒数
@@ -135,8 +139,4 @@ class AppConfig {
     {'urls': 'stun:stun1.l.google.com:19302'},
     {'urls': 'stun:stun2.l.google.com:19302'},
   ];
-
-  // App 信息
-  static const String appName = 'Bat Talk';
-  static const String appVersion = '1.0.0';
 }

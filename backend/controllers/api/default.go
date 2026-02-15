@@ -5,5 +5,5 @@ type DefaultController struct {
 }
 
 func (c *DefaultController) Get() {
-	c.Success(map[string]string{"message": "v1.0.0"})
+	c.Success(map[string]string{"message": "v1.1.1+3"})
 }
