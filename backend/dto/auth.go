@@ -49,8 +49,8 @@ type RegisterResp struct {
 type VerifySMSReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required;Mobile"`
 	Username    string `json:"username" valid:"Required;MinSize(2);MaxSize(50)"`
-	Answer     int    `json:"answer"`     // 口算答案
-	MathToken  string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
+	Answer      int    `json:"answer"`                      // 口算答案
+	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
 }
 
 // VerifySMSResp 验证短信响应（注册成功）
@@ -66,8 +66,8 @@ type VerifySMSResp struct {
 // LoginReq 用户登录请求（口算答案 + math_token）
 type LoginReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required;Mobile"`
-	Answer    int    `json:"answer"`     // 口算答案
-	MathToken string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
+	Answer      int    `json:"answer"`                      // 口算答案
+	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
 }
 
 // LoginResp 用户登录响应
@@ -105,13 +105,16 @@ type UserInfoResp struct {
 
 // UserProfileResp 用户个人资料响应
 type UserProfileResp struct {
-	UserID      int64  `json:"user_id"`
-	Username    string `json:"username"`
-	Nickname    string `json:"nickname"`
-	AvatarURL   string `json:"avatar_url"`
-	PhoneNumber string `json:"phone_number"`
-	CreatedAt   int64  `json:"created_at"`   // 注册时间 Unix时间戳
-	LastLoginAt int64  `json:"last_login_at"` // 最后登录时间 Unix时间戳
+	UserID             int64   `json:"user_id"`
+	Username           string  `json:"username"`
+	Nickname           string  `json:"nickname"`
+	AvatarURL          string  `json:"avatar_url"`
+	PhoneNumber        string  `json:"phone_number"`
+	CreatedAt          int64   `json:"created_at"`    // 注册时间 Unix时间戳
+	LastLoginAt        int64   `json:"last_login_at"` // 最后登录时间 Unix时间戳
+	VIP                int     `json:"vip"`
+	SupportTotalAmount float64 `json:"support_total_amount"`
+	SupportLevel       int     `json:"support_level"`
 }
 
 // UpdateProfileReq 更新个人资料请求
@@ -125,4 +128,19 @@ type UpdateProfileReq struct {
 // DeleteAccountReq 删除账号请求
 type DeleteAccountReq struct {
 	Confirmation string `json:"confirmation" valid:"Required"` // 必须输入 "DELETE" 确认
+}
+
+// VerifyIOSSupportReq iOS 支付验单请求
+type VerifyIOSSupportReq struct {
+	ProductID     string `json:"product_id" valid:"Required"`
+	TransactionID string `json:"transaction_id" valid:"Required"`
+	ReceiptData   string `json:"receipt_data" valid:"Required"`
+}
+
+// VerifyIOSSupportResp iOS 支付验单响应
+type VerifyIOSSupportResp struct {
+	SupportTotalAmount float64 `json:"support_total_amount"`
+	SupportLevel       int     `json:"support_level"`
+	Amount             float64 `json:"amount"`
+	TransactionID      string  `json:"transaction_id"`
 }

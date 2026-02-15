@@ -14,22 +14,26 @@ func init() {
 		new(User),
 		new(Device),
 		new(SMSCode),
+		new(SupportOrder),
 	)
 }
 
 // User 用户模型
 type User struct {
-	ID          int64      `orm:"pk;auto;column(id)" json:"id"`
-	PhoneNumber string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
-	Username    string     `orm:"column(username);size(50);unique;index" json:"username"`
-	Nickname    string     `orm:"column(nickname);size(100);null" json:"nickname"`
-	AvatarURL   string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
-	PublicKey   string     `orm:"column(public_key);type(text);null" json:"public_key"`
-	CreatedAt   time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
-	UpdatedAt   time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
-	LastLoginAt *time.Time `orm:"column(last_login_at);null;type(datetime)" json:"last_login_at,omitempty"`
-	IsActive    bool       `orm:"column(is_active);default(true)" json:"is_active"`
-	DeletedAt   *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
+	ID                 int64      `orm:"pk;auto;column(id)" json:"id"`
+	PhoneNumber        string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
+	Username           string     `orm:"column(username);size(50);unique;index" json:"username"`
+	Nickname           string     `orm:"column(nickname);size(100);null" json:"nickname"`
+	AvatarURL          string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
+	PublicKey          string     `orm:"column(public_key);type(text);null" json:"public_key"`
+	CreatedAt          time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt          time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+	LastLoginAt        *time.Time `orm:"column(last_login_at);null;type(datetime)" json:"last_login_at,omitempty"`
+	IsActive           bool       `orm:"column(is_active);default(true)" json:"is_active"`
+	VIP                int        `orm:"column(vip);default(0)" json:"vip"`
+	SupportTotalAmount float64    `orm:"column(support_total_amount);digits(12);decimals(2);default(0)" json:"support_total_amount"`
+	SupportLevel       int        `orm:"column(support_level);default(0)" json:"support_level"`
+	DeletedAt          *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
 }
 
 func (u *User) TableName() string {
@@ -69,6 +73,22 @@ type SMSCode struct {
 
 func (s *SMSCode) TableName() string {
 	return "sms_codes"
+}
+
+// SupportOrder 赞助订单
+type SupportOrder struct {
+	ID            int64     `orm:"pk;auto;column(id)" json:"id"`
+	UserID        int64     `orm:"column(user_id);index" json:"user_id"`
+	Platform      string    `orm:"column(platform);size(20);default(ios)" json:"platform"`
+	ProductID     string    `orm:"column(product_id);size(128)" json:"product_id"`
+	TransactionID string    `orm:"column(transaction_id);size(128);unique" json:"transaction_id"`
+	Amount        float64   `orm:"column(amount);digits(12);decimals(2);default(0)" json:"amount"`
+	ReceiptData   string    `orm:"column(receipt_data);type(text);null" json:"receipt_data"`
+	CreatedAt     time.Time `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+}
+
+func (s *SupportOrder) TableName() string {
+	return "support_orders"
 }
 
 // ==================== User 业务方法 ====================
@@ -220,6 +240,83 @@ func SoftDeleteUser(userID int64) error {
 		})
 
 	return nil
+}
+
+// AddSupportByTransaction 累加赞助金额（按 transaction_id 幂等）
+func AddSupportByTransaction(userID int64, platform, productID, transactionID string, amount float64, receiptData string) (*User, bool, error) {
+	o := orm.NewOrm()
+
+	// 幂等检查
+	exist := &SupportOrder{}
+	err := o.QueryTable(new(SupportOrder).TableName()).
+		Filter("transaction_id", transactionID).
+		One(exist)
+	if err == nil {
+		user, uErr := GetUserByID(userID)
+		return user, false, uErr
+	}
+	if err != orm.ErrNoRows {
+		return nil, false, err
+	}
+
+	tx, err := o.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+
+	user := &User{ID: userID}
+	if err := tx.Read(user); err != nil {
+		_ = tx.Rollback()
+		return nil, false, err
+	}
+
+	order := &SupportOrder{
+		UserID:        userID,
+		Platform:      platform,
+		ProductID:     productID,
+		TransactionID: transactionID,
+		Amount:        amount,
+		ReceiptData:   receiptData,
+	}
+	if _, err := tx.Insert(order); err != nil {
+		_ = tx.Rollback()
+		return nil, false, err
+	}
+
+	user.SupportTotalAmount += amount
+	user.SupportLevel = resolveSupportLevel(user.SupportTotalAmount)
+	if user.SupportTotalAmount > 0 && user.VIP == 0 {
+		user.VIP = 1
+	}
+	user.UpdatedAt = time.Now()
+
+	if _, err := tx.Update(user, "SupportTotalAmount", "SupportLevel", "VIP", "UpdatedAt"); err != nil {
+		_ = tx.Rollback()
+		return nil, false, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+
+	return user, true, nil
+}
+
+func resolveSupportLevel(totalAmount float64) int {
+	switch {
+	case totalAmount >= 1000:
+		return 5
+	case totalAmount >= 500:
+		return 4
+	case totalAmount >= 200:
+		return 3
+	case totalAmount >= 50:
+		return 2
+	case totalAmount >= 10:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // ==================== SMSCode 业务方法 ====================

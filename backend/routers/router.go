@@ -11,7 +11,7 @@ func init() {
 	web.Router("/", &api.PageController{}, "get:Index")
 	web.Router("/privacy", &api.PageController{}, "get:Privacy")
 	web.Router("/terms", &api.PageController{}, "get:Terms")
-	
+
 	// API 健康检查
 	web.Router("/api/health", &api.DefaultController{}, "get:Get")
 
@@ -25,6 +25,7 @@ func init() {
 			web.NSRouter("/verify-sms", &api.AuthController{}, "post:VerifySMS"),
 			web.NSRouter("/login", &api.AuthController{}, "post:Login"),
 			web.NSRouter("/profile", &api.AuthController{}, "get:GetProfile;put:UpdateProfile"),
+			web.NSRouter("/support/ios/verify", &api.AuthController{}, "post:VerifyIOSSupportPurchase"),
 			web.NSRouter("/avatar", &api.AuthController{}, "post:UploadAvatar"),
 			web.NSRouter("/account", &api.AuthController{}, "delete:DeleteAccount"),
 		),

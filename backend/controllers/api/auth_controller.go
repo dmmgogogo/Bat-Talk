@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	mrand "math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -300,13 +304,16 @@ func (c *AuthController) GetProfile() {
 	}
 
 	c.Success(dto.UserProfileResp{
-		UserID:      user.ID,
-		Username:    user.Username,
-		Nickname:    user.Nickname,
-		AvatarURL:   user.AvatarURL,
-		PhoneNumber: user.PhoneNumber,
-		CreatedAt:   user.CreatedAt.Unix(),
-		LastLoginAt: lastLoginAt,
+		UserID:             user.ID,
+		Username:           user.Username,
+		Nickname:           user.Nickname,
+		AvatarURL:          user.AvatarURL,
+		PhoneNumber:        user.PhoneNumber,
+		CreatedAt:          user.CreatedAt.Unix(),
+		LastLoginAt:        lastLoginAt,
+		VIP:                user.VIP,
+		SupportTotalAmount: user.SupportTotalAmount,
+		SupportLevel:       user.SupportLevel,
 	})
 }
 
@@ -366,13 +373,88 @@ func (c *AuthController) UpdateProfile() {
 	}
 
 	c.Success(dto.UserProfileResp{
-		UserID:      user.ID,
-		Username:    user.Username,
-		Nickname:    user.Nickname,
-		AvatarURL:   user.AvatarURL,
-		PhoneNumber: user.PhoneNumber,
-		CreatedAt:   user.CreatedAt.Unix(),
-		LastLoginAt: lastLoginAt,
+		UserID:             user.ID,
+		Username:           user.Username,
+		Nickname:           user.Nickname,
+		AvatarURL:          user.AvatarURL,
+		PhoneNumber:        user.PhoneNumber,
+		CreatedAt:          user.CreatedAt.Unix(),
+		LastLoginAt:        lastLoginAt,
+		VIP:                user.VIP,
+		SupportTotalAmount: user.SupportTotalAmount,
+		SupportLevel:       user.SupportLevel,
+	})
+}
+
+// VerifyIOSSupportPurchase iOS 内购验单并累加赞助金额
+// @Title iOS内购验单
+// @Description 验证 App Store receipt 并累加用户赞助金额
+// @Param body body dto.VerifyIOSSupportReq true "请求参数"
+// @Success 200 {object} dto.VerifyIOSSupportResp "验单成功"
+// @router /api/v1/auth/support/ios/verify [post]
+func (c *AuthController) VerifyIOSSupportPurchase() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	var req dto.VerifyIOSSupportReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	if req.ProductID == "" || req.TransactionID == "" || req.ReceiptData == "" {
+		c.Error(conf.PARAMS_ERROR, "缺少必要参数")
+		return
+	}
+
+	if _, err := base64.StdEncoding.DecodeString(req.ReceiptData); err != nil {
+		c.Error(conf.PARAMS_ERROR, "receipt_data 格式错误")
+		return
+	}
+
+	amount, ok := iosProductAmount(req.ProductID)
+	if !ok {
+		c.Error(conf.PARAMS_ERROR, "未知商品")
+		return
+	}
+
+	verified, err := verifyAppleReceipt(req.ReceiptData)
+	if err != nil {
+		logs.Error("[VerifyIOSSupportPurchase] 验单失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "验单失败")
+		return
+	}
+	if !verified {
+		c.Error(conf.PARAMS_ERROR, "验单未通过")
+		return
+	}
+
+	user, created, err := auth.AddSupportByTransaction(
+		userID,
+		"ios",
+		req.ProductID,
+		req.TransactionID,
+		amount,
+		req.ReceiptData,
+	)
+	if err != nil {
+		logs.Error("[VerifyIOSSupportPurchase] 写入赞助失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "写入赞助失败")
+		return
+	}
+
+	if !created {
+		logs.Info("[VerifyIOSSupportPurchase] transaction reused: %s", req.TransactionID)
+	}
+
+	c.Success(dto.VerifyIOSSupportResp{
+		SupportTotalAmount: user.SupportTotalAmount,
+		SupportLevel:       user.SupportLevel,
+		Amount:             amount,
+		TransactionID:      req.TransactionID,
 	})
 }
 
@@ -518,4 +600,71 @@ func generateSMSCode() string {
 	mrand.Seed(time.Now().UnixNano())
 	code := mrand.Intn(900000) + 100000
 	return fmt.Sprintf("%06d", code)
+}
+
+func iosProductAmount(productID string) (float64, bool) {
+	productMap := map[string]float64{
+		"com.battalk.support.1":    1,
+		"com.battalk.support.5":    5,
+		"com.battalk.support.10":   10,
+		"com.battalk.support.50":   50,
+		"com.battalk.support.100":  100,
+		"com.battalk.support.300":  300,
+		"com.battalk.support.500":  500,
+		"com.battalk.support.1000": 1000,
+	}
+	amount, ok := productMap[productID]
+	return amount, ok
+}
+
+func verifyAppleReceipt(receiptData string) (bool, error) {
+	sharedSecret := os.Getenv("IOS_IAP_SHARED_SECRET")
+	if strings.TrimSpace(sharedSecret) == "" {
+		return false, fmt.Errorf("IOS_IAP_SHARED_SECRET is empty")
+	}
+	payload := map[string]interface{}{
+		"receipt-data":             receiptData,
+		"password":                 sharedSecret,
+		"exclude-old-transactions": true,
+	}
+
+	verify := func(url string) (int, error) {
+		body, _ := json.Marshal(payload)
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return -1, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+
+		client := &http.Client{Timeout: 12 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return -1, err
+		}
+		defer resp.Body.Close()
+
+		var result struct {
+			Status int `json:"status"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			return -1, err
+		}
+		return result.Status, nil
+	}
+
+	// 先验证生产环境
+	status, err := verify("https://buy.itunes.apple.com/verifyReceipt")
+	if err != nil {
+		return false, err
+	}
+
+	// 21007 = 沙盒凭证，回退到沙盒验证
+	if status == 21007 {
+		status, err = verify("https://sandbox.itunes.apple.com/verifyReceipt")
+		if err != nil {
+			return false, err
+		}
+	}
+
+	return status == 0, nil
 }

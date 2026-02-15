@@ -55,6 +55,7 @@ dependencies:
   crypto: ^3.0.3
   url_launcher: ^6.3.1
   share_plus: ^10.0.0
+  in_app_purchase: ^3.2.0
 
 dependency_overrides:
   # record_linux 0.7.2 缺少 startStream 实现，升级到 1.x 兼容 record_platform_interface 1.3.0

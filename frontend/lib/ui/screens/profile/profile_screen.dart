@@ -7,6 +7,7 @@ import '../../../models/user_profile.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/support_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../../config/app_config.dart';
 import '../../i18n/app_language_provider.dart';
@@ -24,8 +25,20 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  static const List<double> _supportAmounts = [
+    1,
+    5,
+    10,
+    50,
+    100,
+    300,
+    500,
+    1000,
+  ];
+
   final ImagePicker _imagePicker = ImagePicker();
   final AuthService _authService = AuthService();
+  final SupportService _supportService = SupportService();
 
   @override
   void initState() {
@@ -560,7 +573,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final isIos = defaultTargetPlatform == TargetPlatform.iOS;
     double amount =
         profile.supportTotalAmount > 0 ? profile.supportTotalAmount : 1;
-    amount = amount.clamp(1, 1000);
+    amount = _nearestSupportAmount(amount);
 
     await showModalBottomSheet<void>(
       context: context,
@@ -568,6 +581,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       backgroundColor: Colors.transparent,
       builder: (context) => StatefulBuilder(
         builder: (context, setSheetState) {
+          final amountIndex = _amountIndex(amount);
           final supportLevel = amount >= 1000
               ? 5
               : amount >= 500
@@ -581,7 +595,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           final levelText = text
               .t('support_level_label')
               .replaceAll('{level}', supportLevel.toString());
-          final sliderT = ((amount - 1) / 999).clamp(0.0, 1.0).toDouble();
+          final sliderT = _supportAmounts.length <= 1
+              ? 0.0
+              : (amountIndex / (_supportAmounts.length - 1))
+                  .clamp(0.0, 1.0)
+                  .toDouble();
           final sliderColor = Color.lerp(
             const Color(0xFF35A8FF),
             const Color(0xFF0D4FD8),
@@ -722,15 +740,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       inactiveTrackColor: sliderColor.withValues(alpha: 0.2),
                       thumbColor: sliderColor,
                       overlayColor: sliderColor.withValues(alpha: 0.2),
+                      activeTickMarkColor: sliderColor,
+                      inactiveTickMarkColor:
+                          sliderColor.withValues(alpha: 0.35),
                     ),
                     child: Slider(
-                      value: amount,
-                      min: 1,
-                      max: 1000,
-                      divisions: 999,
+                      value: amountIndex.toDouble(),
+                      min: 0,
+                      max: (_supportAmounts.length - 1).toDouble(),
+                      divisions: _supportAmounts.length - 1,
                       label: amount.toStringAsFixed(0),
                       onChanged: (value) {
-                        setSheetState(() => amount = value);
+                        final nextAmount = _supportAmounts[value.round()];
+                        setSheetState(() => amount = nextAmount);
                       },
                     ),
                   ),
@@ -746,7 +768,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: FilledButton(
-                      onPressed: () => _onSupportPay(amount, isIos, text),
+                      onPressed: () => _onSupportPay(
+                        amount,
+                        isIos,
+                        text,
+                        sheetContext: context,
+                      ),
                       child: Text(text.t('support_pay_now')),
                     ),
                   ),
@@ -759,34 +786,89 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  void _onSupportPay(double amount, bool isIos, AppText text) {
-    Navigator.pop(context);
-    final channel = isIos ? 'App Store IAP' : 'Stripe';
-    showSnackBar(
-      context,
-      '${text.t('support_payment_pending')} ($channel, \$${amount.toStringAsFixed(2)})',
-    );
+  Future<void> _onSupportPay(
+    double amount,
+    bool isIos,
+    AppText text, {
+    required BuildContext sheetContext,
+  }) async {
+    if (!isIos) {
+      Navigator.pop(sheetContext);
+      showSnackBar(
+        context,
+        '${text.t('support_payment_pending')} (Stripe, \$${amount.toStringAsFixed(2)})',
+      );
+      return;
+    }
+
+    showLoadingDialog(context, message: text.t('support_payment_processing'));
+    try {
+      await _supportService.purchaseIOSSupport(amount: amount);
+      if (mounted) {
+        Navigator.pop(context); // loading
+        await ref.read(userProfileProvider.notifier).refresh();
+      }
+      if (sheetContext.mounted) {
+        Navigator.pop(sheetContext); // support sheet
+      }
+      if (mounted) {
+        showSnackBar(
+          context,
+          '${text.t('support_payment_success')} \$${amount.toStringAsFixed(2)}',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context); // loading
+        showSnackBar(
+          context,
+          '${text.t('support_payment_failed')}: $e',
+        );
+      }
+    }
+  }
+
+  double _nearestSupportAmount(double amount) {
+    var nearest = _supportAmounts.first;
+    var minDiff = (amount - nearest).abs();
+    for (final candidate in _supportAmounts.skip(1)) {
+      final diff = (amount - candidate).abs();
+      if (diff < minDiff) {
+        minDiff = diff;
+        nearest = candidate;
+      }
+    }
+    return nearest;
+  }
+
+  int _amountIndex(double amount) {
+    for (var i = 0; i < _supportAmounts.length; i++) {
+      if ((_supportAmounts[i] - amount).abs() < 0.001) {
+        return i;
+      }
+    }
+    return _supportAmounts.indexOf(_nearestSupportAmount(amount));
   }
 
   IconData _supportMoodIcon(double amount) {
-    if (amount < 20) return Icons.sentiment_satisfied_alt;
-    if (amount < 60) return Icons.sentiment_very_satisfied;
-    if (amount < 120) return Icons.emoji_emotions;
-    if (amount < 250) return Icons.mood;
-    if (amount < 400) return Icons.psychology_alt;
-    if (amount < 600) return Icons.whatshot;
-    if (amount < 800) return Icons.sentiment_neutral;
+    if (amount < 5) return Icons.sentiment_satisfied_alt;
+    if (amount < 10) return Icons.sentiment_very_satisfied;
+    if (amount < 50) return Icons.emoji_emotions;
+    if (amount < 100) return Icons.mood;
+    if (amount < 300) return Icons.psychology_alt;
+    if (amount < 500) return Icons.whatshot;
+    if (amount < 1000) return Icons.sentiment_neutral;
     return Icons.sentiment_very_dissatisfied;
   }
 
   Color _supportMoodColor(double amount) {
-    if (amount < 20) return const Color(0xFF6FE3FF);
-    if (amount < 60) return const Color(0xFF55CBFF);
-    if (amount < 120) return const Color(0xFF43B3FF);
-    if (amount < 250) return const Color(0xFF3E8FFF);
-    if (amount < 400) return const Color(0xFF8F7BFF);
-    if (amount < 600) return const Color(0xFFFFA23F);
-    if (amount < 800) return const Color(0xFFFF7C61);
+    if (amount < 5) return const Color(0xFF6FE3FF);
+    if (amount < 10) return const Color(0xFF55CBFF);
+    if (amount < 50) return const Color(0xFF43B3FF);
+    if (amount < 100) return const Color(0xFF3E8FFF);
+    if (amount < 300) return const Color(0xFF8F7BFF);
+    if (amount < 500) return const Color(0xFFFFA23F);
+    if (amount < 1000) return const Color(0xFFFF7C61);
     return const Color(0xFFFF5C72);
   }
 
