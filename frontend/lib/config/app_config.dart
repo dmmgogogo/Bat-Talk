@@ -16,7 +16,7 @@ class AppConfig {
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.1.2+1';
+  static const String appVersion = '1.1.2+2';
 
   // API 配置 - 基础 URL（不含 /api/v1）
   static String get baseUrl {
