@@ -604,14 +604,14 @@ func generateSMSCode() string {
 
 func iosProductAmount(productID string) (float64, bool) {
 	productMap := map[string]float64{
-		"com.battalk.support.1":    1,
-		"com.battalk.support.5":    5,
-		"com.battalk.support.10":   10,
-		"com.battalk.support.50":   50,
-		"com.battalk.support.100":  100,
-		"com.battalk.support.300":  300,
-		"com.battalk.support.500":  500,
-		"com.battalk.support.1000": 1000,
+		"com.battalk.support.vip.1":    1,
+		"com.battalk.support.vip.5":    5,
+		"com.battalk.support.vip.10":   10,
+		"com.battalk.support.vip.50":   50,
+		"com.battalk.support.vip.100":  100,
+		"com.battalk.support.vip.300":  300,
+		"com.battalk.support.vip.500":  500,
+		"com.battalk.support.vip.1000": 1000,
 	}
 	amount, ok := productMap[productID]
 	return amount, ok

@@ -51,6 +51,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final supportColor = _supportActionColor(theme);
     final profileAsync = ref.watch(userProfileProvider);
     final currentSkin = ref.watch(appThemeSkinProvider);
     final currentLanguage = ref.watch(appLanguageProvider);
@@ -66,16 +67,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         title: Text(text.t('profile_title')),
         actions: [
           TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: supportColor,
+              backgroundColor: supportColor.withValues(alpha: 0.12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
             onPressed: () {
               final profile = profileAsync.valueOrNull;
               if (profile == null) return;
               _showSupportSheet(profile, text);
             },
-            icon: const Icon(Icons.volunteer_activism_outlined, size: 18),
+            icon: Icon(
+              Icons.volunteer_activism_outlined,
+              size: 18,
+              color: supportColor,
+            ),
             label: Text(
               text.t('thanks'),
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
+                color: supportColor,
               ),
             ),
           ),
@@ -571,9 +584,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _showSupportSheet(UserProfile profile, AppText text) async {
     final isIos = defaultTargetPlatform == TargetPlatform.iOS;
-    double amount =
-        profile.supportTotalAmount > 0 ? profile.supportTotalAmount : 1;
-    amount = _nearestSupportAmount(amount);
+    double amount = 1;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -768,6 +779,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: sliderColor,
+                        foregroundColor: Colors.white,
+                      ),
                       onPressed: () => _onSupportPay(
                         amount,
                         isIos,
@@ -792,6 +807,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     AppText text, {
     required BuildContext sheetContext,
   }) async {
+    final debugLogs = <String>[];
+    void logStep(String message) {
+      final line =
+          '[IAP] ${DateTime.now().toIso8601String().substring(11, 19)} $message';
+      debugLogs.add(line);
+      debugPrint(line);
+    }
+
     if (!isIos) {
       Navigator.pop(sheetContext);
       showSnackBar(
@@ -803,10 +826,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     showLoadingDialog(context, message: text.t('support_payment_processing'));
     try {
-      await _supportService.purchaseIOSSupport(amount: amount);
+      await _supportService.purchaseIOSSupport(
+        amount: amount,
+        onDebugEvent: logStep,
+      );
       if (mounted) {
         Navigator.pop(context); // loading
-        await ref.read(userProfileProvider.notifier).refresh();
       }
       if (sheetContext.mounted) {
         Navigator.pop(sheetContext); // support sheet
@@ -818,14 +843,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         );
       }
     } catch (e) {
+      logStep('error=$e');
       if (mounted) {
         Navigator.pop(context); // loading
         showSnackBar(
           context,
           '${text.t('support_payment_failed')}: $e',
         );
+        if (debugLogs.isNotEmpty) {
+          showErrorDialog(
+            context,
+            'IAP Debug',
+            debugLogs.join('\n'),
+          );
+        }
       }
     }
+  }
+
+  Color _supportActionColor(ThemeData theme) {
+    if (theme.brightness == Brightness.dark) {
+      return const Color(0xFFFFD36A);
+    }
+    return const Color(0xFFC7921E);
   }
 
   double _nearestSupportAmount(double amount) {

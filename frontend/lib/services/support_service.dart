@@ -3,43 +3,94 @@ import 'dart:convert';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'api_service.dart';
 
+class SupportPurchaseException implements Exception {
+  final String stage;
+  final String message;
+
+  const SupportPurchaseException(this.stage, this.message);
+
+  @override
+  String toString() => '[$stage] $message';
+}
+
 class SupportService {
   final InAppPurchase _iap = InAppPurchase.instance;
   final ApiService _apiService = ApiService();
 
   static const Map<String, double> _iosProductAmount = {
-    'com.battalk.support.1': 1,
-    'com.battalk.support.5': 5,
-    'com.battalk.support.10': 10,
-    'com.battalk.support.50': 50,
-    'com.battalk.support.100': 100,
-    'com.battalk.support.300': 300,
-    'com.battalk.support.500': 500,
-    'com.battalk.support.1000': 1000,
+    'com.battalk.support.vip.1': 1,
+    'com.battalk.support.vip.5': 5,
+    'com.battalk.support.vip.10': 10,
+    'com.battalk.support.vip.50': 50,
+    'com.battalk.support.vip.100': 100,
+    'com.battalk.support.vip.300': 300,
+    'com.battalk.support.vip.500': 500,
+    'com.battalk.support.vip.1000': 1000,
   };
 
   Future<void> purchaseIOSSupport({
     required double amount,
+    void Function(String message)? onDebugEvent,
   }) async {
-    final available = await _iap.isAvailable();
+    void logStep(String message) {
+      if (onDebugEvent != null) {
+        onDebugEvent(message);
+      }
+    }
+
+    logStep('start amount=\$${amount.toStringAsFixed(2)}');
+    bool available;
+    try {
+      available = await _iap.isAvailable().timeout(
+            const Duration(seconds: 12),
+          );
+    } catch (e) {
+      logStep('iap_available_error=$e');
+      throw SupportPurchaseException('availability', e.toString());
+    }
+    logStep('iap_available=$available');
     if (!available) {
-      throw Exception('App Store payment is unavailable');
+      throw const SupportPurchaseException(
+        'availability',
+        'App Store payment is unavailable',
+      );
     }
 
     final targetProductId = _pickNearestProduct(amount);
-    final response =
-        await _iap.queryProductDetails(_iosProductAmount.keys.toSet());
+    logStep('target_product_id=$targetProductId');
+    late final ProductDetailsResponse response;
+    try {
+      response = await _iap
+          .queryProductDetails(_iosProductAmount.keys.toSet())
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      logStep('query_product_error=$e');
+      throw SupportPurchaseException('product_query', e.toString());
+    }
+    if (response.error != null) {
+      logStep(
+        'query_error code=${response.error?.code} message=${response.error?.message}',
+      );
+    }
+    if (response.notFoundIDs.isNotEmpty) {
+      logStep('not_found_ids=${response.notFoundIDs.join(",")}');
+    }
 
     final product = response.productDetails
         .where((p) => p.id == targetProductId)
         .cast<ProductDetails?>()
         .firstWhere((p) => p != null, orElse: () => null);
     if (product == null) {
-      throw Exception('Target product not found');
+      throw SupportPurchaseException(
+        'product_query',
+        'Target product not found: $targetProductId',
+      );
     }
+    logStep('product_found id=${product.id} price=${product.price}');
 
     final completer = Completer<void>();
     late final StreamSubscription<List<PurchaseDetails>> sub;
+    var hasRestoredEvent = false;
 
     Future<void> finishWithError(Object error) async {
       if (!completer.isCompleted) {
@@ -58,21 +109,32 @@ class SupportService {
     sub = _iap.purchaseStream.listen((purchases) async {
       for (final purchase in purchases) {
         if (purchase.productID != targetProductId) continue;
+        logStep(
+          'purchase_update status=${purchase.status.name} product=${purchase.productID}',
+        );
 
         switch (purchase.status) {
           case PurchaseStatus.pending:
             break;
           case PurchaseStatus.error:
             await finishWithError(
-              Exception(purchase.error?.message ?? 'Purchase failed'),
+              SupportPurchaseException(
+                'purchase_stream',
+                purchase.error?.message ?? 'Purchase failed',
+              ),
             );
             break;
           case PurchaseStatus.canceled:
-            await finishWithError(Exception('Purchase canceled'));
+            await finishWithError(
+              const SupportPurchaseException(
+                'purchase_stream',
+                'Purchase canceled',
+              ),
+            );
             break;
           case PurchaseStatus.purchased:
             try {
-              await _verifyIOSPurchase(purchase);
+              await _verifyIOSPurchase(purchase, onDebugEvent: onDebugEvent);
               await finishSuccess();
             } catch (e) {
               await finishWithError(e);
@@ -83,7 +145,10 @@ class SupportService {
             }
             break;
           case PurchaseStatus.restored:
-            // Support donations are consumables; restored transactions are ignored.
+            // Restored event may come from queued historical transactions.
+            // Do not fail immediately; keep waiting for a fresh purchased event.
+            hasRestoredEvent = true;
+            logStep('restored_event_ignored_waiting_for_purchased');
             if (purchase.pendingCompletePurchase) {
               await _iap.completePurchase(purchase);
             }
@@ -93,17 +158,36 @@ class SupportService {
     });
 
     final param = PurchaseParam(productDetails: product);
-    final launched = await _iap.buyConsumable(purchaseParam: param);
+    bool launched;
+    try {
+      launched = await _iap.buyConsumable(purchaseParam: param);
+    } catch (e) {
+      logStep('buy_launch_error=$e');
+      throw SupportPurchaseException('buy_launch', e.toString());
+    }
+    logStep('buy_launched=$launched');
     if (!launched) {
       await sub.cancel();
-      throw Exception('Unable to launch purchase flow');
+      throw const SupportPurchaseException(
+        'buy_launch',
+        'Unable to launch purchase flow',
+      );
     }
 
     return completer.future.timeout(
-      const Duration(minutes: 3),
+      const Duration(seconds: 75),
       onTimeout: () async {
         await sub.cancel();
-        throw Exception('Purchase timeout');
+        if (hasRestoredEvent) {
+          throw const SupportPurchaseException(
+            'timeout',
+            'Only restored transactions were received. Clear StoreKit/Sandbox purchase history and retry.',
+          );
+        }
+        throw const SupportPurchaseException(
+          'timeout',
+          'Purchase status timeout. No completed transaction was received.',
+        );
       },
     );
   }
@@ -118,13 +202,19 @@ class SupportService {
     return sorted.last.key;
   }
 
-  Future<void> _verifyIOSPurchase(PurchaseDetails purchase) async {
+  Future<void> _verifyIOSPurchase(
+    PurchaseDetails purchase, {
+    void Function(String message)? onDebugEvent,
+  }) async {
     final receipt = purchase.verificationData.serverVerificationData;
     if (receipt.isEmpty) {
-      throw Exception('Missing receipt data');
+      throw const SupportPurchaseException('receipt', 'Missing receipt data');
     }
 
     final transactionID = _buildTransactionID(purchase, receipt);
+    onDebugEvent?.call(
+      'verify_request product=${purchase.productID} tx=$transactionID',
+    );
 
     final response = await _apiService.post(
       '/auth/support/ios/verify',
@@ -137,8 +227,12 @@ class SupportService {
 
     final data = response.data as Map<String, dynamic>;
     final code = data['code'] as int?;
+    onDebugEvent?.call('verify_response code=$code msg=${data['msg']}');
     if (code != 200) {
-      throw Exception(data['msg']?.toString() ?? 'Receipt verification failed');
+      throw SupportPurchaseException(
+        'receipt_verify',
+        data['msg']?.toString() ?? 'Receipt verification failed',
+      );
     }
   }
 
