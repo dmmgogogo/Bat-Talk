@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
 import 'api_service.dart';
 
 class SupportPurchaseException implements Exception {
@@ -32,9 +34,11 @@ class SupportService {
     required double amount,
     void Function(String message)? onDebugEvent,
   }) async {
+    final watch = Stopwatch()..start();
+
     void logStep(String message) {
       if (onDebugEvent != null) {
-        onDebugEvent(message);
+        onDebugEvent('[+${watch.elapsedMilliseconds}ms] $message');
       }
     }
 
@@ -71,6 +75,13 @@ class SupportService {
       logStep(
         'query_error code=${response.error?.code} message=${response.error?.message}',
       );
+    }
+    logStep(
+      'query_result found=${response.productDetails.length} not_found=${response.notFoundIDs.length}',
+    );
+    if (response.productDetails.isNotEmpty) {
+      logStep(
+          'query_found_ids=${response.productDetails.map((p) => p.id).join(",")}');
     }
     if (response.notFoundIDs.isNotEmpty) {
       logStep('not_found_ids=${response.notFoundIDs.join(",")}');
@@ -110,7 +121,7 @@ class SupportService {
       for (final purchase in purchases) {
         if (purchase.productID != targetProductId) continue;
         logStep(
-          'purchase_update status=${purchase.status.name} product=${purchase.productID}',
+          'purchase_update status=${purchase.status.name} product=${purchase.productID} pendingComplete=${purchase.pendingCompletePurchase} purchaseID=${purchase.purchaseID} txDate=${purchase.transactionDate}',
         );
 
         switch (purchase.status) {
@@ -133,25 +144,24 @@ class SupportService {
             );
             break;
           case PurchaseStatus.purchased:
-            try {
-              await _verifyIOSPurchase(purchase, onDebugEvent: onDebugEvent);
-              await finishSuccess();
-            } catch (e) {
-              await finishWithError(e);
-            } finally {
-              if (purchase.pendingCompletePurchase) {
-                await _iap.completePurchase(purchase);
-              }
-            }
+            await _handleCompletedPurchase(
+              purchase,
+              onDebugEvent: onDebugEvent,
+              finishSuccess: finishSuccess,
+              finishWithError: finishWithError,
+            );
             break;
           case PurchaseStatus.restored:
-            // Restored event may come from queued historical transactions.
-            // Do not fail immediately; keep waiting for a fresh purchased event.
+            // Sandbox 环境下可能先收到/只收到 restored。
+            // 这里按成功路径处理，避免一直等待 purchased 导致长时间 loading。
             hasRestoredEvent = true;
-            logStep('restored_event_ignored_waiting_for_purchased');
-            if (purchase.pendingCompletePurchase) {
-              await _iap.completePurchase(purchase);
-            }
+            logStep('restored_event_received_try_verify');
+            await _handleCompletedPurchase(
+              purchase,
+              onDebugEvent: onDebugEvent,
+              finishSuccess: finishSuccess,
+              finishWithError: finishWithError,
+            );
             break;
         }
       }
@@ -163,6 +173,7 @@ class SupportService {
       launched = await _iap.buyConsumable(purchaseParam: param);
     } catch (e) {
       logStep('buy_launch_error=$e');
+      await sub.cancel();
       throw SupportPurchaseException('buy_launch', e.toString());
     }
     logStep('buy_launched=$launched');
@@ -175,8 +186,9 @@ class SupportService {
     }
 
     return completer.future.timeout(
-      const Duration(seconds: 75),
+      const Duration(seconds: 30),
       onTimeout: () async {
+        logStep('purchase_timeout hasRestoredEvent=$hasRestoredEvent');
         await sub.cancel();
         if (hasRestoredEvent) {
           throw const SupportPurchaseException(
@@ -190,6 +202,28 @@ class SupportService {
         );
       },
     );
+  }
+
+  Future<void> _handleCompletedPurchase(
+    PurchaseDetails purchase, {
+    required void Function(String message)? onDebugEvent,
+    required Future<void> Function() finishSuccess,
+    required Future<void> Function(Object error) finishWithError,
+  }) async {
+    try {
+      await _verifyIOSPurchase(purchase, onDebugEvent: onDebugEvent);
+      await finishSuccess();
+    } catch (e) {
+      await finishWithError(e);
+    } finally {
+      if (purchase.pendingCompletePurchase) {
+        onDebugEvent
+            ?.call('complete_purchase start product=${purchase.productID}');
+        await _iap.completePurchase(purchase);
+        onDebugEvent
+            ?.call('complete_purchase done product=${purchase.productID}');
+      }
+    }
   }
 
   String _pickNearestProduct(double amount) {
@@ -206,14 +240,45 @@ class SupportService {
     PurchaseDetails purchase, {
     void Function(String message)? onDebugEvent,
   }) async {
-    final receipt = purchase.verificationData.serverVerificationData;
+    final localReceipt = purchase.verificationData.localVerificationData.trim();
+    final serverReceipt =
+        purchase.verificationData.serverVerificationData.trim();
+    String receipt = localReceipt.isNotEmpty ? localReceipt : serverReceipt;
+    String receiptSource = localReceipt.isNotEmpty
+        ? 'localVerificationData'
+        : 'serverVerificationData';
+
+    // StoreKit2 下 localVerificationData 可能是 transaction JSON，而非 base64 receipt。
+    // 这种情况主动刷新一次 App Store receipt（base64）再上传后端。
+    if (_looksLikeJws(receipt) || _looksLikeJson(receipt)) {
+      final refreshed = await _refreshIosReceipt(onDebugEvent: onDebugEvent);
+      if (refreshed != null && refreshed.isNotEmpty) {
+        receipt = refreshed;
+        receiptSource = 'refreshPurchaseVerificationData';
+      }
+    }
+
     if (receipt.isEmpty) {
       throw const SupportPurchaseException('receipt', 'Missing receipt data');
     }
 
+    onDebugEvent?.call(
+      'receipt_source=$receiptSource',
+    );
+    onDebugEvent?.call(
+      'receipt_format isJws=${_looksLikeJws(receipt)} isJson=${_looksLikeJson(receipt)}',
+    );
+
+    if (_looksLikeJws(receipt) || _looksLikeJson(receipt)) {
+      throw const SupportPurchaseException(
+        'receipt',
+        'Receipt format is unsupported for verifyReceipt, missing base64 app receipt',
+      );
+    }
+
     final transactionID = _buildTransactionID(purchase, receipt);
     onDebugEvent?.call(
-      'verify_request product=${purchase.productID} tx=$transactionID',
+      'verify_request product=${purchase.productID} tx=$transactionID receipt_len=${receipt.length}',
     );
 
     final response = await _apiService.post(
@@ -244,5 +309,32 @@ class SupportService {
     final normalized = receipt.length > 32 ? receipt.substring(0, 32) : receipt;
     final receiptHash = base64Url.encode(utf8.encode(normalized));
     return '${purchase.productID}_$receiptHash';
+  }
+
+  bool _looksLikeJws(String value) =>
+      value.isNotEmpty && value.split('.').length == 3;
+
+  bool _looksLikeJson(String value) {
+    final trimmed = value.trimLeft();
+    return trimmed.startsWith('{') || trimmed.startsWith('[');
+  }
+
+  Future<String?> _refreshIosReceipt({
+    void Function(String message)? onDebugEvent,
+  }) async {
+    if (!Platform.isIOS) return null;
+    try {
+      final addition =
+          _iap.getPlatformAddition<InAppPurchaseStoreKitPlatformAddition>();
+      final refreshed = await addition.refreshPurchaseVerificationData();
+      final receipt = refreshed?.localVerificationData.trim();
+      onDebugEvent?.call(
+        'refresh_receipt done len=${receipt?.length ?? 0}',
+      );
+      return receipt;
+    } catch (e) {
+      onDebugEvent?.call('refresh_receipt_error=$e');
+      return null;
+    }
   }
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	jsonx "std-library-slim/json"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
+	"github.com/beego/beego/v2/server/web"
 )
 
 // AuthController 认证控制器
@@ -443,6 +445,20 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 		c.Error(conf.PARAMS_ERROR, "缺少必要参数")
 		return
 	}
+	logs.Info("[VerifyIOSSupportPurchase] req=%s", jsonx.String(req))
+	logs.Info("[VerifyIOSSupportPurchase] start user=%d product=%s tx=%s receipt_len=%d", userID, req.ProductID, req.TransactionID, len(req.ReceiptData))
+
+	if strings.Count(req.ReceiptData, ".") == 2 {
+		logs.Warn("[VerifyIOSSupportPurchase] jws receipt detected, current endpoint expects base64 receipt")
+		c.Error(conf.PARAMS_ERROR, "receipt_data 为 JWS 格式，请升级客户端上传 localVerificationData")
+		return
+	}
+	trimmedReceipt := strings.TrimSpace(req.ReceiptData)
+	if strings.HasPrefix(trimmedReceipt, "{") || strings.HasPrefix(trimmedReceipt, "[") {
+		logs.Warn("[VerifyIOSSupportPurchase] json receipt detected, current endpoint expects base64 receipt")
+		c.Error(conf.PARAMS_ERROR, "receipt_data 为 JSON 格式，请上传 App Store base64 收据")
+		return
+	}
 
 	if _, err := base64.StdEncoding.DecodeString(req.ReceiptData); err != nil {
 		c.Error(conf.PARAMS_ERROR, "receipt_data 格式错误")
@@ -462,6 +478,7 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 		return
 	}
 	if !verified {
+		logs.Warn("[VerifyIOSSupportPurchase] receipt not verified user=%d product=%s tx=%s", userID, req.ProductID, req.TransactionID)
 		c.Error(conf.PARAMS_ERROR, "验单未通过")
 		return
 	}
@@ -483,6 +500,7 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 	if !created {
 		logs.Info("[VerifyIOSSupportPurchase] transaction reused: %s", req.TransactionID)
 	}
+	logs.Info("[VerifyIOSSupportPurchase] success user=%d product=%s tx=%s amount=%.2f total=%.2f level=%d", userID, req.ProductID, req.TransactionID, amount, user.SupportTotalAmount, user.SupportLevel)
 
 	c.Success(dto.VerifyIOSSupportResp{
 		SupportTotalAmount: user.SupportTotalAmount,
@@ -652,9 +670,10 @@ func iosProductAmount(productID string) (float64, bool) {
 }
 
 func verifyAppleReceipt(receiptData string) (bool, error) {
-	sharedSecret := os.Getenv("IOS_IAP_SHARED_SECRET")
+	start := time.Now()
+	sharedSecret := web.AppConfig.DefaultString("ios_iap_shared_secret", "")
 	if strings.TrimSpace(sharedSecret) == "" {
-		return false, fmt.Errorf("IOS_IAP_SHARED_SECRET is empty")
+		return false, fmt.Errorf("ios_iap_shared_secret is empty")
 	}
 	payload := map[string]interface{}{
 		"receipt-data":             receiptData,
@@ -663,6 +682,7 @@ func verifyAppleReceipt(receiptData string) (bool, error) {
 	}
 
 	verify := func(url string) (int, error) {
+		stepStart := time.Now()
 		body, _ := json.Marshal(payload)
 		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
@@ -683,6 +703,7 @@ func verifyAppleReceipt(receiptData string) (bool, error) {
 		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 			return -1, err
 		}
+		logs.Info("[verifyAppleReceipt] url=%s status=%d elapsed_ms=%d", url, result.Status, time.Since(stepStart).Milliseconds())
 		return result.Status, nil
 	}
 
@@ -694,11 +715,12 @@ func verifyAppleReceipt(receiptData string) (bool, error) {
 
 	// 21007 = 沙盒凭证，回退到沙盒验证
 	if status == 21007 {
+		logs.Info("[verifyAppleReceipt] got 21007, fallback sandbox")
 		status, err = verify("https://sandbox.itunes.apple.com/verifyReceipt")
 		if err != nil {
 			return false, err
 		}
 	}
-
+	logs.Info("[verifyAppleReceipt] final_status=%d total_elapsed_ms=%d", status, time.Since(start).Milliseconds())
 	return status == 0, nil
 }
