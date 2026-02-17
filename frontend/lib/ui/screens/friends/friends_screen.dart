@@ -217,7 +217,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 conversationId: conversationId,
                 contactId: friend.userId,
                 contactName: friend.displayName,
-                contactAvatar: (friend.avatar != null && friend.avatar!.isNotEmpty) ? friend.avatar : null,
+                contactAvatar:
+                    (friend.avatar != null && friend.avatar!.isNotEmpty)
+                        ? friend.avatar
+                        : null,
               ),
             ),
           );
@@ -262,7 +265,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             : null,
         child: (friend.avatar == null || friend.avatar!.isEmpty)
             ? Text(
-                friend.displayName.isNotEmpty ? friend.displayName[0].toUpperCase() : '?',
+                friend.displayName.isNotEmpty
+                    ? friend.displayName[0].toUpperCase()
+                    : '?',
                 style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
               )
             : null,
@@ -307,9 +312,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               children: [
                 CircleAvatar(
                   backgroundColor: theme.colorScheme.primaryContainer,
-                  backgroundImage: (request.avatar != null && request.avatar!.isNotEmpty)
-                      ? NetworkImage(request.avatar!)
-                      : null,
+                  backgroundImage:
+                      (request.avatar != null && request.avatar!.isNotEmpty)
+                          ? NetworkImage(request.avatar!)
+                          : null,
                   child: (request.avatar == null || request.avatar!.isEmpty)
                       ? Text(
                           request.displayName[0].toUpperCase(),
@@ -342,7 +348,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
-                              isReceived ? '收到' : '已发送',
+                              isReceived
+                                  ? text.t('friends_received')
+                                  : text.t('friends_sent'),
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: isReceived
                                     ? theme.colorScheme.onTertiaryContainer
@@ -495,9 +503,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               return 'Please enter a username';
             }
             try {
-              await ref
-                  .read(friendListProvider.notifier)
-                  .sendRequestByUsername(
+              await ref.read(friendListProvider.notifier).sendRequestByUsername(
                     username,
                     message: messageController.text.trim().isNotEmpty
                         ? messageController.text.trim()
@@ -592,7 +598,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         builder: (context) => AlertDialog(
           title: Text(text.t('friends_delete')),
           content: Text(
-            text.t('friends_delete_confirm').replaceAll('{name}', friend.displayName),
+            text
+                .t('friends_delete_confirm')
+                .replaceAll('{name}', friend.displayName),
           ),
           actions: [
             TextButton(
@@ -620,7 +628,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         } catch (e) {
           if (mounted) {
             Navigator.pop(context);
-            showErrorDialog(context, text.t('friends_delete_failed'), e.toString());
+            showErrorDialog(
+                context, text.t('friends_delete_failed'), e.toString());
           }
         }
       }
@@ -630,7 +639,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         builder: (context) => AlertDialog(
           title: Text(text.t('friends_block')),
           content: Text(
-            text.t('friends_block_confirm').replaceAll('{name}', friend.displayName),
+            text
+                .t('friends_block_confirm')
+                .replaceAll('{name}', friend.displayName),
           ),
           actions: [
             TextButton(
@@ -658,7 +669,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         } catch (e) {
           if (mounted) {
             Navigator.pop(context);
-            showErrorDialog(context, text.t('friends_block_failed'), e.toString());
+            showErrorDialog(
+                context, text.t('friends_block_failed'), e.toString());
           }
         }
       }
