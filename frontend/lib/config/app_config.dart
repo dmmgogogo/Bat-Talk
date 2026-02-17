@@ -12,7 +12,7 @@ class AppConfig {
   // 当前环境 - 修改这里可以切换环境
   // 开发时改为 AppEnvironment.development
   // 打正式包时改为 AppEnvironment.production
-  static const AppEnvironment currentEnvironment = AppEnvironment.production;
+  static const AppEnvironment currentEnvironment = AppEnvironment.development;
 
   // App 信息
   static const String appName = 'Bat Talk';

@@ -315,15 +315,15 @@ func AddSupportByTransaction(userID int64, platform, productID, transactionID st
 
 func resolveSupportLevel(totalAmount float64) int {
 	switch {
-	case totalAmount >= 1000:
-		return 5
 	case totalAmount >= 500:
+		return 5
+	case totalAmount >= 300:
 		return 4
-	case totalAmount >= 200:
+	case totalAmount >= 100:
 		return 3
 	case totalAmount >= 50:
 		return 2
-	case totalAmount >= 10:
+	case totalAmount >= 5:
 		return 1
 	default:
 		return 0
