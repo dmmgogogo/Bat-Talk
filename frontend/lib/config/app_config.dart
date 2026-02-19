@@ -12,11 +12,11 @@ class AppConfig {
   // 当前环境 - 修改这里可以切换环境
   // 开发时改为 AppEnvironment.development
   // 打正式包时改为 AppEnvironment.production
-  static const AppEnvironment currentEnvironment = AppEnvironment.development;
+  static const AppEnvironment currentEnvironment = AppEnvironment.production;
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.1.2+2';
+  static const String appVersion = '1.1.2+4';
 
   // API 配置 - 基础 URL（不含 /api/v1）
   static String get baseUrl {
