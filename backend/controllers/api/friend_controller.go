@@ -4,6 +4,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/models/auth"
 	"secure-chat/models/social"
+	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 	"std-library-slim/json"
 	"time"
@@ -90,6 +91,14 @@ func (c *FriendController) SendFriendRequest() {
 			// 用户离线，存入离线队列，上线后自动投递
 			hub.QueueOfflineNotification(friendID, wsMsg)
 			logs.Info("[FriendController] 好友请求通知已入离线队列: to=%d", friendID)
+
+			pushManager := push.GetManager()
+			if pushManager != nil && pushManager.IsEnabled() {
+				pushErr := pushManager.SendFriendRequestNotification(friendID, userID, fromUsername)
+				if pushErr != nil {
+					logs.Error("[FriendController] 好友请求推送失败: %v", pushErr)
+				}
+			}
 		}
 	}
 
@@ -145,6 +154,14 @@ func (c *FriendController) AcceptFriendRequest() {
 		if !hub.SendToUser(wsMsg) {
 			hub.QueueOfflineNotification(req.FriendID, wsMsg)
 			logs.Info("[FriendController] 好友接受通知已入离线队列: to=%d", req.FriendID)
+
+			pushManager := push.GetManager()
+			if pushManager != nil && pushManager.IsEnabled() {
+				pushErr := pushManager.SendFriendAcceptedNotification(req.FriendID, userID, acceptorUsername)
+				if pushErr != nil {
+					logs.Error("[FriendController] 好友接受推送失败: %v", pushErr)
+				}
+			}
 		}
 	}
 
@@ -200,6 +217,14 @@ func (c *FriendController) RejectFriendRequest() {
 		if !hub.SendToUser(wsMsg) {
 			hub.QueueOfflineNotification(req.FriendID, wsMsg)
 			logs.Info("[FriendController] 好友拒绝通知已入离线队列: to=%d", req.FriendID)
+
+			pushManager := push.GetManager()
+			if pushManager != nil && pushManager.IsEnabled() {
+				pushErr := pushManager.SendFriendRejectedNotification(req.FriendID, userID, rejectorUsername)
+				if pushErr != nil {
+					logs.Error("[FriendController] 好友拒绝推送失败: %v", pushErr)
+				}
+			}
 		}
 	}
 

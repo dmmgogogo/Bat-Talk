@@ -185,6 +185,60 @@ func (m *Manager) SendChatNotification(
 	return m.SendToUser(toUserID, title, body, data)
 }
 
+// SendFriendRequestNotification 发送好友请求推送
+func (m *Manager) SendFriendRequestNotification(toUserID, fromUserID int64, fromUsername string) error {
+	if !m.enabled {
+		logs.Debug("[Push] 推送服务未启用，跳过推送")
+		return nil
+	}
+
+	title := "新的好友请求"
+	body := fmt.Sprintf("%s 请求添加你为好友", fromUsername)
+	data := map[string]interface{}{
+		"type":          "friend_request",
+		"from_user_id":  fromUserID,
+		"from_username": fromUsername,
+	}
+
+	return m.SendToUser(toUserID, title, body, data)
+}
+
+// SendFriendAcceptedNotification 发送好友请求被接受推送
+func (m *Manager) SendFriendAcceptedNotification(toUserID, fromUserID int64, fromUsername string) error {
+	if !m.enabled {
+		logs.Debug("[Push] 推送服务未启用，跳过推送")
+		return nil
+	}
+
+	title := "好友请求已通过"
+	body := fmt.Sprintf("%s 已同意你的好友请求", fromUsername)
+	data := map[string]interface{}{
+		"type":          "friend_accepted",
+		"from_user_id":  fromUserID,
+		"from_username": fromUsername,
+	}
+
+	return m.SendToUser(toUserID, title, body, data)
+}
+
+// SendFriendRejectedNotification 发送好友请求被拒绝推送
+func (m *Manager) SendFriendRejectedNotification(toUserID, fromUserID int64, fromUsername string) error {
+	if !m.enabled {
+		logs.Debug("[Push] 推送服务未启用，跳过推送")
+		return nil
+	}
+
+	title := "好友请求被拒绝"
+	body := fmt.Sprintf("%s 拒绝了你的好友请求", fromUsername)
+	data := map[string]interface{}{
+		"type":          "friend_rejected",
+		"from_user_id":  fromUserID,
+		"from_username": fromUsername,
+	}
+
+	return m.SendToUser(toUserID, title, body, data)
+}
+
 func (m *Manager) sendToDeviceRecord(device *auth.Device, title, body string, data map[string]interface{}) error {
 	provider := normalizeProvider(device.DeviceType, device.PushProvider)
 	switch provider {
