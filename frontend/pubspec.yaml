@@ -43,6 +43,7 @@ dependencies:
   # 语音消息
   record: ^5.1.2
   just_audio: ^0.9.40
+  audio_session: ^0.1.25
 
   # 实时语音通话 (WebRTC)
   flutter_webrtc: 0.12.11

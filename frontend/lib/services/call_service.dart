@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -54,6 +55,7 @@ class CallService {
   RTCPeerConnection? _peerConnection;
   MediaStream? _localStream;
   MediaStream? _remoteStream;
+  final List<RTCIceCandidate> _pendingRemoteCandidates = [];
 
   // 通话状态
   CallState _state = CallState.idle;
@@ -142,6 +144,7 @@ class CallService {
 
       // 1. 创建 PeerConnection
       await _createPeerConnection();
+      await _configureCallAudioSession();
 
       // 2. 获取本地音频流
       _localStream = await navigator.mediaDevices.getUserMedia({
@@ -223,6 +226,7 @@ class CallService {
 
       // 1. 创建 PeerConnection
       await _createPeerConnection();
+      await _configureCallAudioSession();
 
       // 2. 获取本地音频流
       _localStream = await navigator.mediaDevices.getUserMedia({
@@ -241,6 +245,7 @@ class CallService {
         offerData['type'] as String,
       );
       await _peerConnection!.setRemoteDescription(offer);
+      await _flushPendingIceCandidates();
 
       // 4. 创建 Answer
       final answer = await _peerConnection!.createAnswer({
@@ -331,6 +336,7 @@ class CallService {
       );
 
       await _peerConnection!.setRemoteDescription(answer);
+      await _flushPendingIceCandidates();
 
       _setState(CallState.connected);
       _callStartTime = DateTime.now();
@@ -343,20 +349,48 @@ class CallService {
   }
 
   void _handleIceCandidate(WsMessage msg) async {
-    if (_peerConnection == null) return;
+    if (_peerConnection == null || msg.ciphertext == null) return;
 
     try {
       final iceData = jsonDecode(msg.ciphertext!) as Map<String, dynamic>;
+      final sdpMLineIndexRaw = iceData['sdpMLineIndex'];
       final candidate = RTCIceCandidate(
         iceData['candidate'] as String,
         iceData['sdpMid'] as String?,
-        iceData['sdpMLineIndex'] as int?,
+        sdpMLineIndexRaw is num ? sdpMLineIndexRaw.toInt() : null,
       );
+
+      final remoteDesc = await _peerConnection!.getRemoteDescription();
+      if (remoteDesc == null) {
+        _pendingRemoteCandidates.add(candidate);
+        _logger.d(
+            '[Call] ICE candidate queued (remote not ready), queue=${_pendingRemoteCandidates.length}');
+        return;
+      }
 
       await _peerConnection!.addCandidate(candidate);
     } catch (e) {
       _logger.e('添加 ICE 候选失败', error: e);
     }
+  }
+
+  Future<void> _flushPendingIceCandidates() async {
+    if (_peerConnection == null || _pendingRemoteCandidates.isEmpty) return;
+
+    final remoteDesc = await _peerConnection!.getRemoteDescription();
+    if (remoteDesc == null) return;
+
+    final pending = List<RTCIceCandidate>.from(_pendingRemoteCandidates);
+    _pendingRemoteCandidates.clear();
+
+    for (final candidate in pending) {
+      try {
+        await _peerConnection!.addCandidate(candidate);
+      } catch (e) {
+        _logger.w('[Call] flush ICE candidate failed: $e');
+      }
+    }
+    _logger.d('[Call] flushed ${pending.length} queued ICE candidates');
   }
 
   void _handleRemoteHangup(WsMessage msg) {
@@ -393,10 +427,12 @@ class CallService {
     final config = {
       'iceServers': resolvedIceServers,
       'sdpSemantics': 'unified-plan',
+      if (AppConfig.forceRelayOnly) 'iceTransportPolicy': 'relay',
     };
 
     _peerConnection = await createPeerConnection(config);
     _logger.i('WebRTC ICE servers: $resolvedIceServers');
+    _logger.i('[Call] force relay only: ${AppConfig.forceRelayOnly}');
 
     // 监听 ICE 候选
     _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
@@ -434,6 +470,17 @@ class CallService {
     _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
       _logger.i('ICE 连接状态: $state');
     };
+  }
+
+  Future<void> _configureCallAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.speech());
+      await session.setActive(true);
+      _logger.i('[Call] iOS/Android 音频会话已切换为通话模式');
+    } catch (e) {
+      _logger.w('[Call] 配置音频会话失败: $e');
+    }
   }
 
   Future<List<Map<String, dynamic>>> _resolveIceServers() async {
@@ -499,6 +546,7 @@ class CallService {
     _remoteStreamController.add(null);
 
     _pendingOffer = null;
+    _pendingRemoteCandidates.clear();
     _callStartTime = null;
     _isMuted = false;
     _isSpeakerOn = false;
@@ -512,8 +560,16 @@ class CallService {
     ));
 
     _remoteUserId = null;
+    _deactivateAudioSession();
 
     _logger.i('通话结束: reason=$reason, prevState=$prevState');
+  }
+
+  Future<void> _deactivateAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(false);
+    } catch (_) {}
   }
 
   /// 释放资源

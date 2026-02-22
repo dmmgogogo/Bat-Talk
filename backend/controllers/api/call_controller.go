@@ -39,6 +39,8 @@ func (c *CallController) GetTurnCredentials() {
 		ttlSeconds = 600
 	}
 
+	logs.Info("[CallController] GetTurnCredentials: user=%d enabled=%v ttl_seconds=%d", userID, enabled, ttlSeconds)
+
 	stunURLs := splitCSV(web.AppConfig.DefaultString("turn::stun_urls", "stun:stun.l.google.com:19302"))
 	turnURLs := splitCSV(web.AppConfig.DefaultString("turn::urls", ""))
 	authSecret := strings.TrimSpace(web.AppConfig.DefaultString("turn::auth_secret", ""))

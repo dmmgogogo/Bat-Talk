@@ -143,6 +143,10 @@ class AppConfig {
   static const String _turnCredential = String.fromEnvironment(
     'TURN_CREDENTIAL',
   );
+  static const bool forceRelayOnly = bool.fromEnvironment(
+    'TURN_FORCE_RELAY',
+    defaultValue: false,
+  );
 
   /// ICE 服务器列表（用于 NAT 穿透）
   static List<Map<String, dynamic>> get iceServers {
