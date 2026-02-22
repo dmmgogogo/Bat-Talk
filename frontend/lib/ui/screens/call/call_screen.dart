@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../services/call_service.dart';
 import '../../../services/ringtone_service.dart';
@@ -55,7 +57,10 @@ class _CallScreenState extends ConsumerState<CallScreen>
     // 发起或准备接听
     if (widget.isOutgoing) {
       _callService.makeCall(widget.contactId);
-      _ringtoneService.playRingback();
+      // iOS 上 just_audio 回铃音可能覆盖 WebRTC 通话会话，导致接通后无声/单向
+      if (!(Platform.isIOS && !kIsWeb)) {
+        _ringtoneService.playRingback();
+      }
     }
   }
 
@@ -78,6 +83,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
     if (event.state == CallState.connected) {
       // 接通后停止回铃音
       _ringtoneService.stopAll();
+      // 铃声播放器可能覆盖 iOS 音频会话，停止后再确保一次通话路由
+      _callService.ensureInCallAudioReady();
       _startDurationTimer();
     }
 
@@ -198,9 +205,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
                 final isRinging = _callState == CallState.outgoing ||
                     _callState == CallState.ringing ||
                     _callState == CallState.incoming;
-                final scale = isRinging
-                    ? 1.0 + _pulseController.value * 0.08
-                    : 1.0;
+                final scale =
+                    isRinging ? 1.0 + _pulseController.value * 0.08 : 1.0;
 
                 return Transform.scale(
                   scale: scale,
@@ -227,7 +233,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
                             child: Image.network(
                               widget.contactAvatar!,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => _buildAvatarText(theme),
+                              errorBuilder: (_, __, ___) =>
+                                  _buildAvatarText(theme),
                             ),
                           )
                         : _buildAvatarText(theme),

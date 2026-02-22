@@ -63,6 +63,7 @@ class CallService {
   bool _isMuted = false;
   bool _isSpeakerOn = false;
   Timer? _ringTimer;
+  Timer? _disconnectTimer;
   DateTime? _callStartTime;
 
   // 流控制器
@@ -140,6 +141,7 @@ class CallService {
 
     try {
       _remoteUserId = recipientUserId;
+      _isSpeakerOn = true;
       _setState(CallState.outgoing);
 
       // 1. 创建 PeerConnection
@@ -154,7 +156,10 @@ class CallService {
 
       // 3. 添加音频轨道到 PeerConnection
       _localStream!.getAudioTracks().forEach((track) {
+        track.enabled = true;
         _peerConnection!.addTrack(track, _localStream!);
+        _logger.i(
+            '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
       });
 
       // 4. 创建 Offer
@@ -223,6 +228,7 @@ class CallService {
 
     try {
       _ringTimer?.cancel();
+      _isSpeakerOn = true;
 
       // 1. 创建 PeerConnection
       await _createPeerConnection();
@@ -235,7 +241,10 @@ class CallService {
       });
 
       _localStream!.getAudioTracks().forEach((track) {
+        track.enabled = true;
         _peerConnection!.addTrack(track, _localStream!);
+        _logger.i(
+            '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
       });
 
       // 3. 设置远程 Offer
@@ -264,8 +273,7 @@ class CallService {
         }),
       );
 
-      _setState(CallState.connected);
-      _callStartTime = DateTime.now();
+      await _onCallConnected();
       _pendingOffer = null;
 
       _logger.i('已接听通话');
@@ -313,10 +321,7 @@ class CallService {
   /// 切换扬声器
   void toggleSpeaker() {
     _isSpeakerOn = !_isSpeakerOn;
-    _localStream?.getAudioTracks().forEach((track) {
-      // WebRTC 不直接支持切换扬声器，但可以设置
-      // 在 Flutter WebRTC 中可以使用 Helper
-    });
+    _applyAudioRoute();
     _logger.i('扬声器: $_isSpeakerOn');
   }
 
@@ -338,8 +343,7 @@ class CallService {
       await _peerConnection!.setRemoteDescription(answer);
       await _flushPendingIceCandidates();
 
-      _setState(CallState.connected);
-      _callStartTime = DateTime.now();
+      await _onCallConnected();
 
       _logger.i('对方已接听');
     } catch (e) {
@@ -394,6 +398,10 @@ class CallService {
   }
 
   void _handleRemoteHangup(WsMessage msg) {
+    if (_state == CallState.idle) {
+      _logger.d('[Call] 收到远端挂断但本地已是 idle，忽略重复事件');
+      return;
+    }
     _endCall(CallEndReason.hangup);
     _logger.i('对方已挂断');
   }
@@ -453,6 +461,11 @@ class CallService {
     _peerConnection!.onTrack = (RTCTrackEvent event) {
       if (event.streams.isNotEmpty) {
         _remoteStream = event.streams[0];
+        for (final t in _remoteStream!.getAudioTracks()) {
+          t.enabled = true;
+          _logger.i(
+              '[Call] remote track received: id=${t.id}, enabled=${t.enabled}');
+        }
         _remoteStreamController.add(_remoteStream);
         _logger.i('收到远程音频流');
       }
@@ -461,14 +474,58 @@ class CallService {
     // 监听连接状态
     _peerConnection!.onConnectionState = (RTCPeerConnectionState state) {
       _logger.i('PeerConnection 状态: $state');
-      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
-          state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-        _endCall(CallEndReason.error);
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _disconnectTimer?.cancel();
+        _disconnectTimer = null;
+        return;
+      }
+
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+        // 已建立通话后，disconnected 在移动网络切换时非常常见，不直接挂断
+        if (_state == CallState.connected) {
+          _logger.w('[Call] 连接状态变为 disconnected，等待 ICE 自恢复');
+          return;
+        }
+
+        _disconnectTimer?.cancel();
+        _disconnectTimer = Timer(const Duration(seconds: 20), () {
+          if (_state == CallState.connected ||
+              _state == CallState.ringing ||
+              _state == CallState.outgoing) {
+            _logger.w('[Call] 连接长时间处于 disconnected，结束通话');
+            _endCall(CallEndReason.error);
+          }
+        });
+        return;
+      }
+
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        // 已建立通话后 failed 也可能被后续 ICE 重协商拉回，先不自动挂断
+        if (_state == CallState.connected) {
+          _logger.w('[Call] 连接状态 failed（已接通），保持通话态等待恢复');
+          return;
+        }
+
+        // 未接通阶段 failed 视为真正失败
+        _disconnectTimer?.cancel();
+        _disconnectTimer = Timer(const Duration(seconds: 5), () {
+          if (_state == CallState.connected ||
+              _state == CallState.ringing ||
+              _state == CallState.outgoing) {
+            _logger.w('[Call] 连接状态 failed 持续，结束通话');
+            _endCall(CallEndReason.error);
+          }
+        });
       }
     };
 
     _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
       _logger.i('ICE 连接状态: $state');
+      if ((state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+              state == RTCIceConnectionState.RTCIceConnectionStateCompleted) &&
+          _state == CallState.connected) {
+        _logger.i('[Call] ICE 已连通');
+      }
     };
   }
 
@@ -481,6 +538,28 @@ class CallService {
     } catch (e) {
       _logger.w('[Call] 配置音频会话失败: $e');
     }
+  }
+
+  Future<void> _applyAudioRoute() async {
+    try {
+      await Helper.setSpeakerphoneOn(_isSpeakerOn);
+      _logger.i('[Call] audio route speaker=$_isSpeakerOn');
+    } catch (e) {
+      _logger.w('[Call] 设置音频路由失败: $e');
+    }
+  }
+
+  Future<void> _onCallConnected() async {
+    // 兜底取消振铃超时，避免已接通后被旧计时器误挂断
+    _ringTimer?.cancel();
+    _disconnectTimer?.cancel();
+    _disconnectTimer = null;
+
+    _setState(CallState.connected);
+    _callStartTime = DateTime.now();
+    // 接通后再强制切一次通话音频会话，避免铃声播放器覆盖会话模式
+    await _configureCallAudioSession();
+    await _applyAudioRoute();
   }
 
   Future<List<Map<String, dynamic>>> _resolveIceServers() async {
@@ -530,7 +609,18 @@ class CallService {
   }
 
   void _endCall(CallEndReason reason) {
+    final hadActiveCall = _state != CallState.idle ||
+        _peerConnection != null ||
+        _localStream != null ||
+        _remoteUserId != null;
+    if (!hadActiveCall) {
+      _logger.d('[Call] _endCall ignored, no active call context');
+      return;
+    }
+
     _ringTimer?.cancel();
+    _disconnectTimer?.cancel();
+    _disconnectTimer = null;
 
     // 关闭 PeerConnection
     _peerConnection?.close();
@@ -570,6 +660,13 @@ class CallService {
       final session = await AudioSession.instance;
       await session.setActive(false);
     } catch (_) {}
+  }
+
+  /// 供 UI 在停止回铃/来电铃声后主动再次确保通话音频会话
+  Future<void> ensureInCallAudioReady() async {
+    if (_state != CallState.connected) return;
+    await _configureCallAudioSession();
+    await _applyAudioRoute();
   }
 
   /// 释放资源
