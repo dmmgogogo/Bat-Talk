@@ -353,22 +353,35 @@ class CallService {
   }
 
   void _handleIceCandidate(WsMessage msg) async {
-    if (_peerConnection == null || msg.ciphertext == null) return;
+    if (msg.ciphertext == null) return;
 
     try {
       final iceData = jsonDecode(msg.ciphertext!) as Map<String, dynamic>;
       final sdpMLineIndexRaw = iceData['sdpMLineIndex'];
+      final candidateStr = iceData['candidate'] as String;
       final candidate = RTCIceCandidate(
-        iceData['candidate'] as String,
+        candidateStr,
         iceData['sdpMid'] as String?,
         sdpMLineIndexRaw is num ? sdpMLineIndexRaw.toInt() : null,
       );
+
+      final typeMatch = RegExp(r'typ (\w+)').firstMatch(candidateStr);
+      final candidateType = typeMatch?.group(1) ?? 'unknown';
+      _logger.i('[ICE] 收到远程候选: type=$candidateType, candidate=$candidateStr');
+
+      // PeerConnection 还未创建（被叫方来电振铃阶段），先缓存
+      if (_peerConnection == null) {
+        _pendingRemoteCandidates.add(candidate);
+        _logger.d(
+            '[Call] ICE candidate queued (PC not created yet), queue=${_pendingRemoteCandidates.length}');
+        return;
+      }
 
       final remoteDesc = await _peerConnection!.getRemoteDescription();
       if (remoteDesc == null) {
         _pendingRemoteCandidates.add(candidate);
         _logger.d(
-            '[Call] ICE candidate queued (remote not ready), queue=${_pendingRemoteCandidates.length}');
+            '[Call] ICE candidate queued (remote desc not ready), queue=${_pendingRemoteCandidates.length}');
         return;
       }
 
@@ -444,6 +457,12 @@ class CallService {
 
     // 监听 ICE 候选
     _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
+      final c = candidate.candidate ?? '';
+      // 提取候选类型用于诊断（host / srflx / relay）
+      final typeMatch = RegExp(r'typ (\w+)').firstMatch(c);
+      final candidateType = typeMatch?.group(1) ?? 'unknown';
+      _logger.i('[ICE] 本地候选: type=$candidateType, candidate=$c');
+
       if (_remoteUserId != null) {
         _wsService.sendCallSignal(
           type: WsMessageType.callIce,
@@ -455,6 +474,11 @@ class CallService {
           }),
         );
       }
+    };
+
+    // ICE 收集完毕
+    _peerConnection!.onIceGatheringState = (RTCIceGatheringState state) {
+      _logger.i('[ICE] gathering 状态: $state');
     };
 
     // 监听远程媒体流
@@ -521,12 +545,43 @@ class CallService {
 
     _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
       _logger.i('ICE 连接状态: $state');
-      if ((state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
-              state == RTCIceConnectionState.RTCIceConnectionStateCompleted) &&
-          _state == CallState.connected) {
+      if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
         _logger.i('[Call] ICE 已连通');
+        _logSelectedCandidatePair();
+      }
+      if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _logger.e('[Call] ICE 连接失败！TURN 服务器可能不可达');
       }
     };
+  }
+
+  Future<void> _logSelectedCandidatePair() async {
+    try {
+      final pc = _peerConnection;
+      if (pc == null) return;
+      final stats = await pc.getStats();
+      for (final report in stats) {
+        final values = report.values;
+        if (values['type'] == 'candidate-pair' &&
+            values['state'] == 'succeeded') {
+          _logger.i(
+              '[ICE] 选中的候选对: local=${values['localCandidateId']}, '
+              'remote=${values['remoteCandidateId']}, '
+              'nominated=${values['nominated']}');
+        }
+        if (values['type'] == 'local-candidate' ||
+            values['type'] == 'remote-candidate') {
+          _logger.i(
+              '[ICE] ${values['type']}: id=${values['id']}, '
+              'candidateType=${values['candidateType']}, '
+              'protocol=${values['protocol']}, '
+              'address=${values['address']}:${values['port']}');
+        }
+      }
+    } catch (e) {
+      _logger.w('[ICE] 获取候选对信息失败: $e');
+    }
   }
 
   Future<void> _configureCallAudioSession() async {
