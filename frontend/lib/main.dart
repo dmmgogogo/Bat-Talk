@@ -176,6 +176,7 @@ void main() {
     zoneSpecification: ZoneSpecification(
       print: (self, parent, zone, line) {
         DebugLogBuffer.instance.add(line);
+        parent.print(zone, line); // 同时输出到控制台，便于 flutter run / Xcode 看 log
       },
     ),
   );

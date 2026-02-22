@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
 /// 内存环形日志缓冲区
@@ -97,7 +98,7 @@ class LogEntry {
   const LogEntry({required this.time, required this.message});
 }
 
-/// 自定义 LogOutput：写入内存缓冲区（不输出到控制台）
+/// 自定义 LogOutput：写入内存缓冲区，并在 debug 时同时输出到控制台
 ///
 /// 用法：在 main() 中调用 `BufferedLogOutput.install()` 即可。
 /// 之后所有 `Logger()` 创建的实例都会自动使用此 Output。
@@ -114,8 +115,10 @@ class BufferedLogOutput extends LogOutput {
   @override
   void output(OutputEvent event) {
     for (final line in event.lines) {
-      // 统一写入内存缓冲区（真机 App 内可见）
       DebugLogBuffer.instance.add(line);
+      if (kDebugMode) {
+        debugPrint(line); // 开发时同时输出到控制台，便于 flutter run / Xcode 看 log
+      }
     }
   }
 }
