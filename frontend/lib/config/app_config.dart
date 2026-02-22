@@ -133,10 +133,40 @@ class AppConfig {
   static const int maxVoiceMessageDuration = 60; // 最长语音消息秒数
   static const int callRingTimeout = 30; // 来电振铃超时秒数
 
+  // TURN 配置（建议生产必配，解决跨网络无声/单向语音）
+  // 可通过 --dart-define 注入，不写死敏感信息:
+  // --dart-define=TURN_URLS=turn:turn.yourdomain.com:3478,turns:turn.yourdomain.com:5349
+  // --dart-define=TURN_USERNAME=your_user
+  // --dart-define=TURN_CREDENTIAL=your_password
+  static const String _turnUrls = String.fromEnvironment('TURN_URLS');
+  static const String _turnUsername = String.fromEnvironment('TURN_USERNAME');
+  static const String _turnCredential = String.fromEnvironment(
+    'TURN_CREDENTIAL',
+  );
+
   /// ICE 服务器列表（用于 NAT 穿透）
-  static const List<Map<String, dynamic>> iceServers = [
-    {'urls': 'stun:stun.l.google.com:19302'},
-    {'urls': 'stun:stun1.l.google.com:19302'},
-    {'urls': 'stun:stun2.l.google.com:19302'},
-  ];
+  static List<Map<String, dynamic>> get iceServers {
+    final servers = <Map<String, dynamic>>[
+      {'urls': 'stun:stun.l.google.com:19302'},
+      {'urls': 'stun:stun1.l.google.com:19302'},
+      {'urls': 'stun:stun2.l.google.com:19302'},
+    ];
+
+    final turnList = _turnUrls
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (turnList.isNotEmpty &&
+        _turnUsername.isNotEmpty &&
+        _turnCredential.isNotEmpty) {
+      servers.add({
+        'urls': turnList,
+        'username': _turnUsername,
+        'credential': _turnCredential,
+      });
+    }
+
+    return servers;
+  }
 }

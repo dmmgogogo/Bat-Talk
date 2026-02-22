@@ -47,8 +47,7 @@ func (c *WebSocketController) Connect() {
 
 	if token == "" {
 		logs.Error("[WebSocket] 缺少 token")
-		c.Ctx.WriteString("missing token")
-		c.Ctx.ResponseWriter.WriteHeader(http.StatusUnauthorized)
+		c.writeHTTPError(http.StatusUnauthorized, "missing token")
 		return
 	}
 
@@ -56,8 +55,7 @@ func (c *WebSocketController) Connect() {
 	claims, err := utils.ParseToken(token)
 	if err != nil {
 		logs.Error("[WebSocket] Token 验证失败: error=%v", err)
-		c.Ctx.WriteString("invalid token")
-		c.Ctx.ResponseWriter.WriteHeader(http.StatusUnauthorized)
+		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
 		return
 	}
 
@@ -91,6 +89,11 @@ func (c *WebSocketController) Connect() {
 
 	// 8. 阻止 Beego 尝试渲染响应（WebSocket 连接已接管）
 	c.StopRun()
+}
+
+func (c *WebSocketController) writeHTTPError(status int, body string) {
+	c.Ctx.Output.SetStatus(status)
+	_, _ = c.Ctx.ResponseWriter.Write([]byte(body))
 }
 
 // Stats 获取 WebSocket 统计信息

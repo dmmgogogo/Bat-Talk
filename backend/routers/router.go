@@ -77,6 +77,11 @@ func init() {
 			web.NSRouter("/check-online/:user_id", &api.WebSocketController{}, "get:CheckOnline"),
 		),
 
+		// 通话路由
+		web.NSNamespace("/call",
+			web.NSRouter("/turn-credentials", &api.CallController{}, "get:GetTurnCredentials"),
+		),
+
 		// 好友关系路由（Phase 5 - 已实现）
 		web.NSNamespace("/friends",
 			web.NSRouter("/request", &api.FriendController{}, "post:SendFriendRequest"),

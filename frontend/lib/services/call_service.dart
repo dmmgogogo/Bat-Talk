@@ -4,6 +4,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
+import 'api_service.dart';
 import 'websocket_service.dart';
 
 /// 通话状态
@@ -47,6 +48,7 @@ class CallService {
   CallService._internal();
 
   final WebSocketService _wsService = WebSocketService();
+  final ApiService _apiService = ApiService();
 
   // WebRTC
   RTCPeerConnection? _peerConnection;
@@ -69,8 +71,7 @@ class CallService {
   Stream<CallStateEvent> get stateStream => _stateController.stream;
 
   /// 远程媒体流
-  Stream<MediaStream?> get remoteStreamStream =>
-      _remoteStreamController.stream;
+  Stream<MediaStream?> get remoteStreamStream => _remoteStreamController.stream;
 
   /// 当前通话状态
   CallState get state => _state;
@@ -388,12 +389,14 @@ class CallService {
   // ============= 内部方法 =============
 
   Future<void> _createPeerConnection() async {
+    final resolvedIceServers = await _resolveIceServers();
     final config = {
-      'iceServers': AppConfig.iceServers,
+      'iceServers': resolvedIceServers,
       'sdpSemantics': 'unified-plan',
     };
 
     _peerConnection = await createPeerConnection(config);
+    _logger.i('WebRTC ICE servers: $resolvedIceServers');
 
     // 监听 ICE 候选
     _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
@@ -427,6 +430,33 @@ class CallService {
         _endCall(CallEndReason.error);
       }
     };
+
+    _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
+      _logger.i('ICE 连接状态: $state');
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> _resolveIceServers() async {
+    try {
+      final response = await _apiService.get('/call/turn-credentials');
+      if (response.data is Map && response.data['code'] == 200) {
+        final data = response.data['data'];
+        if (data is Map && data['ice_servers'] is List) {
+          final servers = (data['ice_servers'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (servers.isNotEmpty) {
+            _logger.i('[Call] 使用服务端下发 ICE: mode=${data['mode']}');
+            return servers;
+          }
+        }
+      }
+    } catch (e) {
+      _logger.w('[Call] 获取临时 TURN 凭证失败，回退本地配置: $e');
+    }
+
+    return AppConfig.iceServers;
   }
 
   void _setState(CallState newState) {
