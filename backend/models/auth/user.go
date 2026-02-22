@@ -481,9 +481,12 @@ func GetUserDevices(userID int64) ([]*Device, error) {
 // UpdateDevicePushToken 更新设备推送 token
 func UpdateDevicePushToken(deviceID, pushProvider, pushToken string) error {
 	o := orm.NewOrm()
+	now := time.Now()
 	params := orm.Params{
-		"push_token": pushToken,
-		"updated_at": time.Now(),
+		"push_token":   pushToken,
+		"is_active":    true, // 刷新 token 时自动恢复设备活跃状态，避免漏推送
+		"updated_at":   now,
+		"last_seen_at": now,
 	}
 	if pushProvider != "" {
 		params["push_provider"] = pushProvider

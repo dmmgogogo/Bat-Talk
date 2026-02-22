@@ -319,6 +319,20 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 		return
 	}
 
+	// 语音呼叫发起时（call_offer）直接通知对方：
+	// 不依赖在线状态判断，避免“假在线”导致漏通知。
+	if msg.Type == MessageTypeCallOffer && h.pushManager != nil && h.pushManager.IsEnabled() {
+		callerName, err := social.GetUsernameByID(client.userID)
+		if err != nil || callerName == "" {
+			callerName = "新联系人"
+		}
+		go h.pushManager.SendCallNotification(
+			msg.ToUserID,
+			client.userID,
+			callerName,
+		)
+	}
+
 	// 查找接收方
 	h.clientsMu.RLock()
 	recipientDevices, online := h.clients[msg.ToUserID]
@@ -372,14 +386,6 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 
 		logs.Info("[WebSocket Hub] 来电已暂存: from=%d, to=%d, timeout=%v", client.userID, msg.ToUserID, pendingCallTimeout)
 
-		// 发推送通知唤醒接收方（type=call，前端只重连 WS 不跳转聊天页）
-		if h.pushManager != nil && h.pushManager.IsEnabled() {
-			go h.pushManager.SendCallNotification(
-				msg.ToUserID,
-				client.userID,
-				"", // 加密通话，不泄露呼叫者信息
-			)
-		}
 	} else if msg.Type == MessageTypeCallHangup {
 		// 发起方主动挂断，清理 pending call
 		h.cancelPendingCall(msg.ToUserID)

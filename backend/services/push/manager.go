@@ -143,6 +143,10 @@ func (m *Manager) SendCallNotification(toUserID int64, callerUserID int64, calle
 		return nil
 	}
 
+	if strings.TrimSpace(callerName) == "" {
+		callerName = "新联系人"
+	}
+
 	title := "来电"
 	body := fmt.Sprintf("%s 的语音通话", callerName)
 	data := map[string]interface{}{
