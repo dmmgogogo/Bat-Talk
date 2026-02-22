@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"secure-chat/conf"
 	"secure-chat/models/social"
+	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 	"time"
 
@@ -714,27 +715,42 @@ func (c *GroupController) SendGroupMessage() {
 			return
 		}
 		hub := websocket.GetHub()
-		if hub == nil {
-			return
-		}
+		pushManager := push.GetManager()
+		pushEnabled := pushManager != nil && pushManager.IsEnabled()
 		for _, member := range members {
 			if member.UserID == userID {
 				continue // 跳过发送者
 			}
-			hub.SendToUser(&websocket.WebSocketMessage{
-				Type:       websocket.MessageTypeGroupMessage,
-				ToUserID:   member.UserID,
-				FromUserID: userID,
-				Ciphertext: contentStr,
-				MessageKey: messageKey,
-				Timestamp:  message.SentAt.Unix(),
+
+			wsMsg := &websocket.WebSocketMessage{
+				Type:            websocket.MessageTypeGroupMessage,
+				ToUserID:        member.UserID,
+				FromUserID:      userID,
+				Ciphertext:      contentStr,
+				MessageKey:      messageKey,
+				Timestamp:       message.SentAt.Unix(),
 				ChatMessageType: req.MessageType,
 				Metadata: map[string]interface{}{
 					"group_id":      req.GroupID,
 					"message_id":    message.ID,
 					"from_username": fromUsername,
 				},
-			})
+			}
+
+			wsDelivered := false
+			if hub != nil {
+				wsDelivered = hub.SendToUser(wsMsg)
+				if !wsDelivered {
+					hub.QueueOfflineNotification(member.UserID, wsMsg)
+				}
+			}
+
+			// 群消息只对未通过 WebSocket 送达的成员触发推送，避免在线用户重复提醒
+			if pushEnabled && !wsDelivered {
+				if err := pushManager.SendGroupMessageNotification(member.UserID, userID, req.GroupID, fromUsername); err != nil {
+					logs.Error("[GroupController] 群消息推送失败: group=%d to=%d err=%v", req.GroupID, member.UserID, err)
+				}
+			}
 		}
 	}()
 

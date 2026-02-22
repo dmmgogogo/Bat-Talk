@@ -17,6 +17,48 @@ type FriendController struct {
 	BaseController
 }
 
+// notifyFriendEvent 统一处理好友事件通知：
+// 1) 先尝试 WebSocket 实时投递
+// 2) 失败则入离线队列
+// 3) 无论 WS 是否成功，都尝试 Push 兜底
+func (c *FriendController) notifyFriendEvent(
+	toUserID, fromUserID int64,
+	fromUsername string,
+	wsType websocket.MessageType,
+	wsMetadata map[string]interface{},
+	logLabel string,
+	pushSender func(*push.Manager) error,
+) {
+	wsDelivered := false
+
+	if hub := websocket.GetHub(); hub != nil {
+		wsMsg := &websocket.WebSocketMessage{
+			Type:       wsType,
+			ToUserID:   toUserID,
+			FromUserID: fromUserID,
+			Timestamp:  time.Now().Unix(),
+			Metadata:   wsMetadata,
+		}
+
+		wsDelivered = hub.SendToUser(wsMsg)
+		if !wsDelivered {
+			hub.QueueOfflineNotification(toUserID, wsMsg)
+			logs.Info("[FriendController] %s通知已入离线队列: to=%d", logLabel, toUserID)
+		}
+	}
+
+	pushManager := push.GetManager()
+	if pushManager != nil && pushManager.IsEnabled() {
+		go func(pm *push.Manager, label string, targetUserID int64, delivered bool) {
+			if err := pushSender(pm); err != nil {
+				logs.Error("[FriendController] %s推送失败: %v", label, err)
+			} else {
+				logs.Info("[FriendController] %s推送已发送: to=%d, ws_delivered=%v", label, targetUserID, delivered)
+			}
+		}(pushManager, logLabel, toUserID, wsDelivered)
+	}
+}
+
 // SendFriendRequest 发送好友请求
 // @Title 发送好友请求
 // @Description 向指定用户发送好友请求（支持用户名或用户ID）
@@ -74,33 +116,21 @@ func (c *FriendController) SendFriendRequest() {
 		return
 	}
 
-	// 通过 WebSocket 通知对方有新的好友请求
 	fromUsername, _ := social.GetUsernameByID(userID)
-	if hub := websocket.GetHub(); hub != nil {
-		wsMsg := &websocket.WebSocketMessage{
-			Type:       websocket.MessageTypeFriendRequest,
-			ToUserID:   friendID,
-			FromUserID: userID,
-			Timestamp:  time.Now().Unix(),
-			Metadata: map[string]interface{}{
-				"from_username": fromUsername,
-				"message":       req.Message,
-			},
-		}
-		if !hub.SendToUser(wsMsg) {
-			// 用户离线，存入离线队列，上线后自动投递
-			hub.QueueOfflineNotification(friendID, wsMsg)
-			logs.Info("[FriendController] 好友请求通知已入离线队列: to=%d", friendID)
-
-			pushManager := push.GetManager()
-			if pushManager != nil && pushManager.IsEnabled() {
-				pushErr := pushManager.SendFriendRequestNotification(friendID, userID, fromUsername)
-				if pushErr != nil {
-					logs.Error("[FriendController] 好友请求推送失败: %v", pushErr)
-				}
-			}
-		}
-	}
+	c.notifyFriendEvent(
+		friendID,
+		userID,
+		fromUsername,
+		websocket.MessageTypeFriendRequest,
+		map[string]interface{}{
+			"from_username": fromUsername,
+			"message":       req.Message,
+		},
+		"好友请求",
+		func(pm *push.Manager) error {
+			return pm.SendFriendRequestNotification(friendID, userID, fromUsername)
+		},
+	)
 
 	c.Success(map[string]interface{}{
 		"friendship": friendship,
@@ -139,31 +169,20 @@ func (c *FriendController) AcceptFriendRequest() {
 		return
 	}
 
-	// 通过 WebSocket 通知对方好友请求已被接受
 	acceptorUsername, _ := social.GetUsernameByID(userID)
-	if hub := websocket.GetHub(); hub != nil {
-		wsMsg := &websocket.WebSocketMessage{
-			Type:       websocket.MessageTypeFriendAccepted,
-			ToUserID:   req.FriendID,
-			FromUserID: userID,
-			Timestamp:  time.Now().Unix(),
-			Metadata: map[string]interface{}{
-				"from_username": acceptorUsername,
-			},
-		}
-		if !hub.SendToUser(wsMsg) {
-			hub.QueueOfflineNotification(req.FriendID, wsMsg)
-			logs.Info("[FriendController] 好友接受通知已入离线队列: to=%d", req.FriendID)
-
-			pushManager := push.GetManager()
-			if pushManager != nil && pushManager.IsEnabled() {
-				pushErr := pushManager.SendFriendAcceptedNotification(req.FriendID, userID, acceptorUsername)
-				if pushErr != nil {
-					logs.Error("[FriendController] 好友接受推送失败: %v", pushErr)
-				}
-			}
-		}
-	}
+	c.notifyFriendEvent(
+		req.FriendID,
+		userID,
+		acceptorUsername,
+		websocket.MessageTypeFriendAccepted,
+		map[string]interface{}{
+			"from_username": acceptorUsername,
+		},
+		"好友接受",
+		func(pm *push.Manager) error {
+			return pm.SendFriendAcceptedNotification(req.FriendID, userID, acceptorUsername)
+		},
+	)
 
 	c.Success(map[string]interface{}{
 		"msg": "已接受好友请求",
@@ -202,31 +221,20 @@ func (c *FriendController) RejectFriendRequest() {
 		return
 	}
 
-	// 通过 WebSocket 通知请求发起方：你的好友请求已被拒绝
 	rejectorUsername, _ := social.GetUsernameByID(userID)
-	if hub := websocket.GetHub(); hub != nil {
-		wsMsg := &websocket.WebSocketMessage{
-			Type:       websocket.MessageTypeFriendRejected,
-			ToUserID:   req.FriendID,
-			FromUserID: userID,
-			Timestamp:  time.Now().Unix(),
-			Metadata: map[string]interface{}{
-				"from_username": rejectorUsername,
-			},
-		}
-		if !hub.SendToUser(wsMsg) {
-			hub.QueueOfflineNotification(req.FriendID, wsMsg)
-			logs.Info("[FriendController] 好友拒绝通知已入离线队列: to=%d", req.FriendID)
-
-			pushManager := push.GetManager()
-			if pushManager != nil && pushManager.IsEnabled() {
-				pushErr := pushManager.SendFriendRejectedNotification(req.FriendID, userID, rejectorUsername)
-				if pushErr != nil {
-					logs.Error("[FriendController] 好友拒绝推送失败: %v", pushErr)
-				}
-			}
-		}
-	}
+	c.notifyFriendEvent(
+		req.FriendID,
+		userID,
+		rejectorUsername,
+		websocket.MessageTypeFriendRejected,
+		map[string]interface{}{
+			"from_username": rejectorUsername,
+		},
+		"好友拒绝",
+		func(pm *push.Manager) error {
+			return pm.SendFriendRejectedNotification(req.FriendID, userID, rejectorUsername)
+		},
+	)
 
 	c.Success(map[string]interface{}{
 		"msg": "已拒绝好友请求",

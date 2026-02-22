@@ -239,6 +239,25 @@ func (m *Manager) SendFriendRejectedNotification(toUserID, fromUserID int64, fro
 	return m.SendToUser(toUserID, title, body, data)
 }
 
+// SendGroupMessageNotification 发送群消息推送
+func (m *Manager) SendGroupMessageNotification(toUserID, fromUserID, groupID int64, fromUsername string) error {
+	if !m.enabled {
+		logs.Debug("[Push] 推送服务未启用，跳过推送")
+		return nil
+	}
+
+	title := "群消息"
+	body := fmt.Sprintf("%s 在群里发来新消息", fromUsername)
+	data := map[string]interface{}{
+		"type":          "group_message",
+		"group_id":      groupID,
+		"from_user_id":  fromUserID,
+		"from_username": fromUsername,
+	}
+
+	return m.SendToUser(toUserID, title, body, data)
+}
+
 func (m *Manager) sendToDeviceRecord(device *auth.Device, title, body string, data map[string]interface{}) error {
 	provider := normalizeProvider(device.DeviceType, device.PushProvider)
 	switch provider {
