@@ -1292,6 +1292,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           : message.senderUserId != widget.contactId;
 
                       return _MessageBubble(
+                        key: ValueKey('${message.messageKey}_${message.id}'),
                         message: message,
                         isMine: isMine,
                         contactAvatarUrl: contactAvatarUrl,
@@ -1407,6 +1408,7 @@ class _MessageBubble extends StatelessWidget {
   final VoidCallback? onReport;
 
   const _MessageBubble({
+    super.key,
     required this.message,
     required this.isMine,
     this.contactAvatarUrl,

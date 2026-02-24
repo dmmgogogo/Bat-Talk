@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
+import 'call_diagnostics_service.dart';
 import 'websocket_service.dart';
 
 /// 通话状态
@@ -50,6 +52,8 @@ class CallService {
 
   final WebSocketService _wsService = WebSocketService();
   final ApiService _apiService = ApiService();
+  final CallDiagnosticsService _diagService = CallDiagnosticsService();
+  final Random _random = Random();
 
   // WebRTC
   RTCPeerConnection? _peerConnection;
@@ -65,6 +69,13 @@ class CallService {
   Timer? _ringTimer;
   Timer? _disconnectTimer;
   DateTime? _callStartTime;
+  DateTime? _callInitTime;
+  DateTime? _iceGatheringStartedAt;
+  DateTime? _iceCheckingStartedAt;
+  String? _callId;
+  bool _wasConnected = false;
+  final Map<String, int> _localCandidateTypeCounts = {};
+  final Map<String, int> _remoteCandidateTypeCounts = {};
 
   // 流控制器
   final _stateController = StreamController<CallStateEvent>.broadcast();
@@ -140,8 +151,18 @@ class CallService {
     }
 
     try {
+      _callId = _newCallId();
+      _callInitTime = DateTime.now();
       _remoteUserId = recipientUserId;
       _isSpeakerOn = true;
+      _wasConnected = false;
+      _localCandidateTypeCounts.clear();
+      _remoteCandidateTypeCounts.clear();
+      _diagService.startCallSession(
+        callId: _callId!,
+        direction: 'outgoing',
+        remoteUserId: recipientUserId,
+      );
       _setState(CallState.outgoing);
 
       // 1. 创建 PeerConnection
@@ -177,6 +198,14 @@ class CallService {
           'sdp': offer.sdp,
           'type': offer.type,
         }),
+        metadata: {
+          'call_id': _callId,
+        },
+      );
+      _recordDiag(
+        event: 'offer_sent',
+        stage: 'signaling',
+        important: true,
       );
 
       // 6. 启动超时计时器
@@ -202,7 +231,20 @@ class CallService {
       return;
     }
 
+    _callId = (msg.metadata?['call_id'] ?? '').toString().trim();
+    if (_callId == null || _callId!.isEmpty) {
+      _callId = _newCallId();
+    }
+    _callInitTime = DateTime.now();
     _remoteUserId = msg.fromUserId;
+    _wasConnected = false;
+    _localCandidateTypeCounts.clear();
+    _remoteCandidateTypeCounts.clear();
+    _diagService.startCallSession(
+      callId: _callId!,
+      direction: 'incoming',
+      remoteUserId: msg.fromUserId,
+    );
     _setState(CallState.incoming);
 
     // 保存 Offer 到 metadata
@@ -212,7 +254,10 @@ class CallService {
     _wsService.sendCallSignal(
       type: WsMessageType.callRinging,
       toUserId: msg.fromUserId!,
+      metadata: {'call_id': _callId},
     );
+    _recordDiag(
+        event: 'incoming_offer_received', stage: 'signaling', important: true);
 
     // 超时自动挂断
     _startRingTimer();
@@ -271,7 +316,9 @@ class CallService {
           'sdp': answer.sdp,
           'type': answer.type,
         }),
+        metadata: {'call_id': _callId},
       );
+      _recordDiag(event: 'answer_sent', stage: 'signaling', important: true);
 
       await _onCallConnected();
       _pendingOffer = null;
@@ -290,6 +337,7 @@ class CallService {
     _wsService.sendCallSignal(
       type: WsMessageType.callReject,
       toUserId: _remoteUserId!,
+      metadata: {'call_id': _callId},
     );
 
     _endCall(CallEndReason.rejected);
@@ -304,6 +352,7 @@ class CallService {
       _wsService.sendCallSignal(
         type: WsMessageType.callHangup,
         toUserId: _remoteUserId!,
+        metadata: {'call_id': _callId},
       );
     }
     _endCall(CallEndReason.hangup);
@@ -342,6 +391,8 @@ class CallService {
 
       await _peerConnection!.setRemoteDescription(answer);
       await _flushPendingIceCandidates();
+      _recordDiag(
+          event: 'answer_received', stage: 'signaling', important: true);
 
       await _onCallConnected();
 
@@ -367,6 +418,8 @@ class CallService {
 
       final typeMatch = RegExp(r'typ (\w+)').firstMatch(candidateStr);
       final candidateType = typeMatch?.group(1) ?? 'unknown';
+      _remoteCandidateTypeCounts[candidateType] =
+          (_remoteCandidateTypeCounts[candidateType] ?? 0) + 1;
       _logger.i('[ICE] 收到远程候选: type=$candidateType, candidate=$candidateStr');
 
       // PeerConnection 还未创建（被叫方来电振铃阶段），先缓存
@@ -388,6 +441,12 @@ class CallService {
       await _peerConnection!.addCandidate(candidate);
     } catch (e) {
       _logger.e('添加 ICE 候选失败', error: e);
+      _recordDiag(
+        event: 'remote_candidate_add_failed',
+        stage: 'ice_checking',
+        important: true,
+        payload: {'error': e.toString()},
+      );
     }
   }
 
@@ -415,6 +474,11 @@ class CallService {
       _logger.d('[Call] 收到远端挂断但本地已是 idle，忽略重复事件');
       return;
     }
+    _recordDiag(
+      event: 'remote_hangup_received',
+      stage: 'signaling',
+      important: true,
+    );
     _endCall(CallEndReason.hangup);
     _logger.i('对方已挂断');
   }
@@ -422,12 +486,19 @@ class CallService {
   void _handleRinging(WsMessage msg) {
     if (_state == CallState.outgoing) {
       _setState(CallState.ringing);
+      _recordDiag(event: 'remote_ringing', stage: 'signaling');
       _logger.i('对方振铃中...');
     }
   }
 
   void _handleBusy(WsMessage msg) {
     final reason = msg.metadata?['reason'];
+    _recordDiag(
+      event: 'remote_busy_or_offline',
+      stage: 'signaling',
+      important: true,
+      payload: {'reason': reason},
+    );
     if (reason == 'offline') {
       _endCall(CallEndReason.offline);
     } else {
@@ -437,6 +508,11 @@ class CallService {
   }
 
   void _handleRejected(WsMessage msg) {
+    _recordDiag(
+      event: 'remote_rejected',
+      stage: 'signaling',
+      important: true,
+    );
     _endCall(CallEndReason.rejected);
     _logger.i('对方拒接');
   }
@@ -444,6 +520,7 @@ class CallService {
   // ============= 内部方法 =============
 
   Future<void> _createPeerConnection() async {
+    _recordDiag(event: 'pc_create_start', stage: 'call_setup');
     final resolvedIceServers = await _resolveIceServers();
     final config = {
       'iceServers': resolvedIceServers,
@@ -452,6 +529,14 @@ class CallService {
     };
 
     _peerConnection = await createPeerConnection(config);
+    _recordDiag(
+      event: 'pc_created',
+      stage: 'call_setup',
+      payload: {
+        'ice_server_count': resolvedIceServers.length,
+        'force_relay_only': AppConfig.forceRelayOnly,
+      },
+    );
     _logger.i('WebRTC ICE servers: $resolvedIceServers');
     _logger.i('[Call] force relay only: ${AppConfig.forceRelayOnly}');
 
@@ -461,6 +546,8 @@ class CallService {
       // 提取候选类型用于诊断（host / srflx / relay）
       final typeMatch = RegExp(r'typ (\w+)').firstMatch(c);
       final candidateType = typeMatch?.group(1) ?? 'unknown';
+      _localCandidateTypeCounts[candidateType] =
+          (_localCandidateTypeCounts[candidateType] ?? 0) + 1;
       _logger.i('[ICE] 本地候选: type=$candidateType, candidate=$c');
 
       if (_remoteUserId != null) {
@@ -472,6 +559,7 @@ class CallService {
             'sdpMid': candidate.sdpMid,
             'sdpMLineIndex': candidate.sdpMLineIndex,
           }),
+          metadata: {'call_id': _callId},
         );
       }
     };
@@ -479,6 +567,21 @@ class CallService {
     // ICE 收集完毕
     _peerConnection!.onIceGatheringState = (RTCIceGatheringState state) {
       _logger.i('[ICE] gathering 状态: $state');
+      final stateStr = state.toString();
+      if (stateStr.contains('Gathering')) {
+        _iceGatheringStartedAt ??= DateTime.now();
+      }
+      if (stateStr.contains('Complete')) {
+        _recordDiag(
+          event: 'ice_gathering_complete',
+          stage: 'ice_gathering',
+          payload: {
+            'gathering_ms': _elapsedMs(_iceGatheringStartedAt),
+            'local_candidate_types':
+                Map<String, int>.from(_localCandidateTypeCounts),
+          },
+        );
+      }
     };
 
     // 监听远程媒体流
@@ -498,6 +601,11 @@ class CallService {
     // 监听连接状态
     _peerConnection!.onConnectionState = (RTCPeerConnectionState state) {
       _logger.i('PeerConnection 状态: $state');
+      _recordDiag(
+        event: 'pc_state',
+        stage: 'transport',
+        payload: {'state': state.toString()},
+      );
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _disconnectTimer?.cancel();
         _disconnectTimer = null;
@@ -545,13 +653,36 @@ class CallService {
 
     _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
       _logger.i('ICE 连接状态: $state');
+      final stateStr = state.toString();
+      if (stateStr.contains('Checking')) {
+        _iceCheckingStartedAt ??= DateTime.now();
+      }
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
         _logger.i('[Call] ICE 已连通');
         _logSelectedCandidatePair();
+        _recordDiag(
+          event: 'ice_connected',
+          stage: 'ice_checking',
+          payload: {
+            'checking_ms': _elapsedMs(_iceCheckingStartedAt),
+            'remote_candidate_types':
+                Map<String, int>.from(_remoteCandidateTypeCounts),
+          },
+        );
       }
       if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
         _logger.e('[Call] ICE 连接失败！TURN 服务器可能不可达');
+        _recordDiag(
+          event: 'ice_failed',
+          stage: 'ice_checking',
+          important: true,
+          payload: {
+            'checking_ms': _elapsedMs(_iceCheckingStartedAt),
+            'remote_candidate_types':
+                Map<String, int>.from(_remoteCandidateTypeCounts),
+          },
+        );
       }
     };
   }
@@ -561,26 +692,61 @@ class CallService {
       final pc = _peerConnection;
       if (pc == null) return;
       final stats = await pc.getStats();
+      final candidateByID = <String, Map<String, dynamic>>{};
+      Map<String, dynamic>? selectedPair;
       for (final report in stats) {
         final values = report.values;
         if (values['type'] == 'candidate-pair' &&
             values['state'] == 'succeeded') {
-          _logger.i(
-              '[ICE] 选中的候选对: local=${values['localCandidateId']}, '
+          selectedPair ??= {
+            'local_candidate_id': values['localCandidateId'],
+            'remote_candidate_id': values['remoteCandidateId'],
+            'nominated': values['nominated'],
+          };
+          _logger.i('[ICE] 选中的候选对: local=${values['localCandidateId']}, '
               'remote=${values['remoteCandidateId']}, '
               'nominated=${values['nominated']}');
         }
         if (values['type'] == 'local-candidate' ||
             values['type'] == 'remote-candidate') {
-          _logger.i(
-              '[ICE] ${values['type']}: id=${values['id']}, '
+          final id = (values['id'] ?? '').toString();
+          if (id.isNotEmpty) {
+            candidateByID[id] = {
+              'type': values['type'],
+              'candidate_type': values['candidateType'],
+              'protocol': values['protocol'],
+              'address': values['address'],
+              'port': values['port'],
+            };
+          }
+          _logger.i('[ICE] ${values['type']}: id=${values['id']}, '
               'candidateType=${values['candidateType']}, '
               'protocol=${values['protocol']}, '
               'address=${values['address']}:${values['port']}');
         }
       }
+      if (selectedPair != null) {
+        final localID = (selectedPair['local_candidate_id'] ?? '').toString();
+        final remoteID = (selectedPair['remote_candidate_id'] ?? '').toString();
+        if (candidateByID.containsKey(localID)) {
+          selectedPair['local_candidate'] = candidateByID[localID];
+        }
+        if (candidateByID.containsKey(remoteID)) {
+          selectedPair['remote_candidate'] = candidateByID[remoteID];
+        }
+        _recordDiag(
+          event: 'selected_candidate_pair',
+          stage: 'ice_checking',
+          payload: selectedPair,
+        );
+      }
     } catch (e) {
       _logger.w('[ICE] 获取候选对信息失败: $e');
+      _recordDiag(
+        event: 'selected_candidate_pair_failed',
+        stage: 'ice_checking',
+        payload: {'error': e.toString()},
+      );
     }
   }
 
@@ -612,12 +778,22 @@ class CallService {
 
     _setState(CallState.connected);
     _callStartTime = DateTime.now();
+    _wasConnected = true;
+    _recordDiag(
+      event: 'call_connected',
+      stage: 'call_connected',
+      important: true,
+      payload: {
+        'setup_ms': _elapsedMs(_callInitTime),
+      },
+    );
     // 接通后再强制切一次通话音频会话，避免铃声播放器覆盖会话模式
     await _configureCallAudioSession();
     await _applyAudioRoute();
   }
 
   Future<List<Map<String, dynamic>>> _resolveIceServers() async {
+    final start = DateTime.now();
     try {
       final response = await _apiService.get('/call/turn-credentials');
       if (response.data is Map && response.data['code'] == 200) {
@@ -629,14 +805,41 @@ class CallService {
               .toList();
           if (servers.isNotEmpty) {
             _logger.i('[Call] 使用服务端下发 ICE: mode=${data['mode']}');
+            _recordDiag(
+              event: 'turn_credentials_loaded',
+              stage: 'turn_credentials',
+              payload: {
+                'mode': data['mode'],
+                'server_count': servers.length,
+                'elapsed_ms': DateTime.now().difference(start).inMilliseconds,
+              },
+            );
             return servers;
           }
         }
       }
     } catch (e) {
       _logger.w('[Call] 获取临时 TURN 凭证失败，回退本地配置: $e');
+      _recordDiag(
+        event: 'turn_credentials_failed',
+        stage: 'turn_credentials',
+        important: true,
+        payload: {
+          'error': e.toString(),
+          'elapsed_ms': DateTime.now().difference(start).inMilliseconds,
+        },
+      );
     }
 
+    _recordDiag(
+      event: 'turn_credentials_fallback',
+      stage: 'turn_credentials',
+      important: true,
+      payload: {
+        'fallback_server_count': AppConfig.iceServers.length,
+        'elapsed_ms': DateTime.now().difference(start).inMilliseconds,
+      },
+    );
     return AppConfig.iceServers;
   }
 
@@ -697,6 +900,9 @@ class CallService {
     _isSpeakerOn = false;
 
     final prevState = _state;
+    final hadConnected = _wasConnected;
+    final setupMs = _elapsedMs(_callInitTime);
+    final connectedSeconds = callDuration;
     _state = CallState.idle;
     _stateController.add(CallStateEvent(
       state: CallState.ended,
@@ -706,6 +912,39 @@ class CallService {
 
     _remoteUserId = null;
     _deactivateAudioSession();
+
+    final callId = _callId;
+    final failed = reason == CallEndReason.error ||
+        reason == CallEndReason.timeout ||
+        !hadConnected;
+    if (callId != null && callId.isNotEmpty) {
+      if (failed) {
+        _diagService.markCallFailed(callId, reason: reason.name);
+      }
+      _diagService.endCallSession(
+        callId: callId,
+        result: failed ? 'failed' : 'success',
+        summary: {
+          'reason': reason.name,
+          'prev_state': prevState.name,
+          'had_connected': hadConnected,
+          'setup_ms': setupMs,
+          'connected_seconds': connectedSeconds,
+          'local_candidate_types':
+              Map<String, int>.from(_localCandidateTypeCounts),
+          'remote_candidate_types':
+              Map<String, int>.from(_remoteCandidateTypeCounts),
+        },
+      );
+    }
+
+    _callId = null;
+    _callInitTime = null;
+    _iceGatheringStartedAt = null;
+    _iceCheckingStartedAt = null;
+    _wasConnected = false;
+    _localCandidateTypeCounts.clear();
+    _remoteCandidateTypeCounts.clear();
 
     _logger.i('通话结束: reason=$reason, prevState=$prevState');
   }
@@ -728,7 +967,36 @@ class CallService {
   void dispose() {
     _wsSub?.cancel();
     hangup();
+    unawaited(_diagService.flushNow());
     _stateController.close();
     _remoteStreamController.close();
+  }
+
+  String _newCallId() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nonce = _random.nextInt(1 << 30);
+    return '$now-$nonce';
+  }
+
+  int _elapsedMs(DateTime? startAt) {
+    if (startAt == null) return 0;
+    return DateTime.now().difference(startAt).inMilliseconds;
+  }
+
+  void _recordDiag({
+    required String event,
+    required String stage,
+    bool important = false,
+    Map<String, dynamic>? payload,
+  }) {
+    final callId = _callId;
+    if (callId == null || callId.isEmpty) return;
+    _diagService.record(
+      callId: callId,
+      event: event,
+      stage: stage,
+      important: important,
+      payload: payload,
+    );
   }
 }

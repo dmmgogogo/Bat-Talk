@@ -153,6 +153,27 @@ CREATE TABLE IF NOT EXISTS message_delivery_status (
     UNIQUE(message_id, user_id, device_id)
 );
 
+-- 创建通话诊断事件表
+CREATE TABLE IF NOT EXISTS call_diag_events (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    session_id VARCHAR(64) NOT NULL,
+    call_id VARCHAR(64) NOT NULL,
+    event VARCHAR(64) NOT NULL,
+    stage VARCHAR(64) NOT NULL,
+    ts_ms BIGINT NOT NULL,
+    app_version VARCHAR(32),
+    device_id VARCHAR(128),
+    device_model VARCHAR(128),
+    os VARCHAR(32),
+    os_version VARCHAR(128),
+    network_type VARCHAR(32),
+    public_ip_hint VARCHAR(64),
+    client_ip VARCHAR(64),
+    payload_json TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- 创建索引
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone_number);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
@@ -173,6 +194,10 @@ CREATE INDEX IF NOT EXISTS idx_messages_to_user ON messages(to_user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_message_delivery_message ON message_delivery_status(message_id);
 CREATE INDEX IF NOT EXISTS idx_message_delivery_user ON message_delivery_status(user_id);
+CREATE INDEX IF NOT EXISTS idx_call_diag_user_created ON call_diag_events(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_call_diag_call_ts ON call_diag_events(call_id, ts_ms);
+CREATE INDEX IF NOT EXISTS idx_call_diag_event_stage ON call_diag_events(event, stage);
+CREATE INDEX IF NOT EXISTS idx_call_diag_network ON call_diag_events(network_type);
 
 -- 创建触发器函数（自动更新 updated_at）
 CREATE OR REPLACE FUNCTION update_updated_at_column()

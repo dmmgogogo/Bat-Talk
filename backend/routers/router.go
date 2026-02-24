@@ -81,6 +81,7 @@ func init() {
 		// 通话路由
 		web.NSNamespace("/call",
 			web.NSRouter("/turn-credentials", &api.CallController{}, "get:GetTurnCredentials"),
+			web.NSRouter("/diag", &api.CallController{}, "post:UploadDiagnostics"),
 		),
 
 		// 好友关系路由（Phase 5 - 已实现）

@@ -50,9 +50,27 @@ class _EncryptedImageState extends State<EncryptedImage> {
     }
   }
 
+  @override
+  void didUpdateWidget(covariant EncryptedImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final imageChanged = oldWidget.imageUrl != widget.imageUrl ||
+        oldWidget.fileKey != widget.fileKey ||
+        oldWidget.fileIv != widget.fileIv;
+    if (!imageChanged) return;
+
+    _imageBytes = null;
+    _error = null;
+    _loading = _isEncrypted;
+    setState(() {});
+
+    if (_isEncrypted) {
+      _loadEncryptedImage();
+    }
+  }
+
   Future<void> _loadEncryptedImage() async {
     final resolvedUrl = AppConfig.resolveFileUrl(widget.imageUrl);
-    final cacheKey = resolvedUrl;
+    final cacheKey = '$resolvedUrl|${widget.fileKey}|${widget.fileIv}';
 
     // 检查内存缓存
     if (_memCache.containsKey(cacheKey)) {
