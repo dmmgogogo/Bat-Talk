@@ -112,8 +112,10 @@ class IncomingCallManager {
                   ),
                 ),
               );
-              // push 之后再接听（确保铃声已完全释放，不会和 WebRTC 冲突）
-              _callService.answerCall();
+              // 让通话页面先渲染首帧，再启动重任务（PeerConnection/getUserMedia），降低切页卡顿。
+              Future<void>.delayed(const Duration(milliseconds: 120), () {
+                _callService.answerCall();
+              });
             });
           });
         },

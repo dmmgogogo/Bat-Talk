@@ -74,6 +74,8 @@ class CallService {
   DateTime? _iceCheckingStartedAt;
   String? _callId;
   bool _wasConnected = false;
+  bool _audioSessionActive = false;
+  bool? _lastAppliedSpeakerState;
   final Map<String, int> _localCandidateTypeCounts = {};
   final Map<String, int> _remoteCandidateTypeCounts = {};
 
@@ -750,20 +752,24 @@ class CallService {
     }
   }
 
-  Future<void> _configureCallAudioSession() async {
+  Future<void> _configureCallAudioSession({bool force = false}) async {
+    if (_audioSessionActive && !force) return;
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.speech());
       await session.setActive(true);
+      _audioSessionActive = true;
       _logger.i('[Call] iOS/Android 音频会话已切换为通话模式');
     } catch (e) {
       _logger.w('[Call] 配置音频会话失败: $e');
     }
   }
 
-  Future<void> _applyAudioRoute() async {
+  Future<void> _applyAudioRoute({bool force = false}) async {
+    if (!force && _lastAppliedSpeakerState == _isSpeakerOn) return;
     try {
       await Helper.setSpeakerphoneOn(_isSpeakerOn);
+      _lastAppliedSpeakerState = _isSpeakerOn;
       _logger.i('[Call] audio route speaker=$_isSpeakerOn');
     } catch (e) {
       _logger.w('[Call] 设置音频路由失败: $e');
@@ -898,6 +904,7 @@ class CallService {
     _callStartTime = null;
     _isMuted = false;
     _isSpeakerOn = false;
+    _lastAppliedSpeakerState = null;
 
     final prevState = _state;
     final hadConnected = _wasConnected;
@@ -953,14 +960,17 @@ class CallService {
     try {
       final session = await AudioSession.instance;
       await session.setActive(false);
-    } catch (_) {}
+      _audioSessionActive = false;
+    } catch (_) {
+      _audioSessionActive = false;
+    }
   }
 
   /// 供 UI 在停止回铃/来电铃声后主动再次确保通话音频会话
   Future<void> ensureInCallAudioReady() async {
     if (_state != CallState.connected) return;
-    await _configureCallAudioSession();
-    await _applyAudioRoute();
+    await _configureCallAudioSession(force: true);
+    await _applyAudioRoute(force: true);
   }
 
   /// 释放资源
