@@ -8,13 +8,13 @@ import '../main.dart'; // 导入全局导航键
 import 'websocket_service.dart';
 
 /// API 服务
-/// 
+///
 /// 后端 API 规范：
 /// - HTTP 状态码通常为 200（成功发送响应）
 /// - 真正的成功/失败通过响应体中的 `code` 字段判断：
 ///   * code == 200：业务成功
 ///   * code != 200：业务失败
-/// 
+///
 /// 错误码规范：
 /// - 2201-2299: Token 相关错误（自动触发登出）
 ///   * 2201: TOKEN_INVALID (Token 无效)
@@ -24,6 +24,7 @@ class ApiService {
   late final Dio _dio;
   final Logger _logger = createLogger();
   static final ApiService _instance = ApiService._internal();
+  Future<bool>? _refreshingFuture;
 
   factory ApiService() => _instance;
 
@@ -45,7 +46,7 @@ class ApiService {
         // 自动添加 token
         final box = Hive.box(AppConfig.userBox);
         final token = box.get('token');
-        if (token != null) {
+        if (token != null && !_isRefreshRequest(options)) {
           options.headers['Authorization'] = 'Bearer $token';
         }
         // 调试日志
@@ -57,44 +58,76 @@ class ApiService {
       },
       onResponse: (response, handler) {
         // 调试日志
-        _logger.d('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
+        _logger
+            .d('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
         _logger.d('   数据: ${response.data}');
-        
+
         // 检查业务层错误（后端统一返回格式：HTTP 200 + code 字段）
         // code == 200 表示成功，code != 200 表示失败
         if (response.data is Map) {
           final data = response.data as Map;
           final code = data['code'];
-          
-          // 检测需要自动登出的错误码
           if (_shouldAutoLogout(code)) {
             _logger.w('🚨 检测到需要登出的错误: code=$code');
-            _handleTokenInvalid();
+            if (_isRefreshRequest(response.requestOptions) ||
+                (response.requestOptions.extra['authRetry'] == true)) {
+              _handleTokenInvalid();
+              return handler.next(response);
+            }
+            _retryAfterRefresh(response.requestOptions).then((retryResp) {
+              if (retryResp != null) {
+                handler.resolve(retryResp);
+              } else {
+                _handleTokenInvalid();
+                handler.next(response);
+              }
+            });
+            return;
           }
         }
-        
+
         return handler.next(response);
       },
       onError: (error, handler) {
         // 调试日志
-        _logger.e('❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
+        _logger.e(
+            '❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
         _logger.e('   信息: ${error.response?.data}');
 
-        // HTTP 401 错误
-        if (error.response?.statusCode == 401) {
+        final statusCode = error.response?.statusCode;
+        final shouldHandleByRefresh = statusCode == 401 ||
+            (error.response?.data is Map &&
+                _shouldAutoLogout((error.response?.data as Map)['code']));
+
+        // refresh 请求自身失败或已重试过，则直接登出
+        if (shouldHandleByRefresh &&
+            (_isRefreshRequest(error.requestOptions) ||
+                error.requestOptions.extra['authRetry'] == true)) {
           _handleTokenInvalid();
-        } 
-        // 检查业务层错误码
-        else if (error.response?.data is Map) {
+          return handler.next(error);
+        }
+
+        if (shouldHandleByRefresh) {
+          _retryAfterRefresh(error.requestOptions).then((retryResp) {
+            if (retryResp != null) {
+              handler.resolve(retryResp);
+            } else {
+              _handleTokenInvalid();
+              handler.next(error);
+            }
+          });
+          return;
+        } else if (error.response?.data is Map) {
+          // 检查业务层错误码（非认证错误）
           final data = error.response?.data as Map;
           final code = data['code'];
-          
+
           if (_shouldAutoLogout(code)) {
             _logger.w('🚨 检测到需要登出的错误: code=$code');
             _handleTokenInvalid();
           }
         }
-        
+
         return handler.next(error);
       },
     ));
@@ -104,16 +137,116 @@ class ApiService {
   /// 只有特定的认证错误需要清除数据并返回登录页
   bool _shouldAutoLogout(dynamic code) {
     if (code == null) return false;
-    
+
     // 需要自动登出的错误码列表
     const autoLogoutCodes = [
-      401,   // HTTP UNAUTHORIZED
-      2201,  // TOKEN_INVALID (Token 无效)
-      2202,  // TOKEN_EXPIRED (Token 已过期)
-      2203,  // TOKEN_PARSE_ERROR (Token 解析失败)
+      401, // HTTP UNAUTHORIZED
+      2201, // TOKEN_INVALID (Token 无效)
+      2202, // TOKEN_EXPIRED (Token 已过期)
+      2203, // TOKEN_PARSE_ERROR (Token 解析失败)
     ];
-    
+
     return autoLogoutCodes.contains(code);
+  }
+
+  bool _isRefreshRequest(RequestOptions options) {
+    final path = options.path.toLowerCase();
+    return path.contains('/auth/refresh-token');
+  }
+
+  Future<Response<dynamic>?> _retryAfterRefresh(
+      RequestOptions requestOptions) async {
+    final refreshed = await _refreshAccessToken();
+    if (!refreshed) return null;
+
+    final box = Hive.box(AppConfig.userBox);
+    final token = box.get('token');
+    if (token == null || token.toString().isEmpty) {
+      return null;
+    }
+
+    final headers = Map<String, dynamic>.from(requestOptions.headers);
+    headers['Authorization'] = 'Bearer $token';
+
+    final retryOptions = Options(
+      method: requestOptions.method,
+      headers: headers,
+      responseType: requestOptions.responseType,
+      contentType: requestOptions.contentType,
+      extra: {
+        ...requestOptions.extra,
+        'authRetry': true,
+      },
+      followRedirects: requestOptions.followRedirects,
+      receiveDataWhenStatusError: requestOptions.receiveDataWhenStatusError,
+      sendTimeout: requestOptions.sendTimeout,
+      receiveTimeout: requestOptions.receiveTimeout,
+      validateStatus: requestOptions.validateStatus,
+    );
+
+    return _dio.request<dynamic>(
+      requestOptions.path,
+      data: requestOptions.data,
+      queryParameters: requestOptions.queryParameters,
+      options: retryOptions,
+      cancelToken: requestOptions.cancelToken,
+      onReceiveProgress: requestOptions.onReceiveProgress,
+      onSendProgress: requestOptions.onSendProgress,
+    );
+  }
+
+  Future<bool> _refreshAccessToken() {
+    if (_refreshingFuture != null) return _refreshingFuture!;
+
+    final future = _doRefreshAccessToken();
+    _refreshingFuture = future;
+    future.whenComplete(() {
+      _refreshingFuture = null;
+    });
+    return future;
+  }
+
+  Future<bool> _doRefreshAccessToken() async {
+    try {
+      final box = Hive.box(AppConfig.userBox);
+      final refreshToken = box.get('refresh_token');
+      if (refreshToken == null || refreshToken.toString().isEmpty) {
+        _logger.w('refresh_token 不存在，无法续期');
+        return false;
+      }
+
+      final refreshDio = Dio(BaseOptions(
+        baseUrl: AppConfig.apiUrl,
+        connectTimeout: AppConfig.connectTimeout,
+        receiveTimeout: AppConfig.receiveTimeout,
+        headers: {'Content-Type': 'application/json'},
+      ));
+      final resp = await refreshDio.post(
+        '/auth/refresh-token',
+        data: {'refresh_token': refreshToken},
+      );
+
+      if (resp.data is! Map || resp.data['code'] != 200) {
+        _logger.w('续期失败: ${resp.data}');
+        return false;
+      }
+
+      final data = resp.data['data'];
+      if (data is! Map || data['token'] == null) {
+        _logger.w('续期响应缺少 token: ${resp.data}');
+        return false;
+      }
+
+      await box.put('token', data['token']);
+      if (data['expires_in'] != null) {
+        await box.put('expires_in', data['expires_in']);
+      }
+      _logger.i('access token 续期成功');
+      return true;
+    } catch (e) {
+      _logger.w('access token 续期异常: $e');
+      return false;
+    }
   }
 
   /// 处理 Token 失效（清除登录态并返回登录页）
@@ -122,15 +255,17 @@ class ApiService {
   /// 密钥按 userId 隔离存储，永不删除。
   void _handleTokenInvalid() {
     _logger.w('🚨 Token 失效，自动退出登录');
-    
+
     // 断开 WebSocket
     WebSocketService().disconnect();
-    
+
     // 只清除登录态
     final box = Hive.box(AppConfig.userBox);
     box.delete('token');
+    box.delete('refresh_token');
+    box.delete('expires_in');
     box.delete('user_id');
-    
+
     // 导航到登录页（移除所有路由栈）
     final context = navigatorKey.currentContext;
     if (context != null) {

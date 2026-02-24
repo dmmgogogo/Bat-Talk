@@ -9,6 +9,13 @@ import (
 
 var jwtSecret = []byte("your-secret-key-change-this-in-production")
 
+const (
+	// AccessTokenTTL 访问令牌有效期（前端当前未实现 refresh 流程，故适当延长）
+	AccessTokenTTL = 30 * 24 * time.Hour
+	// RefreshTokenTTL 刷新令牌有效期
+	RefreshTokenTTL = 180 * 24 * time.Hour
+)
+
 // Claims JWT 声明
 type Claims struct {
 	UserID   int64  `json:"user_id"`
@@ -18,7 +25,7 @@ type Claims struct {
 
 // GenerateToken 生成 JWT token
 func GenerateToken(userID int64, deviceID string) (string, error) {
-	expirationTime := time.Now().Add(24 * time.Hour)
+	expirationTime := time.Now().Add(AccessTokenTTL)
 	claims := &Claims{
 		UserID:   userID,
 		DeviceID: deviceID,
@@ -34,7 +41,7 @@ func GenerateToken(userID int64, deviceID string) (string, error) {
 
 // GenerateRefreshToken 生成刷新 token
 func GenerateRefreshToken(userID int64, deviceID string) (string, error) {
-	expirationTime := time.Now().Add(7 * 24 * time.Hour) // 7 天
+	expirationTime := time.Now().Add(RefreshTokenTTL)
 	claims := &Claims{
 		UserID:   userID,
 		DeviceID: deviceID,
@@ -46,6 +53,11 @@ func GenerateRefreshToken(userID int64, deviceID string) (string, error) {
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(jwtSecret)
+}
+
+// AccessTokenExpiresInSeconds 返回访问令牌有效秒数
+func AccessTokenExpiresInSeconds() int64 {
+	return int64(AccessTokenTTL / time.Second)
 }
 
 // ParseToken 解析 JWT token

@@ -128,5 +128,62 @@ class BufferedLogOutput extends LogOutput {
 /// 用法：将所有 `Logger()` 替换为 `createLogger()`
 /// 或者在构造时指定 `Logger(output: BufferedLogOutput.instance)`
 Logger createLogger() {
-  return Logger(output: BufferedLogOutput.instance);
+  return Logger(
+    printer: CompactLogPrinter(),
+    output: BufferedLogOutput.instance,
+  );
+}
+
+/// 紧凑日志格式：`YYYY-M-D HH:mm:ss [I] message`
+class CompactLogPrinter extends LogPrinter {
+  @override
+  List<String> log(LogEvent event) {
+    final now = DateTime.now();
+    final h = now.hour.toString().padLeft(2, '0');
+    final m = now.minute.toString().padLeft(2, '0');
+    final s = now.second.toString().padLeft(2, '0');
+    final ts = '${now.year}-${now.month}-${now.day} $h:$m:$s';
+    final level = _levelTag(event.level);
+    final lines = <String>[];
+
+    final text = event.message.toString();
+    for (final line in text.split('\n')) {
+      if (line.trim().isEmpty) continue;
+      lines.add('$ts [$level] $line');
+    }
+
+    if (event.error != null) {
+      lines.add('$ts [$level] error: ${event.error}');
+    }
+    if (event.stackTrace != null) {
+      for (final line in event.stackTrace.toString().split('\n')) {
+        if (line.trim().isEmpty) continue;
+        lines.add('$ts [$level] $line');
+      }
+    }
+
+    if (lines.isEmpty) {
+      lines.add('$ts [$level]');
+    }
+    return lines;
+  }
+
+  String _levelTag(Level level) {
+    switch (level) {
+      case Level.trace:
+        return 'T';
+      case Level.debug:
+        return 'D';
+      case Level.info:
+        return 'I';
+      case Level.warning:
+        return 'W';
+      case Level.error:
+        return 'E';
+      case Level.fatal:
+        return 'F';
+      default:
+        return '?';
+    }
+  }
 }

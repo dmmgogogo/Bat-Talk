@@ -248,7 +248,7 @@ func (c *AuthController) VerifySMS() {
 		UserID:       user.ID,
 		Token:        token,
 		RefreshToken: refreshToken,
-		ExpiresIn:    86400, // 24 小时
+		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
 	})
 }
 
@@ -310,7 +310,53 @@ func (c *AuthController) Login() {
 		UserID:       user.ID,
 		Token:        token,
 		RefreshToken: refreshToken,
-		ExpiresIn:    86400, // 24 小时
+		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+	})
+}
+
+// RefreshToken 刷新访问 token
+// @Title 刷新 Token
+// @Description 使用 refresh_token 换取新的 access token
+// @Param body body dto.RefreshTokenReq true "请求参数"
+// @Success 200 {object} dto.RefreshTokenResp "刷新成功响应"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 2201 {object} map[string]interface{} "refresh token 无效或过期"
+// @router /api/v1/auth/refresh-token [post]
+func (c *AuthController) RefreshToken() {
+	var req dto.RefreshTokenReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+	req.RefreshToken = strings.TrimSpace(req.RefreshToken)
+	if req.RefreshToken == "" {
+		c.Error(conf.PARAMS_ERROR, "refresh_token 不能为空")
+		return
+	}
+
+	claims, err := utils.ParseToken(req.RefreshToken)
+	if err != nil {
+		c.Error(conf.TOKEN_INVALID, "refresh token 无效或已过期")
+		return
+	}
+
+	// 用户存在性兜底校验
+	user, err := auth.GetUserByID(claims.UserID)
+	if err != nil || user == nil {
+		c.Error(conf.USER_NOT_EXIST, "用户不存在")
+		return
+	}
+
+	token, err := utils.GenerateToken(claims.UserID, claims.DeviceID)
+	if err != nil {
+		logs.Error("[RefreshToken] 生成 token 失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "刷新 token 失败")
+		return
+	}
+
+	c.Success(dto.RefreshTokenResp{
+		Token:     token,
+		ExpiresIn: utils.AccessTokenExpiresInSeconds(),
 	})
 }
 

@@ -94,6 +94,7 @@ func (c *WebSocketController) Connect() {
 func (c *WebSocketController) writeHTTPError(status int, body string) {
 	c.Ctx.Output.SetStatus(status)
 	_, _ = c.Ctx.ResponseWriter.Write([]byte(body))
+	c.StopRun()
 }
 
 // Stats 获取 WebSocket 统计信息

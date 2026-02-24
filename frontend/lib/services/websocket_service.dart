@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -139,10 +140,17 @@ class WebSocketService {
     if (_isConnected) return;
 
     final box = Hive.box(AppConfig.userBox);
-    final token = box.get('token');
-    if (token == null || token.toString().isEmpty) {
+    final cachedToken = box.get('token');
+    if (cachedToken == null || cachedToken.toString().isEmpty) {
       _logger.w('WebSocket: 未登录，跳过连接');
       return;
+    }
+    String token = cachedToken.toString();
+
+    // WebSocket 不经过 ApiService 拦截器，连接前主动续期一次，避免过期 token 重连死循环。
+    final refreshed = await _refreshAccessTokenIfNeeded(token);
+    if (refreshed != null && refreshed.isNotEmpty) {
+      token = refreshed;
     }
 
     const deviceId = AppConfig.defaultDeviceId;
@@ -330,5 +338,69 @@ class WebSocketService {
   void dispose() {
     disconnect();
     _messageController.close();
+  }
+
+  Future<String?> _refreshAccessTokenIfNeeded(String token) async {
+    if (!_isTokenExpiringSoon(token)) return null;
+
+    final box = Hive.box(AppConfig.userBox);
+    final refreshToken = box.get('refresh_token');
+    if (refreshToken == null || refreshToken.toString().isEmpty) {
+      _logger.w('WebSocket: access token 即将过期，但 refresh_token 缺失');
+      return null;
+    }
+
+    try {
+      final dio = Dio(BaseOptions(
+        baseUrl: AppConfig.apiUrl,
+        connectTimeout: AppConfig.connectTimeout,
+        receiveTimeout: AppConfig.receiveTimeout,
+        headers: {'Content-Type': 'application/json'},
+      ));
+      final resp = await dio.post(
+        '/auth/refresh-token',
+        data: {'refresh_token': refreshToken},
+      );
+      if (resp.data is! Map || resp.data['code'] != 200) {
+        _logger.w('WebSocket: access token 续期失败: ${resp.data}');
+        return null;
+      }
+
+      final data = resp.data['data'];
+      if (data is! Map || data['token'] == null) {
+        _logger.w('WebSocket: access token 续期响应异常: ${resp.data}');
+        return null;
+      }
+
+      final newToken = data['token'].toString();
+      await box.put('token', newToken);
+      if (data['expires_in'] != null) {
+        await box.put('expires_in', data['expires_in']);
+      }
+      _logger.i('WebSocket: access token 续期成功');
+      return newToken;
+    } catch (e) {
+      _logger.w('WebSocket: access token 续期异常: $e');
+      return null;
+    }
+  }
+
+  bool _isTokenExpiringSoon(String token, {int aheadSeconds = 60}) {
+    try {
+      final parts = token.split('.');
+      if (parts.length < 2) return true;
+      final payloadPart = parts[1];
+      final normalized = base64Url.normalize(payloadPart);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (payload is! Map || payload['exp'] == null) return true;
+      final exp = (payload['exp'] is int)
+          ? payload['exp'] as int
+          : int.tryParse(payload['exp'].toString());
+      if (exp == null) return true;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      return (now + aheadSeconds) >= exp;
+    } catch (_) {
+      return true;
+    }
   }
 }

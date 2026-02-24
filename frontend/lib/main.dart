@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
+import 'ui/i18n/app_text.dart';
 import 'ui/theme/app_skin.dart';
 import 'ui/theme/theme_skin_provider.dart';
 import 'ui/screens/chat/chat_screen.dart';
@@ -18,6 +20,7 @@ import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
 import 'services/call_service.dart';
+import 'services/update_service.dart';
 import 'ui/screens/call/incoming_call_overlay.dart';
 import 'utils/debug_log_buffer.dart';
 
@@ -284,6 +287,11 @@ class AuthCheck extends StatefulWidget {
 
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
+  bool _forceUpgrade = false;
+  bool _shouldPromptUpgrade = false;
+  bool _upgradePromptShown = false;
+  String _upgradeMessage = '';
+  String? _storeUrl;
 
   @override
   void initState() {
@@ -294,6 +302,12 @@ class _AuthCheckState extends State<AuthCheck> {
   Future<void> _initializeApp() async {
     final startedAt = DateTime.now();
     final logger = createLogger();
+
+    final upgradeResult = await UpdateService().checkForceUpgrade();
+    _forceUpgrade = upgradeResult.forceUpgrade;
+    _shouldPromptUpgrade = upgradeResult.updateAvailable;
+    _upgradeMessage = (upgradeResult.message ?? '').trim();
+    _storeUrl = upgradeResult.storeUrl;
 
     await _warmUpLocalNetworkPermission(logger);
 
@@ -340,6 +354,12 @@ class _AuthCheckState extends State<AuthCheck> {
     setState(() {
       _isInitializing = false;
     });
+
+    if (_shouldPromptUpgrade) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _showUpgradeDialog(force: _forceUpgrade);
+      });
+    }
 
     if (isLoggedIn) {
       // 冷启动场景：用户点击通知启动 App
@@ -396,6 +416,20 @@ class _AuthCheckState extends State<AuthCheck> {
     }
   }
 
+  Future<void> _showUpgradeDialog({required bool force}) async {
+    if (!mounted || _upgradePromptShown) return;
+    _upgradePromptShown = true;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !force,
+      builder: (_) => _UpgradeDialog(
+        force: force,
+        message: _upgradeMessage,
+        storeUrl: _storeUrl,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isInitializing) {
@@ -411,6 +445,110 @@ class _AuthCheckState extends State<AuthCheck> {
     } else {
       return const LoginScreen();
     }
+  }
+}
+
+class _UpgradeDialog extends StatelessWidget {
+  final bool force;
+  final String message;
+  final String? storeUrl;
+
+  const _UpgradeDialog({
+    required this.force,
+    required this.message,
+    required this.storeUrl,
+  });
+
+  Future<void> _openStore() async {
+    final url = storeUrl;
+    if (url == null || url.isEmpty) return;
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppText(AppLanguageNotifier.currentLanguage());
+    final title = force ? t.t('upgrade_force_title') : t.t('upgrade_title');
+    final body = message.trim().isNotEmpty
+        ? message.trim()
+        : (force ? t.t('upgrade_force_message') : t.t('upgrade_message'));
+
+    return PopScope(
+      canPop: !force,
+      child: Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF0B1224),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white10),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.42),
+                blurRadius: 24,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.system_update_alt,
+                  size: 42, color: Colors.white),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 14),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  if (!force)
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Colors.white24),
+                          foregroundColor: Colors.white70,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: Text(t.t('upgrade_later')),
+                      ),
+                    ),
+                  if (!force) const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _openStore,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF00C8FF),
+                        foregroundColor: Colors.black,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      child: Text(t.t('upgrade_now')),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
