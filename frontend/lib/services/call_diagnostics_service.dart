@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
@@ -30,6 +31,8 @@ class CallDiagnosticsService {
 
   Timer? _flushTimer;
   bool _isFlushing = false;
+  bool _uploadDisabled = false;
+  bool _uploadDisabledLogged = false;
 
   String get _os => kIsWeb ? 'web' : Platform.operatingSystem;
   String get _osVersion => kIsWeb ? 'web' : Platform.operatingSystemVersion;
@@ -157,7 +160,7 @@ class CallDiagnosticsService {
   }
 
   Future<void> _flush() async {
-    if (_isFlushing || _queue.isEmpty) return;
+    if (_isFlushing || _queue.isEmpty || _uploadDisabled) return;
     _isFlushing = true;
 
     try {
@@ -175,6 +178,20 @@ class CallDiagnosticsService {
             },
           );
           _queue.removeRange(0, count);
+        } on DioException catch (e) {
+          if (e.response?.statusCode == 404) {
+            _uploadDisabled = true;
+            _queue.clear();
+            _flushTimer?.cancel();
+            _flushTimer = null;
+            if (!_uploadDisabledLogged) {
+              _uploadDisabledLogged = true;
+              _logger.w('[CallDiag] 服务端未开启 /api/v1/call/diag（404），已停止诊断上传');
+            }
+            break;
+          }
+          _logger.w('[CallDiag] 批量上传失败，稍后重试: $e');
+          break;
         } catch (e) {
           _logger.w('[CallDiag] 批量上传失败，稍后重试: $e');
           break;
