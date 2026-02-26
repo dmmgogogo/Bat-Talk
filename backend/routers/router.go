@@ -109,6 +109,7 @@ func init() {
 			web.NSRouter("/create", &api.GroupController{}, "post:CreateGroup"),
 			web.NSRouter("/info", &api.GroupController{}, "get:GetGroup"),
 			web.NSRouter("/update", &api.GroupController{}, "put:UpdateGroup"),
+			web.NSRouter("/avatar", &api.GroupController{}, "post:UploadGroupAvatar"),
 			web.NSRouter("/delete", &api.GroupController{}, "delete:DeleteGroup"),
 			web.NSRouter("/list", &api.GroupController{}, "get:GetUserGroups"),
 			// 群组成员

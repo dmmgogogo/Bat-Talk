@@ -1,13 +1,19 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -95,7 +101,13 @@ func (c *GroupController) GetGroup() {
 		return
 	}
 
-	// 构造响应，附加动态计算的 member_count
+	// 查询当前用户在群组中的角色
+	var myRole string
+	member, _ := social.GetGroupMember(groupID, userID)
+	if member != nil {
+		myRole = string(member.Role)
+	}
+
 	groupResp := map[string]interface{}{
 		"id":           group.ID,
 		"group_name":   group.GroupName,
@@ -106,6 +118,7 @@ func (c *GroupController) GetGroup() {
 		"max_members":  group.MaxMembers,
 		"is_private":   group.IsPrivate,
 		"invite_code":  group.InviteCode,
+		"my_role":      myRole,
 		"created_at":   group.CreatedAt,
 		"updated_at":   group.UpdatedAt,
 	}
@@ -159,6 +172,101 @@ func (c *GroupController) UpdateGroup() {
 
 	c.Success(map[string]interface{}{
 		"msg": "群组信息已更新",
+	})
+}
+
+// UploadGroupAvatar 上传群组头像
+// @Title 上传群组头像
+// @Description 上传群组头像文件，返回 avatar 路径；需随后调用 update 接口更新群组 avatar 字段
+// @Param group_id formData int true "群组ID"
+// @Param avatar formData file true "头像文件"
+// @Success 200 {object} map[string]interface{} "上传成功，返回 avatar"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 403 {object} map[string]interface{} "无权限"
+// @router /api/v1/groups/avatar [post]
+func (c *GroupController) UploadGroupAvatar() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	groupID, err := c.GetInt64("group_id")
+	if err != nil || groupID <= 0 {
+		c.Error(conf.PARAMS_ERROR, "请提供群组ID")
+		return
+	}
+
+	if !social.IsGroupAdmin(groupID, userID) {
+		c.Error(conf.FORBIDDEN, "仅管理员可设置群头像")
+		return
+	}
+
+	file, header, err := c.GetFile("avatar")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "请上传头像文件")
+		return
+	}
+	defer file.Close()
+
+	const maxAvatarSize = 5 * 1024 * 1024 // 5MB
+	if header.Size <= 0 {
+		c.Error(conf.PARAMS_ERROR, "头像文件不能为空")
+		return
+	}
+	if header.Size > maxAvatarSize {
+		c.Error(conf.PARAMS_ERROR, "头像文件不能超过5MB")
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp":
+	default:
+		c.Error(conf.PARAMS_ERROR, "仅支持 jpg/jpeg/png/webp 格式")
+		return
+	}
+
+	dir := filepath.Join("uploads", "avatars", "groups")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		logs.Error("[UploadGroupAvatar] 创建目录失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建上传目录失败")
+		return
+	}
+
+	randomBytes := make([]byte, 8)
+	if _, err := rand.Read(randomBytes); err != nil {
+		logs.Error("[UploadGroupAvatar] 生成随机文件名失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "生成文件名失败")
+		return
+	}
+
+	filename := fmt.Sprintf("%d_%d_%s%s", groupID, time.Now().Unix(), hex.EncodeToString(randomBytes), ext)
+	savePath := filepath.Join(dir, filename)
+
+	dst, err := os.Create(savePath)
+	if err != nil {
+		logs.Error("[UploadGroupAvatar] 创建文件失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "保存头像失败")
+		return
+	}
+	defer dst.Close()
+
+	if _, err := io.Copy(dst, file); err != nil {
+		logs.Error("[UploadGroupAvatar] 写入文件失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "写入头像失败")
+		return
+	}
+
+	scheme := "http"
+	if c.Ctx.Request.TLS != nil || strings.EqualFold(c.Ctx.Input.Header("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	avatarPath := "/uploads/avatars/groups/" + filename
+	avatarURL := fmt.Sprintf("%s://%s%s", scheme, c.Ctx.Request.Host, avatarPath)
+
+	c.Success(map[string]interface{}{
+		"avatar": avatarURL,
 	})
 }
 

@@ -59,6 +59,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
   Uint8List? _groupKey;
+  List<Uint8List> _allGroupKeys = [];
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
@@ -84,24 +85,25 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     try {
       // 先查本地缓存
       _groupKey = await _cryptoService.getGroupKey(widget.groupId);
-      if (_groupKey != null) return;
+      if (_groupKey == null) {
+        // 本地没有，从服务器获取
+        final keyData = await GroupService().fetchGroupKey(widget.groupId);
+        if (keyData != null) {
+          final encryptedKey = keyData['encrypted_key'] as String;
+          final distributorUserId = (keyData['distributor_user_id'] as num).toInt();
+          final keyVersion = (keyData['key_version'] as num).toInt();
 
-      // 本地没有，从服务器获取
-      final keyData = await GroupService().fetchGroupKey(widget.groupId);
-      if (keyData != null) {
-        final encryptedKey = keyData['encrypted_key'] as String;
-        final distributorUserId = (keyData['distributor_user_id'] as num).toInt();
-        final keyVersion = (keyData['key_version'] as num).toInt();
-
-        final decrypted = await _cryptoService.decryptGroupKey(
-          encryptedGroupKey: encryptedKey,
-          distributorUserId: distributorUserId,
-        );
-        await _cryptoService.saveGroupKey(widget.groupId, decrypted, keyVersion);
-        _groupKey = decrypted;
+          final decrypted = await _cryptoService.decryptGroupKey(
+            encryptedGroupKey: encryptedKey,
+            distributorUserId: distributorUserId,
+          );
+          await _cryptoService.saveGroupKey(widget.groupId, decrypted, keyVersion);
+          _groupKey = decrypted;
+        }
       }
+      // 加载所有版本密钥（用于解密新旧消息）
+      _allGroupKeys = await _cryptoService.getAllGroupKeys(widget.groupId);
     } catch (e) {
-      // 密钥加载失败不阻塞界面，旧消息用 Base64 解码降级
       debugPrint('加载群密钥失败: $e');
     }
   }
@@ -127,51 +129,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 密钥轮换：成员退出/移除后，生成新密钥并分发给所有剩余成员
-  Future<void> _handleKeyRotation() async {
-    try {
-      // 只有群主/管理员执行密钥轮换
-      final group = await GroupService().getGroup(widget.groupId);
-      final currentUserId = AuthService().getCurrentUserId();
-      if (group.ownerId != currentUserId) return;
-
-      // 生成新群密钥
-      final newGroupKey = await _cryptoService.generateGroupKey();
-      final statusData = await GroupService().getGroupKeyStatus(widget.groupId);
-      final currentVersion = (statusData['key_version'] as num?)?.toInt() ?? 0;
-      final newVersion = currentVersion + 1;
-
-      // 保存到本地
-      await _cryptoService.saveGroupKey(widget.groupId, newGroupKey, newVersion);
-      setState(() => _groupKey = newGroupKey);
-
-      // 获取所有群成员并分发
-      final members = await GroupService().getGroupMembers(widget.groupId);
-      final keys = <Map<String, dynamic>>[];
-      for (final member in members) {
-        if (member.userId == currentUserId) continue;
-        try {
-          final encryptedKey = await _cryptoService.encryptGroupKeyForMember(
-            groupKey: newGroupKey,
-            memberUserId: member.userId,
-          );
-          keys.add({'user_id': member.userId, 'encrypted_key': encryptedKey});
-        } catch (e) {
-          debugPrint('加密群密钥失败: user=${member.userId}, err=$e');
-        }
-      }
-
-      if (keys.isNotEmpty) {
-        await GroupService().distributeGroupKey(
-          groupId: widget.groupId,
-          keyVersion: newVersion,
-          keys: keys,
-        );
-      }
-    } catch (e) {
-      debugPrint('密钥轮换失败: $e');
-    }
-  }
 
   void _listenGroupMessages() {
     _wsSubscription = WebSocketService().messageStream.listen((wsMsg) {
@@ -205,15 +162,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return;
       }
 
-      // 成员被移除/退出 → 触发密钥轮换
       if (wsMsg.type == WsMessageType.groupMemberRemoved) {
-        final gid = wsMsg.metadata?['group_id'];
-        if (gid != null) {
-          final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
-          if (groupId == widget.groupId) {
-            _handleKeyRotation();
-          }
-        }
         return;
       }
 
@@ -274,15 +223,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     setState(() => _isSending = true);
 
     try {
-      String encoded;
-      if (_groupKey != null) {
-        encoded = await _cryptoService.encryptGroupMessage(
-          plaintext: text,
-          groupKey: _groupKey!,
-        );
-      } else {
-        encoded = base64Encode(utf8.encode(text));
+      if (_groupKey == null) {
+        showSnackBar(context, _text.t('send_failed'));
+        return;
       }
+      final encoded = await _cryptoService.encryptGroupMessage(
+        plaintext: text,
+        groupKey: _groupKey!,
+      );
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -306,15 +254,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 加密 payload 字符串（有群密钥时 AES-GCM 加密，否则 Base64 降级）
+  /// 加密 payload 字符串（AES-256-GCM），无密钥时抛异常
   Future<String> _encryptPayload(String plaintext) async {
-    if (_groupKey != null) {
-      return await _cryptoService.encryptGroupMessage(
-        plaintext: plaintext,
-        groupKey: _groupKey!,
-      );
-    }
-    return base64Encode(utf8.encode(plaintext));
+    if (_groupKey == null) throw Exception('群密钥未就绪');
+    return await _cryptoService.encryptGroupMessage(
+      plaintext: plaintext,
+      groupKey: _groupKey!,
+    );
   }
 
   /// 发送图片消息
@@ -508,34 +454,50 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 解码群组消息内容（先尝试 AES-GCM 解密，降级到 Base64 解码）
+  /// 解码群组消息内容（AES-256-GCM 解密）
+  ///
+  /// 尝试用所有版本的群密钥解密，确保密钥轮换后旧消息仍可读。
   String _decodeMessageContent(String ciphertext) {
-    if (_groupKey != null) {
-      try {
-        // 检查是否是加密消息（JSON 含 'v' 字段）
-        final jsonStr = utf8.decode(base64Decode(ciphertext));
-        final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-        if (data.containsKey('v') && data.containsKey('iv') && data.containsKey('ciphertext')) {
-          // 同步包装异步解密（群消息解密在 UI 线程，使用缓存的 groupKey）
-          final key = encrypt_lib.Key(_groupKey!);
-          final iv = encrypt_lib.IV.fromBase64(data['iv'] as String);
+    if (_allGroupKeys.isEmpty) return ciphertext;
+
+    try {
+      final jsonStr = _extractEncryptedJson(ciphertext);
+      if (jsonStr == null) return ciphertext;
+
+      final data = jsonDecode(jsonStr) as Map<String, dynamic>;
+      if (!data.containsKey('iv') || !data.containsKey('ciphertext')) {
+        return ciphertext;
+      }
+
+      final iv = encrypt_lib.IV.fromBase64(data['iv'] as String);
+      final encrypted =
+          encrypt_lib.Encrypted.fromBase64(data['ciphertext'] as String);
+
+      // 逐个版本尝试解密（最新密钥优先）
+      for (int i = _allGroupKeys.length - 1; i >= 0; i--) {
+        try {
+          final key = encrypt_lib.Key(_allGroupKeys[i]);
           final encrypter = encrypt_lib.Encrypter(
               encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
-          final encrypted = encrypt_lib.Encrypted.fromBase64(data['ciphertext'] as String);
           return encrypter.decrypt(encrypted, iv: iv);
+        } catch (_) {
+          continue;
         }
-      } catch (_) {
-        // 非加密消息或解密失败，降级到 Base64 解码
       }
-    }
-
-    // 降级：旧版 Base64 编码消息
-    try {
-      final bytes = base64Decode(ciphertext);
-      return utf8.decode(bytes);
+      return ciphertext;
     } catch (_) {
       return ciphertext;
     }
+  }
+
+  /// 从 ciphertext 提取加密 JSON（兼容直接 JSON 和 Base64 包裹两种格式）
+  String? _extractEncryptedJson(String text) {
+    if (text.trimLeft().startsWith('{')) return text;
+    try {
+      final decoded = utf8.decode(base64Decode(text));
+      if (decoded.trimLeft().startsWith('{')) return decoded;
+    } catch (_) {}
+    return null;
   }
 
   /// 解析媒体消息的 JSON payload（Base64 → JSON）
@@ -687,15 +649,33 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     return Scaffold(
       appBar: AppBar(
         title: groupAsync.when(
-          data: (group) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          data: (group) => Row(
             children: [
-              Text(group.groupName),
-              Text(
-                text
-                    .t('groups_people_count')
-                    .replaceAll('{count}', group.memberCount.toString()),
-                style: theme.textTheme.bodySmall,
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                backgroundImage: (group.avatar != null && group.avatar!.isNotEmpty)
+                    ? NetworkImage(AppConfig.resolveFileUrl(group.avatar!))
+                    : null,
+                child: (group.avatar == null || group.avatar!.isEmpty)
+                    ? Icon(Icons.group, size: 22, color: theme.colorScheme.onSurfaceVariant)
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(group.groupName),
+                    Text(
+                      text
+                          .t('groups_people_count')
+                          .replaceAll('{count}', group.memberCount.toString()),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1403,6 +1383,211 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   // ============= 群组管理菜单 =============
 
+  bool _canEditGroup(WidgetRef ref) {
+    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
+    if (group == null) return false;
+    return group.myRole == GroupRole.owner || group.myRole == GroupRole.admin;
+  }
+
+  Future<void> _pickAndSetGroupAvatar(BuildContext screenContext) async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 800,
+      imageQuality: 85,
+    );
+    if (picked == null || !mounted) return;
+
+    try {
+      showLoadingDialog(screenContext,
+          message: _text.t('uploading_avatar'));
+      final avatarUrl = await GroupService().uploadGroupAvatar(widget.groupId, picked);
+      await GroupService().updateGroup(groupId: widget.groupId, avatar: avatarUrl);
+      if (mounted) {
+        ref.invalidate(groupDetailProvider(widget.groupId));
+        ref.read(groupListProvider.notifier).refresh();
+        Navigator.pop(screenContext);
+        showSnackBar(screenContext, _text.t('group_avatar_updated'));
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(screenContext);
+        showErrorDialog(screenContext,
+            _text.t('group_avatar_upload_failed'), e.toString());
+      }
+    }
+  }
+
+  void _showGroupInfoDialog(BuildContext screenContext) {
+    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
+    if (group == null) return;
+    final canEdit = _canEditGroup(ref);
+    final theme = Theme.of(screenContext);
+    final avatarUrl = (group.avatar != null && group.avatar!.isNotEmpty)
+        ? AppConfig.resolveFileUrl(group.avatar!)
+        : null;
+
+    showModalBottomSheet(
+      context: screenContext,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.55,
+        minChildSize: 0.3,
+        maxChildSize: 0.85,
+        expand: false,
+        builder: (_, scrollController) => SingleChildScrollView(
+          controller: scrollController,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          child: Column(
+            children: [
+              Container(
+                width: 40, height: 4,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.onSurfaceVariant.withAlpha(80),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 20),
+              CircleAvatar(
+                radius: 48,
+                backgroundColor: theme.colorScheme.primaryContainer,
+                backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl) : null,
+                child: avatarUrl == null
+                    ? Icon(Icons.group, size: 48, color: theme.colorScheme.onPrimaryContainer)
+                    : null,
+              ),
+              const SizedBox(height: 16),
+              Text(group.groupName, style: theme.textTheme.headlineSmall),
+              const SizedBox(height: 4),
+              Text(
+                _text.t('groups_people_count').replaceAll('{count}', group.memberCount.toString()),
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+              if (group.description != null && group.description!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(group.description!, style: theme.textTheme.bodyMedium, textAlign: TextAlign.center),
+              ],
+              if (group.inviteCode != null && group.inviteCode!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.link, size: 16, color: theme.colorScheme.primary),
+                    const SizedBox(width: 4),
+                    SelectableText(group.inviteCode!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 24),
+              if (canEdit) ...[
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showEditGroupDialog(screenContext);
+                  },
+                  icon: const Icon(Icons.edit, size: 18),
+                  label: Text(_text.t('group_edit_info')),
+                  style: FilledButton.styleFrom(minimumSize: const Size(double.infinity, 48)),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _pickAndSetGroupAvatar(screenContext);
+                  },
+                  icon: const Icon(Icons.image, size: 18),
+                  label: Text(_text.t('group_set_avatar')),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48)),
+                ),
+              ],
+              const SizedBox(height: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showEditGroupDialog(BuildContext screenContext) {
+    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
+    if (group == null) return;
+    final nameController = TextEditingController(text: group.groupName);
+    final descController = TextEditingController(text: group.description ?? '');
+
+    showDialog(
+      context: screenContext,
+      builder: (ctx) => AlertDialog(
+        title: Text(_text.t('group_edit_info')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: InputDecoration(
+                  labelText: _text.t('group_name_hint'),
+                  border: const OutlineInputBorder(),
+                ),
+                textCapitalization: TextCapitalization.none,
+                autofocus: true,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: descController,
+                decoration: InputDecoration(
+                  labelText: _text.t('group_description_hint'),
+                  border: const OutlineInputBorder(),
+                ),
+                maxLines: 3,
+                textCapitalization: TextCapitalization.none,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_text.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final name = nameController.text.trim();
+              final desc = descController.text.trim();
+              if (name.isEmpty) {
+                showSnackBar(ctx, _text.t('group_name_hint'));
+                return;
+              }
+              Navigator.pop(ctx);
+              try {
+                showLoadingDialog(screenContext, message: _text.t('saving'));
+                await GroupService().updateGroup(
+                  groupId: widget.groupId,
+                  groupName: name,
+                  description: desc.isEmpty ? null : desc,
+                );
+                if (mounted) {
+                  ref.invalidate(groupDetailProvider(widget.groupId));
+                  ref.read(groupListProvider.notifier).refresh();
+                  Navigator.pop(screenContext);
+                  showSnackBar(screenContext, _text.t('group_info_updated'));
+                }
+              } catch (e) {
+                if (mounted) {
+                  Navigator.pop(screenContext);
+                  showErrorDialog(screenContext, _text.t('group_info_update_failed'), e.toString());
+                }
+              }
+            },
+            child: Text(_text.t('save')),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showGroupMenu(BuildContext screenContext) {
     showModalBottomSheet(
       context: screenContext,
@@ -1414,7 +1599,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             title: Text(_text.t('group_info')),
             onTap: () {
               Navigator.pop(sheetContext);
-              showSnackBar(screenContext, _text.t('group_info_todo'));
+              _showGroupInfoDialog(screenContext);
             },
           ),
           ListTile(
@@ -1445,14 +1630,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             onTap: () {
               Navigator.pop(sheetContext);
               _showInviteDialog();
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.settings),
-            title: Text(_text.t('group_settings')),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              showSnackBar(screenContext, _text.t('group_settings_todo'));
             },
           ),
           const Divider(),

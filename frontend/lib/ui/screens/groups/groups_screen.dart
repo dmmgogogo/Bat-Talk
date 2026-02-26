@@ -8,6 +8,7 @@ import 'create_group_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../../config/app_config.dart';
 
 class GroupsScreen extends ConsumerWidget {
   const GroupsScreen({super.key});
@@ -90,7 +91,7 @@ class GroupsScreen extends ConsumerWidget {
         leading: CircleAvatar(
           backgroundColor: theme.colorScheme.secondaryContainer,
           backgroundImage: (group.avatar != null && group.avatar!.isNotEmpty)
-              ? NetworkImage(group.avatar!)
+              ? NetworkImage(AppConfig.resolveFileUrl(group.avatar!))
               : null,
           child: (group.avatar == null || group.avatar!.isEmpty)
               ? Icon(Icons.group, color: theme.colorScheme.onSecondaryContainer)

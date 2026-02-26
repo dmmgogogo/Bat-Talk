@@ -325,9 +325,29 @@ class SignalProtocolService {
   /// 保存群密钥到本地 Hive
   Future<void> saveGroupKey(int groupId, Uint8List groupKey, int keyVersion) async {
     final box = Hive.box(AppConfig.keysBox);
-    final key = '${_keyPrefix}group_key_$groupId';
+
+    // 保存到版本列表（保留所有版本用于解密旧消息）
+    final listKey = '${_keyPrefix}group_keys_$groupId';
+    final stored = box.get(listKey);
+    List<dynamic> keyList = [];
+    if (stored != null) {
+      keyList = List<dynamic>.from(jsonDecode(stored) as List);
+    }
+    // 去重：如果该版本已存在则跳过
+    final exists = keyList.any((e) => (e as Map<String, dynamic>)['version'] == keyVersion);
+    if (!exists) {
+      keyList.add({
+        'key': base64Encode(groupKey),
+        'version': keyVersion,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      await box.put(listKey, jsonEncode(keyList));
+    }
+
+    // 保存当前（最新）密钥，用于加密新消息
+    final currentKey = '${_keyPrefix}group_key_$groupId';
     await box.put(
-      key,
+      currentKey,
       jsonEncode({
         'key': base64Encode(groupKey),
         'version': keyVersion,
@@ -337,7 +357,7 @@ class SignalProtocolService {
     _logger.i('群密钥已保存: groupId=$groupId, version=$keyVersion');
   }
 
-  /// 从本地获取群密钥
+  /// 获取当前（最新）群密钥，用于加密新消息
   Future<Uint8List?> getGroupKey(int groupId) async {
     final box = Hive.box(AppConfig.keysBox);
     final key = '${_keyPrefix}group_key_$groupId';
@@ -349,6 +369,23 @@ class SignalProtocolService {
     if (keyStr == null) return null;
 
     return Uint8List.fromList(base64Decode(keyStr));
+  }
+
+  /// 获取所有版本的群密钥（用于解密新旧消息）
+  Future<List<Uint8List>> getAllGroupKeys(int groupId) async {
+    final box = Hive.box(AppConfig.keysBox);
+    final listKey = '${_keyPrefix}group_keys_$groupId';
+    final stored = box.get(listKey);
+    if (stored == null) {
+      // 兼容旧数据：只有单个 key
+      final single = await getGroupKey(groupId);
+      return single != null ? [single] : [];
+    }
+    final keyList = List<dynamic>.from(jsonDecode(stored) as List);
+    return keyList.map((e) {
+      final data = e as Map<String, dynamic>;
+      return Uint8List.fromList(base64Decode(data['key'] as String));
+    }).toList();
   }
 
   /// 获取群密钥版本
@@ -366,6 +403,7 @@ class SignalProtocolService {
   Future<void> deleteGroupKey(int groupId) async {
     final box = Hive.box(AppConfig.keysBox);
     await box.delete('${_keyPrefix}group_key_$groupId');
+    await box.delete('${_keyPrefix}group_keys_$groupId');
     _logger.i('群密钥已删除: groupId=$groupId');
   }
 

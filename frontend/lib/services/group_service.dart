@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../models/group_model.dart';
@@ -78,8 +79,9 @@ class GroupService {
   }) async {
     try {
       final response = await _apiService.put(
-        '/groups/update?group_id=$groupId',
+        '/groups/update',
         data: {
+          'group_id': groupId,
           if (groupName != null) 'group_name': groupName,
           if (description != null) 'description': description,
           if (avatar != null) 'avatar': avatar,
@@ -93,6 +95,36 @@ class GroupService {
       }
     } on DioException catch (e) {
       _logger.e('更新群组信息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 上传群组头像，返回服务端返回的 avatar URL
+  Future<String> uploadGroupAvatar(int groupId, XFile file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      final formData = FormData.fromMap({
+        'group_id': groupId,
+        'avatar': MultipartFile.fromBytes(
+          bytes,
+          filename: file.name,
+        ),
+      });
+
+      final response = await _apiService.upload('/groups/avatar', formData);
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>?;
+        final avatar = data?['avatar'] as String?;
+        if (avatar == null || avatar.isEmpty) {
+          throw Exception('服务端未返回头像地址');
+        }
+        _logger.i('群组头像上传成功');
+        return avatar;
+      } else {
+        throw Exception(response.data['msg'] ?? '上传群组头像失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('上传群组头像失败', error: e);
       throw Exception(_handleError(e));
     }
   }

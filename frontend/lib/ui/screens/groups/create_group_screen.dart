@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../providers/group_provider.dart';
+import '../../../services/group_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../theme/app_skin.dart';
@@ -16,14 +19,26 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   final _formKey = GlobalKey<FormState>();
   final _groupNameController = TextEditingController();
   final _descriptionController = TextEditingController();
-  bool _isPrivate = false;
   int _maxMembers = 500;
+  XFile? _selectedAvatar;
 
   @override
   void dispose() {
     _groupNameController.dispose();
     _descriptionController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickGroupAvatar() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 800,
+      imageQuality: 85,
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedAvatar = picked);
+    }
   }
 
   @override
@@ -52,11 +67,16 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                           CircleAvatar(
                             radius: 50,
                             backgroundColor: theme.colorScheme.primaryContainer,
-                            child: Icon(
-                              Icons.group,
-                              size: 50,
-                              color: theme.colorScheme.onPrimaryContainer,
-                            ),
+                            backgroundImage: _selectedAvatar != null
+                                ? FileImage(File(_selectedAvatar!.path))
+                                : null,
+                            child: _selectedAvatar == null
+                                ? Icon(
+                                    Icons.group,
+                                    size: 50,
+                                    color: theme.colorScheme.onPrimaryContainer,
+                                  )
+                                : null,
                           ),
                           Positioned(
                             bottom: 0,
@@ -70,10 +90,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                                   size: 18,
                                   color: theme.colorScheme.onPrimary,
                                 ),
-                                onPressed: () {
-                                  // TODO: 选择头像
-                                  showSnackBar(context, '头像功能待实现');
-                                },
+                                onPressed: _pickGroupAvatar,
                               ),
                             ),
                           ),
@@ -116,19 +133,6 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 ),
                 maxLines: 3,
                 maxLength: 500,
-              ),
-              const SizedBox(height: 16),
-
-              // 私密群组开关
-              SwitchListTile(
-                title: const Text('私密群组'),
-                subtitle: const Text('私密群组需要邀请码才能加入'),
-                value: _isPrivate,
-                onChanged: (value) {
-                  setState(() {
-                    _isPrivate = value;
-                  });
-                },
               ),
               const SizedBox(height: 16),
 
@@ -210,9 +214,20 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
             description: _descriptionController.text.trim().isNotEmpty
                 ? _descriptionController.text.trim()
                 : null,
-            isPrivate: _isPrivate,
             maxMembers: _maxMembers,
           );
+
+      bool avatarUploadFailed = false;
+      if (mounted && _selectedAvatar != null) {
+        try {
+          final avatarUrl = await GroupService().uploadGroupAvatar(groupId, _selectedAvatar!);
+          await GroupService().updateGroup(groupId: groupId, avatar: avatarUrl);
+          ref.read(groupListProvider.notifier).refresh();
+        } catch (e) {
+          debugPrint('群头像上传失败（群组已创建）: $e');
+          avatarUploadFailed = true;
+        }
+      }
 
       // 生成群密钥并保存到本地
       try {
@@ -227,7 +242,12 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       if (mounted) {
         Navigator.pop(context);
         Navigator.pop(context);
-        showSnackBar(context, '群组创建成功！群组 ID: $groupId');
+        showSnackBar(
+          context,
+          avatarUploadFailed
+              ? '群组已创建，头像上传失败可稍后在群设置中重试'
+              : '群组创建成功！群组 ID: $groupId',
+        );
       }
     } catch (e) {
       if (mounted) {
