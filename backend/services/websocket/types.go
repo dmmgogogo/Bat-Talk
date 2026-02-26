@@ -21,8 +21,11 @@ const (
 	MessageTypeFriendRequest   MessageType = "friend_request"   // 好友请求通知
 	MessageTypeFriendAccepted  MessageType = "friend_accepted" // 好友请求已接受通知
 	MessageTypeFriendRejected  MessageType = "friend_rejected"  // 好友请求已拒绝通知
-	MessageTypeGroupMessage    MessageType = "group_message"   // 群组消息通知
-	MessageTypeMessageBlocked  MessageType = "message_blocked" // 对方已屏蔽你，消息被拦截
+	MessageTypeGroupMessage         MessageType = "group_message"          // 群组消息通知
+	MessageTypeGroupMemberJoined    MessageType = "group_member_joined"    // 群组新成员加入
+	MessageTypeGroupMemberRemoved   MessageType = "group_member_removed"   // 群组成员被移除
+	MessageTypeGroupKeyDistributed  MessageType = "group_key_distributed"  // 群密钥已分发
+	MessageTypeMessageBlocked       MessageType = "message_blocked"        // 对方已屏蔽你，消息被拦截
 
 	// WebRTC 通话信令类型
 	MessageTypeCallOffer   MessageType = "call_offer"   // 通话 SDP Offer

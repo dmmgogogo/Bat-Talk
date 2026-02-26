@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/group_provider.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../theme/app_skin.dart';
 
@@ -213,9 +214,19 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
             maxMembers: _maxMembers,
           );
 
+      // 生成群密钥并保存到本地
+      try {
+        final crypto = SignalProtocolService();
+        final groupKey = await crypto.generateGroupKey();
+        const keyVersion = 1;
+        await crypto.saveGroupKey(groupId, groupKey, keyVersion);
+      } catch (e) {
+        debugPrint('群密钥生成失败（不影响群组创建）: $e');
+      }
+
       if (mounted) {
-        Navigator.pop(context); // 关闭加载对话框
-        Navigator.pop(context); // 返回群组列表
+        Navigator.pop(context);
+        Navigator.pop(context);
         showSnackBar(context, '群组创建成功！群组 ID: $groupId');
       }
     } catch (e) {

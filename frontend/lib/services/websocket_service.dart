@@ -23,7 +23,10 @@ class WsMessageType {
   static const String friendAccepted = 'friend_accepted';
   static const String friendRejected = 'friend_rejected';
   static const String groupMessage = 'group_message';
-  static const String messageBlocked = 'message_blocked'; // 对方已屏蔽你，消息被拦截
+  static const String groupMemberJoined = 'group_member_joined';
+  static const String groupMemberRemoved = 'group_member_removed';
+  static const String groupKeyDistributed = 'group_key_distributed';
+  static const String messageBlocked = 'message_blocked';
 
   // WebRTC 通话信令
   static const String callOffer = 'call_offer';

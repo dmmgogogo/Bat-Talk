@@ -1,11 +1,10 @@
 package api
 
 import (
-	"github.com/beego/beego/v2/client/orm"
-
 	"encoding/base64"
 	"time"
 
+	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 
 	"secure-chat/conf"
@@ -46,6 +45,8 @@ func (c *KeyController) UploadIdentityKey() {
 		return
 	}
 
+	fingerprint := key.ComputeKeyFingerprint(req.IdentityKey)
+
 	// 检查是否已存在该设备的身份密钥
 	var existingID int64
 	checkQuery := `SELECT id FROM identity_keys WHERE user_id = ? AND device_id = ?`
@@ -58,15 +59,13 @@ func (c *KeyController) UploadIdentityKey() {
 	}
 
 	if err == orm.ErrNoRows {
-		// 插入新的身份密钥（MySQL TEXT类型使用Base64字符串）
+		// 插入新的身份密钥
 		insertQuery := `
-			INSERT INTO identity_keys (user_id, device_id, registration_id, identity_key, is_active, created_at, updated_at)
-			VALUES (?, ?, ?, ?, true, ?, ?)
+			INSERT INTO identity_keys (user_id, device_id, registration_id, identity_key, key_fingerprint, is_active, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, true, ?, ?)
 		`
 		now := time.Now()
-		logs.Error("[UploadIdentityKey] DEBUG: userID=%d, deviceID=%s, regID=%d, key=%s, now=%v",
-			userID, req.DeviceID, req.RegistrationID, req.IdentityKey, now)
-		_, err = orm.NewOrm().Raw(insertQuery, userID, req.DeviceID, req.RegistrationID, req.IdentityKey, now, now).Exec()
+		_, err = orm.NewOrm().Raw(insertQuery, userID, req.DeviceID, req.RegistrationID, req.IdentityKey, fingerprint, now, now).Exec()
 		if err != nil {
 			logs.Error("[UploadIdentityKey]Failed to insert identity key: %v", err)
 			c.Error(conf.SERVER_ERROR, "保存身份密钥失败")
@@ -77,13 +76,16 @@ func (c *KeyController) UploadIdentityKey() {
 		c.Error(conf.SERVER_ERROR, "查询失败")
 		return
 	} else {
+		// 归档旧密钥到历史表（密钥变更时才归档）
+		key.ArchiveIdentityKey(userID, req.DeviceID)
+
 		// 更新现有身份密钥
 		updateQuery := `
 			UPDATE identity_keys 
-			SET registration_id = ?, identity_key = ?, updated_at = ?
+			SET registration_id = ?, identity_key = ?, key_fingerprint = ?, updated_at = ?
 			WHERE id = ?
 		`
-		_, err = orm.NewOrm().Raw(updateQuery, req.RegistrationID, req.IdentityKey, time.Now(), existingID).Exec()
+		_, err = orm.NewOrm().Raw(updateQuery, req.RegistrationID, req.IdentityKey, fingerprint, time.Now(), existingID).Exec()
 		if err != nil {
 			logs.Error("[UploadIdentityKey]Failed to update identity key: %v", err)
 			c.Error(conf.SERVER_ERROR, "更新身份密钥失败")
@@ -92,8 +94,9 @@ func (c *KeyController) UploadIdentityKey() {
 	}
 
 	c.Success(dto.UploadIdentityKeyResp{
-		Success: true,
-		Message: "身份密钥上传成功",
+		Success:     true,
+		Message:     "身份密钥上传成功",
+		Fingerprint: fingerprint,
 	})
 }
 
@@ -307,7 +310,6 @@ func (c *KeyController) GetPreKeyBundle() {
 		ORDER BY created_at DESC
 		LIMIT 1
 	`
-	var signedPreKeyBytes, signatureBytes []byte
 	err = orm.NewOrm().Raw(signedPreKeyQuery, contactUserID, deviceID).QueryRow(&signedPreKey)
 
 	if err != nil {
@@ -353,20 +355,66 @@ func (c *KeyController) GetPreKeyBundle() {
 	}
 	// 如果没有可用的 PreKey，preKeyData 保持为 nil（Signal Protocol 允许）
 
+	// 计算指纹（兼容旧数据：若 DB 尚未填充 fingerprint 则实时计算）
+	fingerprint := identityKey.KeyFingerprint
+	if fingerprint == "" {
+		fingerprint = key.ComputeKeyFingerprint(identityKey.IdentityKey)
+	}
+
 	// 构造 PreKey Bundle
 	bundle := dto.PreKeyBundleResp{
 		UserID:         identityKey.UserID,
 		DeviceID:       identityKey.DeviceID,
 		RegistrationID: identityKey.RegistrationID,
 		IdentityKey:    identityKey.IdentityKey,
+		KeyFingerprint: fingerprint,
 		PreKey:         preKeyData,
 	}
 
 	bundle.SignedPreKey.SignedPreKeyID = signedPreKey.SignedPreKeyID
-	bundle.SignedPreKey.PublicKey = base64.StdEncoding.EncodeToString(signedPreKeyBytes)
-	bundle.SignedPreKey.Signature = base64.StdEncoding.EncodeToString(signatureBytes)
+	bundle.SignedPreKey.PublicKey = signedPreKey.SignedPreKeyData
+	bundle.SignedPreKey.Signature = signedPreKey.Signature
 
 	c.Success(bundle)
+}
+
+// GetIdentityKeyByFingerprint 按指纹查询身份密钥（当前 + 历史）
+// @Title 按指纹查询身份密钥
+// @Description 根据密钥指纹查找对应的公钥（先查当前，再查历史）
+// @Param contact_user_id path int64 true "目标用户 ID"
+// @Param fp query string true "密钥指纹（16字符 hex）"
+// @Success 200 {object} dto.IdentityKeyByFingerprintResp
+// @Failure 404 {object} map[string]interface{} "指纹不存在"
+// @router /api/v1/keys/identity-by-fp/:contact_user_id [get]
+func (c *KeyController) GetIdentityKeyByFingerprint() {
+	if c.GetCurrentUserID() == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	contactUserID, err := c.GetInt64(":contact_user_id")
+	if err != nil || contactUserID == 0 {
+		c.Error(conf.PARAMS_ERROR, "用户 ID 无效")
+		return
+	}
+
+	fp := c.GetString("fp")
+	if fp == "" || len(fp) != 16 {
+		c.Error(conf.PARAMS_ERROR, "指纹格式无效（需 16 字符 hex）")
+		return
+	}
+
+	identityKey, err := key.GetIdentityKeyByFingerprint(contactUserID, fp)
+	if err != nil {
+		c.Error(conf.IDENTITY_KEY_NOT_FOUND, "该指纹对应的密钥不存在")
+		return
+	}
+
+	c.Success(dto.IdentityKeyByFingerprintResp{
+		UserID:      contactUserID,
+		IdentityKey: identityKey,
+		Fingerprint: fp,
+	})
 }
 
 // GetKeyStatus 获取密钥状态

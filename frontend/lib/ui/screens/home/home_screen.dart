@@ -17,6 +17,7 @@ import '../../../services/message_sound_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
+import '../../../utils/dialogs.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -177,7 +178,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ? messageId
               : int.tryParse(messageId.toString()) ?? 0;
 
-          // 构建 GroupMessage 对象插入到聊天列表
+          // 如果群组不在已加载列表中（新入群），自动刷新群组列表
+          final groupListState = ref.read(groupListProvider);
+          final knownGroups = groupListState.valueOrNull ?? [];
+          final groupKnown = knownGroups.any((g) => g.id == gid);
+          if (!groupKnown && mounted) {
+            ref.read(groupListProvider.notifier).refresh();
+            _logger.i('收到未知群组 $gid 的消息，已刷新群组列表');
+          }
+
           final newMessage = GroupMessage(
             id: mid,
             groupId: gid,
@@ -190,21 +199,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             sentAt: DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
           );
 
-          // 如果当前正在查看该群组聊天，实时插入消息
           if (wsService.activeGroupId == gid) {
             try {
               ref
                   .read(groupMessagesProvider(gid).notifier)
                   .addMessage(newMessage);
-            } catch (_) {
-              // provider 可能未激活，忽略
-            }
+            } catch (_) {}
           } else {
-            // 不在该群组聊天界面，增加未读数并播音效
             MessageSoundService().playReceiveSound();
             ref.read(groupUnreadProvider.notifier).increment(gid);
             _updateGroupUnread();
           }
+        }
+        return;
+      }
+
+      // === 群组成员变动（自己被邀请入群 / 有新成员加入 / 成员退出）===
+      if (wsMsg.type == WsMessageType.groupMemberJoined) {
+        final isSelfAdded = wsMsg.metadata?['is_self_added'] == true;
+        if (isSelfAdded && mounted) {
+          MessageSoundService().playReceiveSound();
+          await ref.read(groupListProvider.notifier).refresh();
+          final groupName =
+              wsMsg.metadata?['group_name']?.toString() ?? '';
+          if (mounted && groupName.isNotEmpty) {
+            final language = ref.read(appLanguageProvider);
+            final text = AppText(language);
+            showSnackBar(context,
+                text.t('group_invited_notify').replaceAll(
+                    '{group_name}', groupName));
+          }
+          _logger.i('收到入群通知，已刷新群组列表: $groupName');
+        }
+        return;
+      }
+
+      if (wsMsg.type == WsMessageType.groupMemberRemoved) {
+        if (mounted) {
+          ref.read(groupListProvider.notifier).refresh();
+          _logger.i('收到群组成员变动通知，已刷新群组列表');
         }
         return;
       }

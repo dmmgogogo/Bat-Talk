@@ -515,6 +515,82 @@ class GroupService {
     }
   }
 
+  // ============= 群组密钥 API =============
+
+  /// 分发群密钥给指定成员
+  Future<int> distributeGroupKey({
+    required int groupId,
+    required int keyVersion,
+    required List<Map<String, dynamic>> keys,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/groups/distribute-key',
+        data: {
+          'group_id': groupId,
+          'key_version': keyVersion,
+          'keys': keys,
+        },
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>;
+        final count = (data['distributed_count'] as num?)?.toInt() ?? 0;
+        _logger.i('群密钥分发成功: groupId=$groupId, count=$count');
+        return count;
+      } else {
+        throw Exception(response.data['msg'] ?? '分发群密钥失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('分发群密钥失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取自己的加密群密钥
+  Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async {
+    try {
+      final response = await _apiService.get(
+        '/groups/fetch-key',
+        queryParameters: {'group_id': groupId},
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'] as Map<String, dynamic>;
+        if (data['has_key'] == true) {
+          _logger.i('获取群密钥成功: groupId=$groupId');
+          return data;
+        }
+        _logger.i('群密钥不存在: groupId=$groupId');
+        return null;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取群密钥失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取群密钥失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取群密钥分发状态（哪些成员缺少密钥）
+  Future<Map<String, dynamic>> getGroupKeyStatus(int groupId) async {
+    try {
+      final response = await _apiService.get(
+        '/groups/key-status',
+        queryParameters: {'group_id': groupId},
+      );
+
+      if (response.data['code'] == 200) {
+        return response.data['data'] as Map<String, dynamic>;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取群密钥状态失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('获取群密钥状态失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
   /// 错误处理
   String _handleError(DioException error) {
     if (error.response?.data != null) {

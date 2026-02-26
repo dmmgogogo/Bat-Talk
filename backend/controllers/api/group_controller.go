@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"secure-chat/conf"
+	"secure-chat/dto"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
@@ -306,6 +307,34 @@ func (c *GroupController) JoinGroup() {
 		return
 	}
 
+	// 通知所有在线群成员：有新成员加入（用于自动分发群密钥）
+	go func() {
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		members, mErr := social.GetGroupMembers(groupID)
+		if mErr != nil {
+			return
+		}
+		for _, member := range members {
+			if member.UserID == userID {
+				continue
+			}
+			wsMsg := &websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeGroupMemberJoined,
+				ToUserID:   member.UserID,
+				FromUserID: userID,
+				Timestamp:  time.Now().Unix(),
+				Metadata: map[string]interface{}{
+					"group_id":     groupID,
+					"new_user_id":  userID,
+				},
+			}
+			hub.SendToUser(wsMsg)
+		}
+	}()
+
 	c.Success(map[string]interface{}{
 		"msg":      "已加入群组",
 		"group_id": groupID,
@@ -349,6 +378,35 @@ func (c *GroupController) LeaveGroup() {
 		c.Error(conf.SERVER_ERROR, "退出群组失败")
 		return
 	}
+
+	// 清理该成员的群密钥
+	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, userID)
+
+	// 通知在线群成员：有成员退出（用于触发密钥轮换）
+	go func() {
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		members, mErr := social.GetGroupMembers(req.GroupID)
+		if mErr != nil {
+			return
+		}
+		for _, member := range members {
+			wsMsg := &websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeGroupMemberRemoved,
+				ToUserID:   member.UserID,
+				FromUserID: userID,
+				Timestamp:  time.Now().Unix(),
+				Metadata: map[string]interface{}{
+					"group_id":      req.GroupID,
+					"removed_user_id": userID,
+					"reason":        "left",
+				},
+			}
+			hub.SendToUser(wsMsg)
+		}
+	}()
 
 	c.Success(map[string]interface{}{
 		"msg": "已退出群组",
@@ -407,8 +465,9 @@ func (c *GroupController) GetGroupMembers() {
 // @router /api/v1/groups/invite [post]
 func (c *GroupController) InviteMember() {
 	var req struct {
-		GroupID int64 `json:"group_id" valid:"Required"`
-		UserID  int64 `json:"user_id" valid:"Required"`
+		GroupID int64   `json:"group_id" valid:"Required"`
+		UserID  int64   `json:"user_id"`
+		UserIDs []int64 `json:"user_ids"`
 	}
 
 	if err := c.ParseJson(&req); err != nil {
@@ -422,22 +481,77 @@ func (c *GroupController) InviteMember() {
 		return
 	}
 
-	// 检查是否是群组成员（或管理员，根据需求调整）
 	if !social.IsGroupMember(req.GroupID, userID) {
 		c.Error(conf.FORBIDDEN, "无权邀请成员")
 		return
 	}
 
-	// 添加成员
-	err := social.AddGroupMember(req.GroupID, req.UserID, social.RoleMember, "")
-	if err != nil {
-		logs.Error("[GroupController] 邀请成员失败: %v", err)
-		c.Error(conf.SERVER_ERROR, "邀请成员失败")
+	// 兼容单个和批量邀请
+	inviteIDs := req.UserIDs
+	if len(inviteIDs) == 0 && req.UserID > 0 {
+		inviteIDs = []int64{req.UserID}
+	}
+	if len(inviteIDs) == 0 {
+		c.Error(conf.PARAMS_ERROR, "请提供要邀请的用户")
 		return
 	}
 
+	successCount := 0
+	var addedUserIDs []int64
+	for _, inviteeID := range inviteIDs {
+		if social.IsGroupMember(req.GroupID, inviteeID) {
+			continue
+		}
+		err := social.AddGroupMember(req.GroupID, inviteeID, social.RoleMember, "")
+		if err != nil {
+			logs.Error("[GroupController] 邀请成员失败: user=%d, err=%v", inviteeID, err)
+			continue
+		}
+		successCount++
+		addedUserIDs = append(addedUserIDs, inviteeID)
+	}
+
+	// 通知所有在线群成员（包括新成员自己，让新成员客户端刷新群组列表）
+	if len(addedUserIDs) > 0 {
+		go func() {
+			hub := websocket.GetHub()
+			if hub == nil {
+				return
+			}
+			members, mErr := social.GetGroupMembers(req.GroupID)
+			if mErr != nil {
+				return
+			}
+			newIDSet := make(map[int64]bool, len(addedUserIDs))
+			for _, id := range addedUserIDs {
+				newIDSet[id] = true
+			}
+			groupName := ""
+			if g, err := social.GetGroupByID(req.GroupID); err == nil {
+				groupName = g.GroupName
+			}
+			for _, member := range members {
+				wsMsg := &websocket.WebSocketMessage{
+					Type:       websocket.MessageTypeGroupMemberJoined,
+					ToUserID:   member.UserID,
+					FromUserID: userID,
+					Timestamp:  time.Now().Unix(),
+					Metadata: map[string]interface{}{
+						"group_id":       req.GroupID,
+						"group_name":     groupName,
+						"new_user_ids":   addedUserIDs,
+						"is_self_added":  newIDSet[member.UserID],
+					},
+				}
+				hub.SendToUser(wsMsg)
+			}
+		}()
+	}
+
 	c.Success(map[string]interface{}{
-		"msg": "已邀请成员加入群组",
+		"msg":           fmt.Sprintf("已邀请 %d 位成员加入群组", successCount),
+		"success_count": successCount,
+		"added_user_ids": addedUserIDs,
 	})
 }
 
@@ -480,6 +594,35 @@ func (c *GroupController) RemoveMember() {
 		c.Error(conf.SERVER_ERROR, "移除成员失败")
 		return
 	}
+
+	// 清理被移除成员的群密钥
+	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, req.UserID)
+
+	// 通知在线群成员：有成员被移除（用于触发密钥轮换）
+	go func() {
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		members, mErr := social.GetGroupMembers(req.GroupID)
+		if mErr != nil {
+			return
+		}
+		for _, member := range members {
+			wsMsg := &websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeGroupMemberRemoved,
+				ToUserID:   member.UserID,
+				FromUserID: userID,
+				Timestamp:  time.Now().Unix(),
+				Metadata: map[string]interface{}{
+					"group_id":        req.GroupID,
+					"removed_user_id": req.UserID,
+					"reason":          "kicked",
+				},
+			}
+			hub.SendToUser(wsMsg)
+		}
+	}()
 
 	c.Success(map[string]interface{}{
 		"msg": "已移除群组成员",
@@ -921,5 +1064,149 @@ func (c *GroupController) MarkAllGroupMessagesRead() {
 
 	c.Success(map[string]interface{}{
 		"updated_count": count,
+	})
+}
+
+// DistributeGroupKey 分发群组加密密钥
+// 群成员通过 ECDH 加密群密钥后上传，供目标成员拉取
+// @router /api/v1/groups/distribute-key [post]
+func (c *GroupController) DistributeGroupKey() {
+	var req dto.DistributeGroupKeyReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	if !social.IsGroupMember(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+
+	if len(req.Keys) == 0 {
+		c.Error(conf.PARAMS_ERROR, "密钥列表不能为空")
+		return
+	}
+
+	successCount := 0
+	for _, k := range req.Keys {
+		if k.UserID == 0 || k.EncryptedKey == "" {
+			continue
+		}
+		if !social.IsGroupMember(req.GroupID, k.UserID) {
+			logs.Warn("[GroupKey] 跳过非群成员: group=%d, user=%d", req.GroupID, k.UserID)
+			continue
+		}
+		err := social.SaveGroupEncryptedKey(req.GroupID, k.UserID, userID, k.EncryptedKey, req.KeyVersion)
+		if err != nil {
+			logs.Error("[GroupKey] 保存密钥失败: group=%d, user=%d, err=%v", req.GroupID, k.UserID, err)
+			continue
+		}
+		successCount++
+
+		// 通过 WebSocket 通知对方密钥已就绪
+		hub := websocket.GetHub()
+		if hub != nil {
+			wsMsg := &websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeGroupKeyDistributed,
+				ToUserID:   k.UserID,
+				FromUserID: userID,
+				Timestamp:  time.Now().Unix(),
+				Metadata: map[string]interface{}{
+					"group_id":    req.GroupID,
+					"key_version": req.KeyVersion,
+				},
+			}
+			hub.SendToUser(wsMsg)
+		}
+	}
+
+	c.Success(map[string]interface{}{
+		"distributed_count": successCount,
+	})
+}
+
+// FetchGroupKey 获取自己的加密群密钥
+// @router /api/v1/groups/fetch-key [get]
+func (c *GroupController) FetchGroupKey() {
+	groupID, err := c.GetInt64("group_id")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	if !social.IsGroupMember(groupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+
+	record, err := social.GetGroupEncryptedKey(groupID, userID)
+	if err != nil {
+		logs.Error("[GroupKey] 获取群密钥失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取群密钥失败")
+		return
+	}
+	if record == nil {
+		c.Success(map[string]interface{}{
+			"has_key": false,
+		})
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"has_key":             true,
+		"encrypted_key":      record.EncryptedKey,
+		"distributor_user_id": record.DistributorUserID,
+		"key_version":        record.KeyVersion,
+	})
+}
+
+// GetGroupKeyStatus 获取群密钥分发状态
+// 返回哪些成员尚未收到密钥（供分发者知道需要分发给谁）
+// @router /api/v1/groups/key-status [get]
+func (c *GroupController) GetGroupKeyStatus() {
+	groupID, err := c.GetInt64("group_id")
+	if err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	if !social.IsGroupMember(groupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+
+	version, err := social.GetGroupKeyVersion(groupID)
+	if err != nil {
+		c.Error(conf.SERVER_ERROR, "获取密钥版本失败")
+		return
+	}
+
+	membersWithoutKey, err := social.GetMembersWithoutKey(groupID)
+	if err != nil {
+		c.Error(conf.SERVER_ERROR, "获取缺少密钥成员失败")
+		return
+	}
+
+	c.Success(map[string]interface{}{
+		"key_version":         version,
+		"members_without_key": membersWithoutKey,
 	})
 }

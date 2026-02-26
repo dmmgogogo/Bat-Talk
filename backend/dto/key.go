@@ -11,8 +11,9 @@ type UploadIdentityKeyReq struct {
 
 // UploadIdentityKeyResp 上传身份密钥响应
 type UploadIdentityKeyResp struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
+	Success     bool   `json:"success"`
+	Message     string `json:"message"`
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // ============= PreKeys 批量上传 =============
@@ -71,7 +72,8 @@ type PreKeyBundleResp struct {
 	UserID         int64  `json:"user_id"`
 	DeviceID       string `json:"device_id"`
 	RegistrationID int32  `json:"registration_id"`
-	IdentityKey    string `json:"identity_key"` // Base64
+	IdentityKey    string `json:"identity_key"`    // Base64
+	KeyFingerprint string `json:"key_fingerprint"` // SHA-256 前 8 字节 hex
 
 	// 签名 PreKey
 	SignedPreKey struct {
@@ -85,6 +87,15 @@ type PreKeyBundleResp struct {
 		PreKeyID  int32  `json:"prekey_id"`
 		PublicKey string `json:"public_key"` // Base64
 	} `json:"prekey,omitempty"`
+}
+
+// ============= 按指纹查询密钥 =============
+
+// IdentityKeyByFingerprintResp 按指纹查询密钥响应
+type IdentityKeyByFingerprintResp struct {
+	UserID      int64  `json:"user_id"`
+	IdentityKey string `json:"identity_key"`    // Base64
+	Fingerprint string `json:"key_fingerprint"` // 请求的指纹
 }
 
 // ============= 密钥统计 =============

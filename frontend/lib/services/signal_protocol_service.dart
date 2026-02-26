@@ -81,19 +81,22 @@ class SignalProtocolService {
     }
   }
 
-  /// 加密消息（AES-256-GCM）
+  /// 加密消息（AES-256-GCM + 密钥指纹）
+  ///
+  /// v2 格式在密文中嵌入双方密钥指纹 (sfp/rfp)，
+  /// 解密时可据此查找历史密钥，解决对方换密钥后旧消息无法解密的问题。
   Future<String> encryptMessage({
     required String plaintext,
     required int recipientUserId,
     String? recipientDeviceId,
   }) async {
     try {
-      final sessionKey = await _getOrCreateSessionKey(
-        recipientUserId,
-        recipientDeviceId ?? AppConfig.defaultDeviceId,
+      final deviceId = recipientDeviceId ?? AppConfig.defaultDeviceId;
+      final ecdhResult = await _performECDHWithFingerprints(
+        recipientUserId, deviceId,
       );
 
-      final key = encrypt_lib.Key(sessionKey);
+      final key = encrypt_lib.Key(ecdhResult.sessionKey);
       final iv = encrypt_lib.IV.fromSecureRandom(16);
       final encrypter = encrypt_lib.Encrypter(
           encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
@@ -101,8 +104,11 @@ class SignalProtocolService {
       final encrypted = encrypter.encrypt(plaintext, iv: iv);
 
       final result = {
+        'v': 2,
         'iv': iv.base64,
         'ciphertext': encrypted.base64,
+        'sfp': ecdhResult.myFingerprint,
+        'rfp': ecdhResult.theirFingerprint,
       };
 
       return base64Encode(utf8.encode(jsonEncode(result)));
@@ -113,11 +119,12 @@ class SignalProtocolService {
   }
 
   /// 解密消息（AES-256-GCM）
-  /// 失败时直接抛出异常
+  ///
+  /// 支持两种格式：
+  /// - v2（有 sfp/rfp）: 根据密钥指纹查找正确的公钥，精确解密
+  /// - v1（无指纹）: 向后兼容，使用对方当前公钥尝试解密
   ///
   /// [contactUserId] 必须是聊天对方的 userId（不是消息的 senderUserId）
-  /// 因为 ECDH 密钥是基于 "我" 和 "对方" 的密钥对派生的，
-  /// 无论消息是我发的还是对方发的，解密都需要使用同一个会话密钥。
   Future<String> decryptMessage({
     required String encryptedContent,
     required int contactUserId,
@@ -127,7 +134,6 @@ class SignalProtocolService {
       throw ArgumentError('加密内容为空，无法解密');
     }
 
-    // 解析加密数据
     final Map<String, dynamic> decoded;
     try {
       decoded = jsonDecode(utf8.decode(base64Decode(encryptedContent)))
@@ -143,23 +149,224 @@ class SignalProtocolService {
       throw const FormatException('加密数据缺少必要字段');
     }
 
-    // 通过 ECDH 派生会话密钥（本地计算，不请求服务器密钥）
-    // 使用 contactUserId（对方的 ID），确保加密和解密使用同一个密钥
     final deviceId = contactDeviceId ?? AppConfig.defaultDeviceId;
-    final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
+    final version = decoded['v'] as int? ?? 1;
 
+    if (version >= 2) {
+      // v2: 使用指纹精确查找密钥
+      return _decryptWithFingerprint(
+        decoded, contactUserId, deviceId, ivBase64, ciphertextBase64,
+      );
+    }
+
+    // v1 向后兼容：使用对方当前公钥
+    final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
     try {
       return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
     } catch (e) {
-      // 解密失败：可能是缓存的 session key 过期（对方更换了密钥对）
-      // 清除缓存 → 重新 ECDH 派生 → 再试一次
-      _logger
-          .w('解密失败，尝试重新派生 session key: contactUser=$contactUserId, error=$e');
+      _logger.w('v1 解密失败，重试: contact=$contactUserId, error=$e');
       await _deleteSessionKey(contactUserId, deviceId);
       final freshKey = await _performECDH(contactUserId, deviceId);
       await _saveSessionKey(contactUserId, deviceId, freshKey);
       return _doDecrypt(freshKey, ivBase64, ciphertextBase64);
     }
+  }
+
+  /// v2 解密：根据指纹查找对方在加密时使用的公钥
+  Future<String> _decryptWithFingerprint(
+    Map<String, dynamic> decoded,
+    int contactUserId,
+    String deviceId,
+    String ivBase64,
+    String ciphertextBase64,
+  ) async {
+    final sfp = decoded['sfp'] as String?;
+    final rfp = decoded['rfp'] as String?;
+
+    if (sfp == null || rfp == null) {
+      throw const FormatException('v2 消息缺少指纹字段');
+    }
+
+    // 判断对方的指纹：我的指纹匹配 sfp 则对方是 rfp，反之亦然
+    final myFingerprint = await _getMyKeyFingerprint();
+    String contactFingerprint;
+    if (sfp == myFingerprint) {
+      contactFingerprint = rfp;
+    } else if (rfp == myFingerprint) {
+      contactFingerprint = sfp;
+    } else {
+      // 都不匹配 → 我自己的密钥也变了，只能用当前密钥兜底
+      _logger.w('v2 解密: 双方指纹均不匹配我的当前指纹, 尝试兜底');
+      final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
+      return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+    }
+
+    // 按指纹查找对应的 session key
+    final cacheKey = '${contactUserId}_${deviceId}_$contactFingerprint';
+    final cachedKey = await _getFingerprintSessionKey(cacheKey);
+    if (cachedKey != null) {
+      try {
+        return _doDecrypt(cachedKey, ivBase64, ciphertextBase64);
+      } catch (_) {
+        await _deleteFingerprintSessionKey(cacheKey);
+      }
+    }
+
+    // 缓存未命中或失败：按指纹从服务器获取对方公钥 → ECDH
+    final sessionKey = await _performECDHByFingerprint(
+      contactUserId, deviceId, contactFingerprint,
+    );
+    await _saveFingerprintSessionKey(cacheKey, sessionKey);
+    return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+  }
+
+  // ============= 群组密钥加密 =============
+
+  /// 生成随机 AES-256 群组密钥（32 字节）
+  Future<Uint8List> generateGroupKey() async {
+    final keyPair = await _x25519.newKeyPair();
+    final bytes = await keyPair.extractPrivateKeyBytes();
+    return Uint8List.fromList(bytes);
+  }
+
+  /// 加密群组密钥（用 ECDH 为指定成员加密）
+  /// 返回 Base64 编码的加密密钥
+  Future<String> encryptGroupKeyForMember({
+    required Uint8List groupKey,
+    required int memberUserId,
+    String? memberDeviceId,
+  }) async {
+    final sessionKey = await _getOrCreateSessionKey(
+      memberUserId,
+      memberDeviceId ?? AppConfig.defaultDeviceId,
+    );
+
+    final key = encrypt_lib.Key(sessionKey);
+    final iv = encrypt_lib.IV.fromSecureRandom(16);
+    final encrypter = encrypt_lib.Encrypter(
+        encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
+
+    final encrypted = encrypter.encrypt(
+      base64Encode(groupKey),
+      iv: iv,
+    );
+
+    final result = {
+      'iv': iv.base64,
+      'ciphertext': encrypted.base64,
+    };
+    return base64Encode(utf8.encode(jsonEncode(result)));
+  }
+
+  /// 解密群组密钥（用 ECDH 从分发者处解密）
+  /// 返回 AES-256 群密钥（32 字节）
+  Future<Uint8List> decryptGroupKey({
+    required String encryptedGroupKey,
+    required int distributorUserId,
+    String? distributorDeviceId,
+  }) async {
+    final decoded = jsonDecode(
+      utf8.decode(base64Decode(encryptedGroupKey)),
+    ) as Map<String, dynamic>;
+
+    final ivBase64 = decoded['iv'] as String;
+    final ciphertextBase64 = decoded['ciphertext'] as String;
+
+    final deviceId = distributorDeviceId ?? AppConfig.defaultDeviceId;
+    final sessionKey = await _getOrCreateSessionKey(distributorUserId, deviceId);
+
+    final decrypted = _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+    return Uint8List.fromList(base64Decode(decrypted));
+  }
+
+  /// 使用群密钥加密消息（AES-256-GCM）
+  Future<String> encryptGroupMessage({
+    required String plaintext,
+    required Uint8List groupKey,
+  }) async {
+    final key = encrypt_lib.Key(groupKey);
+    final iv = encrypt_lib.IV.fromSecureRandom(16);
+    final encrypter = encrypt_lib.Encrypter(
+        encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
+
+    final encrypted = encrypter.encrypt(plaintext, iv: iv);
+
+    final result = {
+      'iv': iv.base64,
+      'ciphertext': encrypted.base64,
+      'v': 1, // 加密版本标记，区分旧版 Base64 消息
+    };
+    return base64Encode(utf8.encode(jsonEncode(result)));
+  }
+
+  /// 使用群密钥解密消息（AES-256-GCM）
+  Future<String> decryptGroupMessage({
+    required String encryptedContent,
+    required Uint8List groupKey,
+  }) async {
+    if (encryptedContent.isEmpty) {
+      throw ArgumentError('加密内容为空');
+    }
+
+    final decoded = jsonDecode(
+      utf8.decode(base64Decode(encryptedContent)),
+    ) as Map<String, dynamic>;
+
+    final ivBase64 = decoded['iv'] as String?;
+    final ciphertextBase64 = decoded['ciphertext'] as String?;
+
+    if (ivBase64 == null || ciphertextBase64 == null) {
+      throw const FormatException('加密数据缺少必要字段');
+    }
+
+    return _doDecrypt(groupKey, ivBase64, ciphertextBase64);
+  }
+
+  /// 保存群密钥到本地 Hive
+  Future<void> saveGroupKey(int groupId, Uint8List groupKey, int keyVersion) async {
+    final box = Hive.box(AppConfig.keysBox);
+    final key = '${_keyPrefix}group_key_$groupId';
+    await box.put(
+      key,
+      jsonEncode({
+        'key': base64Encode(groupKey),
+        'version': keyVersion,
+        'created_at': DateTime.now().toIso8601String(),
+      }),
+    );
+    _logger.i('群密钥已保存: groupId=$groupId, version=$keyVersion');
+  }
+
+  /// 从本地获取群密钥
+  Future<Uint8List?> getGroupKey(int groupId) async {
+    final box = Hive.box(AppConfig.keysBox);
+    final key = '${_keyPrefix}group_key_$groupId';
+    final stored = box.get(key);
+    if (stored == null) return null;
+
+    final data = jsonDecode(stored) as Map<String, dynamic>;
+    final keyStr = data['key'] as String?;
+    if (keyStr == null) return null;
+
+    return Uint8List.fromList(base64Decode(keyStr));
+  }
+
+  /// 获取群密钥版本
+  Future<int> getGroupKeyVersion(int groupId) async {
+    final box = Hive.box(AppConfig.keysBox);
+    final key = '${_keyPrefix}group_key_$groupId';
+    final stored = box.get(key);
+    if (stored == null) return 0;
+
+    final data = jsonDecode(stored) as Map<String, dynamic>;
+    return (data['version'] as num?)?.toInt() ?? 0;
+  }
+
+  /// 删除群密钥（退群时调用）
+  Future<void> deleteGroupKey(int groupId) async {
+    final box = Hive.box(AppConfig.keysBox);
+    await box.delete('${_keyPrefix}group_key_$groupId');
+    _logger.i('群密钥已删除: groupId=$groupId');
   }
 
   // ============= 核心 ECDH 密钥交换 =============
@@ -237,6 +444,141 @@ class SignalProtocolService {
     }
   }
 
+  /// 执行 ECDH 并返回双方指纹（加密时使用）
+  Future<_ECDHResult> _performECDHWithFingerprints(
+      int contactUserId, String contactDeviceId) async {
+    final myKeyPair = await _getOrCreateKeyPair();
+    final myPublicKey = await myKeyPair.extractPublicKey();
+    final myFingerprint = _computeFingerprint(myPublicKey.bytes);
+
+    final bundle = await _keyService.getPreKeyBundle(
+      contactUserId,
+      deviceId: contactDeviceId,
+    );
+    final theirPublicKeyBytes =
+        base64Decode(bundle['identity_key'] as String);
+    final theirFingerprint =
+        (bundle['key_fingerprint'] as String?) ??
+        _computeFingerprint(theirPublicKeyBytes);
+    final theirPublicKey =
+        SimplePublicKey(theirPublicKeyBytes, type: KeyPairType.x25519);
+
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: myKeyPair,
+      remotePublicKey: theirPublicKey,
+    );
+
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final derivedKey = await hkdf.deriveKey(
+      secretKey: sharedSecret,
+      nonce: <int>[],
+      info: utf8.encode('SecureChat-SessionKey-v1'),
+    );
+
+    final keyBytes = Uint8List.fromList(await derivedKey.extractBytes());
+
+    // 同时更新常规 session key 缓存
+    await _saveSessionKey(contactUserId, contactDeviceId, keyBytes);
+
+    return _ECDHResult(
+      sessionKey: keyBytes,
+      myFingerprint: myFingerprint,
+      theirFingerprint: theirFingerprint,
+    );
+  }
+
+  /// 按指纹执行 ECDH（解密历史消息时使用）
+  Future<Uint8List> _performECDHByFingerprint(
+      int contactUserId, String contactDeviceId, String fingerprint) async {
+    final myKeyPair = await _getOrCreateKeyPair();
+
+    // 先尝试当前公钥
+    try {
+      final bundle = await _keyService.getPreKeyBundle(
+        contactUserId,
+        deviceId: contactDeviceId,
+      );
+      final currentFp =
+          (bundle['key_fingerprint'] as String?) ??
+          _computeFingerprint(base64Decode(bundle['identity_key'] as String));
+
+      if (currentFp == fingerprint) {
+        _logger.d('指纹匹配当前密钥: contact=$contactUserId, fp=$fingerprint');
+        return _doECDH(myKeyPair, base64Decode(bundle['identity_key'] as String));
+      }
+    } catch (e) {
+      _logger.w('获取当前 bundle 失败，跳过: $e');
+    }
+
+    // 当前密钥不匹配 → 从服务器查询历史密钥
+    _logger.i('按指纹查找历史密钥: contact=$contactUserId, fp=$fingerprint');
+    final identityKeyBase64 = await _keyService.getIdentityKeyByFingerprint(
+      contactUserId,
+      fingerprint: fingerprint,
+    );
+    return _doECDH(myKeyPair, base64Decode(identityKeyBase64));
+  }
+
+  /// 纯 ECDH 计算（给定我的密钥对和对方公钥字节）
+  Future<Uint8List> _doECDH(SimpleKeyPair myKeyPair, List<int> theirPublicKeyBytes) async {
+    final theirPublicKey =
+        SimplePublicKey(theirPublicKeyBytes, type: KeyPairType.x25519);
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: myKeyPair,
+      remotePublicKey: theirPublicKey,
+    );
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final derivedKey = await hkdf.deriveKey(
+      secretKey: sharedSecret,
+      nonce: <int>[],
+      info: utf8.encode('SecureChat-SessionKey-v1'),
+    );
+    return Uint8List.fromList(await derivedKey.extractBytes());
+  }
+
+  /// 计算公钥指纹：SHA-256 前 8 字节的 hex（与后端 ComputeKeyFingerprint 一致）
+  String _computeFingerprint(List<int> publicKeyBytes) {
+    final hash = crypto.sha256.convert(publicKeyBytes);
+    final first8 = hash.bytes.sublist(0, 8);
+    return first8.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  /// 获取我的当前密钥指纹
+  Future<String> _getMyKeyFingerprint() async {
+    final keyPair = await _getOrCreateKeyPair();
+    final publicKey = await keyPair.extractPublicKey();
+    return _computeFingerprint(publicKey.bytes);
+  }
+
+  // ============= 指纹 Session Key 缓存 =============
+
+  /// 按指纹缓存的 session key（用于解密历史消息）
+  Future<Uint8List?> _getFingerprintSessionKey(String cacheKey) async {
+    final box = Hive.box(AppConfig.sessionsBox);
+    final key = '${_keyPrefix}fp_$cacheKey';
+    final data = box.get(key);
+    if (data == null) return null;
+    final parsed = jsonDecode(data) as Map<String, dynamic>;
+    final keyStr = parsed['sessionKey'] as String?;
+    if (keyStr == null) return null;
+    final keyBytes = base64Decode(keyStr);
+    return keyBytes.length == 32 ? Uint8List.fromList(keyBytes) : null;
+  }
+
+  Future<void> _saveFingerprintSessionKey(String cacheKey, Uint8List sessionKey) async {
+    final box = Hive.box(AppConfig.sessionsBox);
+    final key = '${_keyPrefix}fp_$cacheKey';
+    await box.put(key, jsonEncode({
+      'sessionKey': base64Encode(sessionKey),
+      'created_at': DateTime.now().toIso8601String(),
+    }));
+  }
+
+  Future<void> _deleteFingerprintSessionKey(String cacheKey) async {
+    final box = Hive.box(AppConfig.sessionsBox);
+    await box.delete('${_keyPrefix}fp_$cacheKey');
+  }
+
   // ============= 本地密钥缓存 =============
 
   /// 从本地获取缓存的会话密钥（按 userId 隔离）
@@ -288,13 +630,19 @@ class SignalProtocolService {
     await box.delete(key);
   }
 
-  /// 清除当前用户的所有 session key 缓存
+  /// 清除当前用户的常规 session key 缓存（不清除指纹缓存）
   /// 登录时调用，确保下次通信使用最新的 ECDH 派生
+  /// 指纹缓存 (fp_ 前缀) 保留，用于解密历史消息
   Future<void> _clearUserSessionCache() async {
     final box = Hive.box(AppConfig.sessionsBox);
     final prefix = _keyPrefix;
-    final keysToDelete =
-        box.keys.where((k) => k.toString().startsWith(prefix)).toList();
+    final fpPrefix = '${prefix}fp_';
+    final keysToDelete = box.keys
+        .where((k) {
+          final s = k.toString();
+          return s.startsWith(prefix) && !s.startsWith(fpPrefix);
+        })
+        .toList();
     for (final key in keysToDelete) {
       await box.delete(key);
     }
@@ -430,6 +778,19 @@ class SignalProtocolService {
   String _signData(List<int> data) {
     return base64Encode(crypto.sha256.convert(data).bytes);
   }
+}
+
+/// ECDH 结果（包含 session key 和双方指纹）
+class _ECDHResult {
+  final Uint8List sessionKey;
+  final String myFingerprint;
+  final String theirFingerprint;
+
+  _ECDHResult({
+    required this.sessionKey,
+    required this.myFingerprint,
+    required this.theirFingerprint,
+  });
 }
 
 /// PreKey 数据（临时缓存，用于批量处理）

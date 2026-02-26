@@ -116,6 +116,30 @@ class KeyService {
     }
   }
 
+  /// 按指纹查询身份密钥（支持历史密钥）
+  Future<String> getIdentityKeyByFingerprint(
+    int contactUserId, {
+    required String fingerprint,
+  }) async {
+    try {
+      final response = await _apiService.get(
+        '/keys/identity-by-fp/$contactUserId',
+        queryParameters: {'fp': fingerprint},
+      );
+
+      if (response.data['code'] == 200) {
+        final data = response.data['data'];
+        _logger.i('按指纹获取密钥成功: user=$contactUserId, fp=$fingerprint');
+        return data['identity_key'] as String;
+      } else {
+        throw Exception(response.data['msg'] ?? '获取失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('按指纹获取密钥失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
   /// 查询密钥状态
   Future<Map<String, dynamic>> getKeyStatus({String? deviceId}) async {
     try {

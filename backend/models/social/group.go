@@ -54,8 +54,24 @@ func (gm *GroupMember) TableName() string {
 	return "group_members"
 }
 
+// GroupEncryptedKey 群组加密密钥分发记录
+// 存储每个成员收到的 ECDH 加密后的群组对称密钥（AES-256）
+type GroupEncryptedKey struct {
+	ID                int64     `orm:"pk;auto;column(id)" json:"id"`
+	GroupID           int64     `orm:"column(group_id);index" json:"group_id"`
+	UserID            int64     `orm:"column(user_id);index" json:"user_id"`
+	EncryptedKey      string    `orm:"column(encrypted_key);type(text)" json:"encrypted_key"`
+	DistributorUserID int64     `orm:"column(distributor_user_id)" json:"distributor_user_id"`
+	KeyVersion        int       `orm:"column(key_version);default(1)" json:"key_version"`
+	CreatedAt         time.Time `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+}
+
+func (gek *GroupEncryptedKey) TableName() string {
+	return "group_encrypted_keys"
+}
+
 func init() {
-	orm.RegisterModel(new(Group), new(GroupMember))
+	orm.RegisterModel(new(Group), new(GroupMember), new(GroupEncryptedKey))
 }
 
 // ==========================================
@@ -518,4 +534,146 @@ func IsGroupOwner(groupID, userID int64) bool {
 		return false
 	}
 	return member.Role == RoleOwner
+}
+
+// ==========================================
+// 群组密钥分发方法
+// ==========================================
+
+// SaveGroupEncryptedKey 保存（或更新）某成员的加密群密钥
+func SaveGroupEncryptedKey(groupID, userID, distributorUserID int64, encryptedKey string, keyVersion int) error {
+	o := orm.NewOrm()
+
+	existing := &GroupEncryptedKey{}
+	err := o.QueryTable(new(GroupEncryptedKey)).
+		Filter("group_id", groupID).
+		Filter("user_id", userID).
+		Filter("key_version", keyVersion).
+		One(existing)
+
+	if err == orm.ErrNoRows {
+		record := &GroupEncryptedKey{
+			GroupID:           groupID,
+			UserID:            userID,
+			EncryptedKey:      encryptedKey,
+			DistributorUserID: distributorUserID,
+			KeyVersion:        keyVersion,
+		}
+		_, err = o.Insert(record)
+		if err != nil {
+			logs.Error("[GroupKey] 保存群密钥失败: group=%d, user=%d, err=%v", groupID, userID, err)
+			return err
+		}
+		logs.Info("[GroupKey] 密钥已分发: group=%d, user=%d, version=%d", groupID, userID, keyVersion)
+		return nil
+	}
+	if err != nil {
+		logs.Error("[GroupKey] 查询群密钥失败: %v", err)
+		return err
+	}
+
+	// 更新已有记录
+	existing.EncryptedKey = encryptedKey
+	existing.DistributorUserID = distributorUserID
+	_, err = o.Update(existing, "encrypted_key", "distributor_user_id")
+	if err != nil {
+		logs.Error("[GroupKey] 更新群密钥失败: %v", err)
+		return err
+	}
+	logs.Info("[GroupKey] 密钥已更新: group=%d, user=%d, version=%d", groupID, userID, keyVersion)
+	return nil
+}
+
+// GetGroupEncryptedKey 获取某成员的加密群密钥（最新版本）
+func GetGroupEncryptedKey(groupID, userID int64) (*GroupEncryptedKey, error) {
+	o := orm.NewOrm()
+
+	record := &GroupEncryptedKey{}
+	err := o.QueryTable(new(GroupEncryptedKey)).
+		Filter("group_id", groupID).
+		Filter("user_id", userID).
+		OrderBy("-key_version").
+		One(record)
+
+	if err != nil {
+		if err == orm.ErrNoRows {
+			return nil, nil
+		}
+		logs.Error("[GroupKey] 获取群密钥失败: group=%d, user=%d, err=%v", groupID, userID, err)
+		return nil, err
+	}
+	return record, nil
+}
+
+// GetGroupKeyVersion 获取群组当前最高密钥版本号
+func GetGroupKeyVersion(groupID int64) (int, error) {
+	o := orm.NewOrm()
+
+	var maxVersion int
+	err := o.Raw(`SELECT COALESCE(MAX(key_version), 0) FROM group_encrypted_keys WHERE group_id = ?`, groupID).QueryRow(&maxVersion)
+	if err != nil {
+		return 0, err
+	}
+	return maxVersion, nil
+}
+
+// DeleteGroupEncryptedKeys 删除群组所有密钥记录（解散群组时调用）
+func DeleteGroupEncryptedKeys(groupID int64) error {
+	o := orm.NewOrm()
+	_, err := o.QueryTable(new(GroupEncryptedKey)).
+		Filter("group_id", groupID).
+		Delete()
+	return err
+}
+
+// DeleteUserGroupEncryptedKey 删除某成员的密钥记录（退群/移除时调用）
+func DeleteUserGroupEncryptedKey(groupID, userID int64) error {
+	o := orm.NewOrm()
+	_, err := o.QueryTable(new(GroupEncryptedKey)).
+		Filter("group_id", groupID).
+		Filter("user_id", userID).
+		Delete()
+	return err
+}
+
+// GetMembersWithoutKey 获取群组中尚未收到密钥的成员列表
+func GetMembersWithoutKey(groupID int64) ([]int64, error) {
+	o := orm.NewOrm()
+
+	currentVersion, err := GetGroupKeyVersion(groupID)
+	if err != nil {
+		return nil, err
+	}
+	if currentVersion == 0 {
+		// 没有任何密钥记录，所有成员都需要密钥
+		var members []*GroupMember
+		_, err := o.QueryTable(new(GroupMember)).
+			Filter("group_id", groupID).
+			Filter("is_banned", false).
+			All(&members)
+		if err != nil {
+			return nil, err
+		}
+		userIDs := make([]int64, len(members))
+		for i, m := range members {
+			userIDs[i] = m.UserID
+		}
+		return userIDs, nil
+	}
+
+	var userIDs []int64
+	_, err = o.Raw(`
+		SELECT gm.user_id FROM group_members gm
+		WHERE gm.group_id = ? AND gm.is_banned = false
+		AND gm.user_id NOT IN (
+			SELECT gek.user_id FROM group_encrypted_keys gek
+			WHERE gek.group_id = ? AND gek.key_version = ?
+		)
+	`, groupID, groupID, currentVersion).QueryRows(&userIDs)
+
+	if err != nil {
+		logs.Error("[GroupKey] 查询缺少密钥成员失败: group=%d, err=%v", groupID, err)
+		return nil, err
+	}
+	return userIDs, nil
 }

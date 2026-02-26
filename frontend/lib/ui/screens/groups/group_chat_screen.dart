@@ -17,9 +17,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
+import 'dart:typed_data';
+import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import '../../../services/auth_service.dart';
 import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../utils/dialogs.dart';
@@ -28,6 +31,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../chat/image_viewer_screen.dart';
+import 'invite_friends_screen.dart';
 
 class GroupChatScreen extends ConsumerStatefulWidget {
   final int groupId;
@@ -45,6 +49,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final MessageService _messageService = MessageService();
+  final SignalProtocolService _cryptoService = SignalProtocolService();
   final ImagePicker _imagePicker = ImagePicker();
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
@@ -53,23 +58,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isUploading = false;
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
+  Uint8List? _groupKey;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void initState() {
     super.initState();
-    // 标记当前正在查看的群组
     WebSocketService().activeGroupId = widget.groupId;
-    // 延迟清除未读数，避免在 widget tree 构建期间修改 provider
     Future.microtask(() {
       ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
     });
-    // 通知后端标记该群组所有消息为已读
     GroupService().markAllGroupMessagesRead(widget.groupId);
-    // 监听 WebSocket 群消息（本群的实时更新）
+    _loadGroupKey();
     _listenGroupMessages();
-    // 监听焦点变化：键盘弹出时关闭表情面板
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
         setState(() => _showEmojiPicker = false);
@@ -77,8 +79,144 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     });
   }
 
+  /// 加载群组密钥（先查本地缓存，再尝试从服务器获取）
+  Future<void> _loadGroupKey() async {
+    try {
+      // 先查本地缓存
+      _groupKey = await _cryptoService.getGroupKey(widget.groupId);
+      if (_groupKey != null) return;
+
+      // 本地没有，从服务器获取
+      final keyData = await GroupService().fetchGroupKey(widget.groupId);
+      if (keyData != null) {
+        final encryptedKey = keyData['encrypted_key'] as String;
+        final distributorUserId = (keyData['distributor_user_id'] as num).toInt();
+        final keyVersion = (keyData['key_version'] as num).toInt();
+
+        final decrypted = await _cryptoService.decryptGroupKey(
+          encryptedGroupKey: encryptedKey,
+          distributorUserId: distributorUserId,
+        );
+        await _cryptoService.saveGroupKey(widget.groupId, decrypted, keyVersion);
+        _groupKey = decrypted;
+      }
+    } catch (e) {
+      // 密钥加载失败不阻塞界面，旧消息用 Base64 解码降级
+      debugPrint('加载群密钥失败: $e');
+    }
+  }
+
+  /// 自动分发群密钥给新成员
+  Future<void> _distributeKeyToMember(int userId) async {
+    if (_groupKey == null) return;
+    try {
+      final keyVersion = await _cryptoService.getGroupKeyVersion(widget.groupId);
+      final encryptedKey = await _cryptoService.encryptGroupKeyForMember(
+        groupKey: _groupKey!,
+        memberUserId: userId,
+      );
+      await GroupService().distributeGroupKey(
+        groupId: widget.groupId,
+        keyVersion: keyVersion,
+        keys: [
+          {'user_id': userId, 'encrypted_key': encryptedKey},
+        ],
+      );
+    } catch (e) {
+      debugPrint('自动分发群密钥失败: user=$userId, err=$e');
+    }
+  }
+
+  /// 密钥轮换：成员退出/移除后，生成新密钥并分发给所有剩余成员
+  Future<void> _handleKeyRotation() async {
+    try {
+      // 只有群主/管理员执行密钥轮换
+      final group = await GroupService().getGroup(widget.groupId);
+      final currentUserId = AuthService().getCurrentUserId();
+      if (group.ownerId != currentUserId) return;
+
+      // 生成新群密钥
+      final newGroupKey = await _cryptoService.generateGroupKey();
+      final statusData = await GroupService().getGroupKeyStatus(widget.groupId);
+      final currentVersion = (statusData['key_version'] as num?)?.toInt() ?? 0;
+      final newVersion = currentVersion + 1;
+
+      // 保存到本地
+      await _cryptoService.saveGroupKey(widget.groupId, newGroupKey, newVersion);
+      setState(() => _groupKey = newGroupKey);
+
+      // 获取所有群成员并分发
+      final members = await GroupService().getGroupMembers(widget.groupId);
+      final keys = <Map<String, dynamic>>[];
+      for (final member in members) {
+        if (member.userId == currentUserId) continue;
+        try {
+          final encryptedKey = await _cryptoService.encryptGroupKeyForMember(
+            groupKey: newGroupKey,
+            memberUserId: member.userId,
+          );
+          keys.add({'user_id': member.userId, 'encrypted_key': encryptedKey});
+        } catch (e) {
+          debugPrint('加密群密钥失败: user=${member.userId}, err=$e');
+        }
+      }
+
+      if (keys.isNotEmpty) {
+        await GroupService().distributeGroupKey(
+          groupId: widget.groupId,
+          keyVersion: newVersion,
+          keys: keys,
+        );
+      }
+    } catch (e) {
+      debugPrint('密钥轮换失败: $e');
+    }
+  }
+
   void _listenGroupMessages() {
     _wsSubscription = WebSocketService().messageStream.listen((wsMsg) {
+      // 收到群密钥分发通知 → 重新加载密钥
+      if (wsMsg.type == WsMessageType.groupKeyDistributed) {
+        final gid = wsMsg.metadata?['group_id'];
+        if (gid != null) {
+          final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
+          if (groupId == widget.groupId) {
+            _loadGroupKey();
+          }
+        }
+        return;
+      }
+
+      // 新成员加入 → 如果自己有群密钥，自动分发给新成员
+      if (wsMsg.type == WsMessageType.groupMemberJoined) {
+        final gid = wsMsg.metadata?['group_id'];
+        if (gid != null) {
+          final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
+          if (groupId == widget.groupId && _groupKey != null) {
+            final newUserIds = wsMsg.metadata?['new_user_ids'];
+            if (newUserIds is List) {
+              for (final uid in newUserIds) {
+                final id = uid is int ? uid : int.tryParse(uid.toString()) ?? 0;
+                if (id > 0) _distributeKeyToMember(id);
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      // 成员被移除/退出 → 触发密钥轮换
+      if (wsMsg.type == WsMessageType.groupMemberRemoved) {
+        final gid = wsMsg.metadata?['group_id'];
+        if (gid != null) {
+          final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
+          if (groupId == widget.groupId) {
+            _handleKeyRotation();
+          }
+        }
+        return;
+      }
+
       if (wsMsg.type == WsMessageType.groupMessage) {
         final groupId = wsMsg.metadata?['group_id'];
         if (groupId != null) {
@@ -136,7 +274,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     setState(() => _isSending = true);
 
     try {
-      final encoded = base64Encode(utf8.encode(text));
+      String encoded;
+      if (_groupKey != null) {
+        encoded = await _cryptoService.encryptGroupMessage(
+          plaintext: text,
+          groupKey: _groupKey!,
+        );
+      } else {
+        encoded = base64Encode(utf8.encode(text));
+      }
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -160,24 +306,31 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
+  /// 加密 payload 字符串（有群密钥时 AES-GCM 加密，否则 Base64 降级）
+  Future<String> _encryptPayload(String plaintext) async {
+    if (_groupKey != null) {
+      return await _cryptoService.encryptGroupMessage(
+        plaintext: plaintext,
+        groupKey: _groupKey!,
+      );
+    }
+    return base64Encode(utf8.encode(plaintext));
+  }
+
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
     setState(() => _isUploading = true);
     try {
-      // 1. 上传文件（复用私聊的上传接口）
       final uploadResult = await _messageService.uploadMessageFile(imageFile);
-
-      // 2. 构建 JSON payload → Base64
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
         'size': uploadResult['size'],
       });
-      final encoded = base64Encode(utf8.encode(payload));
+      final encoded = await _encryptPayload(payload);
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
-      // 3. 发送群组消息
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
           .sendMessage(
@@ -204,7 +357,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         'name': uploadResult['name'],
         'size': uploadResult['size'],
       });
-      final encoded = base64Encode(utf8.encode(payload));
+      final encoded = await _encryptPayload(payload);
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -355,8 +508,28 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 解码群组消息内容（Base64 → 明文）
+  /// 解码群组消息内容（先尝试 AES-GCM 解密，降级到 Base64 解码）
   String _decodeMessageContent(String ciphertext) {
+    if (_groupKey != null) {
+      try {
+        // 检查是否是加密消息（JSON 含 'v' 字段）
+        final jsonStr = utf8.decode(base64Decode(ciphertext));
+        final data = jsonDecode(jsonStr) as Map<String, dynamic>;
+        if (data.containsKey('v') && data.containsKey('iv') && data.containsKey('ciphertext')) {
+          // 同步包装异步解密（群消息解密在 UI 线程，使用缓存的 groupKey）
+          final key = encrypt_lib.Key(_groupKey!);
+          final iv = encrypt_lib.IV.fromBase64(data['iv'] as String);
+          final encrypter = encrypt_lib.Encrypter(
+              encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
+          final encrypted = encrypt_lib.Encrypted.fromBase64(data['ciphertext'] as String);
+          return encrypter.decrypt(encrypted, iv: iv);
+        }
+      } catch (_) {
+        // 非加密消息或解密失败，降级到 Base64 解码
+      }
+    }
+
+    // 降级：旧版 Base64 编码消息
     try {
       final bytes = base64Decode(ciphertext);
       return utf8.decode(bytes);
@@ -1230,25 +1403,25 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   // ============= 群组管理菜单 =============
 
-  void _showGroupMenu(BuildContext context) {
+  void _showGroupMenu(BuildContext screenContext) {
     showModalBottomSheet(
-      context: context,
-      builder: (context) => ListView(
+      context: screenContext,
+      builder: (sheetContext) => ListView(
         shrinkWrap: true,
         children: [
           ListTile(
             leading: const Icon(Icons.info),
             title: Text(_text.t('group_info')),
             onTap: () {
-              Navigator.pop(context);
-              showSnackBar(context, _text.t('group_info_todo'));
+              Navigator.pop(sheetContext);
+              showSnackBar(screenContext, _text.t('group_info_todo'));
             },
           ),
           ListTile(
             leading: const Icon(Icons.people),
             title: Text(_text.t('group_members')),
             onTap: () {
-              Navigator.pop(context);
+              Navigator.pop(sheetContext);
               _showGroupMembers();
             },
           ),
@@ -1256,7 +1429,21 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             leading: const Icon(Icons.person_add),
             title: Text(_text.t('group_invite')),
             onTap: () {
-              Navigator.pop(context);
+              Navigator.pop(sheetContext);
+              Navigator.push(
+                screenContext,
+                MaterialPageRoute(
+                  builder: (context) =>
+                      InviteFriendsScreen(groupId: widget.groupId),
+                ),
+              );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.share),
+            title: Text(_text.t('group_share_invite_code')),
+            onTap: () {
+              Navigator.pop(sheetContext);
               _showInviteDialog();
             },
           ),
@@ -1264,8 +1451,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             leading: const Icon(Icons.settings),
             title: Text(_text.t('group_settings')),
             onTap: () {
-              Navigator.pop(context);
-              showSnackBar(context, _text.t('group_settings_todo'));
+              Navigator.pop(sheetContext);
+              showSnackBar(screenContext, _text.t('group_settings_todo'));
             },
           ),
           const Divider(),
@@ -1274,19 +1461,19 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             title: Text(_text.t('group_leave'),
                 style: const TextStyle(color: Colors.red)),
             onTap: () async {
-              Navigator.pop(context);
+              Navigator.pop(sheetContext);
               final confirmed = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
+                context: screenContext,
+                builder: (dlgContext) => AlertDialog(
                   title: Text(_text.t('group_leave')),
                   content: Text(_text.t('group_leave_confirm')),
                   actions: [
                     TextButton(
-                      onPressed: () => Navigator.pop(context, false),
+                      onPressed: () => Navigator.pop(dlgContext, false),
                       child: Text(_text.t('cancel')),
                     ),
                     FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
+                      onPressed: () => Navigator.pop(dlgContext, true),
                       child: Text(_text.t('group_leave')),
                     ),
                   ],
@@ -1295,20 +1482,21 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
               if (confirmed == true && mounted) {
                 try {
-                  showLoadingDialog(context, message: _text.t('group_leaving'));
+                  showLoadingDialog(screenContext,
+                      message: _text.t('group_leaving'));
                   await ref
                       .read(groupListProvider.notifier)
                       .leaveGroup(widget.groupId);
                   if (mounted) {
-                    Navigator.pop(context);
-                    Navigator.pop(context);
-                    showSnackBar(context, _text.t('group_left_success'));
+                    Navigator.pop(screenContext);
+                    Navigator.pop(screenContext);
+                    showSnackBar(screenContext, _text.t('group_left_success'));
                   }
                 } catch (e) {
                   if (mounted) {
-                    Navigator.pop(context);
-                    showErrorDialog(
-                        context, _text.t('group_leave_failed'), e.toString());
+                    Navigator.pop(screenContext);
+                    showErrorDialog(screenContext,
+                        _text.t('group_leave_failed'), e.toString());
                   }
                 }
               }

@@ -141,6 +141,36 @@ type GroupMemberListResp struct {
 	Total   int                `json:"total"`
 }
 
+// ============= 群组密钥 =============
+
+// DistributeGroupKeyReq 分发群密钥请求
+type DistributeGroupKeyReq struct {
+	GroupID    int64                    `json:"group_id" valid:"Required"`
+	KeyVersion int                     `json:"key_version" valid:"Required;Min(1)"`
+	Keys       []GroupKeyDistribution  `json:"keys" valid:"Required"`
+}
+
+// GroupKeyDistribution 单个成员的密钥分发记录
+type GroupKeyDistribution struct {
+	UserID       int64  `json:"user_id" valid:"Required"`
+	EncryptedKey string `json:"encrypted_key" valid:"Required"`
+}
+
+// FetchGroupKeyResp 获取群密钥响应
+type FetchGroupKeyResp struct {
+	GroupID           int64  `json:"group_id"`
+	EncryptedKey      string `json:"encrypted_key"`
+	DistributorUserID int64  `json:"distributor_user_id"`
+	KeyVersion        int    `json:"key_version"`
+}
+
+// GroupKeyStatusResp 群密钥状态响应
+type GroupKeyStatusResp struct {
+	GroupID            int64   `json:"group_id"`
+	KeyVersion         int     `json:"key_version"`
+	MembersWithoutKey  []int64 `json:"members_without_key"`
+}
+
 // ============= 群组消息 =============
 
 // SendGroupMessageReq 发送群组消息请求

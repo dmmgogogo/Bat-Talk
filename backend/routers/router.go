@@ -38,6 +38,7 @@ func init() {
 			web.NSRouter("/prekeys", &api.KeyController{}, "post:UploadPreKeys"),
 			web.NSRouter("/signed-prekey", &api.KeyController{}, "post:UploadSignedPreKey"),
 			web.NSRouter("/prekey-bundle/:contact_user_id", &api.KeyController{}, "get:GetPreKeyBundle"),
+			web.NSRouter("/identity-by-fp/:contact_user_id", &api.KeyController{}, "get:GetIdentityKeyByFingerprint"),
 			web.NSRouter("/status", &api.KeyController{}, "get:GetKeyStatus"),
 		),
 
@@ -119,6 +120,10 @@ func init() {
 			web.NSRouter("/update-role", &api.GroupController{}, "post:UpdateMemberRole"),
 			web.NSRouter("/mute-member", &api.GroupController{}, "post:MuteMember"),
 			web.NSRouter("/unmute-member", &api.GroupController{}, "post:UnmuteMember"),
+			// 群组密钥
+			web.NSRouter("/distribute-key", &api.GroupController{}, "post:DistributeGroupKey"),
+			web.NSRouter("/fetch-key", &api.GroupController{}, "get:FetchGroupKey"),
+			web.NSRouter("/key-status", &api.GroupController{}, "get:GetGroupKeyStatus"),
 			// 群组消息
 			web.NSRouter("/messages/send", &api.GroupController{}, "post:SendGroupMessage"),
 			web.NSRouter("/messages/list", &api.GroupController{}, "get:GetGroupMessages"),

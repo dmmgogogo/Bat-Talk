@@ -1,16 +1,20 @@
 package key
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
 )
 
 func init() {
 	// 注册 Signal 密钥相关模型
 	orm.RegisterModel(
 		new(IdentityKey),
+		new(IdentityKeyHistory),
 		new(PreKey),
 		new(SignedPreKey),
 		new(Session),
@@ -25,6 +29,7 @@ type IdentityKey struct {
 	RegistrationID    int32      `orm:"column(registration_id)" json:"registration_id"`
 	IdentityKey       string     `orm:"column(identity_key);type(text)" json:"-"` // Base64 编码存储
 	IdentityKeyBase64 string     `orm:"-" json:"identity_key"`                    // 用于 JSON 响应
+	KeyFingerprint    string     `orm:"column(key_fingerprint);size(16)" json:"key_fingerprint"`
 	IsActive          bool       `orm:"column(is_active);default(true)" json:"is_active"`
 	CreatedAt         time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
 	UpdatedAt         time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
@@ -33,6 +38,21 @@ type IdentityKey struct {
 
 func (i *IdentityKey) TableName() string {
 	return "identity_keys"
+}
+
+// IdentityKeyHistory 身份密钥历史（保留旧版本用于解密历史消息）
+type IdentityKeyHistory struct {
+	ID             int64     `orm:"pk;auto;column(id)" json:"id"`
+	UserID         int64     `orm:"column(user_id);index" json:"user_id"`
+	DeviceID       string    `orm:"column(device_id);size(64)" json:"device_id"`
+	IdentityKey    string    `orm:"column(identity_key);type(text)" json:"-"`
+	KeyFingerprint string    `orm:"column(key_fingerprint);size(16);index" json:"key_fingerprint"`
+	CreatedAt      time.Time `orm:"column(created_at);type(datetime)" json:"created_at"`
+	ReplacedAt     time.Time `orm:"column(replaced_at);auto_now_add;type(datetime)" json:"replaced_at"`
+}
+
+func (h *IdentityKeyHistory) TableName() string {
+	return "identity_key_history"
 }
 
 // PreKey 预共享密钥模型
@@ -367,6 +387,82 @@ func DeleteSession(userID int64, contactUserID int64, contactDeviceID string) er
 		})
 
 	return err
+}
+
+// ComputeKeyFingerprint 计算密钥指纹（SHA-256 前 8 字节 = 16 字符 hex）
+func ComputeKeyFingerprint(identityKeyBase64 string) string {
+	keyBytes, err := base64.StdEncoding.DecodeString(identityKeyBase64)
+	if err != nil {
+		return ""
+	}
+	hash := sha256.Sum256(keyBytes)
+	return hex.EncodeToString(hash[:8])
+}
+
+// GetIdentityKeyByFingerprint 按指纹查询 Identity Key（先查当前表，再查历史表）
+func GetIdentityKeyByFingerprint(userID int64, fingerprint string) (string, error) {
+	o := orm.NewOrm()
+
+	// 1. 查当前 identity_keys
+	var currentKey string
+	err := o.Raw(
+		`SELECT identity_key FROM identity_keys WHERE user_id = ? AND key_fingerprint = ? AND is_active = true LIMIT 1`,
+		userID, fingerprint,
+	).QueryRow(&currentKey)
+	if err == nil {
+		return currentKey, nil
+	}
+
+	// 2. 查历史表
+	var historyKey string
+	err = o.Raw(
+		`SELECT identity_key FROM identity_key_history WHERE user_id = ? AND key_fingerprint = ? ORDER BY replaced_at DESC LIMIT 1`,
+		userID, fingerprint,
+	).QueryRow(&historyKey)
+	if err == nil {
+		return historyKey, nil
+	}
+
+	logs.Warn("[GetIdentityKeyByFingerprint] not found: user=%d, fp=%s", userID, fingerprint)
+	return "", orm.ErrNoRows
+}
+
+// ArchiveIdentityKey 将当前密钥归档到历史表（更新前调用）
+func ArchiveIdentityKey(userID int64, deviceID string) {
+	o := orm.NewOrm()
+
+	var current IdentityKey
+	err := o.Raw(
+		`SELECT identity_key, key_fingerprint, created_at FROM identity_keys WHERE user_id = ? AND device_id = ? AND is_active = true LIMIT 1`,
+		userID, deviceID,
+	).QueryRow(&current)
+	if err != nil {
+		return
+	}
+
+	if current.IdentityKey == "" {
+		return
+	}
+
+	fp := current.KeyFingerprint
+	if fp == "" {
+		fp = ComputeKeyFingerprint(current.IdentityKey)
+	}
+
+	// 检查历史表是否已有相同指纹（避免重复归档）
+	var count int
+	o.Raw(`SELECT COUNT(*) FROM identity_key_history WHERE user_id = ? AND key_fingerprint = ?`, userID, fp).QueryRow(&count)
+	if count > 0 {
+		return
+	}
+
+	_, err = o.Raw(
+		`INSERT INTO identity_key_history (user_id, device_id, identity_key, key_fingerprint, created_at, replaced_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		userID, deviceID, current.IdentityKey, fp, current.CreatedAt, time.Now(),
+	).Exec()
+	if err != nil {
+		logs.Error("[ArchiveIdentityKey] insert history failed: %v", err)
+	}
 }
 
 // CheckKeyStatus 检查密钥状态
