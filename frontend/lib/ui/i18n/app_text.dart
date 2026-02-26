@@ -307,6 +307,11 @@ class AppText {
     'report_submitted': 'Report submitted. We will review within 24 hours.',
     'report_failed': 'Failed to submit report',
     'copy': 'Copy',
+    'kick_member': 'Remove',
+    'kick_member_confirm': 'Are you sure you want to remove {name} from this group?',
+    'kick_member_success': '{name} has been removed from the group',
+    'kick_member_failed': 'Failed to remove member',
+    'cannot_kick_owner': 'Cannot remove the group owner',
   };
 
   static const Map<String, String> _ja = {
@@ -556,6 +561,11 @@ class AppText {
     'report_submitted': '通報を受け付けました。24時間以内に確認します。',
     'report_failed': '通報の送信に失敗しました',
     'copy': 'コピー',
+    'kick_member': '退出させる',
+    'kick_member_confirm': '{name}をこのグループから退出させますか？',
+    'kick_member_success': '{name}をグループから退出させました',
+    'kick_member_failed': 'メンバーの退出に失敗しました',
+    'cannot_kick_owner': 'グループオーナーは退出させられません',
   };
 
   static const Map<String, String> _zh = {
@@ -847,5 +857,10 @@ class AppText {
     'report_submitted': '举报已提交，我们将在24小时内处理。',
     'report_failed': '举报提交失败',
     'copy': '复制',
+    'kick_member': '移除',
+    'kick_member_confirm': '确定要将 {name} 移出群组吗？',
+    'kick_member_success': '已将 {name} 移出群组',
+    'kick_member_failed': '移除成员失败',
+    'cannot_kick_owner': '无法移除群主',
   };
 }

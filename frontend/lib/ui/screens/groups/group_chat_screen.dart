@@ -985,11 +985,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             const SizedBox(width: 8),
             CircleAvatar(
               radius: 16,
+              backgroundImage: senderAvatarUrl != null && senderAvatarUrl.isNotEmpty
+                  ? NetworkImage(senderAvatarUrl)
+                  : null,
               backgroundColor: theme.colorScheme.primaryContainer,
-              child: Text('M',
-                  style: TextStyle(
-                      color: theme.colorScheme.onPrimaryContainer,
-                      fontSize: 12)),
+              child: senderAvatarUrl == null || senderAvatarUrl.isEmpty
+                  ? Text(avatarLetter,
+                      style: TextStyle(
+                          color: theme.colorScheme.onPrimaryContainer,
+                          fontSize: 12))
+                  : null,
             ),
           ],
         ],
@@ -1756,11 +1761,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   void _showGroupMembers() {
+    final screenContext = context;
+    final isAdmin = _canEditGroup(ref);
+    final currentUserId = AuthService().getCurrentUserId();
+
     showModalBottomSheet(
-      context: context,
+      context: screenContext,
       isScrollControlled: true,
-      builder: (context) => Consumer(
-        builder: (context, ref, _) {
+      builder: (sheetContext) => Consumer(
+        builder: (consumerContext, ref, _) {
           final membersAsync =
               ref.watch(groupMembersProvider(widget.groupId));
           return DraggableScrollableSheet(
@@ -1768,7 +1777,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             minChildSize: 0.5,
             maxChildSize: 0.9,
             expand: false,
-            builder: (context, scrollController) {
+            builder: (dragContext, scrollController) {
               return membersAsync.when(
                 data: (members) => Column(
                   children: [
@@ -1780,12 +1789,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                           Text(
                               _text.t('group_members_count').replaceAll(
                                   '{count}', members.length.toString()),
-                              style: Theme.of(context)
+                              style: Theme.of(dragContext)
                                   .textTheme
                                   .titleLarge),
                           IconButton(
                             icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: () => Navigator.pop(sheetContext),
                           ),
                         ],
                       ),
@@ -1794,12 +1803,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       child: ListView.builder(
                         controller: scrollController,
                         itemCount: members.length,
-                        itemBuilder: (context, index) {
+                        itemBuilder: (listContext, index) {
                           final member = members[index];
                           final avatarUrl = (member.avatar != null &&
                                   member.avatar!.isNotEmpty)
                               ? AppConfig.resolveFileUrl(member.avatar!)
                               : null;
+                          final canKick = isAdmin &&
+                              member.userId != currentUserId &&
+                              member.role != GroupRole.owner;
                           return ListTile(
                             leading: CircleAvatar(
                               backgroundImage: avatarUrl != null
@@ -1813,9 +1825,21 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                             ),
                             title: Text(member.displayName),
                             subtitle: Text(member.role.displayName),
-                            trailing: member.isMuted
-                                ? const Icon(Icons.mic_off, size: 16)
-                                : null,
+                            trailing: canKick
+                                ? IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline,
+                                        color: Colors.redAccent),
+                                    tooltip: _text.t('kick_member'),
+                                    onPressed: () => _confirmKickMember(
+                                      screenContext,
+                                      sheetContext,
+                                      member,
+                                      ref,
+                                    ),
+                                  )
+                                : member.isMuted
+                                    ? const Icon(Icons.mic_off, size: 16)
+                                    : null,
                           );
                         },
                       ),
@@ -1832,6 +1856,55 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _confirmKickMember(
+    BuildContext screenContext,
+    BuildContext sheetContext,
+    GroupMember member,
+    WidgetRef ref,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: sheetContext,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_text.t('kick_member')),
+        content: Text(
+          _text.t('kick_member_confirm').replaceAll('{name}', member.displayName),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(_text.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text(_text.t('confirm')),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await GroupService().removeMember(
+        groupId: widget.groupId,
+        userId: member.userId,
+      );
+      ref.invalidate(groupMembersProvider(widget.groupId));
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      if (screenContext.mounted) {
+        showSnackBar(
+          screenContext,
+          _text.t('kick_member_success').replaceAll('{name}', member.displayName),
+        );
+      }
+    } catch (e) {
+      if (screenContext.mounted) {
+        showSnackBar(screenContext, _text.t('kick_member_failed'));
+      }
+    }
   }
 }
 
