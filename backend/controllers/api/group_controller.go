@@ -435,8 +435,8 @@ func (c *GroupController) JoinGroup() {
 				FromUserID: userID,
 				Timestamp:  time.Now().Unix(),
 				Metadata: map[string]interface{}{
-					"group_id":     groupID,
-					"new_user_id":  userID,
+					"group_id":    groupID,
+					"new_user_id": userID,
 				},
 			}
 			hub.SendToUser(wsMsg)
@@ -475,7 +475,7 @@ func (c *GroupController) LeaveGroup() {
 
 	// 群主不能退出群组，需要先转让群主或解散群组
 	if social.IsGroupOwner(req.GroupID, userID) {
-		c.Error(conf.PARAMS_ERROR, "群主不能退出群组，请先转让群主或解散群组")
+		c.Error(conf.GROUP_OWNER_CANNOT_LEAVE, "请先转让群主或解散群组")
 		return
 	}
 
@@ -507,9 +507,9 @@ func (c *GroupController) LeaveGroup() {
 				FromUserID: userID,
 				Timestamp:  time.Now().Unix(),
 				Metadata: map[string]interface{}{
-					"group_id":      req.GroupID,
+					"group_id":        req.GroupID,
 					"removed_user_id": userID,
-					"reason":        "left",
+					"reason":          "left",
 				},
 			}
 			hub.SendToUser(wsMsg)
@@ -645,10 +645,10 @@ func (c *GroupController) InviteMember() {
 					FromUserID: userID,
 					Timestamp:  time.Now().Unix(),
 					Metadata: map[string]interface{}{
-						"group_id":       req.GroupID,
-						"group_name":     groupName,
-						"new_user_ids":   addedUserIDs,
-						"is_self_added":  newIDSet[member.UserID],
+						"group_id":      req.GroupID,
+						"group_name":    groupName,
+						"new_user_ids":  addedUserIDs,
+						"is_self_added": newIDSet[member.UserID],
 					},
 				}
 				hub.SendToUser(wsMsg)
@@ -657,8 +657,8 @@ func (c *GroupController) InviteMember() {
 	}
 
 	c.Success(map[string]interface{}{
-		"msg":           fmt.Sprintf("已邀请 %d 位成员加入群组", successCount),
-		"success_count": successCount,
+		"msg":            fmt.Sprintf("已邀请 %d 位成员加入群组", successCount),
+		"success_count":  successCount,
 		"added_user_ids": addedUserIDs,
 	})
 }
@@ -692,6 +692,13 @@ func (c *GroupController) RemoveMember() {
 	// 检查是否是管理员
 	if !social.IsGroupAdmin(req.GroupID, userID) {
 		c.Error(conf.FORBIDDEN, "仅管理员可以移除成员")
+		return
+	}
+
+	// 禁止移除群主
+	targetMember, _ := social.GetGroupMember(req.GroupID, req.UserID)
+	if targetMember != nil && targetMember.Role == social.RoleOwner {
+		c.Error(conf.FORBIDDEN, "无法移除群主")
 		return
 	}
 
@@ -1274,9 +1281,9 @@ func (c *GroupController) FetchGroupKey() {
 
 	c.Success(map[string]interface{}{
 		"has_key":             true,
-		"encrypted_key":      record.EncryptedKey,
+		"encrypted_key":       record.EncryptedKey,
 		"distributor_user_id": record.DistributorUserID,
-		"key_version":        record.KeyVersion,
+		"key_version":         record.KeyVersion,
 	})
 }
 

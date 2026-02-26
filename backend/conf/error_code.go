@@ -41,10 +41,11 @@ const (
 	CONVERSATION_NOT_FOUND int64 = 2403 // 会话不存在
 
 	// 群组相关 2500-2599
-	GROUP_NOT_FOUND         int64 = 2501 // 群组不存在
-	GROUP_PERMISSION_DENIED int64 = 2502 // 无群组权限
-	GROUP_MEMBER_NOT_FOUND  int64 = 2503 // 群成员不存在
-	GROUP_FULL              int64 = 2504 // 群组已满
+	GROUP_NOT_FOUND          int64 = 2501 // 群组不存在
+	GROUP_PERMISSION_DENIED  int64 = 2502 // 无群组权限
+	GROUP_MEMBER_NOT_FOUND   int64 = 2503 // 群成员不存在
+	GROUP_FULL               int64 = 2504 // 群组已满
+	GROUP_OWNER_CANNOT_LEAVE int64 = 2505 // 群主不能退出群组
 
 	// 好友相关 2600-2699
 	CONTACT_NOT_FOUND       int64 = 2601 // 好友不存在
