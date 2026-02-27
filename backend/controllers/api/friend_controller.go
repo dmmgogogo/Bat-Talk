@@ -398,6 +398,11 @@ func (c *FriendController) GetFriendList() {
 			username, _ = social.GetUsernameByID(friend.FriendID)
 		}
 
+		var lastSeenAt int64
+		if ts := auth.GetUserLastSeenAt(friend.FriendID); ts != nil {
+			lastSeenAt = ts.Unix()
+		}
+
 		result = append(result, map[string]interface{}{
 			"user_id":      friend.FriendID,
 			"username":     username,
@@ -407,6 +412,7 @@ func (c *FriendController) GetFriendList() {
 			"is_initiator": friend.InitiatorID == userID,
 			"message":      friend.Message,
 			"created_at":   friend.CreatedAt.Unix(),
+			"last_seen_at": lastSeenAt,
 		})
 	}
 

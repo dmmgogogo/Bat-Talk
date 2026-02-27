@@ -9,6 +9,7 @@ import (
 
 	"github.com/beego/beego/v2/core/logs"
 
+	"secure-chat/models/auth"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 )
@@ -138,6 +139,9 @@ func (h *Hub) registerClient(client *Client) {
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
 		client.userID, client.deviceID, active)
 
+	// 更新设备最后活跃时间
+	go auth.UpdateDeviceLastSeen(client.deviceID)
+
 	// 推送离线消息
 	go h.pushOfflineMessages(client)
 
@@ -156,6 +160,9 @@ func (h *Hub) unregisterClient(client *Client) {
 	if devices, ok := h.clients[client.userID]; ok {
 		if _, ok := devices[client.deviceID]; ok {
 			delete(devices, client.deviceID)
+
+			// 记录最后在线时间
+			go auth.UpdateDeviceLastSeen(client.deviceID)
 
 			// 如果用户没有其他设备在线，删除用户
 			if len(devices) == 0 {

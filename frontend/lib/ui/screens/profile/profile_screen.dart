@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'dart:math' as math;
 import '../../../models/user_profile.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/user_provider.dart';
@@ -67,31 +68,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
         title: Text(text.t('profile_title')),
         actions: [
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: supportColor,
-              backgroundColor: supportColor.withValues(alpha: 0.12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
+          _ThanksActionButton(
+            supportColor: supportColor,
+            label: text.t('thanks'),
             onPressed: () {
               final profile = profileAsync.valueOrNull;
               if (profile == null) return;
               _showSupportSheet(profile, text);
             },
-            icon: Icon(
-              Icons.volunteer_activism_outlined,
-              size: 18,
-              color: supportColor,
-            ),
-            label: Text(
-              text.t('thanks'),
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: supportColor,
-              ),
-            ),
           ),
           IconButton(
             icon: const Icon(Icons.logout),
@@ -306,29 +290,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   level: supportLevel,
                 )
               else
-                InkWell(
+                _ShakySupportBadge(
+                  label: text.t('support_me'),
+                  secondaryColor: theme.colorScheme.secondary,
+                  primaryColor: theme.colorScheme.primary,
                   onTap: () => _showSupportSheet(profile, text),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color:
-                            theme.colorScheme.secondary.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Text(
-                      text.t('support_me'),
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.colorScheme.secondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
                 ),
             ],
           ),
@@ -1102,27 +1068,163 @@ class _AnimatedSupportBadge extends StatefulWidget {
   State<_AnimatedSupportBadge> createState() => _AnimatedSupportBadgeState();
 }
 
-class _AnimatedSupportBadgeState extends State<_AnimatedSupportBadge>
-    with SingleTickerProviderStateMixin {
+class _ThanksActionButton extends StatefulWidget {
+  final Color supportColor;
+  final String label;
+  final VoidCallback onPressed;
+
+  const _ThanksActionButton({
+    required this.supportColor,
+    required this.label,
+    required this.onPressed,
+  });
+
+  @override
+  State<_ThanksActionButton> createState() => _ThanksActionButtonState();
+}
+
+class _ThanksActionButtonState extends State<_ThanksActionButton>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
+  bool _isInForeground = true;
+  bool _isAnimating = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat(reverse: true);
+      duration: const Duration(milliseconds: 1100),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isInForeground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final shouldAnimate = _isInForeground && TickerMode.of(context);
+    if (shouldAnimate == _isAnimating) return;
+    _isAnimating = shouldAnimate;
+    if (_isAnimating) {
+      _controller.repeat(reverse: true);
+    } else {
+      _controller.stop();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    _syncAnimation();
+    final theme = Theme.of(context);
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = Curves.easeInOut.transform(_controller.value);
+        final heartScale = 0.85 + (t * 0.3);
+        final heartOffsetY = -(t * 1.8);
+        final heartGlow = 0.35 + (t * 0.35);
+
+        return TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: const Color(0xFFFF6B8F),
+            backgroundColor: const Color(0xFFFF2D55).withValues(alpha: 0.18),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: const Color(0xFFFF2D55).withValues(alpha: 0.65),
+              ),
+            ),
+          ),
+          onPressed: widget.onPressed,
+          icon: Icon(
+            Icons.volunteer_activism_outlined,
+            size: 18,
+            color: const Color(0xFFFF6B8F),
+          ),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Transform.translate(
+                offset: Offset(0, heartOffsetY),
+                child: Transform.scale(
+                  scale: heartScale,
+                  child: Icon(
+                    Icons.favorite,
+                    size: 12,
+                    color: const Color(0xFFFF2D55).withValues(alpha: heartGlow),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                widget.label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFFFF6B8F),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AnimatedSupportBadgeState extends State<_AnimatedSupportBadge>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _controller;
+  bool _isInForeground = true;
+  bool _isAnimating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isInForeground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final shouldAnimate = _isInForeground && TickerMode.of(context);
+    if (shouldAnimate == _isAnimating) return;
+    _isAnimating = shouldAnimate;
+    if (_isAnimating) {
+      _controller.repeat(reverse: true);
+    } else {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _syncAnimation();
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
@@ -1166,6 +1268,137 @@ class _AnimatedSupportBadgeState extends State<_AnimatedSupportBadge>
                   ),
                 ),
               ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ShakySupportBadge extends StatefulWidget {
+  final String label;
+  final Color secondaryColor;
+  final Color primaryColor;
+  final VoidCallback onTap;
+
+  const _ShakySupportBadge({
+    required this.label,
+    required this.secondaryColor,
+    required this.primaryColor,
+    required this.onTap,
+  });
+
+  @override
+  State<_ShakySupportBadge> createState() => _ShakySupportBadgeState();
+}
+
+class _ShakySupportBadgeState extends State<_ShakySupportBadge>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _controller;
+  bool _isInForeground = true;
+  bool _isAnimating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isInForeground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final shouldAnimate = _isInForeground && TickerMode.of(context);
+    if (shouldAnimate == _isAnimating) return;
+    _isAnimating = shouldAnimate;
+    if (_isAnimating) {
+      _controller.repeat();
+    } else {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _syncAnimation();
+    final theme = Theme.of(context);
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t = _controller.value;
+        final burst = (t - 0.78) / 0.17;
+        final burstActive = burst >= 0 && burst <= 1;
+        final x = burstActive ? math.sin(burst * 10 * math.pi) * 2.6 : 0.0;
+        final scale =
+            burstActive ? 1.0 + (0.03 * (1 - (burst - 0.5).abs())) : 1.0;
+
+        return Transform.translate(
+          offset: Offset(x, 0),
+          child: Transform.scale(
+            scale: scale,
+            child: InkWell(
+              onTap: widget.onTap,
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  gradient: LinearGradient(
+                    colors: [
+                      widget.secondaryColor.withValues(alpha: 0.26),
+                      widget.primaryColor.withValues(alpha: 0.22),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  border: Border.all(
+                    color: widget.secondaryColor.withValues(alpha: 0.75),
+                    width: 1.2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: widget.secondaryColor.withValues(alpha: 0.3),
+                      blurRadius: 12,
+                      spreadRadius: 0.5,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.bolt,
+                      size: 13,
+                      color: widget.secondaryColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      widget.label,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: widget.secondaryColor,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         );

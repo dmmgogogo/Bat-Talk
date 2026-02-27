@@ -109,13 +109,11 @@ func (c *BaseController) Error(code int64, msg ...string) {
 		code = 500
 	}
 	c.Code = code
-	if c.Code > 0 {
-		c.Msg = c.Tr("error." + fmt.Sprintf("%d", c.Code))
-		// logs.Error(c.Code, c.Msg)
-	}
-
 	if len(msg) > 0 {
-		c.Msg += "(" + strings.Join(msg, ",") + ")"
+		// 优先返回调用方传入的业务错误信息，避免出现“参数错误(具体原因)”这类通用包裹文案。
+		c.Msg = strings.Join(msg, ",")
+	} else if c.Code > 0 {
+		c.Msg = c.Tr("error." + fmt.Sprintf("%d", c.Code))
 	}
 
 	logs.Error("[Error] Code: %d, Message: %s", code, c.Msg)

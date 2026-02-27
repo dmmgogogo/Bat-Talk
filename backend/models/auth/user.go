@@ -315,15 +315,23 @@ func AddSupportByTransaction(userID int64, platform, productID, transactionID st
 
 func resolveSupportLevel(totalAmount float64) int {
 	switch {
+	case totalAmount >= 1000:
+		return 9
 	case totalAmount >= 500:
-		return 5
+		return 8
 	case totalAmount >= 300:
-		return 4
+		return 7
 	case totalAmount >= 100:
-		return 3
+		return 6
 	case totalAmount >= 50:
-		return 2
+		return 5
+	case totalAmount >= 30:
+		return 4
+	case totalAmount >= 10:
+		return 3
 	case totalAmount >= 5:
+		return 2
+	case totalAmount >= 1: // 大于1块就是VIP1
 		return 1
 	default:
 		return 0
@@ -541,4 +549,24 @@ func DeactivateDevice(deviceID string) error {
 		})
 
 	return err
+}
+
+// GetUserLastSeenAt 获取用户最后在线时间
+// 优先取 devices 表最新的 last_seen_at，兜底用 users 表的 last_login_at
+func GetUserLastSeenAt(userID int64) *time.Time {
+	type Row struct {
+		LastSeen *time.Time `orm:"column(last_seen)"`
+	}
+	var row Row
+	o := orm.NewOrm()
+	err := o.Raw("SELECT MAX(last_seen_at) AS last_seen FROM devices WHERE user_id = ?", userID).QueryRow(&row)
+	if err == nil && row.LastSeen != nil {
+		return row.LastSeen
+	}
+
+	user, err := GetUserByID(userID)
+	if err == nil && user != nil && user.LastLoginAt != nil {
+		return user.LastLoginAt
+	}
+	return nil
 }

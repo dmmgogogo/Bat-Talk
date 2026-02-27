@@ -170,31 +170,82 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     );
   }
 
+  String _formatLastSeen(DateTime? lastSeenAt, AppText text) {
+    if (lastSeenAt == null) return text.t('last_seen_recently');
+    final now = DateTime.now();
+    final diff = now.difference(lastSeenAt);
+
+    if (diff.inMinutes < 2) return text.t('online');
+    if (diff.inMinutes < 60) {
+      return text.t('last_seen_minutes_ago').replaceAll('{count}', '${diff.inMinutes}');
+    }
+    if (diff.inHours < 24) {
+      return text.t('last_seen_hours_ago').replaceAll('{count}', '${diff.inHours}');
+    }
+    if (diff.inDays == 1) return text.t('last_seen_yesterday');
+    if (diff.inDays < 30) {
+      return text.t('last_seen_days_ago').replaceAll('{count}', '${diff.inDays}');
+    }
+    return text.t('last_seen_long_ago');
+  }
+
   /// 好友项
   Widget _buildFriendTile(Friend friend) {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
+    final lastSeenText = _formatLastSeen(friend.lastSeenAt, text);
+    final isOnline = friend.lastSeenAt != null &&
+        DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
       decoration: AppSkin.panelDecoration(context),
       child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: theme.colorScheme.primaryContainer,
-          backgroundImage: (friend.avatar != null && friend.avatar!.isNotEmpty)
-              ? NetworkImage(friend.avatar!)
-              : null,
-          child: (friend.avatar == null || friend.avatar!.isEmpty)
-              ? Text(
-                  friend.displayName.isNotEmpty
-                      ? friend.displayName[0].toUpperCase()
-                      : 'U',
-                  style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
-                )
-              : null,
+        leading: Stack(
+          children: [
+            CircleAvatar(
+              backgroundColor: theme.colorScheme.primaryContainer,
+              backgroundImage: (friend.avatar != null && friend.avatar!.isNotEmpty)
+                  ? NetworkImage(friend.avatar!)
+                  : null,
+              child: (friend.avatar == null || friend.avatar!.isEmpty)
+                  ? Text(
+                      friend.displayName.isNotEmpty
+                          ? friend.displayName[0].toUpperCase()
+                          : 'U',
+                      style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+                    )
+                  : null,
+            ),
+            if (isOnline)
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: Colors.green,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: theme.scaffoldBackgroundColor,
+                      width: 2,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
         title: Text(friend.displayName),
-        subtitle: Text(friend.username),
+        subtitle: Text(
+          lastSeenText.isNotEmpty ? lastSeenText : friend.username,
+          style: TextStyle(
+            color: isOnline
+                ? Colors.green
+                : theme.colorScheme.onSurfaceVariant,
+            fontSize: 12,
+          ),
+        ),
         onTap: () {
           final conversationsAsync = ref.read(conversationsProvider);
 

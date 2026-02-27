@@ -312,6 +312,14 @@ class AppText {
     'kick_member_success': '{name} has been removed from the group',
     'kick_member_failed': 'Failed to remove member',
     'cannot_kick_owner': 'Cannot remove the group owner',
+    'online': 'Online',
+    'last_seen_just_now': 'Last seen just now',
+    'last_seen_minutes_ago': 'Last seen {count} min ago',
+    'last_seen_hours_ago': 'Last seen {count}h ago',
+    'last_seen_yesterday': 'Last seen yesterday',
+    'last_seen_days_ago': 'Last seen {count}d ago',
+    'last_seen_long_ago': 'Last seen a while ago',
+    'last_seen_recently': 'Last seen recently',
   };
 
   static const Map<String, String> _ja = {
@@ -566,6 +574,14 @@ class AppText {
     'kick_member_success': '{name}をグループから退出させました',
     'kick_member_failed': 'メンバーの退出に失敗しました',
     'cannot_kick_owner': 'グループオーナーは退出させられません',
+    'online': 'オンライン',
+    'last_seen_just_now': 'たった今オンライン',
+    'last_seen_minutes_ago': '{count}分前にオンライン',
+    'last_seen_hours_ago': '{count}時間前にオンライン',
+    'last_seen_yesterday': '昨日オンライン',
+    'last_seen_days_ago': '{count}日前にオンライン',
+    'last_seen_long_ago': 'しばらく前にオンライン',
+    'last_seen_recently': '最近オンライン',
   };
 
   static const Map<String, String> _zh = {
@@ -862,5 +878,13 @@ class AppText {
     'kick_member_success': '已将 {name} 移出群组',
     'kick_member_failed': '移除成员失败',
     'cannot_kick_owner': '无法移除群主',
+    'online': '在线',
+    'last_seen_just_now': '刚刚在线',
+    'last_seen_minutes_ago': '{count}分钟前在线',
+    'last_seen_hours_ago': '{count}小时前在线',
+    'last_seen_yesterday': '昨天在线',
+    'last_seen_days_ago': '{count}天前在线',
+    'last_seen_long_ago': '很久前在线',
+    'last_seen_recently': '最近在线',
   };
 }

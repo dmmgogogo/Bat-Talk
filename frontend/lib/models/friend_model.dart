@@ -65,9 +65,10 @@ class Friend {
   final String? nickname;
   final String? avatar;
   final FriendStatus status;
-  final bool isInitiator; // 是否是发起方
-  final String? message; // 好友请求消息
+  final bool isInitiator;
+  final String? message;
   final DateTime createdAt;
+  final DateTime? lastSeenAt;
 
   Friend({
     required this.userId,
@@ -78,9 +79,11 @@ class Friend {
     required this.isInitiator,
     this.message,
     required this.createdAt,
+    this.lastSeenAt,
   });
 
   factory Friend.fromJson(Map<String, dynamic> json) {
+    final lastSeenTs = JsonUtils.getInt(json, 'last_seen_at');
     return Friend(
       userId: JsonUtils.getInt(json, 'user_id'),
       username: JsonUtils.getString(json, 'username', defaultValue: 'unknown'),
@@ -94,6 +97,9 @@ class Friend {
       createdAt: DateTime.fromMillisecondsSinceEpoch(
         JsonUtils.getInt(json, 'created_at') * 1000,
       ),
+      lastSeenAt: lastSeenTs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(lastSeenTs * 1000)
+          : null,
     );
   }
 
@@ -107,9 +113,11 @@ class Friend {
       'is_initiator': isInitiator,
       'message': message,
       'created_at': createdAt.millisecondsSinceEpoch ~/ 1000,
+      'last_seen_at': lastSeenAt != null
+          ? lastSeenAt!.millisecondsSinceEpoch ~/ 1000
+          : 0,
     };
   }
 
-  /// 显示名称（昵称优先，否则用户名）
   String get displayName => nickname?.isNotEmpty == true ? nickname! : username;
 }
