@@ -35,11 +35,17 @@ class CallStateEvent {
   final CallState state;
   final int? remoteUserId;
   final CallEndReason? endReason;
+  final int? durationSeconds;
+  final bool? wasConnected;
+  final bool? isOutgoing;
 
   CallStateEvent({
     required this.state,
     this.remoteUserId,
     this.endReason,
+    this.durationSeconds,
+    this.wasConnected,
+    this.isOutgoing,
   });
 }
 
@@ -78,6 +84,7 @@ class CallService {
   bool? _lastAppliedSpeakerState;
   final Map<String, int> _localCandidateTypeCounts = {};
   final Map<String, int> _remoteCandidateTypeCounts = {};
+  bool _isOutgoing = false;
 
   // 流控制器
   final _stateController = StreamController<CallStateEvent>.broadcast();
@@ -156,6 +163,7 @@ class CallService {
       _callId = _newCallId();
       _callInitTime = DateTime.now();
       _remoteUserId = recipientUserId;
+      _isOutgoing = true;
       _isSpeakerOn = true;
       _wasConnected = false;
       _localCandidateTypeCounts.clear();
@@ -239,6 +247,7 @@ class CallService {
     }
     _callInitTime = DateTime.now();
     _remoteUserId = msg.fromUserId;
+    _isOutgoing = false;
     _wasConnected = false;
     _localCandidateTypeCounts.clear();
     _remoteCandidateTypeCounts.clear();
@@ -901,20 +910,25 @@ class CallService {
 
     _pendingOffer = null;
     _pendingRemoteCandidates.clear();
-    _callStartTime = null;
-    _isMuted = false;
-    _isSpeakerOn = false;
-    _lastAppliedSpeakerState = null;
 
     final prevState = _state;
     final hadConnected = _wasConnected;
     final setupMs = _elapsedMs(_callInitTime);
     final connectedSeconds = callDuration;
+    final outgoing = _isOutgoing;
+
+    _callStartTime = null;
+    _isMuted = false;
+    _isSpeakerOn = false;
+    _lastAppliedSpeakerState = null;
     _state = CallState.idle;
     _stateController.add(CallStateEvent(
       state: CallState.ended,
       remoteUserId: _remoteUserId,
       endReason: reason,
+      durationSeconds: connectedSeconds,
+      wasConnected: hadConnected,
+      isOutgoing: outgoing,
     ));
 
     _remoteUserId = null;
@@ -950,6 +964,7 @@ class CallService {
     _iceGatheringStartedAt = null;
     _iceCheckingStartedAt = null;
     _wasConnected = false;
+    _isOutgoing = false;
     _localCandidateTypeCounts.clear();
     _remoteCandidateTypeCounts.clear();
 

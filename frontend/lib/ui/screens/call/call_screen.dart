@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../config/app_config.dart';
+import '../../../providers/message_provider.dart';
 import '../../../services/call_service.dart';
+import '../../../services/message_service.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -92,6 +97,11 @@ class _CallScreenState extends ConsumerState<CallScreen>
       _ringtoneService.stopAll();
       _durationTimer?.cancel();
 
+      // 发送通话记录消息（由发起方发送，避免双方重复）
+      if (event.remoteUserId != null && event.isOutgoing == true) {
+        _sendCallRecordMessage(event);
+      }
+
       // 根据结束原因显示提示
       final reason = event.endReason;
       String? toastMsg;
@@ -126,6 +136,30 @@ class _CallScreenState extends ConsumerState<CallScreen>
           });
         }
       });
+    }
+  }
+
+  Future<void> _sendCallRecordMessage(CallStateEvent event) async {
+    try {
+      final callData = jsonEncode({
+        'duration': event.durationSeconds ?? 0,
+        'reason': event.endReason?.name ?? 'unknown',
+        'connected': event.wasConnected ?? false,
+      });
+
+      final encrypted = await SignalProtocolService().encryptMessage(
+        plaintext: callData,
+        recipientUserId: event.remoteUserId!,
+      );
+
+      await MessageService().sendMessage(
+        recipientUserId: event.remoteUserId!,
+        encryptedContent: encrypted,
+        messageType: AppConfig.messageTypeCall,
+      );
+      ref.invalidate(conversationsProvider);
+    } catch (e) {
+      // 通话记录消息发送失败不影响用户体验
     }
   }
 

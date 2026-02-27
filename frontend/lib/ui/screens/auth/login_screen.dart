@@ -174,6 +174,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
+    if (_isRegister && RegExp(r'\s').hasMatch(_usernameController.text)) {
+      setState(() => _errorMessage = _text.t('login_username_no_spaces'));
+      return;
+    }
+
     if (_isRegister && _usernameController.text.trim().runes.length < 6) {
       setState(() => _errorMessage = _text.t('login_username_length_invalid'));
       return;
@@ -492,6 +497,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final localRaw = _phoneController.text.trim();
     if (localRaw.isEmpty) {
       return _text.t('login_phone_required');
+    }
+    if (_isRegister && RegExp(r'\s').hasMatch(localRaw)) {
+      return _text.t('login_phone_no_spaces');
     }
     final localDigits = localRaw.replaceAll(RegExp(r'[^\d]'), '');
     final totalDigits =

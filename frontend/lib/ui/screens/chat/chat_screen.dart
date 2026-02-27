@@ -1081,8 +1081,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         IconButton(
           icon: const Icon(Icons.call),
           tooltip: text.t('voice_call'),
-          onPressed: () {
-            Navigator.push(
+          onPressed: () async {
+            await Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (_) => CallScreen(
@@ -1093,6 +1093,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ),
               ),
             );
+            if (mounted && widget.conversationId != null) {
+              ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+            }
           },
         ),
         PopupMenuButton<String>(
@@ -1535,9 +1538,69 @@ class _MessageBubble extends StatelessWidget {
         return _buildFileContent(context, theme);
       case AppConfig.messageTypeAudio:
         return _buildVoiceContent(context, theme);
+      case AppConfig.messageTypeCall:
+        return _buildCallContent(context, theme);
       default:
         return _buildTextContent(context, theme);
     }
+  }
+
+  Widget _buildCallContent(BuildContext context, ThemeData theme) {
+    Map<String, dynamic>? callData;
+    try {
+      final content = message.decryptedContent ?? '';
+      if (content.isNotEmpty) {
+        callData = jsonDecode(content) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+
+    final connected = callData?['connected'] == true;
+    final duration = callData?['duration'] as int? ?? 0;
+    final reason = callData?['reason'] as String? ?? '';
+
+    String statusText;
+    IconData icon;
+    Color iconColor;
+
+    if (connected) {
+      final min = duration ~/ 60;
+      final sec = duration % 60;
+      statusText = '${text.t('call_voice')} · ${min.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+      icon = Icons.call;
+      iconColor = Colors.green;
+    } else if (reason == 'rejected') {
+      statusText = text.t('call_record_rejected');
+      icon = Icons.call_missed;
+      iconColor = Colors.orange;
+    } else if (reason == 'timeout') {
+      statusText = text.t('call_record_no_answer');
+      icon = Icons.call_missed;
+      iconColor = Colors.orange;
+    } else if (reason == 'busy') {
+      statusText = text.t('call_record_busy');
+      icon = Icons.phone_disabled;
+      iconColor = Colors.orange;
+    } else {
+      statusText = text.t('call_record_cancelled');
+      icon = Icons.call_end;
+      iconColor = Colors.red;
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 20, color: iconColor),
+        const SizedBox(width: 8),
+        Text(
+          statusText,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: isMine
+                ? theme.colorScheme.onPrimary
+                : theme.colorScheme.onSurface,
+          ),
+        ),
+      ],
+    );
   }
 
   /// 文本消息气泡

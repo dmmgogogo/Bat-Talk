@@ -16,7 +16,7 @@ class AppConfig {
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.3.1+2';
+  static const String appVersion = '1.4.2+1';
   static const String appStoreUrl =
       'https://apps.apple.com/sg/app/bat-talk/id6758876134';
   static const String playStoreUrl =
@@ -122,6 +122,7 @@ class AppConfig {
   static const int messageTypeVideo = 3; // 视频消息
   static const int messageTypeFile = 4; // 文件消息
   static const int messageTypeAudio = 5; // 语音消息
+  static const int messageTypeCall = 10; // 通话记录
 
   // WebRTC / 语音通话配置
   static const int maxVoiceMessageDuration = 60; // 最长语音消息秒数

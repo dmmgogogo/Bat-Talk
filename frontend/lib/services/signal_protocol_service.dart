@@ -29,6 +29,9 @@ class SignalProtocolService {
   /// 当前用户 ID（用于密钥隔离）
   int? _userId;
 
+  /// 内存缓存的密钥对，避免每次解密都从 Hive 读取
+  SimpleKeyPair? _cachedKeyPair;
+
   /// 按 环境+userId 隔离的 Hive key 前缀
   /// 开发服 userId=1 → "dev_u1_"，正式服 userId=1 → "prod_u1_"
   /// 避免不同环境相同 userId 的密钥冲突
@@ -51,6 +54,7 @@ class SignalProtocolService {
     required String deviceId,
   }) async {
     _userId = userId;
+    _cachedKeyPair = null;
     _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=$_keyPrefix');
   }
 
@@ -695,6 +699,8 @@ class SignalProtocolService {
   /// 私钥只存在本地 Hive，永远不上传
   /// 密钥按 userId 隔离存储，不同账号拥有独立的密钥对
   Future<SimpleKeyPair> _getOrCreateKeyPair() async {
+    if (_cachedKeyPair != null) return _cachedKeyPair!;
+
     final box = Hive.box(AppConfig.keysBox);
     final prefixedKey = '${_keyPrefix}local_keypair';
 
@@ -707,14 +713,14 @@ class SignalProtocolService {
 
       _logger.d(
           '从本地加载 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKeyBytes).substring(0, 8)}...)');
-      return SimpleKeyPairData(
+      _cachedKeyPair = SimpleKeyPairData(
         privateKeyBytes,
         publicKey: SimplePublicKey(publicKeyBytes, type: KeyPairType.x25519),
         type: KeyPairType.x25519,
       );
+      return _cachedKeyPair!;
     }
 
-    // 生成新的 X25519 密钥对
     _logger.w('本地无 X25519 密钥对 (user=$_userId)，生成新的');
     final keyPair = await _x25519.newKeyPair();
     final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
@@ -729,6 +735,7 @@ class SignalProtocolService {
 
     _logger.i(
         '已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
+    _cachedKeyPair = keyPair;
     return keyPair;
   }
 

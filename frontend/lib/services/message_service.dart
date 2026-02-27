@@ -214,8 +214,9 @@ class MessageService {
         return '[文件]';
       case AppConfig.messageTypeAudio:
         return '[语音]';
+      case AppConfig.messageTypeCall:
+        return '[通话]';
       default:
-        // 文本消息截取预览
         return decryptedContent.length > 30
             ? '${decryptedContent.substring(0, 30)}...'
             : decryptedContent;

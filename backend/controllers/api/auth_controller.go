@@ -31,6 +31,10 @@ type AuthController struct {
 	BaseController
 }
 
+func stripAllWhitespaces(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}
+
 // MathChallenge 获取口算题（替代发送短信验证码）
 // @Title 获取口算题
 // @Description 返回一道 10 以内加减乘除题与 math_token，提交注册/登录时带 answer + math_token
@@ -43,6 +47,7 @@ func (c *AuthController) MathChallenge() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
 	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
@@ -79,6 +84,7 @@ func (c *AuthController) SendSMS() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
 	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
@@ -129,6 +135,7 @@ func (c *AuthController) Register() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
 	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
@@ -175,6 +182,7 @@ func (c *AuthController) VerifySMS() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
 	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
@@ -192,7 +200,7 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	req.Username = strings.TrimSpace(req.Username)
+	req.Username = stripAllWhitespaces(req.Username)
 	if req.Username == "" {
 		c.Error(conf.PARAMS_ERROR, "用户名不能为空")
 		return
@@ -267,6 +275,7 @@ func (c *AuthController) Login() {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
 	}
+	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
 	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
 	if err != nil {
 		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
