@@ -92,7 +92,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               ...acceptedFriends.asMap().entries.map(
                     (entry) => _buildFriendTile(
                       entry.value,
-                      showDivider: entry.key != acceptedFriends.length - 1 ||
+                      showDivider: (acceptedFriends.length == 1 &&
+                              blockedFriends.isEmpty) ||
+                          entry.key != acceptedFriends.length - 1 ||
                           blockedFriends.isNotEmpty,
                     ),
                   ),
@@ -110,7 +112,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                       (entry) => _buildBlockedTile(
                         entry.value,
                         text,
-                        showDivider: entry.key != blockedFriends.length - 1,
+                        showDivider: blockedFriends.length == 1 ||
+                            entry.key != blockedFriends.length - 1,
                       ),
                     ),
               ],
@@ -160,7 +163,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               final request = requests[index];
               return _buildRequestTile(
                 request,
-                showDivider: index != requests.length - 1,
+                showDivider:
+                    requests.length == 1 || index != requests.length - 1,
               );
             },
           ),
@@ -519,13 +523,21 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    TextButton(
+                    FilledButton(
                       onPressed: () => _rejectRequest(request.userId),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: theme.colorScheme.error,
+                        foregroundColor: Colors.white,
+                      ),
                       child: Text(text.t('friends_reject')),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
                       onPressed: () => _acceptRequest(request.userId),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.green,
+                        foregroundColor: Colors.white,
+                      ),
                       child: Text(text.t('friends_accept')),
                     ),
                   ],

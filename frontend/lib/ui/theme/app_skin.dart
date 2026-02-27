@@ -74,15 +74,24 @@ class AppSkin {
   }
 
   static ThemeData defaultLightTheme() {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: Colors.blueGrey,
+      brightness: Brightness.light,
+    ).copyWith(
+      surface: const Color(0xFFF1F3F6),
+      surfaceContainerHighest: const Color(0xFFE5E9EE),
+      outlineVariant: const Color(0xFFD2D8E0),
+    );
+
     return ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: Colors.blue,
-        brightness: Brightness.light,
-      ),
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: const Color(0xFFECEFF3),
       useMaterial3: true,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         centerTitle: true,
         elevation: 0,
+        backgroundColor: const Color(0xFFECEFF3),
+        foregroundColor: colorScheme.onSurface,
       ),
       extensions: const <ThemeExtension<dynamic>>[
         SkinMeta(kind: SkinKind.classic),
@@ -91,15 +100,24 @@ class AppSkin {
   }
 
   static ThemeData defaultDarkTheme() {
+    final colorScheme = ColorScheme.fromSeed(
+      seedColor: Colors.blueGrey,
+      brightness: Brightness.dark,
+    ).copyWith(
+      surface: const Color(0xFF1A1D23),
+      surfaceContainerHighest: const Color(0xFF242932),
+      outlineVariant: const Color(0xFF323844),
+    );
+
     return ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: Colors.blue,
-        brightness: Brightness.dark,
-      ),
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: const Color(0xFF15181D),
       useMaterial3: true,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         centerTitle: true,
         elevation: 0,
+        backgroundColor: const Color(0xFF15181D),
+        foregroundColor: colorScheme.onSurface,
       ),
       extensions: const <ThemeExtension<dynamic>>[
         SkinMeta(kind: SkinKind.classic),

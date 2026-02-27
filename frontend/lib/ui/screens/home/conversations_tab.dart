@@ -9,11 +9,8 @@ import '../../../models/friend_model.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
-import '../../../providers/auth_provider.dart';
-import '../../../services/auth_service.dart';
 import '../../../services/message_service.dart';
 import '../chat/chat_screen.dart';
-import '../debug/debug_token_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -26,7 +23,6 @@ class ConversationsTab extends ConsumerStatefulWidget {
 }
 
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
-  final AuthService _authService = AuthService();
   static const double _tileDividerIndent = 90;
 
   @override
@@ -35,34 +31,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     // 加载会话列表
     Future.microtask(
         () => ref.read(conversationsProvider.notifier).loadConversations());
-  }
-
-  Future<void> _logout(AppText text) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(text.t('logout_confirm_title')),
-        content: Text(text.t('logout_confirm_content')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(text.t('cancel')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(text.t('logout')),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      await _authService.logout();
-      ref.read(currentUserProvider.notifier).state = null;
-      if (mounted) {
-        Navigator.of(context).pushReplacementNamed('/login');
-      }
-    }
   }
 
   String _formatTimestamp(int timestamp, AppLanguage language, AppText text) {
@@ -355,51 +323,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             ),
             tooltip: text.t('search'),
           ),
-          PopupMenuButton(
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'debug',
-                child: Row(
-                  children: [
-                    const Icon(Icons.bug_report),
-                    const SizedBox(width: 8),
-                    Text(text.t('debug_token')),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'settings',
-                child: Row(
-                  children: [
-                    const Icon(Icons.settings),
-                    const SizedBox(width: 8),
-                    Text(text.t('settings')),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    const Icon(Icons.logout),
-                    const SizedBox(width: 8),
-                    Text(text.t('logout')),
-                  ],
-                ),
-              ),
-            ],
-            onSelected: (value) {
-              if (value == 'logout') {
-                _logout(text);
-              } else if (value == 'debug') {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (context) => const DebugTokenScreen()),
-                );
-              }
-            },
-          ),
         ],
       ),
       body: AppSkin.background(
@@ -461,94 +384,108 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   final avatarBg = AppSkin.avatarColorFromSeed(
                     '${conversation.contactUserId}-${conversation.contactUsername}',
                   );
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 6,
-                    ),
-                    leading: CircleAvatar(
-                      radius: 26,
-                      backgroundColor: hasAvatar ? null : avatarBg,
-                      backgroundImage: hasAvatar
-                          ? NetworkImage(conversation.contactAvatar!)
-                          : null,
-                      child: !hasAvatar
-                          ? Text(
-                              conversation.contactUsername.isNotEmpty
-                                  ? conversation.contactUsername[0]
-                                      .toUpperCase()
-                                  : 'U',
-                              style: TextStyle(
-                                color: AppSkin.avatarForegroundColor(avatarBg),
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        leading: CircleAvatar(
+                          radius: 26,
+                          backgroundColor: hasAvatar ? null : avatarBg,
+                          backgroundImage: hasAvatar
+                              ? NetworkImage(conversation.contactAvatar!)
+                              : null,
+                          child: !hasAvatar
+                              ? Text(
+                                  conversation.contactUsername.isNotEmpty
+                                      ? conversation.contactUsername[0]
+                                          .toUpperCase()
+                                      : 'U',
+                                  style: TextStyle(
+                                    color:
+                                        AppSkin.avatarForegroundColor(avatarBg),
+                                  ),
+                                )
+                              : null,
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                conversation.contactUsername,
+                                style: theme.textTheme.titleMedium,
                               ),
-                            )
-                          : null,
-                    ),
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            conversation.contactUsername,
-                            style: theme.textTheme.titleMedium,
-                          ),
-                        ),
-                        Text(
-                          _formatTimestamp(
-                              conversation.lastActiveAt, language, text),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                    subtitle: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            conversation.lastMessage,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
                             ),
-                          ),
-                        ),
-                        if (conversation.unreadCount > 0)
-                          Container(
-                            margin: const EdgeInsets.only(left: 8),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.error,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              conversation.unreadCount > 99
-                                  ? '99+'
-                                  : conversation.unreadCount.toString(),
+                            Text(
+                              _formatTimestamp(
+                                  conversation.lastActiveAt, language, text),
                               style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onError,
-                                fontWeight: FontWeight.bold,
+                                color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => ChatScreen(
-                            conversationId: conversation.id,
-                            contactId: conversation.contactUserId,
-                            contactName: conversation.contactUsername,
-                            contactAvatar: conversation.contactAvatar,
-                          ),
+                          ],
                         ),
-                      );
-                    },
+                        subtitle: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                conversation.lastMessage,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            if (conversation.unreadCount > 0)
+                              Container(
+                                margin: const EdgeInsets.only(left: 8),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.error,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  conversation.unreadCount > 99
+                                      ? '99+'
+                                      : conversation.unreadCount.toString(),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onError,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => ChatScreen(
+                                conversationId: conversation.id,
+                                contactId: conversation.contactUserId,
+                                contactName: conversation.contactUsername,
+                                contactAvatar: conversation.contactAvatar,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      if (conversations.length == 1)
+                        Divider(
+                          height: 1,
+                          indent: _tileDividerIndent,
+                          endIndent: 16,
+                          color: theme.colorScheme.outlineVariant
+                              .withValues(alpha: 0.45),
+                        ),
+                    ],
                   );
                 },
               ),

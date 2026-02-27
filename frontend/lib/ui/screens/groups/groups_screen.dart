@@ -58,7 +58,22 @@ class GroupsScreen extends ConsumerWidget {
                 ),
                 itemBuilder: (context, index) {
                   final group = groups[index];
-                  return _buildGroupTile(context, ref, group, text);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildGroupTile(context, ref, group, text),
+                      if (groups.length == 1)
+                        Divider(
+                          height: 1,
+                          indent: _tileDividerIndent,
+                          endIndent: 16,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .outlineVariant
+                              .withValues(alpha: 0.45),
+                        ),
+                    ],
+                  );
                 },
               ),
             );
