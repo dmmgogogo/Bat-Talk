@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 enum SkinKind {
@@ -47,6 +46,32 @@ class AppSkin {
     end: Alignment.bottomCenter,
     colors: [_bgTop, _bgBottom],
   );
+  static const List<Color> _avatarPalette = [
+    Color(0xFF4A90E2),
+    Color(0xFF50BFA5),
+    Color(0xFFF5A623),
+    Color(0xFFE96B8A),
+    Color(0xFF8B7CF6),
+    Color(0xFF5BB0F7),
+    Color(0xFF7CCB5A),
+    Color(0xFFF08A5D),
+  ];
+
+  static Color avatarColorFromSeed(String seed) {
+    if (seed.isEmpty) return _avatarPalette.first;
+    var hash = 0;
+    for (final unit in seed.codeUnits) {
+      hash = (hash * 31 + unit) & 0x7fffffff;
+    }
+    return _avatarPalette[hash % _avatarPalette.length];
+  }
+
+  static Color avatarForegroundColor(Color backgroundColor) {
+    final brightness = ThemeData.estimateBrightnessForColor(backgroundColor);
+    return brightness == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF0B1220);
+  }
 
   static ThemeData defaultLightTheme() {
     return ThemeData(
@@ -310,13 +335,6 @@ class AppSkin {
                 decoration: BoxDecoration(gradient: pageBackground),
               ),
             ),
-            const Positioned.fill(
-              child: CustomPaint(
-                painter: _TechGridPainter(
-                  lineColor: Color(0x1426A2FF),
-                ),
-              ),
-            ),
             child,
           ],
         );
@@ -375,41 +393,6 @@ class AppSkin {
         ),
       ],
     );
-  }
-}
-
-class _TechGridPainter extends CustomPainter {
-  final Color lineColor;
-
-  const _TechGridPainter({required this.lineColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const grid = 44.0;
-    final paint = Paint()
-      ..color = lineColor
-      ..strokeWidth = 1;
-
-    for (double x = 0; x < size.width; x += grid) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
-    }
-    for (double y = 0; y < size.height; y += grid) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-    }
-
-    final pointPaint = Paint()
-      ..color = lineColor.withOpacity(0.8)
-      ..style = PaintingStyle.fill;
-
-    for (double x = grid / 2; x < size.width; x += grid * 2) {
-      final y = (math.sin(x / 55) + 1) * 42 + 100;
-      canvas.drawCircle(Offset(x, y), 1.8, pointPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _TechGridPainter oldDelegate) {
-    return oldDelegate.lineColor != lineColor;
   }
 }
 

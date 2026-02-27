@@ -18,6 +18,7 @@ class FriendsScreen extends ConsumerStatefulWidget {
 
 class _FriendsScreenState extends ConsumerState<FriendsScreen>
     with SingleTickerProviderStateMixin {
+  static const double _tileDividerIndent = 90;
   late TabController _tabController;
 
   @override
@@ -88,7 +89,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           onRefresh: () => ref.read(friendListProvider.notifier).refresh(),
           child: ListView(
             children: [
-              ...acceptedFriends.map((f) => _buildFriendTile(f)),
+              ...acceptedFriends.asMap().entries.map(
+                    (entry) => _buildFriendTile(
+                      entry.value,
+                      showDivider: entry.key != acceptedFriends.length - 1 ||
+                          blockedFriends.isNotEmpty,
+                    ),
+                  ),
               if (blockedFriends.isNotEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
@@ -99,7 +106,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                         ),
                   ),
                 ),
-                ...blockedFriends.map((f) => _buildBlockedTile(f, text)),
+                ...blockedFriends.asMap().entries.map(
+                      (entry) => _buildBlockedTile(
+                        entry.value,
+                        text,
+                        showDivider: entry.key != blockedFriends.length - 1,
+                      ),
+                    ),
               ],
             ],
           ),
@@ -145,7 +158,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             itemCount: requests.length,
             itemBuilder: (context, index) {
               final request = requests[index];
-              return _buildRequestTile(request);
+              return _buildRequestTile(
+                request,
+                showDivider: index != requests.length - 1,
+              );
             },
           ),
         );
@@ -177,158 +193,200 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
     if (diff.inMinutes < 2) return text.t('online');
     if (diff.inMinutes < 60) {
-      return text.t('last_seen_minutes_ago').replaceAll('{count}', '${diff.inMinutes}');
+      return text
+          .t('last_seen_minutes_ago')
+          .replaceAll('{count}', '${diff.inMinutes}');
     }
     if (diff.inHours < 24) {
-      return text.t('last_seen_hours_ago').replaceAll('{count}', '${diff.inHours}');
+      return text
+          .t('last_seen_hours_ago')
+          .replaceAll('{count}', '${diff.inHours}');
     }
     if (diff.inDays == 1) return text.t('last_seen_yesterday');
     if (diff.inDays < 30) {
-      return text.t('last_seen_days_ago').replaceAll('{count}', '${diff.inDays}');
+      return text
+          .t('last_seen_days_ago')
+          .replaceAll('{count}', '${diff.inDays}');
     }
     return text.t('last_seen_long_ago');
   }
 
   /// 好友项
-  Widget _buildFriendTile(Friend friend) {
+  Widget _buildFriendTile(Friend friend, {required bool showDivider}) {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
     final lastSeenText = _formatLastSeen(friend.lastSeenAt, text);
     final isOnline = friend.lastSeenAt != null &&
         DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
+    final hasAvatar = friend.avatar != null && friend.avatar!.trim().isNotEmpty;
+    final avatarBg =
+        AppSkin.avatarColorFromSeed('${friend.userId}-${friend.username}');
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-      decoration: AppSkin.panelDecoration(context),
-      child: ListTile(
-        leading: Stack(
-          children: [
-            CircleAvatar(
-              backgroundColor: theme.colorScheme.primaryContainer,
-              backgroundImage: (friend.avatar != null && friend.avatar!.isNotEmpty)
-                  ? NetworkImage(friend.avatar!)
-                  : null,
-              child: (friend.avatar == null || friend.avatar!.isEmpty)
-                  ? Text(
-                      friend.displayName.isNotEmpty
-                          ? friend.displayName[0].toUpperCase()
-                          : 'U',
-                      style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
-                    )
-                  : null,
-            ),
-            if (isOnline)
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: Colors.green,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: theme.scaffoldBackgroundColor,
-                      width: 2,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: Stack(
+            children: [
+              CircleAvatar(
+                radius: 26,
+                backgroundColor: hasAvatar ? null : avatarBg,
+                backgroundImage:
+                    hasAvatar ? NetworkImage(friend.avatar!) : null,
+                child: !hasAvatar
+                    ? Text(
+                        friend.displayName.isNotEmpty
+                            ? friend.displayName[0].toUpperCase()
+                            : 'U',
+                        style: TextStyle(
+                          color: AppSkin.avatarForegroundColor(avatarBg),
+                        ),
+                      )
+                    : null,
+              ),
+              if (isOnline)
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: Colors.green,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: theme.scaffoldBackgroundColor,
+                        width: 2,
+                      ),
                     ),
                   ),
                 ),
+            ],
+          ),
+          title: Text(friend.displayName),
+          subtitle: Text(
+            lastSeenText.isNotEmpty ? lastSeenText : friend.username,
+            style: TextStyle(
+              color:
+                  isOnline ? Colors.green : theme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+          onTap: () {
+            final conversationsAsync = ref.read(conversationsProvider);
+
+            int? conversationId;
+            conversationsAsync.whenData((conversations) {
+              try {
+                final existingConversation = conversations.firstWhere(
+                  (conv) => conv.contactUserId == friend.userId,
+                );
+                conversationId = existingConversation.id;
+              } catch (e) {
+                conversationId = null;
+              }
+            });
+
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => ChatScreen(
+                  conversationId: conversationId,
+                  contactId: friend.userId,
+                  contactName: friend.displayName,
+                  contactAvatar:
+                      (friend.avatar != null && friend.avatar!.isNotEmpty)
+                          ? friend.avatar
+                          : null,
+                ),
               ),
-          ],
-        ),
-        title: Text(friend.displayName),
-        subtitle: Text(
-          lastSeenText.isNotEmpty ? lastSeenText : friend.username,
-          style: TextStyle(
-            color: isOnline
-                ? Colors.green
-                : theme.colorScheme.onSurfaceVariant,
-            fontSize: 12,
+            );
+          },
+          trailing: PopupMenuButton(
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'delete',
+                child: Row(
+                  children: [
+                    const Icon(Icons.person_remove),
+                    const SizedBox(width: 8),
+                    Text(text.t('friends_delete')),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'block',
+                child: Row(
+                  children: [
+                    const Icon(Icons.block),
+                    const SizedBox(width: 8),
+                    Text(text.t('friends_block')),
+                  ],
+                ),
+              ),
+            ],
+            onSelected: (value) => _handleFriendAction(value, friend),
           ),
         ),
-        onTap: () {
-          final conversationsAsync = ref.read(conversationsProvider);
-
-          int? conversationId;
-          conversationsAsync.whenData((conversations) {
-            try {
-              final existingConversation = conversations.firstWhere(
-                (conv) => conv.contactUserId == friend.userId,
-              );
-              conversationId = existingConversation.id;
-            } catch (e) {
-              conversationId = null;
-            }
-          });
-
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => ChatScreen(
-                conversationId: conversationId,
-                contactId: friend.userId,
-                contactName: friend.displayName,
-                contactAvatar:
-                    (friend.avatar != null && friend.avatar!.isNotEmpty)
-                        ? friend.avatar
-                        : null,
-              ),
-            ),
-          );
-        },
-        trailing: PopupMenuButton(
-          itemBuilder: (context) => [
-            PopupMenuItem(
-              value: 'delete',
-              child: Row(
-                children: [
-                  const Icon(Icons.person_remove),
-                  const SizedBox(width: 8),
-                  Text(text.t('friends_delete')),
-                ],
-              ),
-            ),
-            PopupMenuItem(
-              value: 'block',
-              child: Row(
-                children: [
-                  const Icon(Icons.block),
-                  const SizedBox(width: 8),
-                  Text(text.t('friends_block')),
-                ],
-              ),
-            ),
-          ],
-          onSelected: (value) => _handleFriendAction(value, friend),
-        ),
-      ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            indent: _tileDividerIndent,
+            endIndent: 16,
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+      ],
     );
   }
 
   /// 已屏蔽用户项（仅显示取消屏蔽）
-  Widget _buildBlockedTile(Friend friend, AppText text) {
+  Widget _buildBlockedTile(
+    Friend friend,
+    AppText text, {
+    required bool showDivider,
+  }) {
     final theme = Theme.of(context);
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: theme.colorScheme.surfaceContainerHighest,
-        backgroundImage: (friend.avatar != null && friend.avatar!.isNotEmpty)
-            ? NetworkImage(friend.avatar!)
-            : null,
-        child: (friend.avatar == null || friend.avatar!.isEmpty)
-            ? Text(
-                friend.displayName.isNotEmpty
-                    ? friend.displayName[0].toUpperCase()
-                    : '?',
-                style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-              )
-            : null,
-      ),
-      title: Text(friend.displayName),
-      subtitle: Text(friend.username, style: theme.textTheme.bodySmall),
-      trailing: TextButton(
-        onPressed: () => _handleUnblock(friend, text),
-        child: Text(text.t('friends_unblock')),
-      ),
+    final hasAvatar = friend.avatar != null && friend.avatar!.trim().isNotEmpty;
+    final avatarBg =
+        AppSkin.avatarColorFromSeed('${friend.userId}-${friend.username}');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: CircleAvatar(
+            radius: 26,
+            backgroundColor: hasAvatar ? null : avatarBg,
+            backgroundImage: hasAvatar ? NetworkImage(friend.avatar!) : null,
+            child: !hasAvatar
+                ? Text(
+                    friend.displayName.isNotEmpty
+                        ? friend.displayName[0].toUpperCase()
+                        : '?',
+                    style: TextStyle(
+                      color: AppSkin.avatarForegroundColor(avatarBg),
+                    ),
+                  )
+                : null,
+          ),
+          title: Text(friend.displayName),
+          subtitle: Text(friend.username, style: theme.textTheme.bodySmall),
+          trailing: TextButton(
+            onPressed: () => _handleUnblock(friend, text),
+            child: Text(text.t('friends_unblock')),
+          ),
+        ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            indent: _tileDividerIndent,
+            endIndent: 16,
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+      ],
     );
   }
 
@@ -346,137 +404,152 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   }
 
   /// 好友请求项
-  Widget _buildRequestTile(Friend request) {
+  Widget _buildRequestTile(Friend request, {required bool showDivider}) {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
     final isReceived = !request.isInitiator;
     final isRejected = request.status == FriendStatus.rejected;
+    final hasAvatar =
+        request.avatar != null && request.avatar!.trim().isNotEmpty;
+    final avatarBg =
+        AppSkin.avatarColorFromSeed('${request.userId}-${request.username}');
 
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: theme.colorScheme.primaryContainer,
-                  backgroundImage:
-                      (request.avatar != null && request.avatar!.isNotEmpty)
-                          ? NetworkImage(request.avatar!)
-                          : null,
-                  child: (request.avatar == null || request.avatar!.isEmpty)
-                      ? Text(
-                          request.displayName[0].toUpperCase(),
-                          style: TextStyle(
-                              color: theme.colorScheme.onPrimaryContainer),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              request.displayName,
-                              style: theme.textTheme.titleMedium,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: hasAvatar ? null : avatarBg,
+                    backgroundImage:
+                        hasAvatar ? NetworkImage(request.avatar!) : null,
+                    child: !hasAvatar
+                        ? Text(
+                            request.displayName.isNotEmpty
+                                ? request.displayName[0].toUpperCase()
+                                : 'U',
+                            style: TextStyle(
+                              color: AppSkin.avatarForegroundColor(avatarBg),
                             ),
-                          ),
-                          // 方向标签：我发起的 / 对方发起的
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: isReceived
-                                  ? theme.colorScheme.tertiaryContainer
-                                  : theme.colorScheme.secondaryContainer,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              isReceived
-                                  ? text.t('friends_received')
-                                  : text.t('friends_sent'),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: isReceived
-                                    ? theme.colorScheme.onTertiaryContainer
-                                    : theme.colorScheme.onSecondaryContainer,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                request.displayName,
+                                style: theme.textTheme.titleMedium,
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        request.username,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
+                            // 方向标签：我发起的 / 对方发起的
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: isReceived
+                                    ? theme.colorScheme.tertiaryContainer
+                                    : theme.colorScheme.secondaryContainer,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                isReceived
+                                    ? text.t('friends_received')
+                                    : text.t('friends_sent'),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: isReceived
+                                      ? theme.colorScheme.onTertiaryContainer
+                                      : theme.colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          request.username,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (request.message != null && request.message!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '留言: ${request.message!}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
-            ),
-            if (request.message != null && request.message!.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text(
-                '留言: ${request.message!}',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            // 根据状态显示不同操作区域
-            if (isRejected) ...[
-              // 已拒绝状态
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    isReceived ? '你已拒绝该请求' : '对方已拒绝',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error,
+              // 根据状态显示不同操作区域
+              if (isRejected) ...[
+                // 已拒绝状态
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isReceived ? '你已拒绝该请求' : '对方已拒绝',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
                     ),
-                  ),
-                  if (!isReceived)
+                    if (!isReceived)
+                      TextButton(
+                        onPressed: () => _resendFriendRequest(request),
+                        child: const Text('重新申请'),
+                      ),
+                  ],
+                ),
+              ] else if (isReceived) ...[
+                // 收到的待处理请求
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
                     TextButton(
-                      onPressed: () => _resendFriendRequest(request),
-                      child: const Text('重新申请'),
+                      onPressed: () => _rejectRequest(request.userId),
+                      child: Text(text.t('friends_reject')),
                     ),
-                ],
-              ),
-            ] else if (isReceived) ...[
-              // 收到的待处理请求
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => _rejectRequest(request.userId),
-                    child: Text(text.t('friends_reject')),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => _acceptRequest(request.userId),
-                    child: Text(text.t('friends_accept')),
-                  ),
-                ],
-              ),
-            ] else ...[
-              // 自己发出的待处理请求
-              Text(
-                text.t('friends_waiting'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.secondary,
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => _acceptRequest(request.userId),
+                      child: Text(text.t('friends_accept')),
+                    ),
+                  ],
                 ),
-              ),
+              ] else ...[
+                // 自己发出的待处理请求
+                Text(
+                  text.t('friends_waiting'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.secondary,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
+        if (showDivider)
+          Divider(
+            height: 1,
+            indent: _tileDividerIndent,
+            endIndent: 16,
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+      ],
     );
   }
 

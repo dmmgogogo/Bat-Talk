@@ -27,6 +27,7 @@ class ConversationsTab extends ConsumerStatefulWidget {
 
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   final AuthService _authService = AuthService();
+  static const double _tileDividerIndent = 90;
 
   @override
   void initState() {
@@ -138,13 +139,28 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (context, index) {
                             final friend = acceptedFriends[index];
+                            final hasAvatar = friend.avatar != null &&
+                                friend.avatar!.trim().isNotEmpty;
+                            final avatarBg = AppSkin.avatarColorFromSeed(
+                              '${friend.userId}-${friend.username}',
+                            );
                             return ListTile(
                               leading: CircleAvatar(
-                                backgroundImage: friend.avatar != null
+                                backgroundColor: hasAvatar ? null : avatarBg,
+                                backgroundImage: hasAvatar
                                     ? NetworkImage(friend.avatar!)
                                     : null,
-                                child: friend.avatar == null
-                                    ? Text(friend.displayName[0].toUpperCase())
+                                child: !hasAvatar
+                                    ? Text(
+                                        friend.displayName.isNotEmpty
+                                            ? friend.displayName[0]
+                                                .toUpperCase()
+                                            : 'U',
+                                        style: TextStyle(
+                                          color: AppSkin.avatarForegroundColor(
+                                              avatarBg),
+                                        ),
+                                      )
                                     : null,
                               ),
                               title: Text(friend.displayName),
@@ -428,98 +444,111 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             return RefreshIndicator(
               onRefresh: () =>
                   ref.read(conversationsProvider.notifier).refresh(),
-              child: ListView.builder(
+              child: ListView.separated(
                 itemCount: conversations.length,
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
+                padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
+                separatorBuilder: (_, __) => Divider(
+                  height: 1,
+                  indent: _tileDividerIndent,
+                  endIndent: 16,
+                  color:
+                      theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+                ),
                 itemBuilder: (context, index) {
                   final conversation = conversations[index];
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: AppSkin.panelDecoration(context),
-                    child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: theme.colorScheme.primaryContainer,
-                        backgroundImage: conversation.contactAvatar != null
-                            ? NetworkImage(conversation.contactAvatar!)
-                            : null,
-                        child: conversation.contactAvatar == null
-                            ? Text(
-                                conversation.contactUsername.isNotEmpty
-                                    ? conversation.contactUsername[0]
-                                        .toUpperCase()
-                                    : 'U',
-                                style: TextStyle(
-                                  color: theme.colorScheme.onPrimaryContainer,
-                                ),
-                              )
-                            : null,
-                      ),
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              conversation.contactUsername,
-                              style: theme.textTheme.titleMedium,
-                            ),
+                  final hasAvatar = conversation.contactAvatar != null &&
+                      conversation.contactAvatar!.trim().isNotEmpty;
+                  final avatarBg = AppSkin.avatarColorFromSeed(
+                    '${conversation.contactUserId}-${conversation.contactUsername}',
+                  );
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
+                    leading: CircleAvatar(
+                      radius: 26,
+                      backgroundColor: hasAvatar ? null : avatarBg,
+                      backgroundImage: hasAvatar
+                          ? NetworkImage(conversation.contactAvatar!)
+                          : null,
+                      child: !hasAvatar
+                          ? Text(
+                              conversation.contactUsername.isNotEmpty
+                                  ? conversation.contactUsername[0]
+                                      .toUpperCase()
+                                  : 'U',
+                              style: TextStyle(
+                                color: AppSkin.avatarForegroundColor(avatarBg),
+                              ),
+                            )
+                          : null,
+                    ),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            conversation.contactUsername,
+                            style: theme.textTheme.titleMedium,
                           ),
-                          Text(
-                            _formatTimestamp(
-                                conversation.lastActiveAt, language, text),
-                            style: theme.textTheme.bodySmall?.copyWith(
+                        ),
+                        Text(
+                          _formatTimestamp(
+                              conversation.lastActiveAt, language, text),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                    subtitle: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            conversation.lastMessage,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                        ],
-                      ),
-                      subtitle: Row(
-                        children: [
-                          Expanded(
+                        ),
+                        if (conversation.unreadCount > 0)
+                          Container(
+                            margin: const EdgeInsets.only(left: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.error,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                             child: Text(
-                              conversation.lastMessage,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+                              conversation.unreadCount > 99
+                                  ? '99+'
+                                  : conversation.unreadCount.toString(),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onError,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
                           ),
-                          if (conversation.unreadCount > 0)
-                            Container(
-                              margin: const EdgeInsets.only(left: 8),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.error,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                conversation.unreadCount > 99
-                                    ? '99+'
-                                    : conversation.unreadCount.toString(),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onError,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => ChatScreen(
-                              conversationId: conversation.id,
-                              contactId: conversation.contactUserId,
-                              contactName: conversation.contactUsername,
-                              contactAvatar: conversation.contactAvatar,
-                            ),
-                          ),
-                        );
-                      },
+                      ],
                     ),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => ChatScreen(
+                            conversationId: conversation.id,
+                            contactId: conversation.contactUserId,
+                            contactName: conversation.contactUsername,
+                            contactAvatar: conversation.contactAvatar,
+                          ),
+                        ),
+                      );
+                    },
                   );
                 },
               ),
@@ -567,7 +596,8 @@ class _ConversationSearchHit {
   });
 }
 
-class _ConversationSearchDelegate extends SearchDelegate<_ConversationSearchHit?> {
+class _ConversationSearchDelegate
+    extends SearchDelegate<_ConversationSearchHit?> {
   final Future<List<_ConversationSearchHit>> Function(String keyword) onSearch;
   final AppText text;
   final Map<String, Future<List<_ConversationSearchHit>>> _cache = {};
@@ -647,16 +677,25 @@ class _ConversationSearchDelegate extends SearchDelegate<_ConversationSearchHit?
           itemBuilder: (context, index) {
             final result = results[index];
             final conversation = result.conversation;
+            final hasAvatar = conversation.contactAvatar != null &&
+                conversation.contactAvatar!.trim().isNotEmpty;
+            final avatarBg = AppSkin.avatarColorFromSeed(
+              '${conversation.contactUserId}-${conversation.contactUsername}',
+            );
             return ListTile(
               leading: CircleAvatar(
-                backgroundImage: conversation.contactAvatar != null
+                backgroundColor: hasAvatar ? null : avatarBg,
+                backgroundImage: hasAvatar
                     ? NetworkImage(conversation.contactAvatar!)
                     : null,
-                child: conversation.contactAvatar == null
+                child: !hasAvatar
                     ? Text(
                         conversation.contactUsername.isNotEmpty
                             ? conversation.contactUsername[0].toUpperCase()
                             : 'U',
+                        style: TextStyle(
+                          color: AppSkin.avatarForegroundColor(avatarBg),
+                        ),
                       )
                     : null,
               ),

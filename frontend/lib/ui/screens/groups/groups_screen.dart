@@ -12,6 +12,7 @@ import '../../../config/app_config.dart';
 
 class GroupsScreen extends ConsumerWidget {
   const GroupsScreen({super.key});
+  static const double _tileDividerIndent = 90;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -43,9 +44,18 @@ class GroupsScreen extends ConsumerWidget {
 
             return RefreshIndicator(
               onRefresh: () => ref.read(groupListProvider.notifier).refresh(),
-              child: ListView.builder(
+              child: ListView.separated(
                 itemCount: groups.length,
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
+                padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
+                separatorBuilder: (_, __) => Divider(
+                  height: 1,
+                  indent: _tileDividerIndent,
+                  endIndent: 16,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.45),
+                ),
                 itemBuilder: (context, index) {
                   final group = groups[index];
                   return _buildGroupTile(context, ref, group, text);
@@ -77,64 +87,66 @@ class GroupsScreen extends ConsumerWidget {
   }
 
   /// 群组项
-  Widget _buildGroupTile(BuildContext context, WidgetRef ref, Group group, AppText text) {
+  Widget _buildGroupTile(
+      BuildContext context, WidgetRef ref, Group group, AppText text) {
     final theme = Theme.of(context);
+    final hasAvatar = group.avatar != null && group.avatar!.trim().isNotEmpty;
+    final avatarBg =
+        AppSkin.avatarColorFromSeed('group-${group.id}-${group.groupName}');
     // 合并 API 未读数 和 WebSocket 本地未读数
     final wsUnread = ref.watch(groupUnreadProvider)[group.id] ?? 0;
     final apiUnread = group.unreadCount ?? 0;
     final totalUnread = apiUnread + wsUnread;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: AppSkin.panelDecoration(context),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: theme.colorScheme.secondaryContainer,
-          backgroundImage: (group.avatar != null && group.avatar!.isNotEmpty)
-              ? NetworkImage(AppConfig.resolveFileUrl(group.avatar!))
-              : null,
-          child: (group.avatar == null || group.avatar!.isEmpty)
-              ? Icon(Icons.group, color: theme.colorScheme.onSecondaryContainer)
-              : null,
-        ),
-        title: Row(
-          children: [
-            Expanded(child: Text(group.groupName)),
-            if (group.isPrivate)
-              Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
-          ],
-        ),
-        subtitle: Text(
-          '${text.t('groups_people_count').replaceAll('{count}', group.memberCount.toString())} ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
-        ),
-        trailing: totalUnread > 0
-            ? Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.error,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  totalUnread > 99 ? '99+' : '$totalUnread',
-                  style: TextStyle(
-                    color: theme.colorScheme.onError,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              )
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      leading: CircleAvatar(
+        radius: 26,
+        backgroundColor: hasAvatar ? null : avatarBg,
+        backgroundImage: hasAvatar
+            ? NetworkImage(AppConfig.resolveFileUrl(group.avatar!))
             : null,
-        onTap: () {
-          // 清除该群组的本地未读数
-          ref.read(groupUnreadProvider.notifier).clear(group.id);
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => GroupChatScreen(groupId: group.id),
-            ),
-          );
-        },
+        child: !hasAvatar
+            ? Icon(Icons.group, color: AppSkin.avatarForegroundColor(avatarBg))
+            : null,
       ),
+      title: Row(
+        children: [
+          Expanded(child: Text(group.groupName)),
+          if (group.isPrivate)
+            Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
+        ],
+      ),
+      subtitle: Text(
+        '${text.t('groups_people_count').replaceAll('{count}', group.memberCount.toString())} ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
+      ),
+      trailing: totalUnread > 0
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.error,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                totalUnread > 99 ? '99+' : '$totalUnread',
+                style: TextStyle(
+                  color: theme.colorScheme.onError,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            )
+          : null,
+      onTap: () {
+        // 清除该群组的本地未读数
+        ref.read(groupUnreadProvider.notifier).clear(group.id);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => GroupChatScreen(groupId: group.id),
+          ),
+        );
+      },
     );
   }
 
@@ -234,9 +246,12 @@ class GroupsScreen extends ConsumerWidget {
 
               try {
                 // 用外层 context 显示 loading（此 context 属于页面，不会因 dialog 关闭而 unmounted）
-                showLoadingDialog(parentContext, message: text.t('groups_join_loading'));
+                showLoadingDialog(parentContext,
+                    message: text.t('groups_join_loading'));
 
-                await ref.read(groupListProvider.notifier).joinGroupByInviteCode(
+                await ref
+                    .read(groupListProvider.notifier)
+                    .joinGroupByInviteCode(
                       inviteCode,
                     );
 
@@ -247,7 +262,8 @@ class GroupsScreen extends ConsumerWidget {
               } catch (e) {
                 if (parentContext.mounted) {
                   Navigator.pop(parentContext); // 关闭 loading
-                  showErrorDialog(parentContext, text.t('groups_join_failed'), e.toString());
+                  showErrorDialog(parentContext, text.t('groups_join_failed'),
+                      e.toString());
                 }
               }
             },
