@@ -24,6 +24,7 @@ class ConversationsTab extends ConsumerStatefulWidget {
 
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   static const double _tileDividerIndent = 90;
+  static const double _searchBarHeight = 42;
 
   @override
   void initState() {
@@ -315,15 +316,42 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     return Scaffold(
       appBar: AppBar(
         title: Text(text.t('messages')),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search),
-            onPressed: () => conversationsAsync.whenData(
-              (conversations) => _openConversationSearch(conversations, text),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(60),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: GestureDetector(
+              onTap: () => conversationsAsync.whenData(
+                (conversations) => _openConversationSearch(conversations, text),
+              ),
+              child: Container(
+                height: _searchBarHeight,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.search,
+                      size: 20,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      text.t('search'),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            tooltip: text.t('search'),
           ),
-        ],
+        ),
       ),
       body: AppSkin.background(
         child: conversationsAsync.when(
@@ -535,6 +563,7 @@ class _ConversationSearchHit {
 
 class _ConversationSearchDelegate
     extends SearchDelegate<_ConversationSearchHit?> {
+  static const double _tileDividerIndent = 90;
   final Future<List<_ConversationSearchHit>> Function(String keyword) onSearch;
   final AppText text;
   final Map<String, Future<List<_ConversationSearchHit>>> _cache = {};
@@ -546,6 +575,48 @@ class _ConversationSearchDelegate
 
   @override
   String? get searchFieldLabel => text.t('search_hint_conversations');
+
+  @override
+  ThemeData appBarTheme(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.copyWith(
+      appBarTheme: theme.appBarTheme.copyWith(
+        backgroundColor: theme.colorScheme.surface,
+        foregroundColor: theme.colorScheme.onSurface,
+        elevation: 0,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor:
+            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.75),
+        hintStyle: theme.textTheme.titleLarge?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(
+            color: theme.colorScheme.primary.withValues(alpha: 0.45),
+            width: 1,
+          ),
+        ),
+      ),
+      textTheme: theme.textTheme.copyWith(
+        titleLarge: theme.textTheme.titleLarge?.copyWith(
+          color: theme.colorScheme.onSurface,
+        ),
+      ),
+    );
+  }
 
   Future<List<_ConversationSearchHit>> _search(String q) {
     final keyword = q.trim().toLowerCase();
@@ -579,74 +650,105 @@ class _ConversationSearchDelegate
   Widget buildSuggestions(BuildContext context) => _buildResultList(context);
 
   Widget _buildResultList(BuildContext context) {
+    final theme = Theme.of(context);
     if (query.trim().isEmpty) {
-      return Center(
-        child: Text(text.t('search_hint_conversations')),
+      return AppSkin.background(
+        child: Center(
+          child: Text(
+            text.t('search_hint_conversations'),
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       );
     }
 
-    return FutureBuilder<List<_ConversationSearchHit>>(
-      future: _search(query),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 12),
-                Text(text.t('search_loading')),
-              ],
+    return AppSkin.background(
+      child: FutureBuilder<List<_ConversationSearchHit>>(
+        future: _search(query),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(
+                    text.t('search_loading'),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final results = snapshot.data ?? const <_ConversationSearchHit>[];
+          if (results.isEmpty) {
+            return Center(
+              child: Text(
+                text.t('search_no_results'),
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            );
+          }
+
+          return ListView.separated(
+            itemCount: results.length,
+            separatorBuilder: (_, __) => Divider(
+              height: 1,
+              indent: _tileDividerIndent,
+              endIndent: 16,
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
             ),
+            itemBuilder: (context, index) {
+              final result = results[index];
+              final conversation = result.conversation;
+              final hasAvatar = conversation.contactAvatar != null &&
+                  conversation.contactAvatar!.trim().isNotEmpty;
+              final avatarBg = AppSkin.avatarColorFromSeed(
+                '${conversation.contactUserId}-${conversation.contactUsername}',
+              );
+              return ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                leading: CircleAvatar(
+                  radius: 26,
+                  backgroundColor: hasAvatar ? null : avatarBg,
+                  backgroundImage: hasAvatar
+                      ? NetworkImage(conversation.contactAvatar!)
+                      : null,
+                  child: !hasAvatar
+                      ? Text(
+                          conversation.contactUsername.isNotEmpty
+                              ? conversation.contactUsername[0].toUpperCase()
+                              : 'U',
+                          style: TextStyle(
+                            color: AppSkin.avatarForegroundColor(avatarBg),
+                          ),
+                        )
+                      : null,
+                ),
+                title: Text(conversation.contactUsername),
+                subtitle: Text(
+                  result.snippet,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                onTap: () => close(context, result),
+              );
+            },
           );
-        }
-
-        final results = snapshot.data ?? const <_ConversationSearchHit>[];
-        if (results.isEmpty) {
-          return Center(
-            child: Text(text.t('search_no_results')),
-          );
-        }
-
-        return ListView.separated(
-          itemCount: results.length,
-          separatorBuilder: (_, __) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final result = results[index];
-            final conversation = result.conversation;
-            final hasAvatar = conversation.contactAvatar != null &&
-                conversation.contactAvatar!.trim().isNotEmpty;
-            final avatarBg = AppSkin.avatarColorFromSeed(
-              '${conversation.contactUserId}-${conversation.contactUsername}',
-            );
-            return ListTile(
-              leading: CircleAvatar(
-                backgroundColor: hasAvatar ? null : avatarBg,
-                backgroundImage: hasAvatar
-                    ? NetworkImage(conversation.contactAvatar!)
-                    : null,
-                child: !hasAvatar
-                    ? Text(
-                        conversation.contactUsername.isNotEmpty
-                            ? conversation.contactUsername[0].toUpperCase()
-                            : 'U',
-                        style: TextStyle(
-                          color: AppSkin.avatarForegroundColor(avatarBg),
-                        ),
-                      )
-                    : null,
-              ),
-              title: Text(conversation.contactUsername),
-              subtitle: Text(
-                result.snippet,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              onTap: () => close(context, result),
-            );
-          },
-        );
-      },
+        },
+      ),
     );
   }
 }

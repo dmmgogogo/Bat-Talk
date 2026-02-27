@@ -336,11 +336,6 @@ class AppSkin {
                   ),
                 ),
               ),
-              const Positioned.fill(
-                child: CustomPaint(
-                  painter: _StarFieldPainter(),
-                ),
-              ),
               child,
             ],
           );
@@ -412,31 +407,4 @@ class AppSkin {
       ],
     );
   }
-}
-
-class _StarFieldPainter extends CustomPainter {
-  const _StarFieldPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final starPaint = Paint()..style = PaintingStyle.fill;
-    final glowPaint = Paint()..style = PaintingStyle.fill;
-    const stars = 56;
-
-    for (int i = 0; i < stars; i++) {
-      final x = (i * 73.0) % size.width;
-      final y = (i * 149.0) % size.height;
-      final radius = 0.9 + (i % 4) * 0.3;
-      final alpha = 0.12 + (i % 5) * 0.08;
-
-      glowPaint.color = const Color(0xFFAEB6C8).withOpacity(alpha * 0.38);
-      canvas.drawCircle(Offset(x, y), radius * 3.2, glowPaint);
-
-      starPaint.color = const Color(0xFFDDE2EE).withOpacity(alpha);
-      canvas.drawCircle(Offset(x, y), radius, starPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

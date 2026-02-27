@@ -19,7 +19,10 @@ class FriendsScreen extends ConsumerStatefulWidget {
 class _FriendsScreenState extends ConsumerState<FriendsScreen>
     with SingleTickerProviderStateMixin {
   static const double _tileDividerIndent = 90;
+  static const double _searchBarHeight = 42;
   late TabController _tabController;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -30,6 +33,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   @override
   void dispose() {
     _tabController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -40,12 +44,53 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     return Scaffold(
       appBar: AppBar(
         title: Text(text.t('friends_title')),
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: [
-            Tab(text: text.t('friends_tab_list')),
-            Tab(text: text.t('friends_tab_new')),
-          ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(108),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: SizedBox(
+                  height: _searchBarHeight,
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (value) => setState(
+                        () => _searchQuery = value.trim().toLowerCase()),
+                    decoration: InputDecoration(
+                      hintText: text.t('search'),
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.7),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              TabBar(
+                controller: _tabController,
+                tabs: [
+                  Tab(text: text.t('friends_tab_list')),
+                  Tab(text: text.t('friends_tab_new')),
+                ],
+              ),
+            ],
+          ),
         ),
         actions: [
           IconButton(
@@ -72,10 +117,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
     return friendsAsync.when(
       data: (friends) {
-        final acceptedFriends =
-            friends.where((f) => f.status == FriendStatus.accepted).toList();
-        final blockedFriends =
-            friends.where((f) => f.status == FriendStatus.blocked).toList();
+        final acceptedFriends = friends.where((f) {
+          if (f.status != FriendStatus.accepted) return false;
+          return _matchesFriendQuery(f);
+        }).toList();
+        final blockedFriends = friends.where((f) {
+          if (f.status != FriendStatus.blocked) return false;
+          return _matchesFriendQuery(f);
+        }).toList();
 
         if (acceptedFriends.isEmpty && blockedFriends.isEmpty) {
           return _buildEmptyState(
@@ -148,7 +197,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
     return requestsAsync.when(
       data: (requests) {
-        if (requests.isEmpty) {
+        final filteredRequests =
+            requests.where((request) => _matchesFriendQuery(request)).toList();
+        if (filteredRequests.isEmpty) {
           return _buildEmptyState(
             icon: Icons.inbox_outlined,
             message: text.t('friends_requests_empty'),
@@ -158,13 +209,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         return RefreshIndicator(
           onRefresh: () => ref.read(pendingRequestsProvider.notifier).refresh(),
           child: ListView.builder(
-            itemCount: requests.length,
+            itemCount: filteredRequests.length,
             itemBuilder: (context, index) {
-              final request = requests[index];
+              final request = filteredRequests[index];
               return _buildRequestTile(
                 request,
-                showDivider:
-                    requests.length == 1 || index != requests.length - 1,
+                showDivider: filteredRequests.length == 1 ||
+                    index != filteredRequests.length - 1,
               );
             },
           ),
@@ -188,6 +239,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         ),
       ),
     );
+  }
+
+  bool _matchesFriendQuery(Friend friend) {
+    if (_searchQuery.isEmpty) return true;
+    final display = friend.displayName.toLowerCase();
+    final username = friend.username.toLowerCase();
+    return display.contains(_searchQuery) || username.contains(_searchQuery);
   }
 
   String _formatLastSeen(DateTime? lastSeenAt, AppText text) {
