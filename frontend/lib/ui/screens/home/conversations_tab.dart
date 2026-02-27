@@ -312,6 +312,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final theme = Theme.of(context);
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
+    final fabBottomOffset = MediaQuery.paddingOf(context).bottom + 98;
 
     return Scaffold(
       appBar: AppBar(
@@ -540,10 +541,13 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showNewChatSheet(text),
-        tooltip: text.t('new_chat'),
-        child: const Icon(Icons.edit),
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: fabBottomOffset),
+        child: FloatingActionButton(
+          onPressed: () => _showNewChatSheet(text),
+          tooltip: text.t('new_chat'),
+          child: const Icon(Icons.edit),
+        ),
       ),
     );
   }

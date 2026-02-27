@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/debug_log_buffer.dart';
@@ -354,83 +355,131 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final text = AppText(language);
 
     return Scaffold(
+      extendBody: true,
       body: IndexedStack(
         index: _currentIndex,
         children: _pages,
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) {
-          setState(() {
-            _currentIndex = index;
-            // 切换到好友标签时清除好友请求未读数
-            if (index == 1) {
-              _friendRequestUnread = 0;
-            }
-          });
-        },
-        destinations: [
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: _totalUnread > 0,
-              label: Text(
-                _totalUnread > 99 ? '99+' : _totalUnread.toString(),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(32),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(
+                  context,
+                ).colorScheme.surface.withValues(alpha: 0.64),
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  width: 1.1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.16),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
               ),
-              child: const Icon(Icons.chat_bubble_outline),
-            ),
-            selectedIcon: Badge(
-              isLabelVisible: _totalUnread > 0,
-              label: Text(
-                _totalUnread > 99 ? '99+' : _totalUnread.toString(),
+              child: NavigationBarTheme(
+                data: NavigationBarThemeData(
+                  backgroundColor: Colors.transparent,
+                  elevation: 0,
+                  height: 74,
+                  indicatorShape: const StadiumBorder(),
+                  indicatorColor:
+                      Theme.of(context).colorScheme.primary.withValues(
+                            alpha: 0.2,
+                          ),
+                ),
+                child: NavigationBar(
+                  labelBehavior:
+                      NavigationDestinationLabelBehavior.alwaysShow,
+                  selectedIndex: _currentIndex,
+                  onDestinationSelected: (index) {
+                    setState(() {
+                      _currentIndex = index;
+                      // 切换到好友标签时清除好友请求未读数
+                      if (index == 1) {
+                        _friendRequestUnread = 0;
+                      }
+                    });
+                  },
+                  destinations: [
+                    NavigationDestination(
+                      icon: Badge(
+                        isLabelVisible: _totalUnread > 0,
+                        label: Text(
+                          _totalUnread > 99 ? '99+' : _totalUnread.toString(),
+                        ),
+                        child: const Icon(Icons.chat_bubble_outline),
+                      ),
+                      selectedIcon: Badge(
+                        isLabelVisible: _totalUnread > 0,
+                        label: Text(
+                          _totalUnread > 99 ? '99+' : _totalUnread.toString(),
+                        ),
+                        child: const Icon(Icons.chat_bubble),
+                      ),
+                      label: text.t('messages'),
+                    ),
+                    NavigationDestination(
+                      icon: Badge(
+                        isLabelVisible: _friendRequestUnread > 0,
+                        label: Text(
+                          _friendRequestUnread > 9
+                              ? '9+'
+                              : _friendRequestUnread.toString(),
+                        ),
+                        child: const Icon(Icons.people_outline),
+                      ),
+                      selectedIcon: Badge(
+                        isLabelVisible: _friendRequestUnread > 0,
+                        label: Text(
+                          _friendRequestUnread > 9
+                              ? '9+'
+                              : _friendRequestUnread.toString(),
+                        ),
+                        child: const Icon(Icons.people),
+                      ),
+                      label: text.t('tab_friends'),
+                    ),
+                    NavigationDestination(
+                      icon: Badge(
+                        isLabelVisible: _groupTotalUnread > 0,
+                        label: Text(
+                          _groupTotalUnread > 99
+                              ? '99+'
+                              : _groupTotalUnread.toString(),
+                        ),
+                        child: const Icon(Icons.groups_outlined),
+                      ),
+                      selectedIcon: Badge(
+                        isLabelVisible: _groupTotalUnread > 0,
+                        label: Text(
+                          _groupTotalUnread > 99
+                              ? '99+'
+                              : _groupTotalUnread.toString(),
+                        ),
+                        child: const Icon(Icons.groups),
+                      ),
+                      label: text.t('tab_groups'),
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.person_outline),
+                      selectedIcon: const Icon(Icons.person),
+                      label: text.t('tab_me'),
+                    ),
+                  ],
+                ),
               ),
-              child: const Icon(Icons.chat_bubble),
             ),
-            label: text.t('messages'),
           ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: _friendRequestUnread > 0,
-              label: Text(
-                _friendRequestUnread > 9
-                    ? '9+'
-                    : _friendRequestUnread.toString(),
-              ),
-              child: const Icon(Icons.people_outline),
-            ),
-            selectedIcon: Badge(
-              isLabelVisible: _friendRequestUnread > 0,
-              label: Text(
-                _friendRequestUnread > 9
-                    ? '9+'
-                    : _friendRequestUnread.toString(),
-              ),
-              child: const Icon(Icons.people),
-            ),
-            label: text.t('tab_friends'),
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: _groupTotalUnread > 0,
-              label: Text(
-                _groupTotalUnread > 99 ? '99+' : _groupTotalUnread.toString(),
-              ),
-              child: const Icon(Icons.groups_outlined),
-            ),
-            selectedIcon: Badge(
-              isLabelVisible: _groupTotalUnread > 0,
-              label: Text(
-                _groupTotalUnread > 99 ? '99+' : _groupTotalUnread.toString(),
-              ),
-              child: const Icon(Icons.groups),
-            ),
-            label: text.t('tab_groups'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.person_outline),
-            selectedIcon: const Icon(Icons.person),
-            label: text.t('tab_me'),
-          ),
-        ],
+        ),
       ),
     );
   }

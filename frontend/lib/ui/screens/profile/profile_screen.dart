@@ -313,15 +313,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   int _resolveSupportLevel(UserProfile profile) {
     if (profile.supportLevel > 0) {
-      return profile.supportLevel.clamp(1, 5);
+      return profile.supportLevel.clamp(1, 9);
     }
-    final amount = profile.supportTotalAmount;
-    if (amount >= 1000) return 5;
-    if (amount >= 500) return 4;
-    if (amount >= 200) return 3;
-    if (amount >= 50) return 2;
-    if (amount >= 10) return 1;
-    return 0;
+    return _resolveVipLevel(profile.supportTotalAmount);
   }
 
   String _supportLevelName(int level, AppText text) {
@@ -330,7 +324,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       2 => text.t('support_level_2'),
       3 => text.t('support_level_3'),
       4 => text.t('support_level_4'),
-      _ => text.t('support_level_5'),
+      5 => text.t('support_level_5'),
+      _ => 'VIP$level',
     };
   }
 
@@ -561,15 +556,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       builder: (context) => StatefulBuilder(
         builder: (context, setSheetState) {
           final amountIndex = _amountIndex(amount);
-          final supportLevel = amount >= 1000
-              ? 5
-              : amount >= 500
-                  ? 4
-                  : amount >= 200
-                      ? 3
-                      : amount >= 50
-                          ? 2
-                          : 1;
+          final supportLevel = _resolveVipLevel(amount);
           final levelName = _supportLevelName(supportLevel, text);
           final levelText = text
               .t('support_level_label')
@@ -847,6 +834,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
     }
     return _supportAmounts.indexOf(_nearestSupportAmount(amount));
+  }
+
+  int _resolveVipLevel(double totalAmount) {
+    if (totalAmount >= 1000) return 9;
+    if (totalAmount >= 500) return 8;
+    if (totalAmount >= 300) return 7;
+    if (totalAmount >= 100) return 6;
+    if (totalAmount >= 50) return 5;
+    if (totalAmount >= 30) return 4;
+    if (totalAmount >= 10) return 3;
+    if (totalAmount >= 5) return 2;
+    if (totalAmount >= 1) return 1;
+    return 0;
   }
 
   IconData _supportMoodIcon(double amount) {
