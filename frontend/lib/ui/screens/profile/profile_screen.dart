@@ -68,18 +68,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
         title: Text(text.t('profile_title')),
         actions: [
-          _ThanksActionButton(
-            supportColor: supportColor,
-            label: text.t('thanks'),
-            onPressed: () {
-              final profile = profileAsync.valueOrNull;
-              if (profile == null) return;
-              _showSupportSheet(profile, text);
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: _handleLogout,
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: _ThanksActionButton(
+              supportColor: supportColor,
+              label: text.t('thanks'),
+              onPressed: () {
+                final profile = profileAsync.valueOrNull;
+                if (profile == null) return;
+                _showSupportSheet(profile, text);
+              },
+            ),
           ),
         ],
       ),
@@ -173,6 +172,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   // 删除账号
                   const SizedBox(height: 24),
                   _buildDeleteAccountButton(text, theme),
+                  const SizedBox(height: 12),
+                  _buildLogoutButton(text, theme),
 
                   // 版本号（点击 10 次打开调试日志）
                   const SizedBox(height: 32),
@@ -943,6 +944,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  Widget _buildLogoutButton(AppText text, ThemeData theme) {
+    return Center(
+      child: OutlinedButton.icon(
+        onPressed: _handleLogout,
+        icon: Icon(Icons.logout, color: theme.colorScheme.onSurface),
+        label: Text(
+          text.t('logout'),
+          style: TextStyle(color: theme.colorScheme.onSurface),
+        ),
+        style: OutlinedButton.styleFrom(
+          side: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.9),
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        ),
+      ),
+    );
+  }
+
   /// 处理删除账号
   Future<void> _handleDeleteAccount(AppText text) async {
     // 第一步确认
@@ -1068,7 +1091,7 @@ class _AnimatedSupportBadge extends StatefulWidget {
   State<_AnimatedSupportBadge> createState() => _AnimatedSupportBadgeState();
 }
 
-class _ThanksActionButton extends StatefulWidget {
+class _ThanksActionButton extends StatelessWidget {
   final Color supportColor;
   final String label;
   final VoidCallback onPressed;
@@ -1080,104 +1103,32 @@ class _ThanksActionButton extends StatefulWidget {
   });
 
   @override
-  State<_ThanksActionButton> createState() => _ThanksActionButtonState();
-}
-
-class _ThanksActionButtonState extends State<_ThanksActionButton>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _controller;
-  bool _isInForeground = true;
-  bool _isAnimating = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    );
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _isInForeground = state == AppLifecycleState.resumed;
-    _syncAnimation();
-  }
-
-  void _syncAnimation() {
-    final shouldAnimate = _isInForeground && TickerMode.of(context);
-    if (shouldAnimate == _isAnimating) return;
-    _isAnimating = shouldAnimate;
-    if (_isAnimating) {
-      _controller.repeat(reverse: true);
-    } else {
-      _controller.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    _syncAnimation();
     final theme = Theme.of(context);
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = Curves.easeInOut.transform(_controller.value);
-        final heartScale = 0.85 + (t * 0.3);
-        final heartOffsetY = -(t * 1.8);
-        final heartGlow = 0.35 + (t * 0.35);
-
-        return TextButton.icon(
-          style: TextButton.styleFrom(
-            foregroundColor: const Color(0xFFFF6B8F),
-            backgroundColor: const Color(0xFFFF2D55).withValues(alpha: 0.18),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(
-                color: const Color(0xFFFF2D55).withValues(alpha: 0.65),
-              ),
-            ),
+    return TextButton.icon(
+      style: TextButton.styleFrom(
+        foregroundColor: const Color(0xFFFF6B8F),
+        backgroundColor: const Color(0xFFFF2D55).withValues(alpha: 0.18),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: const Color(0xFFFF2D55).withValues(alpha: 0.65),
           ),
-          onPressed: widget.onPressed,
-          icon: Icon(
-            Icons.volunteer_activism_outlined,
-            size: 18,
-            color: const Color(0xFFFF6B8F),
-          ),
-          label: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Transform.translate(
-                offset: Offset(0, heartOffsetY),
-                child: Transform.scale(
-                  scale: heartScale,
-                  child: Icon(
-                    Icons.favorite,
-                    size: 12,
-                    color: const Color(0xFFFF2D55).withValues(alpha: heartGlow),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: const Color(0xFFFF6B8F),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+        ),
+      ),
+      onPressed: onPressed,
+      icon: const Icon(
+        Icons.volunteer_activism_outlined,
+        size: 18,
+        color: Color(0xFFFF6B8F),
+      ),
+      label: Text(
+        label,
+        style: theme.textTheme.labelLarge?.copyWith(
+          fontWeight: FontWeight.w800,
+          color: const Color(0xFFFF6B8F),
+        ),
+      ),
     );
   }
 }
