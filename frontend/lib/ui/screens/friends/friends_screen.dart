@@ -131,6 +131,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             icon: Icons.people_outline,
             message: text.t('friends_empty'),
             subMessage: text.t('friends_empty_hint'),
+            topOffset: 96,
           );
         }
 
@@ -203,6 +204,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           return _buildEmptyState(
             icon: Icons.inbox_outlined,
             message: text.t('friends_requests_empty'),
+            topOffset: 96,
           );
         }
 
@@ -628,41 +630,51 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     required IconData icon,
     required String message,
     String? subMessage,
+    double topOffset = 0,
   }) {
     final theme = Theme.of(context);
-
-    return Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-        decoration: AppSkin.panelDecoration(context),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 80,
-              color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
+    final card = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+      decoration: AppSkin.panelDecoration(context),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 80,
+            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            message,
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
             ),
-            const SizedBox(height: 16),
+          ),
+          if (subMessage != null) ...[
+            const SizedBox(height: 8),
             Text(
-              message,
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              subMessage,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
               ),
             ),
-            if (subMessage != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                subMessage,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant.withOpacity(0.7),
-                ),
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
+
+    if (topOffset > 0) {
+      return Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.only(top: topOffset),
+          child: card,
+        ),
+      );
+    }
+
+    return Center(child: card);
   }
 
   /// 解析后端错误为友好文案
