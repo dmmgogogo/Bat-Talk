@@ -304,10 +304,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                         friend.displayName.isNotEmpty
                             ? friend.displayName[0].toUpperCase()
                             : 'U',
-                        style: TextStyle(
-                          color: AppSkin.avatarForegroundColor(avatarBg),
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: AppSkin.avatarMonogramStyle(),
                       )
                     : null,
               ),
@@ -436,10 +433,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                     friend.displayName.isNotEmpty
                         ? friend.displayName[0].toUpperCase()
                         : '?',
-                    style: TextStyle(
-                      color: AppSkin.avatarForegroundColor(avatarBg),
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: AppSkin.avatarMonogramStyle(),
                   )
                 : null,
           ),
@@ -510,10 +504,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                             request.displayName.isNotEmpty
                                 ? request.displayName[0].toUpperCase()
                                 : 'U',
-                            style: TextStyle(
-                              color: AppSkin.avatarForegroundColor(avatarBg),
-                              fontWeight: FontWeight.w700,
-                            ),
+                            style: AppSkin.avatarMonogramStyle(),
                           )
                         : null,
                   ),

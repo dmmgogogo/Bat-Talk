@@ -1059,11 +1059,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             child: widget.contactAvatar == null
                 ? Text(
                     widget.contactName[0].toUpperCase(),
-                    style: TextStyle(
-                      color: theme.colorScheme.onPrimaryContainer,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: AppSkin.avatarMonogramStyle(fontSize: 16),
                   )
                 : null,
           ),
@@ -1463,11 +1459,7 @@ class _MessageBubble extends StatelessWidget {
               child: (contactAvatarUrl == null || contactAvatarUrl!.isEmpty)
                   ? Text(
                       'U',
-                      style: TextStyle(
-                        color: theme.colorScheme.onPrimaryContainer,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: AppSkin.avatarMonogramStyle(fontSize: 12),
                     )
                   : null,
             ),
@@ -1519,11 +1511,7 @@ class _MessageBubble extends StatelessWidget {
               child: (myAvatarUrl == null || myAvatarUrl!.isEmpty)
                   ? Text(
                       'M',
-                      style: TextStyle(
-                        color: theme.colorScheme.onPrimaryContainer,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: AppSkin.avatarMonogramStyle(fontSize: 12),
                     )
                   : null,
             ),

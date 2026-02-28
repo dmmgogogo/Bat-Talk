@@ -243,10 +243,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 child: profile.avatarUrl.isEmpty
                     ? Text(
                         profile.username[0].toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 40,
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
+                        style: AppSkin.avatarMonogramStyle(fontSize: 40),
                       )
                     : null,
               ),
@@ -633,7 +630,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               ? NetworkImage(profile.avatarUrl)
                               : null,
                           child: profile.avatarUrl.isEmpty
-                              ? Text(profile.displayName[0].toUpperCase())
+                              ? Text(
+                                  profile.displayName[0].toUpperCase(),
+                                  style: AppSkin.avatarMonogramStyle(),
+                                )
                               : null,
                         ),
                         const SizedBox(width: 12),

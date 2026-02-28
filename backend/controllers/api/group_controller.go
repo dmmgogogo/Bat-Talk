@@ -301,13 +301,47 @@ func (c *GroupController) DeleteGroup() {
 		return
 	}
 
-	// 删除群组
+	// 获取群组信息（用于通知）
+	group, _ := social.GetGroupByID(req.GroupID)
+	groupName := ""
+	if group != nil {
+		groupName = group.GroupName
+	}
+
+	// 先获取成员列表（删除后无法获取）
+	members, _ := social.GetGroupMembers(req.GroupID)
+
+	// 清理群密钥
+	_ = social.DeleteGroupEncryptedKeys(req.GroupID)
+
+	// 删除群组（级联删除成员、消息、已读回执）
 	err := social.DeleteGroup(req.GroupID)
 	if err != nil {
 		logs.Error("[GroupController] 删除群组失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "删除群组失败")
 		return
 	}
+
+	// 通知所有成员群组已解散
+	go func() {
+		hub := websocket.GetHub()
+		if hub == nil || members == nil {
+			return
+		}
+		for _, member := range members {
+			wsMsg := &websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeGroupDissolved,
+				ToUserID:   member.UserID,
+				FromUserID: userID,
+				Timestamp:  time.Now().Unix(),
+				Metadata: map[string]interface{}{
+					"group_id":   req.GroupID,
+					"group_name": groupName,
+				},
+			}
+			hub.SendToUser(wsMsg)
+		}
+	}()
 
 	c.Success(map[string]interface{}{
 		"msg": "群组已解散",

@@ -640,4 +640,21 @@ class GroupService {
         return '网络错误';
     }
   }
+
+  Future<void> dissolveGroup(int groupId) async {
+    try {
+      final response = await _apiService.delete(
+        '/groups/delete',
+        data: {'group_id': groupId},
+      );
+      if (response.data['code'] == 200) {
+        _logger.i('解散群组成功: $groupId');
+      } else {
+        throw Exception(response.data['msg'] ?? '解散群组失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('解散群组失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
 }

@@ -125,11 +125,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                             ? friend.displayName[0]
                                                 .toUpperCase()
                                             : 'U',
-                                        style: TextStyle(
-                                          color: AppSkin.avatarForegroundColor(
-                                              avatarBg),
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                        style: AppSkin.avatarMonogramStyle(),
                                       )
                                     : null,
                               ),
@@ -442,11 +438,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                       ? conversation.contactUsername[0]
                                           .toUpperCase()
                                       : 'U',
-                                  style: TextStyle(
-                                    color:
-                                        AppSkin.avatarForegroundColor(avatarBg),
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  style: AppSkin.avatarMonogramStyle(),
                                 )
                               : null,
                         ),
@@ -744,10 +736,7 @@ class _ConversationSearchDelegate
                           conversation.contactUsername.isNotEmpty
                               ? conversation.contactUsername[0].toUpperCase()
                               : 'U',
-                          style: TextStyle(
-                            color: AppSkin.avatarForegroundColor(avatarBg),
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: AppSkin.avatarMonogramStyle(),
                         )
                       : null,
                 ),

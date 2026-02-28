@@ -73,6 +73,36 @@ class AppSkin {
         : const Color(0xFF0B1220);
   }
 
+  static TextStyle avatarMonogramStyle({double? fontSize}) {
+    return TextStyle(
+      color: Colors.white,
+      fontSize: fontSize,
+      fontWeight: FontWeight.w700,
+      shadows: const [
+        Shadow(
+          color: Color(0x660B1220),
+          offset: Offset(-0.35, 0),
+          blurRadius: 0.6,
+        ),
+        Shadow(
+          color: Color(0x660B1220),
+          offset: Offset(0.35, 0),
+          blurRadius: 0.6,
+        ),
+        Shadow(
+          color: Color(0x660B1220),
+          offset: Offset(0, -0.35),
+          blurRadius: 0.6,
+        ),
+        Shadow(
+          color: Color(0x660B1220),
+          offset: Offset(0, 0.35),
+          blurRadius: 0.6,
+        ),
+      ],
+    );
+  }
+
   static ThemeData defaultLightTheme() {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: Colors.blueGrey,

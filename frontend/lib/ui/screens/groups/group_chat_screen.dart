@@ -166,6 +166,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return;
       }
 
+      // 群组被解散 → 退出聊天界面
+      if (wsMsg.type == WsMessageType.groupDissolved) {
+        final gid = wsMsg.metadata?['group_id'];
+        if (gid != null) {
+          final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
+          if (groupId == widget.groupId && mounted) {
+            final groupName = wsMsg.metadata?['group_name']?.toString() ?? '';
+            showSnackBar(
+              context,
+              _text.t('group_dissolved_notice').replaceAll('{name}', groupName),
+            );
+            Navigator.pop(context);
+          }
+        }
+        return;
+      }
+
       if (wsMsg.type == WsMessageType.groupMessage) {
         final groupId = wsMsg.metadata?['group_id'];
         if (groupId != null) {
@@ -919,11 +936,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   : null,
               backgroundColor: theme.colorScheme.primaryContainer,
               child: senderAvatarUrl == null || senderAvatarUrl.isEmpty
-                  ? Text(avatarLetter,
-                      style: TextStyle(
-                          color: theme.colorScheme.onPrimaryContainer,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700))
+                  ? Text(
+                      avatarLetter,
+                      style: AppSkin.avatarMonogramStyle(fontSize: 12),
+                    )
                   : null,
             ),
             const SizedBox(width: 8),
@@ -1395,6 +1411,52 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     return group.myRole == GroupRole.owner || group.myRole == GroupRole.admin;
   }
 
+  bool _isGroupOwner(WidgetRef ref) {
+    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
+    if (group == null) return false;
+    return group.myRole == GroupRole.owner;
+  }
+
+  Future<void> _confirmDissolveGroup(BuildContext screenContext) async {
+    final confirmed = await showDialog<bool>(
+      context: screenContext,
+      builder: (dlgContext) => AlertDialog(
+        title: Text(_text.t('group_dissolve')),
+        content: Text(_text.t('group_dissolve_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgContext, false),
+            child: Text(_text.t('cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dlgContext, true),
+            child: Text(_text.t('group_dissolve')),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      showLoadingDialog(screenContext, message: _text.t('group_dissolving'));
+      await GroupService().dissolveGroup(widget.groupId);
+      ref.invalidate(groupListProvider);
+      if (mounted) {
+        Navigator.pop(screenContext); // dismiss loading
+        Navigator.pop(screenContext); // back to group list
+        showSnackBar(screenContext, _text.t('group_dissolved_success'));
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(screenContext);
+        showErrorDialog(
+            screenContext, _text.t('group_dissolve_failed'), e.toString());
+      }
+    }
+  }
+
   Future<void> _pickAndSetGroupAvatar(BuildContext screenContext) async {
     final picker = ImagePicker();
     final picked = await picker.pickImage(
@@ -1639,52 +1701,64 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             },
           ),
           const Divider(),
-          ListTile(
-            leading: const Icon(Icons.exit_to_app, color: Colors.red),
-            title: Text(_text.t('group_leave'),
-                style: const TextStyle(color: Colors.red)),
-            onTap: () async {
-              Navigator.pop(sheetContext);
-              final confirmed = await showDialog<bool>(
-                context: screenContext,
-                builder: (dlgContext) => AlertDialog(
-                  title: Text(_text.t('group_leave')),
-                  content: Text(_text.t('group_leave_confirm')),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(dlgContext, false),
-                      child: Text(_text.t('cancel')),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(dlgContext, true),
-                      child: Text(_text.t('group_leave')),
-                    ),
-                  ],
-                ),
-              );
+          if (_isGroupOwner(ref))
+            ListTile(
+              leading: const Icon(Icons.delete_forever, color: Colors.red),
+              title: Text(_text.t('group_dissolve'),
+                  style: const TextStyle(color: Colors.red)),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                _confirmDissolveGroup(screenContext);
+              },
+            )
+          else
+            ListTile(
+              leading: const Icon(Icons.exit_to_app, color: Colors.red),
+              title: Text(_text.t('group_leave'),
+                  style: const TextStyle(color: Colors.red)),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                final confirmed = await showDialog<bool>(
+                  context: screenContext,
+                  builder: (dlgContext) => AlertDialog(
+                    title: Text(_text.t('group_leave')),
+                    content: Text(_text.t('group_leave_confirm')),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dlgContext, false),
+                        child: Text(_text.t('cancel')),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(dlgContext, true),
+                        child: Text(_text.t('group_leave')),
+                      ),
+                    ],
+                  ),
+                );
 
-              if (confirmed == true && mounted) {
-                try {
-                  showLoadingDialog(screenContext,
-                      message: _text.t('group_leaving'));
-                  await ref
-                      .read(groupListProvider.notifier)
-                      .leaveGroup(widget.groupId);
-                  if (mounted) {
-                    Navigator.pop(screenContext);
-                    Navigator.pop(screenContext);
-                    showSnackBar(screenContext, _text.t('group_left_success'));
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    Navigator.pop(screenContext);
-                    showErrorDialog(screenContext,
-                        _text.t('group_leave_failed'), e.toString());
+                if (confirmed == true && mounted) {
+                  try {
+                    showLoadingDialog(screenContext,
+                        message: _text.t('group_leaving'));
+                    await ref
+                        .read(groupListProvider.notifier)
+                        .leaveGroup(widget.groupId);
+                    if (mounted) {
+                      Navigator.pop(screenContext);
+                      Navigator.pop(screenContext);
+                      showSnackBar(
+                          screenContext, _text.t('group_left_success'));
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      Navigator.pop(screenContext);
+                      showErrorDialog(screenContext,
+                          _text.t('group_leave_failed'), e.toString());
+                    }
                   }
                 }
-              }
-            },
-          ),
+              },
+            ),
         ],
       ),
     );
@@ -1822,9 +1896,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                       member.avatar!.isEmpty)
                                   ? Text(
                                       member.displayName[0].toUpperCase(),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                      style: AppSkin.avatarMonogramStyle(),
                                     )
                                   : null,
                             ),

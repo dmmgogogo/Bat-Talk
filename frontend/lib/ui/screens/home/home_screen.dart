@@ -243,6 +243,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         return;
       }
 
+      if (wsMsg.type == WsMessageType.groupDissolved) {
+        if (mounted) {
+          ref.read(groupListProvider.notifier).refresh();
+          final groupName =
+              wsMsg.metadata?['group_name']?.toString() ?? '';
+          if (groupName.isNotEmpty) {
+            final language = ref.read(appLanguageProvider);
+            final text = AppText(language);
+            showSnackBar(
+              context,
+              text.t('group_dissolved_notice').replaceAll('{name}', groupName),
+            );
+          }
+          _logger.i('收到群组解散通知，已刷新群组列表');
+        }
+        return;
+      }
+
       // === 普通聊天消息 ===
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId != null &&
