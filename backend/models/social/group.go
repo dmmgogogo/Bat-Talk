@@ -241,14 +241,18 @@ func UpdateGroup(groupID int64, groupName, description, avatar string) error {
 func DeleteGroup(groupID int64) error {
 	o := orm.NewOrm()
 
-	// 删除群组（级联删除成员和消息）
+	// 手动删除关联数据（MySQL 未启用外键级联）
+	_, _ = o.QueryTable(new(GroupMessage)).Filter("group_id", groupID).Delete()
+	_, _ = o.QueryTable(new(GroupMember)).Filter("group_id", groupID).Delete()
+	_, _ = o.QueryTable(new(GroupEncryptedKey)).Filter("group_id", groupID).Delete()
+
 	_, err := o.Delete(&Group{ID: groupID})
 	if err != nil {
 		logs.Error("[Group] 删除群组失败: error=%v", err)
 		return err
 	}
 
-	logs.Info("[Group] 群组已删除: id=%d", groupID)
+	logs.Info("[Group] 群组已删除(含消息/成员/密钥): id=%d", groupID)
 	return nil
 }
 

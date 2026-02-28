@@ -29,9 +29,9 @@ class GroupsScreen extends ConsumerWidget {
             tooltip: text.t('groups_create'),
           ),
           IconButton(
-            icon: const Icon(Icons.search),
+            icon: const Icon(Icons.add_link_rounded),
             onPressed: () => _showSearchDialog(context, ref),
-            tooltip: text.t('groups_search'),
+            tooltip: text.t('groups_join_title'),
           ),
         ],
       ),

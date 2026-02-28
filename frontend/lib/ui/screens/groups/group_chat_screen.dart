@@ -58,6 +58,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isUploading = false;
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
+  bool _isDissolving = false;
   Uint8List? _groupKey;
   List<Uint8List> _allGroupKeys = [];
 
@@ -166,8 +167,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return;
       }
 
-      // 群组被解散 → 退出聊天界面
+      // 群组被解散 → 退出聊天界面（群主自己解散时由 _confirmDissolveGroup 处理导航）
       if (wsMsg.type == WsMessageType.groupDissolved) {
+        if (_isDissolving) return;
         final gid = wsMsg.metadata?['group_id'];
         if (gid != null) {
           final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
@@ -1440,6 +1442,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     if (confirmed != true || !mounted) return;
 
     try {
+      _isDissolving = true;
       showLoadingDialog(screenContext, message: _text.t('group_dissolving'));
       await GroupService().dissolveGroup(widget.groupId);
       ref.invalidate(groupListProvider);
@@ -1449,6 +1452,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         showSnackBar(screenContext, _text.t('group_dissolved_success'));
       }
     } catch (e) {
+      _isDissolving = false;
       if (mounted) {
         Navigator.pop(screenContext);
         showErrorDialog(

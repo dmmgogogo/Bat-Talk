@@ -311,10 +311,7 @@ func (c *GroupController) DeleteGroup() {
 	// 先获取成员列表（删除后无法获取）
 	members, _ := social.GetGroupMembers(req.GroupID)
 
-	// 清理群密钥
-	_ = social.DeleteGroupEncryptedKeys(req.GroupID)
-
-	// 删除群组（级联删除成员、消息、已读回执）
+	// 删除群组（含消息、成员、密钥）
 	err := social.DeleteGroup(req.GroupID)
 	if err != nil {
 		logs.Error("[GroupController] 删除群组失败: %v", err)
