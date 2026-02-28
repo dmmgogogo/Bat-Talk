@@ -27,6 +27,8 @@ class WsMessageType {
   static const String groupMemberRemoved = 'group_member_removed';
   static const String groupKeyDistributed = 'group_key_distributed';
   static const String groupDissolved = 'group_dissolved';
+  static const String messageDeleted = 'message_deleted';
+  static const String conversationCleared = 'conversation_cleared';
   static const String messageBlocked = 'message_blocked';
 
   // WebRTC 通话信令

@@ -37,6 +37,8 @@ import 'widgets/encrypted_image.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
 import '../call/call_screen.dart';
+import 'package:hive/hive.dart';
+import '../../../utils/dialogs.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final int? conversationId; // 可选，如果有则使用
@@ -75,6 +77,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   StreamSubscription<WsMessage>? _wsSubscription;
   DateTime? _lastResumeSyncAt;
   bool _resumeSyncRunning = false;
+  Message? _pinnedMessage;
+  Set<String> _hiddenMessageKeys = {};
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
@@ -87,6 +91,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
+    _loadLocalMessageState();
 
     // 标记当前正在查看的联系人
     _wsService.activeContactId = widget.contactId;
@@ -162,6 +167,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
         return;
       }
+      // 消息被删除（对方删除 或 自己其他设备删除）
+      if (wsMsg.type == WsMessageType.messageDeleted && mounted) {
+        final isFromContact = wsMsg.fromUserId == widget.contactId;
+        final isFromSelf = wsMsg.fromUserId != null &&
+            wsMsg.fromUserId == ref.read(userIdProvider);
+        if ((isFromContact || isFromSelf) && widget.conversationId != null) {
+          final msgId = wsMsg.metadata?['message_id'];
+          final msgKey = wsMsg.metadata?['message_key']?.toString();
+          final id =
+              msgId is int ? msgId : int.tryParse(msgId.toString()) ?? 0;
+          ref
+              .read(messagesProvider(_chatKey).notifier)
+              .removeMessage(id, messageKey: msgKey);
+          // 若删除的是当前置顶消息，清除置顶
+          if (_pinnedMessage != null &&
+              (_pinnedMessage!.id == id ||
+                  (msgKey != null && _pinnedMessage!.messageKey == msgKey))) {
+            setState(() => _pinnedMessage = null);
+            _savePinnedMessage(null);
+          }
+        }
+        return;
+      }
+
+      // 对方批量删除了消息 → 刷新当前消息列表
+      if (wsMsg.type == WsMessageType.conversationCleared && mounted) {
+        final convId = wsMsg.metadata?['conversation_id'];
+        final id = convId is int ? convId : int.tryParse(convId.toString()) ?? 0;
+        if (id == widget.conversationId ||
+            wsMsg.fromUserId == widget.contactId) {
+          ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+        }
+        return;
+      }
+
       // 只处理来自当前联系人的消息
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId == widget.contactId &&
@@ -780,6 +820,257 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  // ==================== 长按消息菜单 ====================
+
+  String get _hiveBoxName => 'chat_local_state';
+  String get _chatLocalKey =>
+      widget.conversationId != null ? 'conv_${widget.conversationId}' : 'contact_${widget.contactId}';
+  String get _pinnedKey => 'pinned_msg_$_chatLocalKey';
+  String get _hiddenKey => 'hidden_msgs_$_chatLocalKey';
+
+  Future<void> _loadLocalMessageState() async {
+    final box = await Hive.openBox(_hiveBoxName);
+    final pinnedJson = box.get(_pinnedKey);
+    final hiddenList = box.get(_hiddenKey);
+    if (mounted) {
+      setState(() {
+        if (pinnedJson is Map) {
+          _pinnedMessage = Message(
+            id: pinnedJson['id'] ?? 0,
+            messageKey: pinnedJson['message_key'] ?? '',
+            senderUserId: pinnedJson['sender_user_id'] ?? 0,
+            senderDeviceId: '',
+            encryptedContent: '',
+            messageType: pinnedJson['message_type'] ?? 1,
+            isPreKeyMessage: false,
+            sentAt: pinnedJson['sent_at'] ?? 0,
+            decryptedContent: pinnedJson['text'],
+          );
+        }
+        if (hiddenList is List) {
+          _hiddenMessageKeys = hiddenList.cast<String>().toSet();
+        }
+      });
+    }
+  }
+
+  Future<void> _savePinnedMessage(Message? msg) async {
+    final box = await Hive.openBox(_hiveBoxName);
+    if (msg == null) {
+      await box.delete(_pinnedKey);
+    } else {
+      await box.put(_pinnedKey, {
+        'id': msg.id,
+        'message_key': msg.messageKey,
+        'sender_user_id': msg.senderUserId,
+        'message_type': msg.messageType,
+        'sent_at': msg.sentAt,
+        'text': msg.decryptedContent,
+      });
+    }
+  }
+
+  Future<void> _saveHiddenKeys() async {
+    final box = await Hive.openBox(_hiveBoxName);
+    await box.put(_hiddenKey, _hiddenMessageKeys.toList());
+  }
+
+  void _showMessageActionMenu(
+      BuildContext ctx, Message message, bool isMine) {
+    final text = _text;
+    final hasText = message.decryptedContent != null &&
+        message.decryptedContent!.trim().isNotEmpty;
+    showModalBottomSheet(
+      context: ctx,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasText)
+              ListTile(
+                leading: const Icon(Icons.copy),
+                title: Text(text.t('copy')),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await Clipboard.setData(
+                      ClipboardData(text: message.decryptedContent!));
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      SnackBar(
+                        content: Text(text.t('copied_to_clipboard')),
+                        duration: const Duration(seconds: 1),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.push_pin),
+              title: Text(
+                _pinnedMessage?.id == message.id
+                    ? text.t('msg_unpin')
+                    : text.t('msg_pin'),
+              ),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _togglePinMessage(message);
+              },
+            ),
+            if (!isMine)
+              ListTile(
+                leading: const Icon(Icons.flag, color: Colors.orange),
+                title: Text(text.t('report_message')),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _showReportDialog(
+                    context: ctx,
+                    reportedUserId: message.senderUserId,
+                    text: text,
+                    theme: Theme.of(ctx),
+                    messageId: message.id,
+                  );
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: Text(text.t('msg_delete'),
+                  style: const TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _showDeleteDialog(ctx, message, isMine);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _togglePinMessage(Message message) {
+    setState(() {
+      if (_pinnedMessage?.id == message.id) {
+        _pinnedMessage = null;
+      } else {
+        _pinnedMessage = message;
+      }
+    });
+    _savePinnedMessage(_pinnedMessage);
+  }
+
+  void _showDeleteDialog(BuildContext ctx, Message message, bool isMine) {
+    final text = _text;
+    showModalBottomSheet(
+      context: ctx,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(text.t('msg_delete'),
+                  style: Theme.of(ctx).textTheme.titleMedium),
+            ),
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: Text(text.t('msg_delete_for_me')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _hideMessageLocally(message);
+              },
+            ),
+            if (isMine)
+              ListTile(
+                leading: const Icon(Icons.people_outline, color: Colors.red),
+                title: Text(text.t('msg_delete_for_everyone'),
+                    style: const TextStyle(color: Colors.red)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _deleteMessageForEveryone(ctx, message);
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _hideMessageLocally(Message message) {
+    setState(() {
+      _hiddenMessageKeys.add(message.messageKey);
+      if (_pinnedMessage?.id == message.id ||
+          _pinnedMessage?.messageKey == message.messageKey) {
+        _pinnedMessage = null;
+        _savePinnedMessage(null);
+      }
+    });
+    _saveHiddenKeys();
+    if (widget.conversationId != null) {
+      ref
+          .read(messagesProvider(_chatKey).notifier)
+          .removeMessage(message.id, messageKey: message.messageKey);
+    }
+  }
+
+  Future<void> _deleteMessageForEveryone(
+      BuildContext ctx, Message message) async {
+    try {
+      await _messageService.deleteMessageForEveryone(message.id);
+      if (mounted && widget.conversationId != null) {
+        ref
+            .read(messagesProvider(_chatKey).notifier)
+            .removeMessage(message.id);
+        if (_pinnedMessage?.id == message.id) {
+          setState(() => _pinnedMessage = null);
+          _savePinnedMessage(null);
+        }
+        showSnackBar(ctx, _text.t('msg_deleted'));
+      }
+    } catch (e) {
+      if (mounted) {
+        showSnackBar(ctx, _text.t('msg_delete_failed'));
+      }
+    }
+  }
+
+  Widget _buildPinnedBar(ThemeData theme) {
+    final pinned = _pinnedMessage!;
+    final preview = pinned.decryptedContent ?? '';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
+        border: Border(
+          bottom: BorderSide(color: theme.dividerColor, width: 0.5),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.push_pin, size: 16, color: theme.colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              preview.length > 50 ? '${preview.substring(0, 50)}...' : preview,
+              style: theme.textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          GestureDetector(
+            onTap: () {
+              setState(() => _pinnedMessage = null);
+              _savePinnedMessage(null);
+            },
+            child: Icon(Icons.close, size: 16,
+                color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==================== 举报消息 ====================
+
   Future<void> _showReportDialog({
     required BuildContext context,
     required int reportedUserId,
@@ -1243,10 +1534,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       body: AppSkin.background(
         child: Column(
           children: [
+            // 置顶消息条
+            if (_pinnedMessage != null)
+              _buildPinnedBar(theme),
             // 消息列表
             Expanded(
               child: messagesAsync.when(
-                data: (messages) {
+                data: (allMessages) {
+                  final messages = _hiddenMessageKeys.isEmpty
+                      ? allMessages
+                      : allMessages
+                          .where((m) =>
+                              !_hiddenMessageKeys.contains(m.messageKey))
+                          .toList();
                   if (messages.isEmpty) {
                     return Center(
                       child: Container(
@@ -1313,6 +1613,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                   theme: theme,
                                   messageId: message.id,
                                 ),
+                        onLongPress: (msg, mine) =>
+                            _showMessageActionMenu(context, msg, mine),
                       );
                     },
                   );
@@ -1406,6 +1708,7 @@ class _MessageBubble extends StatelessWidget {
   final bool isDownloading;
   final AppText text;
   final VoidCallback? onReport;
+  final void Function(Message message, bool isMine)? onLongPress;
 
   const _MessageBubble({
     super.key,
@@ -1418,6 +1721,7 @@ class _MessageBubble extends StatelessWidget {
     this.isDownloading = false,
     required this.text,
     this.onReport,
+    this.onLongPress,
   });
 
   /// 解析媒体消息的 JSON payload
@@ -1466,38 +1770,41 @@ class _MessageBubble extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           Flexible(
-            child: Column(
-              crossAxisAlignment:
-                  isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-              children: [
-                _buildContent(context, theme),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      formatTime(message.sentAt),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+            child: GestureDetector(
+              onLongPress: () => onLongPress?.call(message, isMine),
+              child: Column(
+                crossAxisAlignment:
+                    isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                children: [
+                  _buildContent(context, theme),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        formatTime(message.sentAt),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                    ),
-                    if (isMine) ...[
-                      const SizedBox(width: 4),
-                      Icon(
-                        message.isRead
-                            ? Icons.done_all
-                            : message.isDelivered
-                                ? Icons.done_all
-                                : Icons.done,
-                        size: 14,
-                        color: message.isRead
-                            ? theme.colorScheme.secondary
-                            : theme.colorScheme.onSurfaceVariant,
-                      ),
+                      if (isMine) ...[
+                        const SizedBox(width: 4),
+                        Icon(
+                          message.isRead
+                              ? Icons.done_all
+                              : message.isDelivered
+                                  ? Icons.done_all
+                                  : Icons.done,
+                          size: 14,
+                          color: message.isRead
+                              ? theme.colorScheme.secondary
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
           if (isMine) ...[
@@ -1598,80 +1905,41 @@ class _MessageBubble extends StatelessWidget {
   Widget _buildTextContent(BuildContext context, ThemeData theme) {
     final content =
         message.decryptedContent ?? text.t('preview_encrypted_message');
-    return GestureDetector(
-      onLongPress: () async {
-        if (content.trim().isEmpty && onReport == null) return;
-        final action = await showModalBottomSheet<String>(
-          context: context,
-          builder: (ctx) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (content.trim().isNotEmpty)
-                  ListTile(
-                    leading: const Icon(Icons.copy),
-                    title: Text(text.t('copy')),
-                    onTap: () => Navigator.pop(ctx, 'copy'),
-                  ),
-                if (onReport != null)
-                  ListTile(
-                    leading: const Icon(Icons.flag, color: Colors.orange),
-                    title: Text(text.t('report_message')),
-                    onTap: () => Navigator.pop(ctx, 'report'),
-                  ),
-              ],
-            ),
-          ),
-        );
-        if (action == 'copy') {
-          await Clipboard.setData(ClipboardData(text: content));
-          if (!context.mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(text.t('copied_to_clipboard')),
-              duration: const Duration(seconds: 1),
-            ),
-          );
-        } else if (action == 'report') {
-          onReport?.call();
-        }
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          gradient: isMine
-              ? LinearGradient(
-                  colors: [
-                    theme.colorScheme.secondary,
-                    theme.colorScheme.primary,
-                  ],
-                )
-              : null,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        gradient: isMine
+            ? LinearGradient(
+                colors: [
+                  theme.colorScheme.secondary,
+                  theme.colorScheme.primary,
+                ],
+              )
+            : null,
+        color: isMine
+            ? null
+            : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+        border: Border.all(
           color: isMine
-              ? null
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
-          border: Border.all(
-            color: isMine
-                ? theme.colorScheme.secondary.withOpacity(0.12)
-                : theme.colorScheme.outlineVariant.withOpacity(0.7),
-          ),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft:
-                isMine ? const Radius.circular(18) : const Radius.circular(4),
-            bottomRight:
-                isMine ? const Radius.circular(4) : const Radius.circular(18),
-          ),
+              ? theme.colorScheme.secondary.withOpacity(0.12)
+              : theme.colorScheme.outlineVariant.withOpacity(0.7),
         ),
-        child: Text(
-          content,
-          style: TextStyle(
-            color: isMine
-                ? theme.colorScheme.onSecondary
-                : theme.colorScheme.onSurface,
-            fontSize: 16,
-          ),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(18),
+          topRight: const Radius.circular(18),
+          bottomLeft:
+              isMine ? const Radius.circular(18) : const Radius.circular(4),
+          bottomRight:
+              isMine ? const Radius.circular(4) : const Radius.circular(18),
+        ),
+      ),
+      child: Text(
+        content,
+        style: TextStyle(
+          color: isMine
+              ? theme.colorScheme.onSecondary
+              : theme.colorScheme.onSurface,
+          fontSize: 16,
         ),
       ),
     );

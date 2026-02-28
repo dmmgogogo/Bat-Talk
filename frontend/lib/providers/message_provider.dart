@@ -67,6 +67,14 @@ class ConversationsNotifier
     state = AsyncValue.data(conversations);
   }
 
+  /// 本地移除指定会话
+  void removeConversation(int conversationId) {
+    final currentState = state;
+    if (currentState is! AsyncData<List<Conversation>>) return;
+    final updated = currentState.value.where((c) => c.id != conversationId).toList();
+    state = AsyncValue.data(updated);
+  }
+
   /// 清除指定会话的未读数（本地 + 通知后端标记已读）
   void clearUnread(int contactUserId) {
     final currentState = state;
@@ -162,6 +170,20 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
     final currentState = state;
     if (currentState is AsyncData<List<Message>>) {
       state = AsyncValue.data([message, ...currentState.value]);
+    }
+  }
+
+  void removeMessage(int messageId, {String? messageKey}) {
+    final currentState = state;
+    if (currentState is AsyncData<List<Message>>) {
+      final updated = currentState.value
+          .where((m) =>
+              m.id != messageId &&
+              (messageKey == null ||
+                  messageKey.isEmpty ||
+                  m.messageKey != messageKey))
+          .toList();
+      state = AsyncValue.data(updated);
     }
   }
 }

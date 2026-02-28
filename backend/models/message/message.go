@@ -1,6 +1,7 @@
 package message
 
 import (
+	"context"
 	"encoding/base64"
 	"time"
 
@@ -289,6 +290,56 @@ func GetNewMessages(userID int64, afterTimestamp time.Time, limit int) ([]*Messa
 	}
 
 	return messages, nil
+}
+
+// GetMessageByID 根据 ID 获取消息
+func GetMessageByID(messageID int64) (*Message, error) {
+	o := orm.NewOrm()
+	msg := &Message{ID: messageID}
+	err := o.Read(msg)
+	if err != nil {
+		return nil, err
+	}
+	return msg, nil
+}
+
+// DeleteMessageByID 物理删除消息及关联状态（事务）
+func DeleteMessageByID(messageID int64) error {
+	o := orm.NewOrm()
+	return o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		// 清理关联的送达状态
+		_, _ = txOrm.QueryTable(new(MessageDeliveryStatus)).
+			Filter("message_id", messageID).
+			Delete()
+		// 删除消息主记录
+		_, err := txOrm.Delete(&Message{ID: messageID})
+		return err
+	})
+}
+
+// DeleteMyMessagesInConversation 删除指定会话中我发送的全部消息（事务）
+func DeleteMyMessagesInConversation(conversationID, userID int64) (int64, error) {
+	o := orm.NewOrm()
+	var count int64
+	err := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		// 用子查询删除关联的送达状态
+		_, _ = txOrm.Raw(
+			"DELETE FROM message_delivery_status WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ? AND from_user_id = ?)",
+			conversationID, userID,
+		).Exec()
+
+		// 批量删除消息
+		result, err := txOrm.Raw(
+			"DELETE FROM messages WHERE conversation_id = ? AND from_user_id = ?",
+			conversationID, userID,
+		).Exec()
+		if err != nil {
+			return err
+		}
+		count, _ = result.RowsAffected()
+		return nil
+	})
+	return count, err
 }
 
 // CheckConversationAccess 检查用户是否有权访问会话

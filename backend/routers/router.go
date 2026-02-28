@@ -52,6 +52,8 @@ func init() {
 			web.NSRouter("/status", &api.MessageController{}, "put:UpdateMessageStatus"),
 			web.NSRouter("/conversation-read", &api.MessageController{}, "post:MarkConversationRead"),
 			web.NSRouter("/pull", &api.MessageController{}, "get:PullNewMessages"),
+			web.NSRouter("/delete", &api.MessageController{}, "post:DeleteMessage"),
+			web.NSRouter("/delete-my-messages", &api.MessageController{}, "post:DeleteMyConversationMessages"),
 		),
 
 		// Session 会话管理路由（Phase 3 - 已实现）

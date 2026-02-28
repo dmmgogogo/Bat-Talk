@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive/hive.dart';
 import 'package:intl/intl.dart';
 import '../../../config/app_config.dart';
 import '../../../models/conversation_model.dart';
@@ -25,13 +26,46 @@ class ConversationsTab extends ConsumerStatefulWidget {
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   static const double _tileDividerIndent = 90;
   static const double _searchBarHeight = 42;
+  static const String _hiveBoxName = 'chat_local_state';
+
+  Set<int> _pinnedConversationIds = {};
 
   @override
   void initState() {
     super.initState();
-    // 加载会话列表
+    _loadPinnedConversations();
     Future.microtask(
         () => ref.read(conversationsProvider.notifier).loadConversations());
+  }
+
+  Future<void> _loadPinnedConversations() async {
+    try {
+      final box = await Hive.openBox(_hiveBoxName);
+      final ids = box.get('pinned_conversations', defaultValue: <dynamic>[]);
+      if (mounted) {
+        setState(() {
+          _pinnedConversationIds = (ids as List).map((e) => e as int).toSet();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _savePinnedConversations() async {
+    final box = await Hive.openBox(_hiveBoxName);
+    await box.put('pinned_conversations', _pinnedConversationIds.toList());
+  }
+
+  List<Conversation> _sortConversations(List<Conversation> conversations) {
+    final pinned = <Conversation>[];
+    final normal = <Conversation>[];
+    for (final c in conversations) {
+      if (_pinnedConversationIds.contains(c.id)) {
+        pinned.add(c);
+      } else {
+        normal.add(c);
+      }
+    }
+    return [...pinned, ...normal];
   }
 
   String _formatTimestamp(int timestamp, AppLanguage language, AppText text) {
@@ -162,6 +196,138 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         },
       ),
     );
+  }
+
+  void _showConversationMenu(BuildContext ctx, Conversation conversation, AppText text) {
+    final isPinned = _pinnedConversationIds.contains(conversation.id);
+    showModalBottomSheet(
+      context: ctx,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(isPinned ? Icons.push_pin_outlined : Icons.push_pin),
+              title: Text(isPinned ? text.t('conv_unpin') : text.t('conv_pin')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _togglePinConversation(conversation.id);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: Text(text.t('conv_delete_local')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _confirmDeleteLocal(ctx, conversation, text);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_forever, color: Colors.red),
+              title: Text(
+                text.t('conv_delete_server').replaceAll('{name}', conversation.contactUsername),
+                style: const TextStyle(color: Colors.red),
+              ),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _confirmDeleteServer(ctx, conversation, text);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _togglePinConversation(int conversationId) {
+    setState(() {
+      if (_pinnedConversationIds.contains(conversationId)) {
+        _pinnedConversationIds.remove(conversationId);
+      } else {
+        _pinnedConversationIds.add(conversationId);
+      }
+    });
+    _savePinnedConversations();
+  }
+
+  void _confirmDeleteLocal(BuildContext ctx, Conversation conversation, AppText text) {
+    showDialog(
+      context: ctx,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(text.t('conv_delete_local')),
+        content: Text(text.t('conv_delete_local_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text(text.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              _hideConversationLocally(conversation);
+            },
+            child: Text(text.t('confirm'), style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _hideConversationLocally(Conversation conversation) async {
+    try {
+      final box = await Hive.openBox(_hiveBoxName);
+      box.put('hidden_conv_${conversation.id}', true);
+      ref.read(conversationsProvider.notifier).removeConversation(conversation.id);
+      setState(() {
+        _pinnedConversationIds.remove(conversation.id);
+      });
+      _savePinnedConversations();
+    } catch (_) {}
+  }
+
+  void _confirmDeleteServer(BuildContext ctx, Conversation conversation, AppText text) {
+    final name = conversation.contactUsername;
+    showDialog(
+      context: ctx,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(text.t('conv_delete_server').replaceAll('{name}', name)),
+        content: Text(text.t('conv_delete_server_confirm').replaceAll('{name}', name)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text(text.t('cancel')),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              _deleteMyServerMessages(ctx, conversation, text);
+            },
+            child: Text(text.t('confirm'), style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteMyServerMessages(BuildContext ctx, Conversation conversation, AppText text) async {
+    try {
+      final count = await MessageService().deleteMyConversationMessages(conversation.id);
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(
+            content: Text(text.t('conv_server_deleted').replaceAll('{count}', '$count')),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      ref.read(conversationsProvider.notifier).refresh();
+    } catch (e) {
+      if (ctx.mounted) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(content: Text(text.t('msg_delete_failed'))),
+        );
+      }
+    }
   }
 
   void _openChatWithFriend(Friend friend) {
@@ -353,7 +519,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       ),
       body: AppSkin.background(
         child: conversationsAsync.when(
-          data: (conversations) {
+          data: (rawConversations) {
+            final conversations = _sortConversations(rawConversations);
             if (conversations.isEmpty) {
               return Align(
                 alignment: Alignment.topCenter,
@@ -413,6 +580,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 ),
                 itemBuilder: (context, index) {
                   final conversation = conversations[index];
+                  final isPinned = _pinnedConversationIds.contains(conversation.id);
                   final hasAvatar = conversation.contactAvatar != null &&
                       conversation.contactAvatar!.trim().isNotEmpty;
                   final avatarBg = AppSkin.avatarColorFromSeed(
@@ -421,94 +589,109 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 6,
-                        ),
-                        leading: CircleAvatar(
-                          radius: 26,
-                          backgroundColor: hasAvatar ? null : avatarBg,
-                          backgroundImage: hasAvatar
-                              ? NetworkImage(conversation.contactAvatar!)
-                              : null,
-                          child: !hasAvatar
-                              ? Text(
-                                  conversation.contactUsername.isNotEmpty
-                                      ? conversation.contactUsername[0]
-                                          .toUpperCase()
-                                      : 'U',
-                                  style: AppSkin.avatarMonogramStyle(),
-                                )
-                              : null,
-                        ),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                conversation.contactUsername,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
+                      Container(
+                        color: isPinned
+                            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.15)
+                            : null,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 6,
+                          ),
+                          leading: CircleAvatar(
+                            radius: 26,
+                            backgroundColor: hasAvatar ? null : avatarBg,
+                            backgroundImage: hasAvatar
+                                ? NetworkImage(conversation.contactAvatar!)
+                                : null,
+                            child: !hasAvatar
+                                ? Text(
+                                    conversation.contactUsername.isNotEmpty
+                                        ? conversation.contactUsername[0]
+                                            .toUpperCase()
+                                        : 'U',
+                                    style: AppSkin.avatarMonogramStyle(),
+                                  )
+                                : null,
+                          ),
+                          title: Row(
+                            children: [
+                              if (isPinned)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: Icon(
+                                    Icons.push_pin,
+                                    size: 14,
+                                    color: theme.colorScheme.primary,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            Text(
-                              _formatTimestamp(
-                                  conversation.lastActiveAt, language, text),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                conversation.lastMessage,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                            if (conversation.unreadCount > 0)
-                              Container(
-                                margin: const EdgeInsets.only(left: 8),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.error,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
+                              Expanded(
                                 child: Text(
-                                  conversation.unreadCount > 99
-                                      ? '99+'
-                                      : conversation.unreadCount.toString(),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onError,
-                                    fontWeight: FontWeight.bold,
+                                  conversation.contactUsername,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => ChatScreen(
-                                conversationId: conversation.id,
-                                contactId: conversation.contactUserId,
-                                contactName: conversation.contactUsername,
-                                contactAvatar: conversation.contactAvatar,
+                              Text(
+                                _formatTimestamp(
+                                    conversation.lastActiveAt, language, text),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
                               ),
-                            ),
-                          );
-                        },
+                            ],
+                          ),
+                          subtitle: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  conversation.lastMessage,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              if (conversation.unreadCount > 0)
+                                Container(
+                                  margin: const EdgeInsets.only(left: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.error,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    conversation.unreadCount > 99
+                                        ? '99+'
+                                        : conversation.unreadCount.toString(),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onError,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          onLongPress: () => _showConversationMenu(context, conversation, text),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => ChatScreen(
+                                  conversationId: conversation.id,
+                                  contactId: conversation.contactUserId,
+                                  contactName: conversation.contactUsername,
+                                  contactAvatar: conversation.contactAvatar,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                       if (conversations.length == 1)
                         Divider(

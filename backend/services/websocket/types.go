@@ -26,6 +26,8 @@ const (
 	MessageTypeGroupMemberRemoved   MessageType = "group_member_removed"   // 群组成员被移除
 	MessageTypeGroupKeyDistributed  MessageType = "group_key_distributed"  // 群密钥已分发
 	MessageTypeGroupDissolved       MessageType = "group_dissolved"        // 群组已解散
+	MessageTypeMessageDeleted       MessageType = "message_deleted"        // 消息已删除
+	MessageTypeConversationCleared  MessageType = "conversation_cleared"   // 会话消息已清除
 	MessageTypeMessageBlocked       MessageType = "message_blocked"        // 对方已屏蔽你，消息被拦截
 
 	// WebRTC 通话信令类型

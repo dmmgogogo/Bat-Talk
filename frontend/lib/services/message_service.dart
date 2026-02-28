@@ -470,6 +470,42 @@ class MessageService {
     }
   }
 
+  /// 删除会话中我发送的全部消息（服务器物理删除）
+  Future<int> deleteMyConversationMessages(int conversationId) async {
+    try {
+      final response = await _apiService.post(
+        '/messages/delete-my-messages',
+        data: {'conversation_id': conversationId},
+      );
+      if (response.data['code'] == 200) {
+        final count = response.data['data']?['deleted_count'] ?? 0;
+        _logger.i('批量删除我的消息成功: conversation=$conversationId, count=$count');
+        return count;
+      } else {
+        throw Exception(response.data['msg'] ?? '删除失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('批量删除消息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 删除消息（双向物理删除）
+  Future<void> deleteMessageForEveryone(int messageId) async {
+    try {
+      final response = await _apiService.post(
+        '/messages/delete',
+        data: {'message_id': messageId},
+      );
+      if (response.data['code'] != 200) {
+        throw Exception(response.data['msg'] ?? '删除失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('删除消息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
   /// 错误处理
   String _handleError(DioException e) {
     if (e.response != null) {

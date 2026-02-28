@@ -19,6 +19,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	msg "secure-chat/models/message"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
@@ -749,5 +750,160 @@ func (c *MessageController) UploadFile() {
 		"url":  fileURL,
 		"name": header.Filename,
 		"size": header.Size,
+	})
+}
+
+// DeleteMyConversationMessages 删除会话中我发送的全部消息
+func (c *MessageController) DeleteMyConversationMessages() {
+	var req struct {
+		ConversationID int64 `json:"conversation_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 验证用户属于该会话
+	var exists bool
+	checkQuery := `
+		SELECT EXISTS(
+			SELECT 1 FROM conversations
+			WHERE id = ? AND (user_1_id = ? OR user_2_id = ?)
+		)
+	`
+	dbase.Orm().Raw(checkQuery, req.ConversationID, userID, userID).QueryRow(&exists)
+	if !exists {
+		c.Error(conf.NOT_FOUND, "会话不存在")
+		return
+	}
+
+	// 查出对方的 user_id（用于 WS 通知）
+	type ConvRow struct {
+		User1ID int64 `orm:"column(user_1_id)"`
+		User2ID int64 `orm:"column(user_2_id)"`
+	}
+	var conv ConvRow
+	dbase.Orm().Raw("SELECT user_1_id, user_2_id FROM conversations WHERE id = ?", req.ConversationID).QueryRow(&conv)
+	otherUserID := conv.User2ID
+	if conv.User2ID == userID {
+		otherUserID = conv.User1ID
+	}
+
+	count, err := msg.DeleteMyMessagesInConversation(req.ConversationID, userID)
+	if err != nil {
+		logs.Error("[MessageController] 批量删除消息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "删除消息失败")
+		return
+	}
+
+	// 通知对方刷新消息列表
+	go func() {
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		meta := map[string]interface{}{
+			"conversation_id": req.ConversationID,
+			"deleted_count":   count,
+		}
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeConversationCleared,
+			ToUserID:   otherUserID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata:   meta,
+		})
+		// 通知自己的其他设备
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeConversationCleared,
+			ToUserID:   userID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata:   meta,
+		})
+	}()
+
+	logs.Info("[MessageController] 批量删除我的消息: conversation=%d, user=%d, count=%d", req.ConversationID, userID, count)
+	c.Success(map[string]interface{}{
+		"deleted_count": count,
+	})
+}
+
+// DeleteMessage 删除消息（双向物理删除）
+func (c *MessageController) DeleteMessage() {
+	var req struct {
+		MessageID int64 `json:"message_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	message, err := msg.GetMessageByID(req.MessageID)
+	if err != nil {
+		c.Error(conf.NOT_FOUND, "消息不存在")
+		return
+	}
+
+	// 只能删除自己发送的消息
+	if message.FromUserID != userID {
+		c.Error(conf.FORBIDDEN, "只能删除自己发送的消息")
+		return
+	}
+
+	recipientID := message.ToUserID
+	messageKey := message.MessageKey
+
+	if err := msg.DeleteMessageByID(req.MessageID); err != nil {
+		logs.Error("[MessageController] 删除消息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "删除消息失败")
+		return
+	}
+
+	// 通知对方 + 发送者自己的其他设备
+	go func() {
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		meta := map[string]interface{}{
+			"message_id":  req.MessageID,
+			"message_key": messageKey,
+		}
+		// 通知接收方
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeMessageDeleted,
+			ToUserID:   recipientID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata:   meta,
+		})
+		// 通知发送者自己的其他设备
+		hub.SendToUser(&websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeMessageDeleted,
+			ToUserID:   userID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata:   meta,
+		})
+	}()
+
+	logs.Info("[MessageController] 消息已删除: id=%d, user=%d", req.MessageID, userID)
+	c.Success(map[string]interface{}{
+		"msg": "消息已删除",
 	})
 }

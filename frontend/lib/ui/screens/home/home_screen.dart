@@ -261,6 +261,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         return;
       }
 
+      // === 消息被删除 → 刷新会话列表 ===
+      if (wsMsg.type == WsMessageType.messageDeleted) {
+        if (mounted) {
+          ref.read(conversationsProvider.notifier).refresh();
+        }
+        return;
+      }
+
+      // === 会话消息被批量清除 → 刷新会话列表 ===
+      if (wsMsg.type == WsMessageType.conversationCleared) {
+        if (mounted) {
+          ref.read(conversationsProvider.notifier).refresh();
+        }
+        return;
+      }
+
       // === 普通聊天消息 ===
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId != null &&
