@@ -1062,6 +1062,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     style: TextStyle(
                       color: theme.colorScheme.onPrimaryContainer,
                       fontSize: 16,
+                      fontWeight: FontWeight.w700,
                     ),
                   )
                 : null,
@@ -1465,6 +1466,7 @@ class _MessageBubble extends StatelessWidget {
                       style: TextStyle(
                         color: theme.colorScheme.onPrimaryContainer,
                         fontSize: 12,
+                        fontWeight: FontWeight.w700,
                       ),
                     )
                   : null,
@@ -1520,6 +1522,7 @@ class _MessageBubble extends StatelessWidget {
                       style: TextStyle(
                         color: theme.colorScheme.onPrimaryContainer,
                         fontSize: 12,
+                        fontWeight: FontWeight.w700,
                       ),
                     )
                   : null,

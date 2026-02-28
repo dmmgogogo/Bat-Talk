@@ -306,6 +306,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                             : 'U',
                         style: TextStyle(
                           color: AppSkin.avatarForegroundColor(avatarBg),
+                          fontWeight: FontWeight.w700,
                         ),
                       )
                     : null,
@@ -329,7 +330,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 ),
             ],
           ),
-          title: Text(friend.displayName),
+          title: Text(
+            friend.displayName,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
           subtitle: Text(
             lastSeenText.isNotEmpty ? lastSeenText : friend.username,
             style: TextStyle(
@@ -432,11 +438,17 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                         : '?',
                     style: TextStyle(
                       color: AppSkin.avatarForegroundColor(avatarBg),
+                      fontWeight: FontWeight.w700,
                     ),
                   )
                 : null,
           ),
-          title: Text(friend.displayName),
+          title: Text(
+            friend.displayName,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
           subtitle: Text(friend.username, style: theme.textTheme.bodySmall),
           trailing: TextButton(
             onPressed: () => _handleUnblock(friend, text),
@@ -500,6 +512,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                                 : 'U',
                             style: TextStyle(
                               color: AppSkin.avatarForegroundColor(avatarBg),
+                              fontWeight: FontWeight.w700,
                             ),
                           )
                         : null,

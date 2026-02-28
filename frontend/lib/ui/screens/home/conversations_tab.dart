@@ -128,6 +128,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                         style: TextStyle(
                                           color: AppSkin.avatarForegroundColor(
                                               avatarBg),
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       )
                                     : null,
@@ -444,6 +445,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                   style: TextStyle(
                                     color:
                                         AppSkin.avatarForegroundColor(avatarBg),
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 )
                               : null,
@@ -453,7 +455,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                             Expanded(
                               child: Text(
                                 conversation.contactUsername,
-                                style: theme.textTheme.titleMedium,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                             Text(
@@ -742,11 +746,17 @@ class _ConversationSearchDelegate
                               : 'U',
                           style: TextStyle(
                             color: AppSkin.avatarForegroundColor(avatarBg),
+                            fontWeight: FontWeight.w700,
                           ),
                         )
                       : null,
                 ),
-                title: Text(conversation.contactUsername),
+                title: Text(
+                  conversation.contactUsername,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 subtitle: Text(
                   result.snippet,
                   maxLines: 2,

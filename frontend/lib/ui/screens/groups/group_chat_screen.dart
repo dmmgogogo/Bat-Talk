@@ -922,7 +922,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   ? Text(avatarLetter,
                       style: TextStyle(
                           color: theme.colorScheme.onPrimaryContainer,
-                          fontSize: 12))
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700))
                   : null,
             ),
             const SizedBox(width: 8),
@@ -1819,8 +1820,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                                   : null,
                               child: (member.avatar == null ||
                                       member.avatar!.isEmpty)
-                                  ? Text(member.displayName[0]
-                                      .toUpperCase())
+                                  ? Text(
+                                      member.displayName[0].toUpperCase(),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    )
                                   : null,
                             ),
                             title: Text(member.displayName),

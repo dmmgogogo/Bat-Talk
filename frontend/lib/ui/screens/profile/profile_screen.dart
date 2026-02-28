@@ -61,12 +61,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.language),
-          onPressed: () => _showLanguagePicker(currentLanguage),
-          tooltip: text.t('language'),
-        ),
-        title: Text(text.t('profile_title')),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
@@ -92,15 +86,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             return RefreshIndicator(
               onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 children: [
                   // 头像区域
                   _buildAvatarSection(profile, theme, text),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 14),
 
                   // 基本信息卡片
                   _buildInfoCard(
-                    title: text.t('basic_info'),
+                    title: '',
                     children: [
                       _buildInfoTile(
                         icon: Icons.person,
@@ -129,7 +123,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
                   // 账号信息卡片
                   _buildInfoCard(
-                    title: text.t('account_info'),
+                    title: '',
                     children: [
                       _buildInfoTile(
                         icon: Icons.calendar_today,
@@ -150,7 +144,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const SizedBox(height: 16),
 
                   _buildInfoCard(
-                    title: text.t('appearance_settings'),
+                    title: '',
                     children: [
                       _buildInfoTile(
                         icon: Icons.palette_outlined,
@@ -171,9 +165,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
                   // 删除账号
                   const SizedBox(height: 24),
-                  _buildDeleteAccountButton(text, theme),
-                  const SizedBox(height: 12),
-                  _buildLogoutButton(text, theme),
+                  Row(
+                    children: [
+                      Expanded(child: _buildDeleteAccountButton(text, theme)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _buildLogoutButton(text, theme)),
+                    ],
+                  ),
 
                   // 版本号（点击 10 次打开调试日志）
                   const SizedBox(height: 32),
@@ -237,7 +235,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           Stack(
             children: [
               CircleAvatar(
-                radius: 60,
+                radius: 50,
                 backgroundColor: theme.colorScheme.primaryContainer,
                 backgroundImage: profile.avatarUrl.isNotEmpty
                     ? NetworkImage(profile.avatarUrl)
@@ -246,7 +244,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ? Text(
                         profile.username[0].toUpperCase(),
                         style: TextStyle(
-                          fontSize: 48,
+                          fontSize: 40,
                           color: theme.colorScheme.onPrimaryContainer,
                         ),
                       )
@@ -256,12 +254,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 right: 0,
                 bottom: 0,
                 child: CircleAvatar(
-                  radius: 18,
+                  radius: 16,
                   backgroundColor: theme.colorScheme.primary,
                   child: IconButton(
                     icon: Icon(
                       Icons.camera_alt,
-                      size: 18,
+                      size: 16,
                       color: theme.colorScheme.onPrimary,
                     ),
                     onPressed: _showAvatarActionSheet,
@@ -271,7 +269,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -341,13 +339,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-            ),
-            const SizedBox(height: 16),
+            if (title.isNotEmpty) ...[
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 16),
+            ],
             ...children,
           ],
         ),
@@ -932,36 +932,41 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   /// 构建删除账号按钮
   Widget _buildDeleteAccountButton(AppText text, ThemeData theme) {
-    return Center(
-      child: TextButton.icon(
-        onPressed: () => _handleDeleteAccount(text),
-        icon: const Icon(Icons.delete_forever, color: Colors.red),
-        label: Text(
-          text.t('delete_account'),
-          style: const TextStyle(color: Colors.red),
+    return OutlinedButton.icon(
+      onPressed: () => _handleDeleteAccount(text),
+      icon: const Icon(Icons.delete_forever, color: Colors.red),
+      label: Text(
+        text.t('delete_account'),
+        style: const TextStyle(color: Colors.red),
+      ),
+      style: OutlinedButton.styleFrom(
+        side: const BorderSide(color: Colors.redAccent, width: 1),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
         ),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        alignment: Alignment.center,
       ),
     );
   }
 
   Widget _buildLogoutButton(AppText text, ThemeData theme) {
-    return Center(
-      child: OutlinedButton.icon(
-        onPressed: _handleLogout,
-        icon: Icon(Icons.logout, color: theme.colorScheme.onSurface),
-        label: Text(
-          text.t('logout'),
-          style: TextStyle(color: theme.colorScheme.onSurface),
+    return OutlinedButton.icon(
+      onPressed: _handleLogout,
+      icon: Icon(Icons.logout, color: theme.colorScheme.onSurface),
+      label: Text(
+        text.t('logout'),
+        style: TextStyle(color: theme.colorScheme.onSurface),
+      ),
+      style: OutlinedButton.styleFrom(
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.9),
         ),
-        style: OutlinedButton.styleFrom(
-          side: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.9),
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
         ),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        alignment: Alignment.center,
       ),
     );
   }

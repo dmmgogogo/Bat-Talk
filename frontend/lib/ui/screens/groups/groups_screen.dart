@@ -127,7 +127,14 @@ class GroupsScreen extends ConsumerWidget {
       ),
       title: Row(
         children: [
-          Expanded(child: Text(group.groupName)),
+          Expanded(
+            child: Text(
+              group.groupName,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
           if (group.isPrivate)
             Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
         ],
