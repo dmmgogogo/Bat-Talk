@@ -853,11 +853,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (amount < 5) return Icons.sentiment_satisfied_alt;
     if (amount < 10) return Icons.sentiment_very_satisfied;
     if (amount < 50) return Icons.emoji_emotions;
-    if (amount < 100) return Icons.mood;
-    if (amount < 300) return Icons.psychology_alt;
+    if (amount < 100) return Icons.celebration_rounded;
+    if (amount < 300) return Icons.local_fire_department_rounded;
     if (amount < 500) return Icons.whatshot;
-    if (amount < 1000) return Icons.sentiment_neutral;
-    return Icons.sentiment_very_dissatisfied;
+    if (amount < 1000) return Icons.rocket_launch_rounded;
+    return Icons.auto_awesome_rounded;
   }
 
   Color _supportMoodColor(double amount) {

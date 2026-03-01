@@ -13,6 +13,7 @@ import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
+import '../../../providers/user_provider.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -50,6 +51,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     _listenWebSocket();
     _loadInitialFriendRequestCount();
+    Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
   }
 
   /// 启动时从 API 拉取未读好友请求数量，防止离线期间丢失 WebSocket 通知
@@ -387,6 +389,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
+    final profileAsync = ref.watch(userProfileProvider);
     final theme = Theme.of(context);
     final isLightTheme = theme.brightness == Brightness.light;
     final navSurfaceColor = isLightTheme
@@ -401,6 +404,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final navIndicatorColor = isLightTheme
         ? theme.colorScheme.primary.withValues(alpha: 0.14)
         : theme.colorScheme.primary.withValues(alpha: 0.2);
+    final meTabLabel = text.t('tab_me');
+    final meDisplayName = profileAsync.valueOrNull?.displayName ?? '';
+    final meMonogram = meDisplayName.trim().isNotEmpty
+        ? meDisplayName.trim()[0].toUpperCase()
+        : meTabLabel[0].toUpperCase();
+    final meAvatarUrl = profileAsync.valueOrNull?.avatarUrl;
+    final meIcon = meAvatarUrl != null && meAvatarUrl.trim().isNotEmpty
+        ? CircleAvatar(
+            radius: 12,
+            backgroundImage: NetworkImage(meAvatarUrl),
+          )
+        : Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withValues(
+                alpha: isLightTheme ? 0.16 : 0.22,
+              ),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              meMonogram,
+              style: TextStyle(
+                color: theme.colorScheme.onSurface,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          );
 
     return Scaffold(
       extendBody: true,
@@ -513,9 +546,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       label: text.t('tab_groups'),
                     ),
                     NavigationDestination(
-                      icon: const Icon(Icons.person_outline),
-                      selectedIcon: const Icon(Icons.person),
-                      label: text.t('tab_me'),
+                      icon: meIcon,
+                      selectedIcon: meIcon,
+                      label: meTabLabel,
                     ),
                   ],
                 ),
