@@ -461,6 +461,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
+  void _dismissInputUi() {
+    _focusNode.unfocus();
+    if (_showEmojiPicker) {
+      setState(() => _showEmojiPicker = false);
+    }
+  }
+
   // ============= 工具方法 =============
 
   void _scrollToBottom() {
@@ -731,6 +738,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
                   return ListView.builder(
                     controller: _scrollController,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     reverse: true,
                     padding: const EdgeInsets.all(16),
                     itemCount: messages.length,
@@ -839,6 +848,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     ),
                     maxLines: null,
                     textInputAction: TextInputAction.send,
+                    onTapOutside: (_) => _dismissInputUi(),
                     onSubmitted: (_) => _sendMessage(),
                   ),
                 ),

@@ -361,6 +361,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Future<void> _openConversationSearch(
     List<Conversation> conversations,
     AppText text,
+    Map<int, String> friendDisplayNames,
   ) async {
     if (conversations.isEmpty) return;
 
@@ -372,6 +373,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           keyword: keyword,
         ),
         text: text,
+        friendDisplayNames: friendDisplayNames,
       ),
     );
 
@@ -384,7 +386,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         builder: (context) => ChatScreen(
           conversationId: conversation.id,
           contactId: conversation.contactUserId,
-          contactName: conversation.contactUsername,
+          contactName:
+              _preferredConversationName(conversation, friendDisplayNames),
           contactAvatar: conversation.contactAvatar,
         ),
       ),
@@ -469,13 +472,29 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     return snippet;
   }
 
+  String _preferredConversationName(
+    Conversation conversation,
+    Map<int, String> friendDisplayNames,
+  ) {
+    final preferred = friendDisplayNames[conversation.contactUserId];
+    if (preferred != null && preferred.trim().isNotEmpty) {
+      return preferred;
+    }
+    return conversation.contactUsername;
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationsProvider);
+    final friendsAsync = ref.watch(friendListProvider);
     final theme = Theme.of(context);
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
     final fabBottomOffset = MediaQuery.paddingOf(context).bottom + 98;
+    final friendDisplayNames = <int, String>{
+      for (final friend in friendsAsync.valueOrNull ?? const <Friend>[])
+        friend.userId: friend.displayName,
+    };
 
     return Scaffold(
       appBar: AppBar(
@@ -486,7 +505,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: GestureDetector(
               onTap: () => conversationsAsync.whenData(
-                (conversations) => _openConversationSearch(conversations, text),
+                (conversations) => _openConversationSearch(
+                  conversations,
+                  text,
+                  friendDisplayNames,
+                ),
               ),
               child: Container(
                 height: _searchBarHeight,
@@ -581,6 +604,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 itemBuilder: (context, index) {
                   final conversation = conversations[index];
                   final isPinned = _pinnedConversationIds.contains(conversation.id);
+                  final contactDisplayName = _preferredConversationName(
+                    conversation,
+                    friendDisplayNames,
+                  );
                   final hasAvatar = conversation.contactAvatar != null &&
                       conversation.contactAvatar!.trim().isNotEmpty;
                   final avatarBg = AppSkin.avatarColorFromSeed(
@@ -606,8 +633,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                 : null,
                             child: !hasAvatar
                                 ? Text(
-                                    conversation.contactUsername.isNotEmpty
-                                        ? conversation.contactUsername[0]
+                                    contactDisplayName.isNotEmpty
+                                        ? contactDisplayName[0]
                                             .toUpperCase()
                                         : 'U',
                                     style: AppSkin.avatarMonogramStyle(),
@@ -627,7 +654,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                 ),
                               Expanded(
                                 child: Text(
-                                  conversation.contactUsername,
+                                  contactDisplayName,
                                   style: theme.textTheme.titleMedium?.copyWith(
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -685,7 +712,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                 builder: (context) => ChatScreen(
                                   conversationId: conversation.id,
                                   contactId: conversation.contactUserId,
-                                  contactName: conversation.contactUsername,
+                                  contactName: contactDisplayName,
                                   contactAvatar: conversation.contactAvatar,
                                 ),
                               ),
@@ -757,12 +784,22 @@ class _ConversationSearchDelegate
   static const double _tileDividerIndent = 90;
   final Future<List<_ConversationSearchHit>> Function(String keyword) onSearch;
   final AppText text;
+  final Map<int, String> friendDisplayNames;
   final Map<String, Future<List<_ConversationSearchHit>>> _cache = {};
 
   _ConversationSearchDelegate({
     required this.onSearch,
     required this.text,
+    required this.friendDisplayNames,
   });
+
+  String _displayName(Conversation conversation) {
+    final preferred = friendDisplayNames[conversation.contactUserId];
+    if (preferred != null && preferred.trim().isNotEmpty) {
+      return preferred;
+    }
+    return conversation.contactUsername;
+  }
 
   @override
   String? get searchFieldLabel => text.t('search_hint_conversations');
@@ -900,6 +937,7 @@ class _ConversationSearchDelegate
             itemBuilder: (context, index) {
               final result = results[index];
               final conversation = result.conversation;
+              final displayName = _displayName(conversation);
               final hasAvatar = conversation.contactAvatar != null &&
                   conversation.contactAvatar!.trim().isNotEmpty;
               final avatarBg = AppSkin.avatarColorFromSeed(
@@ -916,15 +954,15 @@ class _ConversationSearchDelegate
                       : null,
                   child: !hasAvatar
                       ? Text(
-                          conversation.contactUsername.isNotEmpty
-                              ? conversation.contactUsername[0].toUpperCase()
+                          displayName.isNotEmpty
+                              ? displayName[0].toUpperCase()
                               : 'U',
                           style: AppSkin.avatarMonogramStyle(),
                         )
                       : null,
                 ),
                 title: Text(
-                  conversation.contactUsername,
+                  displayName,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),

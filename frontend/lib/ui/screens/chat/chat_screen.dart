@@ -647,6 +647,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  void _dismissInputUi() {
+    _focusNode.unfocus();
+    if (_showEmojiPicker) {
+      setState(() => _showEmojiPicker = false);
+    }
+  }
+
   // ============= 工具方法 =============
 
   void _scrollToBottom() {
@@ -1240,6 +1247,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     ),
                     maxLines: null,
                     textInputAction: TextInputAction.send,
+                    onTapOutside: (_) => _dismissInputUi(),
                     onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
@@ -1579,6 +1587,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
                   return ListView.builder(
                     controller: _scrollController,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     reverse: true,
                     padding: const EdgeInsets.all(16),
                     itemCount: messages.length,
