@@ -387,6 +387,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
+    final theme = Theme.of(context);
+    final isLightTheme = theme.brightness == Brightness.light;
+    final navSurfaceColor = isLightTheme
+        ? theme.colorScheme.surface.withValues(alpha: 0.9)
+        : theme.colorScheme.surface.withValues(alpha: 0.64);
+    final navBorderColor = isLightTheme
+        ? theme.colorScheme.outline.withValues(alpha: 0.22)
+        : Colors.white.withValues(alpha: 0.22);
+    final navShadowColor = isLightTheme
+        ? Colors.black.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.16);
+    final navIndicatorColor = isLightTheme
+        ? theme.colorScheme.primary.withValues(alpha: 0.14)
+        : theme.colorScheme.primary.withValues(alpha: 0.2);
 
     return Scaffold(
       extendBody: true,
@@ -403,19 +417,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Theme.of(
-                  context,
-                ).colorScheme.surface.withValues(alpha: 0.64),
+                color: navSurfaceColor,
                 borderRadius: BorderRadius.circular(32),
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.22),
-                  width: 1.1,
+                  color: navBorderColor,
+                  width: isLightTheme ? 1.3 : 1.1,
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.16),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
+                    color: navShadowColor,
+                    blurRadius: isLightTheme ? 28 : 24,
+                    offset: Offset(0, isLightTheme ? 12 : 10),
                   ),
                 ],
               ),
@@ -425,10 +437,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   elevation: 0,
                   height: 74,
                   indicatorShape: const StadiumBorder(),
-                  indicatorColor:
-                      Theme.of(context).colorScheme.primary.withValues(
-                            alpha: 0.2,
-                          ),
+                  indicatorColor: navIndicatorColor,
                 ),
                 child: NavigationBar(
                   labelBehavior:
