@@ -551,6 +551,19 @@ func DeactivateDevice(deviceID string) error {
 	return err
 }
 
+// UpdateUserLastActiveAt 更新用户最后活跃时间（写入 last_login_at 字段）
+func UpdateUserLastActiveAt(userID int64) error {
+	o := orm.NewOrm()
+	now := time.Now()
+	_, err := o.QueryTable(new(User).TableName()).
+		Filter("id", userID).
+		Update(orm.Params{
+			"last_login_at": now,
+			"updated_at":    now,
+		})
+	return err
+}
+
 // GetUserLastSeenAt 获取用户最后在线时间
 // 优先取 devices 表最新的 last_seen_at，兜底用 users 表的 last_login_at
 func GetUserLastSeenAt(userID int64) *time.Time {

@@ -7,6 +7,8 @@ import (
 
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/gorilla/websocket"
+
+	auth "secure-chat/models/auth"
 )
 
 // Client WebSocket 客户端连接封装
@@ -18,8 +20,9 @@ type Client struct {
 	deviceID string
 
 	// 连接信息
-	connectedAt time.Time
-	lastPing    time.Time
+	connectedAt  time.Time
+	lastPing     time.Time
+	lastActiveAt time.Time // 最后一次写入 DB 的活跃时间（用于节流）
 
 	// 并发安全
 	mu     sync.RWMutex
@@ -30,14 +33,15 @@ type Client struct {
 func NewClient(hub *Hub, conn *websocket.Conn, userID int64, deviceID string) *Client {
 	now := time.Now()
 	return &Client{
-		hub:         hub,
-		conn:        conn,
-		send:        make(chan *WebSocketMessage, hub.config.MessageQueueSize),
-		userID:      userID,
-		deviceID:    deviceID,
-		connectedAt: now,
-		lastPing:    now,
-		closed:      false,
+		hub:          hub,
+		conn:         conn,
+		send:         make(chan *WebSocketMessage, hub.config.MessageQueueSize),
+		userID:       userID,
+		deviceID:     deviceID,
+		connectedAt:  now,
+		lastPing:     now,
+		lastActiveAt: now,
+		closed:       false,
 	}
 }
 
@@ -54,10 +58,23 @@ func (c *Client) ReadPump() {
 
 	// 设置 Pong 处理器
 	c.conn.SetPongHandler(func(string) error {
+		now := time.Now()
 		c.mu.Lock()
-		c.lastPing = time.Now()
+		c.lastPing = now
+		// 每 3 分钟更新一次用户最后活跃时间
+		shouldUpdate := now.Sub(c.lastActiveAt) >= 3*time.Minute
+		if shouldUpdate {
+			c.lastActiveAt = now
+		}
 		c.mu.Unlock()
-		c.conn.SetReadDeadline(time.Now().Add(c.hub.config.PongWait))
+		c.conn.SetReadDeadline(now.Add(c.hub.config.PongWait))
+		if shouldUpdate {
+			go func() {
+				if err := auth.UpdateUserLastActiveAt(c.userID); err != nil {
+					logs.Warn("[WebSocket] 更新用户最后活跃时间失败: user=%d, error=%v", c.userID, err)
+				}
+			}()
+		}
 		return nil
 	})
 

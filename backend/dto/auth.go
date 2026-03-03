@@ -111,7 +111,7 @@ type UserProfileResp struct {
 	AvatarURL          string  `json:"avatar_url"`
 	PhoneNumber        string  `json:"phone_number"`
 	CreatedAt          int64   `json:"created_at"`    // 注册时间 Unix时间戳
-	LastLoginAt        int64   `json:"last_login_at"` // 最后登录时间 Unix时间戳
+	LastLoginAt        int64   `json:"last_login_at"` // 最后活跃时间 Unix时间戳
 	VIP                int     `json:"vip"`
 	SupportTotalAmount float64 `json:"support_total_amount"`
 	SupportLevel       int     `json:"support_level"`

@@ -554,10 +554,46 @@ func (h *Hub) saveMessageToDB(msg *WebSocketMessage) {
 	// message.CreateMessage(conversationID, msg.FromUserID, msg.ToUserID, ciphertext, msg.MessageKey, "text")
 }
 
-// notifyOnlineStatus 通知好友上线/离线状态
+// notifyOnlineStatus 通知在线好友上线/离线状态
 func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
-	// TODO: 实现好友关系查询，通知好友
-	// 目前先跳过
+	go func() {
+		// 查询已接受的好友列表
+		friendships, err := social.GetFriendList(userID, social.FriendshipAccepted)
+		if err != nil {
+			logs.Warn("[WebSocket Hub] 查询好友列表失败: user=%d, error=%v", userID, err)
+			return
+		}
+		if len(friendships) == 0 {
+			return
+		}
+
+		msgType := MessageTypeOnline
+		if !online {
+			msgType = MessageTypeOffline
+		}
+
+		msg := &WebSocketMessage{
+			Type:       msgType,
+			FromUserID: userID,
+			Timestamp:  time.Now().UnixMilli(),
+		}
+
+		h.clientsMu.RLock()
+		defer h.clientsMu.RUnlock()
+
+		for _, f := range friendships {
+			devices, ok := h.clients[f.FriendID]
+			if !ok || len(devices) == 0 {
+				continue
+			}
+			for _, client := range devices {
+				client.Send(msg)
+			}
+		}
+
+		logs.Info("[WebSocket Hub] 已通知好友%s: user=%d, friends=%d",
+			map[bool]string{true: "上线", false: "离线"}[online], userID, len(friendships))
+	}()
 }
 
 // isDuplicateMessage 检查消息是否重复
