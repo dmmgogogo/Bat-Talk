@@ -86,7 +86,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             return RefreshIndicator(
               onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
                 children: [
                   // 头像区域
                   _buildAvatarSection(profile, theme, text),
@@ -163,15 +163,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ],
                   ),
 
-                  // 删除账号
+                  // 登出 / 删除账号
                   const SizedBox(height: 24),
-                  Row(
-                    children: [
-                      Expanded(child: _buildDeleteAccountButton(text, theme)),
-                      const SizedBox(width: 12),
-                      Expanded(child: _buildLogoutButton(text, theme)),
-                    ],
-                  ),
+                  _buildLogoutButton(text, theme),
+                  const SizedBox(height: 16),
+                  _buildDeleteAccountButton(text, theme),
 
                   // 版本号（点击 10 次打开调试日志）
                   const SizedBox(height: 32),
@@ -934,38 +930,40 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget _buildDeleteAccountButton(AppText text, ThemeData theme) {
     return OutlinedButton.icon(
       onPressed: () => _handleDeleteAccount(text),
-      icon: const Icon(Icons.delete_forever, color: Colors.red),
+      icon: const Icon(Icons.delete_forever, color: Colors.red, size: 18),
       label: Text(
         text.t('delete_account'),
         style: const TextStyle(color: Colors.red),
       ),
       style: OutlinedButton.styleFrom(
-        side: const BorderSide(color: Colors.redAccent, width: 1),
+        side: const BorderSide(color: Colors.red, width: 1),
+        backgroundColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        minimumSize: const Size(double.infinity, 48),
         alignment: Alignment.center,
       ),
     );
   }
 
   Widget _buildLogoutButton(AppText text, ThemeData theme) {
-    return OutlinedButton.icon(
+    return ElevatedButton.icon(
       onPressed: _handleLogout,
-      icon: Icon(Icons.logout, color: theme.colorScheme.onSurface),
+      icon: Icon(Icons.logout, color: theme.colorScheme.onSurface, size: 18),
       label: Text(
         text.t('logout'),
         style: TextStyle(color: theme.colorScheme.onSurface),
       ),
-      style: OutlinedButton.styleFrom(
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.9),
-        ),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+        foregroundColor: theme.colorScheme.onSurface,
+        elevation: 0,
+        shadowColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        minimumSize: const Size(double.infinity, 48),
         alignment: Alignment.center,
       ),
     );
