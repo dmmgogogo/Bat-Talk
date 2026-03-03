@@ -110,6 +110,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             : profile.nickname,
                         theme: theme,
                         onTap: () => _editNickname(profile.nickname, text),
+                        trailingLabel: text.t('edit_nickname'),
                       ),
                       _buildInfoTile(
                         icon: Icons.phone,
@@ -325,26 +326,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required String title,
     required List<Widget> children,
   }) {
-    return Container(
-      decoration: AppSkin.panelDecoration(context),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (title.isNotEmpty) ...[
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (title.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
               ),
-              const SizedBox(height: 16),
-            ],
-            ...children,
-          ],
-        ),
-      ),
+            ),
+          ),
+        ],
+        for (int i = 0; i < children.length; i++) ...[
+          children[i],
+          if (i < children.length - 1)
+            Divider(
+              height: 1,
+              thickness: 0.5,
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+            ),
+        ],
+      ],
     );
   }
 
@@ -355,6 +361,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required String value,
     required ThemeData theme,
     VoidCallback? onTap,
+    String? trailingLabel,
   }) {
     return InkWell(
       onTap: onTap,
@@ -380,14 +387,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    value,
-                    style: theme.textTheme.bodyLarge,
+                  Row(
+                    children: [
+                      Text(
+                        value,
+                        style: theme.textTheme.bodyLarge,
+                      ),
+                      if (onTap != null && trailingLabel != null) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          trailingLabel,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
             ),
-            if (onTap != null)
+            if (onTap != null && trailingLabel == null)
               Icon(
                 Icons.chevron_right,
                 color: theme.colorScheme.onSurfaceVariant,
