@@ -398,6 +398,7 @@ func (c *AuthController) GetProfile() {
 		UserID:             user.ID,
 		Username:           user.Username,
 		Nickname:           user.Nickname,
+		EmojiStatus:        user.EmojiStatus,
 		AvatarURL:          user.AvatarURL,
 		PhoneNumber:        user.PhoneNumber,
 		CreatedAt:          user.CreatedAt.Unix(),
@@ -449,6 +450,11 @@ func (c *AuthController) UpdateProfile() {
 		fieldsToUpdate = append(fieldsToUpdate, "AvatarURL")
 	}
 
+	if req.EmojiStatus != nil {
+		user.EmojiStatus = *req.EmojiStatus
+		fieldsToUpdate = append(fieldsToUpdate, "EmojiStatus")
+	}
+
 	if len(fieldsToUpdate) > 0 {
 		err = auth.UpdateUser(user, fieldsToUpdate...)
 		if err != nil {
@@ -467,6 +473,7 @@ func (c *AuthController) UpdateProfile() {
 		UserID:             user.ID,
 		Username:           user.Username,
 		Nickname:           user.Nickname,
+		EmojiStatus:        user.EmojiStatus,
 		AvatarURL:          user.AvatarURL,
 		PhoneNumber:        user.PhoneNumber,
 		CreatedAt:          user.CreatedAt.Unix(),

@@ -30,11 +30,13 @@ class UserProfileNotifier extends StateNotifier<AsyncValue<UserProfile?>> {
   Future<void> updateProfile({
     String? nickname,
     String? avatarUrl,
+    String? emojiStatus,
   }) async {
     try {
       final response = await _userService.updateProfile(
         nickname: nickname,
         avatarUrl: avatarUrl,
+        emojiStatus: emojiStatus,
       );
       final profile = UserProfile.fromJson(response);
       state = AsyncValue.data(profile);

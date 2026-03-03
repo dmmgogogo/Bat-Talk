@@ -97,6 +97,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     title: '',
                     children: [
                       _buildInfoTile(
+                        icon: Icons.emoji_emotions_outlined,
+                        label: text.t('emoji_status'),
+                        value: profile.emojiStatus.isNotEmpty
+                            ? profile.emojiStatus
+                            : text.t('emoji_status_hint'),
+                        theme: theme,
+                        onTap: () => _showEmojiPicker(profile, text),
+                      ),
+                      _buildInfoTile(
                         icon: Icons.person,
                         label: text.t('username'),
                         value: profile.username,
@@ -277,6 +286,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ),
               ),
+              if (profile.emojiStatus.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(
+                  profile.emojiStatus,
+                  style: const TextStyle(fontSize: 22),
+                ),
+              ],
               const SizedBox(width: 8),
               if (isSupporter)
                 _AnimatedSupportBadge(
@@ -416,6 +432,107 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
+  }
+
+  static const List<String> _commonEmojis = [
+    '😊', '😎', '🥰', '😴', '🤔', '😤', '🥳', '😇',
+    '🔥', '💪', '🎯', '🚀', '✨', '🌙', '☀️', '🌈',
+    '💻', '📚', '🎮', '🎵', '🏃', '🧘', '☕', '🍕',
+    '❤️', '💜', '💙', '💚', '🤍', '🖤', '💛', '🧡',
+  ];
+
+  Future<void> _showEmojiPicker(UserProfile profile, AppText text) async {
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) {
+        final theme = Theme.of(context);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        text.t('emoji_status'),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (profile.emojiStatus.isNotEmpty)
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, ''),
+                        child: Text(
+                          text.t('emoji_clear'),
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 8,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                  ),
+                  itemCount: _commonEmojis.length,
+                  itemBuilder: (context, index) {
+                    final emoji = _commonEmojis[index];
+                    final isSelected = emoji == profile.emojiStatus;
+                    return GestureDetector(
+                      onTap: () => Navigator.pop(context, emoji),
+                      child: Container(
+                        alignment: Alignment.center,
+                        decoration: isSelected
+                            ? BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                color: theme.colorScheme.primary
+                                    .withValues(alpha: 0.2),
+                                border: Border.all(
+                                  color: theme.colorScheme.primary,
+                                  width: 1.5,
+                                ),
+                              )
+                            : null,
+                        child: Text(emoji, style: const TextStyle(fontSize: 26)),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (result == null || !mounted) return;
+
+    try {
+      showLoadingDialog(context, message: text.t('saving'));
+      await ref.read(userProfileProvider.notifier).updateProfile(
+            emojiStatus: result,
+          );
+      if (mounted) {
+        Navigator.pop(context);
+        showSnackBar(context, result.isEmpty
+            ? text.t('emoji_clear')
+            : '$result');
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context);
+        showErrorDialog(context, text.t('update_failed'), e.toString());
+      }
+    }
   }
 
   /// 编辑昵称

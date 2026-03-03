@@ -108,6 +108,7 @@ type UserProfileResp struct {
 	UserID             int64   `json:"user_id"`
 	Username           string  `json:"username"`
 	Nickname           string  `json:"nickname"`
+	EmojiStatus        string  `json:"emoji_status"`
 	AvatarURL          string  `json:"avatar_url"`
 	PhoneNumber        string  `json:"phone_number"`
 	CreatedAt          int64   `json:"created_at"`    // 注册时间 Unix时间戳
@@ -119,8 +120,9 @@ type UserProfileResp struct {
 
 // UpdateProfileReq 更新个人资料请求
 type UpdateProfileReq struct {
-	Nickname  *string `json:"nickname"`   // 使用指针以区分空字符串和未提供
-	AvatarURL *string `json:"avatar_url"` // 使用指针以区分空字符串和未提供
+	Nickname    *string `json:"nickname"`     // 使用指针以区分空字符串和未提供
+	AvatarURL   *string `json:"avatar_url"`   // 使用指针以区分空字符串和未提供
+	EmojiStatus *string `json:"emoji_status"` // 空字符串表示清除
 }
 
 // ============= 删除账号 =============

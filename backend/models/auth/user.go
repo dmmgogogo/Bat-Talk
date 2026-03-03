@@ -24,6 +24,7 @@ type User struct {
 	PhoneNumber        string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
 	Username           string     `orm:"column(username);size(50);unique;index" json:"username"`
 	Nickname           string     `orm:"column(nickname);size(100);null" json:"nickname"`
+	EmojiStatus        string     `orm:"column(emoji_status);size(32);null" json:"emoji_status"`
 	AvatarURL          string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
 	PublicKey          string     `orm:"column(public_key);type(text);null" json:"public_key"`
 	CreatedAt          time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
@@ -230,13 +231,14 @@ func SoftDeleteUser(userID int64) error {
 	user.PhoneNumber = fmt.Sprintf("deleted_%d_%d", userID, ts)
 	user.Username = fmt.Sprintf("deleted_user_%d", userID)
 	user.Nickname = ""
+	user.EmojiStatus = ""
 	user.AvatarURL = ""
 	user.PublicKey = ""
 	user.IsActive = false
 	user.DeletedAt = &now
 	user.UpdatedAt = now
 
-	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "AvatarURL", "PublicKey", "IsActive", "DeletedAt", "UpdatedAt")
+	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "IsActive", "DeletedAt", "UpdatedAt")
 	if err != nil {
 		return err
 	}
