@@ -293,6 +293,12 @@ func GetUserGroups(userID int64) ([]*Group, error) {
 func AddGroupMember(groupID, userID int64, role MemberRole, nickname string) error {
 	o := orm.NewOrm()
 
+	// 检查是否已是群成员（防止重复插入）
+	if IsGroupMember(groupID, userID) {
+		logs.Info("[Group] 用户已是群成员，跳过重复添加: group=%d, user=%d", groupID, userID)
+		return nil
+	}
+
 	// 检查群组是否存在
 	group, err := GetGroupByID(groupID)
 	if err != nil {

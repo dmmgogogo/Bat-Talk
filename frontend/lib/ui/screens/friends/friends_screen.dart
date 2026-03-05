@@ -940,7 +940,8 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
 
     return AlertDialog(
       title: Text(t.t('friends_add_title')),
-      content: Column(
+      content: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -988,6 +989,7 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
             ),
           ],
         ],
+      ),
       ),
       actions: [
         TextButton(

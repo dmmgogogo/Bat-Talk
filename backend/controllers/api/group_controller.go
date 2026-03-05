@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -439,6 +440,15 @@ func (c *GroupController) JoinGroup() {
 		return
 	}
 
+	// 检查是否已是群成员
+	if social.IsGroupMember(groupID, userID) {
+		c.Success(map[string]interface{}{
+			"msg":      "你已经是该群成员",
+			"group_id": groupID,
+		})
+		return
+	}
+
 	// 添加成员
 	err := social.AddGroupMember(groupID, userID, social.RoleMember, "")
 	if err != nil {
@@ -447,7 +457,35 @@ func (c *GroupController) JoinGroup() {
 		return
 	}
 
-	// 通知所有在线群成员：有新成员加入（用于自动分发群密钥）
+	// 持久化系统通知到群消息历史
+	go func() {
+		// 优先从成员列表取 DisplayName（群昵称 > 全局昵称 > username）
+		displayName := ""
+		if members, mErr := social.GetGroupMembers(groupID); mErr == nil {
+			for _, m := range members {
+				if m.UserID == userID {
+					displayName = m.DisplayName
+					break
+				}
+			}
+		}
+		if displayName == "" {
+			if u, uErr := auth.GetUserByID(userID); uErr == nil {
+				if u.Nickname != "" {
+					displayName = u.Nickname
+				} else {
+					displayName = u.Username
+				}
+			}
+		}
+		noticeJSON, _ := json.Marshal(map[string]interface{}{
+			"action": "joined",
+			"name":   displayName,
+		})
+		_ = social.CreateSystemNotice(groupID, string(noticeJSON))
+	}()
+
+	// 通知所有在线群成员（含加入者本人）：有新成员加入
 	go func() {
 		hub := websocket.GetHub()
 		if hub == nil {
@@ -457,25 +495,40 @@ func (c *GroupController) JoinGroup() {
 		if mErr != nil {
 			return
 		}
-		// 获取新成员的用户名（用于前端显示通知）
-		newUsername := ""
-		if u, uErr := auth.GetUserByID(userID); uErr == nil {
-			newUsername = u.Username
+		// 从成员列表取加入者的显示名（群昵称 > 全局昵称 > username）
+		newDisplayName := ""
+		for _, m := range members {
+			if m.UserID == userID {
+				newDisplayName = m.DisplayName
+				break
+			}
+		}
+		if newDisplayName == "" {
+			if u, uErr := auth.GetUserByID(userID); uErr == nil {
+				if u.Nickname != "" {
+					newDisplayName = u.Nickname
+				} else {
+					newDisplayName = u.Username
+				}
+			}
+		}
+		groupName := ""
+		if g, gErr := social.GetGroupByID(groupID); gErr == nil {
+			groupName = g.GroupName
 		}
 		for _, member := range members {
-			if member.UserID == userID {
-				continue
-			}
 			wsMsg := &websocket.WebSocketMessage{
 				Type:       websocket.MessageTypeGroupMemberJoined,
 				ToUserID:   member.UserID,
 				FromUserID: userID,
 				Timestamp:  time.Now().Unix(),
 				Metadata: map[string]interface{}{
-					"group_id":     groupID,
-					"new_user_id":  userID,
-					"new_username": newUsername,
-					"join_reason":  "self",
+					"group_id":      groupID,
+					"group_name":    groupName,
+					"new_user_id":   userID,
+					"new_username":  newDisplayName,
+					"is_self_added": member.UserID == userID,
+					"join_reason":   "self",
 				},
 			}
 			hub.SendToUser(wsMsg)
@@ -529,6 +582,23 @@ func (c *GroupController) LeaveGroup() {
 	// 清理该成员的群密钥
 	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, userID)
 
+	// 持久化系统通知
+	go func() {
+		displayName := ""
+		if u, uErr := auth.GetUserByID(userID); uErr == nil {
+			if u.Nickname != "" {
+				displayName = u.Nickname
+			} else {
+				displayName = u.Username
+			}
+		}
+		noticeJSON, _ := json.Marshal(map[string]interface{}{
+			"action": "left",
+			"name":   displayName,
+		})
+		_ = social.CreateSystemNotice(req.GroupID, string(noticeJSON))
+	}()
+
 	// 通知在线群成员：有成员退出（用于触发密钥轮换）
 	go func() {
 		hub := websocket.GetHub()
@@ -539,7 +609,6 @@ func (c *GroupController) LeaveGroup() {
 		if mErr != nil {
 			return
 		}
-		// 获取退出用户的显示名（全局昵称 > username，已不在成员列表中无法取群昵称）
 		removedUsername := ""
 		if u, uErr := auth.GetUserByID(userID); uErr == nil {
 			if u.Nickname != "" {
@@ -668,6 +737,46 @@ func (c *GroupController) InviteMember() {
 		addedUserIDs = append(addedUserIDs, inviteeID)
 	}
 
+	// 持久化系统通知到群消息历史
+	if len(addedUserIDs) > 0 {
+		go func() {
+			// 从成员列表取 DisplayName（群昵称 > 全局昵称 > username）
+			members, _ := social.GetGroupMembers(req.GroupID)
+			memberMap := make(map[int64]string, len(members))
+			for _, m := range members {
+				memberMap[m.UserID] = m.DisplayName
+			}
+			inviterName := memberMap[userID]
+			if inviterName == "" {
+				if u, uErr := auth.GetUserByID(userID); uErr == nil {
+					if u.Nickname != "" {
+						inviterName = u.Nickname
+					} else {
+						inviterName = u.Username
+					}
+				}
+			}
+			var names []string
+			for _, id := range addedUserIDs {
+				if dn, ok := memberMap[id]; ok {
+					names = append(names, dn)
+				} else if u, uErr := auth.GetUserByID(id); uErr == nil {
+					if u.Nickname != "" {
+						names = append(names, u.Nickname)
+					} else {
+						names = append(names, u.Username)
+					}
+				}
+			}
+			noticeJSON, _ := json.Marshal(map[string]interface{}{
+				"action":  "invited",
+				"names":   names,
+				"inviter": inviterName,
+			})
+			_ = social.CreateSystemNotice(req.GroupID, string(noticeJSON))
+		}()
+	}
+
 	// 通知所有在线群成员（包括新成员自己，让新成员客户端刷新群组列表）
 	if len(addedUserIDs) > 0 {
 		go func() {
@@ -791,6 +900,44 @@ func (c *GroupController) RemoveMember() {
 
 	// 清理被移除成员的群密钥
 	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, req.UserID)
+
+	// 持久化系统通知
+	go func() {
+		// 被移除者已不在成员列表，用全局昵称
+		removedName := ""
+		if u, uErr := auth.GetUserByID(req.UserID); uErr == nil {
+			if u.Nickname != "" {
+				removedName = u.Nickname
+			} else {
+				removedName = u.Username
+			}
+		}
+		// 操作者仍在群中，优先从成员列表取 DisplayName
+		operatorName := ""
+		if members, mErr := social.GetGroupMembers(req.GroupID); mErr == nil {
+			for _, m := range members {
+				if m.UserID == userID {
+					operatorName = m.DisplayName
+					break
+				}
+			}
+		}
+		if operatorName == "" {
+			if u, uErr := auth.GetUserByID(userID); uErr == nil {
+				if u.Nickname != "" {
+					operatorName = u.Nickname
+				} else {
+					operatorName = u.Username
+				}
+			}
+		}
+		noticeJSON, _ := json.Marshal(map[string]interface{}{
+			"action":   "kicked",
+			"name":     removedName,
+			"operator": operatorName,
+		})
+		_ = social.CreateSystemNotice(req.GroupID, string(noticeJSON))
+	}()
 
 	// 通知在线群成员：有成员被移除（用于触发密钥轮换）
 	go func() {

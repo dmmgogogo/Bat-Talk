@@ -122,6 +122,7 @@ class AppConfig {
   static const int messageTypeVideo = 3; // 视频消息
   static const int messageTypeFile = 4; // 文件消息
   static const int messageTypeAudio = 5; // 语音消息
+  static const int messageTypeSystem = 6; // 系统通知
   static const int messageTypeCall = 10; // 通话记录
 
   // WebRTC / 语音通话配置

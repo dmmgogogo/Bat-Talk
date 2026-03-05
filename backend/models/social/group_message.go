@@ -2,11 +2,14 @@ package social
 
 import (
 	"encoding/base64"
+	"fmt"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 )
+
+const MessageTypeSystem = 6
 
 // GroupMessage 群组消息模型
 type GroupMessage struct {
@@ -93,6 +96,7 @@ type GroupMessageWithUser struct {
 	EncryptedMetadata string    `json:"encrypted_metadata,omitempty"`
 	IsRecalled        bool      `json:"is_recalled"`
 	SentAt            time.Time `json:"sent_at"`
+	SystemNotice      string    `json:"system_notice,omitempty"`
 }
 
 // GetGroupMessages 获取群组消息列表（包含发送者用户名）
@@ -147,7 +151,7 @@ func GetGroupMessages(groupID int64, limit, offset int, afterMessageID int64) ([
 
 	messages := make([]*GroupMessageWithUser, 0, len(results))
 	for _, r := range results {
-		messages = append(messages, &GroupMessageWithUser{
+		msg := &GroupMessageWithUser{
 			ID:                r.ID,
 			GroupID:           r.GroupID,
 			FromUserID:        r.FromUserID,
@@ -159,10 +163,39 @@ func GetGroupMessages(groupID int64, limit, offset int, afterMessageID int64) ([
 			EncryptedMetadata: r.EncryptedMetadata,
 			IsRecalled:        r.IsRecalled,
 			SentAt:            r.SentAt,
-		})
+		}
+		if r.MessageType == MessageTypeSystem {
+			if decoded, err := base64.StdEncoding.DecodeString(r.Ciphertext); err == nil {
+				msg.SystemNotice = string(decoded)
+				msg.Ciphertext = ""
+			} else {
+				msg.SystemNotice = "[system]"
+			}
+		}
+		messages = append(messages, msg)
 	}
 
 	return messages, nil
+}
+
+// CreateSystemNotice 创建群组系统通知消息（如加入、邀请、退出等）
+// noticeJSON 为结构化 JSON 字符串，前端解析后做 i18n 渲染
+func CreateSystemNotice(groupID int64, noticeJSON string) error {
+	o := orm.NewOrm()
+	messageKey := fmt.Sprintf("sys-%d-%d", groupID, time.Now().UnixNano())
+	message := &GroupMessage{
+		GroupID:     groupID,
+		FromUserID:  0,
+		MessageType: MessageTypeSystem,
+		Ciphertext:  base64.StdEncoding.EncodeToString([]byte(noticeJSON)),
+		MessageKey:  messageKey,
+		IsRecalled:  false,
+	}
+	_, err := o.Insert(message)
+	if err != nil {
+		logs.Error("[GroupMessage] 创建系统通知失败: group=%d, error=%v", groupID, err)
+	}
+	return err
 }
 
 // GetGroupMessageByKey 根据 MessageKey 获取消息
@@ -275,6 +308,7 @@ func GetUnreadGroupMessagesCount(groupID, userID int64) (int64, error) {
 		WHERE gm.group_id = ?
 		AND gm.from_user_id != ?
 		AND gm.is_recalled = false
+		AND gm.message_type != 6
 		AND gm.id NOT IN (
 			SELECT message_id FROM group_message_read_status
 			WHERE group_id = ? AND user_id = ?
@@ -301,6 +335,7 @@ func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {
 		WHERE gm.group_id = ?
 		AND gm.from_user_id != ?
 		AND gm.is_recalled = false
+		AND gm.message_type != 6
 		AND gm.id NOT IN (
 			SELECT message_id FROM group_message_read_status
 			WHERE group_id = ? AND user_id = ?
