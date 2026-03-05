@@ -60,6 +60,20 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
     await loadGroups();
   }
 
+  /// 本地立即清零指定群组的未读数（不请求 API）
+  void clearUnreadCount(int groupId) {
+    final current = state;
+    if (current is AsyncData<List<Group>>) {
+      final updated = current.value.map((g) {
+        if (g.id == groupId) {
+          return g.copyWith(unreadCount: 0);
+        }
+        return g;
+      }).toList();
+      state = AsyncValue.data(updated);
+    }
+  }
+
   /// 创建群组
   Future<int> createGroup({
     required String groupName,

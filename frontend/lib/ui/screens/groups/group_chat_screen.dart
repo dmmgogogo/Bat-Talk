@@ -79,6 +79,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     WebSocketService().activeGroupId = widget.groupId;
     Future.microtask(() {
       ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
+      ref.read(groupListProvider.notifier).clearUnreadCount(widget.groupId);
     });
     GroupService().markAllGroupMessagesRead(widget.groupId);
     _loadGroupKey();

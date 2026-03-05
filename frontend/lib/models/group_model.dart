@@ -76,6 +76,24 @@ class Group {
     required this.createdAt,
   });
 
+  Group copyWith({int? unreadCount}) {
+    return Group(
+      id: id,
+      groupName: groupName,
+      description: description,
+      avatar: avatar,
+      ownerId: ownerId,
+      memberCount: memberCount,
+      maxMembers: maxMembers,
+      isPrivate: isPrivate,
+      inviteCode: inviteCode,
+      myRole: myRole,
+      isMuted: isMuted,
+      unreadCount: unreadCount ?? this.unreadCount,
+      createdAt: createdAt,
+    );
+  }
+
   factory Group.fromJson(Map<String, dynamic> json) {
     final createdAtRaw = json['created_at'];
     final createdAt = _parseDateTime(createdAtRaw);
