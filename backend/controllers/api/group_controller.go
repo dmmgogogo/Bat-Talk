@@ -539,10 +539,14 @@ func (c *GroupController) LeaveGroup() {
 		if mErr != nil {
 			return
 		}
-		// 获取退出用户的用户名（用于前端显示通知）
+		// 获取退出用户的显示名（全局昵称 > username，已不在成员列表中无法取群昵称）
 		removedUsername := ""
 		if u, uErr := auth.GetUserByID(userID); uErr == nil {
-			removedUsername = u.Username
+			if u.Nickname != "" {
+				removedUsername = u.Nickname
+			} else {
+				removedUsername = u.Username
+			}
 		}
 		for _, member := range members {
 			wsMsg := &websocket.WebSocketMessage{
@@ -679,17 +683,32 @@ func (c *GroupController) InviteMember() {
 			for _, id := range addedUserIDs {
 				newIDSet[id] = true
 			}
-			// 收集新成员用户名（用于前端显示通知）
+			// 从成员列表构建 ID → DisplayName 映射（群昵称 > 全局昵称 > username）
+			memberDisplayMap := make(map[int64]string, len(members))
+			for _, m := range members {
+				memberDisplayMap[m.UserID] = m.DisplayName
+			}
 			newUsernames := make(map[int64]string, len(addedUserIDs))
 			for _, id := range addedUserIDs {
-				if u, uErr := auth.GetUserByID(id); uErr == nil {
-					newUsernames[id] = u.Username
+				if dn, ok := memberDisplayMap[id]; ok {
+					newUsernames[id] = dn
+				} else if u, uErr := auth.GetUserByID(id); uErr == nil {
+					if u.Nickname != "" {
+						newUsernames[id] = u.Nickname
+					} else {
+						newUsernames[id] = u.Username
+					}
 				}
 			}
-			// 获取邀请者用户名
 			inviterUsername := ""
-			if u, uErr := auth.GetUserByID(userID); uErr == nil {
-				inviterUsername = u.Username
+			if dn, ok := memberDisplayMap[userID]; ok {
+				inviterUsername = dn
+			} else if u, uErr := auth.GetUserByID(userID); uErr == nil {
+				if u.Nickname != "" {
+					inviterUsername = u.Nickname
+				} else {
+					inviterUsername = u.Username
+				}
 			}
 			groupName := ""
 			if g, err := social.GetGroupByID(req.GroupID); err == nil {
@@ -783,15 +802,31 @@ func (c *GroupController) RemoveMember() {
 		if mErr != nil {
 			return
 		}
-		// 获取被移除用户的用户名（用于前端显示通知）
+		// 获取被移除用户的显示名（已不在成员列表，用全局昵称 > username）
 		removedUsername := ""
 		if u, uErr := auth.GetUserByID(req.UserID); uErr == nil {
-			removedUsername = u.Username
+			if u.Nickname != "" {
+				removedUsername = u.Nickname
+			} else {
+				removedUsername = u.Username
+			}
 		}
-		// 获取操作者的用户名
+		// 获取操作者的显示名（群昵称 > 全局昵称 > username）
 		operatorUsername := ""
-		if u, uErr := auth.GetUserByID(userID); uErr == nil {
-			operatorUsername = u.Username
+		for _, m := range members {
+			if m.UserID == userID {
+				operatorUsername = m.DisplayName
+				break
+			}
+		}
+		if operatorUsername == "" {
+			if u, uErr := auth.GetUserByID(userID); uErr == nil {
+				if u.Nickname != "" {
+					operatorUsername = u.Nickname
+				} else {
+					operatorUsername = u.Username
+				}
+			}
 		}
 		for _, member := range members {
 			wsMsg := &websocket.WebSocketMessage{
