@@ -64,6 +64,7 @@ class Message {
       sentAt: JsonUtils.getInt(json, 'sent_at'),
       deliveredAt: JsonUtils.getIntOrNull(json, 'delivered_at'),
       readAt: JsonUtils.getIntOrNull(json, 'read_at'),
+      decryptedContent: JsonUtils.getStringOrNull(json, 'decrypted_content'),
     );
   }
 
@@ -79,6 +80,7 @@ class Message {
       'sent_at': sentAt,
       'delivered_at': deliveredAt,
       'read_at': readAt,
+      if (decryptedContent != null) 'decrypted_content': decryptedContent,
     };
   }
 

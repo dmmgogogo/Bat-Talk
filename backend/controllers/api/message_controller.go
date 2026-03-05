@@ -314,6 +314,7 @@ func (c *MessageController) GetConversations() {
 // @Description 获取指定会话的消息历史
 // @Param conversation_id query int64 true "会话 ID"
 // @Param before_message_id query int64 false "在此消息之前（分页）"
+// @Param after_message_id query int64 false "在此消息之后（增量同步）"
 // @Param limit query int false "数量限制"
 // @Success 200 {object} dto.MessageHistoryResp "消息历史"
 // @Failure 400 {object} map[string]interface{} "参数错误"
@@ -383,8 +384,16 @@ func (c *MessageController) GetMessages() {
 		messagesQuery += " AND id < ?"
 		args = append(args, query.BeforeMessageID)
 	}
+	if query.AfterMessageID > 0 {
+		messagesQuery += " AND id > ?"
+		args = append(args, query.AfterMessageID)
+	}
 
-	messagesQuery += " ORDER BY created_at DESC LIMIT ?"
+	if query.AfterMessageID > 0 {
+		messagesQuery += " ORDER BY created_at ASC LIMIT ?"
+	} else {
+		messagesQuery += " ORDER BY created_at DESC LIMIT ?"
+	}
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
 	var rows []MessageRow

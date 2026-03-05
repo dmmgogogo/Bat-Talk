@@ -441,15 +441,20 @@ class GroupService {
     required int groupId,
     int limit = 20,
     int offset = 0,
+    int? afterMessageId,
   }) async {
     try {
+      final params = <String, dynamic>{
+        'group_id': groupId,
+        'limit': limit,
+        'offset': offset,
+      };
+      if (afterMessageId != null) {
+        params['after_message_id'] = afterMessageId;
+      }
       final response = await _apiService.get(
         '/groups/messages/list',
-        queryParameters: {
-          'group_id': groupId,
-          'limit': limit,
-          'offset': offset,
-        },
+        queryParameters: params,
       );
 
       if (response.data['code'] == 200) {

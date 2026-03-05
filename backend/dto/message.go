@@ -53,6 +53,7 @@ type ConversationListResp struct {
 type MessageHistoryQuery struct {
 	ConversationID  int64 `json:"conversation_id" form:"conversation_id" valid:"Required;Min(1)"`
 	BeforeMessageID int64 `json:"before_message_id" form:"before_message_id"` // 分页：在此消息之前
+	AfterMessageID  int64 `json:"after_message_id" form:"after_message_id"`   // 增量同步：在此消息之后
 	Limit           int   `json:"limit" form:"limit" valid:"Min(1);Max(100)"` // 默认 20，最多 100
 }
 

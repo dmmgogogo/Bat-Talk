@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/group_model.dart';
 import '../services/group_service.dart';
+import '../services/message_cache_service.dart';
 
 // GroupService 实例
 final groupServiceProvider = Provider((ref) => GroupService());
@@ -147,32 +149,105 @@ final groupMessagesProvider = StateNotifierProvider.autoDispose.family<GroupMess
 class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>> {
   final GroupService _groupService;
   final int groupId;
+  final _cache = MessageCacheService();
+  bool _syncing = false;
 
   GroupMessagesNotifier(this._groupService, this.groupId) : super(const AsyncValue.loading()) {
-    loadMessages();
+    _loadWithCache();
+  }
+
+  Future<void> _loadWithCache() async {
+    try {
+      final cached = await _cache.getGroupMessages(groupId);
+      if (cached.isNotEmpty) {
+        final messages = cached.map((j) => GroupMessage.fromJson(j)).toList();
+        messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        state = AsyncValue.data(messages);
+        _syncNewMessages();
+      } else {
+        await _fullLoad();
+      }
+    } catch (e) {
+      debugPrint('读取群聊缓存异常: $e');
+      try {
+        await _fullLoad();
+      } catch (e2, s2) {
+        state = AsyncValue.error(e2, s2);
+      }
+    }
+  }
+
+  Future<void> _fullLoad() async {
+    state = const AsyncValue.loading();
+    final messages = await _groupService.getGroupMessages(
+      groupId: groupId,
+      limit: 20,
+    );
+    state = AsyncValue.data(messages);
+    _persistToCache(messages);
+  }
+
+  Future<void> _syncNewMessages() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final current = state;
+      if (current is! AsyncData<List<GroupMessage>>) return;
+      final existing = current.value;
+      final realMessages = existing.where((m) => !m.isSystemNotice).toList();
+      final latestId = realMessages.isNotEmpty ? realMessages.first.id : null;
+      if (latestId == null) return;
+      final newMessages = await _groupService.getGroupMessages(
+        groupId: groupId,
+        limit: 50,
+        afterMessageId: latestId,
+      );
+      if (newMessages.isNotEmpty && mounted) {
+        final liveState = state;
+        final liveList = liveState is AsyncData<List<GroupMessage>>
+            ? liveState.value
+            : existing;
+        final merged = [...newMessages, ...liveList];
+        final seen = <int>{};
+        final deduped = merged.where((m) {
+          if (m.isSystemNotice) return true;
+          return seen.add(m.id);
+        }).toList();
+        deduped.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        state = AsyncValue.data(deduped);
+        _persistToCache(deduped);
+      }
+    } catch (e) {
+      debugPrint('增量同步群聊消息失败: $e');
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void _persistToCache(List<GroupMessage> messages) {
+    final jsonList = messages.map((m) => m.toJson()).toList();
+    _cache.saveGroupMessages(groupId, jsonList);
   }
 
   /// 加载消息列表
   Future<void> loadMessages({int offset = 0}) async {
     if (offset == 0) {
-      state = const AsyncValue.loading();
+      await _loadWithCache();
+      return;
     }
-    
+
     try {
       final messages = await _groupService.getGroupMessages(
         groupId: groupId,
         limit: 20,
         offset: offset,
       );
-      
-      if (offset == 0) {
-        state = AsyncValue.data(messages);
-      } else {
-        // 加载更多，追加到现有列表
-        state.whenData((currentMessages) {
-          state = AsyncValue.data([...currentMessages, ...messages]);
-        });
-      }
+
+      state.whenData((currentMessages) {
+        final merged = [...currentMessages, ...messages];
+        state = AsyncValue.data(merged);
+        _persistToCache(merged);
+      });
     } catch (e, stack) {
       state = AsyncValue.error(e, stack);
     }
@@ -193,8 +268,7 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
         messageKey: messageKey,
         encryptedMetadata: encryptedMetadata,
       );
-      
-      // 刷新消息列表
+
       await loadMessages();
       return messageId;
     } catch (e) {
@@ -230,13 +304,12 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
   /// 添加一条新消息（WebSocket 实时推送用）
   void addMessage(GroupMessage message) {
     state.whenData((currentMessages) {
-      // 避免重复（通过 messageKey 去重）
       final exists = currentMessages.any((m) => m.messageKey == message.messageKey);
       if (!exists) {
-        // 按时间排序插入（newest first）
         final updated = [...currentMessages, message];
         updated.sort((a, b) => b.sentAt.compareTo(a.sentAt));
         state = AsyncValue.data(updated);
+        _persistToCache(updated);
       }
     });
   }

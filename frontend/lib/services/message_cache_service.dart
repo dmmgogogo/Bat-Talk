@@ -1,0 +1,100 @@
+import 'package:hive/hive.dart';
+import 'package:flutter/foundation.dart';
+
+/// 消息本地缓存服务（基于 Hive）
+///
+/// 为私聊和群聊提供本地消息持久化，支持：
+/// - 读取缓存实现秒开（不再等 loading）
+/// - 写入新消息到本地
+/// - 获取最新消息 ID 用于增量同步
+class MessageCacheService {
+  static final MessageCacheService _instance = MessageCacheService._internal();
+  factory MessageCacheService() => _instance;
+  MessageCacheService._internal();
+
+  static const int _maxCachedMessages = 200;
+
+  /// 私聊 box name
+  static String _chatBoxName(int conversationId) => 'chat_msg_$conversationId';
+
+  /// 群聊 box name
+  static String _groupBoxName(int groupId) => 'group_msg_$groupId';
+
+  /// 打开或获取 box（懒加载）
+  Future<Box> _openBox(String name) async {
+    if (Hive.isBoxOpen(name)) {
+      return Hive.box(name);
+    }
+    return await Hive.openBox(name);
+  }
+
+  // ==================== 私聊 ====================
+
+  /// 读取私聊缓存消息（返回 JSON list，newest first）
+  Future<List<Map<String, dynamic>>> getChatMessages(int conversationId) async {
+    try {
+      final box = await _openBox(_chatBoxName(conversationId));
+      final raw = box.get('messages');
+      if (raw == null) return [];
+      return (raw as List).cast<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    } catch (e) {
+      debugPrint('读取私聊缓存失败: $e');
+      return [];
+    }
+  }
+
+  /// 写入私聊缓存消息（整体替换，已按 newest first 排序）
+  Future<void> saveChatMessages(int conversationId, List<Map<String, dynamic>> messages) async {
+    try {
+      final box = await _openBox(_chatBoxName(conversationId));
+      final trimmed = messages.length > _maxCachedMessages
+          ? messages.sublist(0, _maxCachedMessages)
+          : messages;
+      await box.put('messages', trimmed);
+    } catch (e) {
+      debugPrint('写入私聊缓存失败: $e');
+    }
+  }
+
+  /// 获取私聊最新消息 ID（用于增量拉取）
+  Future<int?> getChatLatestMessageId(int conversationId) async {
+    final messages = await getChatMessages(conversationId);
+    if (messages.isEmpty) return null;
+    return messages.first['message_id'] as int?;
+  }
+
+  // ==================== 群聊 ====================
+
+  /// 读取群聊缓存消息（返回 JSON list，newest first）
+  Future<List<Map<String, dynamic>>> getGroupMessages(int groupId) async {
+    try {
+      final box = await _openBox(_groupBoxName(groupId));
+      final raw = box.get('messages');
+      if (raw == null) return [];
+      return (raw as List).cast<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    } catch (e) {
+      debugPrint('读取群聊缓存失败: $e');
+      return [];
+    }
+  }
+
+  /// 写入群聊缓存消息（整体替换，已按 newest first 排序）
+  Future<void> saveGroupMessages(int groupId, List<Map<String, dynamic>> messages) async {
+    try {
+      final box = await _openBox(_groupBoxName(groupId));
+      final trimmed = messages.length > _maxCachedMessages
+          ? messages.sublist(0, _maxCachedMessages)
+          : messages;
+      await box.put('messages', trimmed);
+    } catch (e) {
+      debugPrint('写入群聊缓存失败: $e');
+    }
+  }
+
+  /// 获取群聊最新消息 ID（用于增量拉取）
+  Future<int?> getGroupLatestMessageId(int groupId) async {
+    final messages = await getGroupMessages(groupId);
+    if (messages.isEmpty) return null;
+    return messages.first['id'] as int?;
+  }
+}

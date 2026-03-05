@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/conversation_model.dart';
 import '../models/message_model.dart';
+import '../services/message_cache_service.dart';
 import '../services/message_service.dart';
 
 /// 消息服务 Provider
@@ -127,23 +129,95 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   final MessageService _messageService;
   final int conversationId;
   final int contactUserId;
+  final _cache = MessageCacheService();
+  bool _syncing = false;
 
   MessagesNotifier(this._messageService, this.conversationId, this.contactUserId)
       : super(const AsyncValue.loading()) {
-    loadMessages();
+    _loadWithCache();
+  }
+
+  Future<void> _loadWithCache() async {
+    try {
+      final cached = await _cache.getChatMessages(conversationId);
+      if (cached.isNotEmpty) {
+        final messages = cached.map((j) => Message.fromJson(j)).toList();
+        messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        state = AsyncValue.data(messages);
+        _syncNewMessages();
+      } else {
+        await _fullLoad();
+      }
+    } catch (e) {
+      debugPrint('读取私聊缓存异常: $e');
+      try {
+        await _fullLoad();
+      } catch (e2, s2) {
+        state = AsyncValue.error(e2, s2);
+      }
+    }
+  }
+
+  Future<void> _fullLoad() async {
+    state = const AsyncValue.loading();
+    final messages = await _messageService.getMessages(
+      conversationId: conversationId,
+      contactUserId: contactUserId,
+    );
+    state = AsyncValue.data(messages);
+    _persistToCache(messages);
+  }
+
+  Future<void> _syncNewMessages() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final current = state;
+      if (current is! AsyncData<List<Message>>) return;
+      final existing = current.value;
+      // 取服务端真实 ID（跳过 WebSocket 临时 ID > 1e12）
+      int? latestId;
+      for (final m in existing) {
+        if (m.id < 1000000000000) {
+          latestId = m.id;
+          break;
+        }
+      }
+      final newMessages = await _messageService.getMessages(
+        conversationId: conversationId,
+        contactUserId: contactUserId,
+        afterMessageId: latestId,
+        limit: 50,
+      );
+      if (newMessages.isNotEmpty && mounted) {
+        final liveState = state;
+        final liveList = liveState is AsyncData<List<Message>>
+            ? liveState.value
+            : existing;
+        final merged = [...newMessages, ...liveList];
+        final seen = <String>{};
+        final deduped = merged.where((m) {
+          final key = m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
+          return seen.add(key);
+        }).toList();
+        deduped.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        state = AsyncValue.data(deduped);
+        _persistToCache(deduped);
+      }
+    } catch (e) {
+      debugPrint('增量同步私聊消息失败: $e');
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void _persistToCache(List<Message> messages) {
+    final jsonList = messages.map((m) => m.toJson()).toList();
+    _cache.saveChatMessages(conversationId, jsonList);
   }
 
   Future<void> loadMessages() async {
-    state = const AsyncValue.loading();
-    try {
-      final messages = await _messageService.getMessages(
-        conversationId: conversationId,
-        contactUserId: contactUserId,
-      );
-      state = AsyncValue.data(messages);
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
-    }
+    await _loadWithCache();
   }
 
   Future<void> loadMore() async {
@@ -158,7 +232,9 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
             contactUserId: contactUserId,
             beforeMessageId: oldestMessageId,
           );
-          state = AsyncValue.data([...currentMessages, ...newMessages]);
+          final merged = [...currentMessages, ...newMessages];
+          state = AsyncValue.data(merged);
+          _persistToCache(merged);
         } catch (e, stack) {
           state = AsyncValue.error(e, stack);
         }
@@ -169,7 +245,14 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   void addMessage(Message message) {
     final currentState = state;
     if (currentState is AsyncData<List<Message>>) {
-      state = AsyncValue.data([message, ...currentState.value]);
+      final existing = currentState.value;
+      if (message.messageKey.isNotEmpty &&
+          existing.any((m) => m.messageKey == message.messageKey)) {
+        return;
+      }
+      final updated = [message, ...existing];
+      state = AsyncValue.data(updated);
+      _persistToCache(updated);
     }
   }
 
@@ -184,6 +267,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
                   m.messageKey != messageKey))
           .toList();
       state = AsyncValue.data(updated);
+      _persistToCache(updated);
     }
   }
 }

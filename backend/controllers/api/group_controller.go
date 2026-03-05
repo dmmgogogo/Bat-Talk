@@ -1128,6 +1128,7 @@ func (c *GroupController) SendGroupMessage() {
 // @Param group_id query int64 true "群组ID"
 // @Param limit query int false "每页数量(默认20)"
 // @Param offset query int false "偏移量(默认0)"
+// @Param after_message_id query int64 false "增量同步：在此消息之后"
 // @Success 200 {object} map[string]interface{} "消息列表"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 403 {object} map[string]interface{} "无权限"
@@ -1154,9 +1155,10 @@ func (c *GroupController) GetGroupMessages() {
 
 	limit, _ := c.GetInt("limit", 20)
 	offset, _ := c.GetInt("offset", 0)
+	afterMessageID, _ := c.GetInt64("after_message_id", 0)
 
 	// 获取群组消息
-	messages, err := social.GetGroupMessages(groupID, limit, offset)
+	messages, err := social.GetGroupMessages(groupID, limit, offset, afterMessageID)
 	if err != nil {
 		logs.Error("[GroupController] 获取群组消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "获取群组消息失败")

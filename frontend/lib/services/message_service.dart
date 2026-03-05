@@ -317,6 +317,7 @@ class MessageService {
     required int conversationId,
     required int contactUserId,
     int? beforeMessageId,
+    int? afterMessageId,
     int limit = 20,
   }) async {
     try {
@@ -326,6 +327,9 @@ class MessageService {
       };
       if (beforeMessageId != null) {
         queryParams['before_message_id'] = beforeMessageId;
+      }
+      if (afterMessageId != null) {
+        queryParams['after_message_id'] = afterMessageId;
       }
 
       final response = await _apiService.get(

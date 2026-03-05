@@ -266,6 +266,7 @@ class GroupMessage {
       isRecalled: JsonUtils.getBool(json, 'is_recalled'),
       readCount: JsonUtils.getIntOrNull(json, 'read_count'),
       sentAt: _parseDateTime(json['sent_at']),
+      systemNotice: JsonUtils.getStringOrNull(json, 'system_notice'),
     );
   }
 
@@ -292,6 +293,7 @@ class GroupMessage {
       'is_recalled': isRecalled,
       'read_count': readCount,
       'sent_at': sentAt.millisecondsSinceEpoch ~/ 1000,
+      if (systemNotice != null) 'system_notice': systemNotice,
     };
   }
 }

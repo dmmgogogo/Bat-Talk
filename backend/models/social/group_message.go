@@ -96,7 +96,8 @@ type GroupMessageWithUser struct {
 }
 
 // GetGroupMessages 获取群组消息列表（包含发送者用户名）
-func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser, error) {
+// afterMessageID > 0 时为增量同步模式（ASC），否则为正常分页模式（DESC）
+func GetGroupMessages(groupID int64, limit, offset int, afterMessageID int64) ([]*GroupMessageWithUser, error) {
 	o := orm.NewOrm()
 
 	var results []struct {
@@ -113,7 +114,7 @@ func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser
 		SentAt            time.Time `orm:"column(sent_at)"`
 	}
 
-	_, err := o.Raw(`
+	baseQuery := `
 		SELECT gm.id, gm.group_id, gm.from_user_id,
 		       u.username,
 		       COALESCE(NULLIF(TRIM(gmem.nickname),''), NULLIF(TRIM(u.nickname),''), u.username) as display_name,
@@ -123,9 +124,21 @@ func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser
 		LEFT JOIN users u ON gm.from_user_id = u.id
 		LEFT JOIN group_members gmem ON gm.from_user_id = gmem.user_id AND gm.group_id = gmem.group_id
 		WHERE gm.group_id = ? AND gm.is_recalled = false
-		ORDER BY gm.sent_at DESC
-		LIMIT ? OFFSET ?
-	`, groupID, limit, offset).QueryRows(&results)
+	`
+
+	args := []interface{}{groupID}
+
+	if afterMessageID > 0 {
+		baseQuery += " AND gm.id > ?"
+		args = append(args, afterMessageID)
+		baseQuery += " ORDER BY gm.sent_at ASC LIMIT ?"
+		args = append(args, limit)
+	} else {
+		baseQuery += " ORDER BY gm.sent_at DESC LIMIT ? OFFSET ?"
+		args = append(args, limit, offset)
+	}
+
+	_, err := o.Raw(baseQuery, args...).QueryRows(&results)
 
 	if err != nil {
 		logs.Error("[GroupMessage] 获取群组消息失败: error=%v", err)
