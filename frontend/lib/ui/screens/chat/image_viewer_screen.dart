@@ -67,7 +67,7 @@ class ImageViewerScreen extends ConsumerWidget {
           const SizedBox(height: 16),
           Text(
             text.t('image_load_failed'),
-            style: TextStyle(color: Colors.white.withOpacity(0.7)),
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
           ),
         ],
       ),

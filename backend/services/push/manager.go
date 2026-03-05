@@ -313,22 +313,3 @@ func (m *Manager) SendSystemNotification(userID int64, title, body string) error
 
 	return m.SendToUser(userID, title, body, data)
 }
-
-// CheckOnlineStatus 检查用户是否在线（通过最后活跃时间判断）
-func (m *Manager) CheckOnlineStatus(userID int64) (bool, error) {
-	devices, err := auth.GetUserDevices(userID)
-	if err != nil {
-		return false, err
-	}
-
-	// 如果有任何设备在 5 分钟内活跃，则认为在线
-	for _, device := range devices {
-		if device.LastSeenAt != nil {
-			// TODO: 实现更精确的在线判断逻辑
-			// 这里可以结合 WebSocket 连接状态
-			logs.Debug("[Push] 设备 %s 最后活跃时间: %v", device.DeviceID, device.LastSeenAt)
-		}
-	}
-
-	return false, nil
-}

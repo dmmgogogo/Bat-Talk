@@ -488,7 +488,7 @@ class _UpgradeDialog extends StatelessWidget {
             border: Border.all(color: Colors.white10),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.42),
+                color: Colors.black.withValues(alpha: 0.42),
                 blurRadius: 24,
                 offset: const Offset(0, 12),
               ),
@@ -623,7 +623,7 @@ class _BootSplashScreenState extends State<_BootSplashScreen>
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: const Color(0xFF00C8FF).withOpacity(0.9),
+                            color: const Color(0xFF00C8FF).withValues(alpha: 0.9),
                             width: 2,
                           ),
                         ),
@@ -638,11 +638,11 @@ class _BootSplashScreenState extends State<_BootSplashScreen>
                         width: 140,
                         height: 140,
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.28),
+                          color: Colors.black.withValues(alpha: 0.28),
                           borderRadius: BorderRadius.circular(24),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF00C8FF).withOpacity(0.22),
+                              color: const Color(0xFF00C8FF).withValues(alpha: 0.22),
                               blurRadius: 38,
                               spreadRadius: 8,
                             ),

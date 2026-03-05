@@ -71,7 +71,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
                     Icon(Icons.people_outline,
                         size: 64,
                         color: theme.colorScheme.onSurfaceVariant
-                            .withOpacity(0.5)),
+                            .withValues(alpha: 0.5)),
                     const SizedBox(height: 16),
                     Text(
                       _text.t('no_friends_to_invite'),
@@ -154,13 +154,13 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
               : '@${friend.username}',
           style: TextStyle(
             color: isAlreadyMember
-                ? theme.colorScheme.onSurfaceVariant.withOpacity(0.5)
+                ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)
                 : null,
           ),
         ),
         trailing: isAlreadyMember
             ? Icon(Icons.check_circle,
-                color: theme.colorScheme.onSurfaceVariant.withOpacity(0.3))
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3))
             : Checkbox(
                 value: isSelected,
                 onChanged: (value) {

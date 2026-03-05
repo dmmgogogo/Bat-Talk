@@ -111,11 +111,11 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
               : null,
           color: widget.isMine
               ? null
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
           border: Border.all(
             color: widget.isMine
-                ? theme.colorScheme.secondary.withOpacity(0.12)
-                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
           ),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -164,8 +164,8 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
 
   Widget _buildWaveform(ThemeData theme) {
     final color = widget.isMine
-        ? theme.colorScheme.onSecondary.withOpacity(0.7)
-        : theme.colorScheme.primary.withOpacity(0.5);
+        ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
+        : theme.colorScheme.primary.withValues(alpha: 0.5);
 
     return AnimatedBuilder(
       animation: _waveController,
@@ -184,7 +184,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
 
   Widget _buildDuration(ThemeData theme) {
     final color = widget.isMine
-        ? theme.colorScheme.onSecondary.withOpacity(0.8)
+        ? theme.colorScheme.onSecondary.withValues(alpha: 0.8)
         : theme.colorScheme.onSurfaceVariant;
 
     return Text(

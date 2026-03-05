@@ -213,11 +213,11 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
             color: const Color(0xFF101D36),
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: Colors.greenAccent.withOpacity(0.2),
+              color: Colors.greenAccent.withValues(alpha: 0.2),
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.5),
+                color: Colors.black.withValues(alpha: 0.5),
                 blurRadius: 30,
               ),
             ],
@@ -232,13 +232,13 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
                   Icon(
                     Icons.lock_outline,
                     size: 12,
-                    color: Colors.greenAccent.withOpacity(0.7),
+                    color: Colors.greenAccent.withValues(alpha: 0.7),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     text.t('call_encrypted_voice'),
                     style: TextStyle(
-                      color: Colors.greenAccent.withOpacity(0.7),
+                      color: Colors.greenAccent.withValues(alpha: 0.7),
                       fontSize: 11,
                     ),
                   ),
@@ -258,14 +258,14 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
                       shape: BoxShape.circle,
                       gradient: LinearGradient(
                         colors: [
-                          theme.colorScheme.primary.withOpacity(0.3),
-                          theme.colorScheme.secondary.withOpacity(0.3),
+                          theme.colorScheme.primary.withValues(alpha: 0.3),
+                          theme.colorScheme.secondary.withValues(alpha: 0.3),
                         ],
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.greenAccent.withOpacity(
-                            0.1 + _anim.value * 0.15,
+                          color: Colors.greenAccent.withValues(
+                            alpha: 0.1 + _anim.value * 0.15,
                           ),
                           blurRadius: 20 + _anim.value * 10,
                         ),

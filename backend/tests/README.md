@@ -46,9 +46,6 @@ curl -X POST http://localhost:8080/api/v1/auth/verify-sms \
   -d '{"phone_number": "13800138000", "code": "111111", "username": "testuser"}'
 ```
 
-### TODO
-
-- [ ] 生产环境接入短信服务商（阿里云、腾讯云等）
 - [ ] 添加单元测试
 - [ ] 添加集成测试
 - [ ] 添加性能测试

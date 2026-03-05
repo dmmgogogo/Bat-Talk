@@ -217,13 +217,13 @@ class _CallScreenState extends ConsumerState<CallScreen>
                 Icon(
                   Icons.lock_outline,
                   size: 14,
-                  color: Colors.greenAccent.withOpacity(0.7),
+                  color: Colors.greenAccent.withValues(alpha: 0.7),
                 ),
                 const SizedBox(width: 4),
                 Text(
                   text.t('call_e2e_encrypted'),
                   style: TextStyle(
-                    color: Colors.greenAccent.withOpacity(0.7),
+                    color: Colors.greenAccent.withValues(alpha: 0.7),
                     fontSize: 12,
                   ),
                 ),
@@ -253,12 +253,12 @@ class _CallScreenState extends ConsumerState<CallScreen>
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: [
-                          theme.colorScheme.primary.withOpacity(0.3),
-                          theme.colorScheme.secondary.withOpacity(0.3),
+                          theme.colorScheme.primary.withValues(alpha: 0.3),
+                          theme.colorScheme.secondary.withValues(alpha: 0.3),
                         ],
                       ),
                       border: Border.all(
-                        color: theme.colorScheme.secondary.withOpacity(0.3),
+                        color: theme.colorScheme.secondary.withValues(alpha: 0.3),
                         width: 2,
                       ),
                     ),
@@ -371,8 +371,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
           _buildCircleButton(
             icon: _isMuted ? Icons.mic_off : Icons.mic,
             color: _isMuted
-                ? Colors.white.withOpacity(0.3)
-                : Colors.white.withOpacity(0.1),
+                ? Colors.white.withValues(alpha: 0.3)
+                : Colors.white.withValues(alpha: 0.1),
             iconColor: _isMuted ? Colors.red : Colors.white,
             label: text.t('call_mute'),
             onTap: () {
@@ -392,8 +392,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
           _buildCircleButton(
             icon: _isSpeakerOn ? Icons.volume_up : Icons.volume_down,
             color: _isSpeakerOn
-                ? Colors.white.withOpacity(0.3)
-                : Colors.white.withOpacity(0.1),
+                ? Colors.white.withValues(alpha: 0.3)
+                : Colors.white.withValues(alpha: 0.1),
             iconColor: _isSpeakerOn ? Colors.blue : Colors.white,
             label: text.t('call_speaker'),
             onTap: () {

@@ -20,7 +20,7 @@ class VoiceRecorderButton extends StatelessWidget {
         height: 40,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
+          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
         ),
         child: Icon(
           Icons.mic,
@@ -127,15 +127,15 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
 
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface.withOpacity(0.92),
+        color: theme.colorScheme.surface.withValues(alpha: 0.92),
         border: Border(
           top: BorderSide(
-            color: theme.colorScheme.secondary.withOpacity(0.15),
+            color: theme.colorScheme.secondary.withValues(alpha: 0.15),
           ),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.35),
+            color: Colors.black.withValues(alpha: 0.35),
             offset: const Offset(0, -2),
             blurRadius: 18,
           ),
@@ -154,7 +154,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
                 height: 44,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: theme.colorScheme.error.withOpacity(0.12),
+                  color: theme.colorScheme.error.withValues(alpha: 0.12),
                 ),
                 child: Icon(
                   Icons.delete_outline,
@@ -178,8 +178,8 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
                         height: 10,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: theme.colorScheme.error.withOpacity(
-                            0.5 + _pulseController.value * 0.5,
+                          color: theme.colorScheme.error.withValues(
+                            alpha: 0.5 + _pulseController.value * 0.5,
                           ),
                         ),
                       ),
@@ -224,7 +224,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
                   Icons.send_rounded,
                   color: _duration >= 1
                       ? theme.colorScheme.onSecondary
-                      : theme.colorScheme.onSurfaceVariant.withOpacity(0.4),
+                      : theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
                   size: 22,
                 ),
               ),

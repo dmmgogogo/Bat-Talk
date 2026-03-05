@@ -787,15 +787,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Widget _buildInputArea(ThemeData theme, AppText text) {
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface.withOpacity(0.92),
+        color: theme.colorScheme.surface.withValues(alpha: 0.92),
         border: Border(
           top: BorderSide(
-            color: theme.colorScheme.secondary.withOpacity(0.15),
+            color: theme.colorScheme.secondary.withValues(alpha: 0.15),
           ),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.35),
+            color: Colors.black.withValues(alpha: 0.35),
             offset: const Offset(0, -2),
             blurRadius: 18,
           ),
@@ -842,7 +842,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       ),
                       filled: true,
                       fillColor: theme.colorScheme.surfaceContainerHighest
-                          .withOpacity(0.6),
+                          .withValues(alpha: 0.6),
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
                     ),
@@ -1038,7 +1038,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
+          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
           borderRadius: BorderRadius.circular(18),
         ),
         child: Text(_text.t('group_message_recalled'),
@@ -1113,11 +1113,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               : null,
           color: isMe
               ? null
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
           border: Border.all(
             color: isMe
-                ? theme.colorScheme.secondary.withOpacity(0.12)
-                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
           ),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -1235,11 +1235,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               : null,
           color: isMe
               ? null
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
           border: Border.all(
             color: isMe
-                ? theme.colorScheme.secondary.withOpacity(0.12)
-                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
           ),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -1260,7 +1260,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 color: (isMe
                         ? theme.colorScheme.onPrimary
                         : theme.colorScheme.primary)
-                    .withOpacity(0.15),
+                    .withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
@@ -1295,7 +1295,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       color: (isMe
                               ? theme.colorScheme.onSecondary
                               : theme.colorScheme.onSurfaceVariant)
-                          .withOpacity(0.7),
+                          .withValues(alpha: 0.7),
                       fontSize: 12,
                     ),
                   ),
@@ -1310,14 +1310,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: isMe
-                          ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                          ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
                           : theme.colorScheme.primary,
                     ),
                   )
                 : Icon(
                     Icons.download_rounded,
                     color: isMe
-                        ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                        ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
                         : theme.colorScheme.primary,
                     size: 20,
                   ),
@@ -2025,7 +2025,7 @@ class _AttachmentOption extends StatelessWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: color.withOpacity(0.1),
+              color: color.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Icon(icon, color: color, size: 28),

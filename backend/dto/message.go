@@ -30,14 +30,15 @@ type ConversationListQuery struct {
 
 // ConversationItem 会话列表项
 type ConversationItem struct {
-	ConversationID  int64  `json:"conversation_id"`
-	ContactUserID   int64  `json:"contact_user_id"`
-	ContactUsername string `json:"contact_username"`
-	ContactAvatar   string `json:"contact_avatar"`
-	LastMessage     string `json:"last_message"`      // 最后一条消息（密文）
-	LastMessageType int    `json:"last_message_type"` // 最后消息类型 1=文本 2=图片 3=视频 4=文件 5=音频
-	LastActiveAt    int64  `json:"last_active_at"`    // 最后活跃时间
-	UnreadCount     int    `json:"unread_count"`      // 未读消息数
+	ConversationID     int64  `json:"conversation_id"`
+	ContactUserID      int64  `json:"contact_user_id"`
+	ContactUsername    string `json:"contact_username"`
+	ContactDisplayName string `json:"contact_display_name"`
+	ContactAvatar      string `json:"contact_avatar"`
+	LastMessage        string `json:"last_message"`      // 最后一条消息（密文）
+	LastMessageType    int    `json:"last_message_type"` // 最后消息类型 1=文本 2=图片 3=视频 4=文件 5=音频
+	LastActiveAt       int64  `json:"last_active_at"`    // 最后活跃时间
+	UnreadCount        int    `json:"unread_count"`      // 未读消息数
 }
 
 // ConversationListResp 会话列表响应

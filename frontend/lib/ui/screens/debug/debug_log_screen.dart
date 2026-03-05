@@ -195,7 +195,7 @@ class _DebugLogScreenState extends ConsumerState<DebugLogScreen> {
               TextSpan(
                 text: '$time ',
                 style: TextStyle(
-                  color: theme.colorScheme.onSurfaceVariant.withOpacity(0.5),
+                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
                 ),
               ),
               TextSpan(
@@ -223,9 +223,9 @@ class _DebugLogScreenState extends ConsumerState<DebugLogScreen> {
       return Colors.lightBlueAccent;
     }
     if (msg.contains('┌') || msg.contains('└') || msg.contains('├') || msg.contains('│')) {
-      return theme.colorScheme.onSurface.withOpacity(0.4);
+      return theme.colorScheme.onSurface.withValues(alpha: 0.4);
     }
-    return theme.colorScheme.onSurface.withOpacity(0.75);
+    return theme.colorScheme.onSurface.withValues(alpha: 0.75);
   }
 
   String _formatTime(DateTime t) {

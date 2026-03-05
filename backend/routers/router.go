@@ -33,7 +33,6 @@ func init() {
 
 		// 密钥管理路由（Phase 2 - 已实现）
 		web.NSNamespace("/keys",
-			// TODO: 添加认证中间件
 			web.NSRouter("/identity", &api.KeyController{}, "post:UploadIdentityKey"),
 			web.NSRouter("/prekeys", &api.KeyController{}, "post:UploadPreKeys"),
 			web.NSRouter("/signed-prekey", &api.KeyController{}, "post:UploadSignedPreKey"),
@@ -44,7 +43,6 @@ func init() {
 
 		// 消息路由（Phase 3 - 已实现）
 		web.NSNamespace("/messages",
-			// TODO: 添加认证中间件
 			web.NSRouter("/send", &api.MessageController{}, "post:SendMessage"),
 			web.NSRouter("/upload", &api.MessageController{}, "post:UploadFile"),
 			web.NSRouter("/conversations", &api.MessageController{}, "get:GetConversations"),
@@ -58,7 +56,6 @@ func init() {
 
 		// Session 会话管理路由（Phase 3 - 已实现）
 		web.NSNamespace("/sessions",
-			// TODO: 添加认证中间件
 			web.NSRouter("/create", &api.SessionController{}, "post:CreateSession"),
 			web.NSRouter("/get", &api.SessionController{}, "get:GetSession"),
 			web.NSRouter("/update", &api.SessionController{}, "put:UpdateSession"),
@@ -67,7 +64,6 @@ func init() {
 
 		// 设备管理路由（Phase 4 - 已实现）
 		web.NSNamespace("/devices",
-			// TODO: 添加认证中间件
 			web.NSRouter("/register", &api.DeviceController{}, "post:RegisterDevice"),
 			web.NSRouter("/push-token", &api.DeviceController{}, "put:UpdatePushToken"),
 			web.NSRouter("/list", &api.DeviceController{}, "get:GetUserDevices"),

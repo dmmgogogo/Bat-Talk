@@ -227,12 +227,13 @@ func (c *MessageController) GetConversations() {
 
 	// 定义结构体接收查询结果 - 类型完全确定
 	type ConversationRow struct {
-		ConversationID  int64     `orm:"column(conversation_id)"`
-		ContactUserID   int64     `orm:"column(contact_user_id)"`
-		ContactUsername string    `orm:"column(contact_username)"`
-		ContactAvatar   string    `orm:"column(contact_avatar)"`
-		UpdatedAt       time.Time `orm:"column(updated_at)"`
-		UnreadCount     int       `orm:"column(unread_count)"`
+		ConversationID     int64     `orm:"column(conversation_id)"`
+		ContactUserID      int64     `orm:"column(contact_user_id)"`
+		ContactUsername    string    `orm:"column(contact_username)"`
+		ContactDisplayName string    `orm:"column(contact_display_name)"`
+		ContactAvatar      string    `orm:"column(contact_avatar)"`
+		UpdatedAt          time.Time `orm:"column(updated_at)"`
+		UnreadCount        int       `orm:"column(unread_count)"`
 	}
 
 	// 查询会话列表
@@ -241,6 +242,7 @@ func (c *MessageController) GetConversations() {
 			c.id as conversation_id,
 			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
 			u.username as contact_username,
+			COALESCE(NULLIF(u.nickname, ''), u.username) as contact_display_name,
 			u.avatar_url as contact_avatar,
 			c.updated_at,
 			(SELECT COUNT(*) FROM messages m 
@@ -268,12 +270,13 @@ func (c *MessageController) GetConversations() {
 	conversations := make([]dto.ConversationItem, 0, len(rows))
 	for _, row := range rows {
 		item := dto.ConversationItem{
-			ConversationID:  row.ConversationID,
-			ContactUserID:   row.ContactUserID,
-			ContactUsername: row.ContactUsername,
-			ContactAvatar:   row.ContactAvatar,
-			LastActiveAt:    row.UpdatedAt.Unix(),
-			UnreadCount:     row.UnreadCount,
+			ConversationID:     row.ConversationID,
+			ContactUserID:      row.ContactUserID,
+			ContactUsername:    row.ContactUsername,
+			ContactDisplayName: row.ContactDisplayName,
+			ContactAvatar:      row.ContactAvatar,
+			LastActiveAt:       row.UpdatedAt.Unix(),
+			UnreadCount:        row.UnreadCount,
 		}
 
 		// 获取最后一条消息

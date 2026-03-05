@@ -1046,7 +1046,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withOpacity(0.6),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
         border: Border(
           bottom: BorderSide(color: theme.dividerColor, width: 0.5),
         ),
@@ -1184,15 +1184,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface.withOpacity(0.92),
+        color: theme.colorScheme.surface.withValues(alpha: 0.92),
         border: Border(
           top: BorderSide(
-            color: theme.colorScheme.secondary.withOpacity(0.15),
+            color: theme.colorScheme.secondary.withValues(alpha: 0.15),
           ),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.35),
+            color: Colors.black.withValues(alpha: 0.35),
             offset: const Offset(0, -2),
             blurRadius: 18,
           ),
@@ -1239,7 +1239,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       ),
                       filled: true,
                       fillColor: theme.colorScheme.surfaceContainerHighest
-                          .withOpacity(0.6),
+                          .withValues(alpha: 0.6),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
                         vertical: 10,
@@ -1497,7 +1497,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           Icons.chat_bubble_outline,
                           size: 80,
                           color: theme.colorScheme.onSurfaceVariant
-                              .withOpacity(0.5),
+                              .withValues(alpha: 0.5),
                         ),
                         const SizedBox(height: 16),
                         Text(
@@ -1511,7 +1511,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           text.t('chat_send_first_message'),
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant
-                                .withOpacity(0.7),
+                                .withValues(alpha: 0.7),
                           ),
                         ),
                       ],
@@ -1570,7 +1570,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               Icons.chat_bubble_outline,
                               size: 80,
                               color: theme.colorScheme.onSurfaceVariant
-                                  .withOpacity(0.5),
+                                  .withValues(alpha: 0.5),
                             ),
                             const SizedBox(height: 16),
                             Text(
@@ -1689,7 +1689,7 @@ class _AttachmentOption extends StatelessWidget {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: color.withOpacity(0.1),
+              color: color.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Icon(icon, color: color, size: 28),
@@ -1928,11 +1928,11 @@ class _MessageBubble extends StatelessWidget {
             : null,
         color: isMine
             ? null
-            : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
         border: Border.all(
           color: isMine
-              ? theme.colorScheme.secondary.withOpacity(0.12)
-              : theme.colorScheme.outlineVariant.withOpacity(0.7),
+              ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+              : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
         ),
         borderRadius: BorderRadius.only(
           topLeft: const Radius.circular(18),
@@ -2080,11 +2080,11 @@ class _MessageBubble extends StatelessWidget {
               : null,
           color: isMine
               ? null
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.9),
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
           border: Border.all(
             color: isMine
-                ? theme.colorScheme.secondary.withOpacity(0.12)
-                : theme.colorScheme.outlineVariant.withOpacity(0.7),
+                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
           ),
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -2105,7 +2105,7 @@ class _MessageBubble extends StatelessWidget {
                 color: (isMine
                         ? theme.colorScheme.onPrimary
                         : theme.colorScheme.primary)
-                    .withOpacity(0.15),
+                    .withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
@@ -2140,7 +2140,7 @@ class _MessageBubble extends StatelessWidget {
                       color: (isMine
                               ? theme.colorScheme.onSecondary
                               : theme.colorScheme.onSurfaceVariant)
-                          .withOpacity(0.7),
+                          .withValues(alpha: 0.7),
                       fontSize: 12,
                     ),
                   ),
@@ -2155,14 +2155,14 @@ class _MessageBubble extends StatelessWidget {
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: isMine
-                          ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                          ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
                           : theme.colorScheme.primary,
                     ),
                   )
                 : Icon(
                     Icons.download_rounded,
                     color: isMine
-                        ? theme.colorScheme.onSecondary.withOpacity(0.7)
+                        ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
                         : theme.colorScheme.primary,
                     size: 20,
                   ),

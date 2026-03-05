@@ -14,6 +14,9 @@ class Conversation {
   @HiveField(2)
   final String contactUsername;
 
+  @HiveField(8)
+  final String contactDisplayName;
+
   @HiveField(3)
   final String? contactAvatar;
 
@@ -33,6 +36,7 @@ class Conversation {
     required this.id,
     required this.contactUserId,
     required this.contactUsername,
+    required this.contactDisplayName,
     this.contactAvatar,
     required this.lastMessage,
     required this.lastMessageType,
@@ -45,6 +49,15 @@ class Conversation {
       id: JsonUtils.getInt(json, 'conversation_id'),
       contactUserId: JsonUtils.getInt(json, 'contact_user_id'),
       contactUsername: JsonUtils.getString(json, 'contact_username', defaultValue: 'unknown'),
+      contactDisplayName: JsonUtils.getString(
+        json,
+        'contact_display_name',
+        defaultValue: JsonUtils.getString(
+          json,
+          'contact_username',
+          defaultValue: 'unknown',
+        ),
+      ),
       contactAvatar: JsonUtils.getStringOrNull(json, 'contact_avatar'),
       lastMessage: JsonUtils.getString(json, 'last_message'),
       lastMessageType: JsonUtils.getInt(json, 'last_message_type', defaultValue: 1),
@@ -58,6 +71,7 @@ class Conversation {
       'conversation_id': id,
       'contact_user_id': contactUserId,
       'contact_username': contactUsername,
+      'contact_display_name': contactDisplayName,
       'contact_avatar': contactAvatar,
       'last_message': lastMessage,
       'last_message_type': lastMessageType,
@@ -70,6 +84,7 @@ class Conversation {
     int? id,
     int? contactUserId,
     String? contactUsername,
+    String? contactDisplayName,
     String? contactAvatar,
     String? lastMessage,
     int? lastMessageType,
@@ -80,6 +95,7 @@ class Conversation {
       id: id ?? this.id,
       contactUserId: contactUserId ?? this.contactUserId,
       contactUsername: contactUsername ?? this.contactUsername,
+      contactDisplayName: contactDisplayName ?? this.contactDisplayName,
       contactAvatar: contactAvatar ?? this.contactAvatar,
       lastMessage: lastMessage ?? this.lastMessage,
       lastMessageType: lastMessageType ?? this.lastMessageType,

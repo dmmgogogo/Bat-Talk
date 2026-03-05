@@ -197,11 +197,11 @@ class AppSkin {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: _surface,
-        indicatorColor: _accentStrong.withOpacity(0.2),
+        indicatorColor: _accentStrong.withValues(alpha: 0.2),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final color = states.contains(WidgetState.selected)
               ? _text
-              : _muted.withOpacity(0.85);
+              : _muted.withValues(alpha: 0.85);
           return TextStyle(
             color: color,
             fontSize: 12,
@@ -222,15 +222,15 @@ class AppSkin {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: _surfaceStrong.withOpacity(0.75),
+        fillColor: _surfaceStrong.withValues(alpha: 0.75),
         hintStyle: const TextStyle(color: _muted),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _accent.withOpacity(0.08)),
+          borderSide: BorderSide(color: _accent.withValues(alpha: 0.08)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _accent.withOpacity(0.08)),
+          borderSide: BorderSide(color: _accent.withValues(alpha: 0.08)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
@@ -238,7 +238,7 @@ class AppSkin {
         ),
       ),
       cardTheme: CardThemeData(
-        color: _surfaceStrong.withOpacity(0.75),
+        color: _surfaceStrong.withValues(alpha: 0.75),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
@@ -290,7 +290,7 @@ class AppSkin {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: _stellarSurface,
-        indicatorColor: _stellarAccent.withOpacity(0.12),
+        indicatorColor: _stellarAccent.withValues(alpha: 0.12),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final color = states.contains(WidgetState.selected)
               ? _stellarText
@@ -317,15 +317,15 @@ class AppSkin {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: _stellarSurfaceStrong.withOpacity(0.82),
+        fillColor: _stellarSurfaceStrong.withValues(alpha: 0.82),
         hintStyle: const TextStyle(color: _stellarMuted),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _stellarAccent.withOpacity(0.08)),
+          borderSide: BorderSide(color: _stellarAccent.withValues(alpha: 0.08)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _stellarAccent.withOpacity(0.08)),
+          borderSide: BorderSide(color: _stellarAccent.withValues(alpha: 0.08)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
@@ -333,7 +333,7 @@ class AppSkin {
         ),
       ),
       cardTheme: CardThemeData(
-        color: _stellarSurfaceStrong.withOpacity(0.82),
+        color: _stellarSurfaceStrong.withValues(alpha: 0.82),
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
@@ -393,7 +393,7 @@ class AppSkin {
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: theme.colorScheme.outlineVariant.withOpacity(0.5),
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
         ),
       );
     }
@@ -404,17 +404,17 @@ class AppSkin {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            theme.colorScheme.surface.withOpacity(0.76),
-            theme.colorScheme.surfaceContainerHighest.withOpacity(0.72),
+            theme.colorScheme.surface.withValues(alpha: 0.76),
+            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.72),
           ],
         ),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: theme.colorScheme.secondary.withOpacity(0.14),
+          color: theme.colorScheme.secondary.withValues(alpha: 0.14),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.24),
+            color: Colors.black.withValues(alpha: 0.24),
             blurRadius: 22,
             offset: const Offset(0, 8),
           ),
@@ -423,14 +423,14 @@ class AppSkin {
     }
 
     return BoxDecoration(
-      color: theme.colorScheme.surface.withOpacity(0.58),
+      color: theme.colorScheme.surface.withValues(alpha: 0.58),
       borderRadius: BorderRadius.circular(18),
       border: Border.all(
-        color: theme.colorScheme.secondary.withOpacity(0.18),
+        color: theme.colorScheme.secondary.withValues(alpha: 0.18),
       ),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withOpacity(0.2),
+          color: Colors.black.withValues(alpha: 0.2),
           blurRadius: 16,
           offset: const Offset(0, 6),
         ),

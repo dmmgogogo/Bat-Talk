@@ -2,7 +2,6 @@ package websocket
 
 import (
 	"context"
-	"encoding/base64"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -219,14 +218,7 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 		return
 	}
 
-	// 3. 检查消息重复
-	if msg.MessageKey != "" && h.isDuplicateMessage(msg.MessageKey) {
-		logs.Warn("[WebSocket Hub] 重复消息: key=%s", msg.MessageKey)
-		client.SendAck(msg.MessageKey, "duplicate")
-		return
-	}
-
-	// 3.5 接收方已屏蔽发送方：不转发、不入队、不落库，回执 blocked 并提醒发送方
+	// 3. 接收方已屏蔽发送方：不转发、不入队、不落库，回执 blocked 并提醒发送方
 	if social.IsBlocked(msg.ToUserID, client.userID) {
 		client.SendAck(msg.MessageKey, "blocked")
 		client.Send(&WebSocketMessage{
@@ -279,9 +271,6 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 		// 3. 发送回执
 		client.SendAck(msg.MessageKey, "queued")
 	}
-
-	// 5. 持久化到数据库（异步）
-	go h.saveMessageToDB(msg)
 }
 
 // handleReceipt 处理已读/送达回执
@@ -530,29 +519,6 @@ func (h *Hub) sendPushNotification(msg *WebSocketMessage) {
 	}
 }
 
-// saveMessageToDB 保存消息到数据库（异步）
-func (h *Hub) saveMessageToDB(msg *WebSocketMessage) {
-	// 只存储文本消息
-	if msg.Type != MessageTypeText {
-		return
-	}
-
-	// 解码 Base64 密文
-	ciphertext, err := base64.StdEncoding.DecodeString(msg.Ciphertext)
-	if err != nil {
-		logs.Error("[WebSocket Hub] Base64 解码失败: error=%v", err)
-		return
-	}
-
-	// TODO: 需要先获取或创建 conversation_id
-	// 这里暂时跳过数据库存储，避免阻塞测试
-	// 实际使用时，应该在 MessageController.SendMessage 中已经存储
-	_ = ciphertext
-
-	// 实际实现应该是：
-	// conversationID := getOrCreateConversation(msg.FromUserID, msg.ToUserID)
-	// message.CreateMessage(conversationID, msg.FromUserID, msg.ToUserID, ciphertext, msg.MessageKey, "text")
-}
 
 // notifyOnlineStatus 通知在线好友上线/离线状态
 func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
@@ -594,12 +560,6 @@ func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
 		logs.Info("[WebSocket Hub] 已通知好友%s: user=%d, friends=%d",
 			map[bool]string{true: "上线", false: "离线"}[online], userID, len(friendships))
 	}()
-}
-
-// isDuplicateMessage 检查消息是否重复
-func (h *Hub) isDuplicateMessage(messageKey string) bool {
-	// TODO: 使用 Redis 检查消息是否已处理
-	return false
 }
 
 // SendToUser 发送消息给指定用户的所有设备
