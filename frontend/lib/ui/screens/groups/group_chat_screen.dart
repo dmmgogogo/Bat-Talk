@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:open_filex/open_filex.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
@@ -61,10 +62,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   bool _isSending = false;
   bool _isUploading = false;
+  double _uploadProgress = 0.0;
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
   bool _isDissolving = false;
   bool _isRecording = false;
+  bool _isLoadingGroupKeys = true;
   Uint8List? _groupKey;
   List<Uint8List> _allGroupKeys = [];
 
@@ -89,6 +92,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 加载群组密钥（先查本地缓存，再尝试从服务器获取）
   Future<void> _loadGroupKey() async {
+    if (mounted) setState(() => _isLoadingGroupKeys = true);
     try {
       // 先查本地缓存
       _groupKey = await _cryptoService.getGroupKey(widget.groupId);
@@ -112,6 +116,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       _allGroupKeys = await _cryptoService.getAllGroupKeys(widget.groupId);
     } catch (e) {
       debugPrint('加载群密钥失败: $e');
+    } finally {
+      // 无论成功失败都结束加载状态，避免永久 loading
+      if (mounted) setState(() => _isLoadingGroupKeys = false);
     }
   }
 
@@ -151,16 +158,73 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return;
       }
 
-      // 新成员加入 → 如果自己有群密钥，自动分发给新成员
+      // 新成员加入 → 刷新成员列表 + 如果自己有群密钥，自动分发给新成员
       if (wsMsg.type == WsMessageType.groupMemberJoined) {
         final gid = wsMsg.metadata?['group_id'];
         if (gid != null) {
           final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
-          if (groupId == widget.groupId && _groupKey != null) {
-            final newUserIds = wsMsg.metadata?['new_user_ids'];
-            if (newUserIds is List) {
-              for (final uid in newUserIds) {
-                final id = uid is int ? uid : int.tryParse(uid.toString()) ?? 0;
+          if (groupId == widget.groupId) {
+            ref.invalidate(groupMembersProvider(widget.groupId));
+            ref.invalidate(groupDetailProvider(widget.groupId));
+
+            // 构建系统通知：区分自行加入和被邀请加入
+            final joinReason = wsMsg.metadata?['join_reason']?.toString() ?? 'self';
+            final inviterUsername = wsMsg.metadata?['inviter_username']?.toString() ?? '';
+            final newUsername = wsMsg.metadata?['new_username']?.toString() ?? '';
+            final newUsernamesRaw = wsMsg.metadata?['new_usernames'];
+            final newUserIdsRaw = wsMsg.metadata?['new_user_ids'];
+            final singleUidRaw = wsMsg.metadata?['new_user_id'];
+
+            String memberNames = '';
+            if (newUsername.isNotEmpty) {
+              memberNames = newUsername;
+            } else if (newUsernamesRaw is Map && newUsernamesRaw.isNotEmpty && newUserIdsRaw is List) {
+              // 按 new_user_ids 顺序取名字，保证顺序稳定
+              final separator = ref.read(appLanguageProvider) == AppLanguage.zh ? '、' : ', ';
+              final ordered = <String>[];
+              for (final uid in newUserIdsRaw) {
+                final key = uid.toString();
+                final name = newUsernamesRaw[key]?.toString()
+                    ?? newUsernamesRaw[uid]?.toString()
+                    ?? key;
+                ordered.add(name);
+              }
+              memberNames = ordered.join(separator);
+            }
+            // 兜底：用户名查询失败时用 ID 显示，避免通知丢失
+            if (memberNames.isEmpty) {
+              if (singleUidRaw != null) {
+                memberNames = singleUidRaw.toString();
+              } else if (newUserIdsRaw is List && newUserIdsRaw.isNotEmpty) {
+                final separator = ref.read(appLanguageProvider) == AppLanguage.zh ? '、' : ', ';
+                memberNames = newUserIdsRaw.map((v) => v.toString()).join(separator);
+              }
+            }
+
+            if (memberNames.isNotEmpty) {
+              final String noticeText;
+              if (joinReason == 'invited' && inviterUsername.isNotEmpty) {
+                noticeText = _text.t('group_notice_invited')
+                    .replaceAll('{name}', memberNames)
+                    .replaceAll('{inviter}', inviterUsername);
+              } else {
+                noticeText = _text.t('group_notice_joined')
+                    .replaceAll('{name}', memberNames);
+              }
+              _insertSystemNotice(noticeText, wsMsg.timestamp);
+            }
+
+            if (_groupKey != null) {
+              final newUserIds = wsMsg.metadata?['new_user_ids'];
+              if (newUserIds is List) {
+                for (final uid in newUserIds) {
+                  final id = uid is int ? uid : int.tryParse(uid.toString()) ?? 0;
+                  if (id > 0) _distributeKeyToMember(id);
+                }
+              }
+              final singleUid = wsMsg.metadata?['new_user_id'];
+              if (singleUid != null) {
+                final id = singleUid is int ? singleUid : int.tryParse(singleUid.toString()) ?? 0;
                 if (id > 0) _distributeKeyToMember(id);
               }
             }
@@ -170,6 +234,33 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       }
 
       if (wsMsg.type == WsMessageType.groupMemberRemoved) {
+        final gid = wsMsg.metadata?['group_id'];
+        if (gid != null) {
+          final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
+          if (groupId == widget.groupId) {
+            ref.invalidate(groupMembersProvider(widget.groupId));
+            ref.invalidate(groupDetailProvider(widget.groupId));
+
+            // 构建系统通知
+            final removedUsername = wsMsg.metadata?['removed_username']?.toString() ?? '';
+            final reason = wsMsg.metadata?['reason']?.toString() ?? 'left';
+            final operatorUsername = wsMsg.metadata?['operator_username']?.toString() ?? '';
+            final removedUid = wsMsg.metadata?['removed_user_id'];
+            final name = removedUsername.isNotEmpty
+                ? removedUsername
+                : (removedUid != null ? removedUid.toString() : '?');
+            final String noticeText;
+            if (reason == 'kicked') {
+              final op = operatorUsername.isNotEmpty ? operatorUsername : _text.t('group_admin');
+              noticeText = _text.t('group_notice_kicked')
+                  .replaceAll('{name}', name)
+                  .replaceAll('{operator}', op);
+            } else {
+              noticeText = _text.t('group_notice_left').replaceAll('{name}', name);
+            }
+            _insertSystemNotice(noticeText, wsMsg.timestamp);
+          }
+        }
         return;
       }
 
@@ -200,6 +291,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           if (gid == widget.groupId) {
             final messageId = wsMsg.metadata?['message_id'];
             final fromUsername = wsMsg.metadata?['from_username'] ?? '';
+            final fromDisplayName = wsMsg.metadata?['from_display_name'] ?? '';
             final mid = messageId is int
                 ? messageId
                 : int.tryParse(messageId.toString()) ?? 0;
@@ -209,6 +301,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               groupId: gid,
               fromUserId: wsMsg.fromUserId ?? 0,
               fromUsername: fromUsername,
+              fromDisplayName: fromDisplayName is String && fromDisplayName.isNotEmpty
+                  ? fromDisplayName
+                  : null,
               messageType: wsMsg.chatMessageType ?? 1,
               ciphertext: wsMsg.ciphertext ?? '',
               messageKey: wsMsg.messageKey ?? '',
@@ -227,6 +322,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     });
   }
 
+  /// 向消息列表插入一条系统通知（如成员加入/离开）
+  void _insertSystemNotice(String text, int timestamp) {
+    final notice = GroupMessage(
+      id: -DateTime.now().millisecondsSinceEpoch,
+      groupId: widget.groupId,
+      fromUserId: 0,
+      fromUsername: '',
+      messageType: 0,
+      ciphertext: '',
+      messageKey: 'system_${DateTime.now().millisecondsSinceEpoch}',
+      isRecalled: false,
+      sentAt: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
+      systemNotice: text,
+    );
+    ref.read(groupMessagesProvider(widget.groupId).notifier).addMessage(notice);
+  }
+
   @override
   void dispose() {
     WebSocketService().activeGroupId = null;
@@ -234,6 +346,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
+    // 退出时同步触发刷新，确保 API 未读数归零（ref 在 dispose 时仍可读）
+    ref.read(groupListProvider.notifier).refresh();
     super.dispose();
   }
 
@@ -290,9 +404,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
-    setState(() => _isUploading = true);
+    setState(() { _isUploading = true; _uploadProgress = 0.0; });
     try {
-      final uploadResult = await _messageService.uploadEncryptedFile(imageFile);
+      final uploadResult = await _messageService.uploadEncryptedFile(
+        imageFile,
+        onSendProgress: (sent, total) {
+          if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+        },
+      );
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
@@ -316,15 +435,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: $e');
     } finally {
-      if (mounted) setState(() => _isUploading = false);
+      if (mounted) setState(() { _isUploading = false; _uploadProgress = 0.0; });
     }
   }
 
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
-    setState(() => _isUploading = true);
+    setState(() { _isUploading = true; _uploadProgress = 0.0; });
     try {
-      final uploadResult = await _messageService.uploadEncryptedFile(file);
+      final uploadResult = await _messageService.uploadEncryptedFile(
+        file,
+        onSendProgress: (sent, total) {
+          if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+        },
+      );
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
@@ -348,13 +472,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: $e');
     } finally {
-      if (mounted) setState(() => _isUploading = false);
+      if (mounted) setState(() { _isUploading = false; _uploadProgress = 0.0; });
     }
   }
 
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult result) async {
-    setState(() => _isUploading = true);
+    setState(() { _isUploading = true; _uploadProgress = 0.0; });
+    void onProgress(int sent, int total) {
+      if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+    }
     try {
       final Map<String, dynamic> uploadResult;
       final filename = 'voice_${DateTime.now().millisecondsSinceEpoch}';
@@ -367,10 +494,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         uploadResult = await _messageService.uploadEncryptedBytes(
           bytes: blobResponse.data!,
           filename: '$filename.wav',
+          onSendProgress: onProgress,
         );
       } else {
         uploadResult = await _messageService.uploadEncryptedFile(
           XFile(result.path, name: '$filename.m4a'),
+          onSendProgress: onProgress,
         );
       }
 
@@ -398,7 +527,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');
     } finally {
-      if (mounted) setState(() => _isUploading = false);
+      if (mounted) setState(() { _isUploading = false; _uploadProgress = 0.0; });
     }
   }
 
@@ -542,8 +671,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 解码群组消息内容（AES-256-GCM 解密）
   ///
-  /// 尝试用所有版本的群密钥解密，确保密钥轮换后旧消息仍可读。
-  String _decodeMessageContent(String ciphertext) {
+  /// 返回值：
+  ///   null  → 密钥正在加载中（显示 loading 占位）
+  ///   其他  → 解密后的明文；解密失败时返回原始 ciphertext（兼容旧行为）
+  String? _decodeMessageContent(String ciphertext) {
+    // 密钥仍在加载中，返回 null 触发 loading 占位
+    if (_isLoadingGroupKeys) return null;
+
+    // 密钥加载完成（无论是否有可用密钥），以下均不再 loading
     if (_allGroupKeys.isEmpty) return ciphertext;
 
     try {
@@ -570,6 +705,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           continue;
         }
       }
+      // 所有密钥均解密失败，返回原始内容（不阻塞显示）
       return ciphertext;
     } catch (_) {
       return ciphertext;
@@ -590,6 +726,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Map<String, dynamic>? _parseMediaPayload(String ciphertext) {
     try {
       final decoded = _decodeMessageContent(ciphertext);
+      if (decoded == null) return null;
       return jsonDecode(decoded) as Map<String, dynamic>;
     } catch (_) {
       return null;
@@ -733,12 +870,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (!mounted) return;
       setState(() => _isDownloading = false);
 
-      try {
-        await Share.shareXFiles([XFile(filePath)]);
-      } catch (_) {
+      final openResult = await OpenFilex.open(filePath);
+      if (openResult.type != ResultType.done && mounted) {
         try {
-          await launchUrl(Uri.parse(url),
-              mode: LaunchMode.externalApplication);
+          await Share.shareXFiles([XFile(filePath)]);
         } catch (_) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -780,35 +915,39 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     return Scaffold(
       appBar: AppBar(
         title: groupAsync.when(
-          data: (group) => Row(
-            children: [
-              CircleAvatar(
-                radius: 20,
-                backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                backgroundImage: (group.avatar != null && group.avatar!.isNotEmpty)
-                    ? NetworkImage(AppConfig.resolveFileUrl(group.avatar!))
-                    : null,
-                child: (group.avatar == null || group.avatar!.isEmpty)
-                    ? Icon(Icons.group, size: 22, color: theme.colorScheme.onSurfaceVariant)
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(group.groupName),
-                    Text(
-                      text
-                          .t('groups_people_count')
-                          .replaceAll('{count}', group.memberCount.toString()),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
+          data: (group) => GestureDetector(
+            onTap: () => _showGroupInfoDialog(context),
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                  backgroundImage: (group.avatar != null && group.avatar!.isNotEmpty)
+                      ? NetworkImage(AppConfig.resolveFileUrl(group.avatar!))
+                      : null,
+                  child: (group.avatar == null || group.avatar!.isEmpty)
+                      ? Icon(Icons.group, size: 22, color: theme.colorScheme.onSurfaceVariant)
+                      : null,
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(group.groupName),
+                      Text(
+                        text
+                            .t('groups_people_count')
+                            .replaceAll('{count}', group.memberCount.toString()),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
           loading: () => Text(text.t('loading')),
           error: (_, __) => Text(text.t('tab_groups')),
@@ -925,9 +1064,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (_isUploading)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: LinearProgressIndicator(),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: LinearProgressIndicator(
+                  value: _uploadProgress > 0 ? _uploadProgress : null,
+                ),
               ),
             Row(
               children: [
@@ -1055,10 +1196,35 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final theme = Theme.of(context);
     final text = _text;
     final language = ref.read(appLanguageProvider);
+
+    // 系统通知：居中显示一行提示文字
+    if (message.isSystemNotice) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              message.systemNotice!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+
     final currentUserId = AuthService().getCurrentUserId();
     final isMe = message.fromUserId == currentUserId;
-    final avatarLetter = message.fromUsername.isNotEmpty
-        ? message.fromUsername[0].toUpperCase()
+    final senderName = message.senderName;
+    final avatarLetter = senderName.isNotEmpty
+        ? senderName[0].toUpperCase()
         : 'U';
     final senderAvatarUrl = memberAvatarMap[message.fromUserId];
 
@@ -1094,7 +1260,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                      message.fromUsername,
+                      senderName,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w500,
@@ -1191,6 +1357,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 语音消息气泡
   Widget _buildVoiceBubble(GroupMessage message, bool isMe, ThemeData theme) {
+    // 密钥加载中，显示占位
+    if (_isLoadingGroupKeys) {
+      return _buildLoadingBubble(theme);
+    }
     final payload = _parseMediaPayload(message.ciphertext);
     final rawUrl = payload?['url'] as String?;
     final duration = payload?['duration'] as int? ?? 0;
@@ -1211,6 +1381,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   /// 文本消息气泡
   Widget _buildTextBubble(GroupMessage message, bool isMe, ThemeData theme) {
     final content = _decodeMessageContent(message.ciphertext);
+    // null = 密钥正在加载，显示进度占位
+    if (content == null) {
+      return _buildLoadingBubble(theme);
+    }
     return GestureDetector(
       onLongPress: () async {
         if (content.trim().isEmpty && isMe) return;
@@ -1293,6 +1467,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 图片消息气泡
   Widget _buildImageBubble(GroupMessage message, bool isMe, ThemeData theme) {
+    // 密钥加载中，显示占位
+    if (_isLoadingGroupKeys) {
+      return _buildLoadingBubble(theme);
+    }
     final payload = _parseMediaPayload(message.ciphertext);
     final rawUrl = payload?['url'] as String?;
     final fileKey = payload?['file_key'] as String?;
@@ -1365,6 +1543,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 文件消息气泡
   Widget _buildFileBubble(GroupMessage message, bool isMe, ThemeData theme) {
+    // 密钥加载中，显示占位
+    if (_isLoadingGroupKeys) {
+      return _buildLoadingBubble(theme);
+    }
     final payload = _parseMediaPayload(message.ciphertext);
     final name = payload?['name'] as String? ?? _text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
@@ -1478,6 +1660,26 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     size: 20,
                   ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 密钥加载中的占位气泡
+  Widget _buildLoadingBubble(ThemeData theme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: SizedBox(
+        width: 60,
+        height: 16,
+        child: LinearProgressIndicator(
+          borderRadius: BorderRadius.circular(4),
+          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+          backgroundColor: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.1),
         ),
       ),
     );

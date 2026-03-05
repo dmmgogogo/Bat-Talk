@@ -136,6 +136,7 @@ class GroupMember {
   final int userId;
   final String username;
   final String? nickname; // 群昵称
+  final String _displayName; // 后端计算：群昵称 > 全局昵称 > username
   final String? avatar;
   final GroupRole role;
   final DateTime joinedAt;
@@ -146,23 +147,26 @@ class GroupMember {
     required this.userId,
     required this.username,
     this.nickname,
+    required String displayName,
     this.avatar,
     required this.role,
     required this.joinedAt,
     this.mutedUntil,
     required this.isMuted,
-  });
+  }) : _displayName = displayName;
 
   factory GroupMember.fromJson(Map<String, dynamic> json) {
     final joinedAt = _parseDateTime(json['joined_at']);
     final mutedUntil = _parseNullableDateTime(json['muted_until']);
     final isMutedByTime =
         mutedUntil != null && mutedUntil.isAfter(DateTime.now());
+    final username = JsonUtils.getString(json, 'username', defaultValue: '未知用户');
 
     return GroupMember(
       userId: JsonUtils.getInt(json, 'user_id'),
-      username: JsonUtils.getString(json, 'username', defaultValue: '未知用户'),
+      username: username,
       nickname: JsonUtils.getStringOrNull(json, 'nickname'),
+      displayName: JsonUtils.getString(json, 'display_name', defaultValue: username),
       avatar: JsonUtils.getStringOrNull(json, 'avatar') ??
           JsonUtils.getStringOrNull(json, 'avatar_url'),
       role: GroupRoleExtension.fromString(
@@ -205,8 +209,8 @@ class GroupMember {
     };
   }
 
-  /// 显示名称（群昵称优先，否则用户名）
-  String get displayName => nickname?.isNotEmpty == true ? nickname! : username;
+  /// 显示名称（后端计算：群昵称 > 全局昵称 > username）
+  String get displayName => _displayName;
 }
 
 /// 群组消息模型
@@ -215,6 +219,7 @@ class GroupMessage {
   final int groupId;
   final int fromUserId;
   final String fromUsername;
+  final String? fromDisplayName;
   final int messageType;
   final String ciphertext;
   final String messageKey;
@@ -222,12 +227,15 @@ class GroupMessage {
   final bool isRecalled;
   final int? readCount;
   final DateTime sentAt;
+  /// 系统通知文本（非 null 时此条消息为系统提示，不解密、不显示气泡）
+  final String? systemNotice;
 
   GroupMessage({
     required this.id,
     required this.groupId,
     required this.fromUserId,
     required this.fromUsername,
+    this.fromDisplayName,
     required this.messageType,
     required this.ciphertext,
     required this.messageKey,
@@ -235,7 +243,14 @@ class GroupMessage {
     required this.isRecalled,
     this.readCount,
     required this.sentAt,
+    this.systemNotice,
   });
+
+  bool get isSystemNotice => systemNotice != null;
+
+  /// 发送者显示名（群昵称 > 全局昵称 > username）
+  String get senderName =>
+      fromDisplayName?.isNotEmpty == true ? fromDisplayName! : fromUsername;
 
   factory GroupMessage.fromJson(Map<String, dynamic> json) {
     return GroupMessage(
@@ -243,6 +258,7 @@ class GroupMessage {
       groupId: JsonUtils.getInt(json, 'group_id'),
       fromUserId: JsonUtils.getInt(json, 'from_user_id'),
       fromUsername: JsonUtils.getString(json, 'from_username', defaultValue: '未知用户'),
+      fromDisplayName: JsonUtils.getStringOrNull(json, 'from_display_name'),
       messageType: JsonUtils.getInt(json, 'message_type', defaultValue: 1),
       ciphertext: JsonUtils.getString(json, 'ciphertext', defaultValue: ''),
       messageKey: JsonUtils.getString(json, 'message_key', defaultValue: ''),
@@ -268,6 +284,7 @@ class GroupMessage {
       'group_id': groupId,
       'from_user_id': fromUserId,
       'from_username': fromUsername,
+      'from_display_name': fromDisplayName,
       'message_type': messageType,
       'ciphertext': ciphertext,
       'message_key': messageKey,

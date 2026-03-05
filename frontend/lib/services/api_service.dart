@@ -298,10 +298,15 @@ class ApiService {
   }
 
   // 上传文件
-  Future<Response> upload(String path, FormData formData) async {
+  Future<Response> upload(
+    String path,
+    FormData formData, {
+    void Function(int, int)? onSendProgress,
+  }) async {
     return await _dio.post(
       path,
       data: formData,
+      onSendProgress: onSendProgress,
       options: Options(
         headers: {'Content-Type': 'multipart/form-data'},
       ),

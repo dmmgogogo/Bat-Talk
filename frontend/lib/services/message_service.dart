@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:hive/hive.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
@@ -128,28 +128,35 @@ class MessageService {
   ///
   /// 先用 AES-256-GCM 加密文件内容，再上传密文。
   /// 返回 {"url": "...", "name": "...", "size": 12345, "file_key": "...", "file_iv": "..."}
-  Future<Map<String, dynamic>> uploadEncryptedFile(XFile file) async {
+  Future<Map<String, dynamic>> uploadEncryptedFile(
+    XFile file, {
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
     try {
       final bytes = await file.readAsBytes();
-      final crypto = FileCryptoService();
-      final result = crypto.encryptBytes(Uint8List.fromList(bytes));
+      final result = await compute(
+        encryptBytesInIsolate,
+        Uint8List.fromList(bytes),
+      );
 
-      // 上传加密后的字节，保持原始文件名（通过后端格式校验）
-      // 文件内容已是 AES 密文，服务器无法解读
       final multipartFile = MultipartFile.fromBytes(
         result.encryptedBytes.toList(),
         filename: file.name,
       );
       final formData = FormData.fromMap({'file': multipartFile});
-      final response = await _apiService.upload('/messages/upload', formData);
+      final response = await _apiService.upload(
+        '/messages/upload',
+        formData,
+        onSendProgress: onSendProgress,
+      );
 
       if (response.data['code'] == 200) {
         final data = response.data['data'] as Map<String, dynamic>;
         _logger.i('加密文件上传成功: ${data['name']}');
         return {
           'url': data['url'],
-          'name': file.name, // 原始文件名（给接收方显示）
-          'size': bytes.length, // 原始文件大小
+          'name': file.name,
+          'size': bytes.length,
           'file_key': result.fileKey,
           'file_iv': result.fileIv,
         };
@@ -168,26 +175,32 @@ class MessageService {
   Future<Map<String, dynamic>> uploadEncryptedBytes({
     required List<int> bytes,
     required String filename,
+    void Function(int sent, int total)? onSendProgress,
   }) async {
     try {
-      final crypto = FileCryptoService();
-      final result = crypto.encryptBytes(Uint8List.fromList(bytes));
+      final result = await compute(
+        encryptBytesInIsolate,
+        Uint8List.fromList(bytes),
+      );
 
-      // 保持原始文件名（通过后端格式校验），内容已是 AES 密文
       final multipartFile = MultipartFile.fromBytes(
         result.encryptedBytes.toList(),
         filename: filename,
       );
       final formData = FormData.fromMap({'file': multipartFile});
-      final response = await _apiService.upload('/messages/upload', formData);
+      final response = await _apiService.upload(
+        '/messages/upload',
+        formData,
+        onSendProgress: onSendProgress,
+      );
 
       if (response.data['code'] == 200) {
         final data = response.data['data'] as Map<String, dynamic>;
         _logger.i('加密字节上传成功: ${data['name']}');
         return {
           'url': data['url'],
-          'name': filename, // 原始文件名
-          'size': bytes.length, // 原始大小
+          'name': filename,
+          'size': bytes.length,
           'file_key': result.fileKey,
           'file_iv': result.fileIv,
         };

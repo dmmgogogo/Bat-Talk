@@ -114,10 +114,11 @@ class _PushTapRouter {
     if (contactId == null || contactId <= 0) return false;
 
     final conversationId = _asInt(payload['conversation_id']);
-    final contactName =
-        payload['from_username']?.toString().trim().isNotEmpty == true
-            ? payload['from_username'].toString()
-            : 'User $contactId';
+    final fromDisplayName = payload['from_display_name']?.toString().trim() ?? '';
+    final fromUsername = payload['from_username']?.toString().trim() ?? '';
+    final contactName = fromDisplayName.isNotEmpty
+        ? fromDisplayName
+        : (fromUsername.isNotEmpty ? fromUsername : 'User $contactId');
 
     final nav = navigatorKey.currentState;
     if (nav == null) return false;

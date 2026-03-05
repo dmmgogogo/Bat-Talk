@@ -355,37 +355,41 @@ func RemoveGroupMember(groupID, userID int64) error {
 // GetGroupMembers 获取群组成员列表
 // GroupMemberWithUser 带用户信息的群成员（用于 API 返回）
 type GroupMemberWithUser struct {
-	ID         int64      `json:"id"`
-	GroupID    int64      `json:"group_id"`
-	UserID     int64      `json:"user_id"`
-	Username   string     `json:"username"`
-	Avatar     string     `json:"avatar,omitempty"`
-	Role       MemberRole `json:"role"`
-	Nickname   string     `json:"nickname,omitempty"`
-	JoinedAt   time.Time  `json:"joined_at"`
-	MutedUntil *time.Time `json:"muted_until,omitempty"`
-	IsBanned   bool       `json:"is_banned"`
+	ID          int64      `json:"id"`
+	GroupID     int64      `json:"group_id"`
+	UserID      int64      `json:"user_id"`
+	Username    string     `json:"username"`
+	DisplayName string     `json:"display_name"`
+	Avatar      string     `json:"avatar,omitempty"`
+	Role        MemberRole `json:"role"`
+	Nickname    string     `json:"nickname,omitempty"`
+	JoinedAt    time.Time  `json:"joined_at"`
+	MutedUntil  *time.Time `json:"muted_until,omitempty"`
+	IsBanned    bool       `json:"is_banned"`
 }
 
 func GetGroupMembers(groupID int64) ([]*GroupMemberWithUser, error) {
 	o := orm.NewOrm()
 
 	var results []struct {
-		ID         int64      `orm:"column(id)"`
-		GroupID    int64      `orm:"column(group_id)"`
-		UserID     int64      `orm:"column(user_id)"`
-		Username   string     `orm:"column(username)"`
-		Avatar     string     `orm:"column(avatar_url)"`
-		Role       string     `orm:"column(role)"`
-		Nickname   string     `orm:"column(nickname)"`
-		JoinedAt   time.Time  `orm:"column(joined_at)"`
-		MutedUntil *time.Time `orm:"column(muted_until)"`
-		IsBanned   bool       `orm:"column(is_banned)"`
+		ID          int64      `orm:"column(id)"`
+		GroupID     int64      `orm:"column(group_id)"`
+		UserID      int64      `orm:"column(user_id)"`
+		Username    string     `orm:"column(username)"`
+		DisplayName string     `orm:"column(display_name)"`
+		Avatar      string     `orm:"column(avatar_url)"`
+		Role        string     `orm:"column(role)"`
+		Nickname    string     `orm:"column(nickname)"`
+		JoinedAt    time.Time  `orm:"column(joined_at)"`
+		MutedUntil  *time.Time `orm:"column(muted_until)"`
+		IsBanned    bool       `orm:"column(is_banned)"`
 	}
 
 	_, err := o.Raw(`
 		SELECT gm.id, gm.group_id, gm.user_id, 
-		       u.username, u.avatar_url,
+		       u.username,
+		       COALESCE(NULLIF(TRIM(gm.nickname),''), NULLIF(TRIM(u.nickname),''), u.username) as display_name,
+		       u.avatar_url,
 		       gm.role, gm.nickname, gm.joined_at, 
 		       gm.muted_until, gm.is_banned
 		FROM group_members gm
@@ -402,16 +406,17 @@ func GetGroupMembers(groupID int64) ([]*GroupMemberWithUser, error) {
 	members := make([]*GroupMemberWithUser, 0, len(results))
 	for _, r := range results {
 		members = append(members, &GroupMemberWithUser{
-			ID:         r.ID,
-			GroupID:    r.GroupID,
-			UserID:     r.UserID,
-			Username:   r.Username,
-			Avatar:     r.Avatar,
-			Role:       MemberRole(r.Role),
-			Nickname:   r.Nickname,
-			JoinedAt:   r.JoinedAt,
-			MutedUntil: r.MutedUntil,
-			IsBanned:   r.IsBanned,
+			ID:          r.ID,
+			GroupID:     r.GroupID,
+			UserID:      r.UserID,
+			Username:    r.Username,
+			DisplayName: r.DisplayName,
+			Avatar:      r.Avatar,
+			Role:        MemberRole(r.Role),
+			Nickname:    r.Nickname,
+			JoinedAt:    r.JoinedAt,
+			MutedUntil:  r.MutedUntil,
+			IsBanned:    r.IsBanned,
 		})
 	}
 

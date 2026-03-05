@@ -118,6 +118,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
+  void _resetChallenge() {
+    if (!_challengeShown) return;
+    setState(() {
+      _challengeShown = false;
+      _mathProblem = '';
+      _mathToken = '';
+      _errorMessage = null;
+    });
+    _answerController.clear();
+  }
+
   Future<void> _getMathChallenge() async {
     final phoneError = _validatePhone();
     if (phoneError != null) {
@@ -291,15 +302,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         SizedBox(
                           width: 104,
                           child: InkWell(
-                            onTap: _challengeShown
-                                ? null
-                                : () => _showDialCodePicker(text),
+                            onTap: () => _showDialCodePicker(text),
                             borderRadius: BorderRadius.circular(12),
                             child: InputDecorator(
                               decoration: InputDecoration(
                                 labelText: text.t('login_country_code_label'),
                                 border: const OutlineInputBorder(),
-                                enabled: !_challengeShown,
                               ),
                               child: Row(
                                 children: [
@@ -327,7 +335,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               prefixIcon: const Icon(Icons.phone),
                               border: const OutlineInputBorder(),
                             ),
-                            enabled: !_challengeShown,
+                            onChanged: (_) => _resetChallenge(),
                           ),
                         ),
                       ],
@@ -578,6 +586,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (selected == null || !mounted || selected == _selectedDialCode) return;
     setState(() => _selectedDialCode = selected);
+    _resetChallenge();
   }
 
   Future<void> _openUrl(String url) async {

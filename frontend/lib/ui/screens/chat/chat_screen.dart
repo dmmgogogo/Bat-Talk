@@ -14,6 +14,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:open_filex/open_filex.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
@@ -70,6 +71,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   bool _isSending = false;
   bool _isUploading = false;
+  double _uploadProgress = 0.0;
   bool _isDownloading = false;
   bool _showEmojiPicker = false;
   bool _isRecording = false;
@@ -303,10 +305,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
-    setState(() => _isUploading = true);
+    setState(() { _isUploading = true; _uploadProgress = 0.0; });
     try {
       // 1. 加密并上传文件
-      final uploadResult = await _messageService.uploadEncryptedFile(imageFile);
+      final uploadResult = await _messageService.uploadEncryptedFile(
+        imageFile,
+        onSendProgress: (sent, total) {
+          if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+        },
+      );
 
       // 2. 构建 JSON payload（包含 file_key / file_iv 用于接收方解密）
       final payload = jsonEncode({
@@ -354,16 +361,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() => _isUploading = false);
+      setState(() { _isUploading = false; _uploadProgress = 0.0; });
     }
   }
 
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
-    setState(() => _isUploading = true);
+    setState(() { _isUploading = true; _uploadProgress = 0.0; });
     try {
       // 1. 加密并上传文件
-      final uploadResult = await _messageService.uploadEncryptedFile(file);
+      final uploadResult = await _messageService.uploadEncryptedFile(
+        file,
+        onSendProgress: (sent, total) {
+          if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+        },
+      );
 
       // 2. 构建 JSON payload（包含 file_key / file_iv 用于接收方解密）
       final payload = jsonEncode({
@@ -410,32 +422,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() => _isUploading = false);
+      setState(() { _isUploading = false; _uploadProgress = 0.0; });
     }
   }
 
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult record) async {
-    setState(() => _isUploading = true);
+    setState(() { _isUploading = true; _uploadProgress = 0.0; });
+    void onProgress(int sent, int total) {
+      if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+    }
     try {
       // 1. 加密并上传语音文件
       final Map<String, dynamic> uploadResult;
       final filename = 'voice_${DateTime.now().millisecondsSinceEpoch}';
 
       if (kIsWeb) {
-        // Web 端：record 返回 blob URL，需要先用 Dio 读取 bytes 再上传
         final blobResponse = await Dio().get<List<int>>(
           record.path,
           options: Options(responseType: ResponseType.bytes),
         );
         uploadResult = await _messageService.uploadEncryptedBytes(
           bytes: blobResponse.data!,
-          filename: '$filename.wav', // WAV 格式，所有平台可播放
+          filename: '$filename.wav',
+          onSendProgress: onProgress,
         );
       } else {
-        // 移动端：直接用文件路径加密上传
         uploadResult = await _messageService.uploadEncryptedFile(
           XFile(record.path, name: '$filename.m4a'),
+          onSendProgress: onProgress,
         );
       }
 
@@ -486,7 +501,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() => _isUploading = false);
+      setState(() { _isUploading = false; _uploadProgress = 0.0; });
     }
   }
 
@@ -756,13 +771,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!mounted) return;
       setState(() => _isDownloading = false);
 
-      // 使用系统分享面板让用户选择打开方式
-      try {
-        await Share.shareXFiles([XFile(filePath)]);
-      } catch (_) {
-        // share_plus 不可用时（如未重新编译），降级用 url_launcher 打开
+      // 用系统文档交互界面打开（iOS: UIDocumentInteractionController）
+      // 支持预览、分享、用其他 App 打开
+      final openResult = await OpenFilex.open(filePath);
+      if (openResult.type != ResultType.done && mounted) {
+        // 降级: 尝试系统分享面板
         try {
-          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+          await Share.shareXFiles([XFile(filePath)]);
         } catch (_) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -1206,9 +1221,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           children: [
             // 上传进度指示器
             if (_isUploading)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: LinearProgressIndicator(),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: LinearProgressIndicator(
+                  value: _uploadProgress > 0 ? _uploadProgress : null,
+                ),
               ),
             Row(
               children: [

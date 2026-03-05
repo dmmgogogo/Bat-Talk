@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"secure-chat/conf"
 	"secure-chat/dto"
+	"secure-chat/models/auth"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
@@ -456,6 +457,11 @@ func (c *GroupController) JoinGroup() {
 		if mErr != nil {
 			return
 		}
+		// 获取新成员的用户名（用于前端显示通知）
+		newUsername := ""
+		if u, uErr := auth.GetUserByID(userID); uErr == nil {
+			newUsername = u.Username
+		}
 		for _, member := range members {
 			if member.UserID == userID {
 				continue
@@ -466,8 +472,10 @@ func (c *GroupController) JoinGroup() {
 				FromUserID: userID,
 				Timestamp:  time.Now().Unix(),
 				Metadata: map[string]interface{}{
-					"group_id":    groupID,
-					"new_user_id": userID,
+					"group_id":     groupID,
+					"new_user_id":  userID,
+					"new_username": newUsername,
+					"join_reason":  "self",
 				},
 			}
 			hub.SendToUser(wsMsg)
@@ -531,6 +539,11 @@ func (c *GroupController) LeaveGroup() {
 		if mErr != nil {
 			return
 		}
+		// 获取退出用户的用户名（用于前端显示通知）
+		removedUsername := ""
+		if u, uErr := auth.GetUserByID(userID); uErr == nil {
+			removedUsername = u.Username
+		}
 		for _, member := range members {
 			wsMsg := &websocket.WebSocketMessage{
 				Type:       websocket.MessageTypeGroupMemberRemoved,
@@ -538,9 +551,10 @@ func (c *GroupController) LeaveGroup() {
 				FromUserID: userID,
 				Timestamp:  time.Now().Unix(),
 				Metadata: map[string]interface{}{
-					"group_id":        req.GroupID,
-					"removed_user_id": userID,
-					"reason":          "left",
+					"group_id":         req.GroupID,
+					"removed_user_id":  userID,
+					"removed_username": removedUsername,
+					"reason":           "left",
 				},
 			}
 			hub.SendToUser(wsMsg)
@@ -665,6 +679,18 @@ func (c *GroupController) InviteMember() {
 			for _, id := range addedUserIDs {
 				newIDSet[id] = true
 			}
+			// 收集新成员用户名（用于前端显示通知）
+			newUsernames := make(map[int64]string, len(addedUserIDs))
+			for _, id := range addedUserIDs {
+				if u, uErr := auth.GetUserByID(id); uErr == nil {
+					newUsernames[id] = u.Username
+				}
+			}
+			// 获取邀请者用户名
+			inviterUsername := ""
+			if u, uErr := auth.GetUserByID(userID); uErr == nil {
+				inviterUsername = u.Username
+			}
 			groupName := ""
 			if g, err := social.GetGroupByID(req.GroupID); err == nil {
 				groupName = g.GroupName
@@ -676,10 +702,13 @@ func (c *GroupController) InviteMember() {
 					FromUserID: userID,
 					Timestamp:  time.Now().Unix(),
 					Metadata: map[string]interface{}{
-						"group_id":      req.GroupID,
-						"group_name":    groupName,
-						"new_user_ids":  addedUserIDs,
-						"is_self_added": newIDSet[member.UserID],
+						"group_id":          req.GroupID,
+						"group_name":        groupName,
+						"new_user_ids":      addedUserIDs,
+						"new_usernames":     newUsernames,
+						"is_self_added":     newIDSet[member.UserID],
+						"join_reason":       "invited",
+						"inviter_username":  inviterUsername,
 					},
 				}
 				hub.SendToUser(wsMsg)
@@ -754,6 +783,16 @@ func (c *GroupController) RemoveMember() {
 		if mErr != nil {
 			return
 		}
+		// 获取被移除用户的用户名（用于前端显示通知）
+		removedUsername := ""
+		if u, uErr := auth.GetUserByID(req.UserID); uErr == nil {
+			removedUsername = u.Username
+		}
+		// 获取操作者的用户名
+		operatorUsername := ""
+		if u, uErr := auth.GetUserByID(userID); uErr == nil {
+			operatorUsername = u.Username
+		}
 		for _, member := range members {
 			wsMsg := &websocket.WebSocketMessage{
 				Type:       websocket.MessageTypeGroupMemberRemoved,
@@ -761,13 +800,30 @@ func (c *GroupController) RemoveMember() {
 				FromUserID: userID,
 				Timestamp:  time.Now().Unix(),
 				Metadata: map[string]interface{}{
-					"group_id":        req.GroupID,
-					"removed_user_id": req.UserID,
-					"reason":          "kicked",
+					"group_id":          req.GroupID,
+					"removed_user_id":   req.UserID,
+					"removed_username":  removedUsername,
+					"operator_username": operatorUsername,
+					"reason":            "kicked",
 				},
 			}
 			hub.SendToUser(wsMsg)
 		}
+		// 也通知被移除的用户本人
+		wsMsg := &websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeGroupMemberRemoved,
+			ToUserID:   req.UserID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata: map[string]interface{}{
+				"group_id":          req.GroupID,
+				"removed_user_id":   req.UserID,
+				"removed_username":  removedUsername,
+				"operator_username": operatorUsername,
+				"reason":            "kicked",
+			},
+		}
+		hub.SendToUser(wsMsg)
 	}()
 
 	c.Success(map[string]interface{}{
@@ -996,13 +1052,28 @@ func (c *GroupController) SendGroupMessage() {
 	}
 
 	// 通过 WebSocket 广播给所有群成员（排除发送者自己）
-	fromUsername, _ := social.GetUsernameByID(userID)
 	go func() {
 		members, err := social.GetGroupMembers(req.GroupID)
 		if err != nil {
 			logs.Error("[GroupController] 获取群成员失败，无法广播: %v", err)
 			return
 		}
+
+		// 从成员列表中取发送者的 DisplayName（群昵称 > 全局昵称 > username）
+		fromUsername := ""
+		fromDisplayName := ""
+		for _, m := range members {
+			if m.UserID == userID {
+				fromUsername = m.Username
+				fromDisplayName = m.DisplayName
+				break
+			}
+		}
+		if fromUsername == "" {
+			fromUsername, _ = social.GetUsernameByID(userID)
+			fromDisplayName = fromUsername
+		}
+
 		hub := websocket.GetHub()
 		pushManager := push.GetManager()
 		pushEnabled := pushManager != nil && pushManager.IsEnabled()
@@ -1020,9 +1091,10 @@ func (c *GroupController) SendGroupMessage() {
 				Timestamp:       message.SentAt.Unix(),
 				ChatMessageType: req.MessageType,
 				Metadata: map[string]interface{}{
-					"group_id":      req.GroupID,
-					"message_id":    message.ID,
-					"from_username": fromUsername,
+					"group_id":           req.GroupID,
+					"message_id":         message.ID,
+					"from_username":      fromUsername,
+					"from_display_name":  fromDisplayName,
 				},
 			}
 
@@ -1036,7 +1108,7 @@ func (c *GroupController) SendGroupMessage() {
 
 			// 群消息只对未通过 WebSocket 送达的成员触发推送，避免在线用户重复提醒
 			if pushEnabled && !wsDelivered {
-				if err := pushManager.SendGroupMessageNotification(member.UserID, userID, req.GroupID, fromUsername); err != nil {
+				if err := pushManager.SendGroupMessageNotification(member.UserID, userID, req.GroupID, fromDisplayName); err != nil {
 					logs.Error("[GroupController] 群消息推送失败: group=%d to=%d err=%v", req.GroupID, member.UserID, err)
 				}
 			}

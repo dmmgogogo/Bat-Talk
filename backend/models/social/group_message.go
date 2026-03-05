@@ -86,6 +86,7 @@ type GroupMessageWithUser struct {
 	GroupID           int64     `json:"group_id"`
 	FromUserID        int64     `json:"from_user_id"`
 	FromUsername      string    `json:"from_username"`
+	FromDisplayName   string    `json:"from_display_name"`
 	MessageType       int       `json:"message_type"`
 	Ciphertext        string    `json:"ciphertext"`
 	MessageKey        string    `json:"message_key"`
@@ -103,6 +104,7 @@ func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser
 		GroupID           int64     `orm:"column(group_id)"`
 		FromUserID        int64     `orm:"column(from_user_id)"`
 		FromUsername      string    `orm:"column(username)"`
+		FromDisplayName   string    `orm:"column(display_name)"`
 		MessageType       int       `orm:"column(message_type)"`
 		Ciphertext        string    `orm:"column(ciphertext)"`
 		MessageKey        string    `orm:"column(message_key)"`
@@ -114,10 +116,12 @@ func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser
 	_, err := o.Raw(`
 		SELECT gm.id, gm.group_id, gm.from_user_id,
 		       u.username,
+		       COALESCE(NULLIF(TRIM(gmem.nickname),''), NULLIF(TRIM(u.nickname),''), u.username) as display_name,
 		       gm.message_type, gm.ciphertext, gm.message_key,
 		       gm.encrypted_metadata, gm.is_recalled, gm.sent_at
 		FROM group_messages gm
 		LEFT JOIN users u ON gm.from_user_id = u.id
+		LEFT JOIN group_members gmem ON gm.from_user_id = gmem.user_id AND gm.group_id = gmem.group_id
 		WHERE gm.group_id = ? AND gm.is_recalled = false
 		ORDER BY gm.sent_at DESC
 		LIMIT ? OFFSET ?
@@ -135,6 +139,7 @@ func GetGroupMessages(groupID int64, limit, offset int) ([]*GroupMessageWithUser
 			GroupID:           r.GroupID,
 			FromUserID:        r.FromUserID,
 			FromUsername:      r.FromUsername,
+			FromDisplayName:   r.FromDisplayName,
 			MessageType:       r.MessageType,
 			Ciphertext:        r.Ciphertext,
 			MessageKey:        r.MessageKey,

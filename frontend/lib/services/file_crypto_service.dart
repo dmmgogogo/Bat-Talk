@@ -3,6 +3,19 @@ import 'package:encrypt/encrypt.dart' as enc;
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 
+/// compute() isolate 入口 — 不能访问单例/Logger
+EncryptedFileResult encryptBytesInIsolate(Uint8List plainBytes) {
+  final key = enc.Key.fromSecureRandom(32);
+  final iv = enc.IV.fromSecureRandom(16);
+  final encrypter = enc.Encrypter(enc.AES(key, mode: enc.AESMode.gcm));
+  final encrypted = encrypter.encryptBytes(plainBytes, iv: iv);
+  return EncryptedFileResult(
+    encryptedBytes: encrypted.bytes,
+    fileKey: key.base64,
+    fileIv: iv.base64,
+  );
+}
+
 /// 文件级端到端加密服务 (AES-256-GCM)
 ///
 /// 用于在上传前加密文件内容，下载后解密。

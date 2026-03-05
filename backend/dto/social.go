@@ -203,6 +203,7 @@ type GroupMessageInfo struct {
 	GroupID           int64  `json:"group_id"`
 	FromUserID        int64  `json:"from_user_id"`
 	FromUsername      string `json:"from_username"`
+	FromDisplayName   string `json:"from_display_name"`
 	MessageType       int    `json:"message_type"`
 	Ciphertext        string `json:"ciphertext"` // Base64 编码
 	MessageKey        string `json:"message_key"`
