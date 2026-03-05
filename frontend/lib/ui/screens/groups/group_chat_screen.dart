@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' as foundation;
@@ -7,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,7 +18,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
-import 'dart:typed_data';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import '../../../services/auth_service.dart';
 import '../../../services/group_service.dart';
@@ -31,6 +31,11 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../chat/image_viewer_screen.dart';
+import '../../../services/audio_service.dart';
+import '../../../services/file_crypto_service.dart';
+import '../chat/widgets/encrypted_image.dart';
+import '../chat/widgets/voice_recorder_button.dart';
+import '../chat/widgets/voice_message_bubble.dart';
 import 'invite_friends_screen.dart';
 
 class GroupChatScreen extends ConsumerStatefulWidget {
@@ -59,6 +64,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
   bool _isDissolving = false;
+  bool _isRecording = false;
   Uint8List? _groupKey;
   List<Uint8List> _allGroupKeys = [];
 
@@ -286,11 +292,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Future<void> _sendImageMessage(XFile imageFile) async {
     setState(() => _isUploading = true);
     try {
-      final uploadResult = await _messageService.uploadMessageFile(imageFile);
+      final uploadResult = await _messageService.uploadEncryptedFile(imageFile);
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
         'size': uploadResult['size'],
+        'file_key': uploadResult['file_key'],
+        'file_iv': uploadResult['file_iv'],
       });
       final encoded = await _encryptPayload(payload);
       final messageKey =
@@ -316,11 +324,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Future<void> _sendFileMessage(XFile file) async {
     setState(() => _isUploading = true);
     try {
-      final uploadResult = await _messageService.uploadMessageFile(file);
+      final uploadResult = await _messageService.uploadEncryptedFile(file);
       final payload = jsonEncode({
         'url': uploadResult['url'],
         'name': uploadResult['name'],
         'size': uploadResult['size'],
+        'file_key': uploadResult['file_key'],
+        'file_iv': uploadResult['file_iv'],
       });
       final encoded = await _encryptPayload(payload);
       final messageKey =
@@ -337,6 +347,56 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       _scrollToBottom();
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: $e');
+    } finally {
+      if (mounted) setState(() => _isUploading = false);
+    }
+  }
+
+  /// 发送语音消息
+  Future<void> _sendVoiceMessage(VoiceRecordResult result) async {
+    setState(() => _isUploading = true);
+    try {
+      final Map<String, dynamic> uploadResult;
+      final filename = 'voice_${DateTime.now().millisecondsSinceEpoch}';
+
+      if (kIsWeb) {
+        final blobResponse = await Dio().get<List<int>>(
+          result.path,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        uploadResult = await _messageService.uploadEncryptedBytes(
+          bytes: blobResponse.data!,
+          filename: '$filename.wav',
+        );
+      } else {
+        uploadResult = await _messageService.uploadEncryptedFile(
+          XFile(result.path, name: '$filename.m4a'),
+        );
+      }
+
+      final payload = jsonEncode({
+        'url': uploadResult['url'],
+        'name': uploadResult['name'],
+        'size': uploadResult['size'],
+        'duration': result.duration,
+        'file_key': uploadResult['file_key'],
+        'file_iv': uploadResult['file_iv'],
+      });
+      final encoded = await _encryptPayload(payload);
+      final messageKey =
+          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
+            messageType: AppConfig.messageTypeAudio,
+            ciphertext: encoded,
+            messageKey: messageKey,
+          );
+      MessageSoundService().playSendSound();
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');
     } finally {
       if (mounted) setState(() => _isUploading = false);
     }
@@ -597,40 +657,85 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 下载并打开/分享文件
-  Future<void> _downloadAndOpenFile(String url, String fileName) async {
+  /// 下载并打开/分享文件（支持加密文件解密）
+  Future<void> _downloadAndOpenFile(
+    String url,
+    String fileName, {
+    String? fileKey,
+    String? fileIv,
+  }) async {
     if (_isDownloading) return;
 
-    // Web 平台直接用 url_launcher 在新标签页打开
+    final isEncrypted = fileKey != null && fileIv != null;
+
     if (kIsWeb) {
-      try {
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
+      if (isEncrypted) {
+        try {
+          setState(() => _isDownloading = true);
+          final response = await Dio().get<List<int>>(
+            url,
+            options: Options(responseType: ResponseType.bytes),
           );
+          final crypto = FileCryptoService();
+          final decrypted = crypto.decryptBytes(
+            Uint8List.fromList(response.data!),
+            fileKey,
+            fileIv,
+          );
+          final base64Data = base64Encode(decrypted);
+          final dataUri =
+              Uri.parse('data:application/octet-stream;base64,$base64Data');
+          await launchUrl(dataUri, mode: LaunchMode.externalApplication);
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${_text.t('download_failed')}: $e')),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _isDownloading = false);
+        }
+      } else {
+        try {
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
+            );
+          }
         }
       }
       return;
     }
 
-    // 移动端：用 dio 下载到临时目录，再通过系统分享
     setState(() => _isDownloading = true);
     try {
       final dir = await getTemporaryDirectory();
       final filePath = '${dir.path}/$fileName';
 
-      await Dio().download(url, filePath);
+      if (isEncrypted) {
+        final response = await Dio().get<List<int>>(
+          url,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final crypto = FileCryptoService();
+        final decrypted = crypto.decryptBytes(
+          Uint8List.fromList(response.data!),
+          fileKey,
+          fileIv,
+        );
+        await File(filePath).writeAsBytes(decrypted);
+      } else {
+        await Dio().download(url, filePath);
+      }
 
       if (!mounted) return;
       setState(() => _isDownloading = false);
 
-      // 使用系统分享面板让用户选择打开方式
       try {
         await Share.shareXFiles([XFile(filePath)]);
       } catch (_) {
-        // share_plus 不可用时（如未重新编译），降级用 url_launcher 打开
         try {
           await launchUrl(Uri.parse(url),
               mode: LaunchMode.externalApplication);
@@ -785,6 +890,18 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 输入区域（与私聊同款）
   Widget _buildInputArea(ThemeData theme, AppText text) {
+    if (_isRecording) {
+      return VoiceRecordingPanel(
+        onSend: (result) {
+          setState(() => _isRecording = false);
+          _sendVoiceMessage(result);
+        },
+        onCancel: () {
+          setState(() => _isRecording = false);
+        },
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface.withValues(alpha: 0.92),
@@ -807,7 +924,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // 上传进度
             if (_isUploading)
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
@@ -815,7 +931,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               ),
             Row(
               children: [
-                // 表情按钮
                 IconButton(
                   icon: Icon(
                     _showEmojiPicker
@@ -824,12 +939,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   ),
                   onPressed: _toggleEmojiPicker,
                 ),
-                // 附件按钮
                 IconButton(
                   icon: const Icon(Icons.add_circle_outline),
                   onPressed: _isUploading ? null : _showAttachmentMenu,
                 ),
-                // 输入框
                 Expanded(
                   child: TextField(
                     controller: _messageController,
@@ -853,37 +966,53 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                // 发送按钮
-                Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [
-                        theme.colorScheme.secondary,
-                        theme.colorScheme.primary,
-                      ],
-                    ),
-                  ),
-                  child: IconButton(
-                    icon: _isSending
-                        ? SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: theme.colorScheme.onSecondary,
-                            ),
-                          )
-                        : Icon(Icons.send_rounded,
-                            color: theme.colorScheme.onSecondary),
-                    onPressed: _isSending ? null : _sendMessage,
-                  ),
-                ),
+                _buildSendOrVoiceButton(theme),
               ],
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildSendOrVoiceButton(ThemeData theme) {
+    return ListenableBuilder(
+      listenable: _messageController,
+      builder: (context, _) {
+        final hasText = _messageController.text.trim().isNotEmpty;
+
+        if (hasText || _isSending) {
+          return Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [
+                  theme.colorScheme.secondary,
+                  theme.colorScheme.primary,
+                ],
+              ),
+            ),
+            child: IconButton(
+              icon: _isSending
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: theme.colorScheme.onSecondary,
+                      ),
+                    )
+                  : Icon(Icons.send_rounded,
+                      color: theme.colorScheme.onSecondary),
+              onPressed: _isSending ? null : _sendMessage,
+            ),
+          );
+        }
+
+        return VoiceRecorderButton(
+          onTap: () => setState(() => _isRecording = true),
+        );
+      },
     );
   }
 
@@ -1053,9 +1182,30 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return _buildImageBubble(message, isMe, theme);
       case AppConfig.messageTypeFile:
         return _buildFileBubble(message, isMe, theme);
+      case AppConfig.messageTypeAudio:
+        return _buildVoiceBubble(message, isMe, theme);
       default:
         return _buildTextBubble(message, isMe, theme);
     }
+  }
+
+  /// 语音消息气泡
+  Widget _buildVoiceBubble(GroupMessage message, bool isMe, ThemeData theme) {
+    final payload = _parseMediaPayload(message.ciphertext);
+    final rawUrl = payload?['url'] as String?;
+    final duration = payload?['duration'] as int? ?? 0;
+
+    if (rawUrl == null) {
+      return _buildTextBubble(message, isMe, theme);
+    }
+
+    return VoiceMessageBubble(
+      audioUrl: rawUrl,
+      duration: duration,
+      isMine: isMe,
+      fileKey: payload?['file_key'] as String?,
+      fileIv: payload?['file_iv'] as String?,
+    );
   }
 
   /// 文本消息气泡
@@ -1145,10 +1295,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Widget _buildImageBubble(GroupMessage message, bool isMe, ThemeData theme) {
     final payload = _parseMediaPayload(message.ciphertext);
     final rawUrl = payload?['url'] as String?;
+    final fileKey = payload?['file_key'] as String?;
+    final fileIv = payload?['file_iv'] as String?;
 
     if (rawUrl == null) return _buildTextBubble(message, isMe, theme);
-
-    final url = AppConfig.resolveFileUrl(rawUrl);
 
     return GestureDetector(
       onTap: () {
@@ -1156,8 +1306,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           context,
           MaterialPageRoute(
             builder: (_) => ImageViewerScreen(
-              imageUrl: url,
+              imageUrl: rawUrl,
               heroTag: 'grp_img_${message.id}',
+              fileKey: fileKey,
+              fileIv: fileIv,
             ),
           ),
         );
@@ -1177,8 +1329,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         clipBehavior: Clip.antiAlias,
         child: Hero(
           tag: 'grp_img_${message.id}',
-          child: CachedNetworkImage(
-            imageUrl: url,
+          child: EncryptedImage(
+            imageUrl: rawUrl,
+            fileKey: fileKey,
+            fileIv: fileIv,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
               width: 180,
@@ -1215,12 +1369,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final name = payload?['name'] as String? ?? _text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
+    final fileKey = payload?['file_key'] as String?;
+    final fileIv = payload?['file_iv'] as String?;
 
     return GestureDetector(
       onTap: () {
         if (rawUrl != null && !_isDownloading) {
           final url = AppConfig.resolveFileUrl(rawUrl);
-          _downloadAndOpenFile(url, name);
+          _downloadAndOpenFile(url, name, fileKey: fileKey, fileIv: fileIv);
         }
       },
       child: Container(
