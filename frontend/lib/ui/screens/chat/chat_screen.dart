@@ -20,7 +20,6 @@ import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
-import '../../../providers/user_provider.dart';
 import '../../../services/file_crypto_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -177,8 +176,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         if ((isFromContact || isFromSelf) && widget.conversationId != null) {
           final msgId = wsMsg.metadata?['message_id'];
           final msgKey = wsMsg.metadata?['message_key']?.toString();
-          final id =
-              msgId is int ? msgId : int.tryParse(msgId.toString()) ?? 0;
+          final id = msgId is int ? msgId : int.tryParse(msgId.toString()) ?? 0;
           ref
               .read(messagesProvider(_chatKey).notifier)
               .removeMessage(id, messageKey: msgKey);
@@ -196,7 +194,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       // 对方批量删除了消息 → 刷新当前消息列表
       if (wsMsg.type == WsMessageType.conversationCleared && mounted) {
         final convId = wsMsg.metadata?['conversation_id'];
-        final id = convId is int ? convId : int.tryParse(convId.toString()) ?? 0;
+        final id =
+            convId is int ? convId : int.tryParse(convId.toString()) ?? 0;
         if (id == widget.conversationId ||
             wsMsg.fromUserId == widget.contactId) {
           ref.read(messagesProvider(_chatKey).notifier).loadMessages();
@@ -305,13 +304,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
-    setState(() { _isUploading = true; _uploadProgress = 0.0; });
+    setState(() {
+      _isUploading = true;
+      _uploadProgress = 0.0;
+    });
     try {
       // 1. 加密并上传文件
       final uploadResult = await _messageService.uploadEncryptedFile(
         imageFile,
         onSendProgress: (sent, total) {
-          if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+          if (mounted && total > 0)
+            setState(() => _uploadProgress = sent / total);
         },
       );
 
@@ -361,19 +364,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() { _isUploading = false; _uploadProgress = 0.0; });
+      setState(() {
+        _isUploading = false;
+        _uploadProgress = 0.0;
+      });
     }
   }
 
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
-    setState(() { _isUploading = true; _uploadProgress = 0.0; });
+    setState(() {
+      _isUploading = true;
+      _uploadProgress = 0.0;
+    });
     try {
       // 1. 加密并上传文件
       final uploadResult = await _messageService.uploadEncryptedFile(
         file,
         onSendProgress: (sent, total) {
-          if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
+          if (mounted && total > 0)
+            setState(() => _uploadProgress = sent / total);
         },
       );
 
@@ -422,16 +432,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() { _isUploading = false; _uploadProgress = 0.0; });
+      setState(() {
+        _isUploading = false;
+        _uploadProgress = 0.0;
+      });
     }
   }
 
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult record) async {
-    setState(() { _isUploading = true; _uploadProgress = 0.0; });
+    setState(() {
+      _isUploading = true;
+      _uploadProgress = 0.0;
+    });
     void onProgress(int sent, int total) {
       if (mounted && total > 0) setState(() => _uploadProgress = sent / total);
     }
+
     try {
       // 1. 加密并上传语音文件
       final Map<String, dynamic> uploadResult;
@@ -501,7 +518,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() { _isUploading = false; _uploadProgress = 0.0; });
+      setState(() {
+        _isUploading = false;
+        _uploadProgress = 0.0;
+      });
     }
   }
 
@@ -845,8 +865,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   // ==================== 长按消息菜单 ====================
 
   String get _hiveBoxName => 'chat_local_state';
-  String get _chatLocalKey =>
-      widget.conversationId != null ? 'conv_${widget.conversationId}' : 'contact_${widget.contactId}';
+  String get _chatLocalKey => widget.conversationId != null
+      ? 'conv_${widget.conversationId}'
+      : 'contact_${widget.contactId}';
   String get _pinnedKey => 'pinned_msg_$_chatLocalKey';
   String get _hiddenKey => 'hidden_msgs_$_chatLocalKey';
 
@@ -897,8 +918,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     await box.put(_hiddenKey, _hiddenMessageKeys.toList());
   }
 
-  void _showMessageActionMenu(
-      BuildContext ctx, Message message, bool isMine) {
+  void _showMessageActionMenu(BuildContext ctx, Message message, bool isMine) {
     final text = _text;
     final hasText = message.decryptedContent != null &&
         message.decryptedContent!.trim().isNotEmpty;
@@ -1039,9 +1059,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     try {
       await _messageService.deleteMessageForEveryone(message.id);
       if (mounted && widget.conversationId != null) {
-        ref
-            .read(messagesProvider(_chatKey).notifier)
-            .removeMessage(message.id);
+        ref.read(messagesProvider(_chatKey).notifier).removeMessage(message.id);
         if (_pinnedMessage?.id == message.id) {
           setState(() => _pinnedMessage = null);
           _savePinnedMessage(null);
@@ -1083,8 +1101,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               setState(() => _pinnedMessage = null);
               _savePinnedMessage(null);
             },
-            child: Icon(Icons.close, size: 16,
-                color: theme.colorScheme.onSurfaceVariant),
+            child: Icon(Icons.close,
+                size: 16, color: theme.colorScheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -1545,11 +1563,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     final messagesAsync = ref.watch(messagesProvider(_chatKey));
-    final myAvatarUrl = ref.watch(userProfileProvider).valueOrNull?.avatarUrl;
-    final contactAvatarUrl =
-        widget.contactAvatar != null && widget.contactAvatar!.isNotEmpty
-            ? widget.contactAvatar
-            : null;
 
     return Scaffold(
       appBar: PreferredSize(
@@ -1560,8 +1573,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         child: Column(
           children: [
             // 置顶消息条
-            if (_pinnedMessage != null)
-              _buildPinnedBar(theme),
+            if (_pinnedMessage != null) _buildPinnedBar(theme),
             // 消息列表
             Expanded(
               child: messagesAsync.when(
@@ -1569,8 +1581,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   final messages = _hiddenMessageKeys.isEmpty
                       ? allMessages
                       : allMessages
-                          .where((m) =>
-                              !_hiddenMessageKeys.contains(m.messageKey))
+                          .where(
+                              (m) => !_hiddenMessageKeys.contains(m.messageKey))
                           .toList();
                   if (messages.isEmpty) {
                     return Center(
@@ -1622,11 +1634,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                         key: ValueKey('${message.messageKey}_${message.id}'),
                         message: message,
                         isMine: isMine,
-                        contactAvatarUrl: contactAvatarUrl,
-                        myAvatarUrl:
-                            myAvatarUrl != null && myAvatarUrl.isNotEmpty
-                                ? myAvatarUrl
-                                : null,
                         formatTime: _formatTime,
                         onDownloadFile: _downloadAndOpenFile,
                         isDownloading: _isDownloading,
@@ -1727,8 +1734,6 @@ class _AttachmentOption extends StatelessWidget {
 class _MessageBubble extends StatelessWidget {
   final Message message;
   final bool isMine;
-  final String? contactAvatarUrl;
-  final String? myAvatarUrl;
   final String Function(int) formatTime;
   final Future<void> Function(String url, String fileName,
       {String? fileKey, String? fileIv}) onDownloadFile;
@@ -1741,8 +1746,6 @@ class _MessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.isMine,
-    this.contactAvatarUrl,
-    this.myAvatarUrl,
     required this.formatTime,
     required this.onDownloadFile,
     this.isDownloading = false,
@@ -1768,34 +1771,69 @@ class _MessageBubble extends StatelessWidget {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  BorderRadius get _bubbleBorderRadius => BorderRadius.only(
+        topLeft: const Radius.circular(18),
+        topRight: const Radius.circular(18),
+        bottomLeft: Radius.circular(isMine ? 18 : 6),
+        bottomRight: Radius.circular(isMine ? 6 : 18),
+      );
+
+  _BubbleTheme _bubbleTheme(ThemeData theme) {
+    if (isMine) {
+      return _BubbleTheme(
+        decoration: BoxDecoration(
+          color: const Color(0xFF9FE870),
+          border: Border.all(
+            color: const Color(0xFF86CF5A),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.10),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+          borderRadius: _bubbleBorderRadius,
+        ),
+        textColor: Colors.black,
+        secondaryTextColor: Colors.black.withValues(alpha: 0.62),
+        metaColor: Colors.black.withValues(alpha: 0.62),
+        statusActiveColor: Colors.black.withValues(alpha: 0.82),
+        iconTint: Colors.black,
+      );
+    }
+
+    return _BubbleTheme(
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F7F7),
+        border: Border.all(
+          color: const Color(0xFFD9D9D9),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+        borderRadius: _bubbleBorderRadius,
+      ),
+      textColor: Colors.black,
+      secondaryTextColor: Colors.black.withValues(alpha: 0.62),
+      metaColor: Colors.black.withValues(alpha: 0.62),
+      statusActiveColor: Colors.black.withValues(alpha: 0.82),
+      iconTint: Colors.black,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         mainAxisAlignment:
             isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (!isMine) ...[
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: theme.colorScheme.primaryContainer,
-              backgroundImage:
-                  (contactAvatarUrl != null && contactAvatarUrl!.isNotEmpty)
-                      ? NetworkImage(contactAvatarUrl!)
-                      : null,
-              child: (contactAvatarUrl == null || contactAvatarUrl!.isEmpty)
-                  ? Text(
-                      'U',
-                      style: AppSkin.avatarMonogramStyle(fontSize: 12),
-                    )
-                  : null,
-            ),
-            const SizedBox(width: 8),
-          ],
           Flexible(
             child: GestureDetector(
               onLongPress: () => onLongPress?.call(message, isMine),
@@ -1803,55 +1841,48 @@ class _MessageBubble extends StatelessWidget {
                 crossAxisAlignment:
                     isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                 children: [
-                  _buildContent(context, theme),
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        formatTime(message.sentAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (isMine) ...[
-                        const SizedBox(width: 4),
-                        Icon(
-                          message.isRead
-                              ? Icons.done_all
-                              : message.isDelivered
-                                  ? Icons.done_all
-                                  : Icons.done,
-                          size: 14,
-                          color: message.isRead
-                              ? theme.colorScheme.secondary
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ],
-                    ],
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 300),
+                    child: _buildContent(context, Theme.of(context)),
                   ),
                 ],
               ),
             ),
           ),
-          if (isMine) ...[
-            const SizedBox(width: 8),
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: theme.colorScheme.primaryContainer,
-              backgroundImage: (myAvatarUrl != null && myAvatarUrl!.isNotEmpty)
-                  ? NetworkImage(myAvatarUrl!)
-                  : null,
-              child: (myAvatarUrl == null || myAvatarUrl!.isEmpty)
-                  ? Text(
-                      'M',
-                      style: AppSkin.avatarMonogramStyle(fontSize: 12),
-                    )
-                  : null,
-            ),
-          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildMeta(ThemeData theme, _BubbleTheme bubbleTheme,
+      {bool overlay = false}) {
+    final textStyle = theme.textTheme.bodySmall?.copyWith(
+      color: overlay ? Colors.white : bubbleTheme.metaColor,
+      fontSize: 10,
+      fontWeight: FontWeight.w500,
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(formatTime(message.sentAt), style: textStyle),
+        if (isMine) ...[
+          const SizedBox(width: 4),
+          Icon(
+            message.isRead
+                ? Icons.done_all
+                : message.isDelivered
+                    ? Icons.done_all
+                    : Icons.done,
+            size: 13,
+            color: overlay
+                ? Colors.white
+                : message.isRead
+                    ? bubbleTheme.statusActiveColor
+                    : bubbleTheme.metaColor,
+          ),
+        ],
+      ],
     );
   }
 
@@ -1871,6 +1902,7 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Widget _buildCallContent(BuildContext context, ThemeData theme) {
+    final bubbleTheme = _bubbleTheme(theme);
     Map<String, dynamic>? callData;
     try {
       final content = message.decryptedContent ?? '';
@@ -1888,9 +1920,7 @@ class _MessageBubble extends StatelessWidget {
     Color iconColor;
 
     if (connected) {
-      final min = duration ~/ 60;
-      final sec = duration % 60;
-      statusText = '${text.t('call_voice')} · ${min.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+      statusText = '${text.t('call_voice')} · ${_formatCallDuration(duration)}';
       icon = Icons.call;
       iconColor = Colors.green;
     } else if (reason == 'rejected') {
@@ -1911,63 +1941,102 @@ class _MessageBubble extends StatelessWidget {
       iconColor = Colors.red;
     }
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 20, color: iconColor),
-        const SizedBox(width: 8),
-        Text(
-          statusText,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: isMine
-                ? theme.colorScheme.onPrimary
-                : theme.colorScheme.onSurface,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: bubbleTheme.decoration,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              right: isMine ? 58 : 46,
+              bottom: 2,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: iconColor),
+                const SizedBox(width: 8),
+                Text(
+                  statusText,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: bubbleTheme.textColor,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+          Positioned(
+            right: 2,
+            bottom: -1,
+            child: _buildMeta(theme, bubbleTheme),
+          ),
+        ],
+      ),
     );
+  }
+
+  String _formatCallDuration(int seconds) {
+    if (seconds < 60) {
+      return '$seconds秒';
+    }
+
+    final minutes = seconds ~/ 60;
+    final remainingSeconds = seconds % 60;
+    if (remainingSeconds == 0) {
+      return '$minutes分';
+    }
+
+    return '$minutes分$remainingSeconds秒';
   }
 
   /// 文本消息气泡
   Widget _buildTextContent(BuildContext context, ThemeData theme) {
     final content =
         message.decryptedContent ?? text.t('preview_encrypted_message');
+    final bubbleTheme = _bubbleTheme(theme);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        gradient: isMine
-            ? LinearGradient(
-                colors: [
-                  theme.colorScheme.secondary,
-                  theme.colorScheme.primary,
-                ],
-              )
-            : null,
-        color: isMine
-            ? null
-            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
-        border: Border.all(
-          color: isMine
-              ? theme.colorScheme.secondary.withValues(alpha: 0.12)
-              : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-        ),
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(18),
-          topRight: const Radius.circular(18),
-          bottomLeft:
-              isMine ? const Radius.circular(18) : const Radius.circular(4),
-          bottomRight:
-              isMine ? const Radius.circular(4) : const Radius.circular(18),
-        ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: bubbleTheme.decoration,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              right: isMine ? 56 : 44,
+              bottom: 2,
+            ),
+            child: Text(
+              content,
+              style: TextStyle(
+                color: bubbleTheme.textColor,
+                fontSize: 16,
+                height: 1.15,
+              ),
+            ),
+          ),
+          Positioned(
+            right: 2,
+            bottom: -1,
+            child: _buildMeta(theme, bubbleTheme),
+          ),
+        ],
       ),
-      child: Text(
-        content,
-        style: TextStyle(
-          color: isMine
-              ? theme.colorScheme.onSecondary
-              : theme.colorScheme.onSurface,
-          fontSize: 16,
+    );
+  }
+
+  Widget _buildImageMetaOverlay(ThemeData theme, _BubbleTheme bubbleTheme) {
+    return Positioned(
+      right: 8,
+      bottom: 8,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(12),
         ),
+        child: _buildMeta(theme, bubbleTheme, overlay: true),
       ),
     );
   }
@@ -1988,6 +2057,10 @@ class _MessageBubble extends StatelessWidget {
       isMine: isMine,
       fileKey: payload?['file_key'] as String?,
       fileIv: payload?['file_iv'] as String?,
+      decoration: _bubbleTheme(theme).decoration,
+      foregroundColor: _bubbleTheme(theme).iconTint,
+      secondaryColor: _bubbleTheme(theme).secondaryTextColor,
+      footer: _buildMeta(theme, _bubbleTheme(theme)),
     );
   }
 
@@ -2019,49 +2092,47 @@ class _MessageBubble extends StatelessWidget {
       child: Container(
         constraints: const BoxConstraints(maxWidth: 220, maxHeight: 300),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft:
-                isMine ? const Radius.circular(18) : const Radius.circular(4),
-            bottomRight:
-                isMine ? const Radius.circular(4) : const Radius.circular(18),
-          ),
+          borderRadius: _bubbleBorderRadius,
         ),
         clipBehavior: Clip.antiAlias,
-        child: Hero(
-          tag: 'img_${message.id}',
-          child: EncryptedImage(
-            imageUrl: rawUrl,
-            fileKey: fileKey,
-            fileIv: fileIv,
-            fit: BoxFit.cover,
-            placeholder: (context, url) => Container(
-              width: 180,
-              height: 120,
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: const Center(
-                child: CircularProgressIndicator(strokeWidth: 2),
+        child: Stack(
+          children: [
+            Hero(
+              tag: 'img_${message.id}',
+              child: EncryptedImage(
+                imageUrl: rawUrl,
+                fileKey: fileKey,
+                fileIv: fileIv,
+                fit: BoxFit.cover,
+                placeholder: (context, url) => Container(
+                  width: 180,
+                  height: 120,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  child: const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+                errorWidget: (context, url, error) => Container(
+                  width: 180,
+                  height: 120,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.broken_image,
+                          color: theme.colorScheme.onSurfaceVariant),
+                      const SizedBox(height: 4),
+                      Text(text.t('image_load_failed'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          )),
+                    ],
+                  ),
+                ),
               ),
             ),
-            errorWidget: (context, url, error) => Container(
-              width: 180,
-              height: 120,
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.broken_image,
-                      color: theme.colorScheme.onSurfaceVariant),
-                  const SizedBox(height: 4),
-                  Text(text.t('image_load_failed'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      )),
-                ],
-              ),
-            ),
-          ),
+            _buildImageMetaOverlay(theme, _bubbleTheme(theme)),
+          ],
         ),
       ),
     );
@@ -2070,6 +2141,7 @@ class _MessageBubble extends StatelessWidget {
   /// 文件消息气泡
   Widget _buildFileContent(BuildContext context, ThemeData theme) {
     final payload = _parseMediaPayload();
+    final bubbleTheme = _bubbleTheme(theme);
     final name = payload?['name'] as String? ?? text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
@@ -2086,103 +2158,75 @@ class _MessageBubble extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(12),
         constraints: const BoxConstraints(maxWidth: 260),
-        decoration: BoxDecoration(
-          gradient: isMine
-              ? LinearGradient(
-                  colors: [
-                    theme.colorScheme.secondary,
-                    theme.colorScheme.primary,
-                  ],
-                )
-              : null,
-          color: isMine
-              ? null
-              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
-          border: Border.all(
-            color: isMine
-                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
-                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-          ),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft:
-                isMine ? const Radius.circular(18) : const Radius.circular(4),
-            bottomRight:
-                isMine ? const Radius.circular(4) : const Radius.circular(18),
-          ),
-        ),
-        child: Row(
+        decoration: bubbleTheme.decoration,
+        child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: (isMine
-                        ? theme.colorScheme.onPrimary
-                        : theme.colorScheme.primary)
-                    .withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                _getFileIcon(name),
-                color: isMine
-                    ? theme.colorScheme.onSecondary
-                    : theme.colorScheme.primary,
-                size: 24,
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: bubbleTheme.iconTint.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    _getFileIcon(name),
+                    color: bubbleTheme.iconTint,
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: TextStyle(
+                          color: bubbleTheme.textColor,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _formatFileSize(size),
+                        style: TextStyle(
+                          color: bubbleTheme.secondaryTextColor,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                isDownloading
+                    ? SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: bubbleTheme.iconTint.withValues(alpha: 0.75),
+                        ),
+                      )
+                    : Icon(
+                        Icons.download_rounded,
+                        color: bubbleTheme.iconTint.withValues(alpha: 0.75),
+                        size: 20,
+                      ),
+              ],
             ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    style: TextStyle(
-                      color: isMine
-                          ? theme.colorScheme.onSecondary
-                          : theme.colorScheme.onSurface,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _formatFileSize(size),
-                    style: TextStyle(
-                      color: (isMine
-                              ? theme.colorScheme.onSecondary
-                              : theme.colorScheme.onSurfaceVariant)
-                          .withValues(alpha: 0.7),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.bottomRight,
+              child: _buildMeta(theme, bubbleTheme),
             ),
-            const SizedBox(width: 8),
-            isDownloading
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: isMine
-                          ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
-                          : theme.colorScheme.primary,
-                    ),
-                  )
-                : Icon(
-                    Icons.download_rounded,
-                    color: isMine
-                        ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
-                        : theme.colorScheme.primary,
-                    size: 20,
-                  ),
           ],
         ),
       ),
@@ -2222,4 +2266,22 @@ class _MessageBubble extends StatelessWidget {
         return Icons.insert_drive_file;
     }
   }
+}
+
+class _BubbleTheme {
+  final BoxDecoration decoration;
+  final Color textColor;
+  final Color secondaryTextColor;
+  final Color metaColor;
+  final Color statusActiveColor;
+  final Color iconTint;
+
+  const _BubbleTheme({
+    required this.decoration,
+    required this.textColor,
+    required this.secondaryTextColor,
+    required this.metaColor,
+    required this.statusActiveColor,
+    required this.iconTint,
+  });
 }

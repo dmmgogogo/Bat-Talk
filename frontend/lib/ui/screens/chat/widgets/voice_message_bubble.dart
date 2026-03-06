@@ -14,6 +14,10 @@ class VoiceMessageBubble extends StatefulWidget {
   final bool isMine;
   final String? fileKey; // AES 密钥 (base64)，null 表示未加密
   final String? fileIv; // AES IV (base64)
+  final BoxDecoration? decoration;
+  final Color? foregroundColor;
+  final Color? secondaryColor;
+  final Widget? footer;
 
   const VoiceMessageBubble({
     super.key,
@@ -22,6 +26,10 @@ class VoiceMessageBubble extends StatefulWidget {
     required this.isMine,
     this.fileKey,
     this.fileIv,
+    this.decoration,
+    this.foregroundColor,
+    this.secondaryColor,
+    this.footer,
   });
 
   @override
@@ -100,49 +108,64 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
       child: Container(
         width: width,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          gradient: widget.isMine
-              ? LinearGradient(
-                  colors: [
-                    theme.colorScheme.secondary,
-                    theme.colorScheme.primary,
-                  ],
-                )
-              : null,
-          color: widget.isMine
-              ? null
-              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.9),
-          border: Border.all(
-            color: widget.isMine
-                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
-                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-          ),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft: widget.isMine
-                ? const Radius.circular(18)
-                : const Radius.circular(4),
-            bottomRight: widget.isMine
-                ? const Radius.circular(4)
-                : const Radius.circular(18),
-          ),
-        ),
-        child: Row(
+        decoration: widget.decoration ??
+            BoxDecoration(
+              gradient: widget.isMine
+                  ? LinearGradient(
+                      colors: [
+                        theme.colorScheme.secondary,
+                        theme.colorScheme.primary,
+                      ],
+                    )
+                  : null,
+              color: widget.isMine
+                  ? null
+                  : theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.9),
+              border: Border.all(
+                color: widget.isMine
+                    ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+              ),
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(18),
+                topRight: const Radius.circular(18),
+                bottomLeft: widget.isMine
+                    ? const Radius.circular(18)
+                    : const Radius.circular(4),
+                bottomRight: widget.isMine
+                    ? const Radius.circular(4)
+                    : const Radius.circular(18),
+              ),
+            ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (!widget.isMine) ...[
-              _buildPlayButton(theme),
-              const SizedBox(width: 8),
-              Expanded(child: _buildWaveform(theme)),
-              const SizedBox(width: 8),
-              _buildDuration(theme),
-            ] else ...[
-              _buildDuration(theme),
-              const SizedBox(width: 8),
-              Expanded(child: _buildWaveform(theme)),
-              const SizedBox(width: 8),
-              _buildPlayButton(theme),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!widget.isMine) ...[
+                  _buildPlayButton(theme),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildWaveform(theme)),
+                  const SizedBox(width: 8),
+                  _buildDuration(theme),
+                ] else ...[
+                  _buildDuration(theme),
+                  const SizedBox(width: 8),
+                  Expanded(child: _buildWaveform(theme)),
+                  const SizedBox(width: 8),
+                  _buildPlayButton(theme),
+                ],
+              ],
+            ),
+            if (widget.footer != null) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.bottomRight,
+                child: widget.footer!,
+              ),
             ],
           ],
         ),
@@ -151,9 +174,10 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
   }
 
   Widget _buildPlayButton(ThemeData theme) {
-    final color = widget.isMine
-        ? theme.colorScheme.onSecondary
-        : theme.colorScheme.primary;
+    final color = widget.foregroundColor ??
+        (widget.isMine
+            ? theme.colorScheme.onSecondary
+            : theme.colorScheme.primary);
 
     return Icon(
       _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -163,9 +187,10 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
   }
 
   Widget _buildWaveform(ThemeData theme) {
-    final color = widget.isMine
-        ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
-        : theme.colorScheme.primary.withValues(alpha: 0.5);
+    final color = widget.secondaryColor ??
+        (widget.isMine
+            ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
+            : theme.colorScheme.primary.withValues(alpha: 0.5));
 
     return AnimatedBuilder(
       animation: _waveController,
@@ -183,9 +208,10 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
   }
 
   Widget _buildDuration(ThemeData theme) {
-    final color = widget.isMine
-        ? theme.colorScheme.onSecondary.withValues(alpha: 0.8)
-        : theme.colorScheme.onSurfaceVariant;
+    final color = widget.secondaryColor ??
+        (widget.isMine
+            ? theme.colorScheme.onSecondary.withValues(alpha: 0.8)
+            : theme.colorScheme.onSurfaceVariant);
 
     return Text(
       _formatDuration(widget.duration),
@@ -222,7 +248,20 @@ class _WaveformPainter extends CustomPainter {
     final maxHeight = size.height * 0.85;
 
     // 预设的波形高度比例
-    const heights = [0.3, 0.5, 0.8, 0.6, 1.0, 0.4, 0.7, 0.9, 0.5, 0.3, 0.6, 0.4];
+    const heights = [
+      0.3,
+      0.5,
+      0.8,
+      0.6,
+      1.0,
+      0.4,
+      0.7,
+      0.9,
+      0.5,
+      0.3,
+      0.6,
+      0.4
+    ];
 
     for (int i = 0; i < barCount; i++) {
       final x = i * barWidth * 2 + barWidth;
