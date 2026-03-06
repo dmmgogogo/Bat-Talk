@@ -1,6 +1,3 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
-
 /// 环境配置
 enum AppEnvironment {
   development, // 开发环境
@@ -16,7 +13,7 @@ class AppConfig {
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.5.2+1';
+  static const String appVersion = '1.5.3+1';
   static const String appStoreUrl =
       'https://apps.apple.com/sg/app/bat-talk/id6758876134';
   static const String playStoreUrl =

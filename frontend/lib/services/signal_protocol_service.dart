@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
@@ -8,6 +9,26 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'key_service.dart';
+
+/// 在后台 Isolate 中生成 PreKey 密钥对（CPU 密集型，避免阻塞 UI 线程导致 ANR）
+Future<List<Map<String, String>>> _generatePreKeyPairsInBackground(
+    int count) async {
+  final x25519 = X25519();
+  final totalCount = count + 1; // +1 for signed PreKey
+  final futures = List.generate(totalCount, (_) => x25519.newKeyPair());
+  final keyPairs = await Future.wait(futures);
+
+  final results = <Map<String, String>>[];
+  for (final kp in keyPairs) {
+    final pub = await kp.extractPublicKey();
+    final priv = await kp.extractPrivateKeyBytes();
+    results.add({
+      'pub': base64Encode(pub.bytes),
+      'priv': base64Encode(priv),
+    });
+  }
+  return results;
+}
 
 /// 端到端加密服务
 /// 使用 X25519 ECDH + HKDF + AES-256-GCM
@@ -743,62 +764,45 @@ class SignalProtocolService {
 
   /// 上传 PreKeys（每个也是 X25519 密钥对）
   ///
-  /// 优化策略：
-  /// - 并行生成所有密钥对（而非逐个 await）
-  /// - 批量写入 Hive（减少 I/O 次数）
-  /// - 首次只生成 [initialCount] 个，后续在后台补充到 preKeyCount
+  /// 密钥对生成在后台 Isolate 中执行，避免阻塞 UI 线程导致 ANR。
+  /// Hive 写入和网络上传仍在主 Isolate 中执行。
   Future<void> _uploadPreKeys(String deviceId, {int? initialCount}) async {
     final count = initialCount ?? AppConfig.preKeyCount;
     final box = Hive.box(AppConfig.keysBox);
 
-    // 并行生成所有 PreKey 密钥对（关键优化：从串行改为并行）
-    final keyPairFutures = List.generate(count, (_) => _x25519.newKeyPair());
-    final keyPairs = await Future.wait(keyPairFutures);
+    // 在后台 Isolate 中生成所有密钥对（前 count 个是 PreKey，最后 1 个是 signed PreKey）
+    final keyDataList = await Isolate.run(
+        () => _generatePreKeyPairsInBackground(count));
 
-    // 并行提取公钥和私钥
-    final extractFutures = keyPairs.asMap().entries.map((entry) async {
-      final i = entry.key;
-      final kp = entry.value;
-      final publicKey = await kp.extractPublicKey();
-      final privateKeyBytes = await kp.extractPrivateKeyBytes();
-      return _PreKeyData(
-        id: i + 1,
-        publicKeyBase64: base64Encode(publicKey.bytes),
-        privateKeyBase64: base64Encode(privateKeyBytes),
-      );
-    });
-    final preKeyDataList = await Future.wait(extractFutures);
+    final preKeyDataList = keyDataList.sublist(0, count);
+    final signedKeyData = keyDataList.last;
 
-    // 批量写入 Hive（一次性 putAll 而非逐个 put，按 userId 隔离）
+    // 批量写入 Hive（按 userId 隔离）
     final hiveEntries = <String, String>{};
     final uploadList = <Map<String, dynamic>>[];
-    for (final data in preKeyDataList) {
-      hiveEntries['${_keyPrefix}prekey_${data.id}'] = data.privateKeyBase64;
+    for (int i = 0; i < preKeyDataList.length; i++) {
+      final data = preKeyDataList[i];
+      final id = i + 1;
+      hiveEntries['${_keyPrefix}prekey_$id'] = data['priv']!;
       uploadList.add({
-        'prekey_id': data.id,
-        'public_key': data.publicKeyBase64,
+        'prekey_id': id,
+        'public_key': data['pub']!,
       });
     }
     await box.putAll(hiveEntries);
 
-    // 上传公钥到服务器
     await _keyService.uploadPreKeys(deviceId: deviceId, preKeys: uploadList);
 
-    // 生成签名 PreKey（与 PreKey 并行生成优化意义不大，只有 1 个）
-    final signedPreKeyPair = await _x25519.newKeyPair();
-    final signedPreKeyPublic = await signedPreKeyPair.extractPublicKey();
-    final signedPreKeyPrivate = await signedPreKeyPair.extractPrivateKeyBytes();
+    // 存储并上传签名 PreKey
     final timestamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-
-    await box.put(
-        '${_keyPrefix}signed_prekey_1', base64Encode(signedPreKeyPrivate));
+    await box.put('${_keyPrefix}signed_prekey_1', signedKeyData['priv']!);
 
     await _keyService.uploadSignedPreKey(
       deviceId: deviceId,
       signedPreKey: {
         'signed_prekey_id': 1,
-        'public_key': base64Encode(signedPreKeyPublic.bytes),
-        'signature': _signData(signedPreKeyPublic.bytes),
+        'public_key': signedKeyData['pub']!,
+        'signature': _signData(base64Decode(signedKeyData['pub']!)),
         'timestamp': timestamp,
       },
     );
@@ -838,15 +842,3 @@ class _ECDHResult {
   });
 }
 
-/// PreKey 数据（临时缓存，用于批量处理）
-class _PreKeyData {
-  final int id;
-  final String publicKeyBase64;
-  final String privateKeyBase64;
-
-  _PreKeyData({
-    required this.id,
-    required this.publicKeyBase64,
-    required this.privateKeyBase64,
-  });
-}

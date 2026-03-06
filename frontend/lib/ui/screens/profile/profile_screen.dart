@@ -175,9 +175,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
                   // 登出 / 删除账号
                   const SizedBox(height: 24),
-                  _buildLogoutButton(text, theme),
+                  FractionallySizedBox(
+                    widthFactor: 0.5,
+                    child: _buildLogoutButton(text, theme),
+                  ),
                   const SizedBox(height: 16),
-                  _buildDeleteAccountButton(text, theme),
+                  FractionallySizedBox(
+                    widthFactor: 0.5,
+                    child: _buildDeleteAccountButton(text, theme),
+                  ),
 
                   // 版本号（点击 10 次打开调试日志）
                   const SizedBox(height: 32),
@@ -1065,16 +1071,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   /// 构建删除账号按钮
   Widget _buildDeleteAccountButton(AppText text, ThemeData theme) {
-    return OutlinedButton.icon(
+    return ElevatedButton.icon(
       onPressed: () => _handleDeleteAccount(text),
-      icon: const Icon(Icons.delete_forever, color: Colors.red, size: 18),
+      icon: const Icon(Icons.delete_forever, color: Colors.white, size: 18),
       label: Text(
         text.t('delete_account'),
-        style: const TextStyle(color: Colors.red),
+        style: const TextStyle(color: Colors.white),
       ),
-      style: OutlinedButton.styleFrom(
-        side: const BorderSide(color: Colors.red, width: 1),
-        backgroundColor: Colors.transparent,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: Colors.red,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        shadowColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),

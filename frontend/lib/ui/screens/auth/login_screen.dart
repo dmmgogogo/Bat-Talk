@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../services/auth_service.dart';
-import '../../../services/signal_protocol_service.dart';
+import '../../../models/user_model.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/auth_provider.dart';
 import '../../i18n/app_language_provider.dart';
@@ -101,7 +101,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _errorMessage;
 
   final AuthService _authService = AuthService();
-  final SignalProtocolService _signalService = SignalProtocolService();
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
@@ -207,21 +206,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     try {
       final phone = _buildFullPhoneNumber();
+      User user;
       if (_isRegister) {
-        final user = await _authService.verifySMS(
+        user = await _authService.verifySMS(
           phone,
           answer,
           _mathToken,
           _usernameController.text.trim(),
         );
-        ref.read(currentUserProvider.notifier).state = user;
       } else {
-        final user = await _authService.login(phone, answer, _mathToken);
-        ref.read(currentUserProvider.notifier).state = user;
+        user = await _authService.login(phone, answer, _mathToken);
       }
+      ref.read(currentUserProvider.notifier).state = user;
 
-      // 初始化密钥
-      await _signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+      // 先导航到主页，再后台初始化密钥/WebSocket/设备注册（不 await）
+      _authService.initializePostLoginServices(user.id);
 
       if (mounted) {
         Navigator.of(context).pushReplacementNamed('/home');
@@ -230,7 +229,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 

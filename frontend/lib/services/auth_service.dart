@@ -59,7 +59,7 @@ class AuthService {
     }
   }
 
-  /// 验证口算答案并完成注册
+  /// 验证口算答案并完成注册（仅 API + 存 token，重服务在后台执行）
   Future<User> verifySMS(
       String phoneNumber, int answer, String mathToken, String username) async {
     try {
@@ -76,42 +76,12 @@ class AuthService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
 
-        // 保存 token 和 user_id
         final box = Hive.box(AppConfig.userBox);
         await box.put('token', data['token']);
         await box.put('refresh_token', data['refresh_token']);
         await box.put('user_id', data['user_id']);
         await box.put('expires_in', data['expires_in']);
 
-        // 初始化 Signal Protocol
-        try {
-          await _signalService.initialize(
-            userId: data['user_id'],
-            deviceId: AppConfig.defaultDeviceId,
-          );
-          await _signalService.initializeKeys(
-              deviceId: AppConfig.defaultDeviceId);
-          _logger.i('Signal Protocol 初始化成功');
-        } catch (e) {
-          _logger.w('Signal Protocol 初始化失败，但注册成功: $e');
-          // 不阻止注册流程
-        }
-
-        // 连接 WebSocket + 初始化通话服务
-        try {
-          final wsService = WebSocketService();
-          await wsService.connect();
-          CallService().initialize();
-          IncomingCallManager().initialize(navigatorKey);
-          _logger.i('WebSocket + 通话服务已初始化');
-        } catch (e) {
-          _logger.w('WebSocket 连接失败: $e');
-        }
-
-        // 注册设备（推送）
-        await _registerCurrentDevice();
-
-        // 创建并返回用户对象
         return User(
           id: data['user_id'],
           phoneNumber: phoneNumber,
@@ -126,7 +96,7 @@ class AuthService {
     }
   }
 
-  /// 登录（口算答案 + math_token）
+  /// 登录（仅 API + 存 token，重服务在后台执行）
   Future<User> login(String phoneNumber, int answer, String mathToken) async {
     try {
       final response = await _apiService.post(
@@ -141,47 +111,16 @@ class AuthService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
 
-        // 保存 token 和 user_id
         final box = Hive.box(AppConfig.userBox);
         await box.put('token', data['token']);
         await box.put('refresh_token', data['refresh_token']);
         await box.put('user_id', data['user_id']);
         await box.put('expires_in', data['expires_in']);
 
-        // 初始化 Signal Protocol
-        // 密钥按 userId 隔离存储，切换账号会自动读取对应用户的密钥
-        try {
-          await _signalService.initialize(
-            userId: data['user_id'],
-            deviceId: AppConfig.defaultDeviceId,
-          );
-          await _signalService.initializeKeys(
-              deviceId: AppConfig.defaultDeviceId);
-          _logger.i('Signal Protocol 初始化成功');
-        } catch (e) {
-          _logger.w('Signal Protocol 初始化失败，但登录成功: $e');
-          // 不阻止登录流程
-        }
-
-        // 连接 WebSocket + 初始化通话服务
-        try {
-          final wsService = WebSocketService();
-          await wsService.connect();
-          CallService().initialize();
-          IncomingCallManager().initialize(navigatorKey);
-          _logger.i('WebSocket + 通话服务已初始化');
-        } catch (e) {
-          _logger.w('WebSocket 连接失败: $e');
-        }
-
-        // 注册设备（推送）
-        await _registerCurrentDevice();
-
-        // 返回用户对象
         return User(
           id: data['user_id'],
           phoneNumber: phoneNumber,
-          username: '', // 后续从服务器获取
+          username: '',
         );
       } else {
         throw Exception(response.data['msg'] ?? '登录失败');
@@ -190,6 +129,55 @@ class AuthService {
       _logger.e('登录失败', error: e);
       throw Exception(_handleError(e));
     }
+  }
+
+  /// 登录/注册成功后的后台初始化（密钥生成、WebSocket、设备注册）
+  ///
+  /// 调用方不应 await，让其在后台执行，不阻塞 UI 导航。
+  /// 执行顺序：先设置 _userId（同步），然后密钥生成和网络服务并行执行。
+  Future<void> initializePostLoginServices(int userId) async {
+    // _userId 必须最先设置（同步完成，在首次 yield 前生效）
+    try {
+      await _signalService.initialize(
+        userId: userId,
+        deviceId: AppConfig.defaultDeviceId,
+      );
+    } catch (e) {
+      _logger.w('Signal Protocol 初始化失败: $e');
+      return;
+    }
+
+    // 密钥生成（Isolate）和网络服务并行执行，互不阻塞
+    await Future.wait([
+      _initializeKeysBackground(),
+      _initializeNetworkServices(),
+    ]);
+  }
+
+  /// 后台密钥生成（在 Isolate 中执行，不阻塞 UI）
+  Future<void> _initializeKeysBackground() async {
+    try {
+      await _signalService.initializeKeys(
+          deviceId: AppConfig.defaultDeviceId);
+      _logger.i('Signal Protocol 密钥初始化成功');
+    } catch (e) {
+      _logger.w('Signal Protocol 密钥初始化失败: $e');
+    }
+  }
+
+  /// 网络服务初始化（WebSocket + 通话 + 设备注册）
+  Future<void> _initializeNetworkServices() async {
+    try {
+      final wsService = WebSocketService();
+      await wsService.connect();
+      CallService().initialize();
+      IncomingCallManager().initialize(navigatorKey);
+      _logger.i('WebSocket + 通话服务已初始化');
+    } catch (e) {
+      _logger.w('WebSocket 连接失败: $e');
+    }
+
+    await _registerCurrentDevice();
   }
 
   /// 登出
