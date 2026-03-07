@@ -24,18 +24,20 @@ CREATE TABLE IF NOT EXISTS users (
     deleted_at TIMESTAMP
 );
 
--- 创建设备表
+-- 创建设备表（同一用户同一平台只保留一条记录）
 CREATE TABLE IF NOT EXISTS devices (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id),
-    device_id VARCHAR(100) UNIQUE NOT NULL,
+    device_id VARCHAR(100) NOT NULL,
     device_name VARCHAR(100),
-    device_type VARCHAR(50),
+    device_type VARCHAR(50) NOT NULL,
+    push_provider VARCHAR(20) DEFAULT 'auto',
     push_token VARCHAR(500),
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    last_seen_at TIMESTAMP
+    last_seen_at TIMESTAMP,
+    UNIQUE(user_id, device_type)
 );
 
 -- 创建短信验证码表

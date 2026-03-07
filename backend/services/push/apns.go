@@ -77,9 +77,10 @@ func (s *APNsService) SendNotification(deviceToken, title, body string, data map
 
 	// 构建 payload
 	pl := payload.NewPayload().
-		Alert(title).
+		AlertTitle(title).
 		AlertBody(body).
 		Sound("default").
+		MutableContent().
 		Badge(1)
 
 	// 添加自定义数据

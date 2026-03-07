@@ -23,8 +23,8 @@ type RegisterDeviceResp struct {
 
 // UpdatePushTokenReq 更新推送 token 请求
 type UpdatePushTokenReq struct {
-	DeviceID     string `json:"device_id" valid:"Required"`
-	PushProvider string `json:"push_provider"` // apns, fcm, jpush, auto
+	DeviceType   string `json:"device_type" valid:"Required"` // ios, android
+	PushProvider string `json:"push_provider"`                // apns, fcm, jpush, auto
 	PushToken    string `json:"push_token" valid:"Required"`
 }
 

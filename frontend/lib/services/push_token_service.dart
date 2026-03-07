@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -29,6 +30,19 @@ class PushTokenService {
 
   factory PushTokenService() => _instance;
   PushTokenService._internal();
+
+  // 原生侧主动推送 token 刷新事件
+  final _tokenRefreshController = StreamController<PushRegistration>.broadcast();
+
+  /// 监听原生侧推送的 token 刷新事件（iOS APNs / Android FCM）
+  Stream<PushRegistration> get tokenRefreshStream => _tokenRefreshController.stream;
+
+  /// 由 main.dart 统一 MethodChannel handler 调用，分发原生 token 刷新事件
+  void handleNativeTokenRefresh(String token) async {
+    final provider = await _resolveProvider();
+    _logger.i('[PushToken] 原生 token 刷新: provider=$provider');
+    _tokenRefreshController.add(PushRegistration(provider: provider, token: token));
+  }
 
   Future<PushRegistration?> getRegistration() async {
     if (kIsWeb) {

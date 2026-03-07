@@ -103,21 +103,26 @@ func (c *DeviceController) UpdatePushToken() {
 		return
 	}
 
-	// 更新推送 token
-	err := auth.UpdateDevicePushToken(req.DeviceID, req.PushProvider, req.PushToken)
+	if req.DeviceType != "ios" && req.DeviceType != "android" {
+		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_device_type"))
+		return
+	}
+
+	// 更新推送 token（按 user_id + device_type 定位）
+	userID := c.GetCurrentUserID()
+	err := auth.UpdateDevicePushToken(userID, req.DeviceType, req.PushProvider, req.PushToken)
 	if err != nil {
 		logs.Error("[UpdatePushToken] 更新推送 token 失败: %v", err)
 		c.Error(conf.SERVER_ERROR, c.Tr("api.operation_failed"))
 		return
 	}
 
-	// 返回响应
 	resp := dto.UpdatePushTokenResp{
 		Success: true,
 		Message: c.Tr("api.update_success"),
 	}
 
-	logs.Info("[UpdatePushToken] 设备 %s 更新推送 token 成功", req.DeviceID)
+	logs.Info("[UpdatePushToken] 用户 %d 设备 %s 更新推送 token 成功", userID, req.DeviceType)
 	c.Success(resp)
 }
 
@@ -146,28 +151,28 @@ func (c *DeviceController) GetUserDevices() {
 
 // DeactivateDevice 停用设备
 // @Title 停用设备
-// @Description 停用指定设备
+// @Description 停用指定平台的设备（按 user_id + device_type 定位）
 // @Param	Authorization	header	string	true	"Bearer {token}"
-// @Param	device_id	path	string	true	"设备 ID"
+// @Param	device_type	path	string	true	"设备类型 (ios / android)"
 // @Success 200 {object} dto.ApiResponse
 // @Failure 400 {object} dto.ApiResponse
-// @router /:device_id/deactivate [post]
+// @router /:device_type/deactivate [post]
 func (c *DeviceController) DeactivateDevice() {
-	deviceID := c.Ctx.Input.Param(":device_id")
-	if deviceID == "" {
-		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_params"))
+	deviceType := c.Ctx.Input.Param(":device_type")
+	if deviceType != "ios" && deviceType != "android" {
+		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_device_type"))
 		return
 	}
 
-	// 停用设备
-	err := auth.DeactivateDevice(deviceID)
+	userID := c.GetCurrentUserID()
+	err := auth.DeactivateDevice(userID, deviceType)
 	if err != nil {
-		logs.Error("[DeactivateDevice] 停用设备失败: %v", err)
+		logs.Error("[DeactivateDevice] 停用设备失败: user=%d, type=%s, err=%v", userID, deviceType, err)
 		c.Error(conf.SERVER_ERROR, c.Tr("api.operation_failed"))
 		return
 	}
 
-	logs.Info("[DeactivateDevice] 设备 %s 停用成功", deviceID)
+	logs.Info("[DeactivateDevice] 用户 %d 停用 %s 设备成功", userID, deviceType)
 	c.Success(nil)
 }
 

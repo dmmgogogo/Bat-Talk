@@ -42,10 +42,14 @@ func (u *User) TableName() string {
 }
 
 // Device 设备模型
+// 唯一键为 (user_id, device_type)，同一用户的 iOS / Android 各一条记录
+// ⚠️ last_seen_at 语义为"用户级最后活跃时间"（WebSocket 层无法区分 device_type，
+// 连接/断开时会统一刷新同一 user_id 下所有记录）。若需真正的设备级在线状态，
+// 需在 JWT Claims 及 WebSocket Client 中传递 device_type。
 type Device struct {
 	ID           int64      `orm:"pk;auto;column(id)" json:"id"`
 	UserID       int64      `orm:"column(user_id);index" json:"user_id"`
-	DeviceID     string     `orm:"column(device_id);size(100);unique" json:"device_id"`
+	DeviceID     string     `orm:"column(device_id);size(100)" json:"device_id"`
 	DeviceName   string     `orm:"column(device_name);size(100);null" json:"device_name"`
 	DeviceType   string     `orm:"column(device_type);size(50);null" json:"device_type"`              // ios, android
 	PushProvider string     `orm:"column(push_provider);size(20);default(auto)" json:"push_provider"` // apns, fcm, jpush, auto
@@ -400,19 +404,20 @@ func MarkSMSCodeAsUsed(smsCodeID int64) error {
 // ==================== Device 业务方法 ====================
 
 // RegisterOrUpdateDevice 注册或更新设备
+// 按 (user_id, device_type) 去重：同一用户同一平台只保留一条记录
 func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
 	o := orm.NewOrm()
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
 
 	device := &Device{}
 	err := o.QueryTable(new(Device).TableName()).
-		Filter("device_id", deviceID).
+		Filter("user_id", userID).
+		Filter("device_type", deviceType).
 		One(device)
 
 	now := time.Now()
 
 	if err == orm.ErrNoRows {
-		// 设备不存在，创建新设备
 		device = &Device{
 			UserID:       userID,
 			DeviceID:     deviceID,
@@ -436,17 +441,15 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 		return nil, err
 	}
 
-	// 设备已存在，更新信息
-	device.UserID = userID
+	device.DeviceID = deviceID
 	device.DeviceName = deviceName
-	device.DeviceType = deviceType
 	device.PushProvider = pushProvider
 	device.PushToken = pushToken
 	device.IsActive = true
 	device.UpdatedAt = now
 	device.LastSeenAt = &now
 
-	_, err = o.Update(device, "UserID", "DeviceName", "DeviceType", "PushProvider", "PushToken", "IsActive", "UpdatedAt", "LastSeenAt")
+	_, err = o.Update(device, "DeviceID", "DeviceName", "PushProvider", "PushToken", "IsActive", "UpdatedAt", "LastSeenAt")
 	if err != nil {
 		return nil, err
 	}
@@ -488,22 +491,22 @@ func GetUserDevices(userID int64) ([]*Device, error) {
 	return devices, nil
 }
 
-// UpdateDevicePushToken 更新设备推送 token
-func UpdateDevicePushToken(deviceID, pushProvider, pushToken string) error {
+// UpdateDevicePushToken 更新设备推送 token（按 user_id + device_type 定位）
+func UpdateDevicePushToken(userID int64, deviceType, pushProvider, pushToken string) error {
 	o := orm.NewOrm()
+	pushProvider = normalizePushProvider(deviceType, pushProvider)
 	now := time.Now()
 	params := orm.Params{
-		"push_token":   pushToken,
-		"is_active":    true, // 刷新 token 时自动恢复设备活跃状态，避免漏推送
-		"updated_at":   now,
-		"last_seen_at": now,
-	}
-	if pushProvider != "" {
-		params["push_provider"] = pushProvider
+		"push_token":    pushToken,
+		"push_provider": pushProvider,
+		"is_active":     true,
+		"updated_at":    now,
+		"last_seen_at":  now,
 	}
 
 	_, err := o.QueryTable(new(Device).TableName()).
-		Filter("device_id", deviceID).
+		Filter("user_id", userID).
+		Filter("device_type", deviceType).
 		Update(params)
 
 	return err
@@ -524,13 +527,14 @@ func normalizePushProvider(deviceType, pushProvider string) string {
 	return provider
 }
 
-// UpdateDeviceLastSeen 更新设备最后活跃时间
-func UpdateDeviceLastSeen(deviceID string) error {
+// UpdateDeviceLastSeen 更新用户所有设备的最后活跃时间
+// WebSocket 层无法区分 device_type，按 user_id 整体刷新（语义：用户级在线状态）
+func UpdateDeviceLastSeen(userID int64) error {
 	o := orm.NewOrm()
 
 	now := time.Now()
 	_, err := o.QueryTable(new(Device).TableName()).
-		Filter("device_id", deviceID).
+		Filter("user_id", userID).
 		Update(orm.Params{
 			"last_seen_at": now,
 			"updated_at":   now,
@@ -539,12 +543,13 @@ func UpdateDeviceLastSeen(deviceID string) error {
 	return err
 }
 
-// DeactivateDevice 停用设备
-func DeactivateDevice(deviceID string) error {
+// DeactivateDevice 停用设备（按 user_id + device_type 定位）
+func DeactivateDevice(userID int64, deviceType string) error {
 	o := orm.NewOrm()
 
 	_, err := o.QueryTable(new(Device).TableName()).
-		Filter("device_id", deviceID).
+		Filter("user_id", userID).
+		Filter("device_type", deviceType).
 		Update(orm.Params{
 			"is_active":  false,
 			"updated_at": time.Now(),

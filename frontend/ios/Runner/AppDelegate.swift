@@ -52,8 +52,13 @@ import UserNotifications
     _ application: UIApplication,
     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   ) {
-    apnsTokenHex = deviceToken.map { String(format: "%02.2hhx", $0) }.joined()
+    let hex = deviceToken.map { String(format: "%02.2hhx", $0) }.joined()
+    apnsTokenHex = hex
     NSLog("[Push] APNs token updated")
+    // 主动推送给 Flutter，兼容 token 比设备注册流程晚到达的情况
+    DispatchQueue.main.async { [weak self] in
+      self?.pushChannel?.invokeMethod("onPushTokenRefresh", arguments: hex)
+    }
     super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
   }
 

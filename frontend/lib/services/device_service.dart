@@ -45,9 +45,9 @@ class DeviceService {
     }
   }
 
-  /// 更新推送 token
+  /// 更新推送 token（按 device_type 定位）
   Future<bool> updatePushToken({
-    required String deviceId,
+    required String deviceType,
     String? pushProvider,
     required String pushToken,
   }) async {
@@ -55,7 +55,7 @@ class DeviceService {
       final response = await _apiService.put(
         '/devices/push-token',
         data: {
-          'device_id': deviceId,
+          'device_type': deviceType,
           'push_provider': pushProvider,
           'push_token': pushToken,
         },
@@ -93,13 +93,14 @@ class DeviceService {
     }
   }
 
-  /// 停用设备
-  Future<bool> deactivateDevice(String deviceId) async {
+  /// 停用设备（按 device_type 定位，ios / android）
+  Future<bool> deactivateDevice(String deviceType) async {
     try {
-      final response = await _apiService.post('/devices/$deviceId/deactivate');
+      final response =
+          await _apiService.post('/devices/$deviceType/deactivate');
 
       if (response.data['code'] == 200) {
-        _logger.i('设备停用成功: $deviceId');
+        _logger.i('设备停用成功: $deviceType');
         return true;
       } else {
         throw Exception(response.data['msg'] ?? '停用失败');

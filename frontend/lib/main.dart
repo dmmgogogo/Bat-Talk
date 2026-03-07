@@ -19,7 +19,9 @@ import 'ui/screens/chat/chat_screen.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
+import 'services/auth_service.dart';
 import 'services/call_service.dart';
+import 'services/push_token_service.dart';
 import 'services/update_service.dart';
 import 'ui/screens/call/incoming_call_overlay.dart';
 import 'utils/debug_log_buffer.dart';
@@ -39,12 +41,22 @@ class _PushTapRouter {
     if (_initialized) return;
     _initialized = true;
     _channel.setMethodCallHandler((call) async {
-      if (call.method != 'onNotificationTap') return;
-      final args = call.arguments;
-      if (args is! Map) return;
-      final payload = args.map((key, value) => MapEntry('$key', value));
-      DebugLogBuffer.instance.add('[PushTap] onNotificationTap: $payload');
-      openFromPayload(payload);
+      if (call.method == 'onNotificationTap') {
+        final args = call.arguments;
+        if (args is! Map) return;
+        final payload = args.map((key, value) => MapEntry('$key', value));
+        DebugLogBuffer.instance.add('[PushTap] onNotificationTap: $payload');
+        openFromPayload(payload);
+      }
+      // onPushTokenRefresh 由 PushTokenService 内部的 setMethodCallHandler 处理，
+      // 但同一 channel 只能有一个 handler，所以这里统一分发
+      if (call.method == 'onPushTokenRefresh') {
+        final token = call.arguments as String?;
+        if (token != null && token.trim().isNotEmpty) {
+          DebugLogBuffer.instance.add('[PushToken] onPushTokenRefresh received');
+          PushTokenService().handleNativeTokenRefresh(token.trim());
+        }
+      }
     });
   }
 
@@ -319,6 +331,9 @@ class _AuthCheckState extends State<AuthCheck> {
 
     // ── 阶段1：仅初始化加密服务（关键路径，必须在显示 UI 前完成） ──
     if (isLoggedIn) {
+      // 提前创建 AuthService 单例，确保 tokenRefreshStream 订阅在原生 token 回调前就已注册
+      AuthService();
+
       final signalService = SignalProtocolService();
 
       // 初始化加密服务（轻量，仅设置 userId/deviceId）
@@ -415,6 +430,7 @@ class _AuthCheckState extends State<AuthCheck> {
     } catch (e) {
       logger.w('WebSocket 自动连接失败: $e');
     }
+
   }
 
   Future<void> _showUpgradeDialog({required bool force}) async {

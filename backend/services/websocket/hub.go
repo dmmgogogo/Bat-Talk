@@ -138,8 +138,8 @@ func (h *Hub) registerClient(client *Client) {
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
 		client.userID, client.deviceID, active)
 
-	// 更新设备最后活跃时间
-	go auth.UpdateDeviceLastSeen(client.deviceID)
+	// 更新用户最后活跃时间
+	go auth.UpdateDeviceLastSeen(client.userID)
 
 	// 推送离线消息
 	go h.pushOfflineMessages(client)
@@ -161,7 +161,7 @@ func (h *Hub) unregisterClient(client *Client) {
 			delete(devices, client.deviceID)
 
 			// 记录最后在线时间
-			go auth.UpdateDeviceLastSeen(client.deviceID)
+			go auth.UpdateDeviceLastSeen(client.userID)
 
 			// 如果用户没有其他设备在线，删除用户
 			if len(devices) == 0 {

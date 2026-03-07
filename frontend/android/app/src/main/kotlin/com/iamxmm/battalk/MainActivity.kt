@@ -1,7 +1,10 @@
 package com.iamxmm.battalk
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
@@ -20,9 +23,31 @@ class MainActivity : FlutterActivity() {
     private var pushChannel: MethodChannel? = null
     private var pendingNotificationTap: Map<String, Any?>? = null
 
+    private val tokenRefreshReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val token = intent.getStringExtra("token") ?: return
+            pushChannel?.invokeMethod("onPushTokenRefresh", token)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         maybeRequestNotificationPermission()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter("com.iamxmm.battalk.FCM_TOKEN_REFRESH")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(tokenRefreshReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(tokenRefreshReceiver, filter)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try { unregisterReceiver(tokenRefreshReceiver) } catch (_: Exception) {}
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -31,6 +56,13 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PUSH_CHANNEL)
         pushChannel = channel
         handleNotificationIntent(intent, dispatchToFlutter = false)
+
+        // App 启动时主动获取最新 FCM token 并推送给 Flutter，兼容老用户和 token 刷新场景
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+            if (task.isSuccessful && task.result != null) {
+                channel.invokeMethod("onPushTokenRefresh", task.result)
+            }
+        }
 
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {

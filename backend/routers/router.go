@@ -67,7 +67,7 @@ func init() {
 			web.NSRouter("/register", &api.DeviceController{}, "post:RegisterDevice"),
 			web.NSRouter("/push-token", &api.DeviceController{}, "put:UpdatePushToken"),
 			web.NSRouter("/list", &api.DeviceController{}, "get:GetUserDevices"),
-			web.NSRouter("/:device_id/deactivate", &api.DeviceController{}, "post:DeactivateDevice"),
+			web.NSRouter("/:device_type/deactivate", &api.DeviceController{}, "post:DeactivateDevice"),
 		),
 
 		// WebSocket 路由（Phase 4 - 已实现）

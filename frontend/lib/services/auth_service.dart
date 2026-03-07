@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -25,7 +26,48 @@ class AuthService {
   static final AuthService _instance = AuthService._internal();
 
   factory AuthService() => _instance;
-  AuthService._internal();
+  AuthService._internal() {
+    _subscribeTokenRefresh();
+  }
+
+  StreamSubscription<PushRegistration>? _tokenRefreshSub;
+  bool _deviceRegistered = false;
+
+  /// 订阅原生侧 token 刷新事件，自动上报后端
+  /// 直接使用事件中的 token 注册，不重新请求权限（避免 iOS 死循环）
+  void _subscribeTokenRefresh() {
+    _tokenRefreshSub?.cancel();
+    _tokenRefreshSub = _pushTokenService.tokenRefreshStream.listen((reg) async {
+      if (!isLoggedIn()) return;
+      if (reg.token == null || reg.token!.isEmpty) return;
+      if (_deviceRegistered) return;
+      _deviceRegistered = true;
+      try {
+        final deviceType = _resolveDeviceType();
+        await _deviceService.registerDevice(
+          deviceId: AppConfig.defaultDeviceId,
+          deviceType: deviceType,
+          deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
+          pushProvider: reg.provider,
+          pushToken: reg.token,
+        );
+        _logger.i('[Push] token 自动刷新成功: provider=${reg.provider}');
+      } catch (e) {
+        _deviceRegistered = false;
+        _logger.w('[Push] token 自动刷新失败: $e');
+      }
+    });
+
+    // 兜底：订阅完成后延迟主动注册一次（防止 stream 事件在订阅前已触发）
+    Future.delayed(const Duration(seconds: 5), () async {
+      if (!isLoggedIn() || _deviceRegistered) return;
+      try {
+        await _registerCurrentDevice();
+      } catch (e) {
+        _logger.w('[Push] 启动时主动注册设备失败: $e');
+      }
+    });
+  }
 
   /// 口算题结果
   static Map<String, dynamic> mathChallengeFromData(Map<String, dynamic> data) {
@@ -191,6 +233,8 @@ class AuthService {
     final box = Hive.box(AppConfig.userBox);
     await box.clear();
 
+    _deviceRegistered = false;
+
     // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
     // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
     try {
@@ -287,15 +331,15 @@ class AuthService {
 
       // iOS 首次授权时 token 可能稍后才可用，补一次延迟刷新。
       if (registration.token == null || registration.token!.isEmpty) {
-        _refreshPushTokenLater(deviceId: AppConfig.defaultDeviceId);
+        _refreshPushTokenLater(deviceType: deviceType);
       }
     } catch (e) {
       _logger.w('[Push] 设备注册失败（不影响登录）: $e');
     }
   }
 
-  void _refreshPushTokenLater({required String deviceId}) {
-    Future<void>.delayed(const Duration(seconds: 3), () async {
+  void _refreshPushTokenLater({required String deviceType}) {
+    Future<void>.delayed(const Duration(seconds: 10), () async {
       try {
         final registration = await _pushTokenService.getRegistration();
         final token = registration?.token;
@@ -304,11 +348,11 @@ class AuthService {
           return;
         }
         await _deviceService.updatePushToken(
-          deviceId: deviceId,
+          deviceType: deviceType,
           pushProvider: registration.provider,
           pushToken: token,
         );
-        _logger.i('[Push] 延迟刷新 token 成功');
+        _logger.i('[Push] 延迟兜底刷新 token 成功');
       } catch (e) {
         _logger.w('[Push] 延迟刷新 token 失败: $e');
       }
