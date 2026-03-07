@@ -26,6 +26,22 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             ?: remoteMessage.data["body"]
             ?: ""
 
+        val pushType = remoteMessage.data["type"] ?: ""
+
+        // 私聊：type=="message" 且正在查看同一个联系人 → 不弹
+        if (pushType == "message") {
+            val fromUserId = remoteMessage.data["from_user_id"]?.toIntOrNull()
+            val activeId = MainActivity.activeContactId
+            if (activeId != null && fromUserId != null && activeId == fromUserId) return
+        }
+
+        // 群聊：type=="group_message" 且正在查看同一个群 → 不弹
+        if (pushType == "group_message") {
+            val groupId = remoteMessage.data["group_id"]?.toIntOrNull()
+            val activeGid = MainActivity.activeGroupId
+            if (activeGid != null && groupId != null && activeGid == groupId) return
+        }
+
         showNotification(title, body, remoteMessage.data)
     }
 

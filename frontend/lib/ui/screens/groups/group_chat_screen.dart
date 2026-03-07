@@ -77,6 +77,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   void initState() {
     super.initState();
     WebSocketService().activeGroupId = widget.groupId;
+    WebSocketService().activeContactId = null;
+    const MethodChannel('secure_chat/push')
+        .invokeMethod('setActiveGroup', widget.groupId);
+    const MethodChannel('secure_chat/push')
+        .invokeMethod('setActiveConversation', null);
     Future.microtask(() {
       ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
       ref.read(groupListProvider.notifier).clearUnreadCount(widget.groupId);
@@ -381,6 +386,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   @override
   void dispose() {
     WebSocketService().activeGroupId = null;
+    const MethodChannel('secure_chat/push')
+        .invokeMethod('setActiveGroup', null);
     _wsSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();

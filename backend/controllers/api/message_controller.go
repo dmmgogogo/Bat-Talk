@@ -147,43 +147,42 @@ func (c *MessageController) SendMessage() {
 			Timestamp:       now.Unix(),
 		}
 
-		// 尝试通过 WebSocket 推送给在线用户
-		delivered := hub.SendToUser(wsMsg)
-		if delivered {
+		// WebSocket 实时推送（尽力而为，不影响 Push 决策）
+		wsDelivered := hub.SendToUser(wsMsg)
+		if wsDelivered {
 			logs.Info("[SendMessage] WebSocket 实时推送成功: from=%d, to=%d, key=%s", senderUserID, req.RecipientUserID, messageKey)
 		} else {
-			// 用户离线，发送推送通知
-			logs.Info("[SendMessage] 接收方离线: to=%d, key=%s", req.RecipientUserID, messageKey)
-			pushManager := push.GetManager()
-			if pushManager.IsEnabled() {
-				sender, senderErr := auth.GetUserByID(senderUserID)
-				if senderErr != nil {
-					logs.Error("[SendMessage] 获取发送者信息失败: %v", senderErr)
-					return
-				}
+			logs.Info("[SendMessage] 接收方 WebSocket 不在线: to=%d, key=%s", req.RecipientUserID, messageKey)
+		}
 
-				messagePreview := "发送了一条消息"
-				switch req.MessageType {
-				case 2:
-					messagePreview = "[图片]"
-				case 3:
-					messagePreview = "[文件]"
-				case 4:
-					messagePreview = "[语音]"
-				}
+		// 永远发 Push（Telegram 模式：服务端不猜客户端状态，由客户端决定是否展示）
+		pushManager := push.GetManager()
+		if pushManager.IsEnabled() {
+			sender, senderErr := auth.GetUserByID(senderUserID)
+			if senderErr != nil {
+				logs.Error("[SendMessage] 获取发送者信息失败: %v", senderErr)
+				return
+			}
 
-				pushErr := pushManager.SendChatNotification(
-					req.RecipientUserID,
-					senderUserID,
-					conversationID,
-					sender.Username,
-					messagePreview,
-				)
-				if pushErr != nil {
-					logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
-				}
-			} else {
-				logs.Warn("[SendMessage] 推送管理器未启用，跳过离线推送: to=%d, key=%s", req.RecipientUserID, messageKey)
+			messagePreview := "发送了一条消息"
+			switch req.MessageType {
+			case 2:
+				messagePreview = "[图片]"
+			case 3:
+				messagePreview = "[文件]"
+			case 4:
+				messagePreview = "[语音]"
+			}
+
+			pushErr := pushManager.SendChatNotification(
+				req.RecipientUserID,
+				senderUserID,
+				conversationID,
+				sender.Username,
+				messagePreview,
+			)
+			if pushErr != nil {
+				logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
 			}
 		}
 	}()

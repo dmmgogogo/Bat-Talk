@@ -36,9 +36,9 @@ type serviceAccount struct {
 
 type fcmV1Message struct {
 	Message struct {
-		Token        string                 `json:"token"`
-		Notification map[string]string      `json:"notification,omitempty"`
-		Data         map[string]interface{} `json:"data,omitempty"`
+		Token        string            `json:"token"`
+		Notification map[string]string `json:"notification,omitempty"`
+		Data         map[string]string `json:"data,omitempty"`
 		Android      map[string]interface{} `json:"android,omitempty"`
 	} `json:"message"`
 }
@@ -131,13 +131,19 @@ func (s *FCMService) SendNotification(deviceToken, title, body string, data map[
 
 	endpoint := fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", s.projectID)
 
+	// FCM v1 API 要求 data 所有 value 必须是 string
+	strData := make(map[string]string, len(data))
+	for k, v := range data {
+		strData[k] = fmt.Sprintf("%v", v)
+	}
+
 	var payload fcmV1Message
 	payload.Message.Token = deviceToken
 	payload.Message.Notification = map[string]string{
 		"title": title,
 		"body":  body,
 	}
-	payload.Message.Data = data
+	payload.Message.Data = strData
 	payload.Message.Android = map[string]interface{}{
 		"priority": "HIGH",
 	}

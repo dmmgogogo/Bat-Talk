@@ -16,6 +16,7 @@ import 'ui/i18n/app_text.dart';
 import 'ui/theme/app_skin.dart';
 import 'ui/theme/theme_skin_provider.dart';
 import 'ui/screens/chat/chat_screen.dart';
+import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
@@ -118,6 +119,21 @@ class _PushTapRouter {
       return true;
     }
 
+    // 群消息 → 跳转群聊页
+    if (type == 'group_message') {
+      final groupId = _asInt(payload['group_id']);
+      if (groupId == null || groupId <= 0) return false;
+      final nav = navigatorKey.currentState;
+      if (nav == null) return false;
+      nav.push(
+        MaterialPageRoute(
+          builder: (context) => GroupChatScreen(groupId: groupId),
+        ),
+      );
+      return true;
+    }
+
+    // 私聊消息（含 type 为空/null 的兜底）
     final isMessage =
         type == null || type.isEmpty || type == 'message' || type == 'chat';
     if (!isMessage) return false;

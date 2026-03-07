@@ -18,6 +18,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val PUSH_CHANNEL = "secure_chat/push"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
+        /** Flutter 设置的当前正在查看的聊天对方 user_id / group_id，供 FCM Service 判断是否展示通知 */
+        @Volatile @JvmStatic var activeContactId: Int? = null
+        @Volatile @JvmStatic var activeGroupId: Int? = null
     }
 
     private var pushChannel: MethodChannel? = null
@@ -89,6 +92,14 @@ class MainActivity : FlutterActivity() {
                         result.success(pendingNotificationTap)
                         pendingNotificationTap = null
                     }
+                    "setActiveConversation" -> {
+                        activeContactId = toNullableInt(call.arguments)
+                        result.success(null)
+                    }
+                    "setActiveGroup" -> {
+                        activeGroupId = toNullableInt(call.arguments)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -118,6 +129,13 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    private fun toNullableInt(value: Any?): Int? {
+        if (value == null) return null
+        if (value is Number) return value.toInt()
+        if (value is String) return value.toIntOrNull()
+        return null
+    }
+
     private fun handleNotificationIntent(intent: Intent?, dispatchToFlutter: Boolean) {
         if (intent == null) return
 
@@ -125,8 +143,9 @@ class MainActivity : FlutterActivity() {
         val fromUserIdRaw = intent.extras?.get("from_user_id")
         val conversationIdRaw = intent.extras?.get("conversation_id")
         val fromUsername = intent.getStringExtra("from_username")
+        val groupIdRaw = intent.extras?.get("group_id")
 
-        if (type == null && fromUserIdRaw == null && conversationIdRaw == null && fromUsername == null) {
+        if (type == null && fromUserIdRaw == null && conversationIdRaw == null && fromUsername == null && groupIdRaw == null) {
             return
         }
 
@@ -135,6 +154,7 @@ class MainActivity : FlutterActivity() {
         if (fromUserIdRaw != null) payload["from_user_id"] = fromUserIdRaw
         if (conversationIdRaw != null) payload["conversation_id"] = conversationIdRaw
         if (fromUsername != null) payload["from_username"] = fromUsername
+        if (groupIdRaw != null) payload["group_id"] = groupIdRaw
 
         pendingNotificationTap = payload
         if (dispatchToFlutter) {

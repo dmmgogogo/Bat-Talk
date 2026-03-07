@@ -8,6 +8,9 @@ import UserNotifications
   private var apnsTokenHex: String?
   private var pushChannel: FlutterMethodChannel?
   private var pendingNotificationTap: [String: Any]?
+  /// Flutter 设置的当前正在查看的聊天对方 user_id / group_id，push 到达时用于判断是否展示通知
+  static var activeContactId: Int?
+  static var activeGroupId: Int?
 
   override func application(
     _ application: UIApplication,
@@ -39,6 +42,12 @@ import UserNotifications
           result(true)
         case "getInitialNotificationTap":
           result(self?.consumePendingNotificationTap())
+        case "setActiveConversation":
+          AppDelegate.activeContactId = call.arguments as? Int
+          result(nil)
+        case "setActiveGroup":
+          AppDelegate.activeGroupId = call.arguments as? Int
+          result(nil)
         default:
           result(FlutterMethodNotImplemented)
         }
@@ -84,6 +93,30 @@ import UserNotifications
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    let userInfo = notification.request.content.userInfo
+    let parsed = parseNotificationData(userInfo)
+    let pushType = parsed["type"] as? String ?? ""
+
+    // 私聊：type=="message" 且正在查看同一个联系人 → 吞掉
+    if pushType == "message",
+       let activeId = AppDelegate.activeContactId,
+       let fromId = toInt(parsed["from_user_id"]),
+       activeId == fromId {
+      NSLog("[Push] 吞掉私聊通知: 正在查看 from_user_id=%d", fromId)
+      completionHandler([])
+      return
+    }
+
+    // 群聊：type=="group_message" 且正在查看同一个群 → 吞掉
+    if pushType == "group_message",
+       let activeGid = AppDelegate.activeGroupId,
+       let gid = toInt(parsed["group_id"]),
+       activeGid == gid {
+      NSLog("[Push] 吞掉群聊通知: 正在查看 group_id=%d", gid)
+      completionHandler([])
+      return
+    }
+
     completionHandler([.banner, .sound, .badge])
   }
 
@@ -132,7 +165,18 @@ import UserNotifications
     if let fromUsername = source["from_username"] as? String {
       data["from_username"] = fromUsername
     }
+    if let groupID = source["group_id"] {
+      data["group_id"] = groupID
+    }
     return data
+  }
+
+  /// APNs 自定义数据可能是 Int、String 或 NSNumber，统一转 Int
+  private func toInt(_ value: Any?) -> Int? {
+    if let i = value as? Int { return i }
+    if let n = value as? NSNumber { return n.intValue }
+    if let s = value as? String { return Int(s) }
+    return nil
   }
 
   private func requestPushPermission() {

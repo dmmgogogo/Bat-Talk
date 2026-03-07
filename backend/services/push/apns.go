@@ -90,13 +90,13 @@ func (s *APNsService) SendNotification(deviceToken, title, body string, data map
 		}
 	}
 
-	// 创建推送通知
 	notification := &apns2.Notification{
 		DeviceToken: deviceToken,
 		Topic:       s.bundleID,
 		Payload:     pl,
+		PushType:    apns2.PushTypeAlert,
 		Priority:    apns2.PriorityHigh,
-		Expiration:  time.Now().Add(24 * time.Hour), // 24小时过期
+		Expiration:  time.Now().Add(24 * time.Hour),
 	}
 
 	// 发送推送

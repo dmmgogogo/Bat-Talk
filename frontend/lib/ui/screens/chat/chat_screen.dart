@@ -96,6 +96,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // 标记当前正在查看的联系人
     _wsService.activeContactId = widget.contactId;
+    WebSocketService().activeGroupId = null;
+    const MethodChannel('secure_chat/push')
+        .invokeMethod('setActiveConversation', widget.contactId);
+    const MethodChannel('secure_chat/push')
+        .invokeMethod('setActiveGroup', null);
 
     // 进入聊天时，清除该会话的未读数
     Future.microtask(() {
@@ -115,6 +120,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     // 离开聊天时，清除当前查看的联系人标记
     _wsService.activeContactId = null;
+    const MethodChannel('secure_chat/push').invokeMethod('setActiveConversation', null);
     _wsSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();

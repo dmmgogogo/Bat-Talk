@@ -1280,16 +1280,18 @@ func (c *GroupController) SendGroupMessage() {
 				},
 			}
 
-			wsDelivered := false
 			if hub != nil {
-				wsDelivered = hub.SendToUser(wsMsg)
-				if !wsDelivered {
+				wsDelivered := hub.SendToUser(wsMsg)
+				if wsDelivered {
+					logs.Info("[GroupMessage] WebSocket 推送成功: group=%d, to=%d", req.GroupID, member.UserID)
+				} else {
 					hub.QueueOfflineNotification(member.UserID, wsMsg)
+					logs.Info("[GroupMessage] 接收方 WebSocket 不在线: group=%d, to=%d", req.GroupID, member.UserID)
 				}
 			}
 
-			// 群消息只对未通过 WebSocket 送达的成员触发推送，避免在线用户重复提醒
-			if pushEnabled && !wsDelivered {
+			// 永远发 Push（Telegram 模式：由客户端决定是否展示通知）
+			if pushEnabled {
 				if err := pushManager.SendGroupMessageNotification(member.UserID, userID, req.GroupID, fromDisplayName); err != nil {
 					logs.Error("[GroupController] 群消息推送失败: group=%d to=%d err=%v", req.GroupID, member.UserID, err)
 				}
