@@ -34,7 +34,8 @@ type User struct {
 	VIP                int        `orm:"column(vip);default(0)" json:"vip"`
 	SupportTotalAmount float64    `orm:"column(support_total_amount);digits(12);decimals(2);default(0)" json:"support_total_amount"`
 	SupportLevel       int        `orm:"column(support_level);default(0)" json:"support_level"`
-	DeletedAt          *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
+	NotificationPreview bool       `orm:"column(notification_preview);default(true)" json:"notification_preview"`
+	DeletedAt           *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
 }
 
 func (u *User) TableName() string {
@@ -97,6 +98,15 @@ func (s *SupportOrder) TableName() string {
 }
 
 // ==================== User 业务方法 ====================
+
+// IsNotificationPreviewEnabled 查询用户是否开启通知预览
+func IsNotificationPreviewEnabled(userID int64) bool {
+	user, err := GetUserByID(userID)
+	if err != nil {
+		return true
+	}
+	return user.NotificationPreview
+}
 
 // GetUserByID 根据 ID 获取用户
 func GetUserByID(userID int64) (*User, error) {

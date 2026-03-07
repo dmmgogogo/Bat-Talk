@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     last_login_at TIMESTAMP,
     is_active BOOLEAN DEFAULT TRUE,
+    notification_preview BOOLEAN DEFAULT TRUE,
     deleted_at TIMESTAMP
 );
 

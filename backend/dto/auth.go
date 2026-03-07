@@ -105,24 +105,26 @@ type UserInfoResp struct {
 
 // UserProfileResp 用户个人资料响应
 type UserProfileResp struct {
-	UserID             int64   `json:"user_id"`
-	Username           string  `json:"username"`
-	Nickname           string  `json:"nickname"`
-	EmojiStatus        string  `json:"emoji_status"`
-	AvatarURL          string  `json:"avatar_url"`
-	PhoneNumber        string  `json:"phone_number"`
-	CreatedAt          int64   `json:"created_at"`    // 注册时间 Unix时间戳
-	LastLoginAt        int64   `json:"last_login_at"` // 最后活跃时间 Unix时间戳
-	VIP                int     `json:"vip"`
-	SupportTotalAmount float64 `json:"support_total_amount"`
-	SupportLevel       int     `json:"support_level"`
+	UserID              int64   `json:"user_id"`
+	Username            string  `json:"username"`
+	Nickname            string  `json:"nickname"`
+	EmojiStatus         string  `json:"emoji_status"`
+	AvatarURL           string  `json:"avatar_url"`
+	PhoneNumber         string  `json:"phone_number"`
+	CreatedAt           int64   `json:"created_at"`
+	LastLoginAt         int64   `json:"last_login_at"`
+	VIP                 int     `json:"vip"`
+	SupportTotalAmount  float64 `json:"support_total_amount"`
+	SupportLevel        int     `json:"support_level"`
+	NotificationPreview bool    `json:"notification_preview"`
 }
 
 // UpdateProfileReq 更新个人资料请求
 type UpdateProfileReq struct {
-	Nickname    *string `json:"nickname"`     // 使用指针以区分空字符串和未提供
-	AvatarURL   *string `json:"avatar_url"`   // 使用指针以区分空字符串和未提供
-	EmojiStatus *string `json:"emoji_status"` // 空字符串表示清除
+	Nickname            *string `json:"nickname"`
+	AvatarURL           *string `json:"avatar_url"`
+	EmojiStatus         *string `json:"emoji_status"`
+	NotificationPreview *bool   `json:"notification_preview"`
 }
 
 // ============= 删除账号 =============

@@ -170,6 +170,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         theme: theme,
                         onTap: () => _showLanguagePicker(currentLanguage),
                       ),
+                      _buildSwitchTile(
+                        icon: Icons.visibility_outlined,
+                        label: text.t('notification_preview'),
+                        subtitle: text.t('notification_preview_hint'),
+                        value: profile.notificationPreview,
+                        theme: theme,
+                        onChanged: (val) => _toggleNotificationPreview(val),
+                      ),
                     ],
                   ),
 
@@ -438,6 +446,58 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildSwitchTile({
+    required IconData icon,
+    required String label,
+    required String subtitle,
+    required bool value,
+    required ThemeData theme,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: theme.colorScheme.primary),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant.withAlpha(150),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: value,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _toggleNotificationPreview(bool value) async {
+    try {
+      await ref
+          .read(userProfileProvider.notifier)
+          .updateProfile(notificationPreview: value);
+    } catch (_) {}
   }
 
   static const List<String> _commonEmojis = [

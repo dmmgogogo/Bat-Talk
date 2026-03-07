@@ -395,17 +395,18 @@ func (c *AuthController) GetProfile() {
 	}
 
 	c.Success(dto.UserProfileResp{
-		UserID:             user.ID,
-		Username:           user.Username,
-		Nickname:           user.Nickname,
-		EmojiStatus:        user.EmojiStatus,
-		AvatarURL:          user.AvatarURL,
-		PhoneNumber:        user.PhoneNumber,
-		CreatedAt:          user.CreatedAt.Unix(),
-		LastLoginAt:        lastLoginAt,
-		VIP:                user.VIP,
-		SupportTotalAmount: user.SupportTotalAmount,
-		SupportLevel:       user.SupportLevel,
+		UserID:              user.ID,
+		Username:            user.Username,
+		Nickname:            user.Nickname,
+		EmojiStatus:         user.EmojiStatus,
+		AvatarURL:           user.AvatarURL,
+		PhoneNumber:         user.PhoneNumber,
+		CreatedAt:           user.CreatedAt.Unix(),
+		LastLoginAt:         lastLoginAt,
+		VIP:                 user.VIP,
+		SupportTotalAmount:  user.SupportTotalAmount,
+		SupportLevel:        user.SupportLevel,
+		NotificationPreview: user.NotificationPreview,
 	})
 }
 
@@ -455,6 +456,11 @@ func (c *AuthController) UpdateProfile() {
 		fieldsToUpdate = append(fieldsToUpdate, "EmojiStatus")
 	}
 
+	if req.NotificationPreview != nil {
+		user.NotificationPreview = *req.NotificationPreview
+		fieldsToUpdate = append(fieldsToUpdate, "NotificationPreview")
+	}
+
 	if len(fieldsToUpdate) > 0 {
 		err = auth.UpdateUser(user, fieldsToUpdate...)
 		if err != nil {
@@ -470,17 +476,18 @@ func (c *AuthController) UpdateProfile() {
 	}
 
 	c.Success(dto.UserProfileResp{
-		UserID:             user.ID,
-		Username:           user.Username,
-		Nickname:           user.Nickname,
-		EmojiStatus:        user.EmojiStatus,
-		AvatarURL:          user.AvatarURL,
-		PhoneNumber:        user.PhoneNumber,
-		CreatedAt:          user.CreatedAt.Unix(),
-		LastLoginAt:        lastLoginAt,
-		VIP:                user.VIP,
-		SupportTotalAmount: user.SupportTotalAmount,
-		SupportLevel:       user.SupportLevel,
+		UserID:              user.ID,
+		Username:            user.Username,
+		Nickname:            user.Nickname,
+		EmojiStatus:         user.EmojiStatus,
+		AvatarURL:           user.AvatarURL,
+		PhoneNumber:         user.PhoneNumber,
+		CreatedAt:           user.CreatedAt.Unix(),
+		LastLoginAt:         lastLoginAt,
+		VIP:                 user.VIP,
+		SupportTotalAmount:  user.SupportTotalAmount,
+		SupportLevel:        user.SupportLevel,
+		NotificationPreview: user.NotificationPreview,
 	})
 }
 

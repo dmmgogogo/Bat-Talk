@@ -12,6 +12,7 @@ class UserProfile {
   final int vip;
   final double supportTotalAmount;
   final int supportLevel;
+  final bool notificationPreview;
 
   UserProfile({
     required this.userId,
@@ -25,6 +26,7 @@ class UserProfile {
     this.vip = 0,
     this.supportTotalAmount = 0,
     this.supportLevel = 0,
+    this.notificationPreview = true,
   });
 
   factory UserProfile.fromJson(Map<String, dynamic> json) {
@@ -41,6 +43,8 @@ class UserProfile {
       supportTotalAmount:
           JsonUtils.getDouble(json, 'support_total_amount', defaultValue: 0),
       supportLevel: JsonUtils.getInt(json, 'support_level', defaultValue: 0),
+      notificationPreview:
+          JsonUtils.getBool(json, 'notification_preview', defaultValue: true),
     );
   }
 
@@ -57,6 +61,7 @@ class UserProfile {
       'vip': vip,
       'support_total_amount': supportTotalAmount,
       'support_level': supportLevel,
+      'notification_preview': notificationPreview,
     };
   }
 

@@ -170,9 +170,14 @@ func (m *Manager) SendChatNotification(
 		return nil
 	}
 
-	// 构建推送内容
-	title := "新消息"
-	body := fmt.Sprintf("%s: %s", fromUsername, messagePreview)
+	var title, body string
+	if auth.IsNotificationPreviewEnabled(toUserID) {
+		title = fromUsername
+		body = messagePreview
+	} else {
+		title = "新消息"
+		body = "您收到一条新消息"
+	}
 
 	// 自定义数据
 	data := map[string]interface{}{
@@ -250,8 +255,14 @@ func (m *Manager) SendGroupMessageNotification(toUserID, fromUserID, groupID int
 		return nil
 	}
 
-	title := "群消息"
-	body := fmt.Sprintf("%s 在群里发来新消息", fromUsername)
+	var title, body string
+	if auth.IsNotificationPreviewEnabled(toUserID) {
+		title = "群消息"
+		body = fmt.Sprintf("%s 在群里发来新消息", fromUsername)
+	} else {
+		title = "新消息"
+		body = "您收到一条新消息"
+	}
 	data := map[string]interface{}{
 		"type":          "group_message",
 		"group_id":      groupID,
