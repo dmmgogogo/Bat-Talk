@@ -1288,7 +1288,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     ),
                     maxLines: null,
                     textInputAction: TextInputAction.send,
-                    onTapOutside: (_) => _dismissInputUi(),
                     onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
@@ -1526,36 +1525,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           child: Column(
             children: [
               Expanded(
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 20),
-                    decoration: AppSkin.panelDecoration(context),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.chat_bubble_outline,
-                          size: 80,
-                          color: theme.colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.5),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          text.t('chat_start_new_conversation'),
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          text.t('chat_send_first_message'),
-                          style: theme.textTheme.bodyMedium?.copyWith(
+                child: GestureDetector(
+                  onTap: _dismissInputUi,
+                  behavior: HitTestBehavior.opaque,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 24, vertical: 20),
+                      decoration: AppSkin.panelDecoration(context),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.chat_bubble_outline,
+                            size: 80,
                             color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.7),
+                                .withValues(alpha: 0.5),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 16),
+                          Text(
+                            text.t('chat_start_new_conversation'),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            text.t('chat_send_first_message'),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.7),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1580,9 +1583,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           children: [
             // 置顶消息条
             if (_pinnedMessage != null) _buildPinnedBar(theme),
-            // 消息列表
+            // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
             Expanded(
-              child: messagesAsync.when(
+              child: GestureDetector(
+                onTap: _dismissInputUi,
+                behavior: HitTestBehavior.opaque,
+                child: messagesAsync.when(
                 data: (allMessages) {
                   final messages = _hiddenMessageKeys.isEmpty
                       ? allMessages
@@ -1678,6 +1684,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     ],
                   ),
                 ),
+              ),
               ),
             ),
 

@@ -1008,9 +1008,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       body: AppSkin.background(
         child: Column(
           children: [
-            // 消息列表
+            // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
             Expanded(
-              child: messagesAsync.when(
+              child: GestureDetector(
+                onTap: _dismissInputUi,
+                behavior: HitTestBehavior.opaque,
+                child: messagesAsync.when(
                 data: (messages) {
                   if (messages.isEmpty) {
                     return Center(
@@ -1059,6 +1062,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
 
@@ -1148,7 +1152,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     ),
                     maxLines: null,
                     textInputAction: TextInputAction.send,
-                    onTapOutside: (_) => _dismissInputUi(),
                     onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
