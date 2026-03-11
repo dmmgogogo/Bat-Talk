@@ -118,6 +118,164 @@ nav .wrap{
 
 .proto span{color:var(--accent)}
 
+/* ── Download Buttons ── */
+.download-btns{
+  display:flex;
+  gap:12px;
+  margin-top:28px;
+  flex-wrap:wrap;
+}
+
+.download-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:10px 20px;
+  border-radius:6px;
+  font-size:14px;
+  font-weight:500;
+  letter-spacing:.2px;
+  transition:opacity .15s, transform .15s;
+  text-decoration:none;
+}
+
+.download-btn:hover{
+  opacity:.85;
+  transform:translateY(-1px);
+  color:inherit;
+}
+
+.download-btn-ios{
+  background:var(--bg-card);
+  border:1px solid var(--border);
+  color:var(--heading);
+}
+
+.download-btn-android{
+  background:var(--accent-dim);
+  border:1px solid var(--accent-dim);
+  color:var(--accent);
+}
+
+/* ── Nav Download Link ── */
+.nav-download{
+  color:var(--accent) !important;
+  font-weight:500;
+}
+.nav-download:hover{color:var(--link-hover) !important}
+
+/* ── Download Modal ── */
+.modal-overlay{
+  display:none;
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,.7);
+  backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px);
+  z-index:200;
+  align-items:center;
+  justify-content:center;
+  padding:24px;
+}
+.modal-overlay.modal-visible{display:flex}
+
+.modal-box{
+  background:var(--bg-surface);
+  border:1px solid var(--border);
+  border-radius:10px;
+  width:100%;
+  max-width:360px;
+  overflow:hidden;
+  animation:modal-in .18s ease;
+}
+
+@keyframes modal-in{
+  from{opacity:0;transform:scale(.96) translateY(8px)}
+  to{opacity:1;transform:scale(1) translateY(0)}
+}
+
+.modal-header{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding:16px 20px;
+  border-bottom:1px solid var(--border);
+}
+
+.modal-title{
+  font-size:14px;
+  font-weight:600;
+  color:var(--heading);
+  letter-spacing:.2px;
+}
+
+.modal-close{
+  background:none;
+  border:none;
+  color:var(--text-muted);
+  font-size:20px;
+  cursor:pointer;
+  line-height:1;
+  padding:0 2px;
+  transition:color .15s;
+}
+.modal-close:hover{color:var(--heading)}
+
+.modal-body{
+  padding:12px;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+
+.modal-dl-item{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  padding:14px 16px;
+  border-radius:8px;
+  border:1px solid var(--border);
+  text-decoration:none;
+  transition:background .15s, border-color .15s;
+  background:var(--bg-card);
+}
+.modal-dl-item:hover{
+  background:#1c1c1c;
+  border-color:#333;
+  color:inherit;
+}
+
+.modal-dl-icon{
+  width:44px;
+  height:44px;
+  border-radius:10px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-shrink:0;
+}
+.modal-dl-icon-ios{background:#1a1a2e;color:#b0b8ff}
+.modal-dl-icon-android{background:#1a2e1a;color:var(--accent)}
+
+.modal-dl-info{flex:1}
+
+.modal-dl-name{
+  font-size:14px;
+  font-weight:500;
+  color:var(--heading);
+  margin-bottom:3px;
+}
+
+.modal-dl-desc{
+  font-size:12px;
+  color:var(--text-muted);
+}
+
+.modal-dl-arrow{
+  color:var(--text-dim);
+  flex-shrink:0;
+}
+
 /* ── Principles ── */
 .principles{
   max-width:720px;
@@ -338,4 +496,6 @@ footer p{
   .nav-links{gap:16px}
   .doc{padding:40px 16px 60px}
   footer .wrap{flex-direction:column;text-align:center}
+  .download-btns{flex-direction:column}
+  .download-btn{justify-content:center}
 }
