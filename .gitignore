@@ -129,3 +129,4 @@ backend/deploy_prod.sh
 frontend/android/app/google-services.json
 frontend/bat-talk-production.apk
 *.apk
+/node_modules
