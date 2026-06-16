@@ -379,27 +379,40 @@ func (c *FriendController) GetFriendList() {
 
 	logs.Debug("userID: %d, friendships: %v", userID, json.String(friendships))
 
+	// 批量获取用户信息与最后在线时间，避免逐个查询的 N+1
+	friendIDs := make([]int64, 0, len(friendships))
+	for _, friend := range friendships {
+		friendIDs = append(friendIDs, friend.FriendID)
+	}
+	userMap, err := auth.GetUsersByIDs(friendIDs)
+	if err != nil {
+		logs.Error("[FriendController] 批量获取好友用户信息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取好友列表失败")
+		return
+	}
+	lastSeenMap, err := auth.GetUsersLastSeenAt(friendIDs)
+	if err != nil {
+		// 非致命：last_seen 缺失不影响列表展示
+		logs.Error("[FriendController] 批量获取最后在线时间失败: %v", err)
+		lastSeenMap = map[int64]*time.Time{}
+	}
+
 	// 组装返回数据，包含用户信息（含昵称、头像）
 	var result []map[string]interface{}
 	for _, friend := range friendships {
-		user, err := auth.GetUserByID(friend.FriendID)
 		username := ""
 		nickname := ""
 		avatar := ""
-		if err == nil && user != nil {
+		if user, ok := userMap[friend.FriendID]; ok && user != nil {
 			username = user.Username
-			if user.Nickname != "" {
-				nickname = user.Nickname
-			}
-			if user.AvatarURL != "" {
-				avatar = user.AvatarURL
-			}
+			nickname = user.Nickname
+			avatar = user.AvatarURL
 		} else {
 			username, _ = social.GetUsernameByID(friend.FriendID)
 		}
 
 		var lastSeenAt int64
-		if ts := auth.GetUserLastSeenAt(friend.FriendID); ts != nil {
+		if ts, ok := lastSeenMap[friend.FriendID]; ok && ts != nil {
 			lastSeenAt = ts.Unix()
 		}
 
@@ -445,21 +458,28 @@ func (c *FriendController) GetPendingRequests() {
 
 	logs.Debug("userID: %d, requests: %v", userID, json.String(requests))
 
+	// 批量获取请求发起方用户信息，避免逐个查询的 N+1
+	requestIDs := make([]int64, 0, len(requests))
+	for _, req := range requests {
+		requestIDs = append(requestIDs, req.FriendID)
+	}
+	userMap, err := auth.GetUsersByIDs(requestIDs)
+	if err != nil {
+		logs.Error("[FriendController] 批量获取好友请求用户信息失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取好友请求失败")
+		return
+	}
+
 	// 组装返回数据，包含用户信息（含昵称、头像）
 	var result []map[string]interface{}
 	for _, req := range requests {
-		user, err := auth.GetUserByID(req.FriendID)
 		username := ""
 		nickname := ""
 		avatar := ""
-		if err == nil && user != nil {
+		if user, ok := userMap[req.FriendID]; ok && user != nil {
 			username = user.Username
-			if user.Nickname != "" {
-				nickname = user.Nickname
-			}
-			if user.AvatarURL != "" {
-				avatar = user.AvatarURL
-			}
+			nickname = user.Nickname
+			avatar = user.AvatarURL
 		} else {
 			username, _ = social.GetUsernameByID(req.FriendID)
 		}

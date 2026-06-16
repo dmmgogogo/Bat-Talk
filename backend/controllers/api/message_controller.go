@@ -126,9 +126,11 @@ func (c *MessageController) SendMessage() {
 		return
 	}
 
-	// 更新会话的最后活跃时间
+	// 更新会话的最后活跃时间（best-effort：消息已入库，时间戳更新失败不影响发送）
 	updateConvQuery := `UPDATE conversations SET updated_at = ? WHERE id = ?`
-	dbase.Orm().Raw(updateConvQuery, time.Now(), conversationID)
+	if _, err := dbase.Orm().Raw(updateConvQuery, time.Now(), conversationID).Exec(); err != nil {
+		logs.Error("[SendMessage]Failed to update conversation updated_at: %v", err)
+	}
 
 	// 通过 WebSocket 实时推送给接收方
 	go func() {
@@ -233,6 +235,8 @@ func (c *MessageController) GetConversations() {
 		ContactAvatar      string    `orm:"column(contact_avatar)"`
 		UpdatedAt          time.Time `orm:"column(updated_at)"`
 		UnreadCount        int       `orm:"column(unread_count)"`
+		LastMessage        string    `orm:"column(last_message)"`
+		LastMessageType    int       `orm:"column(last_message_type)"`
 	}
 
 	// 查询会话列表
@@ -244,10 +248,16 @@ func (c *MessageController) GetConversations() {
 			COALESCE(NULLIF(u.nickname, ''), u.username) as contact_display_name,
 			u.avatar_url as contact_avatar,
 			c.updated_at,
-			(SELECT COUNT(*) FROM messages m 
-			 WHERE m.conversation_id = c.id 
-			 AND m.to_user_id = ? 
-			 AND m.read_at IS NULL) as unread_count
+			(SELECT COUNT(*) FROM messages m
+			 WHERE m.conversation_id = c.id
+			 AND m.to_user_id = ?
+			 AND m.read_at IS NULL) as unread_count,
+			(SELECT m2.ciphertext FROM messages m2
+			 WHERE m2.conversation_id = c.id
+			 ORDER BY m2.created_at DESC LIMIT 1) as last_message,
+			(SELECT m2.message_type FROM messages m2
+			 WHERE m2.conversation_id = c.id
+			 ORDER BY m2.created_at DESC LIMIT 1) as last_message_type
 		FROM conversations c
 		LEFT JOIN users u ON (
 			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
@@ -276,22 +286,8 @@ func (c *MessageController) GetConversations() {
 			ContactAvatar:      row.ContactAvatar,
 			LastActiveAt:       row.UpdatedAt.Unix(),
 			UnreadCount:        row.UnreadCount,
-		}
-
-		// 获取最后一条消息
-		lastMessageQuery := `
-			SELECT ciphertext, message_type
-			FROM messages
-			WHERE conversation_id = ?
-			ORDER BY created_at DESC
-			LIMIT 1
-		`
-		var encryptedContent string
-		var messageType int
-		err = dbase.Orm().Raw(lastMessageQuery, item.ConversationID).QueryRow(&encryptedContent, &messageType)
-		if err == nil {
-			item.LastMessage = encryptedContent
-			item.LastMessageType = messageType
+			LastMessage:        row.LastMessage,
+			LastMessageType:    row.LastMessageType,
 		}
 
 		conversations = append(conversations, item)

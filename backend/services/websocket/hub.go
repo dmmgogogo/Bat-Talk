@@ -201,6 +201,25 @@ func (h *Hub) removeOldestDevice(userID int64) {
 	}
 }
 
+// snapshotDevices 持读锁复制指定用户的在线设备为切片，调用方在锁外遍历该切片。
+// 避免"解锁后再遍历共享设备 map"——后者会与 register/unregister 的写操作并发，
+// 触发 Go runtime 致命错误 "concurrent map iteration and map write"（不可 recover，整进程崩溃）。
+func (h *Hub) snapshotDevices(userID int64) []*Client {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+
+	devices, online := h.clients[userID]
+	if !online || len(devices) == 0 {
+		return nil
+	}
+
+	clients := make([]*Client, 0, len(devices))
+	for _, c := range devices {
+		clients = append(clients, c)
+	}
+	return clients
+}
+
 // handleMessage 处理消息（不解密，只转发）
 func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 	// 更新统计
@@ -230,17 +249,15 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 		return
 	}
 
-	// 4. 查找接收方
-	h.clientsMu.RLock()
-	recipientDevices, online := h.clients[msg.ToUserID]
-	h.clientsMu.RUnlock()
+	// 4. 查找接收方（快照设备列表，避免解锁后遍历共享 map 触发并发读写）
+	recipients := h.snapshotDevices(msg.ToUserID)
 
-	if online && len(recipientDevices) > 0 {
+	if len(recipients) > 0 {
 		// 接收方在线 - 直接转发（密文）
 		sent := false
-		for deviceID, recipientClient := range recipientDevices {
+		for _, recipientClient := range recipients {
 			// 如果指定了设备，只发给该设备
-			if msg.ToDeviceID != "" && deviceID != msg.ToDeviceID {
+			if msg.ToDeviceID != "" && recipientClient.deviceID != msg.ToDeviceID {
 				continue
 			}
 
@@ -275,29 +292,17 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 
 // handleReceipt 处理已读/送达回执
 func (h *Hub) handleReceipt(client *Client, msg *WebSocketMessage) {
-	// 转发回执给发送方
-	h.clientsMu.RLock()
-	recipientDevices, online := h.clients[msg.ToUserID]
-	h.clientsMu.RUnlock()
-
-	if online {
-		for _, recipientClient := range recipientDevices {
-			recipientClient.Send(msg)
-		}
+	// 转发回执给发送方（快照设备列表，锁外遍历）
+	for _, recipientClient := range h.snapshotDevices(msg.ToUserID) {
+		recipientClient.Send(msg)
 	}
 }
 
 // handleTyping 处理正在输入状态
 func (h *Hub) handleTyping(client *Client, msg *WebSocketMessage) {
-	// 直接转发给接收方（实时状态）
-	h.clientsMu.RLock()
-	recipientDevices, online := h.clients[msg.ToUserID]
-	h.clientsMu.RUnlock()
-
-	if online {
-		for _, recipientClient := range recipientDevices {
-			recipientClient.Send(msg)
-		}
+	// 直接转发给接收方（实时状态，快照设备列表，锁外遍历）
+	for _, recipientClient := range h.snapshotDevices(msg.ToUserID) {
+		recipientClient.Send(msg)
 	}
 }
 
@@ -329,15 +334,13 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 		)
 	}
 
-	// 查找接收方
-	h.clientsMu.RLock()
-	recipientDevices, online := h.clients[msg.ToUserID]
-	h.clientsMu.RUnlock()
+	// 查找接收方（快照设备列表，避免解锁后遍历共享 map 触发并发读写）
+	recipients := h.snapshotDevices(msg.ToUserID)
 
-	if online && len(recipientDevices) > 0 {
+	if len(recipients) > 0 {
 		// 接收方在线，转发信令到所有设备
 		sent := false
-		for _, recipientClient := range recipientDevices {
+		for _, recipientClient := range recipients {
 			if recipientClient.Send(msg) {
 				sent = true
 			}
@@ -388,7 +391,7 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 	}
 	// 其他离线信令（answer/ICE/reject 等）直接丢弃
 
-	logs.Debug("[WebSocket Hub] 通话信令: type=%s, from=%d, to=%d, online=%v", msg.Type, msg.FromUserID, msg.ToUserID, online)
+	logs.Debug("[WebSocket Hub] 通话信令: type=%s, from=%d, to=%d, online=%v", msg.Type, msg.FromUserID, msg.ToUserID, len(recipients) > 0)
 }
 
 // expirePendingCall 暂存来电超时，通知发起方对方不可达
@@ -406,20 +409,14 @@ func (h *Hub) expirePendingCall(toUserID int64, callerClient *Client) {
 
 	logs.Info("[WebSocket Hub] 暂存来电超时: caller=%d, to=%d", pc.CallerID, toUserID)
 
-	// 通知发起方：对方离线/未接听
-	h.clientsMu.RLock()
-	callerDevices, callerOnline := h.clients[pc.CallerID]
-	h.clientsMu.RUnlock()
-
-	if callerOnline {
-		for _, c := range callerDevices {
-			c.Send(&WebSocketMessage{
-				Type:      MessageTypeCallBusy,
-				ToUserID:  pc.CallerID,
-				Timestamp: time.Now().Unix(),
-				Metadata:  map[string]interface{}{"reason": "offline"},
-			})
-		}
+	// 通知发起方：对方离线/未接听（快照设备列表，锁外遍历）
+	for _, c := range h.snapshotDevices(pc.CallerID) {
+		c.Send(&WebSocketMessage{
+			Type:      MessageTypeCallBusy,
+			ToUserID:  pc.CallerID,
+			Timestamp: time.Now().Unix(),
+			Metadata:  map[string]interface{}{"reason": "offline"},
+		})
 	}
 }
 
@@ -453,20 +450,14 @@ func (h *Hub) deliverPendingCall(client *Client) {
 	if client.Send(pc.Offer) {
 		logs.Info("[WebSocket Hub] 暂存来电已投递: from=%d, to=%d", pc.CallerID, client.userID)
 	} else {
-		// 投递失败，通知发起方
-		h.clientsMu.RLock()
-		callerDevices, callerOnline := h.clients[pc.CallerID]
-		h.clientsMu.RUnlock()
-
-		if callerOnline {
-			for _, c := range callerDevices {
-				c.Send(&WebSocketMessage{
-					Type:      MessageTypeCallBusy,
-					ToUserID:  pc.CallerID,
-					Timestamp: time.Now().Unix(),
-					Metadata:  map[string]interface{}{"reason": "offline"},
-				})
-			}
+		// 投递失败，通知发起方（快照设备列表，锁外遍历）
+		for _, c := range h.snapshotDevices(pc.CallerID) {
+			c.Send(&WebSocketMessage{
+				Type:      MessageTypeCallBusy,
+				ToUserID:  pc.CallerID,
+				Timestamp: time.Now().Unix(),
+				Metadata:  map[string]interface{}{"reason": "offline"},
+			})
 		}
 	}
 }

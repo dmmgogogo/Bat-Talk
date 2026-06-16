@@ -15,7 +15,18 @@ class AudioService {
   final Logger _logger = createLogger();
   static final AudioService _instance = AudioService._internal();
   factory AudioService() => _instance;
-  AudioService._internal();
+  AudioService._internal() {
+    // 单例持久监听播放完成事件（仅订阅一次，避免每次播放都新增 listener 导致泄漏）
+    _playerStateSub = _player.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed) {
+        final finished = _currentPlayingUrl;
+        _currentPlayingUrl = null;
+        if (finished != null) {
+          _playStateController.add(AudioPlayState(url: finished, isPlaying: false));
+        }
+      }
+    });
+  }
 
   // 录音器
   final AudioRecorder _recorder = AudioRecorder();
@@ -30,6 +41,7 @@ class AudioService {
 
   // 播放状态
   String? _currentPlayingUrl;
+  StreamSubscription<PlayerState>? _playerStateSub;
 
   // 流控制器
   final _recordDurationController = StreamController<int>.broadcast();
@@ -190,16 +202,7 @@ class AudioService {
 
       await _player.setUrl(url);
       _player.play();
-
-      // 监听播放完成
-      _player.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          _currentPlayingUrl = null;
-          _playStateController.add(
-            AudioPlayState(url: url, isPlaying: false),
-          );
-        }
-      });
+      // 播放完成由单例持久监听器处理（见 _internal 构造函数）
     } catch (e) {
       _logger.e('播放语音失败', error: e);
       _currentPlayingUrl = null;
@@ -283,16 +286,7 @@ class AudioService {
       }
 
       _player.play();
-
-      // 监听播放完成
-      _player.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          _currentPlayingUrl = null;
-          _playStateController.add(
-            AudioPlayState(url: originalUrl, isPlaying: false),
-          );
-        }
-      });
+      // 播放完成由单例持久监听器处理（见 _internal 构造函数）
     } catch (e) {
       _logger.e('播放加密语音失败', error: e);
       _currentPlayingUrl = null;
@@ -316,6 +310,7 @@ class AudioService {
   /// 释放资源
   void dispose() {
     _durationTimer?.cancel();
+    _playerStateSub?.cancel();
     _recorder.dispose();
     _player.dispose();
     _recordDurationController.close();

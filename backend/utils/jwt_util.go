@@ -2,12 +2,40 @@ package utils
 
 import (
 	"errors"
+	"os"
 	"time"
 
+	"github.com/beego/beego/v2/core/logs"
+	"github.com/beego/beego/v2/server/web"
 	"github.com/golang-jwt/jwt/v4"
 )
 
-var jwtSecret = []byte("your-secret-key-change-this-in-production")
+// jwtSecret JWT 签名密钥，由 InitJWTSecret() 在启动时从环境变量/配置加载。
+// 未初始化前为 nil，签名/校验会失败（fail-closed）。
+var jwtSecret []byte
+
+// placeholderSecret 占位密钥，检测到时视为"未配置"，拒绝启动。
+const placeholderSecret = "your-secret-key-change-this-in-production"
+
+// InitJWTSecret 从环境变量 JWT_SECRET 或 app.conf 的 jwt_secret 加载签名密钥。
+// 优先级：环境变量 > 配置文件。未配置或仍为占位值时直接 panic，拒绝以不安全状态启动。
+// 必须在 main() 早期、web.Run() 之前调用。
+func InitJWTSecret() {
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		secret, _ = web.AppConfig.String("jwt_secret")
+	}
+
+	if secret == "" || secret == placeholderSecret {
+		logs.Emergency("JWT secret 未配置：请设置环境变量 JWT_SECRET 或 conf/app.conf 的 jwt_secret（强随机值，≥32 字节）")
+		panic("missing or insecure JWT secret")
+	}
+	if len(secret) < 32 {
+		logs.Warn("JWT secret 长度不足 32 字节，安全性偏弱，建议使用更长的随机密钥")
+	}
+
+	jwtSecret = []byte(secret)
+}
 
 const (
 	// AccessTokenTTL 访问令牌有效期（前端当前未实现 refresh 流程，故适当延长）
@@ -25,6 +53,9 @@ type Claims struct {
 
 // GenerateToken 生成 JWT token
 func GenerateToken(userID int64, deviceID string) (string, error) {
+	if len(jwtSecret) == 0 {
+		return "", errors.New("jwt secret not initialized")
+	}
 	expirationTime := time.Now().Add(AccessTokenTTL)
 	claims := &Claims{
 		UserID:   userID,
@@ -41,6 +72,9 @@ func GenerateToken(userID int64, deviceID string) (string, error) {
 
 // GenerateRefreshToken 生成刷新 token
 func GenerateRefreshToken(userID int64, deviceID string) (string, error) {
+	if len(jwtSecret) == 0 {
+		return "", errors.New("jwt secret not initialized")
+	}
 	expirationTime := time.Now().Add(RefreshTokenTTL)
 	claims := &Claims{
 		UserID:   userID,

@@ -8,6 +8,7 @@ import (
 	"secure-chat/services"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
+	"secure-chat/utils"
 
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/beego/beego/v2/server/web"
@@ -19,6 +20,10 @@ import (
 func main() {
 	// 初始化
 	initLogger()
+
+	// 加载 JWT 签名密钥（未配置则拒绝启动）
+	utils.InitJWTSecret()
+
 	initLocales()
 	initStaticFiles()
 

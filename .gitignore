@@ -108,6 +108,9 @@ frontend/coverage/
 backend/conf/android/*.json
 backend/conf/ios/*.p8
 
+# App config with secrets (use app.example.conf as template; real config stays local)
+backend/conf/app.conf
+
 # Docker
 *.pid
 

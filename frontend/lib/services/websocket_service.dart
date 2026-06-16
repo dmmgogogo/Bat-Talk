@@ -110,6 +110,7 @@ class WebSocketService {
   WebSocketService._internal();
 
   WebSocketChannel? _channel;
+  StreamSubscription? _streamSub;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
   bool _isConnected = false;
@@ -169,8 +170,9 @@ class WebSocketService {
 
       _channel = WebSocketChannel.connect(Uri.parse(url));
 
-      // 监听消息
-      _channel!.stream.listen(
+      // 监听消息（保存订阅；先取消上一次连接遗留的订阅，避免重连时监听器叠加）
+      _streamSub?.cancel();
+      _streamSub = _channel!.stream.listen(
         _onMessage,
         onError: _onError,
         onDone: _onDone,
@@ -335,6 +337,8 @@ class WebSocketService {
   void _cleanup() {
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
+    _streamSub?.cancel();
+    _streamSub = null;
     _channel?.sink.close();
     _channel = null;
     _isConnected = false;

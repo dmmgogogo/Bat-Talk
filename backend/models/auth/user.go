@@ -122,6 +122,80 @@ func GetUserByID(userID int64) (*User, error) {
 	return user, nil
 }
 
+// GetUsersByIDs 批量获取用户，返回 id -> User 映射。
+// 用于消除"循环里逐个 GetUserByID"的 N+1。与 GetUserByID 一致，包含软删除用户（其行已匿名化）。
+func GetUsersByIDs(ids []int64) (map[int64]*User, error) {
+	result := make(map[int64]*User, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	o := orm.NewOrm()
+	var users []*User
+	_, err := o.QueryTable(new(User).TableName()).
+		Filter("id__in", ids).
+		All(&users)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, u := range users {
+		result[u.ID] = u
+	}
+	return result, nil
+}
+
+// GetUsersLastSeenAt 批量获取用户最后在线时间，语义与单条版 GetUserLastSeenAt 一致：
+// 优先取 devices 表 MAX(last_seen_at)，无设备记录则回退 users.last_login_at。
+// 返回 id -> *time.Time；两者都为空的用户不在 map 中。用于消除好友/成员列表的 N+1。
+func GetUsersLastSeenAt(ids []int64) (map[int64]*time.Time, error) {
+	result := make(map[int64]*time.Time, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+
+	placeholders := make([]string, len(ids))
+	idArgs := make([]interface{}, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		idArgs[i] = id
+	}
+	inClause := strings.Join(placeholders, ",")
+
+	type Row struct {
+		UserID   int64      `orm:"column(user_id)"`
+		LastSeen *time.Time `orm:"column(last_seen)"`
+	}
+	// LEFT JOIN devices 聚合 + COALESCE 回退 last_login_at，保持与 GetUserLastSeenAt 相同的两级兜底
+	query := fmt.Sprintf(`
+		SELECT u.id AS user_id,
+		       COALESCE(d.last_seen, u.last_login_at) AS last_seen
+		FROM users u
+		LEFT JOIN (
+			SELECT user_id, MAX(last_seen_at) AS last_seen
+			FROM devices
+			WHERE user_id IN (%s)
+			GROUP BY user_id
+		) d ON d.user_id = u.id
+		WHERE u.id IN (%s)`, inClause, inClause)
+
+	// IN 子句出现两次（内层 devices 与外层 users），参数需重复一遍
+	args := append(append([]interface{}{}, idArgs...), idArgs...)
+
+	var rows []Row
+	_, err := orm.NewOrm().Raw(query, args...).QueryRows(&rows)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, r := range rows {
+		if r.LastSeen != nil {
+			result[r.UserID] = r.LastSeen
+		}
+	}
+	return result, nil
+}
+
 // GetUserByPhoneNumber 根据手机号获取用户
 func GetUserByPhoneNumber(phoneNumber string) (*User, error) {
 	o := orm.NewOrm()
