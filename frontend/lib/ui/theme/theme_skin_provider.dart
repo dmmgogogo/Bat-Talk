@@ -3,9 +3,9 @@ import 'package:hive/hive.dart';
 import '../../config/app_config.dart';
 
 enum AppThemeSkin {
-  classic,
-  darkTech,
-  stellarGray,
+  modernBusiness,
+  cream,
+  graphitePurple,
 }
 
 class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
@@ -16,17 +16,14 @@ class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
   static AppThemeSkin _readInitialSkin() {
     final box = Hive.box(AppConfig.settingsBox);
     final raw = box.get(_skinKey) as String?;
-    if (raw == AppThemeSkin.darkTech.name) {
-      return AppThemeSkin.darkTech;
+    // 仅识别当前在用的三套皮肤；老版本已删除的皮肤
+    // （classic / darkTech / stellarGray）在持久化中残留时一律降级到默认，
+    // 避免读到无效枚举后崩溃。
+    for (final skin in AppThemeSkin.values) {
+      if (raw == skin.name) return skin;
     }
-    if (raw == AppThemeSkin.classic.name) {
-      return AppThemeSkin.classic;
-    }
-    if (raw == AppThemeSkin.stellarGray.name) {
-      return AppThemeSkin.stellarGray;
-    }
-    // 首次启动默认使用暗色科技风
-    return AppThemeSkin.darkTech;
+    // 首次启动 / 老皮肤降级：默认使用极简商务风
+    return AppThemeSkin.modernBusiness;
   }
 
   Future<void> setSkin(AppThemeSkin skin) async {

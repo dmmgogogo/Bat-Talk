@@ -357,29 +357,47 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required List<Widget> children,
   }) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (title.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            padding: const EdgeInsets.only(left: 12, bottom: 8),
             child: Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+              title.toUpperCase(),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: cs.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.6,
               ),
             ),
           ),
         ],
-        for (int i = 0; i < children.length; i++) ...[
-          children[i],
-          if (i < children.length - 1)
-            Divider(
-              height: 1,
-              thickness: 0.5,
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.3),
+        Container(
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: cs.outlineVariant.withValues(alpha: 0.5),
             ),
-        ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (int i = 0; i < children.length; i++) ...[
+                children[i],
+                if (i < children.length - 1)
+                  Divider(
+                    height: 0.5,
+                    thickness: 0.5,
+                    indent: 52,
+                    color: cs.outlineVariant.withValues(alpha: 0.5),
+                  ),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -393,17 +411,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     VoidCallback? onTap,
     String? trailingLabel,
   }) {
+    final cs = theme.colorScheme;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
           children: [
             Icon(
               icon,
               size: 20,
-              color: theme.colorScheme.primary,
+              color: cs.onSurfaceVariant,
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -413,22 +431,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   Text(
                     label,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: cs.onSurfaceVariant,
+                      fontSize: 12,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 3),
                   Row(
                     children: [
-                      Text(
-                        value,
-                        style: theme.textTheme.bodyLarge,
+                      Flexible(
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                       ),
                       if (onTap != null && trailingLabel != null) ...[
                         const SizedBox(width: 10),
                         Text(
                           trailingLabel,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary,
+                            color: cs.primary,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
@@ -440,7 +466,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             if (onTap != null && trailingLabel == null)
               Icon(
                 Icons.chevron_right,
-                color: theme.colorScheme.onSurfaceVariant,
+                size: 20,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.5),
               ),
           ],
         ),
@@ -457,10 +484,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required ValueChanged<bool> onChanged,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: theme.colorScheme.primary),
+          Icon(icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
@@ -470,6 +497,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   label,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 12,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -650,12 +678,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   String _skinLabel(AppThemeSkin skin, AppText text) {
     switch (skin) {
-      case AppThemeSkin.classic:
-        return text.t('theme_classic');
-      case AppThemeSkin.darkTech:
-        return text.t('theme_dark_tech');
-      case AppThemeSkin.stellarGray:
-        return text.t('theme_stellar_gray');
+      case AppThemeSkin.modernBusiness:
+        return text.t('theme_modern_business');
+      case AppThemeSkin.cream:
+        return text.t('theme_cream');
+      case AppThemeSkin.graphitePurple:
+        return text.t('theme_graphite_purple');
     }
   }
 
@@ -667,21 +695,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.classic,
+              value: AppThemeSkin.modernBusiness,
               groupValue: currentSkin,
-              title: Text(text.t('theme_classic')),
+              title: Text(text.t('theme_modern_business')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
             RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.darkTech,
+              value: AppThemeSkin.cream,
               groupValue: currentSkin,
-              title: Text(text.t('theme_dark_tech')),
+              title: Text(text.t('theme_cream')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
             RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.stellarGray,
+              value: AppThemeSkin.graphitePurple,
               groupValue: currentSkin,
-              title: Text(text.t('theme_stellar_gray')),
+              title: Text(text.t('theme_graphite_purple')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
           ],

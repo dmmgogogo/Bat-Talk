@@ -335,6 +335,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           preview = text.t('preview_video');
         } else if (msgType == AppConfig.messageTypeAudio) {
           preview = text.t('preview_audio');
+        } else if (msgType == AppConfig.messageTypeCall) {
+          // 通话记录：内容是加密 JSON（duration/reason），不可作为文本预览
+          preview = text.t('preview_call');
         } else {
           // 文本消息，尝试解密获取预览
           preview = text.t('preview_new_message');

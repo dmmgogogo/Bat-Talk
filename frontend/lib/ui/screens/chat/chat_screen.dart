@@ -1231,9 +1231,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
+            color: Colors.black.withValues(
+              alpha: theme.brightness == Brightness.dark ? 0.28 : 0.08,
+            ),
             offset: const Offset(0, -2),
-            blurRadius: 18,
+            blurRadius: 14,
           ),
         ],
       ),
@@ -1744,7 +1746,7 @@ class _AttachmentOption extends StatelessWidget {
 
 // ============= 消息气泡组件 =============
 
-class _MessageBubble extends StatelessWidget {
+class _MessageBubble extends StatefulWidget {
   final Message message;
   final bool isMine;
   final String Function(int) formatTime;
@@ -1767,11 +1769,49 @@ class _MessageBubble extends StatelessWidget {
     this.onLongPress,
   });
 
+  @override
+  State<_MessageBubble> createState() => _MessageBubbleState();
+}
+
+class _MessageBubbleState extends State<_MessageBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _animCtrl;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _animCtrl = AnimationController(
+      duration: const Duration(milliseconds: 200),
+      vsync: this,
+    );
+    _opacity = CurvedAnimation(parent: _animCtrl, curve: Curves.easeOut);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.15),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutCubic));
+
+    final ageMs = DateTime.now().millisecondsSinceEpoch -
+        widget.message.sentAt * 1000;
+    if (ageMs < 3000) {
+      _animCtrl.forward();
+    } else {
+      _animCtrl.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _animCtrl.dispose();
+    super.dispose();
+  }
+
   /// 解析媒体消息的 JSON payload
   Map<String, dynamic>? _parseMediaPayload() {
-    if (message.decryptedContent == null) return null;
+    if (widget.message.decryptedContent == null) return null;
     try {
-      return jsonDecode(message.decryptedContent!) as Map<String, dynamic>;
+      return jsonDecode(widget.message.decryptedContent!) as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
@@ -1784,21 +1824,59 @@ class _MessageBubble extends StatelessWidget {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  BorderRadius get _bubbleBorderRadius => BorderRadius.only(
-        topLeft: const Radius.circular(18),
-        topRight: const Radius.circular(18),
-        bottomLeft: Radius.circular(isMine ? 18 : 6),
-        bottomRight: Radius.circular(isMine ? 6 : 18),
-      );
+  BorderRadius _bubbleBorderRadius([ChatBubbleMeta? meta]) {
+    final r = meta?.bubbleRadius ?? 18.0;
+    final t = meta?.tailRadius ?? 6.0;
+    return BorderRadius.only(
+      topLeft: Radius.circular(r),
+      topRight: Radius.circular(r),
+      bottomLeft: Radius.circular(widget.isMine ? r : t),
+      bottomRight: Radius.circular(widget.isMine ? t : r),
+    );
+  }
 
   _BubbleTheme _bubbleTheme(ThemeData theme) {
-    if (isMine) {
+    final meta = theme.extension<ChatBubbleMeta>();
+    if (meta != null) {
+      if (widget.isMine) {
+        return _BubbleTheme(
+          decoration: BoxDecoration(
+            color: meta.sentBgColor,
+            borderRadius: _bubbleBorderRadius(meta),
+            boxShadow: meta.sentShadow,
+          ),
+          textColor: meta.sentTextColor,
+          secondaryTextColor: meta.sentMetaColor,
+          metaColor: meta.sentMetaColor,
+          statusActiveColor: meta.sentTextColor.withValues(alpha: 0.9),
+          iconTint: meta.sentTextColor,
+        );
+      }
+      return _BubbleTheme(
+        decoration: BoxDecoration(
+          color: meta.receivedBgColor,
+          border: meta.receivedBorderColor != null
+              ? Border.all(
+                  color: meta.receivedBorderColor!,
+                  width: 0.8,
+                )
+              : null,
+          borderRadius: _bubbleBorderRadius(meta),
+          boxShadow: meta.receivedShadow,
+        ),
+        textColor: meta.receivedTextColor,
+        secondaryTextColor: meta.receivedMetaColor,
+        metaColor: meta.receivedMetaColor,
+        statusActiveColor: meta.receivedTextColor.withValues(alpha: 0.9),
+        iconTint: meta.receivedTextColor,
+      );
+    }
+
+    if (widget.isMine) {
       return _BubbleTheme(
         decoration: BoxDecoration(
           color: const Color(0xFF9FE870),
-          border: Border.all(
-            color: const Color(0xFF86CF5A),
-          ),
+          border: Border.all(color: const Color(0xFF86CF5A)),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.10),
@@ -1806,7 +1884,7 @@ class _MessageBubble extends StatelessWidget {
               offset: const Offset(0, 4),
             ),
           ],
-          borderRadius: _bubbleBorderRadius,
+          borderRadius: _bubbleBorderRadius(),
         ),
         textColor: Colors.black,
         secondaryTextColor: Colors.black.withValues(alpha: 0.62),
@@ -1819,9 +1897,7 @@ class _MessageBubble extends StatelessWidget {
     return _BubbleTheme(
       decoration: BoxDecoration(
         color: const Color(0xFFF7F7F7),
-        border: Border.all(
-          color: const Color(0xFFD9D9D9),
-        ),
+        border: Border.all(color: const Color(0xFFD9D9D9)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.08),
@@ -1829,7 +1905,7 @@ class _MessageBubble extends StatelessWidget {
             offset: const Offset(0, 3),
           ),
         ],
-        borderRadius: _bubbleBorderRadius,
+        borderRadius: _bubbleBorderRadius(),
       ),
       textColor: Colors.black,
       secondaryTextColor: Colors.black.withValues(alpha: 0.62),
@@ -1841,28 +1917,37 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        mainAxisAlignment:
-            isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
-        children: [
-          Flexible(
-            child: GestureDetector(
-              onLongPress: () => onLongPress?.call(message, isMine),
-              child: Column(
-                crossAxisAlignment:
-                    isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 300),
-                    child: _buildContent(context, Theme.of(context)),
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            mainAxisAlignment: widget.isMine
+                ? MainAxisAlignment.end
+                : MainAxisAlignment.start,
+            children: [
+              Flexible(
+                child: GestureDetector(
+                  onLongPress: () =>
+                      widget.onLongPress?.call(widget.message, widget.isMine),
+                  child: Column(
+                    crossAxisAlignment: widget.isMine
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 300),
+                        child: _buildContent(context, Theme.of(context)),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1878,19 +1963,19 @@ class _MessageBubble extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(formatTime(message.sentAt), style: textStyle),
-        if (isMine) ...[
+        Text(widget.formatTime(widget.message.sentAt), style: textStyle),
+        if (widget.isMine) ...[
           const SizedBox(width: 4),
           Icon(
-            message.isRead
+            widget.message.isRead
                 ? Icons.done_all
-                : message.isDelivered
+                : widget.message.isDelivered
                     ? Icons.done_all
                     : Icons.done,
             size: 13,
             color: overlay
                 ? Colors.white
-                : message.isRead
+                : widget.message.isRead
                     ? bubbleTheme.statusActiveColor
                     : bubbleTheme.metaColor,
           ),
@@ -1900,7 +1985,7 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Widget _buildContent(BuildContext context, ThemeData theme) {
-    switch (message.messageType) {
+    switch (widget.message.messageType) {
       case AppConfig.messageTypeImage:
         return _buildImageContent(context, theme);
       case AppConfig.messageTypeFile:
@@ -1918,7 +2003,7 @@ class _MessageBubble extends StatelessWidget {
     final bubbleTheme = _bubbleTheme(theme);
     Map<String, dynamic>? callData;
     try {
-      final content = message.decryptedContent ?? '';
+      final content = widget.message.decryptedContent ?? '';
       if (content.isNotEmpty) {
         callData = jsonDecode(content) as Map<String, dynamic>;
       }
@@ -1933,23 +2018,23 @@ class _MessageBubble extends StatelessWidget {
     Color iconColor;
 
     if (connected) {
-      statusText = '${text.t('call_voice')} · ${_formatCallDuration(duration)}';
+      statusText = '${widget.text.t('call_voice')} · ${_formatCallDuration(duration)}';
       icon = Icons.call;
       iconColor = Colors.green;
     } else if (reason == 'rejected') {
-      statusText = text.t('call_record_rejected');
+      statusText = widget.text.t('call_record_rejected');
       icon = Icons.call_missed;
       iconColor = Colors.orange;
     } else if (reason == 'timeout') {
-      statusText = text.t('call_record_no_answer');
+      statusText = widget.text.t('call_record_no_answer');
       icon = Icons.call_missed;
       iconColor = Colors.orange;
     } else if (reason == 'busy') {
-      statusText = text.t('call_record_busy');
+      statusText = widget.text.t('call_record_busy');
       icon = Icons.phone_disabled;
       iconColor = Colors.orange;
     } else {
-      statusText = text.t('call_record_cancelled');
+      statusText = widget.text.t('call_record_cancelled');
       icon = Icons.call_end;
       iconColor = Colors.red;
     }
@@ -1962,7 +2047,7 @@ class _MessageBubble extends StatelessWidget {
         children: [
           Padding(
             padding: EdgeInsets.only(
-              right: isMine ? 58 : 46,
+              right: widget.isMine ? 58 : 46,
               bottom: 2,
             ),
             child: Row(
@@ -2007,7 +2092,7 @@ class _MessageBubble extends StatelessWidget {
   /// 文本消息气泡
   Widget _buildTextContent(BuildContext context, ThemeData theme) {
     final content =
-        message.decryptedContent ?? text.t('preview_encrypted_message');
+        widget.message.decryptedContent ?? widget.text.t('preview_encrypted_message');
     final bubbleTheme = _bubbleTheme(theme);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -2017,7 +2102,7 @@ class _MessageBubble extends StatelessWidget {
         children: [
           Padding(
             padding: EdgeInsets.only(
-              right: isMine ? 56 : 44,
+              right: widget.isMine ? 56 : 44,
               bottom: 2,
             ),
             child: Text(
@@ -2067,7 +2152,7 @@ class _MessageBubble extends StatelessWidget {
     return VoiceMessageBubble(
       audioUrl: rawUrl,
       duration: duration,
-      isMine: isMine,
+      isMine: widget.isMine,
       fileKey: payload?['file_key'] as String?,
       fileIv: payload?['file_iv'] as String?,
       decoration: _bubbleTheme(theme).decoration,
@@ -2095,7 +2180,7 @@ class _MessageBubble extends StatelessWidget {
           MaterialPageRoute(
             builder: (_) => ImageViewerScreen(
               imageUrl: rawUrl,
-              heroTag: 'img_${message.id}',
+              heroTag: 'img_${widget.message.id}',
               fileKey: fileKey,
               fileIv: fileIv,
             ),
@@ -2105,13 +2190,14 @@ class _MessageBubble extends StatelessWidget {
       child: Container(
         constraints: const BoxConstraints(maxWidth: 220, maxHeight: 300),
         decoration: BoxDecoration(
-          borderRadius: _bubbleBorderRadius,
+          borderRadius: _bubbleBorderRadius(
+              Theme.of(context).extension<ChatBubbleMeta>()),
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(
           children: [
             Hero(
-              tag: 'img_${message.id}',
+              tag: 'img_${widget.message.id}',
               child: EncryptedImage(
                 imageUrl: rawUrl,
                 fileKey: fileKey,
@@ -2135,7 +2221,7 @@ class _MessageBubble extends StatelessWidget {
                       Icon(Icons.broken_image,
                           color: theme.colorScheme.onSurfaceVariant),
                       const SizedBox(height: 4),
-                      Text(text.t('image_load_failed'),
+                      Text(widget.text.t('image_load_failed'),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           )),
@@ -2155,7 +2241,7 @@ class _MessageBubble extends StatelessWidget {
   Widget _buildFileContent(BuildContext context, ThemeData theme) {
     final payload = _parseMediaPayload();
     final bubbleTheme = _bubbleTheme(theme);
-    final name = payload?['name'] as String? ?? text.t('unknown_file');
+    final name = payload?['name'] as String? ?? widget.text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
     final fileKey = payload?['file_key'] as String?;
@@ -2163,9 +2249,9 @@ class _MessageBubble extends StatelessWidget {
 
     return GestureDetector(
       onTap: () {
-        if (rawUrl != null && !isDownloading) {
+        if (rawUrl != null && !widget.isDownloading) {
           final url = AppConfig.resolveFileUrl(rawUrl);
-          onDownloadFile(url, name, fileKey: fileKey, fileIv: fileIv);
+          widget.onDownloadFile(url, name, fileKey: fileKey, fileIv: fileIv);
         }
       },
       child: Container(
@@ -2219,7 +2305,7 @@ class _MessageBubble extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                isDownloading
+                widget.isDownloading
                     ? SizedBox(
                         width: 20,
                         height: 20,

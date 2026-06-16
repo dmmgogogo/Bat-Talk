@@ -495,7 +495,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               Row(
                 children: [
                   CircleAvatar(
-                    radius: 26,
+                    radius: 24,
                     backgroundColor: hasAvatar ? null : avatarBg,
                     backgroundImage:
                         hasAvatar ? NetworkImage(request.avatar!) : null,
@@ -513,52 +513,74 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                request.displayName,
-                                style: theme.textTheme.titleMedium,
-                              ),
-                            ),
-                            // 方向标签：我发起的 / 对方发起的
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: isReceived
-                                    ? theme.colorScheme.tertiaryContainer
-                                    : theme.colorScheme.secondaryContainer,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                isReceived
-                                    ? text.t('friends_received')
-                                    : text.t('friends_sent'),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: isReceived
-                                      ? theme.colorScheme.onTertiaryContainer
-                                      : theme.colorScheme.onSecondaryContainer,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
                         Text(
-                          request.username,
-                          style: theme.textTheme.bodySmall,
+                          request.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '@${request.username}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // 方向标签：我发起的 / 对方发起的
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: (isReceived
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.secondary)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isReceived
+                          ? text.t('friends_received')
+                          : text.t('friends_sent'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: isReceived
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.secondary,
+                      ),
                     ),
                   ),
                 ],
               ),
               if (request.message != null && request.message!.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                Text(
-                  '留言: ${request.message!}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest
+                        .withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border(
+                      left: BorderSide(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.5),
+                        width: 3,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    request.message!,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.35,
+                    ),
                   ),
                 ),
               ],
@@ -570,7 +592,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      isReceived ? '你已拒绝该请求' : '对方已拒绝',
+                      isReceived
+                          ? text.t('friends_rejected_self')
+                          : text.t('friends_rejected_other'),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.error,
                       ),
@@ -578,31 +602,43 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                     if (!isReceived)
                       TextButton(
                         onPressed: () => _resendFriendRequest(request),
-                        child: const Text('重新申请'),
+                        child: Text(text.t('friends_resend')),
                       ),
                   ],
                 ),
               ] else if (isReceived) ...[
                 // 收到的待处理请求
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    FilledButton(
-                      onPressed: () => _rejectRequest(request.userId),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: theme.colorScheme.error,
-                        foregroundColor: Colors.white,
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _rejectRequest(request.userId),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: theme.colorScheme.error,
+                          side: BorderSide(
+                            color:
+                                theme.colorScheme.error.withValues(alpha: 0.5),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(text.t('friends_reject')),
                       ),
-                      child: Text(text.t('friends_reject')),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () => _acceptRequest(request.userId),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.green,
-                        foregroundColor: Colors.white,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => _acceptRequest(request.userId),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(text.t('friends_accept')),
                       ),
-                      child: Text(text.t('friends_accept')),
                     ),
                   ],
                 ),
@@ -933,77 +969,122 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
     }
   }
 
+  /// 无边框填充式输入框装饰（Telegram/WhatsApp 风格）
+  InputDecoration _fieldDecoration(
+    ThemeData theme, {
+    required String hint,
+    Widget? prefixIcon,
+    String? counterText,
+  }) {
+    final cs = theme.colorScheme;
+    OutlineInputBorder base(Color color, double width) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return InputDecoration(
+      hintText: hint,
+      filled: true,
+      fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+      prefixIcon: prefixIcon,
+      isDense: true,
+      counterText: counterText,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: base(Colors.transparent, 0),
+      enabledBorder: base(Colors.transparent, 0),
+      focusedBorder: base(cs.primary, 1.5),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final t = widget.text;
 
     return AlertDialog(
-      title: Text(t.t('friends_add_title')),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 4),
+      contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      title: Text(
+        t.t('friends_add_title'),
+        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+      ),
       content: SingleChildScrollView(
         child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: widget.usernameController,
-            decoration: InputDecoration(
-              labelText: t.t('friends_username'),
-              hintText: t.t('friends_username_hint'),
-              border: const OutlineInputBorder(),
-              prefixIcon: const Icon(Icons.person),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: widget.usernameController,
+              autofocus: true,
+              textInputAction: TextInputAction.next,
+              decoration: _fieldDecoration(
+                theme,
+                hint: t.t('friends_username_hint'),
+                prefixIcon: Icon(
+                  Icons.alternate_email,
+                  size: 20,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              onChanged: (_) {
+                if (_errorText != null) setState(() => _errorText = null);
+              },
             ),
-            onChanged: (_) {
-              if (_errorText != null) setState(() => _errorText = null);
-            },
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: widget.messageController,
-            maxLines: 3,
-            maxLength: 200,
-            decoration: InputDecoration(
-              labelText: t.t('friends_verify_message'),
-              hintText: t.t('friends_verify_hint'),
-              border: const OutlineInputBorder(),
+            const SizedBox(height: 12),
+            TextField(
+              controller: widget.messageController,
+              maxLines: 3,
+              maxLength: 200,
+              decoration: _fieldDecoration(
+                theme,
+                hint: t.t('friends_verify_hint'),
+                counterText: '',
+              ),
             ),
-          ),
-          // 内联错误提示
-          if (_errorText != null) ...[
-            const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.cancel, color: theme.colorScheme.error, size: 16),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    _errorText!,
-                    style: TextStyle(
-                      color: theme.colorScheme.error,
-                      fontSize: 13,
+            // 内联错误提示
+            if (_errorText != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.error_outline, color: cs.error, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _errorText!,
+                      style: TextStyle(color: cs.error, fontSize: 13),
                     ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ],
-        ],
-      ),
+        ),
       ),
       actions: [
         TextButton(
           onPressed: _isSending ? null : () => Navigator.pop(context),
+          style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
           child: Text(t.t('cancel')),
         ),
         FilledButton(
           onPressed: _isSending ? null : _handleSend,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
           child: _isSending
-              ? const SizedBox(
+              ? SizedBox(
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white),
+                    strokeWidth: 2,
+                    color: cs.onPrimary,
+                  ),
                 )
               : Text(t.t('friends_send')),
         ),

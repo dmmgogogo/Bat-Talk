@@ -262,20 +262,22 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     final ThemeMode themeMode;
 
     switch (skin) {
-      case AppThemeSkin.darkTech:
-        lightTheme = AppSkin.darkTechTheme();
-        darkTheme = AppSkin.darkTechTheme();
-        themeMode = ThemeMode.dark;
-        break;
-      case AppThemeSkin.stellarGray:
-        lightTheme = AppSkin.stellarGrayTheme();
-        darkTheme = AppSkin.stellarGrayTheme();
-        themeMode = ThemeMode.dark;
-        break;
-      case AppThemeSkin.classic:
-        lightTheme = AppSkin.defaultLightTheme();
-        darkTheme = AppSkin.defaultDarkTheme();
+      case AppThemeSkin.modernBusiness:
+        lightTheme = AppSkin.modernBusinessLightTheme();
+        darkTheme = AppSkin.modernBusinessDarkTheme();
         themeMode = ThemeMode.system;
+        break;
+      case AppThemeSkin.cream:
+        // 奶油皮肤为独立浅色，不跟随系统明暗。
+        lightTheme = AppSkin.creamTheme();
+        darkTheme = AppSkin.creamTheme();
+        themeMode = ThemeMode.light;
+        break;
+      case AppThemeSkin.graphitePurple:
+        // 石墨宝紫为独立暗色，不跟随系统明暗。
+        lightTheme = AppSkin.graphitePurpleTheme();
+        darkTheme = AppSkin.graphitePurpleTheme();
+        themeMode = ThemeMode.dark;
         break;
     }
 

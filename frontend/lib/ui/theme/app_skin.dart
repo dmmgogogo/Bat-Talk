@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 enum SkinKind {
-  classic,
-  darkTech,
-  stellarGray,
+  modernBusiness,
+  cream,
+  graphitePurple,
 }
 
 class SkinMeta extends ThemeExtension<SkinMeta> {
@@ -24,28 +24,56 @@ class SkinMeta extends ThemeExtension<SkinMeta> {
 }
 
 class AppSkin {
-  static const Color _bgTop = Color(0xFF0A1328);
-  static const Color _bgBottom = Color(0xFF050A17);
-  static const Color _surface = Color(0xFF101D36);
-  static const Color _surfaceStrong = Color(0xFF162646);
-  static const Color _accent = Color(0xFF00C8FF);
-  static const Color _accentStrong = Color(0xFF008CFF);
-  static const Color _text = Color(0xFFE6F1FF);
-  static const Color _muted = Color(0xFF9FB4D8);
-  static const Color _stellarTop = Color(0xFF171A21);
-  static const Color _stellarBottom = Color(0xFF0F1117);
-  static const Color _stellarSurface = Color(0xFF1E222B);
-  static const Color _stellarSurfaceStrong = Color(0xFF252A34);
-  static const Color _stellarAccent = Color(0xFFD0D4DF);
-  static const Color _stellarPrimary = Color(0xFF8A93A6);
-  static const Color _stellarText = Color(0xFFF2F4F8);
-  static const Color _stellarMuted = Color(0xFFACB3C2);
+  // Cream skin constants（奶油纸 · 松绿，浅色）
+  static const Color _crBg = Color(0xFFF3F1EA); // 奶油纸背景
+  static const Color _crSurface = Color(0xFFFBF9F3); // 暖奶油白（卡片/对方气泡/导航）
+  static const Color _crSurfaceHigh = Color(0xFFEAE7DD); // 高一档（输入框填充）
+  static const Color _crPrimary = Color(0xFF234034); // 松绿
+  static const Color _crSecondary = Color(0xFFC8893A); // 琥珀点缀
+  static const Color _crOnPrimary = Color(0xFFEAF0EC);
+  static const Color _crText = Color(0xFF26241F); // 深暖灰近黑
+  static const Color _crMuted = Color(0xFF6E6B61); // 次要文字（达 AA）
+  static const Color _crOutline = Color(0xFFB8B2A2);
+  static const Color _crOutlineVariant = Color(0xFFDED9CC);
+  static const Color _crError = Color(0xFFB23A28);
 
-  static const LinearGradient pageBackground = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [_bgTop, _bgBottom],
-  );
+  // Graphite Purple skin constants（石墨黑 · 宝紫，暗色）
+  static const Color _gpBg = Color(0xFF161720); // 石墨黑背景
+  static const Color _gpSurface = Color(0xFF1E2030); // 表面（导航/AppBar）
+  static const Color _gpSurfaceHigh = Color(0xFF262834); // 高一档（对方气泡/卡片）
+  static const Color _gpPrimary = Color(0xFF6A5AE0); // 宝紫
+  static const Color _gpSecondary = Color(0xFF9F8FFF); // 亮紫点缀
+  static const Color _gpOnPrimary = Color(0xFFF1EFFD);
+  static const Color _gpText = Color(0xFFECEDF4);
+  static const Color _gpMuted = Color(0xFF9296A8); // 次要文字（达 AA）
+  static const Color _gpOutline = Color(0xFF3A3D4E);
+  static const Color _gpOutlineVariant = Color(0xFF2E3040);
+  static const Color _gpError = Color(0xFFF2807A);
+
+  // Modern Business skin constants
+  static const Color _mbBg = Color(0xFFF0F3F7);
+  static const Color _mbSurface = Color(0xFFFFFFFF);
+  static const Color _mbSurfaceHigh = Color(0xFFEBF0F7);
+  static const Color _mbPrimary = Color(0xFF1D4ED8);
+  static const Color _mbSecondary = Color(0xFF2563EB);
+  static const Color _mbOnPrimary = Color(0xFFFFFFFF);
+  static const Color _mbText = Color(0xFF0F172A);
+  static const Color _mbMuted = Color(0xFF64748B);
+  static const Color _mbOutline = Color(0xFF94A3B8);
+  static const Color _mbOutlineVariant = Color(0xFFCBD5E1);
+  static const Color _mbError = Color(0xFFDC2626);
+
+  static const Color _mbDarkBg = Color(0xFF111318);
+  static const Color _mbDarkSurface = Color(0xFF1A1F2E);
+  static const Color _mbDarkSurfaceHigh = Color(0xFF232B3E);
+  static const Color _mbDarkPrimary = Color(0xFF3B82F6);
+  static const Color _mbDarkSecondary = Color(0xFF60A5FA);
+  static const Color _mbDarkText = Color(0xFFE2E8F6);
+  static const Color _mbDarkMuted = Color(0xFF94A3B8);
+  static const Color _mbDarkOutline = Color(0xFF4A5568);
+  static const Color _mbDarkOutlineVariant = Color(0xFF2D3748);
+  static const Color _mbDarkError = Color(0xFFF87171);
+
   static const List<Color> _avatarPalette = [
     Color(0xFF4A90E2),
     Color(0xFF50BFA5),
@@ -103,200 +131,407 @@ class AppSkin {
     );
   }
 
-  static ThemeData defaultLightTheme() {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: Colors.blueGrey,
-      brightness: Brightness.light,
-    ).copyWith(
-      surface: const Color(0xFFF1F3F6),
-      surfaceContainerHighest: const Color(0xFFE5E9EE),
-      outlineVariant: const Color(0xFFD2D8E0),
-    );
-
-    return ThemeData(
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFFECEFF3),
-      useMaterial3: true,
-      appBarTheme: AppBarTheme(
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: const Color(0xFFECEFF3),
-        foregroundColor: colorScheme.onSurface,
-      ),
-      extensions: const <ThemeExtension<dynamic>>[
-        SkinMeta(kind: SkinKind.classic),
-      ],
-    );
-  }
-
-  static ThemeData defaultDarkTheme() {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: Colors.blueGrey,
-      brightness: Brightness.dark,
-    ).copyWith(
-      surface: const Color(0xFF1A1D23),
-      surfaceContainerHighest: const Color(0xFF242932),
-      outlineVariant: const Color(0xFF323844),
-    );
-
-    return ThemeData(
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFF15181D),
-      useMaterial3: true,
-      appBarTheme: AppBarTheme(
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: const Color(0xFF15181D),
-        foregroundColor: colorScheme.onSurface,
-      ),
-      extensions: const <ThemeExtension<dynamic>>[
-        SkinMeta(kind: SkinKind.classic),
-      ],
-    );
-  }
-
-  static ThemeData darkTechTheme() {
+  static ThemeData modernBusinessLightTheme() {
     const colorScheme = ColorScheme(
-      brightness: Brightness.dark,
-      primary: _accentStrong,
-      onPrimary: Color(0xFFEAF9FF),
-      primaryContainer: Color(0xFF183765),
-      onPrimaryContainer: _text,
-      secondary: _accent,
-      onSecondary: Color(0xFF022030),
-      secondaryContainer: Color(0xFF12334A),
-      onSecondaryContainer: _text,
-      error: Color(0xFFFF7A8A),
-      onError: Color(0xFF2B0005),
-      errorContainer: Color(0xFF4B1C24),
-      onErrorContainer: Color(0xFFFFDADF),
-      surface: _surface,
-      onSurface: _text,
-      surfaceContainerHighest: _surfaceStrong,
-      onSurfaceVariant: _muted,
-      outline: Color(0xFF34547F),
-      outlineVariant: Color(0xFF243958),
+      brightness: Brightness.light,
+      primary: _mbPrimary,
+      onPrimary: _mbOnPrimary,
+      primaryContainer: Color(0xFFDBEAFE),
+      onPrimaryContainer: Color(0xFF1E3A8A),
+      secondary: _mbSecondary,
+      onSecondary: _mbOnPrimary,
+      secondaryContainer: Color(0xFFEFF6FF),
+      onSecondaryContainer: Color(0xFF1D4ED8),
+      error: _mbError,
+      onError: Color(0xFFFFFFFF),
+      errorContainer: Color(0xFFFEE2E2),
+      onErrorContainer: Color(0xFF991B1B),
+      surface: _mbSurface,
+      onSurface: _mbText,
+      surfaceContainerHighest: _mbSurfaceHigh,
+      onSurfaceVariant: _mbMuted,
+      outline: _mbOutline,
+      outlineVariant: _mbOutlineVariant,
       shadow: Colors.black,
       scrim: Colors.black,
-      inverseSurface: Color(0xFFD9E8FF),
-      onInverseSurface: Color(0xFF11213B),
-      inversePrimary: Color(0xFF345FA0),
+      inverseSurface: Color(0xFF1E293B),
+      onInverseSurface: Color(0xFFF8FAFC),
+      inversePrimary: Color(0xFF60A5FA),
     );
 
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: Brightness.light,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: _bgTop,
+      scaffoldBackgroundColor: _mbBg,
       fontFamily: 'Avenir Next',
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         elevation: 0,
-        backgroundColor: _bgTop,
-        foregroundColor: _text,
+        scrolledUnderElevation: 0,
+        backgroundColor: _mbSurface,
+        foregroundColor: _mbText,
+        shadowColor: Colors.transparent,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: _surface,
-        indicatorColor: _accentStrong.withValues(alpha: 0.2),
+        backgroundColor: _mbSurface,
+        indicatorColor: _mbPrimary.withValues(alpha: 0.12),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final color = states.contains(WidgetState.selected)
-              ? _text
-              : _muted.withValues(alpha: 0.85);
+          final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            color: color,
+            color: selected ? _mbPrimary : _mbMuted,
             fontSize: 12,
             fontWeight: FontWeight.w600,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           return IconThemeData(
-            color: states.contains(WidgetState.selected) ? _accent : _muted,
+            color: states.contains(WidgetState.selected) ? _mbPrimary : _mbMuted,
           );
         }),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: _surfaceStrong,
-        contentTextStyle: const TextStyle(color: _text),
+        backgroundColor: const Color(0xFF1E293B),
+        contentTextStyle: const TextStyle(color: Color(0xFFF8FAFC)),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: _surfaceStrong.withValues(alpha: 0.75),
-        hintStyle: const TextStyle(color: _muted),
+        fillColor: _mbSurfaceHigh,
+        hintStyle: const TextStyle(color: _mbMuted),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _accent.withValues(alpha: 0.08)),
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _mbOutlineVariant.withValues(alpha: 0.6)),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _accent.withValues(alpha: 0.08)),
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _mbOutlineVariant.withValues(alpha: 0.6)),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: const BorderSide(color: _accent, width: 1.4),
+          borderRadius: BorderRadius.circular(22),
+          borderSide: const BorderSide(color: _mbPrimary, width: 1.5),
         ),
       ),
       cardTheme: CardThemeData(
-        color: _surfaceStrong.withValues(alpha: 0.75),
+        color: _mbSurface,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _mbOutlineVariant.withValues(alpha: 0.7)),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: _mbOutlineVariant.withValues(alpha: 0.5),
+        thickness: 0.5,
       ),
       extensions: const <ThemeExtension<dynamic>>[
-        SkinMeta(kind: SkinKind.darkTech),
+        SkinMeta(kind: SkinKind.modernBusiness),
+        ChatBubbleMeta(
+          sentBgColor: _mbPrimary,
+          sentTextColor: Color(0xFFFFFFFF),
+          sentMetaColor: Color(0xB3FFFFFF),
+          receivedBgColor: _mbSurface,
+          receivedTextColor: _mbText,
+          receivedMetaColor: _mbMuted,
+          receivedBorderColor: _mbOutlineVariant,
+          bubbleRadius: 20,
+          tailRadius: 4,
+        ),
       ],
     );
   }
 
-  static ThemeData stellarGrayTheme() {
+  static ThemeData modernBusinessDarkTheme() {
     const colorScheme = ColorScheme(
       brightness: Brightness.dark,
-      primary: _stellarPrimary,
-      onPrimary: Color(0xFFF7F8FB),
-      primaryContainer: Color(0xFF313746),
-      onPrimaryContainer: _stellarText,
-      secondary: _stellarAccent,
-      onSecondary: Color(0xFF181C24),
-      secondaryContainer: Color(0xFF2A303D),
-      onSecondaryContainer: _stellarText,
-      error: Color(0xFFFF8888),
-      onError: Color(0xFF3B0000),
-      errorContainer: Color(0xFF522323),
-      onErrorContainer: Color(0xFFFFDEDE),
-      surface: _stellarSurface,
-      onSurface: _stellarText,
-      surfaceContainerHighest: _stellarSurfaceStrong,
-      onSurfaceVariant: _stellarMuted,
-      outline: Color(0xFF4B5466),
-      outlineVariant: Color(0xFF363D4B),
+      primary: _mbDarkPrimary,
+      onPrimary: Colors.white,
+      primaryContainer: Color(0xFF1E3A8A),
+      onPrimaryContainer: Color(0xFFDBEAFE),
+      secondary: _mbDarkSecondary,
+      onSecondary: Color(0xFF1E3A8A),
+      secondaryContainer: Color(0xFF1D4ED8),
+      onSecondaryContainer: Color(0xFFDBEAFE),
+      error: _mbDarkError,
+      onError: Color(0xFF7F1D1D),
+      errorContainer: Color(0xFF991B1B),
+      onErrorContainer: Color(0xFFFEE2E2),
+      surface: _mbDarkSurface,
+      onSurface: _mbDarkText,
+      surfaceContainerHighest: _mbDarkSurfaceHigh,
+      onSurfaceVariant: _mbDarkMuted,
+      outline: _mbDarkOutline,
+      outlineVariant: _mbDarkOutlineVariant,
       shadow: Colors.black,
       scrim: Colors.black,
-      inverseSurface: Color(0xFFE4E7EE),
-      onInverseSurface: Color(0xFF1B1F27),
-      inversePrimary: Color(0xFF6A7388),
+      inverseSurface: Color(0xFFE2E8F6),
+      onInverseSurface: Color(0xFF1A1F2E),
+      inversePrimary: Color(0xFF1D4ED8),
     );
 
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: _stellarTop,
+      scaffoldBackgroundColor: _mbDarkBg,
       fontFamily: 'Avenir Next',
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         elevation: 0,
-        backgroundColor: _stellarTop,
-        foregroundColor: _stellarText,
+        scrolledUnderElevation: 0,
+        backgroundColor: _mbDarkSurface,
+        foregroundColor: _mbDarkText,
+        shadowColor: Colors.transparent,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: _stellarSurface,
-        indicatorColor: _stellarAccent.withValues(alpha: 0.12),
+        backgroundColor: _mbDarkSurface,
+        indicatorColor: _mbDarkPrimary.withValues(alpha: 0.18),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final color = states.contains(WidgetState.selected)
-              ? _stellarText
-              : _stellarMuted;
+          final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            color: color,
+            color: selected ? _mbDarkPrimary : _mbDarkMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          return IconThemeData(
+            color: states.contains(WidgetState.selected) ? _mbDarkPrimary : _mbDarkMuted,
+          );
+        }),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: _mbDarkSurfaceHigh,
+        contentTextStyle: const TextStyle(color: _mbDarkText),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: _mbDarkSurfaceHigh,
+        hintStyle: const TextStyle(color: _mbDarkMuted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _mbDarkOutlineVariant.withValues(alpha: 0.7)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _mbDarkOutlineVariant.withValues(alpha: 0.7)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: const BorderSide(color: _mbDarkPrimary, width: 1.5),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: _mbDarkSurfaceHigh,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _mbDarkOutlineVariant.withValues(alpha: 0.8)),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: _mbDarkOutlineVariant.withValues(alpha: 0.6),
+        thickness: 0.5,
+      ),
+      extensions: const <ThemeExtension<dynamic>>[
+        SkinMeta(kind: SkinKind.modernBusiness),
+        ChatBubbleMeta(
+          sentBgColor: Color(0xFF2563EB),
+          sentTextColor: Color(0xFFFFFFFF),
+          sentMetaColor: Color(0xA6FFFFFF),
+          receivedBgColor: _mbDarkSurfaceHigh,
+          receivedTextColor: _mbDarkText,
+          receivedMetaColor: Color(0xFF6B7A99),
+          receivedBorderColor: _mbDarkOutlineVariant,
+          bubbleRadius: 20,
+          tailRadius: 4,
+        ),
+      ],
+    );
+  }
+
+  static ThemeData creamTheme() {
+    const colorScheme = ColorScheme(
+      brightness: Brightness.light,
+      primary: _crPrimary,
+      onPrimary: _crOnPrimary,
+      primaryContainer: Color(0xFFD8E2DA),
+      onPrimaryContainer: Color(0xFF152A21),
+      secondary: _crSecondary,
+      onSecondary: Color(0xFF3A2608),
+      secondaryContainer: Color(0xFFF3E6D0),
+      onSecondaryContainer: Color(0xFF5C3D14),
+      error: _crError,
+      onError: Color(0xFFFFFFFF),
+      errorContainer: Color(0xFFF6DAD3),
+      onErrorContainer: Color(0xFF5C1B11),
+      surface: _crSurface,
+      onSurface: _crText,
+      surfaceContainerHighest: _crSurfaceHigh,
+      onSurfaceVariant: _crMuted,
+      outline: _crOutline,
+      outlineVariant: _crOutlineVariant,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: Color(0xFF33312B),
+      onInverseSurface: Color(0xFFF3F1EA),
+      inversePrimary: Color(0xFF8FB6A4),
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: _crBg,
+      fontFamily: 'Avenir Next',
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: _crBg,
+        foregroundColor: _crText,
+        shadowColor: Colors.transparent,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: _crSurface,
+        indicatorColor: _crPrimary.withValues(alpha: 0.12),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            color: selected ? _crPrimary : _crMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          return IconThemeData(
+            color: states.contains(WidgetState.selected) ? _crPrimary : _crMuted,
+          );
+        }),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: const Color(0xFF33312B),
+        contentTextStyle: const TextStyle(color: Color(0xFFF3F1EA)),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: _crSurfaceHigh,
+        hintStyle: const TextStyle(color: _crMuted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _crOutlineVariant.withValues(alpha: 0.7)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _crOutlineVariant.withValues(alpha: 0.7)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: const BorderSide(color: _crPrimary, width: 1.5),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: _crSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _crOutlineVariant.withValues(alpha: 0.8)),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: _crOutlineVariant.withValues(alpha: 0.6),
+        thickness: 0.5,
+      ),
+      extensions: <ThemeExtension<dynamic>>[
+        const SkinMeta(kind: SkinKind.cream),
+        ChatBubbleMeta(
+          sentBgColor: _crPrimary,
+          sentTextColor: _crOnPrimary,
+          sentMetaColor: const Color(0xFFAFC6BA),
+          receivedBgColor: _crSurface,
+          receivedTextColor: _crText,
+          receivedMetaColor: const Color(0xFF8A8578),
+          receivedBorderColor: const Color(0xFFE5E2D8),
+          bubbleRadius: 20,
+          tailRadius: 6,
+          sentShadow: [
+            BoxShadow(
+              color: _crPrimary.withValues(alpha: 0.22),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+          receivedShadow: const [
+            BoxShadow(
+              color: Color(0x0F28281E),
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
+            BoxShadow(
+              color: Color(0x0A28281E),
+              blurRadius: 2,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static ThemeData graphitePurpleTheme() {
+    const colorScheme = ColorScheme(
+      brightness: Brightness.dark,
+      primary: _gpPrimary,
+      onPrimary: _gpOnPrimary,
+      primaryContainer: Color(0xFF3A329C),
+      onPrimaryContainer: Color(0xFFE4DFFB),
+      secondary: _gpSecondary,
+      onSecondary: Color(0xFF241B52),
+      secondaryContainer: Color(0xFF332B6B),
+      onSecondaryContainer: Color(0xFFE4DFFB),
+      error: _gpError,
+      onError: Color(0xFF45110E),
+      errorContainer: Color(0xFF66201B),
+      onErrorContainer: Color(0xFFFBD9D6),
+      surface: _gpSurface,
+      onSurface: _gpText,
+      surfaceContainerHighest: _gpSurfaceHigh,
+      onSurfaceVariant: _gpMuted,
+      outline: _gpOutline,
+      outlineVariant: _gpOutlineVariant,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: Color(0xFFE4E4EC),
+      onInverseSurface: Color(0xFF1E2030),
+      inversePrimary: Color(0xFF4A3DBE),
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: _gpBg,
+      fontFamily: 'Avenir Next',
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: _gpBg,
+        foregroundColor: _gpText,
+        shadowColor: Colors.transparent,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: _gpSurface,
+        indicatorColor: _gpPrimary.withValues(alpha: 0.24),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            color: selected ? _gpSecondary : _gpMuted,
             fontSize: 12,
             fontWeight: FontWeight.w600,
           );
@@ -304,137 +539,176 @@ class AppSkin {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           return IconThemeData(
             color: states.contains(WidgetState.selected)
-                ? _stellarAccent
-                : _stellarMuted,
+                ? _gpSecondary
+                : _gpMuted,
           );
         }),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: _stellarSurfaceStrong,
-        contentTextStyle: const TextStyle(color: _stellarText),
+        backgroundColor: _gpSurfaceHigh,
+        contentTextStyle: const TextStyle(color: _gpText),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: _stellarSurfaceStrong.withValues(alpha: 0.82),
-        hintStyle: const TextStyle(color: _stellarMuted),
+        fillColor: _gpSurfaceHigh,
+        hintStyle: const TextStyle(color: _gpMuted),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _stellarAccent.withValues(alpha: 0.08)),
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _gpOutlineVariant.withValues(alpha: 0.8)),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: _stellarAccent.withValues(alpha: 0.08)),
+          borderRadius: BorderRadius.circular(22),
+          borderSide: BorderSide(color: _gpOutlineVariant.withValues(alpha: 0.8)),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: const BorderSide(color: _stellarAccent, width: 1.3),
+          borderRadius: BorderRadius.circular(22),
+          borderSide: const BorderSide(color: _gpPrimary, width: 1.5),
         ),
       ),
       cardTheme: CardThemeData(
-        color: _stellarSurfaceStrong.withValues(alpha: 0.82),
+        color: _gpSurfaceHigh,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: _gpOutlineVariant.withValues(alpha: 0.9)),
+        ),
       ),
-      extensions: const <ThemeExtension<dynamic>>[
-        SkinMeta(kind: SkinKind.stellarGray),
+      dividerTheme: DividerThemeData(
+        color: _gpOutlineVariant.withValues(alpha: 0.7),
+        thickness: 0.5,
+      ),
+      extensions: <ThemeExtension<dynamic>>[
+        const SkinMeta(kind: SkinKind.graphitePurple),
+        ChatBubbleMeta(
+          sentBgColor: _gpPrimary,
+          sentTextColor: _gpOnPrimary,
+          sentMetaColor: const Color(0xFFCBC2FA),
+          receivedBgColor: _gpSurfaceHigh,
+          receivedTextColor: const Color(0xFFE6E7EE),
+          receivedMetaColor: const Color(0xFF8A8D9C),
+          receivedBorderColor: const Color(0xFF2E3040),
+          bubbleRadius: 20,
+          tailRadius: 6,
+          sentShadow: [
+            BoxShadow(
+              color: _gpPrimary.withValues(alpha: 0.40),
+              blurRadius: 18,
+              offset: const Offset(0, 4),
+            ),
+          ],
+          receivedShadow: const [
+            BoxShadow(
+              color: Color(0x40000000),
+              blurRadius: 12,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
       ],
     );
   }
 
   static Widget background({required Widget child}) {
-    return Builder(
-      builder: (context) {
-        final kind =
-            Theme.of(context).extension<SkinMeta>()?.kind ?? SkinKind.classic;
-        if (kind == SkinKind.classic) {
-          return child;
-        }
-
-        if (kind == SkinKind.stellarGray) {
-          return Stack(
-            children: [
-              const Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [_stellarTop, _stellarBottom],
-                    ),
-                  ),
-                ),
-              ),
-              child,
-            ],
-          );
-        }
-
-        return Stack(
-          children: [
-            const Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(gradient: pageBackground),
-              ),
-            ),
-            child,
-          ],
-        );
-      },
-    );
+    // 三套皮肤均使用纯色 scaffoldBackgroundColor，无需额外叠加层。
+    return child;
   }
 
   static BoxDecoration panelDecoration(BuildContext context) {
     final theme = Theme.of(context);
-    final kind = theme.extension<SkinMeta>()?.kind ?? SkinKind.classic;
-    if (kind == SkinKind.classic) {
-      return BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-        ),
-      );
-    }
-
-    if (kind == SkinKind.stellarGray) {
-      return BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            theme.colorScheme.surface.withValues(alpha: 0.76),
-            theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.72),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: theme.colorScheme.secondary.withValues(alpha: 0.14),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      );
-    }
-
+    final isLight = theme.brightness == Brightness.light;
+    // 浅色用 surface 浮在背景上；暗色用更高一档的 surfaceContainerHighest 与背景拉开层次。
     return BoxDecoration(
-      color: theme.colorScheme.surface.withValues(alpha: 0.58),
-      borderRadius: BorderRadius.circular(18),
+      color: isLight
+          ? theme.colorScheme.surface
+          : theme.colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(16),
       border: Border.all(
-        color: theme.colorScheme.secondary.withValues(alpha: 0.18),
+        color: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
       ),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.2),
-          blurRadius: 16,
-          offset: const Offset(0, 6),
+          color: Colors.black.withValues(alpha: isLight ? 0.06 : 0.22),
+          blurRadius: 12,
+          offset: const Offset(0, 4),
         ),
       ],
+    );
+  }
+}
+
+class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
+  final Color sentBgColor;
+  final Color sentTextColor;
+  final Color sentMetaColor;
+  final Color receivedBgColor;
+  final Color receivedTextColor;
+  final Color receivedMetaColor;
+  final Color? receivedBorderColor;
+  final double bubbleRadius;
+  final double tailRadius;
+  final List<BoxShadow>? sentShadow;
+  final List<BoxShadow>? receivedShadow;
+
+  const ChatBubbleMeta({
+    required this.sentBgColor,
+    required this.sentTextColor,
+    required this.sentMetaColor,
+    required this.receivedBgColor,
+    required this.receivedTextColor,
+    required this.receivedMetaColor,
+    this.receivedBorderColor,
+    this.bubbleRadius = 18,
+    this.tailRadius = 6,
+    this.sentShadow,
+    this.receivedShadow,
+  });
+
+  @override
+  ChatBubbleMeta copyWith({
+    Color? sentBgColor,
+    Color? sentTextColor,
+    Color? sentMetaColor,
+    Color? receivedBgColor,
+    Color? receivedTextColor,
+    Color? receivedMetaColor,
+    Color? receivedBorderColor,
+    double? bubbleRadius,
+    double? tailRadius,
+    List<BoxShadow>? sentShadow,
+    List<BoxShadow>? receivedShadow,
+  }) {
+    return ChatBubbleMeta(
+      sentBgColor: sentBgColor ?? this.sentBgColor,
+      sentTextColor: sentTextColor ?? this.sentTextColor,
+      sentMetaColor: sentMetaColor ?? this.sentMetaColor,
+      receivedBgColor: receivedBgColor ?? this.receivedBgColor,
+      receivedTextColor: receivedTextColor ?? this.receivedTextColor,
+      receivedMetaColor: receivedMetaColor ?? this.receivedMetaColor,
+      receivedBorderColor: receivedBorderColor ?? this.receivedBorderColor,
+      bubbleRadius: bubbleRadius ?? this.bubbleRadius,
+      tailRadius: tailRadius ?? this.tailRadius,
+      sentShadow: sentShadow ?? this.sentShadow,
+      receivedShadow: receivedShadow ?? this.receivedShadow,
+    );
+  }
+
+  @override
+  ChatBubbleMeta lerp(covariant ThemeExtension<ChatBubbleMeta>? other, double t) {
+    if (other is! ChatBubbleMeta) return this;
+    return ChatBubbleMeta(
+      sentBgColor: Color.lerp(sentBgColor, other.sentBgColor, t)!,
+      sentTextColor: Color.lerp(sentTextColor, other.sentTextColor, t)!,
+      sentMetaColor: Color.lerp(sentMetaColor, other.sentMetaColor, t)!,
+      receivedBgColor: Color.lerp(receivedBgColor, other.receivedBgColor, t)!,
+      receivedTextColor: Color.lerp(receivedTextColor, other.receivedTextColor, t)!,
+      receivedMetaColor: Color.lerp(receivedMetaColor, other.receivedMetaColor, t)!,
+      receivedBorderColor: Color.lerp(receivedBorderColor, other.receivedBorderColor, t),
+      bubbleRadius: bubbleRadius + (other.bubbleRadius - bubbleRadius) * t,
+      tailRadius: tailRadius + (other.tailRadius - tailRadius) * t,
+      sentShadow: BoxShadow.lerpList(sentShadow, other.sentShadow, t),
+      receivedShadow: BoxShadow.lerpList(receivedShadow, other.receivedShadow, t),
     );
   }
 }
