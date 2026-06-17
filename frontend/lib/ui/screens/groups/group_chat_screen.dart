@@ -68,6 +68,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isDissolving = false;
   bool _isRecording = false;
   bool _isLoadingGroupKeys = true;
+  bool _groupKeyError = false;
+  bool _backfilling = false;
   Uint8List? _groupKey;
   List<Uint8List> _allGroupKeys = [];
 
@@ -87,7 +89,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       ref.read(groupListProvider.notifier).clearUnreadCount(widget.groupId);
     });
     GroupService().markAllGroupMessagesRead(widget.groupId);
-    _loadGroupKey();
+    _loadGroupKey(triggerBackfill: true);
     _listenGroupMessages();
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
@@ -97,8 +99,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 加载群组密钥（先查本地缓存，再尝试从服务器获取）
-  Future<void> _loadGroupKey() async {
-    if (mounted) setState(() => _isLoadingGroupKeys = true);
+  Future<void> _loadGroupKey({bool triggerBackfill = false}) async {
+    if (mounted) {
+      setState(() {
+        _isLoadingGroupKeys = true;
+        _groupKeyError = false;
+      });
+    }
     try {
       // 先查本地缓存
       _groupKey = await _cryptoService.getGroupKey(widget.groupId);
@@ -120,11 +127,76 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       }
       // 加载所有版本密钥（用于解密新旧消息）
       _allGroupKeys = await _cryptoService.getAllGroupKeys(widget.groupId);
+      // 持钥人打开群聊时补发，给"还没拿到密钥"的成员；只在 initState 触发，
+      // 避免被 WS 密钥分发通知 / 重试反复触发造成级联分发
+      if (_groupKey != null && triggerBackfill) {
+        unawaited(_backfillMissingMemberKeys());
+      }
     } catch (e) {
       debugPrint('加载群密钥失败: $e');
     } finally {
       // 无论成功失败都结束加载状态，避免永久 loading
-      if (mounted) setState(() => _isLoadingGroupKeys = false);
+      if (mounted) {
+        setState(() {
+          _isLoadingGroupKeys = false;
+          _groupKeyError = _groupKey == null;
+        });
+      }
+    }
+  }
+
+  /// 给"还没拿到密钥"的成员补发群密钥（持钥人打开群聊时触发一次）。
+  ///
+  /// 仅分发已有群密钥的 ECDH 包裹密文，服务器解不开，绝不上传任何个人/私钥。
+  /// 必须排除当前用户自己 + 群主：群主按设计在服务端没有密钥记录、也不做换机恢复
+  /// （单人单机、密钥只存本地），给自己或群主分发都会把其密钥写上服务端，违反
+  /// "密钥永不上服务器"。即使补发者不是群主，也不能给群主写记录。
+  Future<void> _backfillMissingMemberKeys() async {
+    if (_groupKey == null || _backfilling) return;
+    _backfilling = true;
+    try {
+      final myId = AuthService().getCurrentUserId();
+      // 拿不到自己身份时不分发，避免把自己算进补发目标（绝不给自己分发密钥）
+      if (myId == null) return;
+
+      // 群主按设计在服务端没有密钥记录、也不做换机恢复，必须从补发目标里排除；
+      // 否则非群主持钥人补发时会给群主写服务端密钥，违反"密钥永不上服务器"。
+      final group = await ref.read(groupDetailProvider(widget.groupId).future);
+      final ownerId = group.ownerId;
+
+      final status = await GroupService().getGroupKeyStatus(widget.groupId);
+      final raw = status['members_without_key'];
+      if (raw is! List) return;
+
+      final keyVersion =
+          await _cryptoService.getGroupKeyVersion(widget.groupId);
+      final keys = <Map<String, dynamic>>[];
+      for (final v in raw) {
+        final id = v is int ? v : int.tryParse(v.toString()) ?? 0;
+        if (id <= 0 || id == myId || id == ownerId) continue;
+        try {
+          final encryptedKey = await _cryptoService.encryptGroupKeyForMember(
+            groupKey: _groupKey!,
+            memberUserId: id,
+          );
+          keys.add({'user_id': id, 'encrypted_key': encryptedKey});
+        } catch (e) {
+          debugPrint('补发-成员密钥加密失败: user=$id, err=$e');
+        }
+      }
+      if (keys.isEmpty) return;
+
+      // 一次性批量分发，避免逐个请求造成的分发风暴
+      await GroupService().distributeGroupKey(
+        groupId: widget.groupId,
+        keyVersion: keyVersion,
+        keys: keys,
+      );
+      debugPrint('群密钥补发完成: group=${widget.groupId}, count=${keys.length}');
+    } catch (e) {
+      debugPrint('群密钥补发失败: group=${widget.groupId}, err=$e');
+    } finally {
+      _backfilling = false;
     }
   }
 
@@ -409,7 +481,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
     try {
       if (_groupKey == null) {
-        showSnackBar(context, _text.t('send_failed'));
+        // 密钥未就绪：恢复用户输入、给出明确提示并后台重试加载，而不是静默失败
+        _messageController.text = text;
+        showSnackBar(context, _text.t('group_key_unavailable'));
+        unawaited(_loadGroupKey());
         return;
       }
       final encoded = await _cryptoService.encryptGroupMessage(
@@ -1113,6 +1188,28 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_groupKeyError && !_isLoadingGroupKeys)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: InkWell(
+                  onTap: _loadGroupKey,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.lock_outline,
+                          size: 16, color: theme.colorScheme.error),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          text.t('group_key_unavailable'),
+                          style: TextStyle(
+                              color: theme.colorScheme.error, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (_isUploading)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
