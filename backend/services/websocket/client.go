@@ -133,12 +133,42 @@ func (c *Client) ReadPump() {
 	}
 }
 
+// isReliableForRequeue 判断消息是否为"必须可靠送达"类型：
+// 仅 1v1 与群消息在连接断开时需回退离线队列，typing/回执/心跳/上下线等瞬时消息不回退。
+func isReliableForRequeue(t MessageType) bool {
+	return t == MessageTypeText || t == MessageTypeGroupMessage
+}
+
+// drainSend 遍历 send 通道里全部缓冲消息并交给 requeue 处理。
+// 必须在 c.send 已被 close 之后调用（range 才会读完剩余元素后退出、不阻塞）。
+func (c *Client) drainSend(requeue func(*WebSocketMessage)) {
+	for msg := range c.send {
+		requeue(msg)
+	}
+}
+
+// requeueReliable 将一条未成功投递的可靠消息回退到离线队列，供接收方重连后补收，
+// 避免连接断开瞬间 send 通道里缓冲/正在写的消息静默丢失。瞬时消息与无离线队列时忽略。
+func (c *Client) requeueReliable(msg *WebSocketMessage) {
+	if !isReliableForRequeue(msg.Type) {
+		return
+	}
+	if c.hub == nil || c.hub.offlineQueue == nil {
+		return
+	}
+	if err := c.hub.offlineQueue.Push(c.userID, msg); err != nil {
+		logs.Warn("[WebSocket] 断连回退离线队列失败: user=%d, key=%s, err=%v", c.userID, msg.MessageKey, err)
+	}
+}
+
 // WritePump 向客户端写入消息（泵）
 func (c *Client) WritePump() {
 	ticker := time.NewTicker(c.hub.config.PingPeriod)
 	defer func() {
 		ticker.Stop()
 		c.Close()
+		// Close 已 close(send)，将未发出的缓冲可靠消息回退离线队列（断连瞬间不丢消息）
+		c.drainSend(c.requeueReliable)
 	}()
 
 	for {
@@ -162,6 +192,8 @@ func (c *Client) WritePump() {
 			// 发送消息
 			if err := c.conn.WriteMessage(websocket.TextMessage, data); err != nil {
 				logs.Error("[WebSocket] 发送消息失败: user=%d, error=%v", c.userID, err)
+				// 当前消息写失败：回退离线队列；通道里剩余的由 defer drainSend 处理
+				c.requeueReliable(message)
 				return
 			}
 
