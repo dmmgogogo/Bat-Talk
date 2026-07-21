@@ -133,12 +133,15 @@ func GetGroupMessages(groupID int64, limit, offset int, afterMessageID int64) ([
 	args := []interface{}{groupID}
 
 	if afterMessageID > 0 {
+		// 增量同步：过滤与排序必须同用 id。sent_at 是秒级精度，同秒消息排序不稳定，
+		// 按 sent_at 排序再截断会让 id 介于中间的消息被永久跳过（客户端游标已推过去）
 		baseQuery += " AND gm.id > ?"
 		args = append(args, afterMessageID)
-		baseQuery += " ORDER BY gm.sent_at ASC LIMIT ?"
+		baseQuery += " ORDER BY gm.id ASC LIMIT ?"
 		args = append(args, limit)
 	} else {
-		baseQuery += " ORDER BY gm.sent_at DESC LIMIT ? OFFSET ?"
+		// id 作次级排序键，保证同一秒内的消息分页顺序稳定
+		baseQuery += " ORDER BY gm.sent_at DESC, gm.id DESC LIMIT ? OFFSET ?"
 		args = append(args, limit, offset)
 	}
 

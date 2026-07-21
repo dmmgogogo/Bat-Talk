@@ -3,6 +3,7 @@ package websocket
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -163,8 +164,8 @@ func (c *Client) WritePump() {
 				return
 			}
 
-			// 统计
-			c.hub.stats.MessagesSent++
+			// 统计（与 GetStats 的原子读配对，避免数据竞争）
+			atomic.AddInt64(&c.hub.stats.MessagesSent, 1)
 
 		case <-ticker.C:
 			// 发送心跳 Ping

@@ -104,8 +104,8 @@ func (h *Hub) Run() {
 	}
 }
 
-// registerClient 注册客户端
-func (h *Hub) registerClient(client *Client) {
+// addClient 将客户端写入连接表（核心簿记，锁内完成），返回被同 deviceID 替换下来的旧客户端（无则 nil）。
+func (h *Hub) addClient(client *Client) *Client {
 	h.clientsMu.Lock()
 	defer h.clientsMu.Unlock()
 
@@ -114,8 +114,10 @@ func (h *Hub) registerClient(client *Client) {
 		h.clients[client.userID] = make(map[string]*Client)
 	}
 
-	// 检查设备数量限制
-	if len(h.clients[client.userID]) >= h.config.MaxConnPerUser {
+	replaced := h.clients[client.userID][client.deviceID]
+
+	// 检查设备数量限制（同 deviceID 原地替换不增加设备数，跳过检查以免误踢其他设备）
+	if replaced == nil && len(h.clients[client.userID]) >= h.config.MaxConnPerUser {
 		logs.Warn("[WebSocket Hub] 用户设备数量超限: user=%d, max=%d", client.userID, h.config.MaxConnPerUser)
 		// 移除最旧的连接
 		h.removeOldestDevice(client.userID)
@@ -124,9 +126,16 @@ func (h *Hub) registerClient(client *Client) {
 	// 添加客户端
 	h.clients[client.userID][client.deviceID] = client
 
-	// 更新统计
+	// 关闭被替换的旧连接；其 ReadPump 随后触发的迟到注销会因实例不匹配被 removeClient 忽略
+	if replaced != nil {
+		replaced.Close()
+	}
+
+	// 更新统计（原地替换时新旧连接一进一退，活跃数不变）
 	atomic.AddInt64(&h.stats.TotalConnections, 1)
-	atomic.AddInt64(&h.stats.ActiveConnections, 1)
+	if replaced == nil {
+		atomic.AddInt64(&h.stats.ActiveConnections, 1)
+	}
 
 	// 更新峰值
 	active := atomic.LoadInt64(&h.stats.ActiveConnections)
@@ -135,8 +144,44 @@ func (h *Hub) registerClient(client *Client) {
 		atomic.StoreInt64(&h.stats.PeakConnections, active)
 	}
 
+	return replaced
+}
+
+// removeClient 从连接表移除客户端（核心簿记，锁内完成）。
+// 返回 removed（是否真的移除）与 lastDevice（移除后该用户是否已无在线设备）。
+func (h *Hub) removeClient(client *Client) (removed bool, lastDevice bool) {
+	h.clientsMu.Lock()
+	defer h.clientsMu.Unlock()
+
+	devices, ok := h.clients[client.userID]
+	if !ok {
+		return false, false
+	}
+	// 仅当连接表中记录的是同一个实例时才移除：
+	// 同 deviceID 快速重连后，旧连接迟到的注销不能误删已顶替上来的新连接
+	if existing, ok := devices[client.deviceID]; !ok || existing != client {
+		return false, false
+	}
+
+	delete(devices, client.deviceID)
+
+	// 更新统计
+	atomic.AddInt64(&h.stats.ActiveConnections, -1)
+
+	// 如果用户没有其他设备在线，删除用户
+	if len(devices) == 0 {
+		delete(h.clients, client.userID)
+		return true, true
+	}
+	return true, false
+}
+
+// registerClient 注册客户端
+func (h *Hub) registerClient(client *Client) {
+	h.addClient(client)
+
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
-		client.userID, client.deviceID, active)
+		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
 
 	// 更新用户最后活跃时间
 	go auth.UpdateDeviceLastSeen(client.userID)
@@ -153,30 +198,21 @@ func (h *Hub) registerClient(client *Client) {
 
 // unregisterClient 注销客户端
 func (h *Hub) unregisterClient(client *Client) {
-	h.clientsMu.Lock()
-	defer h.clientsMu.Unlock()
-
-	if devices, ok := h.clients[client.userID]; ok {
-		if _, ok := devices[client.deviceID]; ok {
-			delete(devices, client.deviceID)
-
-			// 记录最后在线时间
-			go auth.UpdateDeviceLastSeen(client.userID)
-
-			// 如果用户没有其他设备在线，删除用户
-			if len(devices) == 0 {
-				delete(h.clients, client.userID)
-				// 通知好友离线
-				h.notifyOnlineStatus(client.userID, false)
-			}
-
-			// 更新统计
-			atomic.AddInt64(&h.stats.ActiveConnections, -1)
-
-			logs.Info("[WebSocket Hub] 客户端已注销: user=%d, device=%s, active=%d",
-				client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
-		}
+	removed, lastDevice := h.removeClient(client)
+	if !removed {
+		return
 	}
+
+	// 记录最后在线时间
+	go auth.UpdateDeviceLastSeen(client.userID)
+
+	// 通知好友离线
+	if lastDevice {
+		h.notifyOnlineStatus(client.userID, false)
+	}
+
+	logs.Info("[WebSocket Hub] 客户端已注销: user=%d, device=%s, active=%d",
+		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
 }
 
 // removeOldestDevice 移除最旧的设备连接
@@ -198,6 +234,8 @@ func (h *Hub) removeOldestDevice(userID int64) {
 		logs.Info("[WebSocket Hub] 移除最旧设备: user=%d, device=%s", userID, oldest.deviceID)
 		oldest.Close()
 		delete(devices, oldest.deviceID)
+		// 条目已直接删除，被踢连接迟到的注销不会再计数，活跃数在此递减
+		atomic.AddInt64(&h.stats.ActiveConnections, -1)
 	}
 }
 
@@ -674,6 +712,8 @@ func (h *Hub) cleanupStaleConnections() {
 				logs.Warn("[WebSocket Hub] 清理超时连接: user=%d, device=%s", userID, deviceID)
 				client.Close()
 				delete(devices, deviceID)
+				// 条目已直接删除，被清理连接迟到的注销不会再计数，活跃数在此递减
+				atomic.AddInt64(&h.stats.ActiveConnections, -1)
 			}
 		}
 

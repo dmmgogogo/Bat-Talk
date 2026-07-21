@@ -1338,20 +1338,34 @@ func (c *GroupController) GetGroupMessages() {
 	}
 
 	limit, _ := c.GetInt("limit", 20)
+	if limit < 1 {
+		limit = 20
+	} else if limit > 200 {
+		limit = 200
+	}
 	offset, _ := c.GetInt("offset", 0)
+	if offset < 0 {
+		offset = 0
+	}
 	afterMessageID, _ := c.GetInt64("after_message_id", 0)
 
-	// 获取群组消息
-	messages, err := social.GetGroupMessages(groupID, limit, offset, afterMessageID)
+	// 获取群组消息（多取一条用于判断是否还有更多，客户端据此循环续拉）
+	messages, err := social.GetGroupMessages(groupID, limit+1, offset, afterMessageID)
 	if err != nil {
 		logs.Error("[GroupController] 获取群组消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "获取群组消息失败")
 		return
 	}
 
+	hasMore := len(messages) > limit
+	if hasMore {
+		messages = messages[:limit]
+	}
+
 	c.Success(map[string]interface{}{
 		"messages": messages,
 		"total":    len(messages),
+		"has_more": hasMore,
 	})
 }
 
