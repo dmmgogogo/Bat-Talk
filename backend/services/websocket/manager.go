@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"secure-chat/services/push"
+	"secure-chat/utils"
 )
 
 // 全局 Hub 实例
@@ -15,7 +16,7 @@ func InitWebSocketHub(pushManager *push.Manager) {
 	globalHub = NewHub(config, pushManager, offlineQueue)
 
 	// 启动 Hub
-	go globalHub.Run()
+	utils.SafeGoResident("Hub.Run", globalHub.Run)
 }
 
 // GetHub 获取全局 Hub

@@ -6,6 +6,7 @@ import (
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
+	"secure-chat/utils"
 	"std-library-slim/json"
 	"time"
 
@@ -49,13 +50,13 @@ func (c *FriendController) notifyFriendEvent(
 
 	pushManager := push.GetManager()
 	if pushManager != nil && pushManager.IsEnabled() {
-		go func(pm *push.Manager, label string, targetUserID int64, delivered bool) {
-			if err := pushSender(pm); err != nil {
-				logs.Error("[FriendController] %s推送失败: %v", label, err)
+		utils.SafeGo("FriendController.pushNotify", func() {
+			if err := pushSender(pushManager); err != nil {
+				logs.Error("[FriendController] %s推送失败: %v", logLabel, err)
 			} else {
-				logs.Info("[FriendController] %s推送已发送: to=%d, ws_delivered=%v", label, targetUserID, delivered)
+				logs.Info("[FriendController] %s推送已发送: to=%d, ws_delivered=%v", logLabel, toUserID, wsDelivered)
 			}
-		}(pushManager, logLabel, toUserID, wsDelivered)
+		})
 	}
 }
 

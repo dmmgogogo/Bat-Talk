@@ -5,6 +5,8 @@ package ratelimit
 import (
 	"sync"
 	"time"
+
+	"secure-chat/utils"
 )
 
 // Limiter 固定窗口限流器：限制单个 key 在一个时间窗口内的请求次数。
@@ -28,7 +30,7 @@ func New(max int, window time.Duration) *Limiter {
 		window:   window,
 		counters: make(map[string]*counter),
 	}
-	go l.cleanupLoop()
+	utils.SafeGoResident("ratelimit.Limiter.cleanupLoop", l.cleanupLoop)
 	return l
 }
 

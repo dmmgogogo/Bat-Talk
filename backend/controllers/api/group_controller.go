@@ -15,6 +15,7 @@ import (
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
+	"secure-chat/utils"
 	"strings"
 	"time"
 
@@ -322,7 +323,7 @@ func (c *GroupController) DeleteGroup() {
 	}
 
 	// 通知所有成员群组已解散
-	go func() {
+	utils.SafeGo("GroupController.dissolveGroup.notify", func() {
 		hub := websocket.GetHub()
 		if hub == nil || members == nil {
 			return
@@ -340,7 +341,7 @@ func (c *GroupController) DeleteGroup() {
 			}
 			hub.SendToUser(wsMsg)
 		}
-	}()
+	})
 
 	c.Success(map[string]interface{}{
 		"msg": "群组已解散",
@@ -473,7 +474,7 @@ func (c *GroupController) JoinGroup() {
 	}
 
 	// 持久化系统通知到群消息历史
-	go func() {
+	utils.SafeGo("GroupController.joinGroup.systemNotice", func() {
 		// 优先从成员列表取 DisplayName（群昵称 > 全局昵称 > username）
 		displayName := ""
 		if members, mErr := social.GetGroupMembers(groupID); mErr == nil {
@@ -498,10 +499,10 @@ func (c *GroupController) JoinGroup() {
 			"name":   displayName,
 		})
 		_ = social.CreateSystemNotice(groupID, string(noticeJSON))
-	}()
+	})
 
 	// 通知所有在线群成员（含加入者本人）：有新成员加入
-	go func() {
+	utils.SafeGo("GroupController.joinGroup.memberNotify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -548,7 +549,7 @@ func (c *GroupController) JoinGroup() {
 			}
 			hub.SendToUser(wsMsg)
 		}
-	}()
+	})
 
 	c.Success(map[string]interface{}{
 		"msg":      "已加入群组",
@@ -598,7 +599,7 @@ func (c *GroupController) LeaveGroup() {
 	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, userID)
 
 	// 持久化系统通知
-	go func() {
+	utils.SafeGo("GroupController.leaveGroup.systemNotice", func() {
 		displayName := ""
 		if u, uErr := auth.GetUserByID(userID); uErr == nil {
 			if u.Nickname != "" {
@@ -612,10 +613,10 @@ func (c *GroupController) LeaveGroup() {
 			"name":   displayName,
 		})
 		_ = social.CreateSystemNotice(req.GroupID, string(noticeJSON))
-	}()
+	})
 
 	// 通知在线群成员：有成员退出（用于触发密钥轮换）
-	go func() {
+	utils.SafeGo("GroupController.leaveGroup.memberNotify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -647,7 +648,7 @@ func (c *GroupController) LeaveGroup() {
 			}
 			hub.SendToUser(wsMsg)
 		}
-	}()
+	})
 
 	c.Success(map[string]interface{}{
 		"msg": "已退出群组",
@@ -754,7 +755,7 @@ func (c *GroupController) InviteMember() {
 
 	// 持久化系统通知到群消息历史
 	if len(addedUserIDs) > 0 {
-		go func() {
+		utils.SafeGo("GroupController.inviteMembers.systemNotice", func() {
 			// 从成员列表取 DisplayName（群昵称 > 全局昵称 > username）
 			members, _ := social.GetGroupMembers(req.GroupID)
 			memberMap := make(map[int64]string, len(members))
@@ -789,12 +790,12 @@ func (c *GroupController) InviteMember() {
 				"inviter": inviterName,
 			})
 			_ = social.CreateSystemNotice(req.GroupID, string(noticeJSON))
-		}()
+		})
 	}
 
 	// 通知所有在线群成员（包括新成员自己，让新成员客户端刷新群组列表）
 	if len(addedUserIDs) > 0 {
-		go func() {
+		utils.SafeGo("GroupController.inviteMembers.memberNotify", func() {
 			hub := websocket.GetHub()
 			if hub == nil {
 				return
@@ -856,7 +857,7 @@ func (c *GroupController) InviteMember() {
 				}
 				hub.SendToUser(wsMsg)
 			}
-		}()
+		})
 	}
 
 	c.Success(map[string]interface{}{
@@ -917,7 +918,7 @@ func (c *GroupController) RemoveMember() {
 	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, req.UserID)
 
 	// 持久化系统通知
-	go func() {
+	utils.SafeGo("GroupController.removeMember.systemNotice", func() {
 		// 被移除者已不在成员列表，用全局昵称
 		removedName := ""
 		if u, uErr := auth.GetUserByID(req.UserID); uErr == nil {
@@ -952,10 +953,10 @@ func (c *GroupController) RemoveMember() {
 			"operator": operatorName,
 		})
 		_ = social.CreateSystemNotice(req.GroupID, string(noticeJSON))
-	}()
+	})
 
 	// 通知在线群成员：有成员被移除（用于触发密钥轮换）
-	go func() {
+	utils.SafeGo("GroupController.removeMember.memberNotify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -1021,7 +1022,7 @@ func (c *GroupController) RemoveMember() {
 			},
 		}
 		hub.SendToUser(wsMsg)
-	}()
+	})
 
 	c.Success(map[string]interface{}{
 		"msg": "已移除群组成员",
@@ -1249,7 +1250,7 @@ func (c *GroupController) SendGroupMessage() {
 	}
 
 	// 通过 WebSocket 广播给所有群成员（排除发送者自己）
-	go func() {
+	utils.SafeGo("GroupController.sendGroupMessage.broadcast", func() {
 		members, err := social.GetGroupMembers(req.GroupID)
 		if err != nil {
 			logs.Error("[GroupController] 获取群成员失败，无法广播: %v", err)
@@ -1312,7 +1313,7 @@ func (c *GroupController) SendGroupMessage() {
 				}
 			}
 		}
-	}()
+	})
 
 	c.Success(map[string]interface{}{
 		"message_id":  message.ID,

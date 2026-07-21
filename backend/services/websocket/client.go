@@ -10,6 +10,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	auth "secure-chat/models/auth"
+	"secure-chat/utils"
 )
 
 // Client WebSocket 客户端连接封装
@@ -70,11 +71,11 @@ func (c *Client) ReadPump() {
 		c.mu.Unlock()
 		c.conn.SetReadDeadline(now.Add(c.hub.config.PongWait))
 		if shouldUpdate {
-			go func() {
+			utils.SafeGo("Client.updateUserLastActiveAt", func() {
 				if err := auth.UpdateUserLastActiveAt(c.userID); err != nil {
 					logs.Warn("[WebSocket] 更新用户最后活跃时间失败: user=%d, error=%v", c.userID, err)
 				}
-			}()
+			})
 		}
 		return nil
 	})

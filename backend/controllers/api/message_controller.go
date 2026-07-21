@@ -23,6 +23,7 @@ import (
 	"secure-chat/models/social"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
+	"secure-chat/utils"
 )
 
 // MessageController 消息管理控制器
@@ -133,7 +134,7 @@ func (c *MessageController) SendMessage() {
 	}
 
 	// 通过 WebSocket 实时推送给接收方
-	go func() {
+	utils.SafeGo("SendMessage.notify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -187,7 +188,7 @@ func (c *MessageController) SendMessage() {
 				logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
 			}
 		}
-	}()
+	})
 
 	c.Success(dto.SendMessageResp{
 		MessageID:      messageID,
@@ -811,7 +812,7 @@ func (c *MessageController) DeleteMyConversationMessages() {
 	}
 
 	// 通知对方刷新消息列表
-	go func() {
+	utils.SafeGo("MessageController.deleteMyMessages.notify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -835,7 +836,7 @@ func (c *MessageController) DeleteMyConversationMessages() {
 			Timestamp:  time.Now().Unix(),
 			Metadata:   meta,
 		})
-	}()
+	})
 
 	logs.Info("[MessageController] 批量删除我的消息: conversation=%d, user=%d, count=%d", req.ConversationID, userID, count)
 	c.Success(map[string]interface{}{
@@ -882,7 +883,7 @@ func (c *MessageController) DeleteMessage() {
 	}
 
 	// 通知对方 + 发送者自己的其他设备
-	go func() {
+	utils.SafeGo("MessageController.deleteMessage.notify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -907,7 +908,7 @@ func (c *MessageController) DeleteMessage() {
 			Timestamp:  time.Now().Unix(),
 			Metadata:   meta,
 		})
-	}()
+	})
 
 	logs.Info("[MessageController] 消息已删除: id=%d, user=%d", req.MessageID, userID)
 	c.Success(map[string]interface{}{

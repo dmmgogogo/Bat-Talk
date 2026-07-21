@@ -11,6 +11,7 @@ import (
 	"secure-chat/models/auth"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
+	"secure-chat/utils"
 )
 
 // Hub WebSocket 连接管理中心（高并发优化）
@@ -46,6 +47,9 @@ type Hub struct {
 
 	// 速率限制（Redis）
 	rateLimiter *RateLimiter
+
+	// 优雅停机：Run 协程完成 shutdown（关闭所有连接）后 close，供 Shutdown() 同步等待
+	done chan struct{}
 }
 
 // PendingCall 暂存的离线来电
@@ -72,6 +76,7 @@ func NewHub(config *Config, pushManager *push.Manager, offlineQueue *OfflineQueu
 		ctx:          ctx,
 		cancel:       cancel,
 		rateLimiter:  NewRateLimiter(),
+		done:         make(chan struct{}),
 	}
 }
 
@@ -80,10 +85,10 @@ func (h *Hub) Run() {
 	logs.Info("[WebSocket Hub] 启动成功")
 
 	// 启动统计协程
-	go h.statsWorker()
+	utils.SafeGoResident("Hub.statsWorker", h.statsWorker)
 
 	// 启动清理协程
-	go h.cleanupWorker()
+	utils.SafeGoResident("Hub.cleanupWorker", h.cleanupWorker)
 
 	for {
 		select {
@@ -99,6 +104,7 @@ func (h *Hub) Run() {
 		case <-h.ctx.Done():
 			logs.Info("[WebSocket Hub] 正在关闭...")
 			h.shutdown()
+			close(h.done)
 			return
 		}
 	}
@@ -184,13 +190,13 @@ func (h *Hub) registerClient(client *Client) {
 		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
 
 	// 更新用户最后活跃时间
-	go auth.UpdateDeviceLastSeen(client.userID)
+	utils.SafeGo("Hub.registerClient.updateDeviceLastSeen", func() { auth.UpdateDeviceLastSeen(client.userID) })
 
 	// 推送离线消息
-	go h.pushOfflineMessages(client)
+	utils.SafeGo("Hub.pushOfflineMessages", func() { h.pushOfflineMessages(client) })
 
 	// 投递暂存的来电（用户从后台回来或点击推送后重连）
-	go h.deliverPendingCall(client)
+	utils.SafeGo("Hub.deliverPendingCall", func() { h.deliverPendingCall(client) })
 
 	// 通知好友上线
 	h.notifyOnlineStatus(client.userID, true)
@@ -204,7 +210,7 @@ func (h *Hub) unregisterClient(client *Client) {
 	}
 
 	// 记录最后在线时间
-	go auth.UpdateDeviceLastSeen(client.userID)
+	utils.SafeGo("Hub.unregisterClient.updateDeviceLastSeen", func() { auth.UpdateDeviceLastSeen(client.userID) })
 
 	// 通知好友离线
 	if lastDevice {
@@ -320,7 +326,7 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 
 		// 2. 触发推送通知
 		if h.pushManager != nil && h.pushManager.IsEnabled() {
-			go h.sendPushNotification(msg)
+			utils.SafeGo("Hub.sendPushNotification", func() { h.sendPushNotification(msg) })
 		}
 
 		// 3. 发送回执
@@ -365,11 +371,13 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 		if err != nil || callerName == "" {
 			callerName = "新联系人"
 		}
-		go h.pushManager.SendCallNotification(
-			msg.ToUserID,
-			client.userID,
-			callerName,
-		)
+		utils.SafeGo("Hub.SendCallNotification", func() {
+			h.pushManager.SendCallNotification(
+				msg.ToUserID,
+				client.userID,
+				callerName,
+			)
+		})
 	}
 
 	// 查找接收方（快照设备列表，避免解锁后遍历共享 map 触发并发读写）
@@ -402,9 +410,12 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 			delete(h.pendingCalls, msg.ToUserID)
 		}
 
-		// 暂存来电，30s 后超时自动清理
+		// 暂存来电，30s 后超时自动清理。AfterFunc 回调由 runtime 在独立 goroutine 执行，
+		// 用 SafeGo 包一层保证 panic 不会拖垮进程（与其余后台 goroutine 一致）
 		timer := time.AfterFunc(pendingCallTimeout, func() {
-			h.expirePendingCall(msg.ToUserID, client)
+			utils.SafeGo("Hub.expirePendingCall", func() {
+				h.expirePendingCall(msg.ToUserID, client)
+			})
 		})
 
 		h.pendingCalls[msg.ToUserID] = &PendingCall{
@@ -551,7 +562,7 @@ func (h *Hub) sendPushNotification(msg *WebSocketMessage) {
 
 // notifyOnlineStatus 通知在线好友上线/离线状态
 func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
-	go func() {
+	utils.SafeGo("Hub.notifyOnlineStatus", func() {
 		// 查询已接受的好友列表
 		friendships, err := social.GetFriendList(userID, social.FriendshipAccepted)
 		if err != nil {
@@ -588,7 +599,7 @@ func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
 
 		logs.Info("[WebSocket Hub] 已通知好友%s: user=%d, friends=%d",
 			map[bool]string{true: "上线", false: "离线"}[online], userID, len(friendships))
-	}()
+	})
 }
 
 // SendToUser 发送消息给指定用户的所有设备
@@ -726,6 +737,13 @@ func (h *Hub) cleanupStaleConnections() {
 // Shutdown 关闭 Hub
 func (h *Hub) Shutdown() {
 	h.cancel()
+	// 等待 Run 协程完成 shutdown（关闭所有连接、尽力发送 WebSocket CloseMessage 帧）后再返回，
+	// 避免调用方（优雅停机）过早 os.Exit 导致部分客户端收不到正常关闭帧、退化为 TCP RST
+	select {
+	case <-h.done:
+	case <-time.After(5 * time.Second):
+		logs.Warn("[WebSocket Hub] shutdown 等待超时，强制返回")
+	}
 }
 
 // shutdown 内部关闭逻辑
@@ -756,7 +774,7 @@ func NewRateLimiter() *RateLimiter {
 	}
 
 	// 定期清理
-	go func() {
+	utils.SafeGoResident("RateLimiter.cleanup", func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 
@@ -765,7 +783,7 @@ func NewRateLimiter() *RateLimiter {
 			limiter.limits = make(map[int64]int)
 			limiter.mu.Unlock()
 		}
-	}()
+	})
 
 	return limiter
 }

@@ -84,8 +84,8 @@ func (c *WebSocketController) Connect() {
 		claims.UserID, claims.DeviceID, c.Ctx.Request.RemoteAddr)
 
 	// 7. 启动读写协程
-	go client.WritePump()
-	go client.ReadPump()
+	utils.SafeGo("Client.WritePump", client.WritePump)
+	utils.SafeGo("Client.ReadPump", client.ReadPump)
 
 	// 8. 阻止 Beego 尝试渲染响应（WebSocket 连接已接管）
 	c.StopRun()
