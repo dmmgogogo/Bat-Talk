@@ -92,9 +92,30 @@ func (c *WebSocketController) Connect() {
 }
 
 func (c *WebSocketController) writeHTTPError(status int, body string) {
-	c.Ctx.Output.SetStatus(status)
+	// 直接 WriteHeader 落地状态码；仅 Output.SetStatus 在直写 ResponseWriter 时不生效，会回落 200
+	c.Ctx.ResponseWriter.WriteHeader(status)
 	_, _ = c.Ctx.ResponseWriter.Write([]byte(body))
 	c.StopRun()
+}
+
+// requireAuth 校验统计类 HTTP 端点的 JWT（与 Connect 相同的取 token 逻辑）。
+// 未通过时写出 401 并终止请求，返回 ok=false。
+func (c *WebSocketController) requireAuth() (int64, bool) {
+	token := c.GetString("token")
+	if token == "" {
+		token = c.Ctx.Request.Header.Get("Authorization")
+		token = strings.TrimPrefix(token, "Bearer ")
+	}
+	if token == "" {
+		c.writeHTTPError(http.StatusUnauthorized, "missing token")
+		return 0, false
+	}
+	claims, err := utils.ParseToken(token)
+	if err != nil {
+		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
+		return 0, false
+	}
+	return claims.UserID, true
 }
 
 // Stats 获取 WebSocket 统计信息
@@ -103,6 +124,9 @@ func (c *WebSocketController) writeHTTPError(status int, body string) {
 // @Success 200 {object} dto.ApiResponse{data=websocket.ConnectionStats}
 // @router /stats [get]
 func (c *WebSocketController) Stats() {
+	if _, ok := c.requireAuth(); !ok {
+		return
+	}
 	hub := ws.GetHub()
 	if hub == nil {
 		c.Data["json"] = map[string]interface{}{
@@ -129,6 +153,9 @@ func (c *WebSocketController) Stats() {
 // @Success 200 {object} dto.ApiResponse{data=[]int64}
 // @router /online-users [get]
 func (c *WebSocketController) OnlineUsers() {
+	if _, ok := c.requireAuth(); !ok {
+		return
+	}
 	hub := ws.GetHub()
 	if hub == nil {
 		c.Data["json"] = map[string]interface{}{
@@ -159,6 +186,9 @@ func (c *WebSocketController) OnlineUsers() {
 // @Success 200 {object} dto.ApiResponse
 // @router /check-online/:user_id [get]
 func (c *WebSocketController) CheckOnline() {
+	if _, ok := c.requireAuth(); !ok {
+		return
+	}
 	userID, err := c.GetInt64(":user_id")
 	if err != nil {
 		c.Data["json"] = map[string]interface{}{

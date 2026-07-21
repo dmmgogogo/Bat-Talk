@@ -3,6 +3,9 @@ package utils
 import (
 	"os"
 	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v4"
 )
 
 // TestInitJWTSecret_FromEnv 验证从环境变量加载密钥后 token 可正常签发/解析
@@ -23,6 +26,54 @@ func TestInitJWTSecret_FromEnv(t *testing.T) {
 	}
 	if claims.UserID != 123 || claims.DeviceID != "device-abc" {
 		t.Fatalf("claims 不匹配: got userID=%d deviceID=%s", claims.UserID, claims.DeviceID)
+	}
+}
+
+// TestParseToken_RejectsNonHS256 验证固定签名算法：
+// 用相同密钥但非约定算法（HS384）签发的 token 必须被拒绝，防止算法混淆攻击；
+// 正常的 HS256 token 仍可解析。
+func TestParseToken_RejectsNonHS256(t *testing.T) {
+	os.Setenv("JWT_SECRET", "test-secret-value-at-least-32-bytes-long!!")
+	defer os.Unsetenv("JWT_SECRET")
+	InitJWTSecret()
+
+	// 以相同密钥用 HS384 签发（非约定的 HS256）——算法混淆场景
+	forgedClaims := &Claims{
+		UserID: 1,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	}
+	forged := jwt.NewWithClaims(jwt.SigningMethodHS384, forgedClaims)
+	forgedStr, err := forged.SignedString(jwtSecret)
+	if err != nil {
+		t.Fatalf("构造 HS384 token 失败: %v", err)
+	}
+	if _, err := ParseToken(forgedStr); err == nil {
+		t.Fatal("非 HS256 算法（HS384）的 token 必须被拒绝，但被接受了")
+	}
+
+	// alg=none 的伪造 token 也必须被拒绝
+	noneToken := jwt.NewWithClaims(jwt.SigningMethodNone, forgedClaims)
+	noneStr, err := noneToken.SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatalf("构造 alg=none token 失败: %v", err)
+	}
+	if _, err := ParseToken(noneStr); err == nil {
+		t.Fatal("alg=none 的 token 必须被拒绝，但被接受了")
+	}
+
+	// 正常 HS256 token 仍可解析
+	good, err := GenerateToken(42, "dev-1")
+	if err != nil {
+		t.Fatalf("GenerateToken 失败: %v", err)
+	}
+	claims, err := ParseToken(good)
+	if err != nil {
+		t.Fatalf("正常 HS256 token 解析失败: %v", err)
+	}
+	if claims.UserID != 42 {
+		t.Fatalf("claims 不匹配: got userID=%d", claims.UserID)
 	}
 }
 

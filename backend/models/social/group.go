@@ -195,6 +195,16 @@ func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate
 	return group, nil
 }
 
+// IsGroupPubliclyJoinable 是否允许不带邀请码、通过 group_id 直接加入。
+// 仅公开群（is_private=false）允许；私有群必须凭邀请码加入。群组不存在返回错误。
+func IsGroupPubliclyJoinable(groupID int64) (bool, error) {
+	group, err := GetGroupByID(groupID)
+	if err != nil {
+		return false, err
+	}
+	return !group.IsPrivate, nil
+}
+
 // GetGroupByID 根据 ID 获取群组
 func GetGroupByID(groupID int64) (*Group, error) {
 	o := orm.NewOrm()

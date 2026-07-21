@@ -1,11 +1,16 @@
 package social
 
 import (
+	"errors"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 )
+
+// ErrFriendRequestNotAcceptable 表示好友请求不可接受：
+// 记录不存在、状态非 pending，或当前用户不是被请求方（发起方不能接受自己发的请求）。
+var ErrFriendRequestNotAcceptable = errors.New("好友请求不存在或无权接受")
 
 // FriendshipStatus 好友状态
 type FriendshipStatus string
@@ -113,12 +118,37 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 	return friendship1, nil
 }
 
-// AcceptFriendRequest 接受好友请求
+// AcceptFriendRequest 接受好友请求。
+// userID 为当前登录用户（应为被请求方），friendID 为发起方。
+// 越权校验：必须存在 (user_id=userID, friend_id=friendID, status=pending) 且当前用户不是发起方，
+// 否则拒绝（防止发起方自我批准、或对非 pending 关系重复置为 accepted）。
 func AcceptFriendRequest(userID, friendID int64) error {
 	o := orm.NewOrm()
 
+	// 校验当前用户是被请求方且请求处于 pending
+	record := &Friendship{}
+	err := o.QueryTable(new(Friendship)).
+		Filter("user_id", userID).
+		Filter("friend_id", friendID).
+		One(record)
+	if err == orm.ErrNoRows {
+		return ErrFriendRequestNotAcceptable
+	}
+	if err != nil {
+		logs.Error("[Friendship] 查询好友请求失败: error=%v", err)
+		return err
+	}
+	if record.Status == FriendshipAccepted && record.InitiatorID != userID {
+		// 已是好友且当前用户为接收方：幂等成功（双击/网络重试后重复接受），不报错
+		return nil
+	}
+	if record.Status != FriendshipPending || record.InitiatorID == userID {
+		// 非 pending（如被拒/拉黑），或发起方尝试接受自己发的请求 → 拒绝
+		return ErrFriendRequestNotAcceptable
+	}
+
 	// 更新双方状态为 accepted
-	_, err := o.QueryTable(new(Friendship)).
+	_, err = o.QueryTable(new(Friendship)).
 		Filter("user_id", userID).
 		Filter("friend_id", friendID).
 		Update(orm.Params{

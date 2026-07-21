@@ -35,6 +35,24 @@ func stripAllWhitespaces(s string) string {
 	return strings.Join(strings.Fields(s), "")
 }
 
+// maskPhone 手机号脱敏，用于日志：保留前 3 位与后 4 位，中间以 * 掩码（如 138****5678）。
+// 过短的号码降级为部分/整体掩码，避免在日志中泄露完整手机号。空串返回空。
+func maskPhone(phone string) string {
+	n := len(phone)
+	switch {
+	case n == 0:
+		return ""
+	case n <= 4:
+		return strings.Repeat("*", n)
+	case n < 8:
+		// 5-7 位：保留首尾各 1 位
+		return phone[:1] + strings.Repeat("*", n-2) + phone[n-1:]
+	default:
+		// >=8 位：保留前 3、后 4
+		return phone[:3] + strings.Repeat("*", n-7) + phone[n-4:]
+	}
+}
+
 // MathChallenge 获取口算题（替代发送短信验证码）
 // @Title 获取口算题
 // @Description 返回一道 10 以内加减乘除题与 math_token，提交注册/登录时带 answer + math_token
@@ -54,6 +72,12 @@ func (c *AuthController) MathChallenge() {
 		return
 	}
 	req.PhoneNumber = normalizedPhone
+
+	// 按手机号限流（NAT-safe），须在手机号归一化之后
+	if !mathChallengeLimiter.Allow("math:phone:" + req.PhoneNumber) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
 	if req.Scene == "" {
 		req.Scene = "login"
 	}
@@ -112,7 +136,7 @@ func (c *AuthController) SendSMS() {
 
 	// TODO: 接入短信服务商（阿里云、腾讯云等）
 	// 当前为开发环境，模拟发送成功
-	logs.Error("[SendSMS] SMS Code for %s (Type: %s): %s (Mock Success)", req.PhoneNumber, codeType, code)
+	logs.Info("[SendSMS] 验证码已保存: phone=%s type=%s (Mock Success)", maskPhone(req.PhoneNumber), codeType)
 
 	c.Success(dto.SendSMSResp{
 		SMSID:     smsCode.ID,
@@ -158,7 +182,7 @@ func (c *AuthController) Register() {
 
 	// TODO: 接入短信服务商（阿里云、腾讯云等）
 	// 当前为开发环境，模拟发送成功
-	logs.Error("[Register] SMS Code for %s: %s (Mock Success)", req.PhoneNumber, code)
+	logs.Info("[Register] 验证码已保存: phone=%s (Mock Success)", maskPhone(req.PhoneNumber))
 
 	c.Success(dto.RegisterResp{
 		VerificationID: smsCode.ID,
@@ -189,6 +213,11 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 	req.PhoneNumber = normalizedPhone
+
+	if !allowAuthByPhone(req.PhoneNumber, c.Ctx.Input.IP()) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
 
 	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {
@@ -282,6 +311,11 @@ func (c *AuthController) Login() {
 		return
 	}
 	req.PhoneNumber = normalizedPhone
+
+	if !allowAuthByPhone(req.PhoneNumber, c.Ctx.Input.IP()) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
 
 	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {

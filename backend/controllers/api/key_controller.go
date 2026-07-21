@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/base64"
+	"strconv"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -248,8 +249,15 @@ func (c *KeyController) UploadSignedPreKey() {
 // @router /api/v1/keys/prekey-bundle/:contact_user_id [get]
 func (c *KeyController) GetPreKeyBundle() {
 	// 验证当前用户已登录
-	if c.GetCurrentUserID() == 0 {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
 		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 按调用者 userID 限流（群聊初始化会连续取多人 bundle，阈值放宽）
+	if !prekeyBundleLimiter.Allow("prekey:" + strconv.FormatInt(userID, 10)) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return
 	}
 

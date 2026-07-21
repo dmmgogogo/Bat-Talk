@@ -27,6 +27,9 @@ func main() {
 	initLocales()
 	initStaticFiles()
 
+	// /uploads 静态资源安全响应头
+	initUploadSecurityHeaders()
+
 	// 添加 CORS 中间件
 	initCORS()
 
@@ -55,6 +58,16 @@ func main() {
 func initStaticFiles() {
 	// 提供头像等上传文件访问能力: /uploads/** -> ./uploads/**
 	web.SetStaticPath("/uploads", "uploads")
+}
+
+// initUploadSecurityHeaders 为 /uploads 静态资源添加安全响应头。
+// 这些头只影响浏览器行为（强制下载 + 禁止 MIME 嗅探，防止上传的 HTML/SVG 被内联为 XSS），
+// 不改变响应体；原生 App 用 Dio 直接读取字节流不受影响。
+func initUploadSecurityHeaders() {
+	web.InsertFilter("/uploads/*", web.BeforeStatic, func(ctx *context.Context) {
+		ctx.Output.Header("Content-Disposition", "attachment")
+		ctx.Output.Header("X-Content-Type-Options", "nosniff")
+	})
 }
 
 // 初始化多语言
@@ -92,8 +105,8 @@ func initCORS() {
 		// 允许的请求头
 		ctx.Output.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Authorization, Accept, X-Requested-With")
 
-		// 允许携带凭证
-		ctx.Output.Header("Access-Control-Allow-Credentials", "true")
+		// 注意：使用通配 Allow-Origin(*) 时不能同时下发 Allow-Credentials(true)，
+		// 二者组合不安全且被浏览器拒绝。本项目用 Authorization 头认证、不依赖 cookie，故不下发。
 
 		// 预检请求缓存时间
 		ctx.Output.Header("Access-Control-Max-Age", "3600")

@@ -421,6 +421,7 @@ func (c *GroupController) JoinGroup() {
 
 	// 优先通过邀请码查找群组
 	groupID := req.GroupID
+	usedInviteCode := false
 	if req.InviteCode != "" {
 		group, err := social.GetGroupByInviteCode(req.InviteCode)
 		if err != nil {
@@ -433,6 +434,7 @@ func (c *GroupController) JoinGroup() {
 			return
 		}
 		groupID = group.ID
+		usedInviteCode = true // 邀请码本身即授权，可加入私有群
 	}
 
 	if groupID == 0 {
@@ -447,6 +449,19 @@ func (c *GroupController) JoinGroup() {
 			"group_id": groupID,
 		})
 		return
+	}
+
+	// 未通过有效邀请码（即凭 group_id 直接加入）时，私有群必须凭邀请码，禁止潜入
+	if !usedInviteCode {
+		joinable, err := social.IsGroupPubliclyJoinable(groupID)
+		if err != nil {
+			c.Error(conf.GROUP_NOT_FOUND, "群组不存在")
+			return
+		}
+		if !joinable {
+			c.Error(conf.GROUP_PERMISSION_DENIED, "私有群需要邀请码才能加入")
+			return
+		}
 	}
 
 	// 添加成员

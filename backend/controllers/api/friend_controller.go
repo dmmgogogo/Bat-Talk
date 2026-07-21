@@ -163,6 +163,11 @@ func (c *FriendController) AcceptFriendRequest() {
 
 	// 接受好友请求
 	err := social.AcceptFriendRequest(userID, req.FriendID)
+	if err == social.ErrFriendRequestNotAcceptable {
+		// 不存在的请求、非 pending、或发起方尝试接受自己发的请求（越权）
+		c.Error(conf.FORBIDDEN, "无法接受该好友请求")
+		return
+	}
 	if err != nil {
 		logs.Error("[FriendController] 接受好友请求失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "接受好友请求失败")
