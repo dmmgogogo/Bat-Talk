@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -67,25 +68,9 @@ func (c *MessageController) SendMessage() {
 	`
 	err := dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID, req.RecipientUserID, senderUserID).QueryRow(&conversationID)
 
+	needCreateConv := false
 	if err == orm.ErrNoRows {
-		// 创建新会话
-		insertConvQuery := `
-			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?)
-		`
-		now := time.Now()
-		result, err := dbase.Orm().Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).Exec()
-		if err != nil {
-			logs.Error("[SendMessage]Failed to create conversation: %v", err)
-			c.Error(conf.SERVER_ERROR, "创建会话失败")
-			return
-		}
-		conversationID, err = result.LastInsertId()
-		if err != nil {
-			logs.Error("[SendMessage]Failed to get conversation ID: %v", err)
-			c.Error(conf.SERVER_ERROR, "获取会话ID失败")
-			return
-		}
+		needCreateConv = true
 	} else if err != nil {
 		logs.Error("[SendMessage]Failed to query conversation: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
@@ -95,7 +80,10 @@ func (c *MessageController) SendMessage() {
 	// 生成消息 key（用于去重和追踪）
 	messageKey := fmt.Sprintf("%d-%d-%d", senderUserID, req.RecipientUserID, time.Now().UnixNano())
 
-	// 插入消息
+	insertConvQuery := `
+		INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?)
+	`
 	insertMessageQuery := `
 		INSERT INTO messages (
 			conversation_id, from_user_id, to_user_id,
@@ -106,24 +94,45 @@ func (c *MessageController) SendMessage() {
 	`
 
 	now := time.Now()
-	result, err := dbase.Orm().Raw(
-		insertMessageQuery,
-		conversationID, senderUserID, req.RecipientUserID,
-		req.EncryptedContent, messageKey, req.MessageType,
-		now, now,
-	).Exec()
+	var messageID int64
+	convCreateFailed := false
 
-	if err != nil {
-		logs.Error("[SendMessage]Failed to insert message: %v", err)
-		c.Error(conf.MESSAGE_SEND_FAILED)
-		return
-	}
+	// 会话不存在则先建会话、再插消息，用事务保证原子：插消息失败时回滚，避免留下空会话。
+	// updated_at 更新保持 best-effort，放在事务外。
+	txErr := dbase.Orm().DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		if needCreateConv {
+			result, err := txOrm.Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).Exec()
+			if err != nil {
+				convCreateFailed = true
+				return err
+			}
+			conversationID, err = result.LastInsertId()
+			if err != nil {
+				convCreateFailed = true
+				return err
+			}
+		}
 
-	// 获取插入的消息 ID
-	messageID, err := result.LastInsertId()
-	if err != nil {
-		logs.Error("[SendMessage]Failed to get message ID: %v", err)
-		c.Error(conf.MESSAGE_SEND_FAILED)
+		result, err := txOrm.Raw(
+			insertMessageQuery,
+			conversationID, senderUserID, req.RecipientUserID,
+			req.EncryptedContent, messageKey, req.MessageType,
+			now, now,
+		).Exec()
+		if err != nil {
+			return err
+		}
+		messageID, err = result.LastInsertId()
+		return err
+	})
+	if txErr != nil {
+		if convCreateFailed {
+			logs.Error("[SendMessage]Failed to create conversation: %v", txErr)
+			c.Error(conf.SERVER_ERROR, "创建会话失败")
+		} else {
+			logs.Error("[SendMessage]Failed to insert message: %v", txErr)
+			c.Error(conf.MESSAGE_SEND_FAILED)
+		}
 		return
 	}
 

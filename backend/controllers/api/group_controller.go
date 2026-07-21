@@ -587,16 +587,13 @@ func (c *GroupController) LeaveGroup() {
 		return
 	}
 
-	// 移除成员
-	err := social.RemoveGroupMember(req.GroupID, userID)
+	// 移除成员并清理其群密钥（事务，避免成员已移除但密钥残留）
+	err := social.RemoveGroupMemberAndKey(req.GroupID, userID)
 	if err != nil {
 		logs.Error("[GroupController] 退出群组失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "退出群组失败")
 		return
 	}
-
-	// 清理该成员的群密钥
-	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, userID)
 
 	// 持久化系统通知
 	utils.SafeGo("GroupController.leaveGroup.systemNotice", func() {
@@ -906,16 +903,13 @@ func (c *GroupController) RemoveMember() {
 		return
 	}
 
-	// 移除成员
-	err := social.RemoveGroupMember(req.GroupID, req.UserID)
+	// 移除成员并清理其群密钥（事务，避免成员已移除但密钥残留）
+	err := social.RemoveGroupMemberAndKey(req.GroupID, req.UserID)
 	if err != nil {
 		logs.Error("[GroupController] 移除成员失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "移除成员失败")
 		return
 	}
-
-	// 清理被移除成员的群密钥
-	_ = social.DeleteUserGroupEncryptedKey(req.GroupID, req.UserID)
 
 	// 持久化系统通知
 	utils.SafeGo("GroupController.removeMember.systemNotice", func() {

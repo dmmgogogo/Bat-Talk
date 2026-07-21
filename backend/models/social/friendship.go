@@ -1,6 +1,7 @@
 package social
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -62,23 +63,36 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 	if err == nil {
 		// 已存在，检查状态
 		if existing.Status == FriendshipDeleted || existing.Status == FriendshipRejected {
-			// 重新发送请求（已删除或已拒绝的情况）
+			// 重新发送请求（已删除或已拒绝的情况）：正反两条更新用事务包裹，
+			// 任一失败整体回滚，避免单向更新成功留下半残关系（反向错误不再吞）
 			existing.Status = FriendshipPending
 			existing.InitiatorID = userID
 			existing.Message = message
-			_, err = o.Update(existing)
 
-			// 同时更新反向记录
-			_, _ = o.QueryTable(new(Friendship)).
-				Filter("user_id", friendID).
-				Filter("friend_id", userID).
-				Update(orm.Params{
-					"status":       FriendshipPending,
-					"initiator_id": userID,
-					"message":      message,
-				})
+			txErr := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+				if _, err := txOrm.Update(existing); err != nil {
+					logs.Error("[Friendship] 更新好友请求失败: error=%v", err)
+					return err
+				}
+				// 同时更新反向记录
+				if _, err := txOrm.QueryTable(new(Friendship)).
+					Filter("user_id", friendID).
+					Filter("friend_id", userID).
+					Update(orm.Params{
+						"status":       FriendshipPending,
+						"initiator_id": userID,
+						"message":      message,
+					}); err != nil {
+					logs.Error("[Friendship] 更新反向好友请求失败: error=%v", err)
+					return err
+				}
+				return nil
+			})
+			if txErr != nil {
+				return nil, txErr
+			}
 
-			return existing, err
+			return existing, nil
 		}
 		logs.Warn("[Friendship] 好友关系已存在: user=%d, friend=%d, status=%s", userID, friendID, existing.Status)
 		return existing, nil
@@ -101,17 +115,20 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 		Message:     message,
 	}
 
-	// 插入两条记录
-	_, err = o.Insert(friendship1)
-	if err != nil {
-		logs.Error("[Friendship] 创建好友请求失败: error=%v", err)
-		return nil, err
-	}
-
-	_, err = o.Insert(friendship2)
-	if err != nil {
-		logs.Error("[Friendship] 创建反向好友请求失败: error=%v", err)
-		return nil, err
+	// 双向两条 insert 用事务包裹：任一失败整体回滚，避免只写入单向的半残关系
+	txErr := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		if _, err := txOrm.Insert(friendship1); err != nil {
+			logs.Error("[Friendship] 创建好友请求失败: error=%v", err)
+			return err
+		}
+		if _, err := txOrm.Insert(friendship2); err != nil {
+			logs.Error("[Friendship] 创建反向好友请求失败: error=%v", err)
+			return err
+		}
+		return nil
+	})
+	if txErr != nil {
+		return nil, txErr
 	}
 
 	logs.Info("[Friendship] 好友请求已发送: user=%d → friend=%d", userID, friendID)

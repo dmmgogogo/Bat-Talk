@@ -1,6 +1,7 @@
 package social
 
 import (
+	"context"
 	"crypto/rand"
 	"time"
 
@@ -169,25 +170,29 @@ func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate
 		InviteCode: generateInviteCode(),
 	}
 
-	// 插入群组
-	id, err := o.Insert(group)
-	if err != nil {
-		logs.Error("[Group] 创建群组失败: error=%v", err)
-		return nil, err
-	}
-	group.ID = id
+	// 群 + 群主成员两次写入用事务包裹：群主成员插入失败则整体回滚，避免留下孤儿群
+	err := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		id, err := txOrm.Insert(group)
+		if err != nil {
+			logs.Error("[Group] 创建群组失败: error=%v", err)
+			return err
+		}
+		group.ID = id
 
-	// 添加群主为成员
-	member := &GroupMember{
-		GroupID:  group.ID,
-		UserID:   ownerID,
-		Role:     RoleOwner,
-		IsBanned: false,
-	}
-
-	_, err = o.Insert(member)
+		// 添加群主为成员
+		member := &GroupMember{
+			GroupID:  group.ID,
+			UserID:   ownerID,
+			Role:     RoleOwner,
+			IsBanned: false,
+		}
+		if _, err := txOrm.Insert(member); err != nil {
+			logs.Error("[Group] 添加群主失败: error=%v", err)
+			return err
+		}
+		return nil
+	})
 	if err != nil {
-		logs.Error("[Group] 添加群主失败: error=%v", err)
 		return nil, err
 	}
 
@@ -251,12 +256,22 @@ func UpdateGroup(groupID int64, groupName, description, avatar string) error {
 func DeleteGroup(groupID int64) error {
 	o := orm.NewOrm()
 
-	// 手动删除关联数据（MySQL 未启用外键级联）
-	_, _ = o.QueryTable(new(GroupMessage)).Filter("group_id", groupID).Delete()
-	_, _ = o.QueryTable(new(GroupMember)).Filter("group_id", groupID).Delete()
-	_, _ = o.QueryTable(new(GroupEncryptedKey)).Filter("group_id", groupID).Delete()
-
-	_, err := o.Delete(&Group{ID: groupID})
+	// 手动删除关联数据（MySQL 未启用外键级联）用事务包裹：任一步失败整体回滚，避免删一半留脏数据
+	err := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		if _, err := txOrm.QueryTable(new(GroupMessage)).Filter("group_id", groupID).Delete(); err != nil {
+			return err
+		}
+		if _, err := txOrm.QueryTable(new(GroupMember)).Filter("group_id", groupID).Delete(); err != nil {
+			return err
+		}
+		if _, err := txOrm.QueryTable(new(GroupEncryptedKey)).Filter("group_id", groupID).Delete(); err != nil {
+			return err
+		}
+		if _, err := txOrm.Delete(&Group{ID: groupID}); err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		logs.Error("[Group] 删除群组失败: error=%v", err)
 		return err
@@ -348,6 +363,30 @@ func AddGroupMember(groupID, userID int64, role MemberRole, nickname string) err
 
 	logs.Info("[Group] 成员已加入: group=%d, user=%d, role=%s", groupID, userID, role)
 	return nil
+}
+
+// RemoveGroupMemberAndKey 移除群成员并清理其群密钥（事务）。
+// 退群 / 被踢场景使用：移除成员与删除密钥两步任一失败整体回滚，
+// 避免出现「成员已移除但密钥残留」或「密钥已删但成员仍在」的半残状态。
+func RemoveGroupMemberAndKey(groupID, userID int64) error {
+	o := orm.NewOrm()
+	return o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		if _, err := txOrm.QueryTable(new(GroupMember)).
+			Filter("group_id", groupID).
+			Filter("user_id", userID).
+			Delete(); err != nil {
+			logs.Error("[Group] 移除群组成员失败: error=%v", err)
+			return err
+		}
+		if _, err := txOrm.QueryTable(new(GroupEncryptedKey)).
+			Filter("group_id", groupID).
+			Filter("user_id", userID).
+			Delete(); err != nil {
+			logs.Error("[GroupKey] 清理成员密钥失败: error=%v", err)
+			return err
+		}
+		return nil
+	})
 }
 
 // RemoveGroupMember 移除群组成员
