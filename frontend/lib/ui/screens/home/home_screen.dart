@@ -33,6 +33,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
   StreamSubscription<WsMessage>? _wsSubscription;
+  StreamSubscription<void>? _reconnectSubscription;
   final _signalService = SignalProtocolService();
   final _logger = createLogger();
 
@@ -51,6 +52,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _listenWebSocket();
+    _listenReconnected();
     _loadInitialFriendRequestCount();
     Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
   }
@@ -78,7 +80,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wsSubscription?.cancel();
+    _reconnectSubscription?.cancel();
     super.dispose();
+  }
+
+  /// 断线重连成功后刷新会话/群组列表，补拉断线期间漏掉的会话变更。
+  /// 复用 _syncAfterResume 的刷新逻辑，但不重复调用 connect()（连接已由服务恢复）。
+  void _listenReconnected() {
+    _reconnectSubscription = WebSocketService().onReconnected.listen((_) {
+      if (!mounted) return;
+      ref.read(conversationsProvider.notifier).refresh();
+      ref.read(groupListProvider.notifier).refresh();
+      _logger.i('WebSocket 重连成功，已刷新会话/群组列表');
+    });
   }
 
   @override

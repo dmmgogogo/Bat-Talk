@@ -1,0 +1,359 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+import 'package:stream_channel/stream_channel.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/websocket_service.dart';
+
+/// 假 WebSocketSink：吞掉一切写入，只记录 close 调用。
+class _FakeSink implements WebSocketSink {
+  final FakeWebSocketChannel channel;
+  _FakeSink(this.channel);
+
+  @override
+  void add(dynamic event) {}
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {}
+
+  @override
+  Future addStream(Stream stream) async {}
+
+  @override
+  Future close([int? closeCode, String? closeReason]) async {
+    channel.sinkClosed = true;
+  }
+
+  @override
+  Future get done => Future.value();
+}
+
+/// 可控 WebSocketChannel 假实现：
+/// - ready 成功或失败（readyError）
+/// - 可主动 emit 数据 / emitDone 模拟断线
+/// - 记录 sink 是否被 close（半开检测/握手失败会拆除 channel）
+class FakeWebSocketChannel extends StreamChannelMixin
+    implements WebSocketChannel {
+  final _incoming = StreamController<dynamic>();
+  final Completer<void> _ready = Completer<void>();
+  late final WebSocketSink _sink = _FakeSink(this);
+  bool sinkClosed = false;
+
+  /// [readyError]!=null：握手立即失败，且忠实还原生产语义——同时 emit stream done。
+  /// [manualReady]=true：ready 不自动完成，由测试 completeReady()/failReady() 控制时机。
+  FakeWebSocketChannel({Object? readyError, bool manualReady = false}) {
+    if (manualReady) {
+      return; // 由测试手动驱动
+    }
+    if (readyError != null) {
+      _ready.completeError(readyError);
+      // 生产中拨号失败会同时让 ready 失败并关闭 stream（onDone）：还原双信号，
+      // 用于验证握手失败不会被 ready-catch 与 _onDone 双路径重复计数。
+      _incoming.close();
+    } else {
+      _ready.complete();
+    }
+  }
+
+  void completeReady() {
+    if (!_ready.isCompleted) _ready.complete();
+  }
+
+  void failReady([Object error = 'fail']) {
+    if (!_ready.isCompleted) _ready.completeError(error);
+    if (!_incoming.isClosed) _incoming.close();
+  }
+
+  void emit(String data) {
+    if (!_incoming.isClosed) _incoming.add(data);
+  }
+
+  void emitDone() {
+    if (!_incoming.isClosed) _incoming.close();
+  }
+
+  @override
+  Stream get stream => _incoming.stream;
+
+  @override
+  WebSocketSink get sink => _sink;
+
+  @override
+  Future<void> get ready => _ready.future;
+
+  @override
+  int? get closeCode => null;
+
+  @override
+  String? get closeReason => null;
+
+  @override
+  String? get protocol => null;
+}
+
+/// 手工拼一个无签名校验的 JWT（header.payload.signature），payload 带远期 exp，
+/// 让 WebSocketService 的续期检查判定"未过期"，从而不触发任何网络请求。
+String _fakeJwt() {
+  String seg(Map<String, dynamic> m) =>
+      base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
+  final header = seg({'alg': 'none', 'typ': 'JWT'});
+  final farFuture = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600 * 24 * 365;
+  final payload = seg({'exp': farFuture, 'user_id': 1});
+  return '$header.$payload.sig';
+}
+
+void main() {
+  setUpAll(() async {
+    final dir = await Directory.systemTemp.createTemp('bat_talk_ws_test');
+    Hive.init(dir.path);
+    final box = await Hive.openBox(AppConfig.userBox);
+    await box.put('token', _fakeJwt());
+  });
+
+  setUp(() {
+    WebSocketService().resetForTest();
+  });
+
+  tearDown(() {
+    final ws = WebSocketService();
+    ws.disconnect();
+    ws.resetForTest();
+  });
+
+  test('T1: 握手(ready)失败时 isConnected 必须为 false，并调度重连', () async {
+    final ws = WebSocketService();
+    final channels = <FakeWebSocketChannel>[];
+    ws.channelFactory = (uri) {
+      final ch = FakeWebSocketChannel(readyError: 'dial failed');
+      channels.add(ch);
+      return ch;
+    };
+
+    await ws.connect();
+
+    expect(ws.isConnected, isFalse, reason: '握手失败时绝不能置为已连接');
+    expect(channels, isNotEmpty, reason: '应至少创建一个 channel');
+    expect(ws.reconnectAttempts, greaterThan(0), reason: '握手失败应调度重连');
+
+    ws.disconnect(); // 取消真实重连定时器
+  });
+
+  test('T2: ready 持续失败时无限重连、退避封顶 60s、超过 12 次不停止', () {
+    FakeAsync().run((async) {
+      final ws = WebSocketService();
+      final channels = <FakeWebSocketChannel>[];
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel(readyError: 'dial failed');
+        channels.add(ch);
+        return ch;
+      };
+
+      ws.connect();
+      async.elapse(const Duration(minutes: 15));
+
+      final countA = channels.length;
+      expect(countA, greaterThan(12),
+          reason: '不应在 10 次后停止（旧硬上限 _maxReconnectAttempts）');
+      expect(ws.lastReconnectDelay, const Duration(seconds: 60),
+          reason: '指数退避应封顶 60s');
+
+      async.elapse(const Duration(minutes: 5));
+      expect(channels.length, greaterThan(countA),
+          reason: '应继续无限重连，不封顶次数');
+
+      ws.disconnect();
+    });
+  });
+
+  test('T3: 连接后从不回 pong，应触发半开检测并主动重连', () {
+    FakeAsync().run((async) {
+      final base = DateTime(2020, 1, 1);
+      final ws = WebSocketService();
+      ws.nowProvider = () => base.add(async.elapsed);
+      ws.pingInterval = const Duration(seconds: 30);
+      final channels = <FakeWebSocketChannel>[];
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel(); // ready 成功
+        channels.add(ch);
+        return ch;
+      };
+
+      ws.connect();
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue, reason: '握手成功应已连接');
+      expect(channels.length, 1);
+
+      // 从不回 pong。ping 在 30/60/90s 触发；阈值 = 2*30+5 = 65s。
+      async.elapse(const Duration(seconds: 95));
+
+      expect(channels.first.sinkClosed, isTrue,
+          reason: '半开连接应拆除第一个 channel');
+      expect(channels.length, greaterThanOrEqualTo(2),
+          reason: '半开检测后应发起重连');
+
+      ws.disconnect();
+    });
+  });
+
+  test('T3b: 持续收到 pong 时不应误判半开', () {
+    FakeAsync().run((async) {
+      final base = DateTime(2020, 1, 1);
+      final ws = WebSocketService();
+      ws.nowProvider = () => base.add(async.elapsed);
+      ws.pingInterval = const Duration(seconds: 30);
+      final channels = <FakeWebSocketChannel>[];
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel();
+        channels.add(ch);
+        return ch;
+      };
+
+      ws.connect();
+      async.flushMicrotasks();
+
+      // 每 10s 回一次 pong，保持连接鲜活
+      final pongTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+        if (channels.isNotEmpty) {
+          channels.last.emit(jsonEncode({
+            'type': 'pong',
+            'timestamp': base.add(async.elapsed).millisecondsSinceEpoch ~/ 1000,
+          }));
+        }
+      });
+
+      async.elapse(const Duration(seconds: 120));
+      pongTimer.cancel();
+
+      expect(channels.length, 1, reason: '正常回 pong 不应重连');
+      expect(ws.isConnected, isTrue);
+
+      ws.disconnect();
+    });
+  });
+
+  test('T4: 断线重连成功触发 onReconnected；首次连接不触发', () {
+    FakeAsync().run((async) {
+      final base = DateTime(2020, 1, 1);
+      final ws = WebSocketService();
+      ws.nowProvider = () => base.add(async.elapsed);
+      final channels = <FakeWebSocketChannel>[];
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel();
+        channels.add(ch);
+        return ch;
+      };
+
+      var reconnected = 0;
+      final sub = ws.onReconnected.listen((_) => reconnected++);
+
+      ws.connect();
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue);
+      expect(reconnected, 0, reason: '首次连接不应触发 onReconnected');
+
+      // 模拟断线：stream done → _onDone → 调度重连
+      channels.first.emitDone();
+      async.flushMicrotasks();
+      expect(ws.isConnected, isFalse, reason: '断线后应置为未连接');
+
+      // 1s 后重连成功
+      async.elapse(const Duration(seconds: 2));
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue, reason: '重连应成功');
+      expect(reconnected, 1, reason: '断线后重连成功应触发恰好一次 onReconnected');
+
+      sub.cancel();
+      ws.disconnect();
+    });
+  });
+
+  test('Important#1: 握手进行中 disconnect()，ready 完成后保持断开且不重连；之后可正常重连', () {
+    FakeAsync().run((async) {
+      final ws = WebSocketService();
+      final channels = <FakeWebSocketChannel>[];
+      var manual = true; // 第一个 channel 的 ready 由测试手动控制
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel(manualReady: manual);
+        channels.add(ch);
+        return ch;
+      };
+
+      ws.connect();
+      async.flushMicrotasks();
+      // 首个 channel 已创建并挂起在 await ready
+      expect(channels.length, 1);
+      expect(ws.isConnected, isFalse);
+
+      // 握手进行中登出（真实路径：401 自动登出 / 手动登出）
+      ws.disconnect();
+
+      // 之后握手才姗姗来迟地"成功"
+      channels.first.completeReady();
+      async.flushMicrotasks();
+
+      expect(ws.isConnected, isFalse,
+          reason: 'disconnect 期间完成的握手不得置为已连接');
+      expect(ws.reconnectAttempts, 0,
+          reason: 'disconnect 后不得因作废的连接调度重连');
+
+      // 全新 connect()（登出→立即重登录）应能正常连上，不被脏状态卡住
+      manual = false;
+      ws.connect();
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue,
+          reason: '登出后重新 connect 应能正常连上');
+      expect(channels.length, 2);
+
+      ws.disconnect();
+    });
+  });
+
+  test('Minor#2: 握手失败(ready 失败 + stream done 双信号)只调度一次重连', () {
+    FakeAsync().run((async) {
+      final ws = WebSocketService();
+      final channels = <FakeWebSocketChannel>[];
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel(readyError: 'dial failed');
+        channels.add(ch);
+        return ch;
+      };
+
+      ws.connect();
+      async.flushMicrotasks();
+
+      expect(ws.isConnected, isFalse);
+      expect(ws.reconnectAttempts, 1,
+          reason: 'ready-catch 与 _onDone 不得叠加，一次握手失败应只 +1');
+
+      ws.disconnect();
+    });
+  });
+
+  test('disconnect 后不再重连', () {
+    FakeAsync().run((async) {
+      final ws = WebSocketService();
+      final channels = <FakeWebSocketChannel>[];
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel(readyError: 'fail');
+        channels.add(ch);
+        return ch;
+      };
+
+      ws.connect();
+      async.elapse(const Duration(seconds: 5)); // 触发若干次失败重连
+      final before = channels.length;
+      expect(before, greaterThan(1), reason: '前置：应已发生多次重连');
+
+      ws.disconnect();
+      async.elapse(const Duration(minutes: 2));
+
+      expect(channels.length, before, reason: 'disconnect 后不应再发起任何连接');
+    });
+  });
+}

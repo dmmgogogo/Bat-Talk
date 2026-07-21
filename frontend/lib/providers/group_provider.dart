@@ -201,6 +201,10 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     _persistToCache(messages);
   }
 
+  /// 公开的增量同步入口：断线重连成功后补拉断线期间漏掉的群消息。
+  /// 私有实现 [_syncNewMessages] 保持不变。
+  Future<void> syncNewMessages() => _syncNewMessages();
+
   Future<void> _syncNewMessages() async {
     if (_syncing) return;
     _syncing = true;
@@ -208,14 +212,32 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       final current = state;
       if (current is! AsyncData<List<GroupMessage>>) return;
       final existing = current.value;
-      final realMessages = existing.where((m) => !m.isSystemNotice).toList();
-      final latestId = realMessages.isNotEmpty ? realMessages.first.id : null;
-      if (latestId == null) return;
-      final newMessages = await _groupService.getGroupMessages(
-        groupId: groupId,
-        limit: 50,
-        afterMessageId: latestId,
-      );
+      // 游标必须用本地最大服务端 id：列表按 sentAt 排序，首条的 id 不一定最大。
+      // 服务端系统通知与普通消息共用同一自增 id，也参与游标；
+      // 本地占位通知（负 id，见 _insertSystemNotice）无服务端 id，不参与
+      var cursor = 0;
+      for (final m in existing) {
+        if (m.id > cursor) cursor = m.id;
+      }
+      if (cursor == 0) return;
+      const batchLimit = 50;
+      const maxBatches = 20; // 单次同步最多补 1000 条，剩余的下次同步继续
+      final newMessages = <GroupMessage>[];
+      // 拉满一批说明可能还有更多，继续续拉，否则断线期间新增 > 单批上限时会漏中间段
+      for (var i = 0; i < maxBatches; i++) {
+        if (!mounted) return;
+        final batch = await _groupService.getGroupMessages(
+          groupId: groupId,
+          limit: batchLimit,
+          afterMessageId: cursor,
+        );
+        if (batch.isEmpty) break;
+        newMessages.addAll(batch);
+        for (final m in batch) {
+          if (m.id > cursor) cursor = m.id;
+        }
+        if (batch.length < batchLimit) break;
+      }
       if (newMessages.isNotEmpty && mounted) {
         final liveState = state;
         final liveList = liveState is AsyncData<List<GroupMessage>>
@@ -224,10 +246,16 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
         final merged = [...newMessages, ...liveList];
         final seen = <int>{};
         final deduped = merged.where((m) {
-          if (m.isSystemNotice) return true;
+          // 本地占位系统通知（负 id）无服务端 id，直接保留；
+          // 服务端系统通知有真实 id，与普通消息一样按 id 去重，避免每次同步重复累积
+          if (m.isSystemNotice && m.id <= 0) return true;
           return seen.add(m.id);
         }).toList();
-        deduped.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        // sentAt 为秒级精度，同秒消息以 id 作次级排序键保证顺序稳定
+        deduped.sort((a, b) {
+          final bySentAt = b.sentAt.compareTo(a.sentAt);
+          return bySentAt != 0 ? bySentAt : b.id.compareTo(a.id);
+        });
         state = AsyncValue.data(deduped);
         _persistToCache(deduped);
       }
@@ -321,7 +349,10 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       final exists = currentMessages.any((m) => m.messageKey == message.messageKey);
       if (!exists) {
         final updated = [...currentMessages, message];
-        updated.sort((a, b) => b.sentAt.compareTo(a.sentAt));
+        updated.sort((a, b) {
+          final bySentAt = b.sentAt.compareTo(a.sentAt);
+          return bySentAt != 0 ? bySentAt : b.id.compareTo(a.id);
+        });
         state = AsyncValue.data(updated);
         _persistToCache(updated);
       }

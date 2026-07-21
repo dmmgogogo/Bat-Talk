@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -115,16 +116,54 @@ class WebSocketService {
   Timer? _reconnectTimer;
   bool _isConnected = false;
   bool _shouldReconnect = true;
+  bool _connecting = false;
+  // 连接代次：每次 connect()/disconnect() 自增，用于识别一次 connect() 的两个 await
+  // 间隙（token 续期、握手 ready）期间是否已被 disconnect()/新的 connect() 作废。
+  int _connectGen = 0;
+  // 曾经成功连上过：用于区分"首次连接"和"断线后重连成功"（后者才通知补拉）
+  bool _hasConnectedBefore = false;
   int _reconnectAttempts = 0;
-  static const int _maxReconnectAttempts = 10;
-  static const Duration _pingInterval = Duration(seconds: 30);
+  // 最近一次收到 pong（或连接成功初始化）的时间，用于检测 TCP 半开
+  DateTime? _lastPongAt;
+
+  /// 心跳周期（生产默认 30s）。@visibleForTesting 允许测试缩短以驱动定时器。
+  @visibleForTesting
+  Duration pingInterval = const Duration(seconds: 30);
+
+  /// 指数退避的上限（生产默认 60s）。
+  @visibleForTesting
+  Duration maxReconnectDelay = const Duration(seconds: 60);
+
+  /// 当前时间来源。@visibleForTesting 允许测试注入假时钟（配合 fake_async）。
+  @visibleForTesting
+  DateTime Function() nowProvider = DateTime.now;
+
+  /// WebSocket channel 工厂。@visibleForTesting 允许测试注入假 channel。
+  @visibleForTesting
+  WebSocketChannel Function(Uri uri) channelFactory =
+      (uri) => WebSocketChannel.connect(uri);
 
   // 消息流
   final _messageController = StreamController<WsMessage>.broadcast();
   Stream<WsMessage> get messageStream => _messageController.stream;
 
+  // 断线后重连成功的通知流（首次连接不触发）
+  final _reconnectedController = StreamController<void>.broadcast();
+
+  /// 断线后重连成功时触发（首次连接不触发），供各页面补拉断线期间漏掉的消息。
+  Stream<void> get onReconnected => _reconnectedController.stream;
+
   /// 是否已连接
   bool get isConnected => _isConnected;
+
+  /// 最近一次计算出的重连退避时长（仅用于测试断言）。
+  @visibleForTesting
+  Duration? get lastReconnectDelay => _lastReconnectDelay;
+  Duration? _lastReconnectDelay;
+
+  /// 当前重连尝试次数（仅用于测试断言）。
+  @visibleForTesting
+  int get reconnectAttempts => _reconnectAttempts;
 
   /// 当前正在查看的聊天联系人 ID（用于判断是否增加未读数）
   /// 如果用户正在与某人聊天，新消息不应增加未读数
@@ -144,55 +183,107 @@ class WebSocketService {
 
   /// 连接 WebSocket
   Future<void> connect() async {
-    if (_isConnected) return;
-
-    final box = Hive.box(AppConfig.userBox);
-    final cachedToken = box.get('token');
-    if (cachedToken == null || cachedToken.toString().isEmpty) {
-      _logger.w('WebSocket: 未登录，跳过连接');
-      return;
-    }
-    String token = cachedToken.toString();
-
-    // WebSocket 不经过 ApiService 拦截器，连接前主动续期一次，避免过期 token 重连死循环。
-    final refreshed = await _refreshAccessTokenIfNeeded(token);
-    if (refreshed != null && refreshed.isNotEmpty) {
-      token = refreshed;
-    }
-
-    const deviceId = AppConfig.defaultDeviceId;
-    final url = '$_wsUrl?token=$token&device_id=$deviceId';
-
+    // 并发守卫：已连接或正在连接中都直接返回，避免重入造成多重 channel/监听器。
+    if (_isConnected || _connecting) return;
+    _connecting = true;
+    // 记录本次连接代次。两个 await 间隙内若发生 disconnect()（如 401 自动登出、手动登出）
+    // 或新的 connect()，代次会变化，本次连接必须放弃，绝不能把已关掉的重连开关重新打开。
+    final gen = ++_connectGen;
     try {
+      final box = Hive.box(AppConfig.userBox);
+      final cachedToken = box.get('token');
+      if (cachedToken == null || cachedToken.toString().isEmpty) {
+        _logger.w('WebSocket: 未登录，跳过连接');
+        return;
+      }
+      String token = cachedToken.toString();
+
+      // WebSocket 不经过 ApiService 拦截器，连接前主动续期一次，避免过期 token 重连死循环。
+      final refreshed = await _refreshAccessTokenIfNeeded(token);
+      // 续期期间被 disconnect()/新 connect() 作废：此时尚未创建本次 channel，直接放弃。
+      if (gen != _connectGen) {
+        _logger.i('WebSocket: 续期期间连接已被取消，放弃本次连接');
+        return;
+      }
+      if (refreshed != null && refreshed.isNotEmpty) {
+        token = refreshed;
+      }
+
+      const deviceId = AppConfig.defaultDeviceId;
+      final url = '$_wsUrl?token=$token&device_id=$deviceId';
+
       _logger.i('WebSocket: 正在连接 $url');
       _logger.i('当前环境: ${AppConfig.environmentName}');
       _logger.i('BaseURL: ${AppConfig.baseUrl}');
 
-      _channel = WebSocketChannel.connect(Uri.parse(url));
+      final channel = channelFactory(Uri.parse(url));
+      _channel = channel;
 
       // 监听消息（保存订阅；先取消上一次连接遗留的订阅，避免重连时监听器叠加）
       _streamSub?.cancel();
-      _streamSub = _channel!.stream.listen(
+      final sub = channel.stream.listen(
         _onMessage,
         onError: _onError,
         onDone: _onDone,
       );
+      _streamSub = sub;
+
+      // WebSocketChannel.connect 是惰性的：拨号失败不抛同步异常，只会让 ready 失败 /
+      // stream onError。必须等握手完成后才置 isConnected，否则失败瞬间会误判为已连接。
+      try {
+        await channel.ready;
+      } catch (e) {
+        _logger.e('WebSocket: 握手失败 - $url', error: e);
+        _teardownChannel();
+        _scheduleReconnect();
+        return;
+      }
+
+      // 握手期间被 disconnect()/新 connect() 作废：ready 成功也必须放弃，否则会重新打开
+      // _shouldReconnect、留下脏 _isConnected 与空转 ping timer。只清理本次创建的 channel：
+      // 若 _channel 已被新一轮 connect 替换，则不能动共享状态，只关掉自己这个 channel。
+      if (gen != _connectGen) {
+        _logger.i('WebSocket: 握手期间连接已被取消，放弃本次连接');
+        if (identical(_channel, channel)) {
+          _teardownChannel();
+        } else {
+          sub.cancel();
+          channel.sink.close();
+        }
+        return;
+      }
 
       _isConnected = true;
       _reconnectAttempts = 0;
       _shouldReconnect = true;
+      _lastPongAt = nowProvider();
       _startPingTimer();
+
+      // 首次连接不通知；只有"曾断开后重新连上"才触发补拉。
+      final isReconnect = _hasConnectedBefore;
+      _hasConnectedBefore = true;
+      if (isReconnect && !_reconnectedController.isClosed) {
+        _reconnectedController.add(null);
+      }
 
       _logger.i('WebSocket: 连接成功');
     } catch (e) {
-      _logger.e('WebSocket: 连接失败 - $url', error: e);
+      _logger.e('WebSocket: 连接失败', error: e);
       _scheduleReconnect();
+    } finally {
+      _connecting = false;
     }
   }
 
   /// 断开 WebSocket
   void disconnect() {
     _shouldReconnect = false;
+    _connecting = false;
+    // 代次自增：正在进行中的 connect() 在其 await 间隙后会检测到代次变化并放弃，
+    // 不会把 _shouldReconnect 重新打开或置脏 _isConnected。
+    _connectGen++;
+    // 显式断开视为一次干净的会话结束：下次 connect 当作首次连接，不误触发补拉。
+    _hasConnectedBefore = false;
     _cleanup();
     _logger.i('WebSocket: 已断开');
   }
@@ -278,7 +369,8 @@ class WebSocketService {
 
       switch (msg.type) {
         case WsMessageType.pong:
-          // 心跳响应，忽略
+          // 心跳响应：刷新 pong 时间戳，用于半开连接检测
+          _lastPongAt = nowProvider();
           break;
         case WsMessageType.ack:
           _logger.d('WebSocket: 消息确认 ${msg.messageKey} -> ${msg.status}');
@@ -297,41 +389,67 @@ class WebSocketService {
 
   void _onError(dynamic error) {
     _logger.e('WebSocket: 连接错误', error: error);
+    // 握手阶段（尚未 isConnected）的 error/done 由 connect() 的 ready 分支统一处理，
+    // 这里提前返回，避免与 ready-catch 双路径叠加导致一次失败把重连计数 +2。
+    if (!_isConnected) return;
     _isConnected = false;
     _scheduleReconnect();
   }
 
   void _onDone() {
     _logger.w('WebSocket: 连接已关闭');
+    if (!_isConnected) return;
     _isConnected = false;
     _scheduleReconnect();
   }
 
   void _startPingTimer() {
     _pingTimer?.cancel();
-    _pingTimer = Timer.periodic(_pingInterval, (_) {
-      if (_isConnected) {
-        _send(WsMessage(
-          type: WsMessageType.ping,
-          timestamp: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-        ));
+    _pingTimer = Timer.periodic(pingInterval, (_) {
+      if (!_isConnected) return;
+
+      // 半开连接检测：TCP 半开时 stream 不会 onDone/onError，isConnected 恒 true、
+      // 消息静默丢失。若距上次 pong 超过 2 个 ping 周期 + 5s 宽限，判定连接已死，主动重连。
+      final last = _lastPongAt;
+      final threshold = pingInterval * 2 + const Duration(seconds: 5);
+      if (last != null && nowProvider().difference(last) > threshold) {
+        _logger.w('WebSocket: pong 超时，判定半开连接，主动重连');
+        _teardownChannel();
+        _scheduleReconnect();
+        return;
       }
+
+      _send(WsMessage(
+        type: WsMessageType.ping,
+        timestamp: nowProvider().millisecondsSinceEpoch ~/ 1000,
+      ));
     });
   }
 
   void _scheduleReconnect() {
     if (!_shouldReconnect) return;
-    if (_reconnectAttempts >= _maxReconnectAttempts) {
-      _logger.w('WebSocket: 达到最大重连次数 $_maxReconnectAttempts，停止重连');
-      return;
-    }
 
     _reconnectTimer?.cancel();
-    final delay = Duration(seconds: (1 << _reconnectAttempts).clamp(1, 30));
+    // 指数退避 1,2,4,... 封顶 maxReconnectDelay，无限重试（不再硬停止）。
+    // shift 上限 30 防止位移溢出。
+    final capSeconds = maxReconnectDelay.inSeconds;
+    final shift = _reconnectAttempts.clamp(0, 30);
+    final delay = Duration(seconds: (1 << shift).clamp(1, capSeconds));
+    _lastReconnectDelay = delay;
     _reconnectAttempts++;
 
     _logger.i('WebSocket: ${delay.inSeconds}s 后重连 (第 $_reconnectAttempts 次)');
     _reconnectTimer = Timer(delay, connect);
+  }
+
+  /// 拆除当前 channel（不停止重连定时器），用于握手失败 / 半开连接后的重连准备。
+  void _teardownChannel() {
+    _pingTimer?.cancel();
+    _streamSub?.cancel();
+    _streamSub = null;
+    _channel?.sink.close();
+    _channel = null;
+    _isConnected = false;
   }
 
   void _cleanup() {
@@ -348,6 +466,29 @@ class WebSocketService {
   void dispose() {
     disconnect();
     _messageController.close();
+    _reconnectedController.close();
+  }
+
+  /// 测试专用：将单例内部状态复位到初始值（不关闭广播控制器，以便跨测试复用）。
+  @visibleForTesting
+  void resetForTest() {
+    _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _streamSub?.cancel();
+    _streamSub = null;
+    _channel = null;
+    _isConnected = false;
+    _shouldReconnect = true;
+    _connecting = false;
+    _connectGen = 0;
+    _hasConnectedBefore = false;
+    _reconnectAttempts = 0;
+    _lastPongAt = null;
+    _lastReconnectDelay = null;
+    pingInterval = const Duration(seconds: 30);
+    maxReconnectDelay = const Duration(seconds: 60);
+    nowProvider = DateTime.now;
+    channelFactory = (uri) => WebSocketChannel.connect(uri);
   }
 
   Future<String?> _refreshAccessTokenIfNeeded(String token) async {

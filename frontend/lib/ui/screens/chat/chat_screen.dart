@@ -76,6 +76,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _isRecording = false;
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
+  StreamSubscription<void>? _reconnectSubscription;
   DateTime? _lastResumeSyncAt;
   bool _resumeSyncRunning = false;
   Message? _pinnedMessage;
@@ -92,6 +93,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
+    // 断线重连成功后，补拉断线期间漏掉的私聊消息（复用现有增量拉取入口 loadMessages）
+    _reconnectSubscription = _wsService.onReconnected.listen((_) {
+      if (!mounted || widget.conversationId == null) return;
+      ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+    });
     _loadLocalMessageState();
 
     // 标记当前正在查看的联系人
@@ -122,6 +128,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _wsService.activeContactId = null;
     const MethodChannel('secure_chat/push').invokeMethod('setActiveConversation', null);
     _wsSubscription?.cancel();
+    _reconnectSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();

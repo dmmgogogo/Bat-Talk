@@ -59,6 +59,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final ImagePicker _imagePicker = ImagePicker();
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
+  StreamSubscription<void>? _reconnectSubscription;
 
   bool _isSending = false;
   bool _isUploading = false;
@@ -91,6 +92,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     GroupService().markAllGroupMessagesRead(widget.groupId);
     _loadGroupKey(triggerBackfill: true);
     _listenGroupMessages();
+    // 断线重连成功后，补拉断线期间漏掉的群消息
+    _reconnectSubscription = WebSocketService().onReconnected.listen((_) {
+      if (!mounted) return;
+      ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .syncNewMessages();
+    });
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
         setState(() => _showEmojiPicker = false);
@@ -461,6 +469,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveGroup', null);
     _wsSubscription?.cancel();
+    _reconnectSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
