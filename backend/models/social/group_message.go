@@ -3,6 +3,7 @@ package social
 import (
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -324,6 +325,67 @@ func GetUnreadGroupMessagesCount(groupID, userID int64) (int64, error) {
 	}
 
 	return count, nil
+}
+
+// GetUnreadGroupMessagesCounts 批量获取用户在多个群组中的未读消息数。
+//
+// 语义与逐群调用 GetUnreadGroupMessagesCount 完全一致：统计非自己发送、未撤回、
+// 非系统消息（message_type != 6）、且不在已读表中的消息数。用一次 GROUP BY 查询避免 N+1。
+// 返回 group_id -> 未读数 的映射；无未读的群不在 map 中，调用方按零值 0 处理，
+// 与 per-group 版本对无未读群返回 0 一致。
+//
+// 已读子查询按 (user_id, group_id IN(...)) 过滤：group_message_read_status.message_id
+// 引用全局唯一的 group_messages.id、且每条消息只属于一个群，故与 per-group 的
+// (group_id=?, user_id=?) 过滤等价。
+func GetUnreadGroupMessagesCounts(groupIDs []int64, userID int64) map[int64]int64 {
+	counts := make(map[int64]int64, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return counts
+	}
+
+	o := orm.NewOrm()
+	placeholders := make([]string, len(groupIDs))
+	inArgs := make([]interface{}, len(groupIDs))
+	for i, id := range groupIDs {
+		placeholders[i] = "?"
+		inArgs[i] = id
+	}
+	inClause := strings.Join(placeholders, ",")
+
+	// 占位符顺序：外层 group_id IN、from_user_id、NOT EXISTS 子查询 user_id
+	args := make([]interface{}, 0, len(groupIDs)+2)
+	args = append(args, inArgs...)
+	args = append(args, userID)
+	args = append(args, userID)
+
+	var rows []struct {
+		GroupID int64 `orm:"column(group_id)"`
+		Cnt     int64 `orm:"column(cnt)"`
+	}
+	// 已读判定用 NOT EXISTS 关联 r.group_id = gm.group_id，精确复刻单群版
+	// "已读记录须属该消息真实所在群"的语义；避免 group_id IN(集合) 把跨群错配已读
+	// 记录误判为已读而少算未读，同时规避 NOT IN 子查询含 NULL 时吞掉全部结果。
+	query := fmt.Sprintf(`
+		SELECT gm.group_id, COUNT(*) AS cnt FROM group_messages gm
+		WHERE gm.group_id IN (%s)
+		AND gm.from_user_id != ?
+		AND gm.is_recalled = false
+		AND gm.message_type != 6
+		AND NOT EXISTS (
+			SELECT 1 FROM group_message_read_status r
+			WHERE r.message_id = gm.id AND r.user_id = ? AND r.group_id = gm.group_id
+		)
+		GROUP BY gm.group_id
+	`, inClause)
+
+	if _, err := o.Raw(query, args...).QueryRows(&rows); err != nil {
+		logs.Error("[GroupMessage] 批量查询群未读数失败: user=%d, error=%v", userID, err)
+		return counts
+	}
+	for _, r := range rows {
+		counts[r.GroupID] = r.Cnt
+	}
+	return counts
 }
 
 // MarkAllGroupMessagesAsRead 批量标记群组所有未读消息为已读

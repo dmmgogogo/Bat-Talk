@@ -369,21 +369,29 @@ func (c *GroupController) GetUserGroups() {
 		return
 	}
 
+	// 批量查询各群成员数与未读数，避免逐群 N+1 查询。
+	// map 缺键时取零值 0，与原先 GetGroupMemberCount/GetUnreadGroupMessagesCount 返回 0 一致。
+	groupIDs := make([]int64, 0, len(groups))
+	for _, group := range groups {
+		groupIDs = append(groupIDs, group.ID)
+	}
+	memberCounts := social.GetGroupMemberCounts(groupIDs)
+	unreadCounts := social.GetUnreadGroupMessagesCounts(groupIDs, userID)
+
 	// 为每个群组附加 member_count 和 unread_count
 	groupsResp := make([]map[string]interface{}, 0, len(groups))
 	for _, group := range groups {
-		unreadCount, _ := social.GetUnreadGroupMessagesCount(group.ID, userID)
 		groupsResp = append(groupsResp, map[string]interface{}{
 			"id":           group.ID,
 			"group_name":   group.GroupName,
 			"description":  group.Description,
 			"avatar":       group.Avatar,
 			"owner_id":     group.OwnerID,
-			"member_count": social.GetGroupMemberCount(group.ID),
+			"member_count": memberCounts[group.ID],
 			"max_members":  group.MaxMembers,
 			"is_private":   group.IsPrivate,
 			"invite_code":  group.InviteCode,
-			"unread_count": unreadCount,
+			"unread_count": unreadCounts[group.ID],
 			"created_at":   group.CreatedAt,
 			"updated_at":   group.UpdatedAt,
 		})

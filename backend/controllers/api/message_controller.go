@@ -208,6 +208,41 @@ func (c *MessageController) SendMessage() {
 	})
 }
 
+// getConversationsSQL 会话列表查询。
+//
+// 相比旧版（分别用两条相关子查询取 last_message 与 last_message_type，每行扫描两次“最后一条消息”），
+// 这里只用一条子查询定位每个会话最后一条消息的 id（ORDER BY created_at DESC LIMIT 1），
+// 再用主键 LEFT JOIN 一次取回其 ciphertext 与 message_type，把每行的“最后消息”扫描从 2 次降为 1 次，
+// 且 ciphertext/message_type 必来自同一行。unread_count 子查询、字段、过滤、排序、分页与旧版逐字保持一致，
+// 结果（会话顺序、last_message、未读数等）不变。占位符顺序：userID×5, PageSize, offset。
+const getConversationsSQL = `
+	SELECT
+		c.id as conversation_id,
+		CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
+		u.username as contact_username,
+		COALESCE(NULLIF(u.nickname, ''), u.username) as contact_display_name,
+		u.avatar_url as contact_avatar,
+		c.updated_at,
+		(SELECT COUNT(*) FROM messages m
+		 WHERE m.conversation_id = c.id
+		 AND m.to_user_id = ?
+		 AND m.read_at IS NULL) as unread_count,
+		lm.ciphertext as last_message,
+		lm.message_type as last_message_type
+	FROM conversations c
+	LEFT JOIN users u ON (
+		CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
+	)
+	LEFT JOIN messages lm ON lm.id = (
+		SELECT m2.id FROM messages m2
+		WHERE m2.conversation_id = c.id
+		ORDER BY m2.created_at DESC LIMIT 1
+	)
+	WHERE c.user_1_id = ? OR c.user_2_id = ?
+	ORDER BY c.updated_at DESC
+	LIMIT ? OFFSET ?
+`
+
 // GetConversations 获取会话列表
 // @Title 获取会话列表
 // @Description 获取当前用户的所有会话列表
@@ -249,36 +284,9 @@ func (c *MessageController) GetConversations() {
 		LastMessageType    int       `orm:"column(last_message_type)"`
 	}
 
-	// 查询会话列表
-	conversationsQuery := `
-		SELECT 
-			c.id as conversation_id,
-			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END as contact_user_id,
-			u.username as contact_username,
-			COALESCE(NULLIF(u.nickname, ''), u.username) as contact_display_name,
-			u.avatar_url as contact_avatar,
-			c.updated_at,
-			(SELECT COUNT(*) FROM messages m
-			 WHERE m.conversation_id = c.id
-			 AND m.to_user_id = ?
-			 AND m.read_at IS NULL) as unread_count,
-			(SELECT m2.ciphertext FROM messages m2
-			 WHERE m2.conversation_id = c.id
-			 ORDER BY m2.created_at DESC LIMIT 1) as last_message,
-			(SELECT m2.message_type FROM messages m2
-			 WHERE m2.conversation_id = c.id
-			 ORDER BY m2.created_at DESC LIMIT 1) as last_message_type
-		FROM conversations c
-		LEFT JOIN users u ON (
-			CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
-		)
-		WHERE c.user_1_id = ? OR c.user_2_id = ?
-		ORDER BY c.updated_at DESC
-		LIMIT ? OFFSET ?
-	`
-
+	// 查询会话列表（SQL 见包级常量 getConversationsSQL）
 	var rows []ConversationRow
-	_, err := dbase.Orm().Raw(conversationsQuery, userID, userID, userID, userID, userID, query.PageSize, offset).QueryRows(&rows)
+	_, err := dbase.Orm().Raw(getConversationsSQL, userID, userID, userID, userID, userID, query.PageSize, offset).QueryRows(&rows)
 	if err != nil {
 		logs.Error("[GetConversations] Failed to query conversations: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")

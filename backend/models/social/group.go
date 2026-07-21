@@ -3,6 +3,8 @@ package social
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -282,32 +284,66 @@ func DeleteGroup(groupID int64) error {
 }
 
 // GetUserGroups 获取用户加入的群组列表
+//
+// 一次 JOIN 取回全部群组，替代原先「查 group_members 再逐个 GetGroupByID」的 N+1。
+// 顺序对齐旧实现：旧实现按 group_members 的默认遍历顺序（InnoDB 下等价于 gm.id 升序）
+// 依次追加群组，故此处显式 ORDER BY gm.id ASC 保持结果顺序不变。
+// INNER JOIN 天然排除了不存在的群组（旧实现中 GetGroupByID 失败即 continue 跳过），行为一致。
 func GetUserGroups(userID int64) ([]*Group, error) {
 	o := orm.NewOrm()
 
-	// 查询用户的群组成员记录
-	var members []*GroupMember
-	_, err := o.QueryTable(new(GroupMember)).
-		Filter("user_id", userID).
-		Filter("is_banned", false).
-		All(&members)
+	var groups []*Group
+	_, err := o.Raw("SELECT g.id, g.group_name, g.description, g.avatar, g.owner_id, "+
+		"g.max_members, g.is_private, g.invite_code, g.settings, g.created_at, g.updated_at "+
+		"FROM `groups` g "+
+		"JOIN group_members gm ON g.id = gm.group_id "+
+		"WHERE gm.user_id = ? AND gm.is_banned = false "+
+		"ORDER BY gm.id ASC", userID).QueryRows(&groups)
 
 	if err != nil {
 		logs.Error("[Group] 获取用户群组失败: error=%v", err)
 		return nil, err
 	}
 
-	// 获取群组详情
-	var groups []*Group
-	for _, member := range members {
-		group, err := GetGroupByID(member.GroupID)
-		if err != nil {
-			continue
-		}
-		groups = append(groups, group)
+	return groups, nil
+}
+
+// GetGroupMemberCounts 批量获取多个群组的成员数量（仅统计未封禁成员）。
+//
+// 等价于对每个 groupID 调用 GetGroupMemberCount，但只用一次 GROUP BY 查询避免 N+1。
+// 返回 group_id -> 成员数 的映射；无成员或不存在的群不在 map 中，调用方按零值 0 处理，
+// 与 GetGroupMemberCount 出错/无记录返回 0 的行为一致。
+func GetGroupMemberCounts(groupIDs []int64) map[int64]int {
+	counts := make(map[int64]int, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return counts
 	}
 
-	return groups, nil
+	o := orm.NewOrm()
+	placeholders := make([]string, len(groupIDs))
+	args := make([]interface{}, len(groupIDs))
+	for i, id := range groupIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+
+	var rows []struct {
+		GroupID int64 `orm:"column(group_id)"`
+		Cnt     int64 `orm:"column(cnt)"`
+	}
+	query := fmt.Sprintf(
+		"SELECT group_id, COUNT(*) AS cnt FROM group_members "+
+			"WHERE group_id IN (%s) AND is_banned = false GROUP BY group_id",
+		strings.Join(placeholders, ","),
+	)
+	if _, err := o.Raw(query, args...).QueryRows(&rows); err != nil {
+		logs.Error("[Group] 批量获取群成员数失败: error=%v", err)
+		return counts
+	}
+	for _, r := range rows {
+		counts[r.GroupID] = int(r.Cnt)
+	}
+	return counts
 }
 
 // ==========================================
