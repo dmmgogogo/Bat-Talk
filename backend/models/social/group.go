@@ -425,24 +425,6 @@ func RemoveGroupMemberAndKey(groupID, userID int64) error {
 	})
 }
 
-// RemoveGroupMember 移除群组成员
-func RemoveGroupMember(groupID, userID int64) error {
-	o := orm.NewOrm()
-
-	_, err := o.QueryTable(new(GroupMember)).
-		Filter("group_id", groupID).
-		Filter("user_id", userID).
-		Delete()
-
-	if err != nil {
-		logs.Error("[Group] 移除群组成员失败: error=%v", err)
-		return err
-	}
-
-	logs.Info("[Group] 成员已移除: group=%d, user=%d", groupID, userID)
-	return nil
-}
-
 // GetGroupMembers 获取群组成员列表
 // GroupMemberWithUser 带用户信息的群成员（用于 API 返回）
 type GroupMemberWithUser struct {
@@ -722,16 +704,6 @@ func DeleteGroupEncryptedKeys(groupID int64) error {
 	o := orm.NewOrm()
 	_, err := o.QueryTable(new(GroupEncryptedKey)).
 		Filter("group_id", groupID).
-		Delete()
-	return err
-}
-
-// DeleteUserGroupEncryptedKey 删除某成员的密钥记录（退群/移除时调用）
-func DeleteUserGroupEncryptedKey(groupID, userID int64) error {
-	o := orm.NewOrm()
-	_, err := o.QueryTable(new(GroupEncryptedKey)).
-		Filter("group_id", groupID).
-		Filter("user_id", userID).
 		Delete()
 	return err
 }

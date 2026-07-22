@@ -12,10 +12,11 @@ import (
 
 // JPushService 极光推送服务
 type JPushService struct {
-	enabled      bool
-	client       *jpushclient.PushClient
-	appKey       string
-	masterSecret string
+	enabled        bool
+	client         *jpushclient.PushClient
+	appKey         string
+	masterSecret   string
+	apnsProduction bool // iOS 推送走生产 APNs（true）还是沙箱（false），由配置决定
 }
 
 // NewJPushService 创建极光推送服务
@@ -35,10 +36,11 @@ func NewJPushService(config *PushConfig) (*JPushService, error) {
 
 	logs.Info("[JPush] 极光推送服务初始化成功")
 	return &JPushService{
-		enabled:      true,
-		client:       client,
-		appKey:       config.JPushAppKey,
-		masterSecret: config.JPushMasterSecret,
+		enabled:        true,
+		client:         client,
+		appKey:         config.JPushAppKey,
+		masterSecret:   config.JPushMasterSecret,
+		apnsProduction: config.APNsProduction,
 	}, nil
 }
 
@@ -90,7 +92,7 @@ func (s *JPushService) SendNotification(deviceToken, title, body string, data ma
 	// 设置选项
 	payload.SetOptions(&jpushclient.Option{
 		TimeLive:       86400, // 24小时过期
-		ApnsProduction: false, // TODO: 根据配置设置
+		ApnsProduction: s.apnsProduction,
 	})
 
 	// 发送推送
@@ -197,7 +199,7 @@ func (s *JPushService) SendToUser(userID int64, title, body string, data map[str
 	// 设置选项
 	payload.SetOptions(&jpushclient.Option{
 		TimeLive:       86400,
-		ApnsProduction: false,
+		ApnsProduction: s.apnsProduction,
 	})
 
 	// 发送推送

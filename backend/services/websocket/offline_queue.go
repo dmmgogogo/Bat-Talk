@@ -118,27 +118,3 @@ func (q *OfflineQueue) Clear(userID int64) error {
 func (q *OfflineQueue) queueKey(userID int64) string {
 	return fmt.Sprintf("offline_queue:user:%d", userID)
 }
-
-// GetExpiredKeys 获取所有过期的队列（用于清理）
-func (q *OfflineQueue) GetExpiredKeys() []string {
-	pattern := "offline_queue:user:*"
-	keys := make([]string, 0)
-
-	var cursor uint64
-	for {
-		result, nextCursor, err := q.rdb.Scan(cursor, pattern, 100)
-		if err != nil {
-			logs.Error("[OfflineQueue] Scan 失败: error=%v", err)
-			break
-		}
-
-		keys = append(keys, result...)
-		cursor = nextCursor
-
-		if cursor == 0 {
-			break
-		}
-	}
-
-	return keys
-}
