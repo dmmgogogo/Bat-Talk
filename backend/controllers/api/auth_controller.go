@@ -403,6 +403,38 @@ func (c *AuthController) RefreshToken() {
 	})
 }
 
+// Logout 登出：将当前 token 加入黑名单，使其立即失效。
+// 只影响本次登出的这个 token；其它设备 / 未登出的 token 不受影响（对老用户零影响）。
+// @Title 登出
+// @Description 登出并使当前 token 失效
+// @Success 200 {object} map[string]interface{} "已登出"
+// @router /api/v1/auth/logout [post]
+func (c *AuthController) Logout() {
+	authHeader := c.Ctx.Input.Header("Authorization")
+	token := strings.TrimPrefix(authHeader, "Bearer ")
+	if token == "" || token == authHeader {
+		c.Success(map[string]interface{}{"message": "已登出"})
+		return
+	}
+	claims, err := utils.ParseToken(token)
+	if err != nil {
+		// 已无效的 token 无需拉黑，直接视为登出成功
+		c.Success(map[string]interface{}{"message": "已登出"})
+		return
+	}
+	var ttl time.Duration
+	if claims.ExpiresAt != nil {
+		ttl = time.Until(claims.ExpiresAt.Time)
+	}
+	if err := utils.BlacklistToken(token, ttl); err != nil {
+		logs.Error("[Logout] 加入黑名单失败: userID=%d error=%v", claims.UserID, err)
+		c.Error(conf.SERVER_ERROR, "登出失败")
+		return
+	}
+	logs.Info("[Logout] 用户已登出: userID=%d", claims.UserID)
+	c.Success(map[string]interface{}{"message": "已登出"})
+}
+
 // GetProfile 获取当前用户信息
 // @Title 获取用户信息
 // @Description 获取当前登录用户的个人信息

@@ -75,6 +75,13 @@ func (c *BaseController) Prepare() {
 		return
 	}
 
+	// 已登出（在黑名单）的 token 拒绝——只影响主动登出过的 token，未登出的老 token 照常有效
+	if utils.IsTokenBlacklisted(tokenString) {
+		logs.Warn("[BaseController] Token 已登出（黑名单）")
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+
 	// 设置用户 ID
 	c.UserId = claims.UserID
 	logs.Debug("[BaseController] 解析 Token 成功, UserID: %d", c.UserId)

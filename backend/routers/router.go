@@ -25,6 +25,7 @@ func init() {
 			web.NSRouter("/verify-sms", &api.AuthController{}, "post:VerifySMS"),
 			web.NSRouter("/login", &api.AuthController{}, "post:Login"),
 			web.NSRouter("/refresh-token", &api.AuthController{}, "post:RefreshToken"),
+			web.NSRouter("/logout", &api.AuthController{}, "post:Logout"),
 			web.NSRouter("/profile", &api.AuthController{}, "get:GetProfile;put:UpdateProfile"),
 			web.NSRouter("/support/ios/verify", &api.AuthController{}, "post:VerifyIOSSupportPurchase"),
 			web.NSRouter("/avatar", &api.AuthController{}, "post:UploadAvatar"),
