@@ -31,25 +31,18 @@ flutter run -d android # Android
 ## 功能特性
 
 ✅ **已实现**:
-- 手机号注册/登录
-- 短信验证码验证
-- JWT Token 认证
-- 会话列表展示
-- 实时聊天界面
-- 消息加密（简化版 Signal Protocol）
+- 手机号注册/登录、短信 + 口算题验证、JWT Token 认证
+- 会话列表、实时聊天（WebSocket，含断线重连补拉）
+- 端到端加密（**静态 X25519 ECDH + HKDF + AES-256-GCM**）
+- 图片/文件/语音消息、消息撤回
 - 消息状态（已发送/已送达/已读）
-- 下拉刷新
-- 分页加载消息
-- 本地数据缓存（Hive）
-- 状态管理（Riverpod）
+- 群聊（建群/加群/群管理/群消息；群密钥 = AES-256，经 ECDH 为各成员逐一包裹分发）
+- 推送通知（APNs / 极光）、WebRTC 语音通话
+- 下拉刷新、分页加载、本地缓存（Hive）、状态管理（Riverpod）
 
-🚧 **待实现**:
-- 完整 Signal Protocol 实现
-- 图片/文件/语音消息
-- 群聊功能
-- 推送通知
-- 消息撤回
-- 多设备同步
+🚧 **待实现 / 已知限制**:
+- 多设备同步（当前协议为单设备：`deviceId` 固定，换机后群历史无法解密）
+- 群密钥换机/重装后的恢复
 
 ## 技术栈
 
@@ -58,10 +51,10 @@ flutter run -d android # Android
 - **状态管理**: Riverpod 2.4+
 - **网络**: Dio 5.4+
 - **本地存储**: Hive 2.2+
-- **加密**: Signal Protocol (简化版，可升级)
+- **加密**: 静态 X25519 ECDH + HKDF + AES-256-GCM（**非** Signal Protocol，无 X3DH / Double Ratchet）
 - **UI**: Material 3
 
-> **说明**: 为了快速开发和学习，当前使用简化版 Signal Protocol。如需完整实现，可在 `pubspec.yaml` 中取消注释 `libsignal_protocol_dart: ^0.7.1` 并重构 `SignalProtocolService`。
+> **加密说明**: 1v1 用双方身份密钥做 X25519 ECDH 得会话密钥，经 HKDF 派生后 AES-256-GCM 加解密；群聊用一把随机 AES-256 群密钥直接加解密，群密钥再经 ECDH 为每个成员单独包裹后分发。**不是 Signal 协议**（无 X3DH 密钥协商、无 Double Ratchet、群聊无 Sender Key）。服务类名 `SignalProtocolService` 为历史遗留，与实际实现无关。
 
 ## 项目结构
 
@@ -101,11 +94,10 @@ lib/
 - 获取 PreKey Bundle
 - 密钥状态查询
 
-### 4. SignalProtocolService - 加密服务
-- 密钥初始化
-- 消息加密
-- 消息解密
-- X3DH 密钥协商
+### 4. SignalProtocolService - 加密服务（类名为历史遗留，实际非 Signal）
+- 身份密钥对（X25519）初始化与管理
+- 1v1 消息：`ECDH(我方私钥, 对方公钥)` → HKDF → AES-256-GCM 加解密
+- 群消息：AES-256 群密钥直接加解密；群密钥经 ECDH 为各成员包裹/解包
 
 ## 配置说明
 
@@ -171,7 +163,7 @@ A: 开发环境固定验证码: `111111`
 A: 在 `api_service.dart` 的拦截器中添加日志输出。
 
 ### Q: 消息无法解密？
-A: 检查 Signal Protocol 密钥是否正确初始化。
+A: 检查 ECDH 身份密钥/群密钥是否正确初始化；换机或重装后身份密钥变更，历史群消息可能因群密钥无法恢复而解不开。
 
 ## 性能优化建议
 
