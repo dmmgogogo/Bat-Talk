@@ -1,534 +1,212 @@
 # API 接口文档
 
-## 认证接口（Phase 1）
+> 以 `backend/routers/router.go` 为准的端点清单。加密为**静态 X25519 ECDH + HKDF + AES-256-GCM**（服务器只存/转发密文，无法解密；非 Signal Protocol，无 X3DH / Double Ratchet）。
 
-### 1. 用户注册
-**POST** `/api/v1/auth/register`
+## 通用约定
 
-发送短信验证码到指定手机号。
-
-**请求体**:
-```json
-{
-  "phone_number": "13800138000"
-}
-```
-
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "verification_id": 123,
-    "expires_in": 300,
-    "message": "Verification code sent"
-  }
-}
-```
+- **Base URL**：开发 `http://localhost:8080`，生产为线上域名；所有 API 前缀 `/api/v1`。
+- **鉴权**：需登录的接口在请求头带 `Authorization: Bearer <token>`（服务端 `BaseController` 校验）。
+- **统一响应体**：HTTP 状态码通常为 200，真实结果在 body 的 `code` 字段：
+  ```json
+  { "code": 200, "msg": "success", "data": { } }
+  ```
+  `code` 非 200 表示业务错误（见文末错误码）。
+- **登录流程**：采用**口算题验证**——`math-challenge` 取题 → 前端计算 → `verify-sms` 校验 → `login`。`send-sms` / `register` 为早期短信流程的遗留接口，前端已不使用。
 
 ---
 
-### 2. 验证短信验证码
-**POST** `/api/v1/auth/verify-sms`
+## 端点总览（以 router.go 为准）
 
-验证短信验证码并完成用户注册。
+> 「鉴权」列：✅ 需 `Authorization: Bearer`；⬜ 无需登录。
 
-**请求体**:
-```json
-{
-  "phone_number": "13800138000",
-  "code": "123456",
-  "username": "测试用户"
-}
-```
+### 认证 `/api/v1/auth`
+| 方法 | 路径 | 功能 | 鉴权 |
+|------|------|------|------|
+| POST | `/auth/math-challenge` | 获取口算题（登录/注册前置） | ⬜ |
+| POST | `/auth/verify-sms` | 校验验证（口算题答案） | ⬜ |
+| POST | `/auth/login` | 登录 | ⬜ |
+| POST | `/auth/refresh-token` | 刷新 access token | ⬜ |
+| POST | `/auth/send-sms` | （遗留）发送短信验证码 | ⬜ |
+| POST | `/auth/register` | （遗留）注册 | ⬜ |
+| GET / PUT | `/auth/profile` | 获取 / 更新个人资料 | ✅ |
+| POST | `/auth/avatar` | 上传头像 | ✅ |
+| POST | `/auth/support/ios/verify` | iOS 内购收据校验 | ✅ |
+| DELETE | `/auth/account` | 注销账号 | ✅ |
 
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "user_id": 1,
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "expires_in": 86400
-  }
-}
-```
+### 密钥 `/api/v1/keys`（均需登录）
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| POST | `/keys/identity` | 上传身份公钥（X25519） |
+| POST | `/keys/prekeys` | 批量上传一次性 prekey（早期设计，1v1 现走静态 ECDH） |
+| POST | `/keys/signed-prekey` | 上传签名 prekey |
+| GET | `/keys/prekey-bundle/:contact_user_id` | 获取对方公钥包（用于 ECDH） |
+| GET | `/keys/identity-by-fp/:contact_user_id` | 按指纹取历史身份公钥（换机后回退解密） |
+| GET | `/keys/status` | 查询本设备密钥状态 |
+
+### 消息 `/api/v1/messages`（均需登录）
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| POST | `/messages/send` | 发送 1v1 加密消息 |
+| POST | `/messages/upload` | 上传媒体文件（图片/语音/文件） |
+| GET | `/messages/conversations` | 会话列表 |
+| GET | `/messages/history` | 会话消息历史 |
+| GET | `/messages/pull` | 拉取某消息 id 之后的新消息 |
+| PUT | `/messages/status` | 更新送达/已读状态 |
+| POST | `/messages/conversation-read` | 标记会话已读 |
+| POST | `/messages/delete` | 删除消息 |
+| POST | `/messages/delete-my-messages` | 删除自己在会话中的全部消息 |
+
+### 会话 `/api/v1/sessions`（均需登录）
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| POST / GET / PUT / POST | `/sessions/create` `/get` `/update` `/delete` | ECDH 会话状态的存取（非 Double Ratchet） |
+
+### 好友 `/api/v1/friends`（均需登录）
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| POST | `/friends/request` | 发起好友请求 |
+| POST | `/friends/accept` | 接受（仅被请求方，幂等） |
+| POST | `/friends/reject` | 拒绝 |
+| DELETE | `/friends/delete` | 删除好友 |
+| POST | `/friends/block` `/friends/unblock` | 拉黑 / 解除 |
+| GET | `/friends/list` | 好友列表 |
+| GET | `/friends/requests` | 待处理请求 |
+| GET | `/friends/status` | 与某用户的关系状态 |
+
+### 群组 `/api/v1/groups`（均需登录）
+| 方法 | 路径 | 功能 |
+|------|------|------|
+| POST | `/groups/create` | 建群 |
+| GET | `/groups/info` | 群详情 |
+| PUT | `/groups/update` | 改群名/简介/头像（管理员） |
+| POST | `/groups/avatar` | 上传群头像（管理员） |
+| DELETE | `/groups/delete` | 解散群（群主） |
+| GET | `/groups/list` | 我的群列表 |
+| POST | `/groups/join` | 加群（邀请码；私有群必须邀请码） |
+| POST | `/groups/leave` | 退群 |
+| GET | `/groups/members` | 成员列表 |
+| POST | `/groups/invite` | 邀请好友入群 |
+| POST | `/groups/remove-member` | 踢人（管理员） |
+| POST | `/groups/update-role` | 设管理员/转让群主 |
+| POST | `/groups/mute-member` `/groups/unmute-member` | 禁言 / 解禁 |
+| POST | `/groups/distribute-key` | 分发群密钥（ECDH 包裹密文，存服务器中转） |
+| GET | `/groups/fetch-key` | 拉取分发给自己的群密钥密文 |
+| GET | `/groups/key-status` | 查询群内缺密钥成员 |
+| POST | `/groups/messages/send` | 发群消息 |
+| GET | `/groups/messages/list` | 群消息列表（增量同步 `after_message_id` + `has_more`） |
+| POST | `/groups/messages/recall` | 撤回群消息 |
+| POST | `/groups/messages/mark-read` `/mark-all-read` | 标记群消息已读 |
+
+### 设备 / WebSocket / 通话 / 举报 / 页面
+| 方法 | 路径 | 功能 | 鉴权 |
+|------|------|------|------|
+| POST | `/devices/register` | 注册设备 | ✅ |
+| PUT | `/devices/push-token` | 更新推送 token | ✅ |
+| GET | `/devices/list` | 设备列表 | ✅ |
+| POST | `/devices/:device_type/deactivate` | 停用设备 | ✅ |
+| GET | `/ws/connect` | 建立 WebSocket（token 走 query 或 Authorization） | ✅ |
+| GET | `/ws/stats` `/ws/online-users` `/ws/check-online/:user_id` | 连接统计/在线用户/在线检查 | ✅ |
+| GET | `/call/turn-credentials` | 获取 TURN 临时凭证 | ✅ |
+| POST | `/call/diag` | 上报通话诊断 | ✅ |
+| POST | `/reports/submit` | 提交举报 | ✅ |
+| GET | `/` `/privacy` `/terms` `/api/health` | 落地页 / 隐私 / 条款 / 健康检查 | ⬜ |
 
 ---
 
-### 3. 用户登录
+## 核心端点详细
+
+### 认证：获取口算题
+**POST** `/api/v1/auth/math-challenge`
+```json
+{ "phone_number": "13800138000", "scene": "login" }
+```
+
+### 认证：登录
 **POST** `/api/v1/auth/login`
-
-用户通过手机号和短信验证码登录。
-
-**请求体**:
 ```json
-{
-  "phone_number": "13800138000",
-  "code": "123456"
-}
+{ "phone_number": "13800138000", "code": "<口算题答案>" }
 ```
-
-**响应**:
+响应：
 ```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "user_id": 1,
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "expires_in": 86400
-  }
-}
+{ "code": 200, "msg": "success",
+  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400 } }
 ```
 
----
+### 密钥：获取对方公钥包
+**GET** `/api/v1/keys/prekey-bundle/:contact_user_id?device_id=default-device`
 
-## 密钥管理接口（Phase 2）
+返回对方 `identity_key`（X25519 公钥）等，发送方用 `ECDH(自己私钥, 对方 identity_key)` 派生会话密钥。`prekey` 字段可能为 `null`（1v1 走静态 ECDH，不强依赖一次性 prekey）。
 
-### 1. 上传身份密钥
-**POST** `/api/v1/keys/identity`
-
-上传设备的身份密钥（Identity Key）。
-
-**请求头**:
-```
-token: your_jwt_token_here
-```
-
-**请求体**:
-```json
-{
-  "device_id": "test-device-001",
-  "registration_id": 12345,
-  "identity_key": "bW9ja19pZGVudGl0eV9rZXlfZGF0YQ=="
-}
-```
-
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "success": true,
-    "message": "身份密钥上传成功"
-  }
-}
-```
-
----
-
-### 2. 批量上传 PreKeys
-**POST** `/api/v1/keys/prekeys`
-
-批量上传一次性预共享密钥（建议一次上传 100 个）。
-
-**请求头**:
-```
-token: your_jwt_token_here
-```
-
-**请求体**:
-```json
-{
-  "device_id": "test-device-001",
-  "prekeys": [
-    {
-      "prekey_id": 1,
-      "public_key": "bW9ja19wcmVrZXlfMQ=="
-    },
-    {
-      "prekey_id": 2,
-      "public_key": "bW9ja19wcmVrZXlfMg=="
-    }
-  ]
-}
-```
-
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "success": true,
-    "uploaded_count": 2,
-    "remaining_count": 10
-  }
-}
-```
-
----
-
-### 3. 上传签名 PreKey
-**POST** `/api/v1/keys/signed-prekey`
-
-上传签名的预共享密钥（中期轮换，建议每 30 天轮换）。
-
-**请求头**:
-```
-token: your_jwt_token_here
-```
-
-**请求体**:
-```json
-{
-  "device_id": "test-device-001",
-  "signed_prekey": {
-    "signed_prekey_id": 1,
-    "public_key": "bW9ja19zaWduZWRfcHJla2V5X2RhdGE=",
-    "signature": "bW9ja19zaWduYXR1cmVfZGF0YQ==",
-    "timestamp": 1738569600
-  }
-}
-```
-
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "success": true,
-    "message": "签名 PreKey 上传成功"
-  }
-}
-```
-
----
-
-### 4. 获取 PreKey Bundle
-**GET** `/api/v1/keys/prekey-bundle/:contact_user_id`
-
-获取目标用户的 PreKey Bundle 用于建立加密会话（X3DH 密钥协商）。
-
-**请求头**:
-```
-token: your_jwt_token_here
-```
-
-**路径参数**:
-- `contact_user_id`: 目标用户 ID
-
-**查询参数**:
-- `device_id`: 目标设备 ID（可选，默认 "default-device"）
-
-**请求示例**:
-```
-GET /api/v1/keys/prekey-bundle/2?device_id=test-device-001
-```
-
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "user_id": 2,
-    "device_id": "test-device-001",
-    "registration_id": 12345,
-    "identity_key": "bW9ja19pZGVudGl0eV9rZXk=",
-    "signed_prekey": {
-      "signed_prekey_id": 1,
-      "public_key": "bW9ja19zaWduZWRfcHJla2V5",
-      "signature": "bW9ja19zaWduYXR1cmU="
-    },
-    "prekey": {
-      "prekey_id": 5,
-      "public_key": "bW9ja19wcmVrZXlfNQ=="
-    }
-  }
-}
-```
-
-**注意**: `prekey` 字段可能为 `null`（当服务器没有可用的 PreKey 时，Signal Protocol 允许）。
-
----
-
-### 5. 查询密钥状态
-**GET** `/api/v1/keys/status`
-
-查询当前用户设备的密钥状态（剩余 PreKey 数量等）。
-
-**请求头**:
-```
-token: your_jwt_token_here
-```
-
-**查询参数**:
-- `device_id`: 设备 ID（可选，默认 "default-device"）
-
-**请求示例**:
-```
-GET /api/v1/keys/status?device_id=test-device-001
-```
-
-**响应**:
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "device_id": "test-device-001",
-    "has_identity_key": true,
-    "has_signed_prekey": true,
-    "remaining_prekeys": 10,
-    "need_prekey_refill": true,
-    "signed_prekey_expired": false
-  }
-}
-```
-
-**字段说明**:
-- `has_identity_key`: 是否已上传身份密钥
-- `has_signed_prekey`: 是否已上传签名 PreKey
-- `remaining_prekeys`: 剩余可用的 PreKey 数量
-- `need_prekey_refill`: 是否需要补充 PreKey（< 20 个时为 true）
-- `signed_prekey_expired`: 签名 PreKey 是否过期（超过 30 天）
-
----
-
-## 错误码说明
-
-### 标准 HTTP 错误码
-- `200` - 成功
-- `400` - 参数错误
-- `401` - 未授权（未登录或 Token 无效）
-- `403` - 禁止访问
-- `404` - 未找到
-- `500` - 服务器错误
-
-### 业务错误码
-
-#### 用户相关（2001-2099）
-- `2001` - 用户不存在
-- `2002` - 用户已存在
-- `2003` - 手机号已被注册
-- `2004` - 用户名已被占用
-
-#### 验证码相关（2100-2199）
-- `2101` - 验证码无效
-- `2102` - 验证码已过期
-- `2103` - 验证码已使用
-- `2104` - 短信发送失败
-- `2105` - 发送过于频繁
-
-#### Token 相关（2200-2299）
-- `2201` - Token 无效
-- `2202` - Token 已过期
-- `2203` - Token 解析失败
-
-#### 密钥相关（2300-2399）
-- `2301` - PreKey 不存在
-- `2302` - 身份密钥不存在
-- `2303` - 签名 PreKey 无效
-
----
-
-## 测试说明
-
-### 测试脚本
-
-#### 1. 认证接口测试
-```bash
-cd backend
-./test_api.sh
-```
-
-#### 2. 密钥管理接口测试
-```bash
-cd backend
-./test_keys.sh
-```
-
-### 手动测试示例
-
-```bash
-# 设置环境变量
-BASE_URL="http://localhost:8080"
-TOKEN="your_token_here"
-
-# 1. 注册
-curl -X POST "${BASE_URL}/api/v1/auth/register" \
-  -H "Content-Type: application/json" \
-  -d '{"phone_number":"13800138000"}'
-
-# 2. 验证短信
-curl -X POST "${BASE_URL}/api/v1/auth/verify-sms" \
-  -H "Content-Type: application/json" \
-  -d '{"phone_number":"13800138000","code":"123456","username":"testuser"}'
-
-# 3. 上传身份密钥
-curl -X POST "${BASE_URL}/api/v1/keys/identity" \
-  -H "Content-Type: application/json" \
-  -H "token: ${TOKEN}" \
-  -d '{"device_id":"test-device-001","registration_id":12345,"identity_key":"bW9ja19rZXk="}'
-
-# 4. 获取 PreKey Bundle
-curl -X GET "${BASE_URL}/api/v1/keys/prekey-bundle/1" \
-  -H "token: ${TOKEN}"
-```
-
----
-
-## 接口清单总览
-
-| 分类 | 方法 | 路径 | 功能 | Phase |
-|------|------|------|------|-------|
-| 认证 | POST | `/api/v1/auth/register` | 用户注册 | 1 |
-| 认证 | POST | `/api/v1/auth/verify-sms` | 验证短信 | 1 |
-| 认证 | POST | `/api/v1/auth/login` | 用户登录 | 1 |
-| 密钥 | POST | `/api/v1/keys/identity` | 上传身份密钥 | 2 |
-| 密钥 | POST | `/api/v1/keys/prekeys` | 批量上传 PreKeys | 2 |
-| 密钥 | POST | `/api/v1/keys/signed-prekey` | 上传签名 PreKey | 2 |
-| 密钥 | GET | `/api/v1/keys/prekey-bundle/:user_id` | 获取 PreKey Bundle | 2 |
-| 密钥 | GET | `/api/v1/keys/status` | 查询密钥状态 | 2 |
-
-**已完成接口数量**: 8 个
-
----
-
-**文档更新时间**: 2026-02-03  
-**API 版本**: v1  
-**当前 Phase**: Phase 2 完成
-
-## 消息管理接口（Phase 3）
-
-### 1. 发送消息
-**POST** `/api/v1/messages/send`
-
-发送加密消息给指定用户。
-
-**请求头**:
-```
-token: your_jwt_token_here
-```
-
-**请求体**:
+### 消息：发送 1v1 加密消息
+**POST** `/api/v1/messages/send`　请求头 `Authorization: Bearer <token>`
 ```json
 {
   "recipient_user_id": 2,
-  "recipient_device_id": "test-device-001",
-  "encrypted_content": "SGVsbG8sIHRoaXMgaXMgYW4gZW5jcnlwdGVkIG1lc3NhZ2Uh",
-  "message_type": 1,
-  "is_prekey_message": true
+  "recipient_device_id": "default-device",
+  "encrypted_content": "<Base64 密文>",
+  "message_type": 1
 }
 ```
+> 早期 DTO 含 `is_prekey_message` 字段，但 `messages` 表无该列、不落库，属僵尸字段，可不传。
 
-**响应**:
+响应：
 ```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "message_id": 1,
-    "message_key": "1-2-1738572345123456789",
-    "sent_at": 1738572345,
-    "status": "sent"
-  }
-}
+{ "code": 200, "msg": "success",
+  "data": { "message_id": 1, "message_key": "1-2-1738572345123456789", "sent_at": 1738572345, "status": "sent" } }
 ```
 
----
+### 消息：会话历史
+**GET** `/api/v1/messages/history?conversation_id=1&before_message_id=100&limit=20`（`limit` 默认 20，最多 100）
 
-### 2. 获取会话列表
-**GET** `/api/v1/messages/conversations`
+### 群消息：增量拉取
+**GET** `/api/v1/groups/messages/list?group_id=1&after_message_id=42&limit=20`
 
-获取当前用户的所有会话列表。
+- 传 `after_message_id`：增量模式，返回 `id > after_message_id` 的消息，按 `id` 升序，最多 `limit` 条；
+- 响应含 `has_more`（是否还有更多），客户端据此循环续拉；
+- 不传 `after_message_id`：正常分页（`limit` + `offset`，按时间倒序）。
 
-**查询参数**:
-- `page`: 页码（默认 1）
-- `page_size`: 每页数量（默认 20）
-
----
-
-### 3. 获取消息历史
-**GET** `/api/v1/messages/history`
-
-获取指定会话的消息历史。
-
-**查询参数**:
-- `conversation_id`: 会话 ID（必填）
-- `before_message_id`: 在此消息之前（分页用）
-- `limit`: 数量限制（默认 20，最多 100）
+### 群密钥：分发 / 拉取
+- **POST** `/api/v1/groups/distribute-key`：持钥成员为其他成员用 `ECDH(自己私钥, 成员公钥)` 包裹群密钥后提交，服务器仅中转存储密文。
+- **GET** `/api/v1/groups/fetch-key?group_id=1`：成员拉取分发给自己的群密钥密文，本地用 `ECDH(自己私钥, 分发者公钥)` 解开。
 
 ---
 
-### 4. 更新消息状态
-**PUT** `/api/v1/messages/status`
+## 错误码
 
-更新消息的送达/已读状态（"delivered" 或 "read"）。
+### 标准 HTTP / 业务顶层
+- `200` 成功 ｜ `400` 参数错误 ｜ `401` 未授权 ｜ `403` 禁止访问 ｜ `404` 未找到 ｜ `500` 服务器错误
 
----
+### 业务错误码
+| 段 | 码 | 含义 |
+|----|----|------|
+| 用户 | 2001/2002/2003/2004 | 用户不存在 / 已存在 / 手机号已注册 / 用户名被占用 |
+| 验证码 | 2101/2102/2103/2104/2105 | 无效 / 过期 / 已使用 / 发送失败 / 过于频繁 |
+| Token | 2201/2202/2203 | 无效 / 已过期 / 解析失败 |
+| 密钥 | 2301/2302/2303 | PreKey 不存在 / 身份密钥不存在 / 签名 PreKey 无效 |
+| 消息 | 2401/2402/2403 | 发送失败 / 解密失败 / 会话不存在 |
+| 群组 | 2501/2502/2503/2504/2505 | 群不存在 / 无权限 / 成员不存在 / 群已满 / 群主不能退群 |
+| 好友 | 2601/2602/2603 | 好友不存在 / 已是好友 / 请求待处理 |
 
-### 5. 拉取新消息
-**GET** `/api/v1/messages/pull`
-
-拉取指定消息 ID 之后的新消息。
-
----
-
-## Session 会话管理接口（Phase 3）
-
-### 1. 创建 Session
-**POST** `/api/v1/sessions/create`
-
-创建加密会话，保存 Double Ratchet 初始状态。
+（以 `backend/conf/error_code.go` 为准。）
 
 ---
 
-### 2. 获取 Session
-**GET** `/api/v1/sessions/get`
+## 测试
 
-获取与指定用户的会话信息。
+后端接口测试脚本在 `backend/tests/`（如 `test_api.sh`、`test_social.sh`、`test_messages.sh` 等）：
+```bash
+cd backend/tests
+./test_api.sh
+```
 
----
-
-### 3. 更新 Session
-**PUT** `/api/v1/sessions/update`
-
-更新 Double Ratchet 会话状态。
-
----
-
-### 4. 删除 Session
-**POST** `/api/v1/sessions/delete`
-
-删除与指定用户的会话（停用）。
-
----
-
-## 接口清单总览（更新）
-
-| 分类 | 方法 | 路径 | 功能 | Phase |
-|------|------|------|------|-------|
-| 认证 | POST | `/api/v1/auth/register` | 用户注册 | 1 |
-| 认证 | POST | `/api/v1/auth/verify-sms` | 验证短信 | 1 |
-| 认证 | POST | `/api/v1/auth/login` | 用户登录 | 1 |
-| 密钥 | POST | `/api/v1/keys/identity` | 上传身份密钥 | 2 |
-| 密钥 | POST | `/api/v1/keys/prekeys` | 批量上传 PreKeys | 2 |
-| 密钥 | POST | `/api/v1/keys/signed-prekey` | 上传签名 PreKey | 2 |
-| 密钥 | GET | `/api/v1/keys/prekey-bundle/:user_id` | 获取 PreKey Bundle | 2 |
-| 密钥 | GET | `/api/v1/keys/status` | 查询密钥状态 | 2 |
-| 消息 | POST | `/api/v1/messages/send` | 发送消息 | 3 |
-| 消息 | GET | `/api/v1/messages/conversations` | 获取会话列表 | 3 |
-| 消息 | GET | `/api/v1/messages/history` | 获取消息历史 | 3 |
-| 消息 | PUT | `/api/v1/messages/status` | 更新消息状态 | 3 |
-| 消息 | GET | `/api/v1/messages/pull` | 拉取新消息 | 3 |
-| Session | POST | `/api/v1/sessions/create` | 创建 Session | 3 |
-| Session | GET | `/api/v1/sessions/get` | 获取 Session | 3 |
-| Session | PUT | `/api/v1/sessions/update` | 更新 Session | 3 |
-| Session | POST | `/api/v1/sessions/delete` | 删除 Session | 3 |
-
-**已完成接口数量**: 17 个
-
----
-
-**文档更新时间**: 2026-02-03  
-**API 版本**: v1  
-**当前 Phase**: Phase 3 完成
+手动测试（登录用口算题）：
+```bash
+BASE=http://localhost:8080/api/v1
+# 取口算题 → 计算答案 → 登录
+curl -s -X POST $BASE/auth/math-challenge -H 'Content-Type: application/json' \
+  -d '{"phone_number":"13800138000","scene":"login"}'
+curl -s -X POST $BASE/auth/login -H 'Content-Type: application/json' \
+  -d '{"phone_number":"13800138000","code":"<答案>"}'
+# 带 token 调用需登录接口
+curl -s $BASE/messages/conversations -H "Authorization: Bearer <token>"
+```
