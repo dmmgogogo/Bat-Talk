@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -14,8 +13,6 @@ import (
 	"github.com/beego/beego/v2/core/logs"
 
 	"std-library-slim/dbase"
-
-	"github.com/beego/beego/v2/client/orm"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
@@ -59,80 +56,39 @@ func (c *MessageController) SendMessage() {
 		return
 	}
 
-	// 检查或创建会话
-	var conversationID int64
-	conversationQuery := `
-		SELECT id FROM conversations
-		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
-		LIMIT 1
-	`
-	err := dbase.Orm().Raw(conversationQuery, senderUserID, req.RecipientUserID, req.RecipientUserID, senderUserID).QueryRow(&conversationID)
-
-	needCreateConv := false
-	if err == orm.ErrNoRows {
-		needCreateConv = true
-	} else if err != nil {
-		logs.Error("[SendMessage]Failed to query conversation: %v", err)
-		c.Error(conf.SERVER_ERROR, "查询会话失败")
+	// 获取或原子创建会话：规范化用户对 + conversations 唯一索引 + INSERT ON DUPLICATE，
+	// 并发首条消息也只会有一条会话，杜绝历史被拆分到两条会话。
+	conversationID, err := msg.GetOrCreateConversation(senderUserID, req.RecipientUserID)
+	if err != nil {
+		logs.Error("[SendMessage]Failed to get/create conversation: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建会话失败")
 		return
 	}
 
 	// 生成消息 key（用于去重和追踪）
 	messageKey := fmt.Sprintf("%d-%d-%d", senderUserID, req.RecipientUserID, time.Now().UnixNano())
 
-	insertConvQuery := `
-		INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?)
-	`
-	insertMessageQuery := `
-		INSERT INTO messages (
+	// 插入消息
+	now := time.Now()
+	result, err := dbase.Orm().Raw(
+		`INSERT INTO messages (
 			conversation_id, from_user_id, to_user_id,
 			ciphertext, message_key, message_type,
 			created_at, updated_at
-		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`
-
-	now := time.Now()
-	var messageID int64
-	convCreateFailed := false
-
-	// 会话不存在则先建会话、再插消息，用事务保证原子：插消息失败时回滚，避免留下空会话。
-	// updated_at 更新保持 best-effort，放在事务外。
-	txErr := dbase.Orm().DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
-		if needCreateConv {
-			result, err := txOrm.Raw(insertConvQuery, senderUserID, req.RecipientUserID, now, now).Exec()
-			if err != nil {
-				convCreateFailed = true
-				return err
-			}
-			conversationID, err = result.LastInsertId()
-			if err != nil {
-				convCreateFailed = true
-				return err
-			}
-		}
-
-		result, err := txOrm.Raw(
-			insertMessageQuery,
-			conversationID, senderUserID, req.RecipientUserID,
-			req.EncryptedContent, messageKey, req.MessageType,
-			now, now,
-		).Exec()
-		if err != nil {
-			return err
-		}
-		messageID, err = result.LastInsertId()
-		return err
-	})
-	if txErr != nil {
-		if convCreateFailed {
-			logs.Error("[SendMessage]Failed to create conversation: %v", txErr)
-			c.Error(conf.SERVER_ERROR, "创建会话失败")
-		} else {
-			logs.Error("[SendMessage]Failed to insert message: %v", txErr)
-			c.Error(conf.MESSAGE_SEND_FAILED)
-		}
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		conversationID, senderUserID, req.RecipientUserID,
+		req.EncryptedContent, messageKey, req.MessageType,
+		now, now,
+	).Exec()
+	if err != nil {
+		logs.Error("[SendMessage]Failed to insert message: %v", err)
+		c.Error(conf.MESSAGE_SEND_FAILED)
+		return
+	}
+	messageID, err := result.LastInsertId()
+	if err != nil {
+		logs.Error("[SendMessage]Failed to get message ID: %v", err)
+		c.Error(conf.MESSAGE_SEND_FAILED)
 		return
 	}
 

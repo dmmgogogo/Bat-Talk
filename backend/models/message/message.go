@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
 )
 
 func init() {
@@ -97,6 +98,34 @@ func GetConversationByUsers(userID, contactUserID int64) (*Conversation, error) 
 	}
 
 	return conversation, nil
+}
+
+// GetOrCreateConversation 返回两人 1v1 会话的 id，不存在则原子创建。
+// 规范化保证 user_1_id < user_2_id，配合 conversations(user_1_id, user_2_id) 唯一索引，
+// 用 INSERT ... ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id) 一步完成：
+// 新建返回新 id，并发撞唯一键则复用已有会话 id，杜绝并发建重复会话拆分历史。
+func GetOrCreateConversation(userA, userB int64) (int64, error) {
+	u1, u2 := userA, userB
+	if u1 > u2 {
+		u1, u2 = u2, u1
+	}
+	o := orm.NewOrm()
+	now := time.Now()
+	res, err := o.Raw(
+		`INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?)
+		 ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+		u1, u2, now, now,
+	).Exec()
+	if err != nil {
+		logs.Error("[Conversation] GetOrCreate 失败: user_1=%d user_2=%d error=%v", u1, u2, err)
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // CreateConversation 创建会话

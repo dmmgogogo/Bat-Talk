@@ -11,6 +11,7 @@ import (
 
 	"secure-chat/conf"
 	"secure-chat/dto"
+	msg "secure-chat/models/message"
 )
 
 // SessionController Session 会话管理控制器
@@ -55,15 +56,9 @@ func (c *SessionController) CreateSession() {
 	err = dbase.Orm().Raw(checkQuery, userID, req.ContactUserID, req.ContactDeviceID).QueryRow(&existingSessionID)
 
 	if err == nil {
-		// 会话已存在，返回现有会话
-		var conversationID int64
-		convQuery := `
-			SELECT id FROM conversations
-			WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
-			LIMIT 1
-		`
-		dbase.Orm().Raw(convQuery, userID, req.ContactUserID).QueryRow(&conversationID)
-
+		// 会话已存在，返回现有会话（会话 id 用规范化的 GetOrCreate 幂等获取，
+		// 与 SendMessage 走同一入口，避免出现两条指向同一对用户的会话）
+		conversationID, _ := msg.GetOrCreateConversation(userID, req.ContactUserID)
 		c.Success(dto.CreateSessionResp{
 			ConversationID: conversationID,
 			SessionID:      existingSessionID,
@@ -72,37 +67,12 @@ func (c *SessionController) CreateSession() {
 		return
 	}
 
-	// 创建或获取会话
-	var conversationID int64
-	convQuery := `
-		SELECT id FROM conversations
-		WHERE (user_1_id = ? AND user_2_id = ?) OR (user_1_id = ? AND user_2_id = ?)
-		LIMIT 1
-	`
-	err = dbase.Orm().Raw(convQuery, userID, req.ContactUserID, req.ContactUserID, userID).QueryRow(&conversationID)
-
-	if err == orm.ErrNoRows {
-		// 创建新会话
-		insertConvQuery := `
-			INSERT INTO conversations (user_1_id, user_2_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?)
-		`
-		now := time.Now()
-		result, err := dbase.Orm().Raw(insertConvQuery, userID, req.ContactUserID, now, now).Exec()
-		if err != nil {
-			logs.Error("[CreateSession]Failed to create conversation: %v", err)
-			c.Error(conf.SERVER_ERROR, "创建会话失败")
-			return
-		}
-		conversationID, err = result.LastInsertId()
-		if err != nil {
-			logs.Error("[CreateSession]Failed to get conversation ID: %v", err)
-			c.Error(conf.SERVER_ERROR, "获取会话ID失败")
-			return
-		}
-	} else if err != nil {
-		logs.Error("[CreateSession]Failed to query conversation: %v", err)
-		c.Error(conf.SERVER_ERROR, "查询会话失败")
+	// 创建或获取会话：规范化 + 唯一索引 + ON DUPLICATE，与 SendMessage 一致，
+	// 杜绝 CreateSession 与 SendMessage 各建一条、把历史拆分。
+	conversationID, err := msg.GetOrCreateConversation(userID, req.ContactUserID)
+	if err != nil {
+		logs.Error("[CreateSession]Failed to get/create conversation: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建会话失败")
 		return
 	}
 
