@@ -5,8 +5,8 @@
 ## 技术栈
 
 **后端**
-- Go 1.21 + Beego v2
-- PostgreSQL 15 + Redis 7
+- Go 1.24 + Beego v2
+- MySQL 8 + Redis 7（通过 `std-library-slim/dbase` 封装 Beego ORM）
 - WebSocket（实时消息 + 通话信令）
 - APNs / FCM（iOS / Android 推送）
 
@@ -95,9 +95,9 @@
 
 ### 前置要求
 
-- Go 1.21+
+- Go 1.24+
 - Flutter 3.x+
-- PostgreSQL 15+
+- MySQL 8+
 - Redis 7+
 
 ### 后端
@@ -140,10 +140,11 @@ flutter run --release -d <device_id>    # iOS 真机
 - **group_messages** — 群消息
 - **devices** — 设备管理（推送 token）
 
-### Signal Protocol 密钥表
-- **identity_keys** — 身份公钥（X25519，长期）
-- **prekeys** — 预共享密钥（一次性）
-- **signed_prekeys** — 签名预共享密钥（中期轮换）
+### 密钥相关表
+- **identity_keys** — 身份公钥（X25519，长期，1v1 ECDH 用）
+- **identity_key_history** — 身份公钥历史（换机后按指纹回退解密旧消息）
+- **group_encrypted_keys** — 群密钥分发（AES-256 群密钥经 ECDH 为各成员包裹后的密文）
+- **prekeys** / **signed_prekeys** — 早期 Signal 设计的预共享密钥表；当前 1v1 走静态 ECDH，不参与加密路径（保留未清理）
 
 ## WebSocket 消息类型
 
