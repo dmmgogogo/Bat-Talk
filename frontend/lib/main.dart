@@ -10,6 +10,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ui/screens/auth/login_screen.dart';
+import 'ui/screens/auth/set_password_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/i18n/app_text.dart';
@@ -303,6 +304,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
       routes: {
         '/login': (context) => const LoginScreen(),
         '/home': (context) => const HomeScreen(),
+        '/set-password': (context) => const SetPasswordScreen(isForced: true),
       },
     );
   }
@@ -410,6 +412,13 @@ class _AuthCheckState extends State<AuthCheck> {
         _initializeNetworkServices(logger);
       });
     }
+
+    // 老用户密码迁移检查：同样放在首帧之后，不阻塞启动
+    if (isLoggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _checkPasswordSetup(logger);
+      });
+    }
   }
 
   Future<void> _warmUpLocalNetworkPermission(Logger logger) async {
@@ -449,6 +458,35 @@ class _AuthCheckState extends State<AuthCheck> {
       logger.w('WebSocket 自动连接失败: $e');
     }
 
+  }
+
+  /// 检查是否需要强制设置密码（老用户迁移）。
+  /// 本地缓存已知有密码就直接跳过，不发任何请求；未知（null）时拉一次 profile 确认。
+  /// 拉取失败不打扰用户，静默跳过，下次启动再试。
+  Future<void> _checkPasswordSetup(Logger logger) async {
+    final authService = AuthService();
+    final cached = authService.hasPassword();
+    if (cached == true) return;
+
+    bool hasPassword;
+    if (cached == false) {
+      hasPassword = false;
+    } else {
+      try {
+        hasPassword = await authService.refreshHasPassword();
+      } catch (e) {
+        logger.w('检查密码设置状态失败，跳过本次: $e');
+        return;
+      }
+    }
+
+    if (hasPassword) return;
+
+    logger.i('该账号尚未设置登录密码，跳转强制设置页');
+    navigatorKey.currentState?.pushNamedAndRemoveUntil(
+      '/set-password',
+      (route) => false,
+    );
   }
 
   Future<void> _showUpgradeDialog({required bool force}) async {

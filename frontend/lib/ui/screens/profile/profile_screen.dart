@@ -17,6 +17,7 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/theme_skin_provider.dart';
 import '../../widgets/debug_tap_to_reveal.dart';
+import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -126,6 +127,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         label: text.t('phone'),
                         value: _maskPhoneNumber(profile.phoneNumber),
                         theme: theme,
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.lock_outline,
+                        label: text.t('login_password_label'),
+                        value: '••••••••',
+                        theme: theme,
+                        onTap: _openChangePassword,
+                        trailingLabel: text.t('change_password_title'),
                       ),
                     ],
                   ),
@@ -674,6 +683,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         }
       }
     }
+  }
+
+  /// 打开修改密码页（非强制，可返回，需验证当前密码）
+  void _openChangePassword() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const SetPasswordScreen(isForced: false),
+      ),
+    );
   }
 
   String _skinLabel(AppThemeSkin skin, AppText text) {
