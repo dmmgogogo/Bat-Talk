@@ -240,6 +240,17 @@ claims.TV != users.token_version → 2201 TOKEN_INVALID
 3. 观察已设密码用户占比
 4. 占比达标后，**两个开关一起改为 `true`** 并重启：不再产生新的无密码账号，同时开始拒绝无密码账号登录
 
+⚠️ **步骤 4 的硬性前置条件**：翻转 `reject_login_without_password` 为 `true` 之前，必须确认存量无密码账号已清零：
+
+```sql
+SELECT COUNT(*) FROM users
+WHERE deleted_at IS NULL AND (password_hash IS NULL OR password_hash = '');
+```
+
+结果必须为 0。否则剩余的无密码用户一旦登出（强制设置密码页的唯一出口就是登出），就会被永久锁在门外——登录被 `2701` 拒，而设置密码端点需要 token。这类用户只能由管理员改库恢复（见 §8）。
+
+上面的 SQL 必须同时判 `IS NULL` 和 `= ''`：Beego ORM 对 string 零值写入的是空字符串而非 NULL，两种值都可能存在。
+
 顺序反了的话：客户端先上 → 密码被静默忽略（安全错觉）；开关先开 → 老用户既注册不了也登不进去，而旧版 App 里根本没有设置密码入口。
 
 ⚠️ 两个开关都必须写在 `app.conf` 的 default 段（任何 `[section]` 之前）。代码用 `web.AppConfig.DefaultBool` 读取，移进 section 会读不到且不报错，静默恒为 `false` —— 表现为"改成 true 重启了却没生效"。

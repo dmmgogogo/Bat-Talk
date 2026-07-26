@@ -323,6 +323,9 @@ class AppText {
     'set_password_new_label': 'New Password',
     'set_password_submit': 'Confirm',
     'set_password_success': 'Password set successfully',
+    'set_password_logout_warning_title': 'Are you sure you want to sign out?',
+    'set_password_logout_warning_body':
+        'You have not set a login password yet. After signing out you may not be able to sign in again, and you would need to contact the administrator to recover your account. We recommend setting your password first.',
     'change_password_title': 'Change Password',
     'password_changed_relogin': 'Password changed. Please sign in again.',
     // EULA
@@ -643,6 +646,9 @@ class AppText {
     'set_password_new_label': '新しいパスワード',
     'set_password_submit': '確定',
     'set_password_success': 'パスワードを設定しました',
+    'set_password_logout_warning_title': 'ログアウトしてもよろしいですか？',
+    'set_password_logout_warning_body':
+        'まだログインパスワードを設定していません。ログアウトすると再度ログインできなくなる可能性があり、アカウントの復旧には管理者への連絡が必要になります。先にパスワードの設定を完了することをおすすめします。',
     'change_password_title': 'パスワードの変更',
     'password_changed_relogin': 'パスワードが変更されました。再度ログインしてください。',
     // EULA
@@ -1010,6 +1016,9 @@ class AppText {
     'set_password_new_label': '新密码',
     'set_password_submit': '确定',
     'set_password_success': '密码设置成功',
+    'set_password_logout_warning_title': '确定要登出吗？',
+    'set_password_logout_warning_body':
+        '你还没有设置登录密码。登出后可能无法再次登录，需要联系管理员才能恢复账号。建议先完成密码设置。',
     'change_password_title': '修改密码',
     'password_changed_relogin': '密码已修改，请重新登录',
     // EULA

@@ -91,10 +91,16 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
   Future<void> _logout() async {
     final text = _text;
+    // 强制模式下用户还没有密码：开关 reject_login_without_password 打开时
+    // 登出即再也登不回来（登录被 2701 拒，设置密码端点又要 token），必须警告
     final confirmed = await showConfirmDialog(
       context,
-      text.t('logout_title'),
-      text.t('logout_confirm'),
+      widget.isForced
+          ? text.t('set_password_logout_warning_title')
+          : text.t('logout_title'),
+      widget.isForced
+          ? text.t('set_password_logout_warning_body')
+          : text.t('logout_confirm'),
     );
 
     if (confirmed != true || !mounted) return;
