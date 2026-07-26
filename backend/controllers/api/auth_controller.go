@@ -33,6 +33,12 @@ type AuthController struct {
 	BaseController
 }
 
+// dummyPasswordHash 仅用于抹平登录接口的时序侧信道，不对应任何真实密码。
+// 由一段随机字符串以 bcrypt.DefaultCost（cost=10，与 utils.HashPassword 一致）生成，
+// 源串生成后即丢弃，因此没有任何输入能与它匹配。
+// ⚠️ 用途见 Login() 中 orm.ErrNoRows 分支的注释，不是无用常量，请勿删除。
+const dummyPasswordHash = "$2a$10$B6WWXbQRzp2UMmX6RFdEtu6UfxpP44FqkL2UfHoWbdvHojXeujdO."
+
 func stripAllWhitespaces(s string) string {
 	return strings.Join(strings.Fields(s), "")
 }
@@ -254,13 +260,6 @@ func (c *AuthController) VerifySMS() {
 		c.Error(conf.PASSWORD_WEAK)
 		return
 	}
-	passwordHash, err := utils.HashPassword(req.Password)
-	if err != nil {
-		// 注意：此处不得打印 req / req.Password，避免明文密码进日志
-		logs.Error("[VerifySMS] 密码加密失败: %v", err)
-		c.Error(conf.SERVER_ERROR, "创建用户失败")
-		return
-	}
 
 	// 使用 Model 方法检查手机号是否已注册
 	_, err = auth.GetUserByPhoneNumber(req.PhoneNumber)
@@ -273,6 +272,20 @@ func (c *AuthController) VerifySMS() {
 	_, err = auth.GetUserByUsername(req.Username)
 	if err == nil {
 		c.Error(conf.USERNAME_TAKEN)
+		return
+	}
+
+	// bcrypt 必须放在"手机号/用户名是否已占用"检查之后：它每次约 50ms CPU，
+	// 而 math_token 是无状态 JWT、不绑手机号、有效期内可反复复用，限流又只按手机号分桶（换号即换桶），
+	// 放在前面等于给了攻击者一个可稳定利用的 CPU 放大器（重复请求已注册手机号即可）。
+	// 位置换到这里对外行为不变：ValidatePassword 仍在原位（决定错误返回优先级），
+	// 且它已挡掉 >72 字节，HashPassword 的失败分支实际不可达。
+	passwordHash, err := utils.HashPassword(req.Password)
+	if err != nil {
+		// 注意：此处不得打印 req / req.Password，避免明文密码进日志
+		// 只回错误码不带自定义 msg，与其它密码类错误一致，由 i18n 按客户端语言出文案
+		logs.Error("[VerifySMS] 密码加密失败: %v", err)
+		c.Error(conf.SERVER_ERROR)
 		return
 	}
 
@@ -321,8 +334,7 @@ func (c *AuthController) VerifySMS() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @Failure 2701 {object} map[string]interface{} "账号未设置密码（开关开启时）"
-// @Failure 2702 {object} map[string]interface{} "手机号或密码错误"
-// @Failure 2704 {object} map[string]interface{} "未提供密码"
+// @Failure 2702 {object} map[string]interface{} "手机号或密码错误（含未注册、未提供密码、密码错误，三者不可区分）"
 // @router /api/v1/auth/login [post]
 func (c *AuthController) Login() {
 	var req dto.LoginReq
@@ -355,6 +367,11 @@ func (c *AuthController) Login() {
 
 	user, err := auth.GetUserByPhoneNumber(req.PhoneNumber)
 	if err == orm.ErrNoRows {
+		// ⚠️ 这一行不是无用代码，删除会重新引入手机号枚举漏洞，请勿"顺手清理"。
+		// 用户存在且已设密码时下方会跑一次 bcrypt（cost=10，约 50ms）；用户不存在时若直接返回，
+		// 两者的响应耗时差远大于网络抖动，攻击者远程即可稳定判断某手机号是否已注册。
+		// 这里对一个假 hash 跑一次同 cost 的 bcrypt，把耗时补齐。
+		_ = utils.VerifyPassword(dummyPasswordHash, req.Password)
 		// 与密码错误返回完全相同的错误码和文案（都不带自定义 msg），
 		// 避免通过响应差异枚举出哪些手机号已注册
 		c.Error(conf.PASSWORD_INCORRECT)
@@ -378,10 +395,14 @@ func (c *AuthController) Login() {
 		}
 		logs.Info("[Login] 老用户无密码登录（过渡期放行）: userID=%d", user.ID)
 	} else {
-		if req.Password == "" {
-			c.Error(conf.PASSWORD_REQUIRED)
-			return
-		}
+		// 请求未带 password 时不单独返回 PASSWORD_REQUIRED(2704)：那会让登录接口出现三种可区分的结果
+		// （2702=手机号未注册 / 2704=已注册且已设密码 / 200=已注册但未设密码），
+		// 攻击者只要发一个 password:"" 就能据此枚举出哪些手机号已注册。
+		// 因此空密码不做前置判断，直接交给 VerifyPassword（bcrypt 对空串同样跑满 cost，
+		// 且注册/改密都经 ValidatePassword 强制 >=8 位，不存在能被空串匹配上的 hash），
+		// 与"用户不存在"、"密码错误"三者返回完全一致的 PASSWORD_INCORRECT。
+		// 2704 只保留给注册端（VerifySMS）使用。
+		// 客户端不受影响：登录成功的响应里已带 has_password，无需靠 2704 判断是否已设密码。
 		if !utils.VerifyPassword(user.PasswordHash, req.Password) {
 			logs.Warn("[Login] 密码错误: phone=%s", maskPhone(req.PhoneNumber))
 			c.Error(conf.PASSWORD_INCORRECT)

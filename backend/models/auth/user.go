@@ -254,22 +254,26 @@ func GetUserByUsername(username string) (*User, error) {
 	return user, nil
 }
 
-// CreateUser 创建用户。passwordHash 传空字符串表示不设密码（仅供历史逻辑使用，
-// 新注册必须传入有效 hash）。
+// CreateUser 创建用户。passwordHash 必须是有效的 bcrypt hash，传空字符串直接报错：
+// 这里曾是全仓唯一能造出无密码账号的入口（历史遗留的容忍分支），已无调用方，
+// 保留会被将来误用，重新产生只能靠过渡期开关兜底的无密码账号。
+// 存量老用户的 password_hash 为空属历史数据，通过 SetUserPassword 补设，不走这里。
 func CreateUser(phoneNumber, username, passwordHash string) (*User, error) {
+	if passwordHash == "" {
+		return nil, errors.New("passwordHash 不能为空")
+	}
+
 	o := orm.NewOrm()
 
 	now := time.Now()
 	user := &User{
-		PhoneNumber: phoneNumber,
-		Username:    username,
-		IsActive:    true,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	if passwordHash != "" {
-		user.PasswordHash = passwordHash
-		user.PasswordSetAt = &now
+		PhoneNumber:   phoneNumber,
+		Username:      username,
+		PasswordHash:  passwordHash,
+		PasswordSetAt: &now,
+		IsActive:      true,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 
 	id, err := o.Insert(user)
