@@ -208,7 +208,7 @@ func (c *AuthController) Register() {
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @Failure 2003 {object} map[string]interface{} "手机号已被注册"
 // @Failure 2703 {object} map[string]interface{} "密码强度不足"
-// @Failure 2704 {object} map[string]interface{} "未提供密码"
+// @Failure 2704 {object} map[string]interface{} "未提供密码（reject_register_without_password 开启时）"
 // @router /api/v1/auth/verify-sms [post]
 func (c *AuthController) VerifySMS() {
 	var req dto.VerifySMSReq
@@ -252,11 +252,17 @@ func (c *AuthController) VerifySMS() {
 	// 密码校验（口算题与用户名校验通过之后）。
 	// 只回错误码不带自定义 msg，由 BaseController 走 i18n 翻译；
 	// ValidatePassword 返回的是中文 error，透传会让英文客户端收到中文文案。
-	if req.Password == "" {
-		c.Error(conf.PASSWORD_REQUIRED)
-		return
-	}
-	if err := utils.ValidatePassword(req.Password, req.PhoneNumber); err != nil {
+	withPassword := req.Password != ""
+	if !withPassword {
+		// 过渡期开关：后端必须先于新版客户端上线（否则新版 App 传的 password 会被老后端
+		// 静默忽略，用户以为设了密码其实没有），而后端上线后老客户端注册不带 password。
+		// 开关为 false 时放行，创建无密码账号（客户端后续读到 has_password=false 会弹强制设置密码页）；
+		// 老用户设置率达标后改为 true，恢复"不再产生新的无密码账号"的目标状态。
+		if web.AppConfig.DefaultBool("reject_register_without_password", false) {
+			c.Error(conf.PASSWORD_REQUIRED)
+			return
+		}
+	} else if err := utils.ValidatePassword(req.Password, req.PhoneNumber); err != nil {
 		c.Error(conf.PASSWORD_WEAK)
 		return
 	}
@@ -275,22 +281,28 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	// bcrypt 必须放在"手机号/用户名是否已占用"检查之后：它每次约 50ms CPU，
-	// 而 math_token 是无状态 JWT、不绑手机号、有效期内可反复复用，限流又只按手机号分桶（换号即换桶），
-	// 放在前面等于给了攻击者一个可稳定利用的 CPU 放大器（重复请求已注册手机号即可）。
-	// 位置换到这里对外行为不变：ValidatePassword 仍在原位（决定错误返回优先级），
-	// 且它已挡掉 >72 字节，HashPassword 的失败分支实际不可达。
-	passwordHash, err := utils.HashPassword(req.Password)
-	if err != nil {
-		// 注意：此处不得打印 req / req.Password，避免明文密码进日志
-		// 只回错误码不带自定义 msg，与其它密码类错误一致，由 i18n 按客户端语言出文案
-		logs.Error("[VerifySMS] 密码加密失败: %v", err)
-		c.Error(conf.SERVER_ERROR)
-		return
-	}
-
 	// 使用 Model 方法创建用户
-	user, err := auth.CreateUser(req.PhoneNumber, req.Username, passwordHash)
+	var user *auth.User
+	if withPassword {
+		// bcrypt 必须放在"手机号/用户名是否已占用"检查之后：它每次约 50ms CPU，
+		// 而 math_token 是无状态 JWT、不绑手机号、有效期内可反复复用，限流又只按手机号分桶（换号即换桶），
+		// 放在前面等于给了攻击者一个可稳定利用的 CPU 放大器（重复请求已注册手机号即可）。
+		// 位置换到这里对外行为不变：ValidatePassword 仍在原位（决定错误返回优先级），
+		// 且它已挡掉 >72 字节，HashPassword 的失败分支实际不可达。
+		passwordHash, hashErr := utils.HashPassword(req.Password)
+		if hashErr != nil {
+			// 注意：此处不得打印 req / req.Password，避免明文密码进日志
+			// 只回错误码不带自定义 msg，与其它密码类错误一致，由 i18n 按客户端语言出文案
+			logs.Error("[VerifySMS] 密码加密失败: %v", hashErr)
+			c.Error(conf.SERVER_ERROR)
+			return
+		}
+		user, err = auth.CreateUser(req.PhoneNumber, req.Username, passwordHash)
+	} else {
+		// 过渡期分支：开关关闭时放行的老客户端，创建无密码账号
+		logs.Info("[VerifySMS] 老客户端无密码注册（过渡期放行）: phone=%s", maskPhone(req.PhoneNumber))
+		user, err = auth.CreateLegacyUserWithoutPassword(req.PhoneNumber, req.Username)
+	}
 	if err != nil {
 		// 并发场景下，依赖数据库唯一约束兜底
 		if auth.IsDuplicatePhoneError(err) {
@@ -322,7 +334,8 @@ func (c *AuthController) VerifySMS() {
 		Token:        token,
 		RefreshToken: refreshToken,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
-		HasPassword:  true,
+		// 如实反映：过渡期无密码注册的账号必须返回 false，客户端据此弹强制设置密码页
+		HasPassword: withPassword,
 	})
 }
 

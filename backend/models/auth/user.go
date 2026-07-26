@@ -285,6 +285,34 @@ func CreateUser(phoneNumber, username, passwordHash string) (*User, error) {
 	return user, nil
 }
 
+// CreateLegacyUserWithoutPassword 创建无密码账号，仅供过渡期使用：
+// 后端先于新版客户端上线期间，老客户端注册时不会传 password，
+// 由 reject_register_without_password 开关控制是否放行。
+// 开关打开后此函数应无调用方，届时可连同开关一起删除。
+//
+// 与 CreateUser 的唯一区别是不写 PasswordHash / PasswordSetAt（保持为空，表示未设密码）。
+// 不要因此放宽 CreateUser 的空 hash 校验：无密码账号的入口必须只有这一个、且名字自带警示。
+func CreateLegacyUserWithoutPassword(phoneNumber, username string) (*User, error) {
+	o := orm.NewOrm()
+
+	now := time.Now()
+	user := &User{
+		PhoneNumber: phoneNumber,
+		Username:    username,
+		IsActive:    true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+
+	id, err := o.Insert(user)
+	if err != nil {
+		return nil, err
+	}
+
+	user.ID = id
+	return user, nil
+}
+
 // SetUserPassword 写入密码并自增 token_version（作废该用户所有旧 token）。
 // 返回自增后的 token_version，调用方必须用它签发新 token 返回给客户端，
 // 否则当前设备的 token 也一并失效，用户设完密码立刻被踢下线。
