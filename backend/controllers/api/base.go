@@ -2,10 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"secure-chat/conf"
-	"secure-chat/models/auth"
-	"secure-chat/utils"
 	"slices"
 	"strings"
 
@@ -68,29 +67,17 @@ func (c *BaseController) Prepare() {
 		return
 	}
 
-	// 解析 Token
-	claims, err := utils.ParseToken(tokenString)
+	// 完整校验 Token：解析 + 登出黑名单 + token_version（与 WebSocket 入口共用同一套逻辑）
+	claims, err := ValidateTokenFully(tokenString)
 	if err != nil {
-		logs.Error("[BaseController] Token 解析失败: %v", err)
-		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
-		return
-	}
-
-	// 已登出（在黑名单）的 token 拒绝——只影响主动登出过的 token，未登出的老 token 照常有效
-	if utils.IsTokenBlacklisted(tokenString) {
-		logs.Warn("[BaseController] Token 已登出（黑名单）")
-		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
-		return
-	}
-
-	// token_version 校验：改密码后作废该用户所有旧 token。
-	// 老 token 没有 tv 字段 → 解析为 0，与 users.token_version 默认值 0 相等 → 不受影响。
-	// Redis/DB 异常时保守放行，与黑名单策略一致，避免缓存故障误杀正常用户。
-	currentTV, tvErr := auth.GetUserTokenVersion(claims.UserID)
-	if tvErr != nil {
-		logs.Warn("[BaseController] 查询 token_version 失败，保守放行: userID=%d error=%v", claims.UserID, tvErr)
-	} else if claims.TokenVersion != currentTV {
-		logs.Warn("[BaseController] token 已失效（密码已修改）: userID=%d", claims.UserID)
+		switch {
+		case errors.Is(err, ErrTokenBlacklisted):
+			logs.Warn("[BaseController] Token 已登出（黑名单）")
+		case errors.Is(err, ErrTokenVersionMismatch):
+			logs.Warn("[BaseController] %v", err) // 错误信息中已带 userID
+		default:
+			logs.Error("[BaseController] Token 解析失败: %v", err)
+		}
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
 	}
