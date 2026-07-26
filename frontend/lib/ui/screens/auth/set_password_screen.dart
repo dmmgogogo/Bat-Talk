@@ -11,6 +11,7 @@ import '../../theme/app_skin.dart';
 ///
 /// isForced=true：老用户强制设置，不显示旧密码框，不可返回（唯一出口是登出）
 /// isForced=false：主动修改密码，显示旧密码框，可返回
+///   （账号本身没有密码时——如管理员重置过——同样不显示旧密码框）
 class SetPasswordScreen extends ConsumerStatefulWidget {
   final bool isForced;
 
@@ -30,7 +31,21 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
   bool _obscurePassword = true;
   String? _errorMessage;
 
+  /// 账号当前是否已有密码（缓存值，冷启动时已用 /auth/profile 刷新）。
+  /// 未知时按「有密码」处理，保持原有的旧密码校验。
+  bool _accountHasPassword = true;
+
+  /// 只有「主动修改」且账号确实有密码时才需要填当前密码。
+  /// 管理员置空 password_hash 后账号无密码可填，后端也允许 old_password 为空。
+  bool get _needOldPassword => !widget.isForced && _accountHasPassword;
+
   AppText get _text => AppText(ref.read(appLanguageProvider));
+
+  @override
+  void initState() {
+    super.initState();
+    _accountHasPassword = _authService.hasPassword() ?? true;
+  }
 
   @override
   void dispose() {
@@ -43,7 +58,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
   Future<void> _submit() async {
     final newPassword = _newPasswordController.text;
 
-    if (!widget.isForced && _oldPasswordController.text.isEmpty) {
+    if (_needOldPassword && _oldPasswordController.text.isEmpty) {
       setState(() => _errorMessage = _text.t('login_password_required'));
       return;
     }
@@ -69,7 +84,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
     try {
       await _authService.setPassword(
-        oldPassword: widget.isForced ? null : _oldPasswordController.text,
+        oldPassword: _needOldPassword ? _oldPasswordController.text : null,
         newPassword: newPassword,
       );
 
@@ -184,8 +199,8 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // 当前密码（仅主动修改时需要）
-                      if (!widget.isForced) ...[
+                      // 当前密码（仅主动修改且账号已有密码时需要）
+                      if (_needOldPassword) ...[
                         TextField(
                           controller: _oldPasswordController,
                           obscureText: _obscurePassword,

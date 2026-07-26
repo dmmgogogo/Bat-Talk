@@ -460,24 +460,20 @@ class _AuthCheckState extends State<AuthCheck> {
 
   }
 
-  /// 检查是否需要强制设置密码（老用户迁移）。
-  /// 本地缓存已知有密码就直接跳过，不发任何请求；未知（null）时拉一次 profile 确认。
+  /// 检查是否需要强制设置密码（老用户迁移 / 管理员重置密码）。
+  /// 冷启动一律拉一次 profile 以服务端为准：本地缓存可能已陈旧。
+  /// 例如管理员把 password_hash 置空（不动 token_version，让用户凭现有 token 自助重设），
+  /// 若信本地缓存的 true 就永远不会弹出强制设置页。
   /// 拉取失败不打扰用户，静默跳过，下次启动再试。
   Future<void> _checkPasswordSetup(Logger logger) async {
     final authService = AuthService();
-    final cached = authService.hasPassword();
-    if (cached == true) return;
 
     bool hasPassword;
-    if (cached == false) {
-      hasPassword = false;
-    } else {
-      try {
-        hasPassword = await authService.refreshHasPassword();
-      } catch (e) {
-        logger.w('检查密码设置状态失败，跳过本次: $e');
-        return;
-      }
+    try {
+      hasPassword = await authService.refreshHasPassword();
+    } catch (e) {
+      logger.w('检查密码设置状态失败，跳过本次: $e');
+      return;
     }
 
     if (hasPassword) return;
