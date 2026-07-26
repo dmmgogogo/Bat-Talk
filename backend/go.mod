@@ -10,6 +10,7 @@ require (
 	github.com/gorilla/websocket v1.5.0
 	github.com/sideshow/apns2 v0.23.0
 	github.com/ylywyn/jpush-api-go-client v0.0.0-20190906031852-8c4466c6e369
+	golang.org/x/crypto v0.24.0
 	std-library-slim v0.0.0-00010101000000-000000000000
 )
 
@@ -31,7 +32,6 @@ require (
 	github.com/shiena/ansicolor v0.0.0-20200904210342-c7312218db18 // indirect
 	github.com/smartystreets/goconvey v1.8.1 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
-	golang.org/x/crypto v0.24.0 // indirect
 	golang.org/x/net v0.23.0 // indirect
 	golang.org/x/sys v0.21.0 // indirect
 	golang.org/x/text v0.27.0 // indirect

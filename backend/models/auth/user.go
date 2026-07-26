@@ -36,6 +36,9 @@ type User struct {
 	SupportLevel       int        `orm:"column(support_level);default(0)" json:"support_level"`
 	NotificationPreview bool       `orm:"column(notification_preview);default(true)" json:"notification_preview"`
 	DeletedAt           *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
+	PasswordHash        string     `orm:"column(password_hash);size(255);null" json:"-"`
+	PasswordSetAt       *time.Time `orm:"column(password_set_at);null;type(datetime)" json:"-"`
+	TokenVersion        int        `orm:"column(token_version);default(0)" json:"-"`
 }
 
 func (u *User) TableName() string {
