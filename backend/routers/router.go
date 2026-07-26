@@ -26,6 +26,8 @@ func init() {
 			web.NSRouter("/login", &api.AuthController{}, "post:Login"),
 			web.NSRouter("/refresh-token", &api.AuthController{}, "post:RefreshToken"),
 			web.NSRouter("/logout", &api.AuthController{}, "post:Logout"),
+			// 设置/修改密码：必须登录，不能加进 conf.NonLoginPathsBackend
+			web.NSRouter("/password", &api.AuthController{}, "post:SetPassword"),
 			web.NSRouter("/profile", &api.AuthController{}, "get:GetProfile;put:UpdateProfile"),
 			web.NSRouter("/support/ios/verify", &api.AuthController{}, "post:VerifyIOSSupportPurchase"),
 			web.NSRouter("/avatar", &api.AuthController{}, "post:UploadAvatar"),

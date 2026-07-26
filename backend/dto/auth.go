@@ -95,6 +95,24 @@ type RefreshTokenResp struct {
 	ExpiresIn int64  `json:"expires_in"` // 秒
 }
 
+// ============= 设置/修改密码 =============
+
+// SetPasswordReq 设置或修改密码请求
+// 账号尚未设置密码时（老用户首次设置）忽略 OldPassword；已有密码时 OldPassword 必填。
+type SetPasswordReq struct {
+	OldPassword string `json:"old_password"`
+	NewPassword string `json:"new_password"`
+}
+
+// SetPasswordResp 设置密码响应
+// 设置密码会自增 token_version 作废所有旧 token（含当前设备），
+// 因此必须返回新 token，客户端要立即替换本地存储，否则会被踢下线。
+type SetPasswordResp struct {
+	Token        string `json:"token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"` // 秒
+}
+
 // ============= 用户信息 =============
 
 // UserInfoResp 用户信息响应
@@ -121,6 +139,7 @@ type UserProfileResp struct {
 	SupportTotalAmount  float64 `json:"support_total_amount"`
 	SupportLevel        int     `json:"support_level"`
 	NotificationPreview bool    `json:"notification_preview"`
+	HasPassword         bool    `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应引导用户设置
 }
 
 // UpdateProfileReq 更新个人资料请求

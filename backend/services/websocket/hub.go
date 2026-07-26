@@ -630,6 +630,29 @@ func (h *Hub) SendToUser(msg *WebSocketMessage) bool {
 	return sent
 }
 
+// DisconnectUser 强制断开指定用户当前全部 WebSocket 连接，返回被关闭的连接数。
+// 用于改密码后踢下线：WS 只在握手时校验 token，已建立的长连接不会再复检 token_version，
+// 不主动断开的话，旧设备上已经开着的那条连接仍能照常收发消息。
+//
+// 这里先 snapshotDevices 取快照、再在锁外 Close：Close 会做网络系统调用，
+// 不宜在持锁期间执行（与 SendToUser 持读锁快速投递 channel 的场景不同）。
+// 连接表条目不在此处删除，交由各连接 ReadPump 退出后的正常注销流程处理
+// （unregisterClient 会一并维护活跃连接数与好友离线通知）；
+// 这期间 Send 会因 client.closed 直接返回 false，消息自动回落离线队列，不会丢。
+func (h *Hub) DisconnectUser(userID int64) int {
+	clients := h.snapshotDevices(userID)
+	if len(clients) == 0 {
+		return 0
+	}
+
+	for _, client := range clients {
+		client.Close()
+	}
+
+	logs.Info("[WebSocket Hub] 已强制断开用户全部连接: user=%d, count=%d", userID, len(clients))
+	return len(clients)
+}
+
 // QueueOfflineNotification 将通知类消息（好友请求/接受/拒绝等）存入离线队列
 // 用户上线后会自动投递
 func (h *Hub) QueueOfflineNotification(userID int64, msg *WebSocketMessage) {

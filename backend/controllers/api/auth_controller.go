@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	mrand "math/rand"
@@ -19,6 +20,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/services/websocket"
 	"secure-chat/utils"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -493,6 +495,118 @@ func (c *AuthController) Logout() {
 	c.Success(map[string]interface{}{"message": "已登出"})
 }
 
+// SetPassword 设置或修改登录密码
+// @Title 设置/修改密码
+// @Description 账号未设密码时（老用户）凭 token 直接设置；已有密码时必须校验旧密码
+// @Param body body dto.SetPasswordReq true "请求参数"
+// @Success 200 {object} dto.SetPasswordResp "设置成功，返回新 token"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @Failure 2702 {object} map[string]interface{} "当前密码错误"
+// @Failure 2703 {object} map[string]interface{} "新密码强度不足"
+// @Failure 2704 {object} map[string]interface{} "未提供密码"
+// @router /api/v1/auth/password [post]
+func (c *AuthController) SetPassword() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// ⚠️ 请求体含明文密码，本方法内禁止打印 req（含 jsonx.String(req) / %+v）
+	var req dto.SetPasswordReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	user, err := auth.GetUserByID(userID)
+	if err != nil {
+		logs.Error("[SetPassword] 获取用户失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "获取用户信息失败")
+		return
+	}
+
+	// 已有密码 → 必须校验旧密码；未设密码（老用户首次设置）→ 忽略 old_password，凭 token 直接设置。
+	// 判断一律用 Go 侧 PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
+	if user.PasswordHash != "" {
+		if req.OldPassword == "" {
+			c.Error(conf.PASSWORD_REQUIRED)
+			return
+		}
+		if !utils.VerifyPassword(user.PasswordHash, req.OldPassword) {
+			logs.Warn("[SetPassword] 当前密码错误: userID=%d", userID)
+			c.Error(conf.PASSWORD_INCORRECT)
+			return
+		}
+	}
+
+	if req.NewPassword == "" {
+		c.Error(conf.PASSWORD_REQUIRED)
+		return
+	}
+	// 密码类错误只回错误码不带 msg，由 i18n 按客户端语言出文案
+	// （ValidatePassword 的 error 是中文，透传会让英文客户端收到中文），
+	// 具体不合规原因只记服务端日志，err 文案里不含密码本身。
+	if err := utils.ValidatePassword(req.NewPassword, user.PhoneNumber); err != nil {
+		logs.Warn("[SetPassword] 新密码不合规: userID=%d reason=%v", userID, err)
+		c.Error(conf.PASSWORD_WEAK)
+		return
+	}
+
+	newHash, err := utils.HashPassword(req.NewPassword)
+	if err != nil {
+		logs.Error("[SetPassword] 密码加密失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "设置密码失败")
+		return
+	}
+
+	newTV, err := auth.SetUserPassword(userID, newHash)
+	if err != nil {
+		if errors.Is(err, auth.ErrTokenVersionCacheNotInvalidated) {
+			// 密码与 token_version 已落库，仅缓存没删掉：旧 token 的作废会延迟最多一个缓存 TTL。
+			// 此时不能当作失败——密码已经改了，回滚不了，且返回错误会让用户拿不到新 token。
+			logs.Warn("[SetPassword] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d", userID)
+		} else {
+			logs.Error("[SetPassword] 写入密码失败: userID=%d error=%v", userID, err)
+			c.Error(conf.SERVER_ERROR, "设置密码失败")
+			return
+		}
+	}
+
+	// WebSocket 只在握手时校验 token，已建立的长连接不会复检 token_version，
+	// 因此必须主动断开，否则旧设备已经开着的连接仍能照常收发消息，"踢下线"只生效一半。
+	// 断连是尽力而为：失败只打 warn，不能让已经改好密码的请求失败。
+	if hub := websocket.GetHub(); hub != nil {
+		if closed := hub.DisconnectUser(userID); closed > 0 {
+			logs.Info("[SetPassword] 已断开旧 WebSocket 连接: userID=%d count=%d", userID, closed)
+		}
+	} else {
+		logs.Warn("[SetPassword] WebSocket Hub 未初始化，跳过断开旧连接: userID=%d", userID)
+	}
+
+	// token_version 已自增，当前设备的 token 也一并失效了，必须签发并返回新 token
+	token, err := utils.GenerateToken(userID, "default-device", newTV)
+	if err != nil {
+		logs.Error("[SetPassword] 生成 token 失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "设置密码失败")
+		return
+	}
+	refreshToken, err := utils.GenerateRefreshToken(userID, "default-device", newTV)
+	if err != nil {
+		logs.Error("[SetPassword] 生成 refresh token 失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "设置密码失败")
+		return
+	}
+
+	logs.Info("[SetPassword] 密码设置成功: userID=%d tokenVersion=%d", userID, newTV)
+	c.Success(dto.SetPasswordResp{
+		Token:        token,
+		RefreshToken: refreshToken,
+		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+	})
+}
+
 // GetProfile 获取当前用户信息
 // @Title 获取用户信息
 // @Description 获取当前登录用户的个人信息
@@ -531,6 +645,7 @@ func (c *AuthController) GetProfile() {
 		SupportTotalAmount:  user.SupportTotalAmount,
 		SupportLevel:        user.SupportLevel,
 		NotificationPreview: user.NotificationPreview,
+		HasPassword:         user.PasswordHash != "",
 	})
 }
 
@@ -612,6 +727,7 @@ func (c *AuthController) UpdateProfile() {
 		SupportTotalAmount:  user.SupportTotalAmount,
 		SupportLevel:        user.SupportLevel,
 		NotificationPreview: user.NotificationPreview,
+		HasPassword:         user.PasswordHash != "",
 	})
 }
 

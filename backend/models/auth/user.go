@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -280,6 +281,38 @@ func CreateUser(phoneNumber, username, passwordHash string) (*User, error) {
 	return user, nil
 }
 
+// SetUserPassword 写入密码并自增 token_version（作废该用户所有旧 token）。
+// 返回自增后的 token_version，调用方必须用它签发新 token 返回给客户端，
+// 否则当前设备的 token 也一并失效，用户设完密码立刻被踢下线。
+//
+// 返回 ErrTokenVersionCacheNotInvalidated 时密码已经改成功，只是缓存没删掉，
+// 调用方不要当作失败回滚，见该错误的注释。
+func SetUserPassword(userID int64, passwordHash string) (int, error) {
+	o := orm.NewOrm()
+	now := time.Now()
+
+	// token_version 用 SQL 自增，避免"读-改-写"在并发下丢更新
+	_, err := o.Raw(`UPDATE users
+		SET password_hash = ?, password_set_at = ?, token_version = token_version + 1, updated_at = ?
+		WHERE id = ?`, passwordHash, now, now, userID).Exec()
+	if err != nil {
+		return 0, err
+	}
+
+	var newTV int
+	if err := o.Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&newTV); err != nil {
+		return 0, err
+	}
+
+	// 顺序不能反：必须"先 UPDATE 自增、再删缓存"。
+	// 若先删缓存再 UPDATE，两步之间的请求会把旧 token_version 重新写回缓存，
+	// 旧 token 将在整个缓存 TTL 内继续有效。
+	if err := InvalidateUserTokenVersionCache(userID); err != nil {
+		return newTV, ErrTokenVersionCacheNotInvalidated
+	}
+	return newTV, nil
+}
+
 // IsDuplicatePhoneError 是否为手机号唯一约束冲突
 func IsDuplicatePhoneError(err error) bool {
 	return isDuplicateKeyErrorFor(err, "phone_number")
@@ -340,11 +373,14 @@ func SoftDeleteUser(userID int64) error {
 	user.EmojiStatus = ""
 	user.AvatarURL = ""
 	user.PublicKey = ""
+	// 注销即抹除个人数据：密码 hash 属于凭据类个人数据，一并清空
+	// （token_version 不动，注销不需要作废 token）
+	user.PasswordHash = ""
 	user.IsActive = false
 	user.DeletedAt = &now
 	user.UpdatedAt = now
 
-	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "IsActive", "DeletedAt", "UpdatedAt")
+	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "PasswordHash", "IsActive", "DeletedAt", "UpdatedAt")
 	if err != nil {
 		return err
 	}
@@ -712,6 +748,11 @@ func GetUserTokenVersion(userID int64) (int, error) {
 	}
 	return tv, nil
 }
+
+// ErrTokenVersionCacheNotInvalidated 密码与 token_version 已成功写库，但缓存删除失败。
+// 语义是"改密码成功，但旧 token 的作废会延迟最多一个 userTokenVersionCacheTTL"，
+// 调用方应继续正常返回新 token 并记录告警，不要当成整体失败——密码已经改了，回滚不了。
+var ErrTokenVersionCacheNotInvalidated = errors.New("token_version 缓存删除失败，旧 token 最多再有效一个缓存 TTL")
 
 // InvalidateUserTokenVersionCache 删除缓存，必须在改密码后立即调用，
 // 否则旧 token 在缓存 TTL 内仍能通过校验。
