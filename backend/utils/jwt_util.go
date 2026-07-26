@@ -120,12 +120,3 @@ func ParseToken(tokenString string) (*Claims, error) {
 
 	return nil, errors.New("invalid token")
 }
-
-// ValidateToken 验证 token
-func ValidateToken(tokenString string) (bool, *Claims) {
-	claims, err := ParseToken(tokenString)
-	if err != nil {
-		return false, nil
-	}
-	return true, claims
-}

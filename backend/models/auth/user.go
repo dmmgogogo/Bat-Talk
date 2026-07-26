@@ -670,7 +670,15 @@ func UpdateUserLastActiveAt(userID int64) error {
 // ==================== token_version（改密码后作废旧 token）====================
 
 const userTokenVersionCachePrefix = "user:tv:"
-const userTokenVersionCacheTTL = 10 * time.Minute
+
+// userTokenVersionCacheTTL 刻意设得很短，不要调大。
+// cache-aside 存在读回写覆盖竞态：请求 A ①Get 未命中 → ②SELECT 读到旧 tv →
+// （其间改密码执行 ③UPDATE tv+1、④DEL 缓存）→ A 才 ⑤把旧 tv 写回缓存。
+// "先 UPDATE 再删缓存"拦不住这种「在 ③ 之前读、在 ④ 之后写」的并发请求；
+// 一旦命中，旧 token 会继续有效整整一个 TTL —— 所以 TTL 就是作废延迟的上限。
+// 改密码常是账号被盗后的应急动作，故把最坏情况压到 60 秒。
+// 命中率几乎不受影响：每个请求都会调用，活跃用户始终命中。
+const userTokenVersionCacheTTL = 60 * time.Second
 
 func userTokenVersionCacheKey(userID int64) string {
 	return fmt.Sprintf("%s%d", userTokenVersionCachePrefix, userID)
@@ -701,10 +709,14 @@ func GetUserTokenVersion(userID int64) (int, error) {
 
 // InvalidateUserTokenVersionCache 删除缓存，必须在改密码后立即调用，
 // 否则旧 token 在缓存 TTL 内仍能通过校验。
-func InvalidateUserTokenVersionCache(userID int64) {
+// 返回 error 让调用方能感知作废是否真的生效：删除失败时旧 token 最长还能再用
+// 一个 userTokenVersionCacheTTL，调用方应据此提示用户，而不是静默当作成功。
+func InvalidateUserTokenVersionCache(userID int64) error {
 	if _, err := redis.RDB().Del(userTokenVersionCacheKey(userID)); err != nil {
 		logs.Warn("[TokenVersion] 删除缓存失败: userID=%d error=%v", userID, err)
+		return err
 	}
+	return nil
 }
 
 // GetUserLastSeenAt 获取用户最后在线时间
