@@ -28,6 +28,7 @@
 | POST | `/auth/refresh-token` | 刷新 access token | ⬜ |
 | POST | `/auth/send-sms` | （遗留）发送短信验证码 | ⬜ |
 | POST | `/auth/register` | （遗留）注册 | ⬜ |
+| POST | `/auth/password` | 设置 / 修改登录密码 | ✅ |
 | GET / PUT | `/auth/profile` | 获取 / 更新个人资料 | ✅ |
 | POST | `/auth/avatar` | 上传头像 | ✅ |
 | POST | `/auth/support/ios/verify` | iOS 内购收据校验 | ✅ |
@@ -121,16 +122,69 @@
 { "phone_number": "13800138000", "scene": "login" }
 ```
 
-### 认证：登录
-**POST** `/api/v1/auth/login`
+### 认证：注册（校验口算题答案）
+**POST** `/api/v1/auth/verify-sms`
 ```json
-{ "phone_number": "13800138000", "code": "<口算题答案>" }
+{
+  "phone_number": "+8613800138000",
+  "username": "batuser",
+  "answer": 42,
+  "math_token": "<math-challenge 下发的 token>",
+  "password": "<登录密码>"
+}
 ```
+- `password`：注册密码。强度规则见「密码规则」，不合规返回 `2703`。
+- 过渡期开关 `reject_register_without_password` 为 `false` 时，不传 `password` 仍可注册（老客户端兼容），创建出的账号 `has_password=false`；开关为 `true` 时不传返回 `2704`。
+
 响应：
 ```json
 { "code": 200, "msg": "success",
-  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400 } }
+  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400,
+            "has_password": true } }
 ```
+- `has_password`：账号是否已设置登录密码。为 `false` 时客户端应立即引导用户去 `/auth/password` 设置。
+
+### 认证：登录
+**POST** `/api/v1/auth/login`
+```json
+{
+  "phone_number": "+8613800138000",
+  "answer": 42,
+  "math_token": "<math-challenge 下发的 token>",
+  "password": "<登录密码>"
+}
+```
+- `password`：登录密码。老用户（`password_hash` 为空）尚未设置密码时该字段被忽略；此时是否放行由过渡期开关 `reject_login_without_password` 决定，开关为 `true` 时返回 `2701`。
+
+响应：
+```json
+{ "code": 200, "msg": "success",
+  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400,
+            "has_password": false } }
+```
+- `has_password`：为 `false` 表示这是尚未设置密码的老账号，客户端登录成功后应直接进强制设置密码页，不要等到下次冷启动。
+
+### 认证：设置 / 修改密码
+**POST** `/api/v1/auth/password`　请求头 `Authorization: Bearer <token>`
+```json
+{ "old_password": "<当前密码>", "new_password": "<新密码>" }
+```
+- 账号已有密码：`old_password` 必填，缺失返回 `2704`，不匹配返回 `2702`。
+- 账号未设置密码（老用户首次设置）：不传 `old_password`，凭当前 token 直接设置；即使传了也会被忽略。
+- `new_password` 不合规返回 `2703`。
+
+响应：
+```json
+{ "code": 200, "msg": "success",
+  "data": { "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400 } }
+```
+> ⚠️ 设置密码会自增 `token_version`，**作废该账号的所有旧 token（含当前设备）** 并断开其已建立的 WebSocket 连接。客户端**必须**用响应里的新 `token` / `refresh_token` 覆盖本地存储，否则下一个请求就会被判定为未授权而掉线。
+
+### 认证：获取个人资料
+**GET** `/api/v1/auth/profile`　请求头 `Authorization: Bearer <token>`
+
+响应 `data` 除既有资料字段外，还包含：
+- `has_password`：账号是否已设置登录密码，`false` 时客户端应引导用户设置。老客户端升级后本地无缓存时，靠这个字段判断是否要弹强制设置密码页。
 
 ### 密钥：获取对方公钥包
 **GET** `/api/v1/keys/prekey-bundle/:contact_user_id?device_id=default-device`
@@ -186,6 +240,9 @@
 | 消息 | 2401/2402/2403 | 发送失败 / 解密失败 / 会话不存在 |
 | 群组 | 2501/2502/2503/2504/2505 | 群不存在 / 无权限 / 成员不存在 / 群已满 / 群主不能退群 |
 | 好友 | 2601/2602/2603 | 好友不存在 / 已是好友 / 请求待处理 |
+| 密码 | 2701/2702/2703/2704 | 账号未设置密码 / 手机号或密码错误 / 密码强度不足 / 未提供密码 |
+
+> **登录端（`/auth/login`）不会返回 `2704`**：手机号未注册、已设密码但没传 `password`、密码错误，三种情况一律归并为 `2702`，错误码与文案完全一致（服务端还会对不存在的账号补跑一次同 cost 的 bcrypt 拉平耗时），目的是不泄露某手机号是否已注册。`2704` 只出现在注册端（`/auth/verify-sms`，开关开启且未传密码）和改密端（`/auth/password`，已有密码却缺 `old_password`，或 `new_password` 为空）。
 
 （以 `backend/conf/error_code.go` 为准。）
 
@@ -206,7 +263,7 @@ BASE=http://localhost:8080/api/v1
 curl -s -X POST $BASE/auth/math-challenge -H 'Content-Type: application/json' \
   -d '{"phone_number":"13800138000","scene":"login"}'
 curl -s -X POST $BASE/auth/login -H 'Content-Type: application/json' \
-  -d '{"phone_number":"13800138000","code":"<答案>"}'
+  -d '{"phone_number":"+8613800138000","answer":<答案>,"math_token":"<token>","password":"<密码>"}'
 # 带 token 调用需登录接口
 curl -s $BASE/messages/conversations -H "Authorization: Bearer <token>"
 ```

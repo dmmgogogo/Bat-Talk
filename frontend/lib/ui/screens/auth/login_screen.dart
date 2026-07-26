@@ -250,7 +250,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _authService.initializePostLoginServices(user.id);
 
       if (mounted) {
-        Navigator.of(context).pushReplacementNamed('/home');
+        // 老用户登出后重新登录时同样要补设密码，否则要等下次冷启动才被拦下。
+        // login/verifySMS 已把响应里的 has_password 写进本地缓存，这里直接读。
+        // 只有明确为 false 才跳转：null 表示老后端没返回该字段，按已有密码处理，
+        // 免得把用户推进设置页却调到一个不存在的端点卡死。
+        final needSetPassword = _authService.hasPassword() == false;
+        Navigator.of(context)
+            .pushReplacementNamed(needSetPassword ? '/set-password' : '/home');
       }
     } catch (e) {
       setState(
