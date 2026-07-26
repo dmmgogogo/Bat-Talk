@@ -127,12 +127,14 @@ TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
    ├─ 为空（老用户首次设置）→ 忽略 old_password，直接设置
    └─ 非空（修改密码）      → old_password 必填且必须匹配，否则 2702
 3. 校验 new_password 强度
-4. 写入 password_hash + password_set_at，token_version++（同一事务）
-5. 签发新 token + refresh_token 返回（关键，见下）
-6. 通过 WS 向该用户其它连接推 password_changed 事件
+4. 写入 password_hash + password_set_at，token_version++（同一条 UPDATE 里用 SQL 自增）
+5. 失效 token_version 的 Redis 缓存
+6. 签发新 token + refresh_token 返回（关键，见下）
 ```
 
 **⚠️ `token_version++` 会连当前设备的 token 一起作废**，所以响应必须返回新的 `token` / `refresh_token`，客户端立即替换。否则用户设完密码就被踢下线。
+
+`[决策]` **不做 WS 主动推送"密码已修改"事件**——其它设备下次请求自然会收到 `2201`，客户端据此提示重新登录即可。为此改 WebSocket hub 不划算。
 
 响应：`{ "token": "...", "refresh_token": "...", "expires_in": 2592000 }`
 
