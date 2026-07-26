@@ -35,6 +35,8 @@
 | ECDH 私钥持有证明 | "改密码验旧密码"已经堵住 token 泄露改密码的路径，不需要 |
 | 公钥变更告警（安全码提示） | 独立问题，独立一期，见 §11 |
 | 密码参与 E2EE 密钥派生 | 见 §0 |
+| **删除账号加密码校验** | `[决策]` 保持现状（只验 `confirmation = DELETE`），不在本期动 |
+| **管理员重置密码 CLI 工具** | `[决策]` 不做工具，直接改数据库，见 §8 |
 | 多设备独立密码 / 生物识别 / 二次验证 | 超出当前需求 |
 | 密码过期策略、历史密码禁用 | 过度设计 |
 
@@ -96,7 +98,7 @@ TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
 
 ```
 1. 限流（沿用 allowAuthByPhone）
-2. 不再校验口算 math_token（见 §5.3）；字段保留以兼容老客户端，传了也忽略
+2. 校验口算 math_token + answer（**保留，见 §5.3**），失败 → 2101
 3. 查用户
    ├─ 不存在        → 2702「手机号或密码错误」（统一模糊化，不再提示"请先注册"）
    ├─ password_hash 为空（老用户）
@@ -140,7 +142,9 @@ TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
 
 ### 4.5 `DELETE /api/v1/auth/account`
 
-已设密码的账号：`DeleteAccountReq` 新增 `password` 必填并校验。未设密码的账号保持原逻辑（只验 `confirmation`）。理由：现状下任何人登进来就能删号。
+`[决策]` **本期不改。** 保持只验 `confirmation = "DELETE"` 的现状 `[代码引用: auth_controller.go:767]`。
+
+（记录一下取舍：登录加了密码之后，能删号的人本来就已经是通过密码登录的合法用户，风险比改动前小得多。）
 
 ---
 
@@ -166,17 +170,15 @@ TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
 
 **⚠️ 实施陷阱**：`BaseController.ParseJson()` 只做 `json.Unmarshal`，**不执行 `valid` 标签校验** `[代码引用: base.go:131-137]`。dto 里现有的 `valid:"Required"` 标签全是装饰性的、不生效——所有校验必须在 controller 里手写。不要以为给 `password` 加个 `valid:"Required"` 就有必填校验了。
 
-同理，`dto.LoginReq.MathToken` 现有的 `valid:"Required"` 标签无实际作用，登录不再需要口算题后，把该标签一并去掉以免误导。
+### 5.3 口算题：保留
 
-### 5.3 口算题的去留
+`[决策]` **登录和注册都继续要求口算题**，流程与现状完全一致，只是在原有校验之后多一道密码校验。
 
-`[决策]` **登录默认不再要求口算题，注册保留。**
+好处：口算题挡住了自动化脚本，密码爆破必须先解一道口算题，配合"10 次/分钟/手机号"限流 `[代码引用: ratelimit.go:14]` 和 bcrypt 慢哈希，三层叠加后在线爆破实际不可行。
 
-理由：密码本身已是强凭据，口算题的反机器人价值大幅下降；爆破由现有限流（10 次/分钟/手机号 `[代码引用: ratelimit.go:14]`）+ bcrypt 慢哈希兜住——10 次/分钟对 8 位以上密码不构成威胁。
+**不额外做失败锁定机制** `[决策]`，复用现有限流即可，零新增代码。
 
-**不额外做失败锁定机制** `[决策]`，复用现有限流即可，零新增代码。这符合"别整太复杂"。
-
-前端相应改动：登录流程从"先取题 → 再提交"简化为"直接提交手机号+密码"。
+**前端登录/注册流程保持现状不变**（先取题 → 再提交），只在提交那一步多带一个 `password` 字段。这也意味着前端改动比原计划更小。
 
 ---
 
@@ -238,18 +240,67 @@ FROM users WHERE deleted_at IS NULL;
 
 ## 8. 管理员重置密码
 
-`[决策]` **不提供任何对外的重置端点**——没有端点就没有攻击面。
+`[决策]` **不提供任何对外的重置端点，也不做 CLI 工具**——运维直接改数据库。没有端点就没有攻击面。
 
-新建 CLI 工具 `backend/cmd/resetpwd/main.go`：
+按用户当前状态分两条路径：
 
-```bash
-go run ./cmd/resetpwd -phone "+8613800138000"
-# 交互式提示输入新密码（不回显）
+### 路径 A：用户 App 还在登录态（优先用这条）
+
+这是最常见的情况——忘记密码并不会让人掉登录态。把密码清空，用户就回到"未设密码"状态，可以在 App 内按老用户流程自助重设（凭 token，不需要旧密码）：
+
+```sql
+UPDATE users
+SET password_hash = NULL,
+    password_set_at = NULL,
+    updated_at = NOW()
+WHERE phone_number = '+8613800138000';
 ```
 
-**密码必须交互式读取（`golang.org/x/term` 的 `ReadPassword`），不能做成 `-password` 命令行参数** —— 参数会落进 shell history 和 `ps` 输出。`x/crypto` 已在依赖树里，`x/term` 需新增（体积极小）。
+**不要**在这条路径下自增 `token_version`——那会把用户踢下线，反而失去自助重设的凭据。
 
-行为：按手机号定位用户 → 二次确认（打印脱敏手机号 + 用户名，要求输入 `yes`）→ 生成 bcrypt hash → 写 `password_hash` + `password_set_at` → `token_version++`（强制该用户所有设备重新登录）→ 打印脱敏结果，**不回显密码**。
+### 路径 B：用户已登不进去（换机 / 卸载 / token 过期）
+
+必须写入一个真实的 bcrypt hash。**SQL 本身生成不了 bcrypt**，用下面这段临时 Go 代码（放 `/tmp`，不进代码库）：
+
+```go
+// /tmp/genhash.go —— go run /tmp/genhash.go '临时密码'
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+func main() {
+	h, err := bcrypt.GenerateFromPassword([]byte(os.Args[1]), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(h))
+}
+```
+
+拿到输出后：
+
+```sql
+UPDATE users
+SET password_hash = '$2a$10$......',
+    password_set_at = NOW(),
+    token_version = token_version + 1,
+    updated_at = NOW()
+WHERE phone_number = '+8613800138000';
+```
+
+这里**要**自增 `token_version`，作废该账号所有旧 token。把临时密码线下告知用户，用户登录后自行修改。
+
+### 注意事项
+
+- 必须用 `bcrypt.DefaultCost`，与后端一致（§5.1）
+- `htpasswd` 之类工具生成的 `$2y$` 前缀 hash 能否被 Go 的 bcrypt 校验通过属于 `[推测]`，**没验证过，不要用**，就用上面这段代码
+- 改完顺手确认影响行数为 1，避免手机号写错误伤他人
+- 生产库操作前先备份
 
 管理员把临时密码线下告知用户，用户登录后自行修改。
 
@@ -261,7 +312,7 @@ go run ./cmd/resetpwd -phone "+8613800138000"
 
 | 文件 | 改动 |
 |---|---|
-| `ui/screens/auth/login_screen.dart` | 加密码输入框（注册时加"确认密码"）；登录流程去掉取口算题这一步 |
+| `ui/screens/auth/login_screen.dart` | **只加密码输入框**（注册时加"确认密码"）。取口算题的流程完全不动 |
 | `services/auth_service.dart` | `login()` / `verifySMS()` 加 `password` 参数；新增 `setPassword()`；设置密码成功后替换本地 token |
 | `ui/screens/auth/set_password_screen.dart` **新增** | 强制设置密码页，不可跳过（只能登出）。明确文案："密码无法找回，忘记后需联系管理员" |
 | 启动路由（`main.dart` / `auth_provider.dart`） | 已登录时拉 profile，`has_password == false` → 强制跳转设置密码页 |
@@ -312,6 +363,8 @@ go run ./cmd/resetpwd -phone "+8613800138000"
 
 ### 12.1 后端 curl（每个端点实际调用，不能只靠编译通过）
 
+**前置**：登录/注册仍需口算题，每条 curl 前先调 `POST /api/v1/auth/math-challenge` 拿 `problem` + `math_token`，算出答案再提交。写个 shell 函数封装这一步，否则手工测很痛苦。
+
 ```bash
 # 前置：本地起服务
 cd backend && go run main.go
@@ -328,8 +381,10 @@ cd backend && go run main.go
 # 10. 用步骤 8 之前的旧 refresh_token 换 token → 必须失败（§6.3）
 # 11. 用步骤 8 返回的新 token 请求 profile → 200
 # 12. 改密码（旧密码错误）→ 2702
-# 13. 登录（账号已设密码，请求不带 password 字段）→ 2704
-# 14. 登录（带 math_token 但不带 password，模拟老客户端）→ 2704，不能因 math_token 存在而放行
+# 13. 登录（口算答案正确，但不带 password 字段，模拟老客户端）→ 2704
+#     ——不能因为口算过了就放行
+# 14. 登录（密码正确，但口算答案错误）→ 2101
+#     ——不能因为密码对了就跳过口算
 ```
 
 ### 12.2 老用户兼容（必测，最容易出事）
@@ -354,11 +409,11 @@ UPDATE users SET password_hash = NULL, token_version = 0 WHERE id = ?;
 4. 修改密码：设置页改密码 → 另一台设备/模拟器被踢，提示"密码已修改"
 5. 三语文案检查
 
-### 12.4 管理员 CLI
+### 12.4 管理员改库（§8 两条路径都要实测一遍）
 
-1. 重置一个用户密码 → 用新密码能登录
-2. 重置后该用户旧 token 全部失效
-3. 手机号不存在 → 明确报错，不静默成功
+1. **路径 A**：把某用户 `password_hash` 置 NULL → App 内应弹出强制设置密码页 → 设置成功 → 正常使用
+2. **路径 B**：用 `/tmp/genhash.go` 生成 hash 写入 → 用该临时密码能登录成功
+3. 路径 B 执行后，该用户改动前的 token 请求 profile → `2201`
 
 ---
 
@@ -367,12 +422,13 @@ UPDATE users SET password_hash = NULL, token_version = 0 WHERE id = ?;
 | 子任务 | 量级 |
 |---|---|
 | 1. 后端·密码基础（迁移 + model + `utils/password.go` + 错误码 + i18n） | 0.5 天 |
-| 2. 后端·端点（注册/登录/设置密码 + 上线开关 + 删号验密码） | 0.5 天 |
+| 2. 后端·端点（注册/登录/设置密码 + 上线开关） | 0.5 天 |
 | 3. 后端·token_version（claims + `base.go` + refresh-token 补校验 + Redis 缓存） | 0.5 天 |
-| 4. 后端·管理员 CLI（交互式读密码 + 二次确认） | 0.2 天 |
-| 5. 前端·登录注册加密码 + 流程简化 | 0.5 天 |
-| 6. 前端·强制设置密码页 + 修改密码入口 + 三语文案 | 0.5 天 |
-| 7. 联调验证（§12 全部） | 0.5 天 |
-| **合计** | **约 3.2 天** |
+| 4. 前端·登录注册加密码框（口算流程不动） | 0.3 天 |
+| 5. 前端·强制设置密码页 + 修改密码入口 + 三语文案 | 0.5 天 |
+| 6. 联调验证（§12 全部） | 0.5 天 |
+| **合计** | **约 2.8 天** |
 
-拆解原因：改动跨前后端 10+ 文件，按项目规范（`.claude/CLAUDE.md` 规则 3）必须拆子任务逐步推进。子任务 1→2→3 有严格顺序依赖；4 独立；5、6 依赖 2 的接口定型。
+拆解原因：改动跨前后端 10+ 文件，按项目规范（`.claude/CLAUDE.md` 规则 3）必须拆子任务逐步推进。子任务 1→2→3 有严格顺序依赖；4、5 依赖 2 的接口定型。
+
+管理员重置不占工作量——直接改库，只需按 §8 记录操作步骤。
