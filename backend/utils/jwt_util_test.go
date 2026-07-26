@@ -15,7 +15,7 @@ func TestInitJWTSecret_FromEnv(t *testing.T) {
 
 	InitJWTSecret()
 
-	token, err := GenerateToken(123, "device-abc")
+	token, err := GenerateToken(123, "device-abc", 0)
 	if err != nil {
 		t.Fatalf("GenerateToken 失败: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestParseToken_RejectsNonHS256(t *testing.T) {
 	}
 
 	// 正常 HS256 token 仍可解析
-	good, err := GenerateToken(42, "dev-1")
+	good, err := GenerateToken(42, "dev-1", 0)
 	if err != nil {
 		t.Fatalf("GenerateToken 失败: %v", err)
 	}
@@ -102,4 +102,57 @@ func TestInitJWTSecret_RejectPlaceholder(t *testing.T) {
 	}()
 
 	InitJWTSecret() // 应 panic
+}
+
+// InitJWTSecretForTest 直接注入测试用签名密钥，避免依赖环境变量/配置文件。
+func InitJWTSecretForTest(t *testing.T) {
+	t.Helper()
+	jwtSecret = []byte("test-secret-key-at-least-32-bytes-long!!")
+}
+
+// 老 token 没有 tv 字段，解析后必须是 0（与 users.token_version 默认值一致），
+// 这是老用户零影响的关键保证。
+func TestParseTokenWithoutTVDefaultsToZero(t *testing.T) {
+	InitJWTSecretForTest(t)
+
+	// 手工构造一个不含 tv 字段的 token，模拟改动前签发的老 token
+	claims := jwt.MapClaims{
+		"user_id":   float64(42),
+		"device_id": "default-device",
+		"exp":       time.Now().Add(time.Hour).Unix(),
+		"iat":       time.Now().Unix(),
+	}
+	oldToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(jwtSecret)
+	if err != nil {
+		t.Fatalf("构造老 token 失败: %v", err)
+	}
+
+	parsed, err := ParseToken(oldToken)
+	if err != nil {
+		t.Fatalf("老 token 必须能正常解析: %v", err)
+	}
+	if parsed.TokenVersion != 0 {
+		t.Errorf("老 token 的 TokenVersion 应为 0，实际 %d", parsed.TokenVersion)
+	}
+	if parsed.UserID != 42 {
+		t.Errorf("UserID 应为 42，实际 %d", parsed.UserID)
+	}
+}
+
+// TestGenerateTokenCarriesTokenVersion 验证签发的 token 会携带 token_version
+func TestGenerateTokenCarriesTokenVersion(t *testing.T) {
+	InitJWTSecretForTest(t)
+
+	token, err := GenerateToken(7, "default-device", 3)
+	if err != nil {
+		t.Fatalf("GenerateToken 失败: %v", err)
+	}
+
+	parsed, err := ParseToken(token)
+	if err != nil {
+		t.Fatalf("ParseToken 失败: %v", err)
+	}
+	if parsed.TokenVersion != 3 {
+		t.Errorf("TokenVersion 应为 3，实际 %d", parsed.TokenVersion)
+	}
 }

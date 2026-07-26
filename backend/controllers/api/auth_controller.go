@@ -277,9 +277,9 @@ func (c *AuthController) VerifySMS() {
 		logs.Warn("[VerifySMS] 更新最后登录时间失败: %v", err)
 	}
 
-	// 生成 token
-	token, _ := utils.GenerateToken(user.ID, "default-device")
-	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device")
+	// 生成 token（新用户 token_version 恒为 0）
+	token, _ := utils.GenerateToken(user.ID, "default-device", user.TokenVersion)
+	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device", user.TokenVersion)
 
 	c.Success(dto.VerifySMSResp{
 		UserID:       user.ID,
@@ -346,8 +346,8 @@ func (c *AuthController) Login() {
 	}
 
 	// 生成 token
-	token, _ := utils.GenerateToken(user.ID, "default-device")
-	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device")
+	token, _ := utils.GenerateToken(user.ID, "default-device", user.TokenVersion)
+	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device", user.TokenVersion)
 
 	c.Success(dto.LoginResp{
 		UserID:       user.ID,
@@ -390,7 +390,15 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
-	token, err := utils.GenerateToken(claims.UserID, claims.DeviceID)
+	// refresh-token 在免登录白名单里，不走 BaseController.Prepare() 的 token_version 校验，
+	// 必须在此单独比对，否则改密码后旧 refresh token 仍能换出新 access token。
+	if claims.TokenVersion != user.TokenVersion {
+		logs.Warn("[RefreshToken] refresh token 已失效（密码已修改）: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
+		return
+	}
+
+	token, err := utils.GenerateToken(claims.UserID, claims.DeviceID, user.TokenVersion)
 	if err != nil {
 		logs.Error("[RefreshToken] 生成 token 失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "刷新 token 失败")

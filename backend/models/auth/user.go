@@ -2,10 +2,14 @@ package auth
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"std-library-slim/redis"
+
 	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
 )
 
 func init() {
@@ -661,6 +665,46 @@ func UpdateUserLastActiveAt(userID int64) error {
 			"updated_at":    now,
 		})
 	return err
+}
+
+// ==================== token_version（改密码后作废旧 token）====================
+
+const userTokenVersionCachePrefix = "user:tv:"
+const userTokenVersionCacheTTL = 10 * time.Minute
+
+func userTokenVersionCacheKey(userID int64) string {
+	return fmt.Sprintf("%s%d", userTokenVersionCachePrefix, userID)
+}
+
+// GetUserTokenVersion 查用户当前 token_version，带 Redis 缓存（每请求都会调用）。
+// 缓存未命中或 Redis 异常时回落到数据库查询。
+func GetUserTokenVersion(userID int64) (int, error) {
+	cacheKey := userTokenVersionCacheKey(userID)
+
+	if cached, err := redis.RDB().Get(cacheKey); err == nil && cached != "" {
+		if tv, convErr := strconv.Atoi(cached); convErr == nil {
+			return tv, nil
+		}
+	}
+
+	var tv int
+	err := orm.NewOrm().Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&tv)
+	if err != nil {
+		return 0, err
+	}
+
+	if setErr := redis.RDB().Set(cacheKey, strconv.Itoa(tv), userTokenVersionCacheTTL); setErr != nil {
+		logs.Warn("[TokenVersion] 写缓存失败: userID=%d error=%v", userID, setErr)
+	}
+	return tv, nil
+}
+
+// InvalidateUserTokenVersionCache 删除缓存，必须在改密码后立即调用，
+// 否则旧 token 在缓存 TTL 内仍能通过校验。
+func InvalidateUserTokenVersionCache(userID int64) {
+	if _, err := redis.RDB().Del(userTokenVersionCacheKey(userID)); err != nil {
+		logs.Warn("[TokenVersion] 删除缓存失败: userID=%d error=%v", userID, err)
+	}
 }
 
 // GetUserLastSeenAt 获取用户最后在线时间
