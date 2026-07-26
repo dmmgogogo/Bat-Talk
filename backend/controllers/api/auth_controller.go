@@ -199,6 +199,8 @@ func (c *AuthController) Register() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @Failure 2003 {object} map[string]interface{} "手机号已被注册"
+// @Failure 2703 {object} map[string]interface{} "密码强度不足"
+// @Failure 2704 {object} map[string]interface{} "未提供密码"
 // @router /api/v1/auth/verify-sms [post]
 func (c *AuthController) VerifySMS() {
 	var req dto.VerifySMSReq
@@ -239,6 +241,25 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
+	// 密码校验（口算题与用户名校验通过之后）。
+	// 只回错误码不带自定义 msg，由 BaseController 走 i18n 翻译；
+	// ValidatePassword 返回的是中文 error，透传会让英文客户端收到中文文案。
+	if req.Password == "" {
+		c.Error(conf.PASSWORD_REQUIRED)
+		return
+	}
+	if err := utils.ValidatePassword(req.Password, req.PhoneNumber); err != nil {
+		c.Error(conf.PASSWORD_WEAK)
+		return
+	}
+	passwordHash, err := utils.HashPassword(req.Password)
+	if err != nil {
+		// 注意：此处不得打印 req / req.Password，避免明文密码进日志
+		logs.Error("[VerifySMS] 密码加密失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "创建用户失败")
+		return
+	}
+
 	// 使用 Model 方法检查手机号是否已注册
 	_, err = auth.GetUserByPhoneNumber(req.PhoneNumber)
 	if err == nil {
@@ -254,7 +275,7 @@ func (c *AuthController) VerifySMS() {
 	}
 
 	// 使用 Model 方法创建用户
-	user, err := auth.CreateUser(req.PhoneNumber, req.Username)
+	user, err := auth.CreateUser(req.PhoneNumber, req.Username, passwordHash)
 	if err != nil {
 		// 并发场景下，依赖数据库唯一约束兜底
 		if auth.IsDuplicatePhoneError(err) {
@@ -286,6 +307,7 @@ func (c *AuthController) VerifySMS() {
 		Token:        token,
 		RefreshToken: refreshToken,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+		HasPassword:  true,
 	})
 }
 
@@ -295,8 +317,10 @@ func (c *AuthController) VerifySMS() {
 // @Param body body dto.LoginReq true "请求参数"
 // @Success 200 {object} dto.LoginResp "登录成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2001 {object} map[string]interface{} "用户不存在"
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
+// @Failure 2701 {object} map[string]interface{} "账号未设置密码（开关开启时）"
+// @Failure 2702 {object} map[string]interface{} "手机号或密码错误"
+// @Failure 2704 {object} map[string]interface{} "未提供密码"
 // @router /api/v1/auth/login [post]
 func (c *AuthController) Login() {
 	var req dto.LoginReq
@@ -329,13 +353,38 @@ func (c *AuthController) Login() {
 
 	user, err := auth.GetUserByPhoneNumber(req.PhoneNumber)
 	if err == orm.ErrNoRows {
-		c.Error(conf.USER_NOT_EXIST, "用户不存在，请先注册")
+		// 与密码错误返回完全相同的错误码和文案（都不带自定义 msg），
+		// 避免通过响应差异枚举出哪些手机号已注册
+		c.Error(conf.PASSWORD_INCORRECT)
 		return
 	}
 	if err != nil {
 		logs.Error("[Login] Failed to get user: %v", err)
 		c.Error(conf.SERVER_ERROR)
 		return
+	}
+
+	// 密码校验。password_hash 为空表示老用户尚未设置密码。
+	// 判断一律用 Go 侧 user.PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
+	if user.PasswordHash == "" {
+		// 过渡期开关：为 false 时放行老用户（此时请求里带的 password 无从比对，直接忽略），
+		// 客户端会读到 has_password=false 并弹出强制设置密码页。
+		// 老用户设置率达标后把配置改为 true，开始拒绝无密码账号登录。
+		if web.AppConfig.DefaultBool("reject_login_without_password", false) {
+			c.Error(conf.PASSWORD_NOT_SET)
+			return
+		}
+		logs.Info("[Login] 老用户无密码登录（过渡期放行）: userID=%d", user.ID)
+	} else {
+		if req.Password == "" {
+			c.Error(conf.PASSWORD_REQUIRED)
+			return
+		}
+		if !utils.VerifyPassword(user.PasswordHash, req.Password) {
+			logs.Warn("[Login] 密码错误: phone=%s", maskPhone(req.PhoneNumber))
+			c.Error(conf.PASSWORD_INCORRECT)
+			return
+		}
 	}
 
 	// 更新最后登录时间
@@ -354,6 +403,7 @@ func (c *AuthController) Login() {
 		Token:        token,
 		RefreshToken: refreshToken,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+		HasPassword:  user.PasswordHash != "",
 	})
 }
 

@@ -51,6 +51,7 @@ type VerifySMSReq struct {
 	Username    string `json:"username" valid:"Required;MinSize(6);MaxSize(50)"`
 	Answer      int    `json:"answer"`                      // 口算答案
 	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
+	Password    string `json:"password"`                    // 登录密码（注册必填，强度校验在 controller 手写）
 }
 
 // VerifySMSResp 验证短信响应（注册成功）
@@ -58,16 +59,18 @@ type VerifySMSResp struct {
 	UserID       int64  `json:"user_id"`
 	Token        string `json:"token"`
 	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int64  `json:"expires_in"` // 秒
+	ExpiresIn    int64  `json:"expires_in"`   // 秒
+	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，供客户端决定是否弹设置密码页
 }
 
 // ============= 登录 =============
 
-// LoginReq 用户登录请求（口算答案 + math_token）
+// LoginReq 用户登录请求（口算答案 + math_token + 密码）
 type LoginReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required"`
 	Answer      int    `json:"answer"`                      // 口算答案
 	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
+	Password    string `json:"password"`                    // 登录密码（老用户尚未设置密码时可为空）
 }
 
 // LoginResp 用户登录响应
@@ -75,7 +78,8 @@ type LoginResp struct {
 	UserID       int64  `json:"user_id"`
 	Token        string `json:"token"`
 	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int64  `json:"expires_in"` // 秒
+	ExpiresIn    int64  `json:"expires_in"`   // 秒
+	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应弹出设置密码页
 }
 
 // ============= 刷新 Token =============

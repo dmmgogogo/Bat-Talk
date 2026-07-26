@@ -253,16 +253,22 @@ func GetUserByUsername(username string) (*User, error) {
 	return user, nil
 }
 
-// CreateUser 创建用户
-func CreateUser(phoneNumber, username string) (*User, error) {
+// CreateUser 创建用户。passwordHash 传空字符串表示不设密码（仅供历史逻辑使用，
+// 新注册必须传入有效 hash）。
+func CreateUser(phoneNumber, username, passwordHash string) (*User, error) {
 	o := orm.NewOrm()
 
+	now := time.Now()
 	user := &User{
 		PhoneNumber: phoneNumber,
 		Username:    username,
 		IsActive:    true,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if passwordHash != "" {
+		user.PasswordHash = passwordHash
+		user.PasswordSetAt = &now
 	}
 
 	id, err := o.Insert(user)
