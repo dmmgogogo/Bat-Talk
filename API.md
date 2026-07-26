@@ -139,7 +139,7 @@
 响应：
 ```json
 { "code": 200, "msg": "success",
-  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400,
+  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 2592000,
             "has_password": true } }
 ```
 - `has_password`：账号是否已设置登录密码。为 `false` 时客户端应立即引导用户去 `/auth/password` 设置。
@@ -159,7 +159,7 @@
 响应：
 ```json
 { "code": 200, "msg": "success",
-  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400,
+  "data": { "user_id": 1, "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 2592000,
             "has_password": false } }
 ```
 - `has_password`：为 `false` 表示这是尚未设置密码的老账号，客户端登录成功后应直接进强制设置密码页，不要等到下次冷启动。
@@ -176,7 +176,7 @@
 响应：
 ```json
 { "code": 200, "msg": "success",
-  "data": { "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 86400 } }
+  "data": { "token": "eyJ...", "refresh_token": "eyJ...", "expires_in": 2592000 } }
 ```
 > ⚠️ 设置密码会自增 `token_version`，**作废该账号的所有旧 token（含当前设备）** 并断开其已建立的 WebSocket 连接。客户端**必须**用响应里的新 `token` / `refresh_token` 覆盖本地存储，否则下一个请求就会被判定为未授权而掉线。
 

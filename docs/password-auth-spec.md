@@ -235,7 +235,16 @@ claims.TV != users.token_version → 2201 TOKEN_INVALID
 
 上线顺序：
 
-1. **先发后端**，两个开关都保持 `false`（老客户端注册/登录照常，新客户端的密码开始真正落库）
+0. **步骤 0（必须最先做，早于发布新二进制）**：执行数据库迁移
+
+   ```bash
+   mysql -u<user> -p <dbname> < backend/database/migrations/018_add_password_to_users.sql
+   ```
+
+   然后 `DESC users;` **逐列确认** `password_hash` / `password_set_at` / `token_version` 三列都已存在，确认之后才可以发布新二进制。
+
+   ⚠️ **顺序反了（先发二进制、后跑迁移）的后果**：Beego ORM 会把结构体上**全部已注册的列**展开进每一条 SQL（`Read` / `QueryTable().One()` / `Insert` 都是这样），新增的三列在库里不存在时，`GetUserByPhoneNumber`（登录）、`CreateUser`（注册）、`GetUserByID`（profile / 好友列表 / 群成员）会**全部报 `Error 1054: Unknown column`**。而鉴权中间件反而还能过（`ValidateTokenFully` 里查 `token_version` 失败是"保守放行"），所以症状是"**登录不上、已登录的人一片 500**"，而不是干脆利落的启动失败 —— 表现分散、更难定位。迁移脚本可重复执行（`ADD COLUMN IF NOT EXISTS`），先跑迁移没有任何副作用。
+1. **再发后端**，两个开关都保持 `false`（老客户端注册/登录照常，新客户端的密码开始真正落库）
 2. 再发客户端新版（注册页带密码框、登录后对 `has_password = false` 弹强制设置密码页）
 3. 观察已设密码用户占比
 4. 占比达标后，**两个开关一起改为 `true`** 并重启：不再产生新的无密码账号，同时开始拒绝无密码账号登录
@@ -251,7 +260,7 @@ WHERE deleted_at IS NULL AND (password_hash IS NULL OR password_hash = '');
 
 上面的 SQL 必须同时判 `IS NULL` 和 `= ''`：Beego ORM 对 string 零值写入的是空字符串而非 NULL，两种值都可能存在。
 
-顺序反了的话：客户端先上 → 密码被静默忽略（安全错觉）；开关先开 → 老用户既注册不了也登不进去，而旧版 App 里根本没有设置密码入口。
+顺序反了的话：迁移后跑 → 登录/注册/profile 全线 `Unknown column` 500（见步骤 0）；客户端先上 → 密码被静默忽略（安全错觉）；开关先开 → 老用户既注册不了也登不进去，而旧版 App 里根本没有设置密码入口。
 
 ⚠️ 两个开关都必须写在 `app.conf` 的 default 段（任何 `[section]` 之前）。代码用 `web.AppConfig.DefaultBool` 读取，移进 section 会读不到且不报错，静默恒为 `false` —— 表现为"改成 true 重启了却没生效"。
 

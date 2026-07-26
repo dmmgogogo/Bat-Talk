@@ -323,18 +323,33 @@ func SetUserPassword(userID int64, passwordHash string) (int, error) {
 	o := orm.NewOrm()
 	now := time.Now()
 
-	// token_version 用 SQL 自增，避免"读-改-写"在并发下丢更新
-	_, err := o.Raw(`UPDATE users
-		SET password_hash = ?, password_set_at = ?, token_version = token_version + 1, updated_at = ?
+	// token_version 用 SQL 自增，避免"读-改-写"在并发下丢更新；
+	// 自增后的值用 MariaDB/MySQL 的 LAST_INSERT_ID(expr) 在同一条语句里带回来。
+	//
+	// ⚠️ 不能写成"先 UPDATE 自增、再 SELECT token_version"两条语句：两个并发的改密码请求
+	// 可能读到同一个 tv，先完成的那个会拿着一个在后一次改密码之后仍然有效的 token —— 踢下线漏了一个。
+	// 也不能改成额外发一条 SELECT LAST_INSERT_ID()：database/sql 是连接池，
+	// 第二条语句不保证落在同一条连接上，可能读到别的连接的值。
+	// 唯一安全的读法是 Exec 返回的 sql.Result.LastInsertId()，它取自这条语句自己的 OK 包。
+	res, err := o.Raw(`UPDATE users
+		SET password_hash = ?, password_set_at = ?, token_version = LAST_INSERT_ID(token_version + 1), updated_at = ?
 		WHERE id = ?`, passwordHash, now, now, userID).Exec()
 	if err != nil {
 		return 0, err
 	}
 
-	var newTV int
-	if err := o.Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&newTV); err != nil {
-		return 0, err
+	newTV64, err := res.LastInsertId()
+	if err != nil || newTV64 <= 0 {
+		// 异常路径：驱动没带回 last_insert_id，或 WHERE 没命中任何行（用户不存在）。
+		// 回退查询一次：命中不到行时 QueryRow 返回 ErrNoRows，如实向上报错。
+		logs.Warn("[SetUserPassword] 未取到自增后的 token_version，回退查询: userID=%d error=%v", userID, err)
+		var fallbackTV int
+		if qErr := o.Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&fallbackTV); qErr != nil {
+			return 0, qErr
+		}
+		newTV64 = int64(fallbackTV)
 	}
+	newTV := int(newTV64)
 
 	// 顺序不能反：必须"先 UPDATE 自增、再删缓存"。
 	// 若先删缓存再 UPDATE，两步之间的请求会把旧 token_version 重新写回缓存，
@@ -406,15 +421,25 @@ func SoftDeleteUser(userID int64) error {
 	user.AvatarURL = ""
 	user.PublicKey = ""
 	// 注销即抹除个人数据：密码 hash 属于凭据类个人数据，一并清空
-	// （token_version 不动，注销不需要作废 token）
 	user.PasswordHash = ""
+	// token_version 自增，作废该账号的所有旧 token。不自增的话有两个后果：
+	// 1. 注销后旧 token 仍然有效，能继续访问接口；
+	// 2. 因为 password_hash 刚被清空，旧 token 还能调 /auth/password，
+	//    在这条已注销的行上写入一个新密码（该端点对"未设密码"账号不校验旧密码）。
+	user.TokenVersion++
 	user.IsActive = false
 	user.DeletedAt = &now
 	user.UpdatedAt = now
 
-	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "PasswordHash", "IsActive", "DeletedAt", "UpdatedAt")
+	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "PasswordHash", "TokenVersion", "IsActive", "DeletedAt", "UpdatedAt")
 	if err != nil {
 		return err
+	}
+
+	// 必须在 UPDATE 之后删缓存（顺序同 SetUserPassword），否则旧 token 还能在一个缓存 TTL 内通过校验。
+	// 删除失败只告警不失败：账号已经注销了，回滚不了，最坏是旧 token 多有效一个 TTL（60 秒）。
+	if err := InvalidateUserTokenVersionCache(userID); err != nil {
+		logs.Warn("[SoftDeleteUser] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d error=%v", userID, err)
 	}
 
 	// 停用所有设备

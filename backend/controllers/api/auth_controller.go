@@ -368,6 +368,17 @@ func (c *AuthController) Login() {
 		return
 	}
 
+	// IP 维度兜底限流。手机号桶（上一段）换个号就是新桶，而 math_token 是无状态 JWT、
+	// 不绑手机号、5 分钟内可反复复用：攻击者取一次口算题后轮换伪造手机号，
+	// 就能让每个请求都跑一次 bcrypt（约 50ms CPU，见下方"用户不存在"分支的时序补齐），
+	// 约 20-30 req/s 即可打满一台小 VPS。
+	// ⚠️ 必须放在"用户是否存在"分支之前、对所有请求一视同仁：
+	// 若只对"用户不存在"限流，限流的触发时机本身就成了新的枚举侧信道，防枚举等于白做。
+	if !allowAuthByIP(c.Ctx.Input.IP()) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
+
 	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {
 		c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
@@ -466,6 +477,18 @@ func (c *AuthController) RefreshToken() {
 	claims, err := utils.ParseToken(req.RefreshToken)
 	if err != nil {
 		c.Error(conf.TOKEN_INVALID, "refresh token 无效或已过期")
+		return
+	}
+
+	// 登出黑名单校验。本端点在 conf.NonLoginPathsBackend 白名单里，
+	// BaseController.Prepare() 直接 return，不会走 ValidateTokenFully，所以必须在这里单独查一次。
+	// 漏掉的话登出功能实质失效，有两层后果：
+	//   1. 登出后旧 refresh token（TTL 180 天）仍能换出全新 access token；
+	//   2. 更直接的绕过——被拉黑的 access token 本身也能 POST 到本端点（两者签名/结构一致），
+	//      换出一个全新的、不在黑名单里的 access token。
+	if utils.IsTokenBlacklisted(req.RefreshToken) {
+		logs.Warn("[RefreshToken] token 已登出（黑名单）: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
 		return
 	}
 
