@@ -22,6 +22,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phoneController = TextEditingController();
   final _answerController = TextEditingController();
   final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _passwordConfirmController = TextEditingController();
   static const List<_DialCodeOption> _dialCodeOptions = [
     _DialCodeOption('+1', 'United States / Canada'),
     _DialCodeOption('+7', 'Russia / Kazakhstan'),
@@ -98,6 +100,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String _mathToken = '';
   bool _isRegister = false;
   bool _eulaAccepted = false;
+  bool _obscurePassword = true;
   String? _errorMessage;
 
   final AuthService _authService = AuthService();
@@ -114,6 +117,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _phoneController.dispose();
     _answerController.dispose();
     _usernameController.dispose();
+    _passwordController.dispose();
+    _passwordConfirmController.dispose();
     super.dispose();
   }
 
@@ -199,6 +204,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
+    final password = _passwordController.text;
+    if (password.isEmpty) {
+      setState(() => _errorMessage = _text.t('login_password_required'));
+      return;
+    }
+
+    // 仅注册时做强度校验：登录时把校验交给后端，
+    // 否则将来调整规则会把用老密码的用户永久拦在门外。
+    if (_isRegister) {
+      if (password != _passwordConfirmController.text) {
+        setState(() => _errorMessage = _text.t('login_password_mismatch'));
+        return;
+      }
+      final errKey =
+          AuthService.validatePasswordKey(password, _buildFullPhoneNumber());
+      if (errKey != null) {
+        setState(() => _errorMessage = _text.t(errKey));
+        return;
+      }
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -213,9 +239,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           answer,
           _mathToken,
           _usernameController.text.trim(),
+          password,
         );
       } else {
-        user = await _authService.login(phone, answer, _mathToken);
+        user = await _authService.login(phone, answer, _mathToken, password);
       }
       ref.read(currentUserProvider.notifier).state = user;
 
@@ -381,6 +408,43 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       const SizedBox(height: 12),
                     ],
 
+                    // 密码输入（登录与注册都需要）
+                    if (_challengeShown) ...[
+                      TextField(
+                        controller: _passwordController,
+                        obscureText: _obscurePassword,
+                        decoration: InputDecoration(
+                          labelText: text.t('login_password_label'),
+                          hintText:
+                              _isRegister ? text.t('login_password_hint') : null,
+                          prefixIcon: const Icon(Icons.lock),
+                          suffixIcon: IconButton(
+                            icon: Icon(_obscurePassword
+                                ? Icons.visibility_off
+                                : Icons.visibility),
+                            onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword),
+                          ),
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // 确认密码（仅注册）
+                    if (_challengeShown && _isRegister) ...[
+                      TextField(
+                        controller: _passwordConfirmController,
+                        obscureText: _obscurePassword,
+                        decoration: InputDecoration(
+                          labelText: text.t('login_password_confirm_label'),
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
                     // EULA 同意勾选（注册时显示）
                     if (_isRegister) ...[
                       _buildEulaCheckbox(text, theme),
@@ -477,6 +541,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             });
                             _answerController.clear();
                             _usernameController.clear();
+                            _passwordController.clear();
+                            _passwordConfirmController.clear();
                           },
                           child: Text(_isRegister
                               ? text.t('login_switch_to_login')

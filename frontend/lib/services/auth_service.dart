@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -102,8 +103,8 @@ class AuthService {
   }
 
   /// 验证口算答案并完成注册（仅 API + 存 token，重服务在后台执行）
-  Future<User> verifySMS(
-      String phoneNumber, int answer, String mathToken, String username) async {
+  Future<User> verifySMS(String phoneNumber, int answer, String mathToken,
+      String username, String password) async {
     try {
       final response = await _apiService.post(
         '/auth/verify-sms',
@@ -112,6 +113,7 @@ class AuthService {
           'username': username,
           'answer': answer,
           'math_token': mathToken,
+          'password': password,
         },
       );
 
@@ -123,6 +125,7 @@ class AuthService {
         await box.put('refresh_token', data['refresh_token']);
         await box.put('user_id', data['user_id']);
         await box.put('expires_in', data['expires_in']);
+        await box.put('has_password', data['has_password'] as bool? ?? true);
 
         return User(
           id: data['user_id'],
@@ -139,7 +142,8 @@ class AuthService {
   }
 
   /// 登录（仅 API + 存 token，重服务在后台执行）
-  Future<User> login(String phoneNumber, int answer, String mathToken) async {
+  Future<User> login(String phoneNumber, int answer, String mathToken,
+      String password) async {
     try {
       final response = await _apiService.post(
         '/auth/login',
@@ -147,6 +151,7 @@ class AuthService {
           'phone_number': phoneNumber,
           'answer': answer,
           'math_token': mathToken,
+          'password': password,
         },
       );
 
@@ -158,6 +163,7 @@ class AuthService {
         await box.put('refresh_token', data['refresh_token']);
         await box.put('user_id', data['user_id']);
         await box.put('expires_in', data['expires_in']);
+        await box.put('has_password', data['has_password'] as bool? ?? true);
 
         return User(
           id: data['user_id'],
@@ -291,6 +297,87 @@ class AuthService {
   String? getToken() {
     final box = Hive.box(AppConfig.userBox);
     return box.get('token');
+  }
+
+  /// 本地缓存的「是否已设置密码」。
+  /// null 表示未知（老用户升级后首次启动），需调用 [refreshHasPassword] 向服务端确认。
+  bool? hasPassword() {
+    final box = Hive.box(AppConfig.userBox);
+    final raw = box.get('has_password');
+    if (raw is bool) return raw;
+    return null;
+  }
+
+  /// 从服务器刷新 has_password 并写入本地缓存
+  Future<bool> refreshHasPassword() async {
+    try {
+      final response = await _apiService.get('/auth/profile');
+      if (response.data['code'] != 200) {
+        throw Exception(response.data['msg'] ?? '获取用户信息失败');
+      }
+      final has = response.data['data']['has_password'] as bool? ?? true;
+      await Hive.box(AppConfig.userBox).put('has_password', has);
+      return has;
+    } on DioException catch (e) {
+      _logger.e('获取用户信息失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 设置或修改密码。
+  /// 老用户首次设置时 oldPassword 传 null；已有密码时必填。
+  /// 服务端会作废包括当前设备在内的所有旧 token，
+  /// 因此必须用返回的新 token 覆盖本地存储，否则会立刻被踢下线。
+  Future<void> setPassword({
+    String? oldPassword,
+    required String newPassword,
+  }) async {
+    try {
+      final response = await _apiService.post(
+        '/auth/password',
+        data: {
+          if (oldPassword != null) 'old_password': oldPassword,
+          'new_password': newPassword,
+        },
+      );
+
+      if (response.data['code'] != 200) {
+        throw Exception(response.data['msg'] ?? '设置密码失败');
+      }
+
+      final data = response.data['data'];
+      final box = Hive.box(AppConfig.userBox);
+      await box.put('token', data['token']);
+      await box.put('refresh_token', data['refresh_token']);
+      await box.put('expires_in', data['expires_in']);
+      await box.put('has_password', true);
+      _logger.i('密码设置成功，本地 token 已更新');
+    } on DioException catch (e) {
+      _logger.e('设置密码失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 密码强度校验。返回 null 表示合法，否则返回 i18n key。
+  /// 规则与后端 utils.ValidatePassword 一一对应，改动需同步两侧。
+  /// phone 传完整手机号（形如 +8613800138000），为空则跳过手机号检查。
+  static String? validatePasswordKey(String password, String phone) {
+    final runeLen = password.runes.length;
+    if (runeLen < 8) return 'login_password_too_short';
+    if (runeLen > 64) return 'login_password_too_long';
+    // bcrypt 对超过 72 字节的输入直接报错，中文 3 字节/字，必须按字节数拦
+    if (utf8.encode(password).length > 72) {
+      return 'login_password_too_many_bytes';
+    }
+    if (RegExp(r'^\d+$').hasMatch(password)) return 'login_password_all_digits';
+    // 与后端一致：对手机号数字串所有长度 >= 9 的后缀逐个做包含检查
+    final digits = phone.startsWith('+') ? phone.substring(1) : phone;
+    for (var i = 0; i + 9 <= digits.length; i++) {
+      if (password.contains(digits.substring(i))) {
+        return 'login_password_contains_phone';
+      }
+    }
+    return null;
   }
 
   /// 错误处理
