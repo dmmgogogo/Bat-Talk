@@ -1,0 +1,378 @@
+# 登录密码 · 设计规范（spec）
+
+> 状态：待实施
+> 日期：2026-07-26
+> 关联：[key-migration-spec.md](key-migration-spec.md)（密钥迁移，独立功能，本方案不依赖它）
+
+标注约定：`[代码引用]` = 已读过源码确认；`[决策]` = 产品决策，不要当 bug 重开；`[推测]` = 未验证的假设。
+
+---
+
+## 0. 设计立场
+
+**这不是加功能，是补漏洞。** 当前登录只校验"手机号存在"，不校验任何凭据 `[代码引用: controllers/api/auth_controller.go:330]`——知道谁的手机号就能登录谁的账号。
+
+**密码只做账号层认证，不参与 E2EE 密钥派生。** `[决策]` 理由：一旦密码参与密钥派生，改密码就会导致历史消息解不开，且会与已定的"keypair 整体搬走"的迁移方案冲突。
+
+**忘记密码不提供自助找回。** `[决策]` 当前无可用短信通道（验证码硬编码 `111111` `[代码引用: auth_controller.go:121]`，且前端从未调用 `send-sms`）。忘记密码走管理员人工重置。与项目既有的"丢机 = 永久失访"立场一致。
+
+---
+
+## 1. 目标 / 非目标
+
+### 目标
+
+1. 注册必须设置密码；登录必须验证密码。
+2. 老用户（无密码）平滑迁移，不被锁在门外。
+3. 已登录状态可改密码，**必须验旧密码**。
+4. 忘记密码 → 管理员重置。
+
+### 非目标（明确不做，防范围蔓延）
+
+| 不做 | 原因 |
+|---|---|
+| 短信/邮箱验证码找回 | 无可用短信通道 |
+| ECDH 私钥持有证明 | "改密码验旧密码"已经堵住 token 泄露改密码的路径，不需要 |
+| 公钥变更告警（安全码提示） | 独立问题，独立一期，见 §11 |
+| 密码参与 E2EE 密钥派生 | 见 §0 |
+| 多设备独立密码 / 生物识别 / 二次验证 | 超出当前需求 |
+| 密码过期策略、历史密码禁用 | 过度设计 |
+
+---
+
+## 2. 现状锚点（只列本设计要改动/依赖的点）
+
+| 事实 | 位置 |
+|---|---|
+| 登录只查用户存在性，无凭据校验 | `controllers/api/auth_controller.go:330` |
+| 注册要求 手机号 + 用户名(≥6) + 口算答案 | `auth_controller.go:203-290` |
+| `users` 表**没有** `password_hash` 字段 | `models/auth/user.go:22-39` |
+| 口算题只防机器人，不验身份 | `utils/math_challenge.go` |
+| access token 30 天 / refresh token 180 天 | `utils/jwt_util.go:43-45` |
+| 鉴权中间件 + 登出黑名单 | `controllers/api/base.go:27-88` |
+| **`refresh-token` 在免登录白名单**，绕过 `Prepare()` | `conf/error_code.go:63` |
+| 限流：按手机号 10 次/分钟（内存实现） | `controllers/api/ratelimit.go:14,34` |
+| 错误码 2300 段已被密钥占用，2700 段空闲 | `conf/error_code.go:36-54` |
+| `golang.org/x/crypto` 已在依赖（indirect） | `go.mod:34` |
+| token 明文存 Hive，`logout` 时 `box.clear()` | `frontend/lib/services/auth_service.dart:233` |
+| `DeleteAccount` 只要求填 `DELETE` 即可删号 | `auth_controller.go:767` |
+
+---
+
+## 3. 数据模型
+
+迁移脚本 `backend/database/migrations/018_add_password_to_users.sql`：
+
+```sql
+ALTER TABLE users
+  ADD COLUMN password_hash    VARCHAR(255) NULL DEFAULT NULL COMMENT 'bcrypt hash；NULL=未设置密码（老用户）',
+  ADD COLUMN password_set_at  DATETIME     NULL DEFAULT NULL COMMENT '密码最后设置时间',
+  ADD COLUMN token_version    INT          NOT NULL DEFAULT 0 COMMENT '改密码后自增，用于作废旧 token';
+```
+
+`models/auth/user.go` 的 `User` 结构体对应新增：
+
+```go
+PasswordHash   string     `orm:"column(password_hash);size(255);null" json:"-"`   // 必须 json:"-"
+PasswordSetAt  *time.Time `orm:"column(password_set_at);null;type(datetime)" json:"-"`
+TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
+```
+
+**`password_hash IS NULL` 就是"老用户未迁移"的状态标记**，不需要额外的迁移状态字段。
+
+---
+
+## 4. 端点设计
+
+### 4.1 注册 `POST /api/v1/auth/verify-sms`（沿用现有路径）
+
+`dto.VerifySMSReq` 新增 `password` 必填。校验顺序：口算答案 → 用户名 → **密码强度** → 手机号/用户名唯一性 → 创建用户。
+
+老版本客户端不传 `password` → 返回 `2704 PASSWORD_REQUIRED`，提示升级。**这是期望行为**：不能再产生新的无密码账号。
+
+### 4.2 登录 `POST /api/v1/auth/login`
+
+`dto.LoginReq` 新增 `password`。分支：
+
+```
+1. 限流（沿用 allowAuthByPhone）
+2. 不再校验口算 math_token（见 §5.3）；字段保留以兼容老客户端，传了也忽略
+3. 查用户
+   ├─ 不存在        → 2702「手机号或密码错误」（统一模糊化，不再提示"请先注册"）
+   ├─ password_hash 为空（老用户）
+   │    ├─ 开关 reject_login_without_password = false → 放行（过渡期），
+   │    │    并且【忽略请求里带的 password】——账号没有 hash，无从比对
+   │    └─ 开关 = true → 2701「请在原设备上打开 App 设置登录密码」
+   └─ password_hash 有值 → bcrypt 比对
+        ├─ 请求未带 password → 2704 PASSWORD_REQUIRED（客户端过旧）
+        ├─ 不匹配            → 2702「手机号或密码错误」
+        └─ 匹配              → 签发 token（claims 带 tv）
+```
+
+`LoginResp` / `VerifySMSResp` 增加 `has_password bool`，省掉登录后为判断"要不要弹设置密码页"而多拉一次 profile 的往返。
+
+**过渡期的体验说明**：新版客户端登录页密码框为必填，老用户不知道自己没密码，会随便输一个 → 后端忽略并放行 → 客户端读到 `has_password = false` → 弹强制设置密码页。略绕但可接受，且过渡期结束（开关打开）后不再出现。
+
+### 4.3 设置/修改密码 `POST /api/v1/auth/password`（新增，需登录）
+
+**不加入** `NonLoginPathsBackend`，走 `Prepare()` 鉴权。
+
+请求：`{ "old_password": "", "new_password": "..." }`
+
+```
+1. 从 token 取 userID
+2. 查用户当前 password_hash
+   ├─ 为空（老用户首次设置）→ 忽略 old_password，直接设置
+   └─ 非空（修改密码）      → old_password 必填且必须匹配，否则 2702
+3. 校验 new_password 强度
+4. 写入 password_hash + password_set_at，token_version++（同一事务）
+5. 签发新 token + refresh_token 返回（关键，见下）
+6. 通过 WS 向该用户其它连接推 password_changed 事件
+```
+
+**⚠️ `token_version++` 会连当前设备的 token 一起作废**，所以响应必须返回新的 `token` / `refresh_token`，客户端立即替换。否则用户设完密码就被踢下线。
+
+响应：`{ "token": "...", "refresh_token": "...", "expires_in": 2592000 }`
+
+### 4.4 `GET /api/v1/auth/profile`
+
+`dto.UserProfileResp` 新增 `has_password bool`。客户端据此决定是否弹强制设置密码页。
+
+### 4.5 `DELETE /api/v1/auth/account`
+
+已设密码的账号：`DeleteAccountReq` 新增 `password` 必填并校验。未设密码的账号保持原逻辑（只验 `confirmation`）。理由：现状下任何人登进来就能删号。
+
+---
+
+## 5. 密码规则与哈希
+
+### 5.1 哈希
+
+新建 `backend/utils/password.go`，封装 bcrypt：
+
+- **cost = `bcrypt.DefaultCost`（10）** `[决策]` 约 60ms/次。cost 12 约 250ms，在小 VPS 上登录明显变慢，收益不值。
+- `go.mod` 把 `golang.org/x/crypto` 从 indirect 提为直接依赖。
+
+### 5.2 强度校验
+
+| 规则 | 原因 |
+|---|---|
+| 长度 8–64 字符 | 下限防爆破 |
+| **UTF-8 字节数 ≤ 72** | bcrypt **会静默截断超过 72 字节的输入**，中文 3 字节/字，不显式拦会出现"密码后半截不生效" |
+| 不能是纯数字 | 弱密码 |
+| 不能包含手机号（去掉区号后的数字串） | 弱密码 |
+
+前后端各校验一遍，后端为准。
+
+**⚠️ 实施陷阱**：`BaseController.ParseJson()` 只做 `json.Unmarshal`，**不执行 `valid` 标签校验** `[代码引用: base.go:131-137]`。dto 里现有的 `valid:"Required"` 标签全是装饰性的、不生效——所有校验必须在 controller 里手写。不要以为给 `password` 加个 `valid:"Required"` 就有必填校验了。
+
+同理，`dto.LoginReq.MathToken` 现有的 `valid:"Required"` 标签无实际作用，登录不再需要口算题后，把该标签一并去掉以免误导。
+
+### 5.3 口算题的去留
+
+`[决策]` **登录默认不再要求口算题，注册保留。**
+
+理由：密码本身已是强凭据，口算题的反机器人价值大幅下降；爆破由现有限流（10 次/分钟/手机号 `[代码引用: ratelimit.go:14]`）+ bcrypt 慢哈希兜住——10 次/分钟对 8 位以上密码不构成威胁。
+
+**不额外做失败锁定机制** `[决策]`，复用现有限流即可，零新增代码。这符合"别整太复杂"。
+
+前端相应改动：登录流程从"先取题 → 再提交"简化为"直接提交手机号+密码"。
+
+---
+
+## 6. token 作废机制（token_version）
+
+### 6.1 签发
+
+`utils/jwt_util.go` 的 Claims 新增 `tv int` 字段，`GenerateToken` / `GenerateRefreshToken` 签名加 `tokenVersion` 参数。
+
+### 6.2 校验
+
+`controllers/api/base.go` 的 `Prepare()`，插在黑名单检查之后 `[代码引用: base.go:79-83]`：
+
+```
+claims.TV != users.token_version → 2201 TOKEN_INVALID
+```
+
+**老用户零影响**：老 token 没有 `tv` 字段 → 反序列化为 0 → 与新列默认值 0 相等 → 全部照常有效。与上次做登出黑名单时相同的兼容思路。
+
+**性能**：每请求多一次 users 查询。用 Redis 缓存 `user:tv:{userID}`（Redis 已接入，参考 `utils/token_blacklist.go` 的用法），改密码时删除该 key。
+
+### 6.3 ⚠️ refresh-token 端点必须单独处理
+
+`/api/v1/auth/refresh-token` 在 `NonLoginPathsBackend` 里 `[代码引用: conf/error_code.go:63]`，`Prepare()` 直接 return，**不会走 6.2 的校验**。必须在 `RefreshToken()` 方法内部（`auth_controller.go:380` 之后）补一次 `tv` 比对，否则改密码后旧 refresh token 仍能换出新 access token，踢下线形同虚设。
+
+---
+
+## 7. 老用户迁移
+
+### 7.1 方案 `[决策]`
+
+**凭现有有效 token 在 App 内设置密码。** token 本身就是"曾在这台设备成功登录过"的证明；老用户手机里的 token 还有 30/180 天有效期。
+
+不采用"老方式登录一次后设密码"：那样攻击者知道手机号就能抢先设置密码，把风险从"临时冒充"升级成"永久夺号"。
+
+### 7.2 覆盖不到的人（已接受）
+
+已卸载 App / token 已过期 / 已换机的老用户，无法自助设置密码 → 走管理员重置（§8）。
+
+### 7.3 上线顺序（搞错会把老用户锁在门外）
+
+后端加配置项 `reject_login_without_password`（`conf/app.conf`），**默认 `false`**：
+
+1. 先发客户端新版（带强制设置密码页），开关保持 `false`
+2. 观察 `password_hash IS NOT NULL` 的用户占比
+3. 占比达标后，改配置为 `true`，重启，开始拒绝无密码账号登录
+
+顺序反了的话，老用户还没升级就被拒登，而旧版 App 里根本没有设置密码入口。
+
+监控 SQL：
+
+```sql
+SELECT COUNT(*) AS total,
+       SUM(password_hash IS NOT NULL) AS with_password
+FROM users WHERE deleted_at IS NULL;
+```
+
+---
+
+## 8. 管理员重置密码
+
+`[决策]` **不提供任何对外的重置端点**——没有端点就没有攻击面。
+
+新建 CLI 工具 `backend/cmd/resetpwd/main.go`：
+
+```bash
+go run ./cmd/resetpwd -phone "+8613800138000"
+# 交互式提示输入新密码（不回显）
+```
+
+**密码必须交互式读取（`golang.org/x/term` 的 `ReadPassword`），不能做成 `-password` 命令行参数** —— 参数会落进 shell history 和 `ps` 输出。`x/crypto` 已在依赖树里，`x/term` 需新增（体积极小）。
+
+行为：按手机号定位用户 → 二次确认（打印脱敏手机号 + 用户名，要求输入 `yes`）→ 生成 bcrypt hash → 写 `password_hash` + `password_set_at` → `token_version++`（强制该用户所有设备重新登录）→ 打印脱敏结果，**不回显密码**。
+
+管理员把临时密码线下告知用户，用户登录后自行修改。
+
+工具需读取与主程序相同的 `conf/app.conf` 数据库配置，复用 `services.InitMySQL()`。
+
+---
+
+## 9. 客户端改动（Flutter）
+
+| 文件 | 改动 |
+|---|---|
+| `ui/screens/auth/login_screen.dart` | 加密码输入框（注册时加"确认密码"）；登录流程去掉取口算题这一步 |
+| `services/auth_service.dart` | `login()` / `verifySMS()` 加 `password` 参数；新增 `setPassword()`；设置密码成功后替换本地 token |
+| `ui/screens/auth/set_password_screen.dart` **新增** | 强制设置密码页，不可跳过（只能登出）。明确文案："密码无法找回，忘记后需联系管理员" |
+| 启动路由（`main.dart` / `auth_provider.dart`） | 已登录时拉 profile，`has_password == false` → 强制跳转设置密码页 |
+| `ui/screens/profile/profile_screen.dart` | 加"修改密码"入口（旧密码 + 新密码 + 确认） |
+| `models/user_profile.dart` | 加 `hasPassword` 字段 |
+| `ui/i18n/app_text.dart` | 新增文案，**三语**（zh / en / ja） |
+
+前端密码强度校验与 §5.2 保持一致（含 72 字节限制）。
+
+---
+
+## 10. 边界与错误清单
+
+| 场景 | 期望行为 |
+|---|---|
+| 老版本客户端调登录（不带 password），账号已设密码 | `2704`，提示升级 App |
+| 老版本客户端注册（不带 password） | `2704`，提示升级 App |
+| 老用户 token 有效，进入 App | 强制设置密码页，设置后拿到新 token 继续用 |
+| 老用户 token 已过期 / 已卸载 | 登录被 `2701` 拒（开关开启后），走管理员重置 |
+| 改密码时旧密码错误 | `2702`，不改动任何数据 |
+| 设置密码成功但客户端没保存新 token | 下次请求 `2201` → 客户端应引导重新登录（而非静默失败） |
+| 改密码后其它设备发请求 | `2201`，客户端弹"密码已修改，请重新登录" |
+| 改密码后旧 refresh token 换 token | 必须失败（见 §6.3） |
+| 密码含 emoji / 中文 | 允许，但按 UTF-8 字节数计入 72 上限 |
+| 密码前后有空格 | **不 trim**，原样处理（trim 会让用户下次输入不一致）；前端在输入框提示 |
+| 并发改密码 | 事务内 `token_version = token_version + 1`，用 SQL 自增而非读改写 |
+| 用户不存在 vs 密码错误 | 统一 `2702`，文案一致，避免枚举手机号 |
+
+**安全红线**：密码相关端点**禁止**打印请求体。现有代码里有 `logs.Info("req=%s", jsonx.String(req))` 的写法 `[代码引用: auth_controller.go:583]`，密码路径上绝不能出现。
+
+---
+
+## 11. 后续独立一期（不在本 spec 范围）
+
+**公钥变更告警。** 本 spec 只堵"怎么拿到 token"这一层。另有一层独立漏洞：拿到 token 后可以无声覆盖 identity 公钥——新设备本地无密钥 → 生成新 keypair `[代码引用: signal_protocol_service.dart:745]` → 上传 `[代码引用: signal_protocol_service.dart:93]` → `device_id` 全局固定为 `AppConfig.defaultDeviceId`，后端按 `(user_id, device_id)` 命中已有记录 → 归档旧的 → **直接 UPDATE 覆盖** `[代码引用: key_controller.go:79-95]`。结果是好友之后的新消息被加密给攻击者，而真身反而解不开。
+
+密码不解决这一层（token 仍可能因明文存 Hive、设备备份泄露等途径外泄）。补法：
+
+1. `GET /keys/status` 响应增加 `identity_key_fingerprint`
+2. 客户端启动时自查：服务器指纹 ≠ 本地公钥指纹 → 强提示"你的账号在其它设备重置了加密身份"
+3. 联系人指纹变更 → 会话内插入不可关闭的系统消息（`sessionsBox` 已有 `fp_` 槽位可复用）
+
+信噪比极高：迁移方案是 keypair 整体搬走、公钥不变，所以正常换机不触发告警，任何告警都是真事件。
+
+---
+
+## 12. 测试计划
+
+### 12.1 后端 curl（每个端点实际调用，不能只靠编译通过）
+
+```bash
+# 前置：本地起服务
+cd backend && go run main.go
+
+# 1. 注册（带密码）→ 期望 200 + token
+# 2. 注册（不带密码）→ 期望 2704
+# 3. 注册（密码 7 位）→ 期望 2703
+# 4. 注册（密码 30 个中文 = 90 字节）→ 期望 2703
+# 5. 登录（正确密码）→ 200
+# 6. 登录（错误密码）→ 2702
+# 7. 登录（不存在的手机号）→ 2702，且响应体与 6 完全一致
+# 8. 改密码（旧密码正确）→ 200 + 新 token
+# 9. 用步骤 8 之前的旧 token 请求 profile → 2201
+# 10. 用步骤 8 之前的旧 refresh_token 换 token → 必须失败（§6.3）
+# 11. 用步骤 8 返回的新 token 请求 profile → 200
+# 12. 改密码（旧密码错误）→ 2702
+# 13. 登录（账号已设密码，请求不带 password 字段）→ 2704
+# 14. 登录（带 math_token 但不带 password，模拟老客户端）→ 2704，不能因 math_token 存在而放行
+```
+
+### 12.2 老用户兼容（必测，最容易出事）
+
+```sql
+-- 造一个老用户：有 token、无密码
+UPDATE users SET password_hash = NULL, token_version = 0 WHERE id = ?;
+```
+
+1. 用**改动前**签发的老 token（无 `tv` 字段）请求 profile → **必须 200**（零影响验证）
+2. profile 返回 `has_password = false`
+3. 开关 `false` 时，该账号按老方式登录 → 放行
+4. 开关 `true` 时，该账号登录 → `2701`
+5. 凭老 token 调 `/auth/password`（不传 old_password）→ 200 + 新 token
+6. 设置后再用老 token → `2201`
+
+### 12.3 前端（模拟器实机走流程，不能用 `flutter analyze` 替代）
+
+1. 全新注册：填密码 → 进主页 → 杀进程重进 → 仍登录态
+2. 登录：错密码 → 提示正确；对密码 → 进主页
+3. 老用户模拟（手工把 DB 的 `password_hash` 置 NULL）：启动 App → 弹强制设置密码页 → 不可跳过 → 设置成功 → 继续正常用，且**不被踢下线**（验证新 token 已替换）
+4. 修改密码：设置页改密码 → 另一台设备/模拟器被踢，提示"密码已修改"
+5. 三语文案检查
+
+### 12.4 管理员 CLI
+
+1. 重置一个用户密码 → 用新密码能登录
+2. 重置后该用户旧 token 全部失效
+3. 手机号不存在 → 明确报错，不静默成功
+
+---
+
+## 13. 工作量（粗量级，单人有效开发时间）
+
+| 子任务 | 量级 |
+|---|---|
+| 1. 后端·密码基础（迁移 + model + `utils/password.go` + 错误码 + i18n） | 0.5 天 |
+| 2. 后端·端点（注册/登录/设置密码 + 上线开关 + 删号验密码） | 0.5 天 |
+| 3. 后端·token_version（claims + `base.go` + refresh-token 补校验 + Redis 缓存） | 0.5 天 |
+| 4. 后端·管理员 CLI（交互式读密码 + 二次确认） | 0.2 天 |
+| 5. 前端·登录注册加密码 + 流程简化 | 0.5 天 |
+| 6. 前端·强制设置密码页 + 修改密码入口 + 三语文案 | 0.5 天 |
+| 7. 联调验证（§12 全部） | 0.5 天 |
+| **合计** | **约 3.2 天** |
+
+拆解原因：改动跨前后端 10+ 文件，按项目规范（`.claude/CLAUDE.md` 规则 3）必须拆子任务逐步推进。子任务 1→2→3 有严格顺序依赖；4 独立；5、6 依赖 2 的接口定型。
