@@ -20,25 +20,30 @@ func init() {
 
 // User 用户模型
 type User struct {
-	ID                 int64      `orm:"pk;auto;column(id)" json:"id"`
-	PhoneNumber        string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
-	Username           string     `orm:"column(username);size(50);unique;index" json:"username"`
-	Nickname           string     `orm:"column(nickname);size(100);null" json:"nickname"`
-	EmojiStatus        string     `orm:"column(emoji_status);size(32);null" json:"emoji_status"`
-	AvatarURL          string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
-	PublicKey          string     `orm:"column(public_key);type(text);null" json:"public_key"`
-	CreatedAt          time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
-	UpdatedAt          time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
-	LastLoginAt        *time.Time `orm:"column(last_login_at);null;type(datetime)" json:"last_login_at,omitempty"`
-	IsActive           bool       `orm:"column(is_active);default(true)" json:"is_active"`
-	VIP                int        `orm:"column(vip);default(0)" json:"vip"`
-	SupportTotalAmount float64    `orm:"column(support_total_amount);digits(12);decimals(2);default(0)" json:"support_total_amount"`
-	SupportLevel       int        `orm:"column(support_level);default(0)" json:"support_level"`
+	ID                  int64      `orm:"pk;auto;column(id)" json:"id"`
+	PhoneNumber         string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
+	Username            string     `orm:"column(username);size(50);unique;index" json:"username"`
+	Nickname            string     `orm:"column(nickname);size(100);null" json:"nickname"`
+	EmojiStatus         string     `orm:"column(emoji_status);size(32);null" json:"emoji_status"`
+	AvatarURL           string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
+	PublicKey           string     `orm:"column(public_key);type(text);null" json:"public_key"`
+	CreatedAt           time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt           time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+	LastLoginAt         *time.Time `orm:"column(last_login_at);null;type(datetime)" json:"last_login_at,omitempty"`
+	IsActive            bool       `orm:"column(is_active);default(true)" json:"is_active"`
+	VIP                 int        `orm:"column(vip);default(0)" json:"vip"`
+	SupportTotalAmount  float64    `orm:"column(support_total_amount);digits(12);decimals(2);default(0)" json:"support_total_amount"`
+	SupportLevel        int        `orm:"column(support_level);default(0)" json:"support_level"`
 	NotificationPreview bool       `orm:"column(notification_preview);default(true)" json:"notification_preview"`
 	DeletedAt           *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
-	PasswordHash        string     `orm:"column(password_hash);size(255);null" json:"-"`
-	PasswordSetAt       *time.Time `orm:"column(password_set_at);null;type(datetime)" json:"-"`
-	TokenVersion        int        `orm:"column(token_version);default(0)" json:"-"`
+	// PasswordHash / PasswordSetAt / TokenVersion 为登录密码相关字段。
+	// ⚠️ PasswordHash 是普通 string（非指针），依据 beego v2 client/orm/db.go 的 collectFieldValue，
+	// 零值会被写成 ''（空字符串）而不是 NULL；而老用户的历史行里该列可能是 NULL。
+	// 因此判断"是否已设置密码"一律用 Go 侧 user.PasswordHash == ""，
+	// 禁止在 SQL 里用 IS NULL 或 Filter("password_hash__isnull", true) —— NULL 和 '' 两种值都可能存在。
+	PasswordHash  string     `orm:"column(password_hash);size(255);null" json:"-"`
+	PasswordSetAt *time.Time `orm:"column(password_set_at);null;type(datetime)" json:"-"`
+	TokenVersion  int        `orm:"column(token_version);default(0)" json:"-"`
 }
 
 func (u *User) TableName() string {
