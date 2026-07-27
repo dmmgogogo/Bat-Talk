@@ -374,17 +374,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // 口算题与答案输入
+                    // 口算题与答案输入。提示语与题面排在同一行省一行高度，
+                    // 用 Text.rich 而非 Row：英文提示较长时能自动换行，不会溢出。
                     if (_challengeShown) ...[
-                      Text(
-                        text.t('login_math_question'),
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _mathProblem,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '${text.t('login_math_question')} ',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            TextSpan(
+                              text: _mathProblem,
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 12),
