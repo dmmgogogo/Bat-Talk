@@ -48,6 +48,10 @@ class _CallScreenState extends ConsumerState<CallScreen>
   late AnimationController _pulseController;
   bool _isPopping = false; // 防止重复 pop
 
+  // 声呐皮肤：SAS 安全校验 emoji（从与对方的真实共享密钥派生，两端一致=对方密钥未被替换）。
+  List<String>? _sasEmoji;
+  bool _sasRequested = false;
+
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
@@ -198,6 +202,24 @@ class _CallScreenState extends ConsumerState<CallScreen>
       case CallState.ended:
         return _text.t('call_ended');
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 仅声呐皮肤展示 SAS emoji，其它皮肤不触发（避免无谓的 ECDH/网络与落盘缓存）。
+    // 放在这里而非 initState：此时才能安全读取主题。
+    if (!_sasRequested && isSonarSkin(context)) {
+      _sasRequested = true;
+      _loadSasEmoji();
+    }
+  }
+
+  /// 派生本次会话的 SAS 校验 emoji（失败/离线无缓存时保持 null，UI 回退到加密文案）。
+  Future<void> _loadSasEmoji() async {
+    final emoji =
+        await SignalProtocolService().verificationEmoji(widget.contactId);
+    if (mounted) setState(() => _sasEmoji = emoji);
   }
 
   @override
@@ -514,13 +536,37 @@ class _CallScreenState extends ConsumerState<CallScreen>
                 letterSpacing: 3,
               ),
             ),
-            const SizedBox(height: 8),
-            // 端到端加密提示（真实成立的文案，不伪造安全码/校验状态）
-            Text(
-              text.t('sonar_code_verified'),
-              style: sonarMono(context, fontSize: 12.5),
-            ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 12),
+            // SAS 校验 emoji：从与对方的真实共享密钥派生，两端一致 = 没有中间人。
+            // 取不到共享密钥（离线且无缓存）时回退到端到端加密文案。
+            if (_sasEmoji != null) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (final e in _sasEmoji!)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(e, style: const TextStyle(fontSize: 26)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
+                  text.t('sonar_sas_hint'),
+                  textAlign: TextAlign.center,
+                  style: sonarMono(context,
+                      fontSize: 11, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ] else
+              Text(
+                text.t('sonar_code_verified'),
+                style: sonarMono(context,
+                    fontSize: 12.5, fontWeight: FontWeight.w500),
+              ),
+            const SizedBox(height: 18),
             // 身份波形，随心跳轻微 sweep（复用 _pulseController）
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 40),
@@ -533,7 +579,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
                 child: SafetyWaveform(
                   seed: '${widget.contactId}-${widget.contactName}',
                   color: cs.primary.withValues(alpha: 0.6),
-                  height: 64,
+                  height: 46,
                   strokeWidth: 1.6,
                   samples: 64,
                 ),
