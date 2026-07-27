@@ -288,15 +288,29 @@ class GroupsScreen extends ConsumerWidget {
               width: 42,
               height: 42,
               alignment: Alignment.center,
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(
-                Icons.hub,
-                size: 20,
-                color: highlight ? cs.primary : cs.onSurfaceVariant,
-              ),
+              // 有群头像则铺满圆角方形，加载失败/无图回落 hub 图标。
+              child: (group.avatar != null && group.avatar!.trim().isNotEmpty)
+                  ? Image.network(
+                      AppConfig.resolveFileUrl(group.avatar!),
+                      width: 42,
+                      height: 42,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Icon(
+                        Icons.hub,
+                        size: 20,
+                        color: highlight ? cs.primary : cs.onSurfaceVariant,
+                      ),
+                    )
+                  : Icon(
+                      Icons.hub,
+                      size: 20,
+                      color: highlight ? cs.primary : cs.onSurfaceVariant,
+                    ),
             ),
             const SizedBox(width: 16),
             Expanded(

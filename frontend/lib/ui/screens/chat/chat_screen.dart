@@ -1402,31 +1402,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       title: Row(
         children: [
           if (isSonarSkin(context))
-            // 声呐皮肤：方形头像（回声环为呼应 logo 的装饰，非安全校验标记）。
-            // 有网络头像时铺成 12 圆角方形，无头像走字母方形头像，保持皮肤内一致。
-            (widget.contactAvatar == null
-                ? SkinAvatar(
-                    seed: '${widget.contactId}-${widget.contactName}',
-                    label: widget.contactName[0].toUpperCase(),
-                    size: 34,
-                    fontSize: 14,
-                    echoRing: true,
-                  )
-                : ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.network(
-                      widget.contactAvatar!,
-                      width: 34,
-                      height: 34,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => SkinAvatar(
-                        seed: '${widget.contactId}-${widget.contactName}',
-                        label: widget.contactName[0].toUpperCase(),
-                        size: 34,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ))
+            // 声呐皮肤：方形头像（有图铺图、无图字母；回声环为呼应 logo 的装饰）。
+            SkinAvatar(
+              seed: '${widget.contactId}-${widget.contactName}',
+              label: widget.contactName[0].toUpperCase(),
+              size: 34,
+              fontSize: 14,
+              avatarUrl: widget.contactAvatar,
+              echoRing: true,
+            )
           else
             CircleAvatar(
               radius: 18,

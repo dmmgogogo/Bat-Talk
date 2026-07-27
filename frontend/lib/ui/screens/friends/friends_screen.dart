@@ -950,7 +950,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: Row(
               children: [
-                SkinAvatar(seed: seed, label: label, size: 40),
+                SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: friend.avatar),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -1054,7 +1054,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: Row(
               children: [
-                SkinAvatar(seed: seed, label: label, size: 40),
+                SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: friend.avatar),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -1123,7 +1123,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             children: [
               Row(
                 children: [
-                  SkinAvatar(seed: seed, label: label, size: 40),
+                  SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: request.avatar),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(

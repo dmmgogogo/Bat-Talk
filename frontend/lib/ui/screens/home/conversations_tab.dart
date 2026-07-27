@@ -602,6 +602,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
               seed: seed,
               label: name.isNotEmpty ? name[0].toUpperCase() : 'U',
               size: 42,
+              avatarUrl: conversation.contactAvatar,
             ),
             const SizedBox(width: 16),
             Expanded(

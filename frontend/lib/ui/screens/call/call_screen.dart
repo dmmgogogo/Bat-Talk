@@ -598,29 +598,17 @@ class _CallScreenState extends ConsumerState<CallScreen>
     );
   }
 
-  /// 声呐头像：有网络头像则圆角方形铺图（失败回落字母），否则用 SkinAvatar 字母头像。
+  /// 声呐头像：圆角方形，有网络头像则铺图（失败回落字母）。
   Widget _buildSonarAvatar(double size) {
-    final seed = '${widget.contactId}-${widget.contactName}';
-    final label =
-        widget.contactName.isNotEmpty ? widget.contactName[0].toUpperCase() : '?';
-    final avatarUrl = widget.contactAvatar;
-    if (avatarUrl != null) {
-      return Container(
-        width: size,
-        height: size,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(size * 0.29),
-        ),
-        child: Image.network(
-          avatarUrl,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) =>
-              SkinAvatar(seed: seed, label: label, size: size, fontSize: 46),
-        ),
-      );
-    }
-    return SkinAvatar(seed: seed, label: label, size: size, fontSize: 46);
+    return SkinAvatar(
+      seed: '${widget.contactId}-${widget.contactName}',
+      label: widget.contactName.isNotEmpty
+          ? widget.contactName[0].toUpperCase()
+          : '?',
+      size: size,
+      fontSize: 46,
+      avatarUrl: widget.contactAvatar,
+    );
   }
 
   /// 通话中控制：静音 / 挂断 / 扬声器。

@@ -57,7 +57,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final supportColor = _supportActionColor(theme);
     final profileAsync = ref.watch(userProfileProvider);
     final currentSkin = ref.watch(appThemeSkinProvider);
     final currentLanguage = ref.watch(appLanguageProvider);
@@ -70,22 +69,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: _ThanksActionButton(
-              supportColor: supportColor,
-              label: text.t('thanks'),
-              onPressed: () {
-                final profile = profileAsync.valueOrNull;
-                if (profile == null) return;
-                _showSupportSheet(profile, text);
-              },
-            ),
-          ),
-        ],
-      ),
       body: AppSkin.background(
         child: profileAsync.when(
           data: (profile) {
@@ -96,7 +79,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             return RefreshIndicator(
               onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                padding: EdgeInsets.fromLTRB(
+                    16, MediaQuery.paddingOf(context).top + 12, 16, 100),
                 children: [
                   // 头像区域
                   _buildAvatarSection(profile, theme, text),
@@ -350,6 +334,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   seed: seed,
                   label: monogram,
                   size: 58,
+                  avatarUrl: profile.avatarUrl,
                   echoRing: true,
                 ),
               ),
@@ -1389,13 +1374,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  Color _supportActionColor(ThemeData theme) {
-    if (theme.brightness == Brightness.dark) {
-      return const Color(0xFFFFD36A);
-    }
-    return const Color(0xFFC7921E);
-  }
-
   double _nearestSupportAmount(double amount) {
     var nearest = _supportAmounts.first;
     var minDiff = (amount - nearest).abs();
@@ -1680,48 +1658,6 @@ class _AnimatedSupportBadge extends StatefulWidget {
 
   @override
   State<_AnimatedSupportBadge> createState() => _AnimatedSupportBadgeState();
-}
-
-class _ThanksActionButton extends StatelessWidget {
-  final Color supportColor;
-  final String label;
-  final VoidCallback onPressed;
-
-  const _ThanksActionButton({
-    required this.supportColor,
-    required this.label,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return TextButton.icon(
-      style: TextButton.styleFrom(
-        foregroundColor: const Color(0xFFFF6B8F),
-        backgroundColor: const Color(0xFFFF2D55).withValues(alpha: 0.18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: const Color(0xFFFF2D55).withValues(alpha: 0.65),
-          ),
-        ),
-      ),
-      onPressed: onPressed,
-      icon: const Icon(
-        Icons.volunteer_activism_outlined,
-        size: 18,
-        color: Color(0xFFFF6B8F),
-      ),
-      label: Text(
-        label,
-        style: theme.textTheme.labelLarge?.copyWith(
-          fontWeight: FontWeight.w800,
-          color: const Color(0xFFFF6B8F),
-        ),
-      ),
-    );
-  }
 }
 
 class _AnimatedSupportBadgeState extends State<_AnimatedSupportBadge>
