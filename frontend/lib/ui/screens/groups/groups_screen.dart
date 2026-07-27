@@ -45,7 +45,15 @@ class GroupsScreen extends ConsumerWidget {
         child: groupsAsync.when(
           data: (groups) {
             if (groups.isEmpty) {
-              return _buildEmptyState(context, text);
+              final emptyState = _buildEmptyState(context, text);
+              // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行。
+              if (!sonar) return emptyState;
+              return Column(
+                children: [
+                  _sonarGroupsHeader(context, ref, text),
+                  Expanded(child: emptyState),
+                ],
+              );
             }
 
             final listView = RefreshIndicator(

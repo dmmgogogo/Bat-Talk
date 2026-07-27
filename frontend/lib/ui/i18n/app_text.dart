@@ -408,6 +408,7 @@ class AppText {
     'tab_groups': 'グループ',
     'tab_me': 'マイページ',
     'friends_title': '友だち',
+    'friends_tab_list': '友だち',
     'friends_tab_new': 'リクエスト',
     'friends_add': '友だち追加',
     'friends_received': '受け取り',

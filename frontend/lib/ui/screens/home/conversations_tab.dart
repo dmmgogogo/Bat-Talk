@@ -741,7 +741,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 ? sorted.where((c) => c.unreadCount > 0).toList()
                 : sorted;
             if (sorted.isEmpty) {
-              return Align(
+              final emptyState = Align(
                 alignment: Alignment.topCenter,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 96),
@@ -781,6 +781,14 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                     ),
                   ),
                 ),
+              );
+              // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行（否则连加密提示都看不到）。
+              if (!sonar) return emptyState;
+              return Column(
+                children: [
+                  _sonarMessagesHeader(text, sorted),
+                  Expanded(child: emptyState),
+                ],
               );
             }
 
