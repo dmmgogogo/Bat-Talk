@@ -17,6 +17,9 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/theme_skin_provider.dart';
 import '../../widgets/debug_tap_to_reveal.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/sonar/safety_waveform.dart';
 import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
 
@@ -59,6 +62,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final currentSkin = ref.watch(appThemeSkinProvider);
     final currentLanguage = ref.watch(appLanguageProvider);
     final text = AppText(currentLanguage);
+
+    // 声呐皮肤：无 AppBar，内联大标题 + 结构化「我的」布局。早返回以保证其它皮肤原样。
+    if (isSonarSkin(context)) {
+      return _buildSonarProfile(
+          theme, profileAsync, currentSkin, currentLanguage, text);
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -247,6 +256,326 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  // ===== 声呐皮肤：结构化「我的」屏 =====
+
+  /// 声呐皮肤下的整屏骨架（无 AppBar，底栏由 home 提供）。
+  Widget _buildSonarProfile(
+    ThemeData theme,
+    AsyncValue<UserProfile?> profileAsync,
+    AppThemeSkin currentSkin,
+    AppLanguage currentLanguage,
+    AppText text,
+  ) {
+    return Scaffold(
+      body: profileAsync.when(
+        data: (profile) {
+          if (profile == null) {
+            return Center(child: Text(text.t('not_logged_in')));
+          }
+          return RefreshIndicator(
+            onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
+            child: _sonarProfileBody(
+                profile, theme, currentSkin, currentLanguage, text),
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline, size: 64, color: Colors.red),
+              const SizedBox(height: 16),
+              Text('${text.t('load_failed')}: $error'),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () =>
+                    ref.read(userProfileProvider.notifier).refresh(),
+                child: Text(text.t('retry')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 声呐皮肤「我的」内容：大标题、资料头、身份波形、设置列表、退出、版本号。
+  Widget _sonarProfileBody(
+    UserProfile profile,
+    ThemeData theme,
+    AppThemeSkin currentSkin,
+    AppLanguage currentLanguage,
+    AppText text,
+  ) {
+    final cs = theme.colorScheme;
+    // 头像/波形种子用稳定身份标识（用户名），非任何安全值。
+    final seed = profile.username;
+    final monogram = profile.displayName.isNotEmpty
+        ? profile.displayName[0].toUpperCase()
+        : 'U';
+
+    return ListView(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + 110,
+      ),
+      children: [
+        // 顶部：内联大标题（设置项均在下方列表内联展示，不再放重复的齿轮入口）
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+              24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+          child: Text(
+            text.t('profile_title'),
+            style: TextStyle(
+              fontSize: 32,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.9,
+              color: cs.onSurface,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // 资料头：头像 + 昵称 + @handle + 编辑
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Row(
+            children: [
+              GestureDetector(
+                onTap: _showAvatarActionSheet,
+                child: SkinAvatar(
+                  seed: seed,
+                  label: monogram,
+                  size: 58,
+                  echoRing: true,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      profile.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w500,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '@${profile.username}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: sonarMono(context,
+                          fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: Icon(Icons.edit_outlined,
+                    size: 20, color: cs.onSurfaceVariant),
+                onPressed: () => _editNickname(profile.nickname, text),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Divider(height: 1, thickness: 1, color: theme.dividerColor),
+        const SizedBox(height: 20),
+        // 身份波形区：指纹图标 + 标题 + 波形 + 提示（装饰性身份标记，非安全校验；不显示编造 hex）
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.fingerprint, size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    text.t('sonar_my_safety_code'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: cs.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SafetyWaveform(seed: seed, color: cs.primary, height: 46),
+              const SizedBox(height: 14),
+              Text(
+                text.t('sonar_safety_hint'),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.7,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        // 设置列表（紧凑行，沿用现有设置项的 onTap）
+        _sonarSettingRow(
+          icon: Icons.emoji_emotions_outlined,
+          label: text.t('emoji_status'),
+          value: profile.emojiStatus.isNotEmpty
+              ? profile.emojiStatus
+              : text.t('emoji_status_hint'),
+          onTap: () => _showEmojiPicker(profile, text),
+        ),
+        _sonarSettingRow(
+          icon: Icons.phone,
+          label: text.t('phone'),
+          value: _maskPhoneNumber(profile.phoneNumber),
+        ),
+        _sonarSettingRow(
+          icon: Icons.calendar_today,
+          label: text.t('register_time'),
+          value: _formatDate(profile.createdAt),
+        ),
+        _sonarSettingRow(
+          icon: Icons.access_time,
+          label: text.t('last_login'),
+          value: profile.lastLoginAt > 0
+              ? _formatDate(profile.lastLoginAt)
+              : text.t('never_logged_in'),
+        ),
+        _sonarSettingRow(
+          icon: Icons.lock_outline,
+          label: text.t('login_password_label'),
+          value: '••••••••',
+          onTap: _openChangePassword,
+        ),
+        _sonarSettingRow(
+          icon: Icons.palette_outlined,
+          label: text.t('theme_style'),
+          value: _skinLabel(currentSkin, text),
+          onTap: () => _showSkinPicker(currentSkin, text),
+        ),
+        _sonarSettingRow(
+          icon: Icons.translate,
+          label: text.t('language_settings'),
+          value: _languageLabel(currentLanguage, text),
+          onTap: () => _showLanguagePicker(currentLanguage),
+        ),
+        _sonarSettingRow(
+          icon: Icons.visibility_outlined,
+          label: text.t('notification_preview'),
+          trailing: Switch.adaptive(
+            value: profile.notificationPreview,
+            onChanged: _toggleNotificationPreview,
+          ),
+        ),
+        const SizedBox(height: 28),
+        // 退出登录（居中，muted）
+        Center(
+          child: TextButton.icon(
+            onPressed: _handleLogout,
+            icon: Icon(Icons.logout, size: 18, color: cs.onSurfaceVariant),
+            label: Text(
+              text.t('logout'),
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
+          ),
+        ),
+        // 删除账号：低强调入口（与其它皮肤保持一致，满足可删号合规要求）。
+        Center(
+          child: TextButton(
+            onPressed: () => _handleDeleteAccount(text),
+            child: Text(
+              text.t('delete_account'),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: cs.error.withValues(alpha: 0.8),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        // 版本号（点击 10 次打开调试日志）
+        Center(
+          child: DebugTapToReveal(
+            requiredTaps: 10,
+            showCountdownHint: false,
+            onUnlocked: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const DebugLogScreen()),
+              );
+            },
+            child: Text(
+              '${AppConfig.appName} v${AppConfig.appVersion}',
+              style: sonarMono(
+                context,
+                fontSize: 11,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  /// 声呐皮肤紧凑设置行：顶部分隔线 + 图标 + 标题 + 右值/开关 + chevron。
+  Widget _sonarSettingRow({
+    required IconData icon,
+    required String label,
+    String? value,
+    VoidCallback? onTap,
+    Widget? trailing,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: theme.dividerColor)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: cs.onSurfaceVariant),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(fontSize: 14.5, color: cs.onSurface),
+              ),
+            ),
+            if (value != null) ...[
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+            if (trailing != null) trailing,
+            if (onTap != null && trailing == null) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_right,
+                  size: 18,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
+            ],
+          ],
         ),
       ),
     );
@@ -702,6 +1031,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         return text.t('theme_cream');
       case AppThemeSkin.graphitePurple:
         return text.t('theme_graphite_purple');
+      case AppThemeSkin.sonar:
+        return text.t('theme_sonar');
     }
   }
 
@@ -728,6 +1059,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               value: AppThemeSkin.graphitePurple,
               groupValue: currentSkin,
               title: Text(text.t('theme_graphite_purple')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.sonar,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_sonar')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
           ],

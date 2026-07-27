@@ -4,6 +4,7 @@ enum SkinKind {
   modernBusiness,
   cream,
   graphitePurple,
+  sonar,
 }
 
 class SkinMeta extends ThemeExtension<SkinMeta> {
@@ -73,6 +74,31 @@ class AppSkin {
   static const Color _mbDarkOutline = Color(0xFF4A5568);
   static const Color _mbDarkOutlineVariant = Color(0xFF2D3748);
   static const Color _mbDarkError = Color(0xFFF87171);
+
+  // Sonar skin constants（声呐 · 暖版）—— 暗色为主，另配同名浅色，跟随系统。
+  // 数值取自设计稿 COLOR TOKENS。
+  static const Color _snBg = Color(0xFF0A0E12); // scaffold
+  static const Color _snSurface = Color(0xFF10151B); // surface（药丸底栏/输入栏）
+  static const Color _snSurfaceHigh = Color(0xFF151C24); // elevated（对方气泡/卡片）
+  static const Color _snOutline = Color(0xFF1E2833); // 1px 实色分隔
+  static const Color _snText = Color(0xFFE8EEF3);
+  static const Color _snMuted = Color(0xFF79899A);
+  static const Color _snPrimary = Color(0xFF3DDC97); // 声呐绿
+  static const Color _snSecondary = Color(0xFF7AE0FF); // 回声青
+  static const Color _snError = Color(0xFFFF6B6B);
+
+  static const Color _snLightBg = Color(0xFFF5F7F8);
+  static const Color _snLightSurface = Color(0xFFFFFFFF);
+  static const Color _snLightSurfaceHigh = Color(0xFFE9EDF0);
+  static const Color _snLightOutline = Color(0xFFD5DBE0);
+  static const Color _snLightText = Color(0xFF0A0E12);
+  static const Color _snLightMuted = Color(0xFF5C6B78);
+  static const Color _snLightPrimary = Color(0xFF00966A);
+  static const Color _snLightSecondary = Color(0xFF0284A8);
+  static const Color _snLightError = Color(0xFFD14343);
+
+  // 中文回退：Plex 不含 CJK 字形，交回系统字体。
+  static const List<String> _sonarFallback = ['PingFang SC', 'Hiragino Sans GB'];
 
   static const List<Color> _avatarPalette = [
     Color(0xFF4A90E2),
@@ -610,8 +636,236 @@ class AppSkin {
     );
   }
 
+  static ThemeData sonarDarkTheme() {
+    const colorScheme = ColorScheme(
+      brightness: Brightness.dark,
+      primary: _snPrimary,
+      onPrimary: _snBg,
+      primaryContainer: Color(0xFF123128),
+      onPrimaryContainer: Color(0xFFB8F2D8),
+      secondary: _snSecondary,
+      onSecondary: Color(0xFF06222B),
+      secondaryContainer: Color(0xFF123039),
+      onSecondaryContainer: Color(0xFFBDEBFB),
+      error: _snError,
+      onError: Color(0xFF2A0E0E),
+      errorContainer: Color(0xFF5A1F1F),
+      onErrorContainer: Color(0xFFFFD9D9),
+      surface: _snSurface,
+      onSurface: _snText,
+      surfaceContainerHighest: _snSurfaceHigh,
+      onSurfaceVariant: _snMuted,
+      outline: _snOutline,
+      outlineVariant: Color(0xFF172029),
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: _snText,
+      onInverseSurface: _snBg,
+      inversePrimary: _snLightPrimary,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: _snBg,
+      fontFamily: 'IBM Plex Sans',
+      fontFamilyFallback: _sonarFallback,
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: _snBg,
+        foregroundColor: _snText,
+        shadowColor: Colors.transparent,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: _snSurface,
+        indicatorColor: _snPrimary.withValues(alpha: 0.16),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            color: selected ? _snPrimary : _snMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          return IconThemeData(
+            color: states.contains(WidgetState.selected) ? _snPrimary : _snMuted,
+          );
+        }),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: _snSurfaceHigh,
+        contentTextStyle: const TextStyle(color: _snText),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: _snSurfaceHigh,
+        hintStyle: const TextStyle(color: _snMuted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _snOutline),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _snOutline),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _snPrimary, width: 1.5),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: _snSurfaceHigh,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: _snOutline),
+        ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: _snOutline,
+        thickness: 1,
+      ),
+      extensions: <ThemeExtension<dynamic>>[
+        const SkinMeta(kind: SkinKind.sonar),
+        ChatBubbleMeta(
+          sentBgColor: _snPrimary.withValues(alpha: 0.10),
+          sentBorderColor: _snPrimary.withValues(alpha: 0.26),
+          sentTextColor: _snText,
+          sentMetaColor: _snMuted,
+          receivedBgColor: _snSurfaceHigh,
+          receivedTextColor: _snText,
+          receivedMetaColor: _snMuted,
+          receivedBorderColor: _snOutline,
+          bubbleRadius: 16,
+          tailRadius: 5,
+        ),
+      ],
+    );
+  }
+
+  static ThemeData sonarLightTheme() {
+    const colorScheme = ColorScheme(
+      brightness: Brightness.light,
+      primary: _snLightPrimary,
+      onPrimary: _snLightBg,
+      primaryContainer: Color(0xFFD3E9E1),
+      onPrimaryContainer: Color(0xFF06231A),
+      secondary: _snLightSecondary,
+      onSecondary: Color(0xFFFFFFFF),
+      secondaryContainer: Color(0xFFD3EBF3),
+      onSecondaryContainer: Color(0xFF03303E),
+      error: _snLightError,
+      onError: Color(0xFFFFFFFF),
+      errorContainer: Color(0xFFF6DAD3),
+      onErrorContainer: Color(0xFF5C1B11),
+      surface: _snLightSurface,
+      onSurface: _snLightText,
+      surfaceContainerHighest: _snLightSurfaceHigh,
+      onSurfaceVariant: _snLightMuted,
+      outline: _snLightOutline,
+      outlineVariant: Color(0xFFE1E6EA),
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: _snLightText,
+      onInverseSurface: _snLightBg,
+      inversePrimary: _snPrimary,
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: _snLightBg,
+      fontFamily: 'IBM Plex Sans',
+      fontFamilyFallback: _sonarFallback,
+      appBarTheme: const AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: _snLightBg,
+        foregroundColor: _snLightText,
+        shadowColor: Colors.transparent,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: _snLightSurface,
+        indicatorColor: _snLightPrimary.withValues(alpha: 0.12),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            color: selected ? _snLightPrimary : _snLightMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          return IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? _snLightPrimary
+                : _snLightMuted,
+          );
+        }),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: _snLightText,
+        contentTextStyle: const TextStyle(color: _snLightBg),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: _snLightSurfaceHigh,
+        hintStyle: const TextStyle(color: _snLightMuted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _snLightOutline),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _snLightOutline),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _snLightPrimary, width: 1.5),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: _snLightSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: _snLightOutline),
+        ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: _snLightOutline,
+        thickness: 1,
+      ),
+      extensions: <ThemeExtension<dynamic>>[
+        const SkinMeta(kind: SkinKind.sonar),
+        ChatBubbleMeta(
+          sentBgColor: _snLightPrimary.withValues(alpha: 0.10),
+          sentBorderColor: _snLightPrimary.withValues(alpha: 0.26),
+          sentTextColor: _snLightText,
+          sentMetaColor: _snLightMuted,
+          receivedBgColor: _snLightSurfaceHigh,
+          receivedTextColor: _snLightText,
+          receivedMetaColor: _snLightMuted,
+          receivedBorderColor: _snLightOutline,
+          bubbleRadius: 16,
+          tailRadius: 5,
+        ),
+      ],
+    );
+  }
+
   static Widget background({required Widget child}) {
-    // 三套皮肤均使用纯色 scaffoldBackgroundColor，无需额外叠加层。
+    // 四套皮肤均使用纯色 scaffoldBackgroundColor，无需额外叠加层。
     return child;
   }
 
@@ -642,6 +896,8 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
   final Color sentBgColor;
   final Color sentTextColor;
   final Color sentMetaColor;
+  // 发出气泡描边（声呐皮肤半透明底+描边所需；其它皮肤留 null 即不描边）。
+  final Color? sentBorderColor;
   final Color receivedBgColor;
   final Color receivedTextColor;
   final Color receivedMetaColor;
@@ -655,6 +911,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
     required this.sentBgColor,
     required this.sentTextColor,
     required this.sentMetaColor,
+    this.sentBorderColor,
     required this.receivedBgColor,
     required this.receivedTextColor,
     required this.receivedMetaColor,
@@ -670,6 +927,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
     Color? sentBgColor,
     Color? sentTextColor,
     Color? sentMetaColor,
+    Color? sentBorderColor,
     Color? receivedBgColor,
     Color? receivedTextColor,
     Color? receivedMetaColor,
@@ -683,6 +941,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
       sentBgColor: sentBgColor ?? this.sentBgColor,
       sentTextColor: sentTextColor ?? this.sentTextColor,
       sentMetaColor: sentMetaColor ?? this.sentMetaColor,
+      sentBorderColor: sentBorderColor ?? this.sentBorderColor,
       receivedBgColor: receivedBgColor ?? this.receivedBgColor,
       receivedTextColor: receivedTextColor ?? this.receivedTextColor,
       receivedMetaColor: receivedMetaColor ?? this.receivedMetaColor,
@@ -701,6 +960,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
       sentBgColor: Color.lerp(sentBgColor, other.sentBgColor, t)!,
       sentTextColor: Color.lerp(sentTextColor, other.sentTextColor, t)!,
       sentMetaColor: Color.lerp(sentMetaColor, other.sentMetaColor, t)!,
+      sentBorderColor: Color.lerp(sentBorderColor, other.sentBorderColor, t),
       receivedBgColor: Color.lerp(receivedBgColor, other.receivedBgColor, t)!,
       receivedTextColor: Color.lerp(receivedTextColor, other.receivedTextColor, t)!,
       receivedMetaColor: Color.lerp(receivedMetaColor, other.receivedMetaColor, t)!,

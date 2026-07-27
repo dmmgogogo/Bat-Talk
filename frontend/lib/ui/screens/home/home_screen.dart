@@ -21,6 +21,8 @@ import '../../../services/group_service.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/sonar_bottom_nav.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -485,6 +487,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final profileAsync = ref.watch(userProfileProvider);
     final theme = Theme.of(context);
     final isLightTheme = theme.brightness == Brightness.light;
+    final sonar = isSonarSkin(context);
     final navSurfaceColor = isLightTheme
         ? theme.colorScheme.surface.withValues(alpha: 0.9)
         : theme.colorScheme.surface.withValues(alpha: 0.64);
@@ -534,7 +537,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         index: _currentIndex,
         children: _pages,
       ),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: sonar
+          ? SafeArea(
+              top: false,
+              child: SonarBottomNav(
+                currentIndex: _currentIndex,
+                onTap: (index) {
+                  setState(() {
+                    _currentIndex = index;
+                    if (index == 1) {
+                      _friendRequestUnread = 0;
+                    }
+                  });
+                },
+                items: [
+                  SonarNavItem(icon: Icons.forum, label: text.t('messages')),
+                  SonarNavItem(icon: Icons.group, label: text.t('tab_friends')),
+                  SonarNavItem(icon: Icons.hub, label: text.t('tab_groups')),
+                  SonarNavItem(
+                      icon: Icons.fingerprint, label: text.t('tab_me')),
+                ],
+              ),
+            )
+          : SafeArea(
         top: false,
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 28),
         child: ClipRRect(

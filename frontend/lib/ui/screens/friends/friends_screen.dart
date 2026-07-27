@@ -8,6 +8,9 @@ import '../chat/chat_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/sonar/safety_waveform.dart';
 
 class FriendsScreen extends ConsumerStatefulWidget {
   const FriendsScreen({super.key});
@@ -23,6 +26,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   late TabController _tabController;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+
+  // 声呐皮肤：顶部 search 图标切换的内联搜索框可见性（仅 sonar 使用）。
+  bool _sonarSearchOpen = false;
 
   @override
   void initState() {
@@ -40,6 +46,29 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   @override
   Widget build(BuildContext context) {
     final text = AppText(ref.watch(appLanguageProvider));
+    final sonar = isSonarSkin(context);
+
+    if (sonar) {
+      // 声呐皮肤：去掉标准 AppBar，改用内联 32px 大标题 + 头部图标 + 自绘标签行。
+      return Scaffold(
+        body: AppSkin.background(
+          child: Column(
+            children: [
+              _sonarFriendsHeader(text),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildFriendList(),
+                    _buildPendingRequests(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -135,37 +164,48 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           );
         }
 
+        final sonar = isSonarSkin(context);
         return RefreshIndicator(
           onRefresh: () => ref.read(friendListProvider.notifier).refresh(),
           child: ListView(
+            padding: sonar ? const EdgeInsets.only(bottom: 120) : null,
             children: [
               ...acceptedFriends.asMap().entries.map(
-                    (entry) => _buildFriendTile(
-                      entry.value,
-                      showDivider: (acceptedFriends.length == 1 &&
-                              blockedFriends.isEmpty) ||
-                          entry.key != acceptedFriends.length - 1 ||
-                          blockedFriends.isNotEmpty,
-                    ),
-                  ),
+                (entry) {
+                  final showDivider = (acceptedFriends.length == 1 &&
+                          blockedFriends.isEmpty) ||
+                      entry.key != acceptedFriends.length - 1 ||
+                      blockedFriends.isNotEmpty;
+                  return sonar
+                      ? _sonarFriendTile(entry.value, text,
+                          showDivider: showDivider)
+                      : _buildFriendTile(entry.value, showDivider: showDivider);
+                },
+              ),
               if (blockedFriends.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-                  child: Text(
-                    text.t('friends_blocked_section'),
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.outline,
+                sonar
+                    ? _sonarBlockedLabel(text)
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+                        child: Text(
+                          text.t('friends_blocked_section'),
+                          style:
+                              Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    color: Theme.of(context).colorScheme.outline,
+                                  ),
                         ),
-                  ),
-                ),
-                ...blockedFriends.asMap().entries.map(
-                      (entry) => _buildBlockedTile(
-                        entry.value,
-                        text,
-                        showDivider: blockedFriends.length == 1 ||
-                            entry.key != blockedFriends.length - 1,
                       ),
-                    ),
+                ...blockedFriends.asMap().entries.map(
+                  (entry) {
+                    final showDivider = blockedFriends.length == 1 ||
+                        entry.key != blockedFriends.length - 1;
+                    return sonar
+                        ? _sonarBlockedTile(entry.value, text,
+                            showDivider: showDivider)
+                        : _buildBlockedTile(entry.value, text,
+                            showDivider: showDivider);
+                  },
+                ),
               ],
             ],
           ),
@@ -208,17 +248,19 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           );
         }
 
+        final sonar = isSonarSkin(context);
         return RefreshIndicator(
           onRefresh: () => ref.read(pendingRequestsProvider.notifier).refresh(),
           child: ListView.builder(
+            padding: sonar ? const EdgeInsets.only(bottom: 120) : null,
             itemCount: filteredRequests.length,
             itemBuilder: (context, index) {
               final request = filteredRequests[index];
-              return _buildRequestTile(
-                request,
-                showDivider: filteredRequests.length == 1 ||
-                    index != filteredRequests.length - 1,
-              );
+              final showDivider = filteredRequests.length == 1 ||
+                  index != filteredRequests.length - 1;
+              return sonar
+                  ? _sonarRequestTile(request, text, showDivider: showDivider)
+                  : _buildRequestTile(request, showDivider: showDivider);
             },
           ),
         );
@@ -661,6 +703,567 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             endIndent: 16,
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
           ),
+      ],
+    );
+  }
+
+  // ===== 声呐皮肤：好友页头部、标签行、好友/请求/屏蔽行 =====
+
+  /// 切换 sonar 顶部内联搜索框；收起时清空查询，避免列表被隐式过滤。
+  void _toggleSonarSearch() {
+    setState(() {
+      _sonarSearchOpen = !_sonarSearchOpen;
+      if (!_sonarSearchOpen) {
+        _searchController.clear();
+        _searchQuery = '';
+      }
+    });
+  }
+
+  /// sonar 头部：32px 大标题 +（搜索/加好友图标）+ 可选搜索框 + 标签行。
+  Widget _sonarFriendsHeader(AppText text) {
+    final cs = Theme.of(context).colorScheme;
+    final friendCount = ref
+            .watch(friendListProvider)
+            .valueOrNull
+            ?.where((f) => f.status == FriendStatus.accepted)
+            .length ??
+        0;
+    final requestCount =
+        ref.watch(pendingRequestsProvider).valueOrNull?.length ?? 0;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  text.t('friends_title'),
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.9,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: Icon(
+                  _sonarSearchOpen ? Icons.search_off : Icons.search,
+                  color: cs.onSurfaceVariant,
+                ),
+                onPressed: _toggleSonarSearch,
+              ),
+              IconButton(
+                icon: Icon(Icons.person_add, color: cs.primary),
+                tooltip: text.t('friends_add'),
+                onPressed: () => _showAddFriendDialog(context),
+              ),
+            ],
+          ),
+          if (_sonarSearchOpen) ...[
+            const SizedBox(height: 4),
+            _sonarSearchField(text),
+          ],
+          const SizedBox(height: 14),
+          _sonarTabRow(text, friendCount, requestCount),
+          const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+
+  Widget _sonarSearchField(AppText text) {
+    final cs = Theme.of(context).colorScheme;
+    return TextField(
+      controller: _searchController,
+      autofocus: true,
+      style: TextStyle(fontSize: 14, color: cs.onSurface),
+      onChanged: (value) =>
+          setState(() => _searchQuery = value.trim().toLowerCase()),
+      decoration: InputDecoration(
+        hintText: text.t('search'),
+        isDense: true,
+        prefixIcon: Icon(Icons.search, size: 20, color: cs.onSurfaceVariant),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        suffixIcon: _searchQuery.isNotEmpty
+            ? IconButton(
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _searchQuery = '');
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  /// sonar 标签行：选中项 primary 文字 + 1.5px primary 下划线，未选 muted。
+  /// 监听 _tabController，标签点击/滑动切换都能同步下划线。
+  Widget _sonarTabRow(AppText text, int friendCount, int requestCount) {
+    return AnimatedBuilder(
+      animation: _tabController,
+      builder: (context, _) {
+        final index = _tabController.index;
+        return Row(
+          children: [
+            _sonarTab(
+              '${text.t('friends_tab_list')} $friendCount',
+              index == 0,
+              () => _tabController.animateTo(0),
+            ),
+            const SizedBox(width: 22),
+            _sonarTab(
+              '${text.t('friends_tab_new')} $requestCount',
+              index == 1,
+              () => _tabController.animateTo(1),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _sonarTab(String label, bool selected, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: IntrinsicWidth(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? cs.primary : cs.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Container(
+              height: 1.5,
+              color: selected ? cs.primary : Colors.transparent,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sonarDivider() => Divider(
+        height: 1,
+        thickness: 1,
+        color: Theme.of(context).dividerColor,
+      );
+
+  /// 打开与该好友的会话（沿用非 sonar 好友行的会话查找/导航逻辑）。
+  void _openChatWithFriend(Friend friend) {
+    final conversationsAsync = ref.read(conversationsProvider);
+
+    int? conversationId;
+    conversationsAsync.whenData((conversations) {
+      try {
+        final existingConversation = conversations.firstWhere(
+          (conv) => conv.contactUserId == friend.userId,
+        );
+        conversationId = existingConversation.id;
+      } catch (e) {
+        conversationId = null;
+      }
+    });
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ChatScreen(
+          conversationId: conversationId,
+          contactId: friend.userId,
+          contactName: friend.displayName,
+          contactAvatar: (friend.avatar != null && friend.avatar!.isNotEmpty)
+              ? friend.avatar
+              : null,
+        ),
+      ),
+    );
+  }
+
+  /// sonar 好友行动作表：删除 / 屏蔽（复用 _handleFriendAction）。
+  void _sonarFriendActionsSheet(Friend friend, AppText text) {
+    showModalBottomSheet(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_remove),
+              title: Text(text.t('friends_delete')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _handleFriendAction('delete', friend);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.block),
+              title: Text(text.t('friends_block')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _handleFriendAction('block', friend);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// sonar 好友行：SkinAvatar + 姓名 + 状态副行；在线右侧显示波形，离线显示 more。
+  Widget _sonarFriendTile(
+    Friend friend,
+    AppText text, {
+    required bool showDivider,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final isOnline = friend.lastSeenAt != null &&
+        DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
+    final lastSeenText = _formatLastSeen(friend.lastSeenAt, text);
+    final seed = '${friend.userId}-${friend.username}';
+    final label = friend.displayName.isNotEmpty
+        ? friend.displayName[0].toUpperCase()
+        : 'U';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: () => _openChatWithFriend(friend),
+          onLongPress: () => _sonarFriendActionsSheet(friend, text),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Row(
+              children: [
+                SkinAvatar(seed: seed, label: label, size: 40),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        friend.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      isOnline
+                          ? Text(
+                              text.t('online'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: cs.primary,
+                              ),
+                            )
+                          : Text(
+                              lastSeenText,
+                              style: sonarMono(
+                                context,
+                                fontSize: 10.5,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (isOnline)
+                  SizedBox(
+                    width: 38,
+                    child: SafetyWaveform(
+                      seed: seed,
+                      color: cs.primary.withValues(alpha: 0.7),
+                      height: 10,
+                      samples: 18,
+                    ),
+                  )
+                else
+                  IconButton(
+                    icon: const Icon(Icons.more_horiz, size: 20),
+                    color: cs.onSurfaceVariant,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 36, minHeight: 36),
+                    onPressed: () => _sonarFriendActionsSheet(friend, text),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider) _sonarDivider(),
+      ],
+    );
+  }
+
+  /// sonar「已屏蔽」分组小标签。
+  Widget _sonarBlockedLabel(AppText text) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+      child: Text(
+        text.t('friends_blocked_section'),
+        style: sonarMono(
+          context,
+          fontSize: 11,
+          color: cs.onSurfaceVariant,
+          letterSpacing: 2,
+        ),
+      ),
+    );
+  }
+
+  /// sonar 已屏蔽行：整体半透明，右侧「取消屏蔽」。
+  Widget _sonarBlockedTile(
+    Friend friend,
+    AppText text, {
+    required bool showDivider,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final seed = '${friend.userId}-${friend.username}';
+    final label = friend.displayName.isNotEmpty
+        ? friend.displayName[0].toUpperCase()
+        : '?';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Opacity(
+          opacity: 0.5,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Row(
+              children: [
+                SkinAvatar(seed: seed, label: label, size: 40),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        friend.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '@${friend.username}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: sonarMono(
+                          context,
+                          fontSize: 10.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                TextButton(
+                  onPressed: () => _handleUnblock(friend, text),
+                  style: TextButton.styleFrom(foregroundColor: cs.primary),
+                  child: Text(text.t('friends_unblock')),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider) _sonarDivider(),
+      ],
+    );
+  }
+
+  /// sonar 好友请求行：SkinAvatar + sonar 排版，动作区沿用非 sonar 逻辑。
+  Widget _sonarRequestTile(
+    Friend request,
+    AppText text, {
+    required bool showDivider,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isReceived = !request.isInitiator;
+    final isRejected = request.status == FriendStatus.rejected;
+    final seed = '${request.userId}-${request.username}';
+    final label = request.displayName.isNotEmpty
+        ? request.displayName[0].toUpperCase()
+        : 'U';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  SkinAvatar(seed: seed, label: label, size: 40),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          request.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '@${request.username}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: sonarMono(
+                            context,
+                            fontSize: 10.5,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: (isReceived ? cs.primary : cs.secondary)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isReceived
+                          ? text.t('friends_received')
+                          : text.t('friends_sent'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: isReceived ? cs.primary : cs.secondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (request.message != null && request.message!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border(
+                      left: BorderSide(
+                        color: cs.primary.withValues(alpha: 0.5),
+                        width: 3,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    request.message!,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: cs.onSurfaceVariant,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (isRejected) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      isReceived
+                          ? text.t('friends_rejected_self')
+                          : text.t('friends_rejected_other'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.error,
+                      ),
+                    ),
+                    if (!isReceived)
+                      TextButton(
+                        onPressed: () => _resendFriendRequest(request),
+                        child: Text(text.t('friends_resend')),
+                      ),
+                  ],
+                ),
+              ] else if (isReceived) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => _rejectRequest(request.userId),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: cs.error,
+                          side: BorderSide(
+                            color: cs.error.withValues(alpha: 0.5),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(text.t('friends_reject')),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => _acceptRequest(request.userId),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(text.t('friends_accept')),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                Text(
+                  text.t('friends_waiting'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.secondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (showDivider) _sonarDivider(),
       ],
     );
   }

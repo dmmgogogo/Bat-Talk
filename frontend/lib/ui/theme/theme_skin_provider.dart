@@ -6,6 +6,7 @@ enum AppThemeSkin {
   modernBusiness,
   cream,
   graphitePurple,
+  sonar,
 }
 
 class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {

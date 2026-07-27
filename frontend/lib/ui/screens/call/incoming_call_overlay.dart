@@ -8,6 +8,10 @@ import '../../../services/friend_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/sonar/safety_waveform.dart';
+import '../../widgets/sonar/encryption_hairline.dart';
 import 'call_screen.dart';
 
 /// 来电弹窗管理器
@@ -203,6 +207,11 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
     final theme = Theme.of(context);
     final text = widget.text;
 
+    // 声呐皮肤：换成极简加密来电卡片，接听/拒绝回调复用现有实现，其它皮肤原样。
+    if (isSonarSkin(context)) {
+      return _buildSonarDialog(theme, text);
+    }
+
     return Center(
       child: Material(
         type: MaterialType.transparency,
@@ -348,6 +357,150 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  // ==================== 声呐皮肤 ====================
+
+  /// 声呐来电卡片：呼吸绿点 + 加密提示、方形头像（回声环为装饰性光环）、
+  /// 身份波形、拒绝/接听。接听与拒绝仍走 widget.onAccept / widget.onReject。
+  Widget _buildSonarDialog(ThemeData theme, AppText text) {
+    final cs = theme.colorScheme;
+    final seed = widget.callerName;
+    final label =
+        widget.callerName.isNotEmpty ? widget.callerName[0].toUpperCase() : '?';
+
+    return Center(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Container(
+          width: 320,
+          padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: cs.primary.withValues(alpha: 0.26)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 30,
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 呼吸绿点 + 加密来电（复用 EncryptionHairline 的呼吸点）
+              EncryptionHairline(
+                text: text.t('sonar_incoming_encrypted'),
+                divider: false,
+                padding: EdgeInsets.zero,
+              ),
+              const SizedBox(height: 20),
+              SkinAvatar(
+                seed: seed,
+                label: label,
+                size: 76,
+                fontSize: 30,
+                echoRing: true,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                widget.callerName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: cs.onSurface,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                text.t('call_incoming'),
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+              ),
+              const SizedBox(height: 18),
+              // 身份波形
+              SafetyWaveform(
+                seed: seed,
+                color: cs.primary.withValues(alpha: 0.7),
+                height: 30,
+                strokeWidth: 1.4,
+                samples: 40,
+              ),
+              const SizedBox(height: 22),
+              // 拒绝 / 接听
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildSonarActionButton(
+                      icon: Icons.call_end,
+                      background: cs.surfaceContainerHighest,
+                      foreground: cs.error,
+                      label: text.t('call_reject'),
+                      onTap: () {
+                        if (_dismissed) return;
+                        _dismissed = true;
+                        widget.onReject();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildSonarActionButton(
+                      icon: Icons.call,
+                      background: cs.primary,
+                      foreground: cs.onPrimary,
+                      label: text.t('call_answer'),
+                      onTap: () {
+                        if (_dismissed) return;
+                        _dismissed = true;
+                        widget.onAccept();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSonarActionButton({
+    required IconData icon,
+    required Color background,
+    required Color foreground,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 48,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: foreground, size: 20),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                color: foreground,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ),
     );
