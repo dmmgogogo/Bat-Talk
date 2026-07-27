@@ -5,6 +5,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
+import '../ui/i18n/app_language_provider.dart';
 import 'websocket_service.dart';
 
 /// API 服务
@@ -49,6 +50,8 @@ class ApiService {
         if (token != null && !_isRefreshRequest(options)) {
           options.headers['Authorization'] = 'Bearer $token';
         }
+        // 声明客户端语言，后端据此返回对应语言的错误消息
+        options.headers['Accept-Language'] = _acceptLanguage();
         // 调试日志
         _logger.d('🔵 请求: ${options.method} ${options.uri}');
         if (token != null) {
@@ -131,6 +134,27 @@ class ApiService {
         return handler.next(error);
       },
     ));
+  }
+
+  /// 当前 App 语言对应的 Accept-Language 头
+  ///
+  /// service 层拿不到 Riverpod 的 ref，直接读 Hive（与 auth_service 同样的做法）。
+  /// Hive box 尚未打开等异常场景，回退到 App 默认语言 en。
+  String _acceptLanguage() {
+    AppLanguage language = AppLanguage.en;
+    try {
+      language = AppLanguageNotifier.currentLanguage();
+    } catch (e) {
+      _logger.w('读取 App 语言失败，Accept-Language 回退到默认值: $e');
+    }
+    switch (language) {
+      case AppLanguage.zh:
+        return 'zh-CN';
+      case AppLanguage.ja:
+        return 'ja-JP';
+      case AppLanguage.en:
+        return 'en-US';
+    }
   }
 
   /// 判断是否需要自动登出
