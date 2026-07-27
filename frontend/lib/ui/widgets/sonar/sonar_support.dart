@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../theme/app_skin.dart';
 
-/// 声呐皮肤专用字体族（拉丁/数字）。中文由主题 fontFamilyFallback 交回 PingFang。
-const String kSonarSans = 'IBM Plex Sans';
-
-/// 「机器信息」等宽族：仅用于时间、时长、人数、版本号等确定性数据。
+/// 「机器信息」等宽族：仅用于时间、时长、人数、安全码等纯数字/拉丁。
+/// 正文与 CJK/emoji 一律走系统默认字体（不设自定义正文字体，避免缺字）。
 const String kSonarMono = 'IBM Plex Mono';
 
 /// 当前是否处于声呐皮肤。结构性 sonar 分支统一用它判定，非 sonar 走原有实现。

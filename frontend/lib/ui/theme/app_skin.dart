@@ -97,9 +97,6 @@ class AppSkin {
   static const Color _snLightSecondary = Color(0xFF0284A8);
   static const Color _snLightError = Color(0xFFD14343);
 
-  // 中文回退：Plex 不含 CJK 字形，交回系统字体。
-  static const List<String> _sonarFallback = ['PingFang SC', 'Hiragino Sans GB'];
-
   static const List<Color> _avatarPalette = [
     Color(0xFF4A90E2),
     Color(0xFF50BFA5),
@@ -669,8 +666,8 @@ class AppSkin {
       brightness: Brightness.dark,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: _snBg,
-      fontFamily: 'IBM Plex Sans',
-      fontFamilyFallback: _sonarFallback,
+      // 正文用系统默认字体：CJK/日文假名/emoji 全走系统兜底，避免自定义
+      // 字体+显式 fallback 造成假名/emoji 缺字。机器信息仍用 IBM Plex Mono（见 sonarMono）。
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         elevation: 0,
@@ -782,8 +779,8 @@ class AppSkin {
       brightness: Brightness.light,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: _snLightBg,
-      fontFamily: 'IBM Plex Sans',
-      fontFamilyFallback: _sonarFallback,
+      // 正文用系统默认字体：CJK/日文假名/emoji 全走系统兜底，避免自定义
+      // 字体+显式 fallback 造成假名/emoji 缺字。机器信息仍用 IBM Plex Mono（见 sonarMono）。
       appBarTheme: const AppBarTheme(
         centerTitle: false,
         elevation: 0,

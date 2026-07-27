@@ -1,7 +1,7 @@
 name: bat_talk
 description: End-to-end encrypted chat application with Signal Protocol
 publish_to: 'none'
-version: 1.6.1+2
+version: 1.6.2+15
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -86,13 +86,10 @@ flutter:
     - assets/icon/
     - assets/sounds/
 
-  # 声呐皮肤（SkinKind.sonar）字体：IBM Plex 打包离线使用。
-  # 拉丁/数字走 Plex；中文由各主题的 fontFamilyFallback 交回系统 PingFang。
+  # 声呐皮肤（SkinKind.sonar）机器信息字体：IBM Plex Mono，打包离线。
+  # 只用于时间/时长/人数/安全码等纯数字/拉丁；正文与 CJK/emoji 走系统默认字体，
+  # 避免自定义正文字体导致日文假名/emoji 缺字。
   fonts:
-    - family: IBM Plex Sans
-      fonts:
-        # 可变字体（wght 轴），Flutter 依 fontWeight 映射到 400/500/600。
-        - asset: assets/fonts/IBMPlexSans-Variable.ttf
     - family: IBM Plex Mono
       fonts:
         - asset: assets/fonts/IBMPlexMono-Regular.ttf
