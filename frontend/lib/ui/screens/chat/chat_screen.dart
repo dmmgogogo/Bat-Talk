@@ -1563,6 +1563,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         body: AppSkin.background(
           child: Column(
             children: [
+              // 声呐皮肤：全新会话（尚无 conversationId）也显示加密状态行。
+              if (isSonarSkin(context))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+                  child: EncryptionHairline(
+                    text: text
+                        .t('sonar_chat_e2ee')
+                        .replaceAll('{name}', widget.contactName),
+                    showWaveform: true,
+                    waveformSeed: 'chat-${widget.contactId}',
+                  ),
+                ),
               Expanded(
                 child: GestureDetector(
                   onTap: _dismissInputUi,
