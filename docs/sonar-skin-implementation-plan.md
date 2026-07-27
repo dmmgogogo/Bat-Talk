@@ -96,6 +96,11 @@
 - **日文假名缺字修复**（`fa4f551`）：sonar 正文改用系统默认字体。原方案用
   PingFang SC / Hiragino Sans GB 作 fallback（均为中文字体、无假名），导致
   「メッセージ」等假名变 `?`。IBM Plex Mono 仍保留给时间/数字。
+- **头像不显示修复**（`981aa5a`）：自造的 `SkinAvatar` 漏了图片头像能力，导致 sonar 下
+  个人/好友/私聊/群组头像全部丢失。已加 `avatarUrl` 参数并补齐全部调用点，统一走
+  `AppConfig.resolveFileUrl`。真机验证通过。
+- **真机（iPhone Xs / iOS 18.7.9）验收全部通过**：emoji 正常、头像正常、
+  通话页 6 个 SAS 校验 emoji 显示正常。
 - **emoji 豆腐块与本项目无关**：iPhone 17 / iOS 26.3 模拟器上所有 emoji 渲染成 `?`。
   已用 A/B 实验证明（切到改动前的 `005b7c2` 重建仍复现），且 **iPhone Xs 真机
   (iOS 18.7.9) 上 emoji 完全正常**。在该模拟器上不要为此改字体配置。
