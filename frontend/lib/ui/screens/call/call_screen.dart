@@ -468,13 +468,17 @@ class _CallScreenState extends ConsumerState<CallScreen>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.lock_outline, size: 13, color: cs.primary),
+                  Icon(Icons.lock, size: 14, color: cs.primary),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
                       text.t('sonar_call_p2p'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12.5, color: cs.primary),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: cs.primary,
+                      ),
                     ),
                   ),
                 ],
@@ -495,7 +499,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
               style: TextStyle(
                 color: cs.onSurface,
                 fontSize: 25,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 10),
@@ -506,6 +510,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
                 context,
                 fontSize: 30,
                 color: cs.primary,
+                fontWeight: FontWeight.w500,
                 letterSpacing: 3,
               ),
             ),
@@ -664,7 +669,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
           ),
         ),
         const SizedBox(height: 9),
-        Text(label, style: sonarMono(context, fontSize: 10)),
+        Text(label,
+            style: sonarMono(context, fontSize: 10.5, fontWeight: FontWeight.w500)),
       ],
     );
   }
