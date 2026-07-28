@@ -18,6 +18,7 @@ import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
+import '../../widgets/sonar/sonar_search_field.dart';
 
 class ConversationsTab extends ConsumerStatefulWidget {
   const ConversationsTab({super.key});
@@ -504,13 +505,19 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   ),
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.search, color: cs.onSurfaceVariant),
-                onPressed: () => _openConversationSearch(all, text),
-              ),
-              IconButton(
-                icon: Icon(Icons.note_add_outlined, color: cs.onSurfaceVariant),
-                onPressed: () => _showNewChatSheet(text),
+              // 发起聊天：绿色实心圆钮 + 醒目「+」，替代原来低对比的文档图标
+              GestureDetector(
+                onTap: () => _showNewChatSheet(text),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: cs.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.add, size: 24, color: cs.onPrimary),
+                ),
               ),
             ],
           ),
@@ -519,6 +526,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             text: text.t('sonar_all_e2ee'),
             showWaveform: true,
             waveformSeed: 'bat-talk-e2ee',
+          ),
+          const SizedBox(height: 12),
+          // 常驻搜索框（三处共用同一组件，高度/样式一致）
+          SonarSearchField(
+            hintText: text.t('search'),
+            onTap: () => _openConversationSearch(all, text),
           ),
           const SizedBox(height: 12),
           Row(
@@ -741,7 +754,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             final conversations = (sonar && _sonarUnreadOnly)
                 ? sorted.where((c) => c.unreadCount > 0).toList()
                 : sorted;
-            if (sorted.isEmpty) {
+            // 无会话，或「未读」筛选后为空（后者只在 sonar 下可能出现）。
+            if (sorted.isEmpty || conversations.isEmpty) {
               final emptyState = Align(
                 alignment: Alignment.topCenter,
                 child: Padding(
@@ -756,28 +770,35 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.chat_bubble_outline,
-                          size: 80,
+                          sorted.isEmpty
+                              ? Icons.chat_bubble_outline
+                              : Icons.search_off,
+                          size: 44,
                           color: theme.colorScheme.onSurfaceVariant.withValues(
-                            alpha: 0.5,
+                            alpha: 0.4,
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 12),
                         Text(
-                          text.t('empty_conversations'),
+                          sorted.isEmpty
+                              ? text.t('empty_conversations')
+                              : text.t('search_no_results'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          text.t('start_chatting'),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant.withValues(
-                              alpha: 0.7,
+                        if (sorted.isEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            text.t('start_chatting'),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color:
+                                  theme.colorScheme.onSurfaceVariant.withValues(
+                                alpha: 0.7,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),

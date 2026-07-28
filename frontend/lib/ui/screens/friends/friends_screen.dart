@@ -11,6 +11,7 @@ import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
+import '../../widgets/sonar/sonar_search_field.dart';
 
 class FriendsScreen extends ConsumerStatefulWidget {
   const FriendsScreen({super.key});
@@ -27,8 +28,6 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  // 声呐皮肤：顶部 search 图标切换的内联搜索框可见性（仅 sonar 使用）。
-  bool _sonarSearchOpen = false;
 
   @override
   void initState() {
@@ -709,17 +708,6 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
   // ===== 声呐皮肤：好友页头部、标签行、好友/请求/屏蔽行 =====
 
-  /// 切换 sonar 顶部内联搜索框；收起时清空查询，避免列表被隐式过滤。
-  void _toggleSonarSearch() {
-    setState(() {
-      _sonarSearchOpen = !_sonarSearchOpen;
-      if (!_sonarSearchOpen) {
-        _searchController.clear();
-        _searchQuery = '';
-      }
-    });
-  }
-
   /// sonar 头部：32px 大标题 +（搜索/加好友图标）+ 可选搜索框 + 标签行。
   Widget _sonarFriendsHeader(AppText text) {
     final cs = Theme.of(context).colorScheme;
@@ -751,23 +739,15 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 ),
               ),
               IconButton(
-                icon: Icon(
-                  _sonarSearchOpen ? Icons.search_off : Icons.search,
-                  color: cs.onSurfaceVariant,
-                ),
-                onPressed: _toggleSonarSearch,
-              ),
-              IconButton(
                 icon: Icon(Icons.person_add, color: cs.primary),
                 tooltip: text.t('friends_add'),
                 onPressed: () => _showAddFriendDialog(context),
               ),
             ],
           ),
-          if (_sonarSearchOpen) ...[
-            const SizedBox(height: 4),
-            _sonarSearchField(text),
-          ],
+          const SizedBox(height: 6),
+          // 常驻搜索框（与其它皮肤一致）
+          _sonarSearchField(text),
           const SizedBox(height: 14),
           _sonarTabRow(text, friendCount, requestCount),
           const SizedBox(height: 6),
@@ -777,29 +757,16 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   }
 
   Widget _sonarSearchField(AppText text) {
-    final cs = Theme.of(context).colorScheme;
-    return TextField(
+    return SonarSearchField(
+      hintText: text.t('search'),
       controller: _searchController,
-      autofocus: true,
-      style: TextStyle(fontSize: 14, color: cs.onSurface),
+      query: _searchQuery,
       onChanged: (value) =>
           setState(() => _searchQuery = value.trim().toLowerCase()),
-      decoration: InputDecoration(
-        hintText: text.t('search'),
-        isDense: true,
-        prefixIcon: Icon(Icons.search, size: 20, color: cs.onSurfaceVariant),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        suffixIcon: _searchQuery.isNotEmpty
-            ? IconButton(
-                icon: const Icon(Icons.close, size: 18),
-                onPressed: () {
-                  _searchController.clear();
-                  setState(() => _searchQuery = '');
-                },
-              )
-            : null,
-      ),
+      onClear: () {
+        _searchController.clear();
+        setState(() => _searchQuery = '');
+      },
     );
   }
 
@@ -1284,10 +1251,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         children: [
           Icon(
             icon,
-            size: 80,
-            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+            size: 44,
+            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Text(
             message,
             style: theme.textTheme.titleMedium?.copyWith(

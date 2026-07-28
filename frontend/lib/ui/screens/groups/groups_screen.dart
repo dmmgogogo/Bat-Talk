@@ -10,14 +10,32 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
+import '../../widgets/sonar/sonar_search_field.dart';
+import '../../widgets/sonar/skin_avatar.dart';
 import '../../../config/app_config.dart';
 
-class GroupsScreen extends ConsumerWidget {
+class GroupsScreen extends ConsumerStatefulWidget {
   const GroupsScreen({super.key});
-  static const double _tileDividerIndent = 90;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<GroupsScreen> createState() => _GroupsScreenState();
+}
+
+class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+  static const double _tileDividerIndent = 90;
+
+  // 声呐皮肤：群组列表就地搜索（按群名过滤）。
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final groupsAsync = ref.watch(groupListProvider);
     final text = AppText(ref.watch(appLanguageProvider));
     final sonar = isSonarSkin(context);
@@ -43,10 +61,22 @@ class GroupsScreen extends ConsumerWidget {
       ),
       body: AppSkin.background(
         child: groupsAsync.when(
-          data: (groups) {
-            if (groups.isEmpty) {
-              final emptyState = _buildEmptyState(context, text);
-              // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行。
+          data: (allGroups) {
+            // 声呐皮肤支持就地按群名搜索；其它皮肤沿用全量列表。
+            final groups = (sonar && _searchQuery.isNotEmpty)
+                ? allGroups
+                    .where((g) =>
+                        g.groupName.toLowerCase().contains(_searchQuery))
+                    .toList()
+                : allGroups;
+
+            // 无群组，或搜索无匹配结果（后者只在 sonar 下可能出现）。
+            if (allGroups.isEmpty || groups.isEmpty) {
+              final noMatch = allGroups.isNotEmpty;
+              final emptyState = noMatch
+                  ? _buildNoSearchResult(context, text)
+                  : _buildEmptyState(context, text);
+              // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行 + 搜索框。
               if (!sonar) return emptyState;
               return Column(
                 children: [
@@ -245,6 +275,20 @@ class GroupsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 6),
           EncryptionHairline(text: text.t('sonar_groups_e2ee')),
+          const SizedBox(height: 12),
+          // 常驻搜索框（三处共用同一组件，高度/样式一致）
+          SonarSearchField(
+            hintText: text.t('search'),
+            controller: _searchController,
+            query: _searchQuery,
+            onChanged: (value) =>
+                setState(() => _searchQuery = value.trim().toLowerCase()),
+            onClear: () {
+              _searchController.clear();
+              setState(() => _searchQuery = '');
+            },
+          ),
+          const SizedBox(height: 6),
         ],
       ),
     );
@@ -258,8 +302,6 @@ class GroupsScreen extends ConsumerWidget {
     final wsUnread = ref.watch(groupUnreadProvider)[group.id] ?? 0;
     final apiUnread = group.unreadCount ?? 0;
     final totalUnread = apiUnread + wsUnread;
-    final isOwner = group.myRole == GroupRole.owner;
-    final highlight = isOwner || totalUnread > 0;
 
     // 副行「N 位成员」：仅成员数字用等宽族，其余普通。
     final countParts = text.t('groups_people_count').split('{count}');
@@ -284,33 +326,15 @@ class GroupsScreen extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
         child: Row(
           children: [
-            Container(
-              width: 42,
-              height: 42,
-              alignment: Alignment.center,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              // 有群头像则铺满圆角方形，加载失败/无图回落 hub 图标。
-              child: (group.avatar != null && group.avatar!.trim().isNotEmpty)
-                  ? Image.network(
-                      AppConfig.resolveFileUrl(group.avatar!),
-                      width: 42,
-                      height: 42,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Icon(
-                        Icons.hub,
-                        size: 20,
-                        color: highlight ? cs.primary : cs.onSurfaceVariant,
-                      ),
-                    )
-                  : Icon(
-                      Icons.hub,
-                      size: 20,
-                      color: highlight ? cs.primary : cs.onSurfaceVariant,
-                    ),
+            // 群头像：有图铺图，无图用 hub 图标 + 按群 seed 取色（不同群颜色不同）。
+            SkinAvatar(
+              seed: 'group-${group.id}-${group.groupName}',
+              label: group.groupName.isNotEmpty
+                  ? group.groupName[0].toUpperCase()
+                  : '#',
+              size: 42,
+              icon: Icons.hub,
+              avatarUrl: group.avatar,
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -383,6 +407,38 @@ class GroupsScreen extends ConsumerWidget {
   }
 
   /// 空状态
+  /// 搜索无匹配结果（有群但过滤后为空）——避免只剩一片空白。
+  Widget _buildNoSearchResult(BuildContext context, AppText text) {
+    final theme = Theme.of(context);
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 96),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          decoration: AppSkin.panelDecoration(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.search_off,
+                size: 44,
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                text.t('search_no_results'),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEmptyState(BuildContext context, AppText text) {
     final theme = Theme.of(context);
 
@@ -398,10 +454,10 @@ class GroupsScreen extends ConsumerWidget {
             children: [
               Icon(
                 Icons.groups_outlined,
-                size: 80,
-                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                size: 44,
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               Text(
                 text.t('groups_empty'),
                 style: theme.textTheme.titleMedium?.copyWith(
