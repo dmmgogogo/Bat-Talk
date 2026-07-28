@@ -7,6 +7,7 @@ import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
+import '../utils/sas_emoji.dart';
 import '../config/app_config.dart';
 import 'key_service.dart';
 
@@ -453,6 +454,29 @@ class SignalProtocolService {
     await _saveSessionKey(contactUserId, contactDeviceId, sessionKey);
 
     return sessionKey;
+  }
+
+  /// 安全校验短码（SAS）：从两端相同的 session_key 派生一串校验 emoji。
+  ///
+  /// 两端各自本地计算，显示一致 → 双方的密钥协商未被中间人替换（可当面/口头核对）。
+  /// 域分隔：digest = SHA-256("BatTalk-SAS-v1" ‖ session_key)——不直接裸哈希加密密钥；
+  /// 原始 session_key 只在本方法内使用、不外泄，仅返回派生出的 emoji（单向、不可逆）。
+  /// 取不到共享密钥（如离线且无缓存）时返回 null。
+  Future<List<String>?> verificationEmoji(
+    int contactUserId, {
+    String? contactDeviceId,
+    int count = 6,
+  }) async {
+    try {
+      final deviceId = contactDeviceId ?? AppConfig.defaultDeviceId;
+      final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
+      final input = <int>[...utf8.encode('BatTalk-SAS-v1'), ...sessionKey];
+      final digest = crypto.sha256.convert(input).bytes;
+      return sasEmojiFromDigest(digest, count: count);
+    } catch (e) {
+      _logger.w('SAS 校验 emoji 派生失败: $e');
+      return null;
+    }
   }
 
   /// 执行标准 X25519 ECDH 密钥交换

@@ -2,9 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"secure-chat/conf"
-	"secure-chat/utils"
 	"slices"
 	"strings"
 
@@ -25,7 +25,7 @@ type BaseController struct {
 }
 
 func (c *BaseController) Prepare() {
-	// accept-language = zh-CN, zh-SG, zh-HK, en-US, en-GB 等，默认zh
+	// accept-language = zh-CN, zh-SG, zh-HK, en-US, en-GB, ja-JP 等，默认zh
 	// ⚠️ 必须先设置语言，否则 Error() 方法中的 c.Tr() 无法正确翻译
 	acceptLanguage := c.Ctx.Input.Header("Accept-Language")
 	c.Lang = "zh" // 默认中文
@@ -36,11 +36,13 @@ func (c *BaseController) Prepare() {
 		firstLang = strings.Split(firstLang, ";")[0]
 		firstLang = strings.TrimSpace(firstLang)
 
-		// 判断语言类型：所有 zh-* 归为 zh，所有 en-* 归为 en
+		// 判断语言类型：所有 zh-* 归为 zh，所有 en-* 归为 en，所有 ja-* 归为 ja
 		if strings.HasPrefix(firstLang, "zh") {
 			c.Lang = "zh"
 		} else if strings.HasPrefix(firstLang, "en") {
 			c.Lang = "en"
+		} else if strings.HasPrefix(firstLang, "ja") {
+			c.Lang = "ja"
 		}
 	}
 	logs.Debug("[BaseController][Prepare] acceptLanguage: %s, Lang: %s", acceptLanguage, c.Lang)
@@ -67,17 +69,17 @@ func (c *BaseController) Prepare() {
 		return
 	}
 
-	// 解析 Token
-	claims, err := utils.ParseToken(tokenString)
+	// 完整校验 Token：解析 + 登出黑名单 + token_version（与 WebSocket 入口共用同一套逻辑）
+	claims, err := ValidateTokenFully(tokenString)
 	if err != nil {
-		logs.Error("[BaseController] Token 解析失败: %v", err)
-		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
-		return
-	}
-
-	// 已登出（在黑名单）的 token 拒绝——只影响主动登出过的 token，未登出的老 token 照常有效
-	if utils.IsTokenBlacklisted(tokenString) {
-		logs.Warn("[BaseController] Token 已登出（黑名单）")
+		switch {
+		case errors.Is(err, ErrTokenBlacklisted):
+			logs.Warn("[BaseController] Token 已登出（黑名单）")
+		case errors.Is(err, ErrTokenVersionMismatch):
+			logs.Warn("[BaseController] %v", err) // 错误信息中已带 userID
+		default:
+			logs.Error("[BaseController] Token 解析失败: %v", err)
+		}
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
 	}

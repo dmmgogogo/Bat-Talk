@@ -137,7 +137,7 @@ func initUploadSecurityHeaders() {
 
 // 初始化多语言
 func initLocales() {
-	langs := []string{"zh", "en"}
+	langs := []string{"zh", "en", "ja"}
 	for _, lang := range langs {
 		logs.Trace("Loading language: " + lang)
 		if err := i18n.SetMessage(lang, "conf/"+"locale_"+lang+".ini"); err != nil {

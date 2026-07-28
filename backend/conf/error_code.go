@@ -51,6 +51,12 @@ const (
 	CONTACT_NOT_FOUND       int64 = 2601 // 好友不存在
 	CONTACT_ALREADY_EXISTS  int64 = 2602 // 已是好友
 	CONTACT_REQUEST_PENDING int64 = 2603 // 好友请求待处理
+
+	// 密码相关 2700-2799
+	PASSWORD_NOT_SET   int64 = 2701 // 账号未设置密码
+	PASSWORD_INCORRECT int64 = 2702 // 手机号或密码错误
+	PASSWORD_WEAK      int64 = 2703 // 密码强度不足
+	PASSWORD_REQUIRED  int64 = 2704 // 未提供密码
 )
 
 // NonLoginPathsBackend 无需登录的后端路径

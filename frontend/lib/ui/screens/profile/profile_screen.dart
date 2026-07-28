@@ -17,7 +17,12 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/theme_skin_provider.dart';
 import '../../widgets/debug_tap_to_reveal.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/sonar/safety_waveform.dart';
+import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
+import '../help/help_feedback_screen.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -53,29 +58,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final supportColor = _supportActionColor(theme);
     final profileAsync = ref.watch(userProfileProvider);
     final currentSkin = ref.watch(appThemeSkinProvider);
     final currentLanguage = ref.watch(appLanguageProvider);
     final text = AppText(currentLanguage);
 
+    // 声呐皮肤：无 AppBar，内联大标题 + 结构化「我的」布局。早返回以保证其它皮肤原样。
+    if (isSonarSkin(context)) {
+      return _buildSonarProfile(
+          theme, profileAsync, currentSkin, currentLanguage, text);
+    }
+
     return Scaffold(
-      appBar: AppBar(
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: _ThanksActionButton(
-              supportColor: supportColor,
-              label: text.t('thanks'),
-              onPressed: () {
-                final profile = profileAsync.valueOrNull;
-                if (profile == null) return;
-                _showSupportSheet(profile, text);
-              },
-            ),
-          ),
-        ],
-      ),
       body: AppSkin.background(
         child: profileAsync.when(
           data: (profile) {
@@ -86,7 +80,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             return RefreshIndicator(
               onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                padding: EdgeInsets.fromLTRB(
+                    16, MediaQuery.paddingOf(context).top + 12, 16, 100),
                 children: [
                   // 头像区域
                   _buildAvatarSection(profile, theme, text),
@@ -126,6 +121,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         label: text.t('phone'),
                         value: _maskPhoneNumber(profile.phoneNumber),
                         theme: theme,
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.lock_outline,
+                        label: text.t('login_password_label'),
+                        value: '••••••••',
+                        theme: theme,
+                        onTap: _openChangePassword,
+                        trailingLabel: text.t('change_password_title'),
                       ),
                     ],
                   ),
@@ -177,6 +180,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         value: profile.notificationPreview,
                         theme: theme,
                         onChanged: (val) => _toggleNotificationPreview(val),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 帮助与反馈（官方账号入口）
+                  _buildInfoCard(
+                    title: '',
+                    children: [
+                      _buildInfoTile(
+                        icon: Icons.help_outline,
+                        label: text.t('section_support'),
+                        value: text.t('help_feedback'),
+                        theme: theme,
+                        onTap: _openHelpFeedback,
                       ),
                     ],
                   ),
@@ -238,6 +256,492 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  // ===== 声呐皮肤：结构化「我的」屏 =====
+
+  /// 声呐皮肤下的整屏骨架（无 AppBar，底栏由 home 提供）。
+  Widget _buildSonarProfile(
+    ThemeData theme,
+    AsyncValue<UserProfile?> profileAsync,
+    AppThemeSkin currentSkin,
+    AppLanguage currentLanguage,
+    AppText text,
+  ) {
+    return Scaffold(
+      body: profileAsync.when(
+        data: (profile) {
+          if (profile == null) {
+            return Center(child: Text(text.t('not_logged_in')));
+          }
+          return RefreshIndicator(
+            onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
+            child: _sonarProfileBody(
+                profile, theme, currentSkin, currentLanguage, text),
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline, size: 64, color: Colors.red),
+              const SizedBox(height: 16),
+              Text('${text.t('load_failed')}: $error'),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () =>
+                    ref.read(userProfileProvider.notifier).refresh(),
+                child: Text(text.t('retry')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 声呐皮肤「我的」内容：大标题、资料头、身份波形、设置列表、退出、版本号。
+  Widget _sonarProfileBody(
+    UserProfile profile,
+    ThemeData theme,
+    AppThemeSkin currentSkin,
+    AppLanguage currentLanguage,
+    AppText text,
+  ) {
+    final cs = theme.colorScheme;
+    // 头像/波形种子用稳定身份标识（用户名），非任何安全值。
+    final seed = profile.username;
+    final monogram = profile.displayName.isNotEmpty
+        ? profile.displayName[0].toUpperCase()
+        : 'U';
+
+    return ListView(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + 110,
+      ),
+      children: [
+        // 顶部：只留右上角编辑圆钮（不放页面标题，把空间让给居中的资料头）
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+              24, MediaQuery.paddingOf(context).top + 10, 16, 0),
+          child: Row(
+            children: [
+              const Spacer(),
+              _sonarRoundIconButton(
+                Icons.edit_outlined,
+                () => _editNickname(profile.nickname, text),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        // 资料头：大圆头像 + 昵称(+ 心情 emoji) + 「手机号 · @handle」，整体居中（对齐 Telegram）
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Column(
+              children: [
+                GestureDetector(
+                  onTap: _showAvatarActionSheet,
+                  child: SkinAvatar(
+                    seed: seed,
+                    label: monogram,
+                    size: 96,
+                    avatarUrl: profile.avatarUrl,
+                    echoRing: true,
+                    circle: true,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        profile.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.4,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (profile.emojiStatus.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Text(profile.emojiStatus,
+                          style: const TextStyle(fontSize: 20)),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  // 手机号已在这里展示，账号分组内不再重复列一行；
+                  // 未绑定手机号时只留 @handle，不留空的分隔点。
+                  _sonarIdentityLine(profile),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: sonarMono(context, fontSize: 13, color: cs.primary),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        // 赞助入口：整条醒目卡片（免费项目靠赞助维持，需要高可见度）
+        _sonarSupportCard(profile, theme, text),
+        const SizedBox(height: 18),
+        Divider(height: 1, thickness: 1, color: theme.dividerColor),
+        const SizedBox(height: 20),
+        // 身份波形区：指纹图标 + 标题 + 波形 + 提示（装饰性身份标记，非安全校验；不显示编造 hex）
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.fingerprint, size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    text.t('sonar_my_safety_code'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: cs.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SafetyWaveform(seed: seed, color: cs.primary, height: 46),
+              const SizedBox(height: 14),
+              Text(
+                text.t('sonar_safety_hint'),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.7,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        // 设置列表按语义分组，每组包成带边框的圆角区块（iOS inset grouped 风格）
+        _sonarSection(text.t('section_account'), [
+          _sonarSettingRow(
+            icon: Icons.emoji_emotions_outlined,
+            label: text.t('emoji_status'),
+            value: profile.emojiStatus.isNotEmpty
+                ? profile.emojiStatus
+                : text.t('emoji_status_hint'),
+            onTap: () => _showEmojiPicker(profile, text),
+          ),
+          _sonarSettingRow(
+            icon: Icons.calendar_today,
+            label: text.t('register_time'),
+            value: _formatDate(profile.createdAt),
+          ),
+          _sonarSettingRow(
+            icon: Icons.access_time,
+            label: text.t('last_login'),
+            value: profile.lastLoginAt > 0
+                ? _formatDate(profile.lastLoginAt)
+                : text.t('never_logged_in'),
+          ),
+          _sonarSettingRow(
+            icon: Icons.lock_outline,
+            label: text.t('login_password_label'),
+            value: '••••••••',
+            onTap: _openChangePassword,
+          ),
+        ]),
+        const SizedBox(height: 22),
+        _sonarSection(text.t('section_preferences'), [
+          _sonarSettingRow(
+            icon: Icons.palette_outlined,
+            label: text.t('theme_style'),
+            value: _skinLabel(currentSkin, text),
+            onTap: () => _showSkinPicker(currentSkin, text),
+          ),
+          _sonarSettingRow(
+            icon: Icons.translate,
+            label: text.t('language_settings'),
+            value: _languageLabel(currentLanguage, text),
+            onTap: () => _showLanguagePicker(currentLanguage),
+          ),
+          _sonarSettingRow(
+            icon: Icons.visibility_outlined,
+            label: text.t('notification_preview'),
+            trailing: Switch.adaptive(
+              value: profile.notificationPreview,
+              onChanged: _toggleNotificationPreview,
+            ),
+          ),
+        ]),
+        const SizedBox(height: 22),
+        _sonarSection(text.t('section_support'), [
+          _sonarSettingRow(
+            icon: Icons.bolt,
+            label: text.t('support_me'),
+            onTap: () => _showSupportSheet(profile, text),
+          ),
+          _sonarSettingRow(
+            icon: Icons.help_outline,
+            label: text.t('help_feedback'),
+            onTap: _openHelpFeedback,
+          ),
+        ]),
+        const SizedBox(height: 28),
+        // 退出登录（居中，muted）
+        Center(
+          child: TextButton.icon(
+            onPressed: _handleLogout,
+            icon: Icon(Icons.logout, size: 18, color: cs.onSurfaceVariant),
+            label: Text(
+              text.t('logout'),
+              style: TextStyle(color: cs.onSurfaceVariant),
+            ),
+          ),
+        ),
+        // 删除账号：低强调入口（与其它皮肤保持一致，满足可删号合规要求）。
+        Center(
+          child: TextButton(
+            onPressed: () => _handleDeleteAccount(text),
+            child: Text(
+              text.t('delete_account'),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: cs.error.withValues(alpha: 0.8),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        // 版本号（点击 10 次打开调试日志）
+        Center(
+          child: DebugTapToReveal(
+            requiredTaps: 10,
+            showCountdownHint: false,
+            onUnlocked: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const DebugLogScreen()),
+              );
+            },
+            child: Text(
+              '${AppConfig.appName} v${AppConfig.appVersion}',
+              style: sonarMono(
+                context,
+                fontSize: 11,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  /// 声呐皮肤圆形图标按钮（标题行右上角用）。
+  Widget _sonarRoundIconButton(IconData icon, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surfaceContainerHighest,
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(9),
+          child: Icon(icon, size: 20, color: cs.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+
+  /// 资料头副行：「手机号 · @用户名」，未绑定手机号时只显示 @用户名。
+  String _sonarIdentityLine(UserProfile profile) {
+    final phone = _maskPhoneNumber(profile.phoneNumber).trim();
+    final handle = '@${profile.username}';
+    return phone.isEmpty ? handle : '$phone · $handle';
+  }
+
+  /// 声呐皮肤设置分组：小字标题 + 带边框的圆角区块，块内行之间用内缩分隔线。
+  Widget _sonarSection(String label, List<Widget> rows) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(30, 0, 30, 8),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.6,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: theme.dividerColor),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                // 分隔线从文案处起（左缩 = 行内边距 16 + 图标 20 + 间距 16）
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 52,
+                    color: theme.dividerColor,
+                  ),
+                rows[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 声呐皮肤赞助卡片：整条高亮入口。已赞助者展示等级徽章，其余展示副标 + chevron。
+  Widget _sonarSupportCard(
+      UserProfile profile, ThemeData theme, AppText text) {
+    final cs = theme.colorScheme;
+    final supportLevel = _resolveSupportLevel(profile);
+    final isSupporter = profile.isSupporter && supportLevel > 0;
+
+    return Padding(
+      // 与下方设置分组卡片同宽对齐
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: InkWell(
+        onTap: () => _showSupportSheet(profile, text),
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            color: cs.primary.withValues(alpha: 0.08),
+            border: Border.all(
+              color: cs.primary.withValues(alpha: 0.30),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.bolt, size: 18, color: cs.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isSupporter
+                          ? _supportLevelName(supportLevel, text)
+                          : text.t('support_me'),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: cs.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      text.t('support_card_subtitle'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.3,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (isSupporter)
+                _AnimatedSupportBadge(level: supportLevel)
+              else
+                Icon(Icons.chevron_right,
+                    size: 18, color: cs.primary.withValues(alpha: 0.7)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openHelpFeedback() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const HelpFeedbackScreen()),
+    );
+  }
+
+  /// 声呐皮肤紧凑设置行：图标 + 标题 + 右值/开关 + chevron。
+  /// 行间分隔线与外框由 [_sonarSection] 负责。
+  Widget _sonarSettingRow({
+    required IconData icon,
+    required String label,
+    String? value,
+    VoidCallback? onTap,
+    Widget? trailing,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: cs.onSurfaceVariant),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(fontSize: 14.5, color: cs.onSurface),
+              ),
+            ),
+            if (value != null) ...[
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+            if (trailing != null) trailing,
+            if (onTap != null && trailing == null) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_right,
+                  size: 18,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
+            ],
+          ],
         ),
       ),
     );
@@ -676,6 +1180,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  /// 打开修改密码页（非强制，可返回，需验证当前密码）
+  void _openChangePassword() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const SetPasswordScreen(isForced: false),
+      ),
+    );
+  }
+
   String _skinLabel(AppThemeSkin skin, AppText text) {
     switch (skin) {
       case AppThemeSkin.modernBusiness:
@@ -684,16 +1197,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         return text.t('theme_cream');
       case AppThemeSkin.graphitePurple:
         return text.t('theme_graphite_purple');
+      case AppThemeSkin.sonar:
+        return text.t('theme_sonar');
+      case AppThemeSkin.sonarWarm:
+        return text.t('theme_sonar_warm');
+      case AppThemeSkin.sonarMidnight:
+        return text.t('theme_sonar_midnight');
     }
   }
 
   Future<void> _showSkinPicker(AppThemeSkin currentSkin, AppText text) async {
     final result = await showModalBottomSheet<AppThemeSkin>(
       context: context,
+      // 6 个皮肤选项，放大字体时默认高度会被撑爆，故允许滚动。
+      isScrollControlled: true,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
             RadioListTile<AppThemeSkin>(
               value: AppThemeSkin.modernBusiness,
               groupValue: currentSkin,
@@ -712,7 +1234,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               title: Text(text.t('theme_graphite_purple')),
               onChanged: (value) => Navigator.pop(context, value),
             ),
-          ],
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.sonar,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_sonar')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.sonarWarm,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_sonar_warm')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            RadioListTile<AppThemeSkin>(
+              value: AppThemeSkin.sonarMidnight,
+              groupValue: currentSkin,
+              title: Text(text.t('theme_sonar_midnight')),
+              onChanged: (value) => Navigator.pop(context, value),
+            ),
+            ],
+          ),
         ),
       ),
     );
@@ -1034,13 +1575,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  Color _supportActionColor(ThemeData theme) {
-    if (theme.brightness == Brightness.dark) {
-      return const Color(0xFFFFD36A);
-    }
-    return const Color(0xFFC7921E);
-  }
-
   double _nearestSupportAmount(double amount) {
     var nearest = _supportAmounts.first;
     var minDiff = (amount - nearest).abs();
@@ -1325,48 +1859,6 @@ class _AnimatedSupportBadge extends StatefulWidget {
 
   @override
   State<_AnimatedSupportBadge> createState() => _AnimatedSupportBadgeState();
-}
-
-class _ThanksActionButton extends StatelessWidget {
-  final Color supportColor;
-  final String label;
-  final VoidCallback onPressed;
-
-  const _ThanksActionButton({
-    required this.supportColor,
-    required this.label,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return TextButton.icon(
-      style: TextButton.styleFrom(
-        foregroundColor: const Color(0xFFFF6B8F),
-        backgroundColor: const Color(0xFFFF2D55).withValues(alpha: 0.18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: const Color(0xFFFF2D55).withValues(alpha: 0.65),
-          ),
-        ),
-      ),
-      onPressed: onPressed,
-      icon: const Icon(
-        Icons.volunteer_activism_outlined,
-        size: 18,
-        color: Color(0xFFFF6B8F),
-      ),
-      label: Text(
-        label,
-        style: theme.textTheme.labelLarge?.copyWith(
-          fontWeight: FontWeight.w800,
-          color: const Color(0xFFFF6B8F),
-        ),
-      ),
-    );
-  }
 }
 
 class _AnimatedSupportBadgeState extends State<_AnimatedSupportBadge>

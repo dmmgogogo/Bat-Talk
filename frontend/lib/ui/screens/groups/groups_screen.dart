@@ -8,19 +8,43 @@ import 'create_group_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/encryption_hairline.dart';
+import '../../widgets/sonar/sonar_search_field.dart';
+import '../../widgets/sonar/skin_avatar.dart';
 import '../../../config/app_config.dart';
 
-class GroupsScreen extends ConsumerWidget {
+class GroupsScreen extends ConsumerStatefulWidget {
   const GroupsScreen({super.key});
-  static const double _tileDividerIndent = 90;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<GroupsScreen> createState() => _GroupsScreenState();
+}
+
+class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+  static const double _tileDividerIndent = 90;
+
+  // 声呐皮肤：群组列表就地搜索（按群名过滤）。
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final groupsAsync = ref.watch(groupListProvider);
     final text = AppText(ref.watch(appLanguageProvider));
+    final sonar = isSonarSkin(context);
 
     return Scaffold(
-      appBar: AppBar(
+      // 声呐皮肤用内联 32px 大标题 + 头部图标，去掉标准 AppBar。
+      appBar: sonar
+          ? null
+          : AppBar(
         title: Text(text.t('groups_title')),
         actions: [
           IconButton(
@@ -37,27 +61,59 @@ class GroupsScreen extends ConsumerWidget {
       ),
       body: AppSkin.background(
         child: groupsAsync.when(
-          data: (groups) {
-            if (groups.isEmpty) {
-              return _buildEmptyState(context, text);
+          data: (allGroups) {
+            // 声呐皮肤支持就地按群名搜索；其它皮肤沿用全量列表。
+            final groups = (sonar && _searchQuery.isNotEmpty)
+                ? allGroups
+                    .where((g) =>
+                        g.groupName.toLowerCase().contains(_searchQuery))
+                    .toList()
+                : allGroups;
+
+            // 无群组，或搜索无匹配结果（后者只在 sonar 下可能出现）。
+            if (allGroups.isEmpty || groups.isEmpty) {
+              final noMatch = allGroups.isNotEmpty;
+              final emptyState = noMatch
+                  ? _buildNoSearchResult(context, text)
+                  : _buildEmptyState(context, text);
+              // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行 + 搜索框。
+              if (!sonar) return emptyState;
+              return Column(
+                children: [
+                  _sonarGroupsHeader(context, ref, text),
+                  Expanded(child: emptyState),
+                ],
+              );
             }
 
-            return RefreshIndicator(
+            final listView = RefreshIndicator(
               onRefresh: () => ref.read(groupListProvider.notifier).refresh(),
               child: ListView.separated(
                 itemCount: groups.length,
-                padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
-                separatorBuilder: (_, __) => Divider(
-                  height: 1,
-                  indent: _tileDividerIndent,
-                  endIndent: 16,
-                  color: Theme.of(context)
-                      .colorScheme
-                      .outlineVariant
-                      .withValues(alpha: 0.45),
-                ),
+                padding:
+                    EdgeInsets.fromLTRB(0, sonar ? 4 : 8, 0, sonar ? 120 : 88),
+                separatorBuilder: (_, __) => sonar
+                    ? Divider(
+                        height: 1,
+                        thickness: 1,
+                        indent: 24,
+                        endIndent: 24,
+                        color: Theme.of(context).dividerColor,
+                      )
+                    : Divider(
+                        height: 1,
+                        indent: _tileDividerIndent,
+                        endIndent: 16,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outlineVariant
+                            .withValues(alpha: 0.45),
+                      ),
                 itemBuilder: (context, index) {
                   final group = groups[index];
+                  if (sonar) {
+                    return _sonarGroupTile(context, ref, group, text);
+                  }
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -76,6 +132,14 @@ class GroupsScreen extends ConsumerWidget {
                   );
                 },
               ),
+            );
+
+            if (!sonar) return listView;
+            return Column(
+              children: [
+                _sonarGroupsHeader(context, ref, text),
+                Expanded(child: listView),
+              ],
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -172,7 +236,209 @@ class GroupsScreen extends ConsumerWidget {
     );
   }
 
+  // ===== 声呐皮肤：群组列表头部与群组行 =====
+
+  /// 声呐皮肤头部：32px 大标题 +（加入群 / 新建群）图标 + 加密常驻行。
+  Widget _sonarGroupsHeader(
+      BuildContext context, WidgetRef ref, AppText text) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  text.t('groups_title'),
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.9,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: Icon(Icons.add_link_rounded, color: cs.onSurfaceVariant),
+                onPressed: () => _showSearchDialog(context, ref),
+                tooltip: text.t('groups_join_title'),
+              ),
+              IconButton(
+                icon: Icon(Icons.group_add, color: cs.primary),
+                onPressed: () => _navigateToCreateGroup(context),
+                tooltip: text.t('groups_create'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          EncryptionHairline(text: text.t('sonar_groups_e2ee')),
+          const SizedBox(height: 12),
+          // 常驻搜索框（三处共用同一组件，高度/样式一致）
+          SonarSearchField(
+            hintText: text.t('search'),
+            controller: _searchController,
+            query: _searchQuery,
+            onChanged: (value) =>
+                setState(() => _searchQuery = value.trim().toLowerCase()),
+            onClear: () {
+              _searchController.clear();
+              setState(() => _searchQuery = '');
+            },
+          ),
+          const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+
+  /// 声呐皮肤群组行：方形 hub 图标块 + 群名/未读 + 成员数副行。
+  Widget _sonarGroupTile(
+      BuildContext context, WidgetRef ref, Group group, AppText text) {
+    final cs = Theme.of(context).colorScheme;
+    // 合并 API 未读数 和 WebSocket 本地未读数（与非 sonar 行为一致）
+    final wsUnread = ref.watch(groupUnreadProvider)[group.id] ?? 0;
+    final apiUnread = group.unreadCount ?? 0;
+    final totalUnread = apiUnread + wsUnread;
+
+    // 副行「N 位成员」：仅成员数字用等宽族，其余普通。
+    final countParts = text.t('groups_people_count').split('{count}');
+    final subtitleStyle = TextStyle(
+      fontSize: 13,
+      height: 1.5,
+      color: cs.onSurfaceVariant,
+    );
+
+    return InkWell(
+      onTap: () {
+        // 清除该群组的本地未读数
+        ref.read(groupUnreadProvider.notifier).clear(group.id);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => GroupChatScreen(groupId: group.id),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+        child: Row(
+          children: [
+            // 群头像：有图铺图，无图用 hub 图标 + 按群 seed 取色（不同群颜色不同）。
+            SkinAvatar(
+              seed: 'group-${group.id}-${group.groupName}',
+              label: group.groupName.isNotEmpty
+                  ? group.groupName[0].toUpperCase()
+                  : '#',
+              size: 42,
+              icon: Icons.hub,
+              avatarUrl: group.avatar,
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          group.groupName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: -0.1,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+                      if (group.isPrivate) ...[
+                        const SizedBox(width: 6),
+                        Icon(Icons.lock, size: 13, color: cs.onSurfaceVariant),
+                      ],
+                      if (totalUnread > 0) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: cs.primary,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          totalUnread > 99 ? '99+' : '$totalUnread',
+                          style: sonarMono(context,
+                              fontSize: 11, color: cs.primary),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (countParts.isNotEmpty && countParts.first.isNotEmpty)
+                          TextSpan(text: countParts.first),
+                        TextSpan(
+                          text: '${group.memberCount}',
+                          style: sonarMono(context,
+                              fontSize: 13, color: cs.onSurfaceVariant),
+                        ),
+                        if (countParts.length > 1) TextSpan(text: countParts[1]),
+                        if (group.myRole != null)
+                          TextSpan(text: ' • ${group.myRole!.displayName}'),
+                      ],
+                    ),
+                    style: subtitleStyle,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// 空状态
+  /// 搜索无匹配结果（有群但过滤后为空）——避免只剩一片空白。
+  Widget _buildNoSearchResult(BuildContext context, AppText text) {
+    final theme = Theme.of(context);
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 96),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          decoration: AppSkin.panelDecoration(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.search_off,
+                size: 44,
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                text.t('search_no_results'),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEmptyState(BuildContext context, AppText text) {
     final theme = Theme.of(context);
 
@@ -188,10 +454,10 @@ class GroupsScreen extends ConsumerWidget {
             children: [
               Icon(
                 Icons.groups_outlined,
-                size: 80,
-                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                size: 44,
+                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               Text(
                 text.t('groups_empty'),
                 style: theme.textTheme.titleMedium?.copyWith(

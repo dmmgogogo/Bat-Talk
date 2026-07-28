@@ -1,6 +1,29 @@
 package api
 
-import "testing"
+import (
+	"testing"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+// TestDummyPasswordHash 守住登录接口抹平时序侧信道的前提：
+// dummyPasswordHash 必须是 cost 与 utils.HashPassword 一致（DefaultCost=10）的合法 bcrypt hash，
+// 否则 Login() 里"用户不存在"分支的耗时补齐会失效（cost 不同 → 耗时不同 → 手机号可被枚举）。
+func TestDummyPasswordHash(t *testing.T) {
+	cost, err := bcrypt.Cost([]byte(dummyPasswordHash))
+	if err != nil {
+		t.Fatalf("dummyPasswordHash 不是合法 bcrypt hash: %v", err)
+	}
+	if cost != bcrypt.DefaultCost {
+		t.Fatalf("dummyPasswordHash cost = %d, want %d（须与 utils.HashPassword 一致）", cost, bcrypt.DefaultCost)
+	}
+	// 不得匹配任何可被用户提交的输入（空串是登录端未带 password 时的实际入参）
+	for _, pwd := range []string{"", "password"} {
+		if bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(pwd)) == nil {
+			t.Fatalf("dummyPasswordHash 匹配上了 %q，必须由随机串生成且不对应任何真实密码", pwd)
+		}
+	}
+}
 
 // TestMaskPhone 验证手机号脱敏：正常11位保留前3后4、短串/空串安全处理。
 func TestMaskPhone(t *testing.T) {

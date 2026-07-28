@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	mrand "math/rand"
@@ -19,6 +20,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/services/websocket"
 	"secure-chat/utils"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -30,6 +32,12 @@ import (
 type AuthController struct {
 	BaseController
 }
+
+// dummyPasswordHash 仅用于抹平登录接口的时序侧信道，不对应任何真实密码。
+// 由一段随机字符串以 bcrypt.DefaultCost（cost=10，与 utils.HashPassword 一致）生成，
+// 源串生成后即丢弃，因此没有任何输入能与它匹配。
+// ⚠️ 用途见 Login() 中 orm.ErrNoRows 分支的注释，不是无用常量，请勿删除。
+const dummyPasswordHash = "$2a$10$B6WWXbQRzp2UMmX6RFdEtu6UfxpP44FqkL2UfHoWbdvHojXeujdO."
 
 func stripAllWhitespaces(s string) string {
 	return strings.Join(strings.Fields(s), "")
@@ -199,6 +207,8 @@ func (c *AuthController) Register() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @Failure 2003 {object} map[string]interface{} "手机号已被注册"
+// @Failure 2703 {object} map[string]interface{} "密码强度不足"
+// @Failure 2704 {object} map[string]interface{} "未提供密码（reject_register_without_password 开启时）"
 // @router /api/v1/auth/verify-sms [post]
 func (c *AuthController) VerifySMS() {
 	var req dto.VerifySMSReq
@@ -239,6 +249,24 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
+	// 密码校验（口算题与用户名校验通过之后）。
+	// 只回错误码不带自定义 msg，由 BaseController 走 i18n 翻译；
+	// ValidatePassword 返回的是中文 error，透传会让英文客户端收到中文文案。
+	withPassword := req.Password != ""
+	if !withPassword {
+		// 过渡期开关：后端必须先于新版客户端上线（否则新版 App 传的 password 会被老后端
+		// 静默忽略，用户以为设了密码其实没有），而后端上线后老客户端注册不带 password。
+		// 开关为 false 时放行，创建无密码账号（客户端后续读到 has_password=false 会弹强制设置密码页）；
+		// 老用户设置率达标后改为 true，恢复"不再产生新的无密码账号"的目标状态。
+		if web.AppConfig.DefaultBool("reject_register_without_password", false) {
+			c.Error(conf.PASSWORD_REQUIRED)
+			return
+		}
+	} else if err := utils.ValidatePassword(req.Password, req.PhoneNumber); err != nil {
+		c.Error(conf.PASSWORD_WEAK)
+		return
+	}
+
 	// 使用 Model 方法检查手机号是否已注册
 	_, err = auth.GetUserByPhoneNumber(req.PhoneNumber)
 	if err == nil {
@@ -254,7 +282,27 @@ func (c *AuthController) VerifySMS() {
 	}
 
 	// 使用 Model 方法创建用户
-	user, err := auth.CreateUser(req.PhoneNumber, req.Username)
+	var user *auth.User
+	if withPassword {
+		// bcrypt 必须放在"手机号/用户名是否已占用"检查之后：它每次约 50ms CPU，
+		// 而 math_token 是无状态 JWT、不绑手机号、有效期内可反复复用，限流又只按手机号分桶（换号即换桶），
+		// 放在前面等于给了攻击者一个可稳定利用的 CPU 放大器（重复请求已注册手机号即可）。
+		// 位置换到这里对外行为不变：ValidatePassword 仍在原位（决定错误返回优先级），
+		// 且它已挡掉 >72 字节，HashPassword 的失败分支实际不可达。
+		passwordHash, hashErr := utils.HashPassword(req.Password)
+		if hashErr != nil {
+			// 注意：此处不得打印 req / req.Password，避免明文密码进日志
+			// 只回错误码不带自定义 msg，与其它密码类错误一致，由 i18n 按客户端语言出文案
+			logs.Error("[VerifySMS] 密码加密失败: %v", hashErr)
+			c.Error(conf.SERVER_ERROR)
+			return
+		}
+		user, err = auth.CreateUser(req.PhoneNumber, req.Username, passwordHash)
+	} else {
+		// 过渡期分支：开关关闭时放行的老客户端，创建无密码账号
+		logs.Info("[VerifySMS] 老客户端无密码注册（过渡期放行）: phone=%s", maskPhone(req.PhoneNumber))
+		user, err = auth.CreateLegacyUserWithoutPassword(req.PhoneNumber, req.Username)
+	}
 	if err != nil {
 		// 并发场景下，依赖数据库唯一约束兜底
 		if auth.IsDuplicatePhoneError(err) {
@@ -277,15 +325,17 @@ func (c *AuthController) VerifySMS() {
 		logs.Warn("[VerifySMS] 更新最后登录时间失败: %v", err)
 	}
 
-	// 生成 token
-	token, _ := utils.GenerateToken(user.ID, "default-device")
-	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device")
+	// 生成 token（新用户 token_version 恒为 0）
+	token, _ := utils.GenerateToken(user.ID, "default-device", user.TokenVersion)
+	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device", user.TokenVersion)
 
 	c.Success(dto.VerifySMSResp{
 		UserID:       user.ID,
 		Token:        token,
 		RefreshToken: refreshToken,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+		// 如实反映：过渡期无密码注册的账号必须返回 false，客户端据此弹强制设置密码页
+		HasPassword: withPassword,
 	})
 }
 
@@ -295,8 +345,9 @@ func (c *AuthController) VerifySMS() {
 // @Param body body dto.LoginReq true "请求参数"
 // @Success 200 {object} dto.LoginResp "登录成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2001 {object} map[string]interface{} "用户不存在"
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
+// @Failure 2701 {object} map[string]interface{} "账号未设置密码（开关开启时）"
+// @Failure 2702 {object} map[string]interface{} "手机号或密码错误（含未注册、未提供密码、密码错误，三者不可区分）"
 // @router /api/v1/auth/login [post]
 func (c *AuthController) Login() {
 	var req dto.LoginReq
@@ -317,6 +368,17 @@ func (c *AuthController) Login() {
 		return
 	}
 
+	// IP 维度兜底限流。手机号桶（上一段）换个号就是新桶，而 math_token 是无状态 JWT、
+	// 不绑手机号、5 分钟内可反复复用：攻击者取一次口算题后轮换伪造手机号，
+	// 就能让每个请求都跑一次 bcrypt（约 50ms CPU，见下方"用户不存在"分支的时序补齐），
+	// 约 20-30 req/s 即可打满一台小 VPS。
+	// ⚠️ 必须放在"用户是否存在"分支之前、对所有请求一视同仁：
+	// 若只对"用户不存在"限流，限流的触发时机本身就成了新的枚举侧信道，防枚举等于白做。
+	if !allowAuthByIP(c.Ctx.Input.IP()) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
+
 	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
 	if err != nil {
 		c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
@@ -329,13 +391,47 @@ func (c *AuthController) Login() {
 
 	user, err := auth.GetUserByPhoneNumber(req.PhoneNumber)
 	if err == orm.ErrNoRows {
-		c.Error(conf.USER_NOT_EXIST, "用户不存在，请先注册")
+		// ⚠️ 这一行不是无用代码，删除会重新引入手机号枚举漏洞，请勿"顺手清理"。
+		// 用户存在且已设密码时下方会跑一次 bcrypt（cost=10，约 50ms）；用户不存在时若直接返回，
+		// 两者的响应耗时差远大于网络抖动，攻击者远程即可稳定判断某手机号是否已注册。
+		// 这里对一个假 hash 跑一次同 cost 的 bcrypt，把耗时补齐。
+		_ = utils.VerifyPassword(dummyPasswordHash, req.Password)
+		// 与密码错误返回完全相同的错误码和文案（都不带自定义 msg），
+		// 避免通过响应差异枚举出哪些手机号已注册
+		c.Error(conf.PASSWORD_INCORRECT)
 		return
 	}
 	if err != nil {
 		logs.Error("[Login] Failed to get user: %v", err)
 		c.Error(conf.SERVER_ERROR)
 		return
+	}
+
+	// 密码校验。password_hash 为空表示老用户尚未设置密码。
+	// 判断一律用 Go 侧 user.PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
+	if user.PasswordHash == "" {
+		// 过渡期开关：为 false 时放行老用户（此时请求里带的 password 无从比对，直接忽略），
+		// 客户端会读到 has_password=false 并弹出强制设置密码页。
+		// 老用户设置率达标后把配置改为 true，开始拒绝无密码账号登录。
+		if web.AppConfig.DefaultBool("reject_login_without_password", false) {
+			c.Error(conf.PASSWORD_NOT_SET)
+			return
+		}
+		logs.Info("[Login] 老用户无密码登录（过渡期放行）: userID=%d", user.ID)
+	} else {
+		// 请求未带 password 时不单独返回 PASSWORD_REQUIRED(2704)：那会让登录接口出现三种可区分的结果
+		// （2702=手机号未注册 / 2704=已注册且已设密码 / 200=已注册但未设密码），
+		// 攻击者只要发一个 password:"" 就能据此枚举出哪些手机号已注册。
+		// 因此空密码不做前置判断，直接交给 VerifyPassword（bcrypt 对空串同样跑满 cost，
+		// 且注册/改密都经 ValidatePassword 强制 >=8 位，不存在能被空串匹配上的 hash），
+		// 与"用户不存在"、"密码错误"三者返回完全一致的 PASSWORD_INCORRECT。
+		// 2704 只保留给注册端（VerifySMS）使用。
+		// 客户端不受影响：登录成功的响应里已带 has_password，无需靠 2704 判断是否已设密码。
+		if !utils.VerifyPassword(user.PasswordHash, req.Password) {
+			logs.Warn("[Login] 密码错误: phone=%s", maskPhone(req.PhoneNumber))
+			c.Error(conf.PASSWORD_INCORRECT)
+			return
+		}
 	}
 
 	// 更新最后登录时间
@@ -346,14 +442,15 @@ func (c *AuthController) Login() {
 	}
 
 	// 生成 token
-	token, _ := utils.GenerateToken(user.ID, "default-device")
-	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device")
+	token, _ := utils.GenerateToken(user.ID, "default-device", user.TokenVersion)
+	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device", user.TokenVersion)
 
 	c.Success(dto.LoginResp{
 		UserID:       user.ID,
 		Token:        token,
 		RefreshToken: refreshToken,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+		HasPassword:  user.PasswordHash != "",
 	})
 }
 
@@ -383,6 +480,18 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
+	// 登出黑名单校验。本端点在 conf.NonLoginPathsBackend 白名单里，
+	// BaseController.Prepare() 直接 return，不会走 ValidateTokenFully，所以必须在这里单独查一次。
+	// 漏掉的话登出功能实质失效，有两层后果：
+	//   1. 登出后旧 refresh token（TTL 180 天）仍能换出全新 access token；
+	//   2. 更直接的绕过——被拉黑的 access token 本身也能 POST 到本端点（两者签名/结构一致），
+	//      换出一个全新的、不在黑名单里的 access token。
+	if utils.IsTokenBlacklisted(req.RefreshToken) {
+		logs.Warn("[RefreshToken] token 已登出（黑名单）: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
+		return
+	}
+
 	// 用户存在性兜底校验
 	user, err := auth.GetUserByID(claims.UserID)
 	if err != nil || user == nil {
@@ -390,7 +499,15 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
-	token, err := utils.GenerateToken(claims.UserID, claims.DeviceID)
+	// refresh-token 在免登录白名单里，不走 BaseController.Prepare() 的 token_version 校验，
+	// 必须在此单独比对，否则改密码后旧 refresh token 仍能换出新 access token。
+	if claims.TokenVersion != user.TokenVersion {
+		logs.Warn("[RefreshToken] refresh token 已失效（密码已修改）: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
+		return
+	}
+
+	token, err := utils.GenerateToken(claims.UserID, claims.DeviceID, user.TokenVersion)
 	if err != nil {
 		logs.Error("[RefreshToken] 生成 token 失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "刷新 token 失败")
@@ -435,6 +552,118 @@ func (c *AuthController) Logout() {
 	c.Success(map[string]interface{}{"message": "已登出"})
 }
 
+// SetPassword 设置或修改登录密码
+// @Title 设置/修改密码
+// @Description 账号未设密码时（老用户）凭 token 直接设置；已有密码时必须校验旧密码
+// @Param body body dto.SetPasswordReq true "请求参数"
+// @Success 200 {object} dto.SetPasswordResp "设置成功，返回新 token"
+// @Failure 400 {object} map[string]interface{} "参数错误"
+// @Failure 401 {object} map[string]interface{} "未授权"
+// @Failure 2702 {object} map[string]interface{} "当前密码错误"
+// @Failure 2703 {object} map[string]interface{} "新密码强度不足"
+// @Failure 2704 {object} map[string]interface{} "未提供密码"
+// @router /api/v1/auth/password [post]
+func (c *AuthController) SetPassword() {
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// ⚠️ 请求体含明文密码，本方法内禁止打印 req（含 jsonx.String(req) / %+v）
+	var req dto.SetPasswordReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	user, err := auth.GetUserByID(userID)
+	if err != nil {
+		logs.Error("[SetPassword] 获取用户失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "获取用户信息失败")
+		return
+	}
+
+	// 已有密码 → 必须校验旧密码；未设密码（老用户首次设置）→ 忽略 old_password，凭 token 直接设置。
+	// 判断一律用 Go 侧 PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
+	if user.PasswordHash != "" {
+		if req.OldPassword == "" {
+			c.Error(conf.PASSWORD_REQUIRED)
+			return
+		}
+		if !utils.VerifyPassword(user.PasswordHash, req.OldPassword) {
+			logs.Warn("[SetPassword] 当前密码错误: userID=%d", userID)
+			c.Error(conf.PASSWORD_INCORRECT)
+			return
+		}
+	}
+
+	if req.NewPassword == "" {
+		c.Error(conf.PASSWORD_REQUIRED)
+		return
+	}
+	// 密码类错误只回错误码不带 msg，由 i18n 按客户端语言出文案
+	// （ValidatePassword 的 error 是中文，透传会让英文客户端收到中文），
+	// 具体不合规原因只记服务端日志，err 文案里不含密码本身。
+	if err := utils.ValidatePassword(req.NewPassword, user.PhoneNumber); err != nil {
+		logs.Warn("[SetPassword] 新密码不合规: userID=%d reason=%v", userID, err)
+		c.Error(conf.PASSWORD_WEAK)
+		return
+	}
+
+	newHash, err := utils.HashPassword(req.NewPassword)
+	if err != nil {
+		logs.Error("[SetPassword] 密码加密失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "设置密码失败")
+		return
+	}
+
+	newTV, err := auth.SetUserPassword(userID, newHash)
+	if err != nil {
+		if errors.Is(err, auth.ErrTokenVersionCacheNotInvalidated) {
+			// 密码与 token_version 已落库，仅缓存没删掉：旧 token 的作废会延迟最多一个缓存 TTL。
+			// 此时不能当作失败——密码已经改了，回滚不了，且返回错误会让用户拿不到新 token。
+			logs.Warn("[SetPassword] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d", userID)
+		} else {
+			logs.Error("[SetPassword] 写入密码失败: userID=%d error=%v", userID, err)
+			c.Error(conf.SERVER_ERROR, "设置密码失败")
+			return
+		}
+	}
+
+	// WebSocket 只在握手时校验 token，已建立的长连接不会复检 token_version，
+	// 因此必须主动断开，否则旧设备已经开着的连接仍能照常收发消息，"踢下线"只生效一半。
+	// 断连是尽力而为：失败只打 warn，不能让已经改好密码的请求失败。
+	if hub := websocket.GetHub(); hub != nil {
+		if closed := hub.DisconnectUser(userID); closed > 0 {
+			logs.Info("[SetPassword] 已断开旧 WebSocket 连接: userID=%d count=%d", userID, closed)
+		}
+	} else {
+		logs.Warn("[SetPassword] WebSocket Hub 未初始化，跳过断开旧连接: userID=%d", userID)
+	}
+
+	// token_version 已自增，当前设备的 token 也一并失效了，必须签发并返回新 token
+	token, err := utils.GenerateToken(userID, "default-device", newTV)
+	if err != nil {
+		logs.Error("[SetPassword] 生成 token 失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "设置密码失败")
+		return
+	}
+	refreshToken, err := utils.GenerateRefreshToken(userID, "default-device", newTV)
+	if err != nil {
+		logs.Error("[SetPassword] 生成 refresh token 失败: userID=%d error=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "设置密码失败")
+		return
+	}
+
+	logs.Info("[SetPassword] 密码设置成功: userID=%d tokenVersion=%d", userID, newTV)
+	c.Success(dto.SetPasswordResp{
+		Token:        token,
+		RefreshToken: refreshToken,
+		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+	})
+}
+
 // GetProfile 获取当前用户信息
 // @Title 获取用户信息
 // @Description 获取当前登录用户的个人信息
@@ -473,6 +702,7 @@ func (c *AuthController) GetProfile() {
 		SupportTotalAmount:  user.SupportTotalAmount,
 		SupportLevel:        user.SupportLevel,
 		NotificationPreview: user.NotificationPreview,
+		HasPassword:         user.PasswordHash != "",
 	})
 }
 
@@ -554,6 +784,7 @@ func (c *AuthController) UpdateProfile() {
 		SupportTotalAmount:  user.SupportTotalAmount,
 		SupportLevel:        user.SupportLevel,
 		NotificationPreview: user.NotificationPreview,
+		HasPassword:         user.PasswordHash != "",
 	})
 }
 

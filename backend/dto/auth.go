@@ -51,6 +51,7 @@ type VerifySMSReq struct {
 	Username    string `json:"username" valid:"Required;MinSize(6);MaxSize(50)"`
 	Answer      int    `json:"answer"`                      // 口算答案
 	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
+	Password    string `json:"password"`                    // 登录密码（注册必填，强度校验在 controller 手写）
 }
 
 // VerifySMSResp 验证短信响应（注册成功）
@@ -58,16 +59,18 @@ type VerifySMSResp struct {
 	UserID       int64  `json:"user_id"`
 	Token        string `json:"token"`
 	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int64  `json:"expires_in"` // 秒
+	ExpiresIn    int64  `json:"expires_in"`   // 秒
+	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，供客户端决定是否弹设置密码页
 }
 
 // ============= 登录 =============
 
-// LoginReq 用户登录请求（口算答案 + math_token）
+// LoginReq 用户登录请求（口算答案 + math_token + 密码）
 type LoginReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required"`
 	Answer      int    `json:"answer"`                      // 口算答案
 	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
+	Password    string `json:"password"`                    // 登录密码（老用户尚未设置密码时可为空）
 }
 
 // LoginResp 用户登录响应
@@ -75,7 +78,8 @@ type LoginResp struct {
 	UserID       int64  `json:"user_id"`
 	Token        string `json:"token"`
 	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int64  `json:"expires_in"` // 秒
+	ExpiresIn    int64  `json:"expires_in"`   // 秒
+	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应弹出设置密码页
 }
 
 // ============= 刷新 Token =============
@@ -89,6 +93,24 @@ type RefreshTokenReq struct {
 type RefreshTokenResp struct {
 	Token     string `json:"token"`
 	ExpiresIn int64  `json:"expires_in"` // 秒
+}
+
+// ============= 设置/修改密码 =============
+
+// SetPasswordReq 设置或修改密码请求
+// 账号尚未设置密码时（老用户首次设置）忽略 OldPassword；已有密码时 OldPassword 必填。
+type SetPasswordReq struct {
+	OldPassword string `json:"old_password"`
+	NewPassword string `json:"new_password"`
+}
+
+// SetPasswordResp 设置密码响应
+// 设置密码会自增 token_version 作废所有旧 token（含当前设备），
+// 因此必须返回新 token，客户端要立即替换本地存储，否则会被踢下线。
+type SetPasswordResp struct {
+	Token        string `json:"token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"` // 秒
 }
 
 // ============= 用户信息 =============
@@ -117,6 +139,7 @@ type UserProfileResp struct {
 	SupportTotalAmount  float64 `json:"support_total_amount"`
 	SupportLevel        int     `json:"support_level"`
 	NotificationPreview bool    `json:"notification_preview"`
+	HasPassword         bool    `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应引导用户设置
 }
 
 // UpdateProfileReq 更新个人资料请求

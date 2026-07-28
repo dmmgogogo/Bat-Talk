@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  App Store 导出配置（1.7.0 实测可用）。
+
+  用自动签名：manual + 写死 provisioningProfile 名的写法在证书轮换后会失效
+  （报 "Provisioning profile ... doesn't include signing certificate"）。
+
+  出包与上传：
+    flutter build ipa --release --export-options-plist=ios/ExportOptions.plist
+    # 导出失败时可用已生成的 archive 重新导出：
+    xcodebuild -exportArchive \
+      -archivePath build/ios/archive/Runner.xcarchive \
+      -exportOptionsPlist ios/ExportOptions.plist \
+      -exportPath build/ios/ipa -allowProvisioningUpdates
+
+    xcrun altool --upload-app -f "build/ios/ipa/Bat Talk.ipa" -t ios \
+      --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+  注意：codesign 首次访问分发私钥需钥匙串授权，否则报 errSecInternalComponent：
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s ~/Library/Keychains/login.keychain-db
+-->
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>destination</key>
+	<string>export</string>
+	<key>teamID</key>
+	<string>YOURTEAMID</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+</dict>
+</plist>

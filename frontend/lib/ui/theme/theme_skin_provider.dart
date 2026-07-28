@@ -6,6 +6,9 @@ enum AppThemeSkin {
   modernBusiness,
   cream,
   graphitePurple,
+  sonar,
+  sonarWarm,
+  sonarMidnight,
 }
 
 class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
@@ -16,14 +19,14 @@ class ThemeSkinNotifier extends StateNotifier<AppThemeSkin> {
   static AppThemeSkin _readInitialSkin() {
     final box = Hive.box(AppConfig.settingsBox);
     final raw = box.get(_skinKey) as String?;
-    // 仅识别当前在用的三套皮肤；老版本已删除的皮肤
+    // 仅识别当前在用的皮肤；老版本已删除的皮肤
     // （classic / darkTech / stellarGray）在持久化中残留时一律降级到默认，
     // 避免读到无效枚举后崩溃。
     for (final skin in AppThemeSkin.values) {
       if (raw == skin.name) return skin;
     }
-    // 首次启动 / 老皮肤降级：默认使用极简商务风
-    return AppThemeSkin.modernBusiness;
+    // 首次启动 / 老皮肤降级：默认使用声呐暖版（浅色）
+    return AppThemeSkin.sonarWarm;
   }
 
   Future<void> setSkin(AppThemeSkin skin) async {

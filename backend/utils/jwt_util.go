@@ -46,21 +46,25 @@ const (
 )
 
 // Claims JWT 声明
+// TokenVersion 对应 users.token_version，改密码后自增以作废旧 token。
+// 改动前签发的老 token 没有 tv 字段，反序列化后为 0，与新列默认值 0 相等，因此不受影响。
 type Claims struct {
-	UserID   int64  `json:"user_id"`
-	DeviceID string `json:"device_id"`
+	UserID       int64  `json:"user_id"`
+	DeviceID     string `json:"device_id"`
+	TokenVersion int    `json:"tv"`
 	jwt.RegisteredClaims
 }
 
 // GenerateToken 生成 JWT token
-func GenerateToken(userID int64, deviceID string) (string, error) {
+func GenerateToken(userID int64, deviceID string, tokenVersion int) (string, error) {
 	if len(jwtSecret) == 0 {
 		return "", errors.New("jwt secret not initialized")
 	}
 	expirationTime := time.Now().Add(AccessTokenTTL)
 	claims := &Claims{
-		UserID:   userID,
-		DeviceID: deviceID,
+		UserID:       userID,
+		DeviceID:     deviceID,
+		TokenVersion: tokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expirationTime),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -72,14 +76,15 @@ func GenerateToken(userID int64, deviceID string) (string, error) {
 }
 
 // GenerateRefreshToken 生成刷新 token
-func GenerateRefreshToken(userID int64, deviceID string) (string, error) {
+func GenerateRefreshToken(userID int64, deviceID string, tokenVersion int) (string, error) {
 	if len(jwtSecret) == 0 {
 		return "", errors.New("jwt secret not initialized")
 	}
 	expirationTime := time.Now().Add(RefreshTokenTTL)
 	claims := &Claims{
-		UserID:   userID,
-		DeviceID: deviceID,
+		UserID:       userID,
+		DeviceID:     deviceID,
+		TokenVersion: tokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expirationTime),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -114,13 +119,4 @@ func ParseToken(tokenString string) (*Claims, error) {
 	}
 
 	return nil, errors.New("invalid token")
-}
-
-// ValidateToken 验证 token
-func ValidateToken(tokenString string) (bool, *Claims) {
-	claims, err := ParseToken(tokenString)
-	if err != nil {
-		return false, nil
-	}
-	return true, claims
 }

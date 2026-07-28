@@ -1,11 +1,16 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"std-library-slim/redis"
+
 	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
 )
 
 func init() {
@@ -20,22 +25,30 @@ func init() {
 
 // User 用户模型
 type User struct {
-	ID                 int64      `orm:"pk;auto;column(id)" json:"id"`
-	PhoneNumber        string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
-	Username           string     `orm:"column(username);size(50);unique;index" json:"username"`
-	Nickname           string     `orm:"column(nickname);size(100);null" json:"nickname"`
-	EmojiStatus        string     `orm:"column(emoji_status);size(32);null" json:"emoji_status"`
-	AvatarURL          string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
-	PublicKey          string     `orm:"column(public_key);type(text);null" json:"public_key"`
-	CreatedAt          time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
-	UpdatedAt          time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
-	LastLoginAt        *time.Time `orm:"column(last_login_at);null;type(datetime)" json:"last_login_at,omitempty"`
-	IsActive           bool       `orm:"column(is_active);default(true)" json:"is_active"`
-	VIP                int        `orm:"column(vip);default(0)" json:"vip"`
-	SupportTotalAmount float64    `orm:"column(support_total_amount);digits(12);decimals(2);default(0)" json:"support_total_amount"`
-	SupportLevel       int        `orm:"column(support_level);default(0)" json:"support_level"`
+	ID                  int64      `orm:"pk;auto;column(id)" json:"id"`
+	PhoneNumber         string     `orm:"column(phone_number);size(20);unique;index" json:"phone_number"`
+	Username            string     `orm:"column(username);size(50);unique;index" json:"username"`
+	Nickname            string     `orm:"column(nickname);size(100);null" json:"nickname"`
+	EmojiStatus         string     `orm:"column(emoji_status);size(32);null" json:"emoji_status"`
+	AvatarURL           string     `orm:"column(avatar_url);size(500);null" json:"avatar_url"`
+	PublicKey           string     `orm:"column(public_key);type(text);null" json:"public_key"`
+	CreatedAt           time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
+	UpdatedAt           time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
+	LastLoginAt         *time.Time `orm:"column(last_login_at);null;type(datetime)" json:"last_login_at,omitempty"`
+	IsActive            bool       `orm:"column(is_active);default(true)" json:"is_active"`
+	VIP                 int        `orm:"column(vip);default(0)" json:"vip"`
+	SupportTotalAmount  float64    `orm:"column(support_total_amount);digits(12);decimals(2);default(0)" json:"support_total_amount"`
+	SupportLevel        int        `orm:"column(support_level);default(0)" json:"support_level"`
 	NotificationPreview bool       `orm:"column(notification_preview);default(true)" json:"notification_preview"`
 	DeletedAt           *time.Time `orm:"column(deleted_at);null;type(datetime)" json:"deleted_at,omitempty"`
+	// PasswordHash / PasswordSetAt / TokenVersion 为登录密码相关字段。
+	// ⚠️ PasswordHash 是普通 string（非指针），依据 beego v2 client/orm/db.go 的 collectFieldValue，
+	// 零值会被写成 ''（空字符串）而不是 NULL；而老用户的历史行里该列可能是 NULL。
+	// 因此判断"是否已设置密码"一律用 Go 侧 user.PasswordHash == ""，
+	// 禁止在 SQL 里用 IS NULL 或 Filter("password_hash__isnull", true) —— NULL 和 '' 两种值都可能存在。
+	PasswordHash  string     `orm:"column(password_hash);size(255);null" json:"-"`
+	PasswordSetAt *time.Time `orm:"column(password_set_at);null;type(datetime)" json:"-"`
+	TokenVersion  int        `orm:"column(token_version);default(0)" json:"-"`
 }
 
 func (u *User) TableName() string {
@@ -241,16 +254,26 @@ func GetUserByUsername(username string) (*User, error) {
 	return user, nil
 }
 
-// CreateUser 创建用户
-func CreateUser(phoneNumber, username string) (*User, error) {
+// CreateUser 创建用户。passwordHash 必须是有效的 bcrypt hash，传空字符串直接报错：
+// 这里曾是全仓唯一能造出无密码账号的入口（历史遗留的容忍分支），已无调用方，
+// 保留会被将来误用，重新产生只能靠过渡期开关兜底的无密码账号。
+// 存量老用户的 password_hash 为空属历史数据，通过 SetUserPassword 补设，不走这里。
+func CreateUser(phoneNumber, username, passwordHash string) (*User, error) {
+	if passwordHash == "" {
+		return nil, errors.New("passwordHash 不能为空")
+	}
+
 	o := orm.NewOrm()
 
+	now := time.Now()
 	user := &User{
-		PhoneNumber: phoneNumber,
-		Username:    username,
-		IsActive:    true,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		PhoneNumber:   phoneNumber,
+		Username:      username,
+		PasswordHash:  passwordHash,
+		PasswordSetAt: &now,
+		IsActive:      true,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 
 	id, err := o.Insert(user)
@@ -260,6 +283,81 @@ func CreateUser(phoneNumber, username string) (*User, error) {
 
 	user.ID = id
 	return user, nil
+}
+
+// CreateLegacyUserWithoutPassword 创建无密码账号，仅供过渡期使用：
+// 后端先于新版客户端上线期间，老客户端注册时不会传 password，
+// 由 reject_register_without_password 开关控制是否放行。
+// 开关打开后此函数应无调用方，届时可连同开关一起删除。
+//
+// 与 CreateUser 的唯一区别是不写 PasswordHash / PasswordSetAt（保持为空，表示未设密码）。
+// 不要因此放宽 CreateUser 的空 hash 校验：无密码账号的入口必须只有这一个、且名字自带警示。
+func CreateLegacyUserWithoutPassword(phoneNumber, username string) (*User, error) {
+	o := orm.NewOrm()
+
+	now := time.Now()
+	user := &User{
+		PhoneNumber: phoneNumber,
+		Username:    username,
+		IsActive:    true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+
+	id, err := o.Insert(user)
+	if err != nil {
+		return nil, err
+	}
+
+	user.ID = id
+	return user, nil
+}
+
+// SetUserPassword 写入密码并自增 token_version（作废该用户所有旧 token）。
+// 返回自增后的 token_version，调用方必须用它签发新 token 返回给客户端，
+// 否则当前设备的 token 也一并失效，用户设完密码立刻被踢下线。
+//
+// 返回 ErrTokenVersionCacheNotInvalidated 时密码已经改成功，只是缓存没删掉，
+// 调用方不要当作失败回滚，见该错误的注释。
+func SetUserPassword(userID int64, passwordHash string) (int, error) {
+	o := orm.NewOrm()
+	now := time.Now()
+
+	// token_version 用 SQL 自增，避免"读-改-写"在并发下丢更新；
+	// 自增后的值用 MariaDB/MySQL 的 LAST_INSERT_ID(expr) 在同一条语句里带回来。
+	//
+	// ⚠️ 不能写成"先 UPDATE 自增、再 SELECT token_version"两条语句：两个并发的改密码请求
+	// 可能读到同一个 tv，先完成的那个会拿着一个在后一次改密码之后仍然有效的 token —— 踢下线漏了一个。
+	// 也不能改成额外发一条 SELECT LAST_INSERT_ID()：database/sql 是连接池，
+	// 第二条语句不保证落在同一条连接上，可能读到别的连接的值。
+	// 唯一安全的读法是 Exec 返回的 sql.Result.LastInsertId()，它取自这条语句自己的 OK 包。
+	res, err := o.Raw(`UPDATE users
+		SET password_hash = ?, password_set_at = ?, token_version = LAST_INSERT_ID(token_version + 1), updated_at = ?
+		WHERE id = ?`, passwordHash, now, now, userID).Exec()
+	if err != nil {
+		return 0, err
+	}
+
+	newTV64, err := res.LastInsertId()
+	if err != nil || newTV64 <= 0 {
+		// 异常路径：驱动没带回 last_insert_id，或 WHERE 没命中任何行（用户不存在）。
+		// 回退查询一次：命中不到行时 QueryRow 返回 ErrNoRows，如实向上报错。
+		logs.Warn("[SetUserPassword] 未取到自增后的 token_version，回退查询: userID=%d error=%v", userID, err)
+		var fallbackTV int
+		if qErr := o.Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&fallbackTV); qErr != nil {
+			return 0, qErr
+		}
+		newTV64 = int64(fallbackTV)
+	}
+	newTV := int(newTV64)
+
+	// 顺序不能反：必须"先 UPDATE 自增、再删缓存"。
+	// 若先删缓存再 UPDATE，两步之间的请求会把旧 token_version 重新写回缓存，
+	// 旧 token 将在整个缓存 TTL 内继续有效。
+	if err := InvalidateUserTokenVersionCache(userID); err != nil {
+		return newTV, ErrTokenVersionCacheNotInvalidated
+	}
+	return newTV, nil
 }
 
 // IsDuplicatePhoneError 是否为手机号唯一约束冲突
@@ -322,13 +420,26 @@ func SoftDeleteUser(userID int64) error {
 	user.EmojiStatus = ""
 	user.AvatarURL = ""
 	user.PublicKey = ""
+	// 注销即抹除个人数据：密码 hash 属于凭据类个人数据，一并清空
+	user.PasswordHash = ""
+	// token_version 自增，作废该账号的所有旧 token。不自增的话有两个后果：
+	// 1. 注销后旧 token 仍然有效，能继续访问接口；
+	// 2. 因为 password_hash 刚被清空，旧 token 还能调 /auth/password，
+	//    在这条已注销的行上写入一个新密码（该端点对"未设密码"账号不校验旧密码）。
+	user.TokenVersion++
 	user.IsActive = false
 	user.DeletedAt = &now
 	user.UpdatedAt = now
 
-	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "IsActive", "DeletedAt", "UpdatedAt")
+	_, err = o.Update(user, "PhoneNumber", "Username", "Nickname", "EmojiStatus", "AvatarURL", "PublicKey", "PasswordHash", "TokenVersion", "IsActive", "DeletedAt", "UpdatedAt")
 	if err != nil {
 		return err
+	}
+
+	// 必须在 UPDATE 之后删缓存（顺序同 SetUserPassword），否则旧 token 还能在一个缓存 TTL 内通过校验。
+	// 删除失败只告警不失败：账号已经注销了，回滚不了，最坏是旧 token 多有效一个 TTL（60 秒）。
+	if err := InvalidateUserTokenVersionCache(userID); err != nil {
+		logs.Warn("[SoftDeleteUser] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d error=%v", userID, err)
 	}
 
 	// 停用所有设备
@@ -653,6 +764,63 @@ func UpdateUserLastActiveAt(userID int64) error {
 			"updated_at":    now,
 		})
 	return err
+}
+
+// ==================== token_version（改密码后作废旧 token）====================
+
+const userTokenVersionCachePrefix = "user:tv:"
+
+// userTokenVersionCacheTTL 刻意设得很短，不要调大。
+// cache-aside 存在读回写覆盖竞态：请求 A ①Get 未命中 → ②SELECT 读到旧 tv →
+// （其间改密码执行 ③UPDATE tv+1、④DEL 缓存）→ A 才 ⑤把旧 tv 写回缓存。
+// "先 UPDATE 再删缓存"拦不住这种「在 ③ 之前读、在 ④ 之后写」的并发请求；
+// 一旦命中，旧 token 会继续有效整整一个 TTL —— 所以 TTL 就是作废延迟的上限。
+// 改密码常是账号被盗后的应急动作，故把最坏情况压到 60 秒。
+// 命中率几乎不受影响：每个请求都会调用，活跃用户始终命中。
+const userTokenVersionCacheTTL = 60 * time.Second
+
+func userTokenVersionCacheKey(userID int64) string {
+	return fmt.Sprintf("%s%d", userTokenVersionCachePrefix, userID)
+}
+
+// GetUserTokenVersion 查用户当前 token_version，带 Redis 缓存（每请求都会调用）。
+// 缓存未命中或 Redis 异常时回落到数据库查询。
+func GetUserTokenVersion(userID int64) (int, error) {
+	cacheKey := userTokenVersionCacheKey(userID)
+
+	if cached, err := redis.RDB().Get(cacheKey); err == nil && cached != "" {
+		if tv, convErr := strconv.Atoi(cached); convErr == nil {
+			return tv, nil
+		}
+	}
+
+	var tv int
+	err := orm.NewOrm().Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&tv)
+	if err != nil {
+		return 0, err
+	}
+
+	if setErr := redis.RDB().Set(cacheKey, strconv.Itoa(tv), userTokenVersionCacheTTL); setErr != nil {
+		logs.Warn("[TokenVersion] 写缓存失败: userID=%d error=%v", userID, setErr)
+	}
+	return tv, nil
+}
+
+// ErrTokenVersionCacheNotInvalidated 密码与 token_version 已成功写库，但缓存删除失败。
+// 语义是"改密码成功，但旧 token 的作废会延迟最多一个 userTokenVersionCacheTTL"，
+// 调用方应继续正常返回新 token 并记录告警，不要当成整体失败——密码已经改了，回滚不了。
+var ErrTokenVersionCacheNotInvalidated = errors.New("token_version 缓存删除失败，旧 token 最多再有效一个缓存 TTL")
+
+// InvalidateUserTokenVersionCache 删除缓存，必须在改密码后立即调用，
+// 否则旧 token 在缓存 TTL 内仍能通过校验。
+// 返回 error 让调用方能感知作废是否真的生效：删除失败时旧 token 最长还能再用
+// 一个 userTokenVersionCacheTTL，调用方应据此提示用户，而不是静默当作成功。
+func InvalidateUserTokenVersionCache(userID int64) error {
+	if _, err := redis.RDB().Del(userTokenVersionCacheKey(userID)); err != nil {
+		logs.Warn("[TokenVersion] 删除缓存失败: userID=%d error=%v", userID, err)
+		return err
+	}
+	return nil
 }
 
 // GetUserLastSeenAt 获取用户最后在线时间

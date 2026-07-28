@@ -5,6 +5,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
+import '../ui/i18n/app_language_provider.dart';
 import 'websocket_service.dart';
 
 /// API 服务
@@ -49,6 +50,8 @@ class ApiService {
         if (token != null && !_isRefreshRequest(options)) {
           options.headers['Authorization'] = 'Bearer $token';
         }
+        // 声明客户端语言，后端据此返回对应语言的错误消息
+        options.headers['Accept-Language'] = _acceptLanguage();
         // 调试日志
         _logger.d('🔵 请求: ${options.method} ${options.uri}');
         if (token != null) {
@@ -133,6 +136,27 @@ class ApiService {
     ));
   }
 
+  /// 当前 App 语言对应的 Accept-Language 头
+  ///
+  /// service 层拿不到 Riverpod 的 ref，直接读 Hive（与 auth_service 同样的做法）。
+  /// Hive box 尚未打开等异常场景，回退到 App 默认语言 en。
+  String _acceptLanguage() {
+    AppLanguage language = AppLanguage.en;
+    try {
+      language = AppLanguageNotifier.currentLanguage();
+    } catch (e) {
+      _logger.w('读取 App 语言失败，Accept-Language 回退到默认值: $e');
+    }
+    switch (language) {
+      case AppLanguage.zh:
+        return 'zh-CN';
+      case AppLanguage.ja:
+        return 'ja-JP';
+      case AppLanguage.en:
+        return 'en-US';
+    }
+  }
+
   /// 判断是否需要自动登出
   /// 只有特定的认证错误需要清除数据并返回登录页
   bool _shouldAutoLogout(dynamic code) {
@@ -156,8 +180,17 @@ class ApiService {
 
   Future<Response<dynamic>?> _retryAfterRefresh(
       RequestOptions requestOptions) async {
+    // token 轮换竞态：修改密码等接口会作废包括当前设备在内的所有旧 token，
+    // 在途请求因此拿到 2201，但本地其实已经（或即将）拿到新 token。
+    // 此时既不该续期（refresh_token 也是旧的，必被拒），更不该登出。
+    final rotated = await _retryWithRotatedToken(requestOptions);
+    if (rotated != null) return rotated;
+
     final refreshed = await _refreshAccessToken();
-    if (!refreshed) return null;
+    if (!refreshed) {
+      // 续期这一来回期间新 token 才落盘（改密码响应晚于在途请求返回），再判一次
+      return await _retryWithRotatedToken(requestOptions);
+    }
 
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
@@ -165,6 +198,26 @@ class ApiService {
       return null;
     }
 
+    return _requestWithToken(requestOptions, token.toString());
+  }
+
+  /// 若本地 token 与该请求发出时用的 token 已不一致，说明请求在途期间 token 被别处换新，
+  /// 直接用新 token 重试；一致（或无从比较）时返回 null，交给正常续期流程。
+  Future<Response<dynamic>?> _retryWithRotatedToken(
+      RequestOptions requestOptions) async {
+    final usedAuth = requestOptions.headers['Authorization']?.toString();
+    if (usedAuth == null || usedAuth.isEmpty) return null;
+
+    final token = Hive.box(AppConfig.userBox).get('token');
+    if (token == null || token.toString().isEmpty) return null;
+    if (usedAuth == 'Bearer $token') return null;
+
+    _logger.i('🔁 本地 token 已更新，直接用新 token 重试请求（不续期、不登出）');
+    return _requestWithToken(requestOptions, token.toString());
+  }
+
+  Future<Response<dynamic>> _requestWithToken(
+      RequestOptions requestOptions, String token) {
     final headers = Map<String, dynamic>.from(requestOptions.headers);
     headers['Authorization'] = 'Bearer $token';
 

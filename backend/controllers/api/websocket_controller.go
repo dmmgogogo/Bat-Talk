@@ -51,10 +51,11 @@ func (c *WebSocketController) Connect() {
 		return
 	}
 
-	// 2. 验证 Token
-	claims, err := utils.ParseToken(token)
+	// 2. 验证 Token（解析 + 登出黑名单 + token_version，与 HTTP 入口共用同一套逻辑，
+	//    否则已登出/改密码后的旧 token 仍能从 WebSocket 这条消息主通道进来）
+	claims, err := ValidateTokenFully(token)
 	if err != nil {
-		logs.Error("[WebSocket] Token 验证失败: error=%v", err)
+		logs.Warn("[WebSocket] Token 验证失败: error=%v", err)
 		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
 		return
 	}
@@ -110,8 +111,9 @@ func (c *WebSocketController) requireAuth() (int64, bool) {
 		c.writeHTTPError(http.StatusUnauthorized, "missing token")
 		return 0, false
 	}
-	claims, err := utils.ParseToken(token)
+	claims, err := ValidateTokenFully(token)
 	if err != nil {
+		logs.Warn("[WebSocket] Token 验证失败: error=%v", err)
 		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
 		return 0, false
 	}

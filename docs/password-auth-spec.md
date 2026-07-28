@@ -164,7 +164,7 @@ TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
 | 规则 | 原因 |
 |---|---|
 | 长度 8–64 字符 | 下限防爆破 |
-| **UTF-8 字节数 ≤ 72** | bcrypt **会静默截断超过 72 字节的输入**，中文 3 字节/字，不显式拦会出现"密码后半截不生效" |
+| **UTF-8 字节数 ≤ 72** | bcrypt 对超过 72 字节的输入**直接返回错误**（`x/crypto@v0.24.0` `bcrypt.go:95` 的 `ErrPasswordTooLong`，并非早期版本的静默截断）。提前拦是为了把库的英文 error 换成友好的中文提示。中文 3 字节/字，24 个汉字就到上限 |
 | 不能是纯数字 | 弱密码 |
 | 不能包含手机号（去掉区号后的数字串） | 弱密码 |
 
@@ -220,15 +220,77 @@ claims.TV != users.token_version → 2201 TOKEN_INVALID
 
 已卸载 App / token 已过期 / 已换机的老用户，无法自助设置密码 → 走管理员重置（§8）。
 
-### 7.3 上线顺序（搞错会把老用户锁在门外）
+### 7.3 上线顺序（搞错会把老用户锁在门外，或制造安全错觉）
 
-后端加配置项 `reject_login_without_password`（`conf/app.conf`），**默认 `false`**：
+**后端必须先于客户端上线。** 反过来的话，新版 App 注册/改密时传的 `password` 会被还没升级的老后端当成未知字段静默忽略 —— 用户在界面上设了密码、以为账号受保护，实际库里 `password_hash` 仍是空。这是最坏的一种失败：不报错、不可见，且用户会基于错误的安全假设行事。
 
-1. 先发客户端新版（带强制设置密码页），开关保持 `false`
-2. 观察 `password_hash IS NOT NULL` 的用户占比
-3. 占比达标后，改配置为 `true`，重启，开始拒绝无密码账号登录
+但后端一上线，还没升级的老客户端就会撞上两个入口的强制密码校验，所以两个入口各配一个过渡期开关（`conf/app.conf`，**默认都是 `false`**）：
 
-顺序反了的话，老用户还没升级就被拒登，而旧版 App 里根本没有设置密码入口。
+| 配置项 | 管的入口 | `false`（过渡期） | `true`（目标状态） |
+|---|---|---|---|
+| `reject_register_without_password` | 注册 `verify-sms` | 允许老客户端创建无密码账号 | 不带 `password` → `2704` |
+| `reject_login_without_password` | 登录 `login` | 放行无密码老账号 | 无密码账号 → `2701` |
+
+注册端也必须有开关：老客户端注册不带 `password`，若直接返回 `2704`，**注册通道整个中断**，而 iOS 审核 + 用户升级的窗口可能好几天。
+
+上线顺序：
+
+0. **步骤 0（必须最先做，早于发布新二进制）**：执行数据库迁移
+
+   ```bash
+   mysql -u<user> -p <dbname> < backend/database/migrations/018_add_password_to_users.sql
+   ```
+
+   然后 `DESC users;` **逐列确认** `password_hash` / `password_set_at` / `token_version` 三列都已存在，确认之后才可以发布新二进制。
+
+   ⚠️ **顺序反了（先发二进制、后跑迁移）的后果**：Beego ORM 会把结构体上**全部已注册的列**展开进每一条 SQL（`Read` / `QueryTable().One()` / `Insert` 都是这样），新增的三列在库里不存在时，`GetUserByPhoneNumber`（登录）、`CreateUser`（注册）、`GetUserByID`（profile / 好友列表 / 群成员）会**全部报 `Error 1054: Unknown column`**。而鉴权中间件反而还能过（`ValidateTokenFully` 里查 `token_version` 失败是"保守放行"），所以症状是"**登录不上、已登录的人一片 500**"，而不是干脆利落的启动失败 —— 表现分散、更难定位。迁移脚本可重复执行（`ADD COLUMN IF NOT EXISTS`），先跑迁移没有任何副作用。
+1. **再发后端**，两个开关都保持 `false`（老客户端注册/登录照常，新客户端的密码开始真正落库）
+2. 再发客户端新版（注册页带密码框、登录后对 `has_password = false` 弹强制设置密码页）
+3. 观察已设密码用户占比；`reject_register_without_password` 可在老版本注册量归零后改为 `true`
+4. **`reject_login_without_password` 默认长期保持 `false`，不主动翻转** —— 理由见下
+
+### 7.4 强制策略：按账号，不按全局开关 `[决策]`
+
+**强制密码的粒度是账号级的，不是开关级的。** 登录端的判断是：
+
+```
+password_hash 非空 → 必须验密码（与开关无关，开关只管 password_hash 为空的分支）
+password_hash 为空 → 由 reject_login_without_password 决定放行还是拒绝
+```
+
+所以一旦用户升级到新版 App 并设置了密码，后端**立刻**对该账号强制验密码，开关是 `true` 还是 `false` 都一样。收敛是自然发生的，不需要某个时刻全局切换：
+
+| 用户状态 | 后端行为 |
+|---|---|
+| 用老版 App、没设过密码 | 无密码登录，照常使用，完全不受影响 |
+| 升级新版 App、设了密码 | 强制验密码，攻击者夺不走 |
+
+**因此 `reject_login_without_password` 长期保持 `false`。** 把它翻成 `true` 的唯一作用，是强制"剩余那些还没设密码的人"必须设密码才能登录——但这些人之所以没设，恰恰是因为还没升级 App，而旧版 App 里根本没有设置密码的入口。翻了等于把他们锁死，只能管理员改库恢复。
+
+真要翻转，硬性前置条件是存量无密码账号已清零：
+
+```sql
+SELECT COUNT(*) FROM users
+WHERE deleted_at IS NULL AND (password_hash IS NULL OR password_hash = '');
+```
+
+必须为 0。SQL 要同时判 `IS NULL` 和 `= ''`：Beego ORM 对 string 零值写入的是空字符串而非 NULL，两种值都可能存在。
+
+**过渡期夺号风险的处置** `[决策]`：开关为 `false` 期间，攻击者知道手机号即可登录一个尚未设密码的账号，并因该账号 `password_hash` 为空而无需旧密码直接设上自己的密码、作废受害者所有 token，造成永久夺号。**接受这一风险**，理由：
+
+1. 它不比改动前的现状更差 —— 现状下任何人知道手机号就能登入、冒充发消息，且能直接删号（删除账号只需填 `DELETE`），不可逆损害本来就已经可能
+2. 用户一旦升级并设置密码，该账号立即免疫，风险随升级率单调收敛
+3. 替代方案（要求 token 签发时间早于后端发布时间戳）无法区分"攻击者刚登录的新 token"与"老用户登出后重新登录的新 token"，会误伤真实用户
+
+### 7.5 已知的边界情况
+
+已设密码的用户若在另一台设备上用**旧版** App 登录，会失败并收到 `2702`「手机号或密码错误」—— 旧版客户端不发送 `password` 字段，而该账号已有 hash，后端按"密码错误"处理（统一成 `2702` 是为了防手机号枚举，见 §10）。用户看到的提示不能准确指向真实原因（需要升级 App）。App Store 只提供最新版，该场景仅出现在多设备且某台长期未更新的情况，可接受。
+
+顺序反了的话：迁移后跑 → 登录/注册/profile 全线 `Unknown column` 500（见步骤 0）；客户端先上 → 密码被静默忽略（安全错觉）；开关先开 → 老用户既注册不了也登不进去，而旧版 App 里根本没有设置密码入口。
+
+⚠️ 两个开关都必须写在 `app.conf` 的 default 段（任何 `[section]` 之前）。代码用 `web.AppConfig.DefaultBool` 读取，移进 section 会读不到且不报错，静默恒为 `false` —— 表现为"改成 true 重启了却没生效"。
+
+⚠️ 过渡期放行的无密码注册走 `auth.CreateLegacyUserWithoutPassword`（`CreateUser` 仍然拒绝空 hash，防止无密码账号入口被误用）。开关打开后该函数应无调用方，可连同开关一起删除。
 
 监控 SQL：
 

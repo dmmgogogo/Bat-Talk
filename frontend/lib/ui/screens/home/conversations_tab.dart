@@ -15,6 +15,10 @@ import '../chat/chat_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/sonar/encryption_hairline.dart';
+import '../../widgets/sonar/sonar_search_field.dart';
 
 class ConversationsTab extends ConsumerStatefulWidget {
   const ConversationsTab({super.key});
@@ -29,6 +33,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   static const String _hiveBoxName = 'chat_local_state';
 
   Set<int> _pinnedConversationIds = {};
+
+  // 声呐皮肤消息列表的「未读」过滤开关（本地状态，仅 sonar 头部可见）。
+  bool _sonarUnreadOnly = false;
 
   @override
   void initState() {
@@ -473,6 +480,221 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     return conversation.contactDisplayName;
   }
 
+  // ===== 声呐皮肤：消息列表头部与会话行 =====
+
+  Widget _sonarMessagesHeader(AppText text, List<Conversation> all) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final unreadConvos = all.where((c) => c.unreadCount > 0).length;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  text.t('messages'),
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.9,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
+              // 发起聊天：绿色实心圆钮 + 醒目「+」，替代原来低对比的文档图标
+              GestureDetector(
+                onTap: () => _showNewChatSheet(text),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: cs.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.add, size: 24, color: cs.onPrimary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          EncryptionHairline(
+            text: text.t('sonar_all_e2ee'),
+            showWaveform: true,
+            waveformSeed: 'bat-talk-e2ee',
+          ),
+          const SizedBox(height: 12),
+          // 常驻搜索框（三处共用同一组件，高度/样式一致）
+          SonarSearchField(
+            hintText: text.t('search'),
+            onTap: () => _openConversationSearch(all, text),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _sonarFilterChip(
+                text.t('sonar_filter_all'),
+                !_sonarUnreadOnly,
+                () => setState(() => _sonarUnreadOnly = false),
+              ),
+              const SizedBox(width: 8),
+              _sonarFilterChip(
+                '${text.t('sonar_filter_unread')}  $unreadConvos',
+                _sonarUnreadOnly,
+                () => setState(() => _sonarUnreadOnly = true),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+
+  Widget _sonarFilterChip(String label, bool selected, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? cs.primary : cs.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sonarConversationRow(
+    Conversation conversation,
+    bool isPinned,
+    String name,
+    AppLanguage language,
+    AppText text,
+  ) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final seed =
+        '${conversation.contactUserId}-${conversation.contactUsername}';
+    final unread = conversation.unreadCount;
+    return InkWell(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => ChatScreen(
+              conversationId: conversation.id,
+              contactId: conversation.contactUserId,
+              contactName: name,
+              contactAvatar: conversation.contactAvatar,
+            ),
+          ),
+        );
+      },
+      onLongPress: () => _showConversationMenu(context, conversation, text),
+      child: Container(
+        color: isPinned ? cs.primaryContainer.withValues(alpha: 0.15) : null,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+        child: Row(
+          children: [
+            SkinAvatar(
+              seed: seed,
+              label: name.isNotEmpty ? name[0].toUpperCase() : 'U',
+              size: 42,
+              avatarUrl: conversation.contactAvatar,
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (isPinned)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child:
+                              Icon(Icons.push_pin, size: 13, color: cs.primary),
+                        ),
+                      Expanded(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: -0.1,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _formatTimestamp(
+                            conversation.lastActiveAt, language, text),
+                        style: sonarMono(context,
+                            fontSize: 11, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          conversation.lastMessage,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.5,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (unread > 0) ...[
+                        const SizedBox(width: 10),
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: cs.primary,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          unread > 99 ? '99+' : '$unread',
+                          style: sonarMono(context,
+                              fontSize: 11, color: cs.primary),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversationsAsync = ref.watch(conversationsProvider);
@@ -480,9 +702,13 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
     final fabBottomOffset = MediaQuery.paddingOf(context).bottom + 98;
+    final sonar = isSonarSkin(context);
 
     return Scaffold(
-      appBar: AppBar(
+      // 声呐皮肤用内联 32px 大标题 + 头部图标，去掉标准 AppBar 与常驻搜索条。
+      appBar: sonar
+          ? null
+          : AppBar(
         title: Text(text.t('messages')),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(60),
@@ -524,9 +750,13 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       body: AppSkin.background(
         child: conversationsAsync.when(
           data: (rawConversations) {
-            final conversations = _sortConversations(rawConversations);
-            if (conversations.isEmpty) {
-              return Align(
+            final sorted = _sortConversations(rawConversations);
+            final conversations = (sonar && _sonarUnreadOnly)
+                ? sorted.where((c) => c.unreadCount > 0).toList()
+                : sorted;
+            // 无会话，或「未读」筛选后为空（后者只在 sonar 下可能出现）。
+            if (sorted.isEmpty || conversations.isEmpty) {
+              final emptyState = Align(
                 alignment: Alignment.topCenter,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 96),
@@ -540,48 +770,71 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.chat_bubble_outline,
-                          size: 80,
+                          sorted.isEmpty
+                              ? Icons.chat_bubble_outline
+                              : Icons.search_off,
+                          size: 44,
                           color: theme.colorScheme.onSurfaceVariant.withValues(
-                            alpha: 0.5,
+                            alpha: 0.4,
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 12),
                         Text(
-                          text.t('empty_conversations'),
+                          sorted.isEmpty
+                              ? text.t('empty_conversations')
+                              : text.t('search_no_results'),
                           style: theme.textTheme.titleMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          text.t('start_chatting'),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant.withValues(
-                              alpha: 0.7,
+                        if (sorted.isEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            text.t('start_chatting'),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color:
+                                  theme.colorScheme.onSurfaceVariant.withValues(
+                                alpha: 0.7,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
                 ),
               );
+              // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行（否则连加密提示都看不到）。
+              if (!sonar) return emptyState;
+              return Column(
+                children: [
+                  _sonarMessagesHeader(text, sorted),
+                  Expanded(child: emptyState),
+                ],
+              );
             }
 
-            return RefreshIndicator(
+            final listView = RefreshIndicator(
               onRefresh: () =>
                   ref.read(conversationsProvider.notifier).refresh(),
               child: ListView.separated(
                 itemCount: conversations.length,
-                padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
-                separatorBuilder: (_, __) => Divider(
-                  height: 1,
-                  indent: _tileDividerIndent,
-                  endIndent: 16,
-                  color:
-                      theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
-                ),
+                padding: EdgeInsets.fromLTRB(0, sonar ? 4 : 8, 0, sonar ? 120 : 88),
+                separatorBuilder: (_, __) => sonar
+                    ? Divider(
+                        height: 1,
+                        thickness: 1,
+                        indent: 24,
+                        endIndent: 24,
+                        color: theme.dividerColor,
+                      )
+                    : Divider(
+                        height: 1,
+                        indent: _tileDividerIndent,
+                        endIndent: 16,
+                        color: theme.colorScheme.outlineVariant
+                            .withValues(alpha: 0.45),
+                      ),
                 itemBuilder: (context, index) {
                   final conversation = conversations[index];
                   final isPinned = _pinnedConversationIds.contains(conversation.id);
@@ -592,6 +845,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   final avatarBg = AppSkin.avatarColorFromSeed(
                     '${conversation.contactUserId}-${conversation.contactUsername}',
                   );
+                  if (sonar) {
+                    return _sonarConversationRow(
+                      conversation,
+                      isPinned,
+                      contactDisplayName,
+                      language,
+                      text,
+                    );
+                  }
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -712,6 +974,14 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 },
               ),
             );
+
+            if (!sonar) return listView;
+            return Column(
+              children: [
+                _sonarMessagesHeader(text, sorted),
+                Expanded(child: listView),
+              ],
+            );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, stack) => Center(
@@ -734,7 +1004,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ),
         ),
       ),
-      floatingActionButton: Padding(
+      // 声呐皮肤把「新建会话」放进头部 note_add 图标，去掉 FAB。
+      floatingActionButton: sonar
+          ? null
+          : Padding(
         padding: EdgeInsets.only(bottom: fabBottomOffset),
         child: FloatingActionButton(
           onPressed: () => _showNewChatSheet(text),

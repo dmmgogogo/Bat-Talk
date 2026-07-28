@@ -39,6 +39,9 @@ import 'widgets/voice_message_bubble.dart';
 import '../call/call_screen.dart';
 import 'package:hive/hive.dart';
 import '../../../utils/dialogs.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/sonar/encryption_hairline.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   final int? conversationId; // 可选，如果有则使用
@@ -1398,19 +1401,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ),
       title: Row(
         children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: theme.colorScheme.primaryContainer,
-            backgroundImage: widget.contactAvatar != null
-                ? NetworkImage(widget.contactAvatar!)
-                : null,
-            child: widget.contactAvatar == null
-                ? Text(
-                    widget.contactName[0].toUpperCase(),
-                    style: AppSkin.avatarMonogramStyle(fontSize: 16),
-                  )
-                : null,
-          ),
+          if (isSonarSkin(context))
+            // 声呐皮肤：方形头像（有图铺图、无图字母；回声环为呼应 logo 的装饰）。
+            SkinAvatar(
+              seed: '${widget.contactId}-${widget.contactName}',
+              label: widget.contactName[0].toUpperCase(),
+              size: 34,
+              fontSize: 14,
+              avatarUrl: widget.contactAvatar,
+              echoRing: true,
+            )
+          else
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: theme.colorScheme.primaryContainer,
+              backgroundImage: widget.contactAvatar != null
+                  ? NetworkImage(widget.contactAvatar!)
+                  : null,
+              child: widget.contactAvatar == null
+                  ? Text(
+                      widget.contactName[0].toUpperCase(),
+                      style: AppSkin.avatarMonogramStyle(fontSize: 16),
+                    )
+                  : null,
+            ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -1533,6 +1547,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         body: AppSkin.background(
           child: Column(
             children: [
+              // 声呐皮肤：全新会话（尚无 conversationId）也显示加密状态行。
+              if (isSonarSkin(context))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+                  child: EncryptionHairline(
+                    text: text
+                        .t('sonar_chat_e2ee')
+                        .replaceAll('{name}', widget.contactName),
+                    showWaveform: true,
+                    waveformSeed: 'chat-${widget.contactId}',
+                  ),
+                ),
               Expanded(
                 child: GestureDetector(
                   onTap: _dismissInputUi,
@@ -1547,11 +1573,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                         children: [
                           Icon(
                             Icons.chat_bubble_outline,
-                            size: 80,
+                            size: 44,
                             color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.5),
+                                .withValues(alpha: 0.4),
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 12),
                           Text(
                             text.t('chat_start_new_conversation'),
                             style: theme.textTheme.titleMedium?.copyWith(
@@ -1592,6 +1618,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           children: [
             // 置顶消息条
             if (_pinnedMessage != null) _buildPinnedBar(theme),
+            // 声呐皮肤：会话页顶部加密状态行 + 身份波形。
+            if (isSonarSkin(context))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+                child: EncryptionHairline(
+                  text: text
+                      .t('sonar_chat_e2ee')
+                      .replaceAll('{name}', widget.contactName),
+                  showWaveform: true,
+                  waveformSeed: 'chat-${widget.contactId}',
+                ),
+              ),
             // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
             Expanded(
               child: GestureDetector(
@@ -1618,11 +1656,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           children: [
                             Icon(
                               Icons.chat_bubble_outline,
-                              size: 80,
+                              size: 44,
                               color: theme.colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.5),
+                                  .withValues(alpha: 0.4),
                             ),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             Text(
                               text.t('no_messages'),
                               style: theme.textTheme.titleMedium?.copyWith(
@@ -1849,6 +1887,12 @@ class _MessageBubbleState extends State<_MessageBubble>
         return _BubbleTheme(
           decoration: BoxDecoration(
             color: meta.sentBgColor,
+            border: meta.sentBorderColor != null
+                ? Border.all(
+                    color: meta.sentBorderColor!,
+                    width: 0.8,
+                  )
+                : null,
             borderRadius: _bubbleBorderRadius(meta),
             boxShadow: meta.sentShadow,
           ),
