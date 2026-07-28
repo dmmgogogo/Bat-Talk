@@ -97,6 +97,30 @@ class AppSkin {
   static const Color _snLightSecondary = Color(0xFF0284A8);
   static const Color _snLightError = Color(0xFFD14343);
 
+  // sonar 暖版：暖米底 + 琥珀/陶土，固定亮色。
+  static const Color _swBg = Color(0xFFFBF6EF);
+  static const Color _swSurface = Color(0xFFFFFFFF);
+  static const Color _swSurfaceHigh = Color(0xFFF3E9DC);
+  static const Color _swOutline = Color(0xFFE4D5C3);
+  static const Color _swText = Color(0xFF241A12);
+  static const Color _swMuted = Color(0xFF7C6A58);
+  // 暖色 primary 同时用作正文级前景（赞助卡标题、徽章文字），
+  // 需在 _swBg 上满足 WCAG AA 4.5:1，故取深一档的琥珀棕（约 5:1）。
+  static const Color _swPrimary = Color(0xFF8F5216);
+  static const Color _swSecondary = Color(0xFF8C5A3C);
+  static const Color _swError = Color(0xFFC0392B);
+
+  // sonar 午夜版：午夜蓝黑底 + 冷蓝/夜紫，固定暗色。
+  static const Color _smBg = Color(0xFF070A12);
+  static const Color _smSurface = Color(0xFF0D1220);
+  static const Color _smSurfaceHigh = Color(0xFF141B2D);
+  static const Color _smOutline = Color(0xFF1E2740);
+  static const Color _smText = Color(0xFFE4EAF6);
+  static const Color _smMuted = Color(0xFF7A88A6);
+  static const Color _smPrimary = Color(0xFF5AA9FF);
+  static const Color _smSecondary = Color(0xFF9D8CFF);
+  static const Color _smError = Color(0xFFFF6B6B);
+
   static const List<Color> _avatarPalette = [
     Color(0xFF4A90E2),
     Color(0xFF50BFA5),
@@ -633,6 +657,8 @@ class AppSkin {
     );
   }
 
+  // 注意：sonar 版式共有四套主题——这里的亮/暗两套是手写的，
+  // 暖版/午夜版走 _sonarVariantTheme()。改动 sonar 版式（如新增 textTheme）需三处同步。
   static ThemeData sonarDarkTheme() {
     const colorScheme = ColorScheme(
       brightness: Brightness.dark,
@@ -861,8 +887,195 @@ class AppSkin {
     );
   }
 
+  /// sonar 暖版：版式同 sonar，暖米底 + 琥珀主色，不跟随系统明暗。
+  static ThemeData sonarWarmTheme() => _sonarVariantTheme(
+        brightness: Brightness.light,
+        bg: _swBg,
+        surface: _swSurface,
+        surfaceHigh: _swSurfaceHigh,
+        outline: _swOutline,
+        outlineVariant: const Color(0xFFEFE3D5),
+        text: _swText,
+        muted: _swMuted,
+        primary: _swPrimary,
+        onPrimary: const Color(0xFFFFFFFF),
+        primaryContainer: const Color(0xFFF3DFC8),
+        onPrimaryContainer: const Color(0xFF3A2410),
+        secondary: _swSecondary,
+        onSecondary: const Color(0xFFFFFFFF),
+        secondaryContainer: const Color(0xFFEFDDD1),
+        onSecondaryContainer: const Color(0xFF3A2013),
+        error: _swError,
+        onError: const Color(0xFFFFFFFF),
+        errorContainer: const Color(0xFFF6DAD3),
+        onErrorContainer: const Color(0xFF5C1B11),
+        inversePrimary: _smPrimary,
+      );
+
+  /// sonar 午夜版：版式同 sonar，午夜蓝黑底 + 冷蓝主色，不跟随系统明暗。
+  static ThemeData sonarMidnightTheme() => _sonarVariantTheme(
+        brightness: Brightness.dark,
+        bg: _smBg,
+        surface: _smSurface,
+        surfaceHigh: _smSurfaceHigh,
+        outline: _smOutline,
+        outlineVariant: const Color(0xFF161E33),
+        text: _smText,
+        muted: _smMuted,
+        primary: _smPrimary,
+        onPrimary: const Color(0xFF06101F),
+        primaryContainer: const Color(0xFF10294A),
+        onPrimaryContainer: const Color(0xFFCBE2FF),
+        secondary: _smSecondary,
+        onSecondary: const Color(0xFF120E2A),
+        secondaryContainer: const Color(0xFF221E4A),
+        onSecondaryContainer: const Color(0xFFDDD6FF),
+        error: _smError,
+        onError: const Color(0xFF2A0E0E),
+        errorContainer: const Color(0xFF5A1F1F),
+        onErrorContainer: const Color(0xFFFFD9D9),
+        inversePrimary: _swPrimary,
+      );
+
+  /// sonar 配色变体共用构造器：版式（SkinKind.sonar）固定，只替换色板。
+  static ThemeData _sonarVariantTheme({
+    required Brightness brightness,
+    required Color bg,
+    required Color surface,
+    required Color surfaceHigh,
+    required Color outline,
+    required Color outlineVariant,
+    required Color text,
+    required Color muted,
+    required Color primary,
+    required Color onPrimary,
+    required Color primaryContainer,
+    required Color onPrimaryContainer,
+    required Color secondary,
+    required Color onSecondary,
+    required Color secondaryContainer,
+    required Color onSecondaryContainer,
+    required Color error,
+    required Color onError,
+    required Color errorContainer,
+    required Color onErrorContainer,
+    required Color inversePrimary,
+  }) {
+    final colorScheme = ColorScheme(
+      brightness: brightness,
+      primary: primary,
+      onPrimary: onPrimary,
+      primaryContainer: primaryContainer,
+      onPrimaryContainer: onPrimaryContainer,
+      secondary: secondary,
+      onSecondary: onSecondary,
+      secondaryContainer: secondaryContainer,
+      onSecondaryContainer: onSecondaryContainer,
+      error: error,
+      onError: onError,
+      errorContainer: errorContainer,
+      onErrorContainer: onErrorContainer,
+      surface: surface,
+      onSurface: text,
+      surfaceContainerHighest: surfaceHigh,
+      onSurfaceVariant: muted,
+      outline: outline,
+      outlineVariant: outlineVariant,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: text,
+      onInverseSurface: bg,
+      inversePrimary: inversePrimary,
+    );
+    final isLight = brightness == Brightness.light;
+
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: bg,
+      // 正文用系统默认字体：CJK/日文假名/emoji 全走系统兜底，避免自定义
+      // 字体+显式 fallback 造成假名/emoji 缺字。机器信息仍用 IBM Plex Mono（见 sonarMono）。
+      appBarTheme: AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: bg,
+        foregroundColor: text,
+        shadowColor: Colors.transparent,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        indicatorColor: primary.withValues(alpha: isLight ? 0.12 : 0.16),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            color: selected ? primary : muted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          return IconThemeData(
+            color: states.contains(WidgetState.selected) ? primary : muted,
+          );
+        }),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: isLight ? text : surfaceHigh,
+        contentTextStyle: TextStyle(color: isLight ? bg : text),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: surfaceHigh,
+        hintStyle: TextStyle(color: muted),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: outline),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: outline),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: primary, width: 1.5),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: isLight ? surface : surfaceHigh,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: outline),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: outline,
+        thickness: 1,
+      ),
+      extensions: <ThemeExtension<dynamic>>[
+        const SkinMeta(kind: SkinKind.sonar),
+        ChatBubbleMeta(
+          sentBgColor: primary.withValues(alpha: 0.10),
+          sentBorderColor: primary.withValues(alpha: 0.26),
+          sentTextColor: text,
+          sentMetaColor: muted,
+          receivedBgColor: surfaceHigh,
+          receivedTextColor: text,
+          receivedMetaColor: muted,
+          receivedBorderColor: outline,
+          bubbleRadius: 16,
+          tailRadius: 5,
+        ),
+      ],
+    );
+  }
+
   static Widget background({required Widget child}) {
-    // 四套皮肤均使用纯色 scaffoldBackgroundColor，无需额外叠加层。
+    // 六套皮肤均使用纯色 scaffoldBackgroundColor，无需额外叠加层。
     return child;
   }
 

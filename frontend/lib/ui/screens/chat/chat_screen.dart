@@ -1573,11 +1573,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                         children: [
                           Icon(
                             Icons.chat_bubble_outline,
-                            size: 80,
+                            size: 44,
                             color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.5),
+                                .withValues(alpha: 0.4),
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 12),
                           Text(
                             text.t('chat_start_new_conversation'),
                             style: theme.textTheme.titleMedium?.copyWith(
@@ -1656,11 +1656,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           children: [
                             Icon(
                               Icons.chat_bubble_outline,
-                              size: 80,
+                              size: 44,
                               color: theme.colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.5),
+                                  .withValues(alpha: 0.4),
                             ),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             Text(
                               text.t('no_messages'),
                               style: theme.textTheme.titleMedium?.copyWith(

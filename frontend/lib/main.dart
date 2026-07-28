@@ -286,6 +286,18 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
         darkTheme = AppSkin.sonarDarkTheme();
         themeMode = ThemeMode.system;
         break;
+      case AppThemeSkin.sonarWarm:
+        // 声呐暖版为独立浅色，不跟随系统明暗。
+        lightTheme = AppSkin.sonarWarmTheme();
+        darkTheme = AppSkin.sonarWarmTheme();
+        themeMode = ThemeMode.light;
+        break;
+      case AppThemeSkin.sonarMidnight:
+        // 声呐午夜版为独立暗色，不跟随系统明暗。
+        lightTheme = AppSkin.sonarMidnightTheme();
+        darkTheme = AppSkin.sonarMidnightTheme();
+        themeMode = ThemeMode.dark;
+        break;
     }
 
     return MaterialApp(
