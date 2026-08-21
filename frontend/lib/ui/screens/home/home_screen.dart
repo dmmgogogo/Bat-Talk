@@ -15,6 +15,7 @@ import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/websocket_service.dart';
+import '../../../services/message_cache_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/group_service.dart';
@@ -322,6 +323,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       if (wsMsg.type == WsMessageType.conversationCleared) {
         if (mounted) {
           ref.read(conversationsProvider.notifier).refresh();
+        }
+        // 该会话的聊天页开着时由 ChatScreen 自己重拉并覆盖缓存；没开着就在这里清掉，
+        // 否则下次进聊天会先读到缓存里那些已经被删掉的消息。
+        // 注意要比会话 ID：fromUserId 是「谁删的」，多端同步时就是自己，
+        // 拿它和 activeContactId（联系人）比永远不相等。
+        final convId = wsMsg.metadata?['conversation_id'];
+        final id = convId is int ? convId : int.tryParse('$convId');
+        if (id != null && id > 0 && wsService.activeConversationId != id) {
+          MessageCacheService().clearChatMessages(id);
         }
         return;
       }

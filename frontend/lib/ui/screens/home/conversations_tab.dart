@@ -10,8 +10,10 @@ import '../../../models/friend_model.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
+import '../../../services/message_cache_service.dart';
 import '../../../services/message_service.dart';
 import '../chat/chat_screen.dart';
+import 'archived_conversations_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -34,33 +36,76 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
 
   Set<int> _pinnedConversationIds = {};
 
+  // 归档会话（仅本机）：移出主列表放进「已归档」入口，收到新消息也不会自动回来。
+  Set<int> _archivedConversationIds = {};
+
+  // 本地状态是否成功读出来过。读失败时一律不再写回，
+  // 否则会拿空集合把用户真实的置顶/归档记录覆盖掉。
+  bool _localStateLoaded = false;
+
+  // 同一时刻只允许一行处于左滑展开状态。
+  final ValueNotifier<int?> _openSwipeRowId = ValueNotifier<int?>(null);
+
   // 声呐皮肤消息列表的「未读」过滤开关（本地状态，仅 sonar 头部可见）。
   bool _sonarUnreadOnly = false;
 
   @override
   void initState() {
     super.initState();
-    _loadPinnedConversations();
+    _loadLocalConversationState();
     Future.microtask(
         () => ref.read(conversationsProvider.notifier).loadConversations());
   }
 
-  Future<void> _loadPinnedConversations() async {
-    try {
-      final box = await Hive.openBox(_hiveBoxName);
-      final ids = box.get('pinned_conversations', defaultValue: <dynamic>[]);
-      if (mounted) {
-        setState(() {
-          _pinnedConversationIds = (ids as List).map((e) => e as int).toSet();
-        });
-      }
-    } catch (_) {}
+  @override
+  void dispose() {
+    _openSwipeRowId.dispose();
+    super.dispose();
   }
 
-  Future<void> _savePinnedConversations() async {
-    final box = await Hive.openBox(_hiveBoxName);
-    await box.put('pinned_conversations', _pinnedConversationIds.toList());
+  /// 读取置顶 / 归档。「仅在我的设备中删除」的水位线由 ConversationsNotifier
+  /// 自己读写，不在这里维护第二份。
+  Future<void> _loadLocalConversationState() async {
+    Set<int> pinned;
+    Set<int> archived;
+    try {
+      final box = await Hive.openBox(_hiveBoxName);
+      pinned = _readIdList(box.get('pinned_conversations'));
+      archived = _readIdList(box.get('archived_conversations'));
+    } catch (e) {
+      debugPrint('读取本机会话状态失败: $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pinnedConversationIds = pinned;
+      _archivedConversationIds = archived;
+      _localStateLoaded = true;
+    });
   }
+
+  Set<int> _readIdList(dynamic raw) {
+    if (raw is! List) return {};
+    final ids = <int>{};
+    for (final item in raw) {
+      final id = item is num ? item.toInt() : int.tryParse('$item');
+      if (id != null) ids.add(id);
+    }
+    return ids;
+  }
+
+  /// 置顶 + 归档一次性写盘。没成功读出过就不写，避免覆盖真实数据。
+  Future<void> _saveLocalConversationState() async {
+    if (!_localStateLoaded) return;
+    final box = await Hive.openBox(_hiveBoxName);
+    await box.putAll({
+      'pinned_conversations': _pinnedConversationIds.toList(),
+      'archived_conversations': _archivedConversationIds.toList(),
+    });
+  }
+
+  bool _isArchived(Conversation conversation) =>
+      _archivedConversationIds.contains(conversation.id);
 
   List<Conversation> _sortConversations(List<Conversation> conversations) {
     final pinned = <Conversation>[];
@@ -207,12 +252,22 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
 
   void _showConversationMenu(BuildContext ctx, Conversation conversation, AppText text) {
     final isPinned = _pinnedConversationIds.contains(conversation.id);
+    final isArchived = _isArchived(conversation);
     showModalBottomSheet(
       context: ctx,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (conversation.unreadCount > 0)
+              ListTile(
+                leading: const Icon(Icons.mark_email_read_outlined),
+                title: Text(text.t('conv_mark_read')),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _markConversationRead(conversation, text);
+                },
+              ),
             ListTile(
               leading: Icon(isPinned ? Icons.push_pin_outlined : Icons.push_pin),
               title: Text(isPinned ? text.t('conv_unpin') : text.t('conv_pin')),
@@ -222,23 +277,66 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(text.t('conv_delete_local')),
+              leading: Icon(
+                  isArchived ? Icons.unarchive_outlined : Icons.archive_outlined),
+              title: Text(
+                  isArchived ? text.t('conv_unarchive') : text.t('conv_archive')),
               onTap: () {
                 Navigator.pop(sheetCtx);
-                _confirmDeleteLocal(ctx, conversation, text);
+                _setConversationArchived(conversation, !isArchived, text);
               },
             ),
+            ..._deleteOptionTiles(ctx, sheetCtx, conversation, text),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 两种删除方式的菜单项。长按菜单和左滑「删除」共用，避免两处走偏。
+  List<Widget> _deleteOptionTiles(
+    BuildContext ctx,
+    BuildContext sheetCtx,
+    Conversation conversation,
+    AppText text,
+  ) {
+    return [
+      ListTile(
+        leading: const Icon(Icons.delete_outline),
+        title: Text(text.t('conv_delete_local')),
+        onTap: () {
+          Navigator.pop(sheetCtx);
+          _confirmDeleteLocal(ctx, conversation, text);
+        },
+      ),
+      ListTile(
+        leading: const Icon(Icons.delete_forever, color: Colors.red),
+        title: Text(
+          text.t('conv_delete_server')
+              .replaceAll('{name}', _preferredConversationName(conversation)),
+          style: const TextStyle(color: Colors.red),
+        ),
+        onTap: () {
+          Navigator.pop(sheetCtx);
+          _confirmDeleteServer(ctx, conversation, text);
+        },
+      ),
+    ];
+  }
+
+  /// 左滑「删除」按钮：两种删除方式都放这里选，和长按菜单保持一致。
+  void _showDeleteOptions(BuildContext ctx, Conversation conversation, AppText text) {
+    showModalBottomSheet(
+      context: ctx,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ..._deleteOptionTiles(ctx, sheetCtx, conversation, text),
             ListTile(
-              leading: const Icon(Icons.delete_forever, color: Colors.red),
-              title: Text(
-                text.t('conv_delete_server').replaceAll('{name}', conversation.contactUsername),
-                style: const TextStyle(color: Colors.red),
-              ),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _confirmDeleteServer(ctx, conversation, text);
-              },
+              leading: const Icon(Icons.close),
+              title: Text(text.t('cancel')),
+              onTap: () => Navigator.pop(sheetCtx),
             ),
           ],
         ),
@@ -254,7 +352,79 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         _pinnedConversationIds.add(conversationId);
       }
     });
-    _savePinnedConversations();
+    _saveLocalConversationState();
+  }
+
+  /// 统一走「先收掉当前那条再显示」，避免多条排队把旧提示卡在屏幕上。
+  void _showToast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
+  /// 标记为已读：本地清零 + 通知后端把该会话的消息标记为已读。
+  void _markConversationRead(Conversation conversation, AppText text) {
+    _openSwipeRowId.value = null;
+    final done = ref
+        .read(conversationsProvider.notifier)
+        .clearUnread(conversation.contactUserId);
+    _showToast(text.t(done ? 'conv_marked_read' : 'operation_failed'));
+  }
+
+  Future<void> _setConversationArchived(
+    Conversation conversation,
+    bool archived,
+    AppText text, {
+    bool feedback = true,
+  }) async {
+    _openSwipeRowId.value = null;
+    final previousArchived = {..._archivedConversationIds};
+    final previousPinned = {..._pinnedConversationIds};
+    setState(() {
+      if (archived) {
+        _archivedConversationIds.add(conversation.id);
+        _pinnedConversationIds.remove(conversation.id);
+      } else {
+        _archivedConversationIds.remove(conversation.id);
+      }
+    });
+    try {
+      await _saveLocalConversationState();
+    } catch (e) {
+      // 落盘失败就把内存改回去，否则重启后状态又变回来，用户不知道发生了什么。
+      debugPrint('保存归档状态失败: $e');
+      if (!mounted) return;
+      setState(() {
+        _archivedConversationIds = previousArchived;
+        _pinnedConversationIds = previousPinned;
+      });
+      _showToast(text.t('operation_failed'));
+      return;
+    }
+    if (!mounted || !feedback) return;
+    // 不挂 SnackBarAction：带按钮的 SnackBar 在开启无障碍导航的设备上不会自动消失，
+    // 会一直糊在屏幕底部。要撤销走顶部「已归档」入口即可。
+    _showToast(text.t(archived ? 'conv_archived_toast' : 'conv_unarchived_toast'));
+  }
+
+  void _openArchivedConversations(AppText text) {
+    _openSwipeRowId.value = null;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ArchivedConversationsScreen(
+          archivedIds: _archivedConversationIds,
+          onUnarchive: (conversation) =>
+              _setConversationArchived(conversation, false, text, feedback: false),
+        ),
+      ),
+    );
   }
 
   void _confirmDeleteLocal(BuildContext ctx, Conversation conversation, AppText text) {
@@ -271,7 +441,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           TextButton(
             onPressed: () {
               Navigator.pop(dialogCtx);
-              _hideConversationLocally(conversation);
+              _hideConversationLocally(conversation, text);
             },
             child: Text(text.t('confirm'), style: const TextStyle(color: Colors.red)),
           ),
@@ -280,20 +450,36 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 
-  Future<void> _hideConversationLocally(Conversation conversation) async {
+  /// 仅在本机删除：水位线由 ConversationsNotifier 记录并落盘（列表和未读徽章
+  /// 都按它过滤），这里只清掉置顶/归档标记和本地消息缓存。
+  Future<void> _hideConversationLocally(
+      Conversation conversation, AppText text) async {
+    _openSwipeRowId.value = null;
+    setState(() {
+      _pinnedConversationIds.remove(conversation.id);
+      _archivedConversationIds.remove(conversation.id);
+    });
+    ref.invalidate(
+        messagesProvider(ChatKey(conversation.id, conversation.contactUserId)));
     try {
-      final box = await Hive.openBox(_hiveBoxName);
-      box.put('hidden_conv_${conversation.id}', true);
-      ref.read(conversationsProvider.notifier).removeConversation(conversation.id);
-      setState(() {
-        _pinnedConversationIds.remove(conversation.id);
-      });
-      _savePinnedConversations();
-    } catch (_) {}
+      await ref
+          .read(conversationsProvider.notifier)
+          .hideConversation(conversation);
+      await _saveLocalConversationState();
+      // 缓存清理放最后：即便失败也只是留了份本地副本，会话本身已经删掉了。
+      await MessageCacheService().clearChatMessages(conversation.id);
+    } catch (e) {
+      debugPrint('本机删除会话失败: $e');
+      if (!mounted) return;
+      _showToast(text.t('operation_failed'));
+      return;
+    }
+    if (!mounted) return;
+    _showToast(text.t('conv_deleted_local_toast'));
   }
 
   void _confirmDeleteServer(BuildContext ctx, Conversation conversation, AppText text) {
-    final name = conversation.contactUsername;
+    final name = _preferredConversationName(conversation);
     showDialog(
       context: ctx,
       builder: (dialogCtx) => AlertDialog(
@@ -317,22 +503,33 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   }
 
   Future<void> _deleteMyServerMessages(BuildContext ctx, Conversation conversation, AppText text) async {
+    _openSwipeRowId.value = null;
     try {
       final count = await MessageService().deleteMyConversationMessages(conversation.id);
+      // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
+      // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。
+      await MessageCacheService().clearChatMessages(conversation.id);
+      if (!mounted) return;
+      ref.invalidate(
+          messagesProvider(ChatKey(conversation.id, conversation.contactUserId)));
       if (ctx.mounted) {
-        ScaffoldMessenger.of(ctx).showSnackBar(
-          SnackBar(
-            content: Text(text.t('conv_server_deleted').replaceAll('{count}', '$count')),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        ScaffoldMessenger.of(ctx)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(text.t('conv_server_deleted').replaceAll('{count}', '$count')),
+              duration: const Duration(seconds: 2),
+            ),
+          );
       }
-      ref.read(conversationsProvider.notifier).refresh();
+      await ref.read(conversationsProvider.notifier).refresh();
     } catch (e) {
       if (ctx.mounted) {
-        ScaffoldMessenger.of(ctx).showSnackBar(
-          SnackBar(content: Text(text.t('msg_delete_failed'))),
-        );
+        ScaffoldMessenger.of(ctx)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(text.t('msg_delete_failed'))),
+          );
       }
     }
   }
@@ -480,12 +677,102 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     return conversation.contactDisplayName;
   }
 
-  // ===== 声呐皮肤：消息列表头部与会话行 =====
+  /// 会话行左滑：露出「删除」（红）「归档」（灰）两个按钮。
+  Widget _swipeable(Conversation conversation, AppText text, Widget child) {
+    return _SwipeActionRow(
+      // 列表会因新消息/置顶重排，没有 key 的话展开状态会留在原来的位置上，
+      // 变成「对着另一个会话点了归档」。
+      key: ValueKey(conversation.id),
+      rowId: conversation.id,
+      openRowId: _openSwipeRowId,
+      actions: [
+        _SwipeAction(
+          icon: Icons.delete_outline,
+          label: text.t('conv_delete'),
+          background: const Color(0xFFE53935),
+          onTap: () => _showDeleteOptions(context, conversation, text),
+        ),
+        _SwipeAction(
+          icon: Icons.archive_outlined,
+          label: text.t('conv_archive'),
+          background: const Color(0xFF6E6E73),
+          onTap: () => _setConversationArchived(conversation, true, text),
+        ),
+      ],
+      child: child,
+    );
+  }
 
-  Widget _sonarMessagesHeader(AppText text, List<Conversation> all) {
+  /// 「已归档」入口：有归档会话时挂在列表顶部。
+  /// 未读数一并显示，否则归档会话的未读只反映在底栏徽章上、用户点不进去。
+  Widget _archivedEntryRow(List<Conversation> archived, AppText text) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final unreadConvos = all.where((c) => c.unreadCount > 0).length;
+    final sonar = isSonarSkin(context);
+    final unread = archived.fold<int>(0, (sum, c) => sum + c.unreadCount);
+    return InkWell(
+      onTap: () => _openArchivedConversations(text),
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: sonar ? 24 : 16,
+          vertical: 14,
+        ),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: theme.dividerColor.withValues(alpha: 0.6),
+              width: 0.5,
+            ),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.archive_outlined, size: 20, color: cs.onSurfaceVariant),
+            SizedBox(width: sonar ? 16 : 12),
+            Expanded(
+              child: Text(
+                text.t('conv_archived_title'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            if (unread > 0) ...[
+              Text(
+                unread > 99 ? '99+' : '$unread',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: cs.primary,
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Text(
+              '${archived.length}',
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===== 声呐皮肤：消息列表头部与会话行 =====
+
+  /// [visible] 用于「未读」筛选计数，[searchable] 是搜索范围（含已归档会话，
+  /// 与默认皮肤的搜索保持一致）。
+  Widget _sonarMessagesHeader(
+    AppText text,
+    List<Conversation> visible,
+    List<Conversation> searchable,
+  ) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final unreadConvos = visible.where((c) => c.unreadCount > 0).length;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           24, MediaQuery.paddingOf(context).top + 10, 24, 0),
@@ -531,7 +818,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           // 常驻搜索框（三处共用同一组件，高度/样式一致）
           SonarSearchField(
             hintText: text.t('search'),
-            onTap: () => _openConversationSearch(all, text),
+            onTap: () => _openConversationSearch(searchable, text),
           ),
           const SizedBox(height: 12),
           Row(
@@ -750,10 +1037,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       body: AppSkin.background(
         child: conversationsAsync.when(
           data: (rawConversations) {
-            final sorted = _sortConversations(rawConversations);
+            final archived = rawConversations.where(_isArchived).toList();
+            final sorted = _sortConversations(
+              rawConversations.where((c) => !_isArchived(c)).toList(),
+            );
             final conversations = (sonar && _sonarUnreadOnly)
                 ? sorted.where((c) => c.unreadCount > 0).toList()
                 : sorted;
+            final archivedEntry =
+                archived.isEmpty ? null : _archivedEntryRow(archived, text);
             // 无会话，或「未读」筛选后为空（后者只在 sonar 下可能出现）。
             if (sorted.isEmpty || conversations.isEmpty) {
               final emptyState = Align(
@@ -805,10 +1097,17 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 ),
               );
               // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行（否则连加密提示都看不到）。
-              if (!sonar) return emptyState;
+              // 会话全被归档时空状态上方也要留入口，否则归档列表进不去。
+              if (!sonar) {
+                if (archivedEntry == null) return emptyState;
+                return Column(
+                  children: [archivedEntry, Expanded(child: emptyState)],
+                );
+              }
               return Column(
                 children: [
-                  _sonarMessagesHeader(text, sorted),
+                  _sonarMessagesHeader(text, sorted, rawConversations),
+                  if (archivedEntry != null) archivedEntry,
                   Expanded(child: emptyState),
                 ],
               );
@@ -846,139 +1145,153 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                     '${conversation.contactUserId}-${conversation.contactUsername}',
                   );
                   if (sonar) {
-                    return _sonarConversationRow(
+                    return _swipeable(
                       conversation,
-                      isPinned,
-                      contactDisplayName,
-                      language,
                       text,
+                      _sonarConversationRow(
+                        conversation,
+                        isPinned,
+                        contactDisplayName,
+                        language,
+                        text,
+                      ),
                     );
                   }
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        color: isPinned
-                            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.15)
-                            : null,
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 6,
-                          ),
-                          leading: CircleAvatar(
-                            radius: 26,
-                            backgroundColor: hasAvatar ? null : avatarBg,
-                            backgroundImage: hasAvatar
-                                ? NetworkImage(conversation.contactAvatar!)
-                                : null,
-                            child: !hasAvatar
-                                ? Text(
-                                    contactDisplayName.isNotEmpty
-                                        ? contactDisplayName[0]
-                                            .toUpperCase()
-                                        : 'U',
-                                    style: AppSkin.avatarMonogramStyle(),
-                                  )
-                                : null,
-                          ),
-                          title: Row(
-                            children: [
-                              if (isPinned)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 4),
-                                  child: Icon(
-                                    Icons.push_pin,
-                                    size: 14,
-                                    color: theme.colorScheme.primary,
+                  return _swipeable(
+                    conversation,
+                    text,
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          color: isPinned
+                              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.15)
+                              : null,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 6,
+                            ),
+                            leading: CircleAvatar(
+                              radius: 26,
+                              backgroundColor: hasAvatar ? null : avatarBg,
+                              backgroundImage: hasAvatar
+                                  ? NetworkImage(conversation.contactAvatar!)
+                                  : null,
+                              child: !hasAvatar
+                                  ? Text(
+                                      contactDisplayName.isNotEmpty
+                                          ? contactDisplayName[0]
+                                              .toUpperCase()
+                                          : 'U',
+                                      style: AppSkin.avatarMonogramStyle(),
+                                    )
+                                  : null,
+                            ),
+                            title: Row(
+                              children: [
+                                if (isPinned)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 4),
+                                    child: Icon(
+                                      Icons.push_pin,
+                                      size: 14,
+                                      color: theme.colorScheme.primary,
+                                    ),
                                   ),
-                                ),
-                              Expanded(
-                                child: Text(
-                                  contactDisplayName,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                _formatTimestamp(
-                                    conversation.lastActiveAt, language, text),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                          subtitle: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  conversation.lastMessage,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                              if (conversation.unreadCount > 0)
-                                Container(
-                                  margin: const EdgeInsets.only(left: 8),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.error,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
+                                Expanded(
                                   child: Text(
-                                    conversation.unreadCount > 99
-                                        ? '99+'
-                                        : conversation.unreadCount.toString(),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.onError,
-                                      fontWeight: FontWeight.bold,
+                                    contactDisplayName,
+                                    style: theme.textTheme.titleMedium?.copyWith(
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                 ),
-                            ],
-                          ),
-                          onLongPress: () => _showConversationMenu(context, conversation, text),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => ChatScreen(
-                                  conversationId: conversation.id,
-                                  contactId: conversation.contactUserId,
-                                  contactName: contactDisplayName,
-                                  contactAvatar: conversation.contactAvatar,
+                                Text(
+                                  _formatTimestamp(
+                                      conversation.lastActiveAt, language, text),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                                 ),
-                              ),
-                            );
-                          },
+                              ],
+                            ),
+                            subtitle: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    conversation.lastMessage,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                if (conversation.unreadCount > 0)
+                                  Container(
+                                    margin: const EdgeInsets.only(left: 8),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.error,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      conversation.unreadCount > 99
+                                          ? '99+'
+                                          : conversation.unreadCount.toString(),
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme.colorScheme.onError,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            onLongPress: () => _showConversationMenu(context, conversation, text),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => ChatScreen(
+                                    conversationId: conversation.id,
+                                    contactId: conversation.contactUserId,
+                                    contactName: contactDisplayName,
+                                    contactAvatar: conversation.contactAvatar,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                      if (conversations.length == 1)
-                        Divider(
-                          height: 1,
-                          indent: _tileDividerIndent,
-                          endIndent: 16,
-                          color: theme.colorScheme.outlineVariant
-                              .withValues(alpha: 0.45),
-                        ),
-                    ],
+                        if (conversations.length == 1)
+                          Divider(
+                            height: 1,
+                            indent: _tileDividerIndent,
+                            endIndent: 16,
+                            color: theme.colorScheme.outlineVariant
+                                .withValues(alpha: 0.45),
+                          ),
+                      ],
+                    ),
                   );
                 },
               ),
             );
 
-            if (!sonar) return listView;
+            if (!sonar) {
+              if (archivedEntry == null) return listView;
+              return Column(
+                children: [archivedEntry, Expanded(child: listView)],
+              );
+            }
             return Column(
               children: [
-                _sonarMessagesHeader(text, sorted),
+                _sonarMessagesHeader(text, sorted, rawConversations),
+                if (archivedEntry != null) archivedEntry,
                 Expanded(child: listView),
               ],
             );
@@ -1224,6 +1537,196 @@ class _ConversationSearchDelegate
                 onTap: () => close(context, result),
               );
             },
+          );
+        },
+      ),
+    );
+  }
+}
+
+
+/// 左滑露出的单个操作按钮描述。
+class _SwipeAction {
+  const _SwipeAction({
+    required this.icon,
+    required this.label,
+    required this.background,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color background;
+  final VoidCallback onTap;
+}
+
+/// 左滑操作条（自绘，不额外引第三方依赖）。
+/// 按钮随手势从右侧滑入，同一时刻只允许一行展开，由 [openRowId] 协调。
+class _SwipeActionRow extends StatefulWidget {
+  const _SwipeActionRow({
+    super.key,
+    required this.rowId,
+    required this.openRowId,
+    required this.actions,
+    required this.child,
+  });
+
+  final int rowId;
+  final ValueNotifier<int?> openRowId;
+  final List<_SwipeAction> actions;
+  final Widget child;
+
+  @override
+  State<_SwipeActionRow> createState() => _SwipeActionRowState();
+}
+
+class _SwipeActionRowState extends State<_SwipeActionRow>
+    with SingleTickerProviderStateMixin {
+  static const double _actionWidth = 78;
+
+  late final AnimationController _controller;
+
+  double get _maxExtent => _actionWidth * widget.actions.length;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    );
+    widget.openRowId.addListener(_handleOpenRowChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.openRowId.removeListener(_handleOpenRowChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SwipeActionRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 兜底：万一这一行被复用给了别的会话，立刻收起，不让展开的按钮换目标。
+    if (oldWidget.rowId != widget.rowId && _controller.value > 0) {
+      _controller.value = 0;
+    }
+  }
+
+  void _handleOpenRowChanged() {
+    if (widget.openRowId.value != widget.rowId && _controller.value > 0) {
+      _controller.reverse();
+    }
+  }
+
+  void _open() {
+    _controller.forward();
+    widget.openRowId.value = widget.rowId;
+  }
+
+  void _close() {
+    _controller.reverse();
+    if (widget.openRowId.value == widget.rowId) {
+      widget.openRowId.value = null;
+    }
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    final delta = details.primaryDelta ?? 0;
+    _controller.value =
+        (_controller.value - delta / _maxExtent).clamp(0.0, 1.0);
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity < -300) {
+      _open();
+    } else if (velocity > 300) {
+      _close();
+    } else if (_controller.value > 0.45) {
+      _open();
+    } else {
+      _close();
+    }
+  }
+
+  void _runAction(_SwipeAction action) {
+    _close();
+    action.onTap();
+  }
+
+  Widget _buildAction(_SwipeAction action, double progress) {
+    return GestureDetector(
+      onTap: () => _runAction(action),
+      child: Container(
+        width: _actionWidth * progress,
+        color: action.background,
+        // 按钮内容保持原始宽度并裁切，滑出时是「滑入」而不是被压扁。
+        child: ClipRect(
+          child: OverflowBox(
+            minWidth: _actionWidth,
+            maxWidth: _actionWidth,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(action.icon, size: 21, color: Colors.white),
+                const SizedBox(height: 4),
+                Text(
+                  action.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onHorizontalDragUpdate: _handleDragUpdate,
+      onHorizontalDragEnd: _handleDragEnd,
+      child: AnimatedBuilder(
+        animation: _controller,
+        child: widget.child,
+        builder: (context, child) {
+          final progress = _controller.value;
+          final offset = _maxExtent * progress;
+          return Stack(
+            children: [
+              // 完全关闭时不建按钮，避免读屏软件念到看不见的操作。
+              if (progress > 0)
+                Positioned.fill(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      for (final action in widget.actions)
+                        _buildAction(action, progress),
+                    ],
+                  ),
+                ),
+              Transform.translate(
+                offset: Offset(-offset, 0),
+                child: child,
+              ),
+              // 展开状态下先吃掉正文区域的点击，避免误进聊天页。
+              if (offset > 0)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  right: offset,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _close,
+                  ),
+                ),
+            ],
           );
         },
       ),

@@ -56,6 +56,19 @@ class MessageCacheService {
     }
   }
 
+  /// 清空私聊本地缓存（会话被删除时调用，避免下次进入仍读到旧消息）。
+  ///
+  /// 只调 deleteBoxFromDisk：它自己会处理 box 已打开的情况。
+  /// 手动 open/clear/close 会把别的调用方正拿着的单例 box 关掉，
+  /// 导致它们的读写抛 "Box has already been closed" 并被静默吞掉。
+  Future<void> clearChatMessages(int conversationId) async {
+    try {
+      await Hive.deleteBoxFromDisk(_chatBoxName(conversationId));
+    } catch (e) {
+      debugPrint('清空私聊缓存失败: $e');
+    }
+  }
+
   /// 获取私聊最新消息 ID（用于增量拉取）
   Future<int?> getChatLatestMessageId(int conversationId) async {
     final messages = await getChatMessages(conversationId);

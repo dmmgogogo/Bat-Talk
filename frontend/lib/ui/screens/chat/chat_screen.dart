@@ -105,6 +105,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // 标记当前正在查看的联系人
     _wsService.activeContactId = widget.contactId;
+    _wsService.activeConversationId = widget.conversationId;
     WebSocketService().activeGroupId = null;
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveConversation', widget.contactId);
@@ -129,6 +130,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     // 离开聊天时，清除当前查看的联系人标记
     _wsService.activeContactId = null;
+    _wsService.activeConversationId = null;
     const MethodChannel('secure_chat/push').invokeMethod('setActiveConversation', null);
     _wsSubscription?.cancel();
     _reconnectSubscription?.cancel();
@@ -212,9 +214,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         final convId = wsMsg.metadata?['conversation_id'];
         final id =
             convId is int ? convId : int.tryParse(convId.toString()) ?? 0;
-        if (id == widget.conversationId ||
-            wsMsg.fromUserId == widget.contactId) {
-          ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+        // 必须先判空：conversationId 为 null 是合法状态（从好友列表直接开的新会话），
+        // 而 _chatKey 里是 widget.conversationId!，不判空会抛空断言。
+        if (widget.conversationId != null &&
+            (id == widget.conversationId ||
+                wsMsg.fromUserId == widget.contactId)) {
+          // 必须走 reloadFromServer：loadMessages 会先读本地缓存，
+          // 而增量同步只加不减，已被对方删除的消息会一直留在本地。
+          ref.read(messagesProvider(_chatKey).notifier).reloadFromServer();
         }
         return;
       }
