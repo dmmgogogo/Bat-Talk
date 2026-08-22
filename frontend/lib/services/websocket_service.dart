@@ -169,6 +169,9 @@ class WebSocketService {
   /// 如果用户正在与某人聊天，新消息不应增加未读数
   int? activeContactId;
 
+  /// 当前正在查看的会话 ID（用于判断该会话的本地缓存该由谁清理）
+  int? activeConversationId;
+
   /// 当前正在查看的群组 ID（用于判断是否应增加未读数）
   int? activeGroupId;
 

@@ -85,6 +85,7 @@ flutter:
   assets:
     - assets/icon/
     - assets/sounds/
+    - shorebird.yaml
 
   # 声呐皮肤（SkinKind.sonar）机器信息字体：IBM Plex Mono，打包离线。
   # 只用于时间/时长/人数/安全码等纯数字/拉丁；正文与 CJK/emoji 走系统默认字体，
