@@ -17,6 +17,7 @@ import '../../../providers/user_provider.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_cache_service.dart';
 import '../../../services/message_sound_service.dart';
+import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/group_service.dart';
 import '../../../models/group_model.dart';
@@ -38,7 +39,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   StreamSubscription<WsMessage>? _wsSubscription;
   StreamSubscription<void>? _reconnectSubscription;
   final _signalService = SignalProtocolService();
+  final _patchUpdateService = PatchUpdateService();
   final _logger = createLogger();
+
+  /// 补丁重启提示正在走流程，避免启动与前台恢复两条路径叠出两个弹窗。
+  bool _patchPromptShowing = false;
 
   /// 总未读消息数
   int _totalUnread = 0;
@@ -68,6 +73,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       }
     }
     Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
+    // 不阻塞启动：等首帧画完再查补丁状态，查不到/出错都静默跳过。
+    WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _maybePromptPatchRestart());
   }
 
   /// 启动时从 API 拉取未读好友请求数量，防止离线期间丢失 WebSocket 通知
@@ -116,6 +124,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _syncAfterResume();
+      // 用户切走这段时间引擎可能刚把补丁下完，回来再查一次。
+      _maybePromptPatchRestart();
     }
   }
 
@@ -140,6 +150,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     } finally {
       _resumeSyncRunning = false;
     }
+  }
+
+  /// 补丁已下载完、但要重启 App 才生效时，提示用户手动彻底重开。
+  ///
+  /// 只读状态，不调 checkForUpdate()/update()——下载由 shorebird.yaml 的
+  /// auto_update（默认 true）在启动时自动完成，重复请求只会拖慢启动。
+  /// Shorebird 无法热替换正在运行的代码，也没有自我重启的 API，只能靠提示。
+  Future<void> _maybePromptPatchRestart() async {
+    if (_patchPromptShowing) return;
+    final patchNumber = await _patchUpdateService.patchNumberToPrompt();
+    if (patchNumber == null || !mounted || _patchPromptShowing) return;
+
+    _patchPromptShowing = true;
+    // 先记账再弹：同一个补丁号只提示一次，否则每次切回前台都要被打断一下。
+    await _patchUpdateService.markPrompted(patchNumber);
+    if (!mounted) {
+      _patchPromptShowing = false;
+      return;
+    }
+
+    final text = AppText(ref.read(appLanguageProvider));
+    // 用可关闭的 AlertDialog 而不是带按钮的 SnackBar：后者在开启无障碍导航的
+    // 设备上不会自动消失（见 conversations_tab.dart 里同一处踩坑注释）。
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.t('patch_ready_title')),
+        content: Text(text.t('patch_ready_body')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(text.t('patch_ready_ok')),
+          ),
+        ],
+      ),
+    );
+    _patchPromptShowing = false;
   }
 
   /// 好友请求未读数
