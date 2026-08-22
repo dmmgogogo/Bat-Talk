@@ -19,6 +19,7 @@ import 'ui/theme/theme_skin_provider.dart';
 import 'ui/screens/chat/chat_screen.dart';
 import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
+import 'providers/friend_provider.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/websocket_service.dart';
 import 'services/auth_service.dart';
@@ -131,6 +132,60 @@ class _PushTapRouter {
           builder: (context) => GroupChatScreen(groupId: groupId),
         ),
       );
+      return true;
+    }
+
+    // 好友类推送 → 好友页（friend_accepted 落在好友列表，其余落在「新的好友」）
+    if (type == 'friend_request' ||
+        type == 'friend_accepted' ||
+        type == 'friend_rejected') {
+      final navContext = navigatorKey.currentContext;
+      final nav = navigatorKey.currentState;
+      if (navContext == null || nav == null) return false;
+
+      final ProviderContainer container;
+      try {
+        container = ProviderScope.containerOf(navContext, listen: false);
+      } catch (_) {
+        // ProviderScope 尚未就绪，交给 pending 重试
+        return false;
+      }
+
+      final tab =
+          type == 'friend_accepted' ? FriendsTab.list : FriendsTab.requests;
+      final intent = FriendsTabIntent(tab);
+
+      // 通话中/来电响铃中一律不清栈：CallScreen 和来电弹窗都挂在 root navigator 上，
+      // popUntil 会把它们弹掉，但 CallScreen.dispose 并不挂断、来电弹窗被弹掉也不会接听/拒接，
+      // 结果是 PeerConnection 和麦克风还开着却再没有挂断入口，主叫方一直等到超时。
+      // 这里只写意图不清栈：栈底的 HomeScreen 已经切到好友页，用户自己结束通话退出后就能看到，
+      // 通话不被打断，跳转意图也不丢。
+      if (CallService().state == CallState.idle) {
+        // 栈上可能压着聊天页/设置页，先回到根路由，否则用户看不到底栏切换。
+        // 但遇到 PopupRoute（DialogRoute / ModalBottomSheetRoute 都是它的子类）要停下来：
+        // popUntil 内部走 pop() 而非 maybePop()，PopScope(canPop:false) 拦不住，
+        // 强制升级弹窗那种「不可关闭」的弹窗会被推送强行关掉且本进程内不再弹出。
+        nav.popUntil((route) => route.isFirst || route is PopupRoute);
+      }
+
+      // flushPending 可能在 build 阶段被调用（didChangeDependencies），
+      // 此时改 provider 会抛异常，延后一个微任务再写入
+      final attempt = _retryCount;
+      Future.microtask(() {
+        try {
+          container.read(friendsTabIntentProvider.notifier).state = intent;
+        } catch (e) {
+          // 写入失败（容器已 dispose 等）时不能就这么算了：此时栈已清空，
+          // 用户看到的是「点了通知却什么都没发生」。放回 pending 走重试。
+          DebugLogBuffer.instance
+              .add('[PushTap] write friend intent failed: $e');
+          _pendingPayload = payload;
+          // _open 已返回 true，flushPending 会把 _retryCount 清零，这里手动接回，
+          // 否则容器持续异常时会无限重试
+          _retryCount = attempt;
+          _retryFlush();
+        }
+      });
       return true;
     }
 
