@@ -57,6 +57,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _listenWebSocket();
     _listenReconnected();
     _loadInitialFriendRequestCount();
+    // 冷启动被好友类推送拉起时，跳转意图早于本页挂载写入，build 里的 listen 收不到，这里补读一次。
+    // 过期意图（可能是被登录页/设密码页顶掉后没人消费的残留）直接忽略，交给 FriendsScreen 清理。
+    final initialIntent = ref.read(friendsTabIntentProvider);
+    if (initialIntent != null && !initialIntent.isExpired) {
+      _currentIndex = 1;
+      // 只有目标是「新的好友」才算红点已被推送消费，落在好友列表的 friend_accepted 不算
+      if (initialIntent.tab == FriendsTab.requests) {
+        _friendBadgeConsumedByPush = true;
+      }
+    }
     Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
   }
 
@@ -69,7 +79,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final receivedPending = requests
           .where((r) => !r.isInitiator && r.status == FriendStatus.pending)
           .length;
-      if (mounted && receivedPending > 0) {
+      // 已被推送带到「新的好友」时不再挂红点，否则用户看完了红点还残留。
+      // 注意这里判的是「本次是否被推送消费过」而不是「当前在不在好友 tab」：
+      // 本请求是 initState 发出的异步请求，返回时用户可能只是手动点了底栏好友（子标签默认是
+      // 好友列表，看不到待处理请求），此时红点必须照挂。
+      if (mounted && receivedPending > 0 && !_friendBadgeConsumedByPush) {
         setState(() {
           _friendRequestUnread = receivedPending;
         });
@@ -130,6 +144,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   /// 好友请求未读数
   int _friendRequestUnread = 0;
+
+  /// 本次启动是否已被「新的好友」推送消费过红点。
+  /// 只由推送跳转路径置位，手动点底栏不算，避免吞掉启动时补拉到的待处理请求。
+  bool _friendBadgeConsumedByPush = false;
 
   /// 群组未读总数
   int _groupTotalUnread = 0;
@@ -449,6 +467,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
+  /// 切换底栏标签：底栏点击和推送跳转共用，保证清红点等副作用一致。
+  /// [clearFriendBadge] 为 false 时只切标签不清红点，用于 friend_accepted 这类
+  /// 落在「好友列表」子标签的推送——用户压根没看到「新的好友」，待处理请求的红点不能清。
+  void _selectTab(int index, {bool clearFriendBadge = true}) {
+    setState(() {
+      _currentIndex = index;
+      // 切换到好友标签时清除好友请求未读数
+      if (index == 1 && clearFriendBadge) {
+        _friendRequestUnread = 0;
+      }
+    });
+  }
+
   /// 统计总未读数
   void _updateTotalUnread() {
     final conversationsAsync = ref.read(conversationsProvider);
@@ -480,6 +511,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           });
         }
       });
+    });
+
+    // 监听好友类推送的跳转意图：切到好友标签（内部子标签由 FriendsScreen 消费）
+    ref.listen(friendsTabIntentProvider, (prev, next) {
+      if (next == null || !mounted || next.isExpired) return;
+      // 目标是「新的好友」才清红点；已经停在好友标签时也要走一遍，否则红点清不掉
+      final isRequests = next.tab == FriendsTab.requests;
+      if (isRequests) _friendBadgeConsumedByPush = true;
+      _selectTab(1, clearFriendBadge: isRequests);
     });
 
     // 监听群组未读数变化
@@ -552,14 +592,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               top: false,
               child: SonarBottomNav(
                 currentIndex: _currentIndex,
-                onTap: (index) {
-                  setState(() {
-                    _currentIndex = index;
-                    if (index == 1) {
-                      _friendRequestUnread = 0;
-                    }
-                  });
-                },
+                onTap: _selectTab,
                 items: [
                   SonarNavItem(icon: Icons.forum, label: text.t('messages')),
                   SonarNavItem(icon: Icons.group, label: text.t('tab_friends')),
@@ -604,15 +637,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   labelBehavior:
                       NavigationDestinationLabelBehavior.alwaysShow,
                   selectedIndex: _currentIndex,
-                  onDestinationSelected: (index) {
-                    setState(() {
-                      _currentIndex = index;
-                      // 切换到好友标签时清除好友请求未读数
-                      if (index == 1) {
-                        _friendRequestUnread = 0;
-                      }
-                    });
-                  },
+                  onDestinationSelected: _selectTab,
                   destinations: [
                     NavigationDestination(
                       icon: Badge(

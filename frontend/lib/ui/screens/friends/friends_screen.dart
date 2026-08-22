@@ -32,7 +32,53 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    // 冷启动被好友类推送拉起时，跳转意图早于本页挂载写入，build 里的 listen 收不到，
+    // 这里补读一次直接决定初始子标签。此时两个列表 provider 都是新建的，数据本就是最新的，
+    // 不需要再 invalidate，避免重复请求。
+    // 过期意图（写入时本页不在树上、无人消费的残留）只清不用
+    final intent = ref.read(friendsTabIntentProvider);
+    final effective = (intent != null && !intent.isExpired) ? intent : null;
+    _tabController = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: effective?.tab.index ?? 0,
+    );
+    if (intent != null) {
+      // initState 里不能直接改 provider，延后一个微任务再消费
+      Future.microtask(() => _clearTabIntent(intent));
+    }
+  }
+
+  /// 消费推送跳转意图：切到目标子标签并强制拉最新数据。
+  /// App 在后台时 WebSocket 是断的，不刷新的话用户点进「新的好友」看到的是旧列表。
+  void _applyTabIntent(FriendsTabIntent intent) {
+    if (!mounted) return;
+    if (intent.isExpired) {
+      // 残留意图：只清掉，不要把用户拽走
+      _clearTabIntent(intent);
+      return;
+    }
+    final target = intent.tab;
+    if (_tabController.index != target.index) {
+      _tabController.animateTo(target.index);
+    }
+    ref.invalidate(pendingRequestsProvider);
+    if (target == FriendsTab.list) {
+      // 好友请求被接受：好友列表里多了一个人，也要一起刷新
+      ref.invalidate(friendListProvider);
+    }
+    _clearTabIntent(intent);
+  }
+
+  /// 消费后置空意图，避免用户手动切走后又被拽回来
+  void _clearTabIntent(FriendsTabIntent consumed) {
+    Future.microtask(() {
+      if (!mounted) return;
+      // 只清掉自己消费的那条，别覆盖期间新写入的意图
+      if (ref.read(friendsTabIntentProvider) == consumed) {
+        ref.read(friendsTabIntentProvider.notifier).state = null;
+      }
+    });
   }
 
   @override
@@ -44,6 +90,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
   @override
   Widget build(BuildContext context) {
+    // 监听好友类推送的跳转意图（App 已在前台运行时点通知走这条路径）
+    ref.listen(friendsTabIntentProvider, (prev, next) {
+      if (next == null) return;
+      _applyTabIntent(next);
+    });
+
     final text = AppText(ref.watch(appLanguageProvider));
     final sonar = isSonarSkin(context);
 
