@@ -53,9 +53,23 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
   final List<Conversation> items;
   int markReadCalls = 0;
 
+  /// 「为我和 xx 删除」的假返回值与调用记录。
+  int serverDeleteCount = 3;
+  int serverDeleteCalls = 0;
+
+  /// 删除请求「在服务端发生」的副作用，用来模拟服务端会话状态的变化。
+  void Function()? onServerDelete;
+
   // 只替掉网络这一层，loadConversations / refresh / 隐藏过滤都走真实实现
   @override
   Future<List<Conversation>> fetchConversations() async => List.of(items);
+
+  @override
+  Future<int> deleteMyMessagesOnServer(int conversationId) async {
+    serverDeleteCalls++;
+    onServerDelete?.call();
+    return serverDeleteCount;
+  }
 
   @override
   bool clearUnread(int contactUserId) {
@@ -168,6 +182,71 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Alice'), findsOneWidget);
+  });
+
+  /// 走一遍：长按会话 → 选「为我和 xx 删除」→ 确认。
+  ///
+  /// 确认这一下必须在 runAsync 里点：删除流程中间要清本地消息缓存
+  /// （Hive.deleteBoxFromDisk 是真实磁盘 IO），在 widget 测试的假时钟里
+  /// 这个 future 永远不会完成，后面的提示 / refresh / 水位线全都跑不到。
+  /// 放进 runAsync 让整条链走真实事件循环，回来再 pump 上屏。
+  Future<void> deleteForBothSides(WidgetTester tester) async {
+    await tester.longPress(find.text('Alice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('为我和Alice删除'));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('确定'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    // 只推到 SnackBar 入场结束就停：pumpAndSettle 会把 2 秒展示时间也走完，
+    // 断言时提示已经消失了。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('为我和对方删除后，会话行消失，重新拉取列表也不会再出现', (tester) async {
+    // 后端没有「删除会话」这回事：conversations 行建出来就一直在，
+    // 删完我发的消息之后 fetchConversations 照样会返回 Alice。
+    // 同时模拟服务端状态在删除前后发生了变化（多了一条未读、活跃时间变新）：
+    // 水位线必须按 refresh 之后的值来打，拿删除前的旧快照打会被立刻「超过」。
+    notifier.onServerDelete = () {
+      notifier.items[0] = notifier.items[0].copyWith(
+        lastActiveAt: notifier.items[0].lastActiveAt + 60,
+        unreadCount: notifier.items[0].unreadCount + 1,
+      );
+    };
+
+    await pumpTab(tester);
+    await deleteForBothSides(tester);
+
+    expect(notifier.serverDeleteCalls, 1);
+    expect(find.text('已删除 3 条消息'), findsOneWidget);
+    expect(find.text('Alice'), findsNothing);
+
+    // 关键回归点：删完只 refresh 不打水位线的话，这一步会话又回来了。
+    await notifier.loadConversations();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alice'), findsNothing);
+    expect(find.text('Bob'), findsOneWidget);
+  });
+
+  testWidgets('为我和对方删除：一条都没删掉时给专门提示，会话同样移出列表', (tester) async {
+    // 我在这个会话里一条都没发过 → 后端删除数为 0，这不是失败。
+    notifier.serverDeleteCount = 0;
+
+    await pumpTab(tester);
+    await deleteForBothSides(tester);
+
+    expect(find.text('你在这个会话里没有发过消息'), findsOneWidget);
+    expect(find.text('已删除 0 条消息'), findsNothing);
+    expect(find.text('Alice'), findsNothing);
+
+    await notifier.loadConversations();
+    await tester.pumpAndSettle();
+    expect(find.text('Alice'), findsNothing);
   });
 
   testWidgets('长按菜单：有未读才出现「标记为已读」，点击后清零', (tester) async {

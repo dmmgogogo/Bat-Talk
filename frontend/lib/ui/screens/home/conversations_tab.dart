@@ -455,6 +455,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Future<void> _hideConversationLocally(
       Conversation conversation, AppText text) async {
     _openSwipeRowId.value = null;
+    final previousPinned = {..._pinnedConversationIds};
+    final previousArchived = {..._archivedConversationIds};
     setState(() {
       _pinnedConversationIds.remove(conversation.id);
       _archivedConversationIds.remove(conversation.id);
@@ -471,11 +473,27 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     } catch (e) {
       debugPrint('本机删除会话失败: $e');
       if (!mounted) return;
+      // 删除没成功就把置顶/归档标记改回去，否则用户看到的是「没删掉，
+      // 但置顶也没了」这种半截状态。
+      setState(() {
+        _pinnedConversationIds = previousPinned;
+        _archivedConversationIds = previousArchived;
+      });
       _showToast(text.t('operation_failed'));
       return;
     }
     if (!mounted) return;
     _showToast(text.t('conv_deleted_local_toast'));
+  }
+
+  /// 从当前列表里取某个会话的最新快照，不在列表里（已隐藏/已消失）时返回 null。
+  Conversation? _findConversationById(int conversationId) {
+    final current = ref.read(conversationsProvider);
+    if (current is! AsyncData<List<Conversation>>) return null;
+    for (final c in current.value) {
+      if (c.id == conversationId) return c;
+    }
+    return null;
   }
 
   void _confirmDeleteServer(BuildContext ctx, Conversation conversation, AppText text) {
@@ -505,7 +523,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Future<void> _deleteMyServerMessages(BuildContext ctx, Conversation conversation, AppText text) async {
     _openSwipeRowId.value = null;
     try {
-      final count = await MessageService().deleteMyConversationMessages(conversation.id);
+      final count = await ref
+          .read(conversationsProvider.notifier)
+          .deleteMyMessagesOnServer(conversation.id);
       // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
       // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。
       await MessageCacheService().clearChatMessages(conversation.id);
@@ -517,12 +537,27 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ..hideCurrentSnackBar()
           ..showSnackBar(
             SnackBar(
-              content: Text(text.t('conv_server_deleted').replaceAll('{count}', '$count')),
+              // 一条都没删掉时别报「已删除 0 条消息」，那看起来像失败。
+              content: Text(count > 0
+                  ? text.t('conv_server_deleted').replaceAll('{count}', '$count')
+                  : text.t('conv_delete_server_none')),
               duration: const Duration(seconds: 2),
             ),
           );
       }
       await ref.read(conversationsProvider.notifier).refresh();
+      if (!mounted) return;
+      // 后端没有「删除会话」这回事（conversations 行建出来就一直在，
+      // 与还剩几条消息无关），所以删完消息还要在本机打一条水位线，
+      // 否则这一行永远赖在列表里，用户会以为没删掉。
+      //
+      // 必须用 refresh 之后那份会话对象：水位线记的是
+      // (lastActiveAt, unreadCount)，拿刷新前的旧值去打，刷新后的新值
+      // 只要大一点点就会「超过」水位线，会话立刻又冒出来。
+      final latest = _findConversationById(conversation.id);
+      if (latest != null) {
+        await ref.read(conversationsProvider.notifier).hideConversation(latest);
+      }
     } catch (e) {
       if (ctx.mounted) {
         ScaffoldMessenger.of(ctx)

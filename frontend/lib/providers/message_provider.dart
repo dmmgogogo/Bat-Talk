@@ -48,6 +48,12 @@ class ConversationsNotifier
   Future<List<Conversation>> fetchConversations() =>
       _messageService.getConversations();
 
+  /// 删除服务端「我在这个会话里发过的消息」，返回实际删除条数。
+  /// 和 [fetchConversations] 一样，单独抽出来是给测试替身留的接缝
+  /// （MessageService 是私有构造的单例，测试里没法替换）。
+  Future<int> deleteMyMessagesOnServer(int conversationId) =>
+      _messageService.deleteMyConversationMessages(conversationId);
+
   Future<void> _ensureHiddenLoaded() async {
     if (_hiddenLoaded) return;
     _hidden = await _hiddenStore.load();
