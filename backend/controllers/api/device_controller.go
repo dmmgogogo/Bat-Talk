@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -191,10 +192,12 @@ func (c *DeviceController) ParseAndValidate(obj interface{}) error {
 	}
 
 	if !ok {
-		for _, err := range valid.Errors {
-			logs.Error("[ParseAndValidate] 验证失败: %s %s", err.Key, err.Message)
+		// 注意：这里不能 return 外层的 err —— valid.Valid 成功时 err 为 nil，
+		// 直接返回会让所有 valid 标签形同虚设（空 push_token 就是这样漏进模型层的）。
+		for _, verr := range valid.Errors {
+			logs.Error("[ParseAndValidate] 验证失败: %s %s", verr.Key, verr.Message)
 		}
-		return err
+		return errors.New("参数验证失败")
 	}
 
 	return nil

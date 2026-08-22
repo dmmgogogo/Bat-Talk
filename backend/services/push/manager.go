@@ -88,7 +88,7 @@ func (m *Manager) SendToDevice(deviceID, title, body string, data map[string]int
 	}
 
 	if device.PushToken == "" {
-		logs.Warn("[Push] 设备 %s 没有推送 token，跳过推送", deviceID)
+		logs.Warn("[Push] 设备 %s (user=%d, type=%s) 没有推送 token，跳过推送", deviceID, device.UserID, device.DeviceType)
 		return nil
 	}
 
@@ -114,20 +114,27 @@ func (m *Manager) SendToUser(userID int64, title, body string, data map[string]i
 	}
 
 	var errors []string
+	sent, skipped := 0, 0
 	for _, device := range devices {
+		// 没有 token 的设备以前是静默 continue，线上因此完全看不到"推送被跳过"的信号。
+		// 这里是每条消息都会走的热路径，明细只打 Debug，汇总计数走下面的 Info。
 		if device.PushToken == "" {
+			skipped++
+			logs.Debug("[Push] 用户 %d 的 %s 设备(%s) 没有推送 token，跳过推送", userID, device.DeviceType, device.DeviceID)
 			continue
 		}
 		if err := m.sendToDeviceRecord(device, title, body, data); err != nil {
 			errors = append(errors, fmt.Sprintf("%s(%s): %v", device.DeviceID, device.PushProvider, err))
+			continue
 		}
+		sent++
 	}
 
 	if len(errors) > 0 {
 		logs.Warn("[Push] 部分推送失败: %v", errors)
 	}
 
-	logs.Info("[Push] 向用户 %d 推送完成", userID)
+	logs.Info("[Push] 向用户 %d 推送完成: 成功 %d, 跳过(无 token) %d, 失败 %d", userID, sent, skipped, len(errors))
 	return nil
 }
 

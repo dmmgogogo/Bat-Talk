@@ -60,6 +60,11 @@ class _PushTapRouter {
           PushTokenService().handleNativeTokenRefresh(token.trim());
         }
       }
+      // 原生 APNs / FCM 注册失败，记一笔便于排查"设备没有 push token"的现场
+      if (call.method == 'onPushTokenError') {
+        DebugLogBuffer.instance
+            .add('[PushToken] onPushTokenError: ${call.arguments}');
+      }
     });
   }
 

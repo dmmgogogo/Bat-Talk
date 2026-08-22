@@ -21,15 +21,21 @@ class DeviceService {
     String? pushToken,
   }) async {
     try {
+      final payload = <String, dynamic>{
+        'device_id': deviceId,
+        'device_type': deviceType,
+      };
+      if (deviceName != null) payload['device_name'] = deviceName;
+      if (pushProvider != null) payload['push_provider'] = pushProvider;
+      // 空 token 不下发字段：后端按 (user_id, device_type) 更新，
+      // 带空值会把库里已有的有效 token 覆盖掉
+      if (pushToken != null && pushToken.isNotEmpty) {
+        payload['push_token'] = pushToken;
+      }
+
       final response = await _apiService.post(
         '/devices/register',
-        data: {
-          'device_id': deviceId,
-          'device_type': deviceType,
-          'device_name': deviceName,
-          'push_provider': pushProvider,
-          'push_token': pushToken,
-        },
+        data: payload,
       );
 
       if (response.data['code'] == 200) {
