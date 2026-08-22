@@ -8,9 +8,28 @@ import UserNotifications
   private var apnsTokenHex: String?
   private var pushChannel: FlutterMethodChannel?
   private var pendingNotificationTap: [String: Any]?
+  /// 等待 APNs token 的 getPushToken 调用（token 未就绪时先挂起，回调到达后统一回复）
+  private var pendingTokenRequests: [PendingTokenRequest] = []
+  /// 等待 APNs token 的超时：已授权时通常几百毫秒就回调，但模拟器/无网络可能永远等不到
+  private static let pushTokenTimeout: TimeInterval = 5
+  /// 最近一次 APNs 注册失败原因；注册成功或重新发起注册时清空。
+  /// 注册提前到了 didFinishLaunching，失败通常发生在 Flutter 引擎起来之前，
+  /// 不记住的话之后每次 getPushToken 都要白等满超时才知道根本拿不到 token。
+  private var apnsRegisterError: String?
   /// Flutter 设置的当前正在查看的聊天对方 user_id / group_id，push 到达时用于判断是否展示通知
   static var activeContactId: Int?
   static var activeGroupId: Int?
+
+  /// 挂起中的 getPushToken 请求。
+  /// 只在主线程访问（MethodChannel handler、APNs 回调、asyncAfter 均在主线程），无需加锁。
+  private final class PendingTokenRequest {
+    let result: FlutterResult
+    var isFinished = false
+
+    init(_ result: @escaping FlutterResult) {
+      self.result = result
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -26,22 +45,32 @@ import UserNotifications
       UNUserNotificationCenter.current().delegate = self
     }
 
+    // Apple 要求每次启动都注册 APNs（"You register your app and receive your device token
+    // each time your app launches"）。已授权时不会弹窗；即使用户拒绝了通知授权，系统同样下发
+    // device token，只是通知改为静默投递。不在这里注册，冷启动时 getPushToken 永远拿不到 token。
+    // 参考 https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns
+    startAPNsRegistration()
+
     GeneratedPluginRegistrant.register(with: self)
 
     if let controller = window?.rootViewController as? FlutterViewController {
       let channel = FlutterMethodChannel(name: pushChannelName, binaryMessenger: controller.binaryMessenger)
       pushChannel = channel
       channel.setMethodCallHandler { [weak self] call, result in
+        // self 为 nil 时也必须回复，否则 Flutter 侧的 await 会永远挂住
+        guard let self = self else {
+          result(FlutterError(code: "UNAVAILABLE", message: "AppDelegate 已释放", details: nil))
+          return
+        }
         switch call.method {
         case "getPushProvider":
           result("apns")
         case "getPushToken":
-          result(self?.apnsTokenHex)
+          self.handleGetPushToken(result: result)
         case "requestPushPermission":
-          self?.requestPushPermission()
-          result(true)
+          self.requestPushPermission(result: result)
         case "getInitialNotificationTap":
-          result(self?.consumePendingNotificationTap())
+          result(self.consumePendingNotificationTap())
         case "setActiveConversation":
           AppDelegate.activeContactId = call.arguments as? Int
           result(nil)
@@ -63,7 +92,10 @@ import UserNotifications
   ) {
     let hex = deviceToken.map { String(format: "%02.2hhx", $0) }.joined()
     apnsTokenHex = hex
+    apnsRegisterError = nil
     NSLog("[Push] APNs token updated")
+    // 放行所有正在等 token 的 getPushToken 调用
+    finishAllTokenRequests(with: hex)
     // 主动推送给 Flutter，兼容 token 比设备注册流程晚到达的情况
     DispatchQueue.main.async { [weak self] in
       self?.pushChannel?.invokeMethod("onPushTokenRefresh", arguments: hex)
@@ -76,11 +108,26 @@ import UserNotifications
     didFailToRegisterForRemoteNotificationsWithError error: Error
   ) {
     NSLog("[Push] APNs register failed: \(error.localizedDescription)")
+    apnsRegisterError = error.localizedDescription
+    // 注册失败必须放行挂起的 getPushToken，否则 Flutter 侧要白等到超时才继续
+    finishAllTokenRequests(with: FlutterError(
+      code: "APNS_REGISTER_FAILED",
+      message: error.localizedDescription,
+      details: nil
+    ))
+    DispatchQueue.main.async { [weak self] in
+      self?.pushChannel?.invokeMethod("onPushTokenError", arguments: error.localizedDescription)
+    }
     super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 
   override func applicationDidBecomeActive(_ application: UIApplication) {
     application.applicationIconBadgeNumber = 0
+    // Apple 文档对注册失败的要求是"set a flag and try to register again at a later time"。
+    // 回到前台是天然的重试点：断网冷启动失败后，联网再切回前台就能把 token 补上。
+    if apnsTokenHex == nil {
+      startAPNsRegistration()
+    }
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
@@ -179,16 +226,71 @@ import UserNotifications
     return nil
   }
 
-  private func requestPushPermission() {
+  /// token 已就绪就立即返回；未就绪时挂起 result，等 APNs 回调到达再回复。
+  /// 对齐 Android 侧「等异步任务完成再 success」的写法（MainActivity.kt getPushToken），
+  /// 避免 Flutter 拿到 nil 后把空 token 上报给后端。
+  private func handleGetPushToken(result: @escaping FlutterResult) {
+    if let hex = apnsTokenHex, !hex.isEmpty {
+      result(hex)
+      return
+    }
+
+    // 注册已经失败过就立刻回错误：模拟器/断网/缺 aps-environment 时失败往往早于
+    // 第一次 getPushToken，挂起只会让每次调用都白等满 5 秒。
+    if let failure = apnsRegisterError {
+      result(FlutterError(code: "APNS_REGISTER_FAILED", message: failure, details: nil))
+      return
+    }
+
+    let request = PendingTokenRequest(result)
+    pendingTokenRequests.append(request)
+
+    DispatchQueue.main.asyncAfter(deadline: .now() + AppDelegate.pushTokenTimeout) { [weak self] in
+      guard !request.isFinished else { return }
+      guard let self = self else {
+        // self 已释放同样必须回复，否则 Flutter 侧的 await 会永远挂住
+        request.isFinished = true
+        request.result(nil)
+        return
+      }
+      NSLog("[Push] getPushToken 等待 APNs token 超时(\(AppDelegate.pushTokenTimeout)s)，本次返回空")
+      self.finish(request, with: self.apnsTokenHex)
+    }
+  }
+
+  private func finish(_ request: PendingTokenRequest, with value: Any?) {
+    guard !request.isFinished else { return }
+    request.isFinished = true
+    pendingTokenRequests.removeAll { $0 === request }
+    request.result(value)
+  }
+
+  private func finishAllTokenRequests(with value: Any?) {
+    // Swift 数组是值类型，for-in 遍历的是副本，循环里改 pendingTokenRequests 是安全的
+    for request in pendingTokenRequests {
+      finish(request, with: value)
+    }
+  }
+
+  /// 发起 APNs 注册，并清掉上一次的失败原因
+  private func startAPNsRegistration() {
+    apnsRegisterError = nil
+    UIApplication.shared.registerForRemoteNotifications()
+  }
+
+  /// 请求通知授权，并把真实的 granted 结果回传 Flutter（此前无论授权成败都返回 true）
+  private func requestPushPermission(result: @escaping FlutterResult) {
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
         if let error = error {
           NSLog("[Push] requestAuthorization error: \(error.localizedDescription)")
         }
-        if granted {
-          DispatchQueue.main.async {
-            UIApplication.shared.registerForRemoteNotifications()
-          }
+        NSLog("[Push] 通知授权结果: granted=\(granted)")
+        DispatchQueue.main.async {
+          // 拒绝授权也要注册 APNs：token 照常下发，只是通知静默投递，
+          // 这样用户之后在系统设置里打开通知就能立刻生效。
+          self.startAPNsRegistration()
+          result(granted)
         }
       }
     } else {
@@ -196,6 +298,7 @@ import UserNotifications
         let settings = UIUserNotificationSettings(types: [.alert, .badge, .sound], categories: nil)
         UIApplication.shared.registerUserNotificationSettings(settings)
         UIApplication.shared.registerForRemoteNotifications()
+        result(true)
       }
     }
   }

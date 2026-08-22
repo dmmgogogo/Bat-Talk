@@ -32,7 +32,26 @@ class AuthService {
   }
 
   StreamSubscription<PushRegistration>? _tokenRefreshSub;
-  bool _deviceRegistered = false;
+
+  /// 已确认写入后端的 push token。
+  /// 之前这里是个 bool，本会话内一旦上报过就再也不上报，iOS 轮换出新 token 时会被当成
+  /// 重复事件丢掉，库里留着旧 token 直到下次冷启动（APNs 会返回 Unregistered）。
+  String? _registeredPushToken;
+
+  /// 待上报的最新 token（后到的覆盖先到的，只认最后一个）
+  String? _pendingPushToken;
+  String? _pendingPushProvider;
+
+  /// 上报循环是否在跑：同一时刻只允许一个 registerDevice 在途
+  bool _reportingPushToken = false;
+
+  /// 登录会话序号，登出时自增，用于作废跨会话的在途结果
+  int _pushSession = 0;
+
+  /// 上报失败后的重投次数（本次启动内 APNs/FCM 不会再推同一个 token，
+  /// 不自己重投的话这台设备整段进程生命周期都不会有 token 落库）
+  int _pushReportRetry = 0;
+  static const int _pushReportMaxRetry = 3;
 
   /// 订阅原生侧 token 刷新事件，自动上报后端
   /// 直接使用事件中的 token 注册，不重新请求权限（避免 iOS 死循环）
@@ -40,33 +59,99 @@ class AuthService {
     _tokenRefreshSub?.cancel();
     _tokenRefreshSub = _pushTokenService.tokenRefreshStream.listen((reg) async {
       if (!isLoggedIn()) return;
-      if (reg.token == null || reg.token!.isEmpty) return;
-      if (_deviceRegistered) return;
-      _deviceRegistered = true;
-      try {
-        final deviceType = _resolveDeviceType();
-        await _deviceService.registerDevice(
-          deviceId: AppConfig.defaultDeviceId,
-          deviceType: deviceType,
-          deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
-          pushProvider: reg.provider,
-          pushToken: reg.token,
-        );
-        _logger.i('[Push] token 自动刷新成功: provider=${reg.provider}');
-      } catch (e) {
-        _deviceRegistered = false;
-        _logger.w('[Push] token 自动刷新失败: $e');
-      }
+      final token = reg.token;
+      if (token == null || token.isEmpty) return;
+      await _reportPushToken(token, reg.provider);
     });
 
     // 兜底：订阅完成后延迟主动注册一次（防止 stream 事件在订阅前已触发）
     Future.delayed(const Duration(seconds: 5), () async {
-      if (!isLoggedIn() || _deviceRegistered) return;
+      if (!isLoggedIn() || _registeredPushToken != null || _reportingPushToken) {
+        return;
+      }
       try {
         await _registerCurrentDevice();
       } catch (e) {
         _logger.w('[Push] 启动时主动注册设备失败: $e');
       }
+    });
+  }
+
+  /// 串行上报 push token 到后端。
+  ///
+  /// 设备注册与原生 token 刷新是两条路径（iOS 的 didRegisterForRemoteNotifications
+  /// 会同时放行两者），这里用单飞把它们收敛成一条：
+  /// - 同一时刻只有一个 registerDevice 在途，避免并发 POST 同一个 token；
+  /// - 在途期间到达的新 token 记在 _pendingPushToken，当前请求结束后补发；
+  /// - 只认最后一个 token，旧 token 的响应不会把新 token 的记录覆盖掉；
+  /// - 跨会话（期间登出/换账号）的结果直接作废。
+  Future<void> _reportPushToken(String token, String provider,
+      {bool force = false}) async {
+    _pendingPushToken = token;
+    _pendingPushProvider = provider;
+    // 登录路径必须无条件建行：同一进程内换账号时（token 失效被踢回登录页不走
+    // logout()），上一会话可能已经把同一个 token 记成"已上报"，不清掉的话新账号的
+    // devices 行永远建不出来，本次进程内它一条推送都收不到。
+    if (force) {
+      _registeredPushToken = null;
+      _pushReportRetry = 0;
+    }
+    if (_reportingPushToken) return;
+
+    _reportingPushToken = true;
+    try {
+      while (isLoggedIn()) {
+        final session = _pushSession;
+        final next = _pendingPushToken;
+        final nextProvider = _pendingPushProvider;
+        if (next == null || nextProvider == null || next == _registeredPushToken) {
+          break;
+        }
+
+        final deviceType = _resolveDeviceType();
+        await _deviceService.registerDevice(
+          deviceId: AppConfig.defaultDeviceId,
+          deviceType: deviceType,
+          deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
+          pushProvider: nextProvider,
+          pushToken: next,
+        );
+
+        // 请求期间登出或换了账号：本次结果不记账，回到循环交给新会话重新上报
+        if (session != _pushSession) continue;
+
+        _registeredPushToken = next;
+        _pushReportRetry = 0;
+        if (_pendingPushToken == next) _pendingPushToken = null;
+        _logger.i('[Push] push token 已上报后端: provider=$nextProvider');
+      }
+    } catch (e) {
+      // 失败不记 _registeredPushToken，_pendingPushToken 留着交给退避重投
+      _logger.w('[Push] push token 上报失败: $e');
+      _schedulePushTokenRetry();
+    } finally {
+      _reportingPushToken = false;
+    }
+  }
+
+  /// 上报失败后安排一次退避重投。
+  /// 原生侧本次启动只会下发一次 token，不自己重投就没有任何东西会再驱动它。
+  void _schedulePushTokenRetry() {
+    if (_pushReportRetry >= _pushReportMaxRetry) {
+      _logger.w('[Push] push token 上报已达重试上限，等下次冷启动');
+      return;
+    }
+    final attempt = ++_pushReportRetry;
+    final session = _pushSession;
+    Future<void>.delayed(Duration(seconds: 10 * attempt), () async {
+      if (!isLoggedIn() || session != _pushSession) return;
+      final token = _pendingPushToken;
+      final provider = _pendingPushProvider;
+      if (token == null || provider == null || token == _registeredPushToken) {
+        return;
+      }
+      _logger.i('[Push] push token 第 $attempt 次重投');
+      await _reportPushToken(token, provider);
     });
   }
 
@@ -239,7 +324,11 @@ class AuthService {
     final box = Hive.box(AppConfig.userBox);
     await box.clear();
 
-    _deviceRegistered = false;
+    _pushSession++;
+    _registeredPushToken = null;
+    _pendingPushToken = null;
+    _pendingPushProvider = null;
+    _pushReportRetry = 0;
 
     // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
     // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
@@ -405,28 +494,38 @@ class AuthService {
         return;
       }
 
+      final token = registration.token;
       final deviceType = _resolveDeviceType();
+
+      // 有 token 就走统一的串行上报，避免和原生 token 刷新事件并发注册同一个 token
+      if (token != null && token.isNotEmpty) {
+        await _reportPushToken(token, registration.provider, force: true);
+        return;
+      }
+
+      // 没拿到 token 也要建设备行（device_id / 名称 / last_seen_at），但不携带
+      // push_token 字段：后端按 (user_id, device_type) 定位更新，送空值会覆盖掉
+      // 库里已有的有效 token（iOS 冷启动 APNs token 晚到就会踩到）。
       await _deviceService.registerDevice(
         deviceId: AppConfig.defaultDeviceId,
         deviceType: deviceType,
         deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
         pushProvider: registration.provider,
-        pushToken: registration.token,
       );
       _logger.i(
-          '[Push] 设备注册成功: type=$deviceType, provider=${registration.provider}, token=${registration.token == null ? 'empty' : 'set'}');
+          '[Push] 设备注册成功（暂无 push token）: type=$deviceType, provider=${registration.provider}');
 
       // iOS 首次授权时 token 可能稍后才可用，补一次延迟刷新。
-      if (registration.token == null || registration.token!.isEmpty) {
-        _refreshPushTokenLater(deviceType: deviceType);
-      }
+      _refreshPushTokenLater(deviceType: deviceType);
     } catch (e) {
       _logger.w('[Push] 设备注册失败（不影响登录）: $e');
     }
   }
 
   void _refreshPushTokenLater({required String deviceType}) {
+    final session = _pushSession;
     Future<void>.delayed(const Duration(seconds: 10), () async {
+      if (!isLoggedIn() || session != _pushSession) return;
       try {
         final registration = await _pushTokenService.getRegistration();
         final token = registration?.token;
@@ -434,11 +533,19 @@ class AuthService {
           _logger.i('[Push] 延迟刷新 token 仍为空，跳过更新');
           return;
         }
+        if (_registeredPushToken == token || _reportingPushToken) {
+          _logger.i('[Push] 延迟刷新 token 已由上报通道处理，跳过更新');
+          return;
+        }
         await _deviceService.updatePushToken(
           deviceType: deviceType,
           pushProvider: registration.provider,
           pushToken: token,
         );
+        // 请求期间登出/换账号：结果不能记账，否则会把上一会话的 token 记成
+        // "已上报"，下一个账号登录时会被去重挡掉、设备行永远建不出来
+        if (!isLoggedIn() || session != _pushSession) return;
+        _registeredPushToken = token;
         _logger.i('[Push] 延迟兜底刷新 token 成功');
       } catch (e) {
         _logger.w('[Push] 延迟刷新 token 失败: $e');

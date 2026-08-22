@@ -64,6 +64,12 @@ class MainActivity : FlutterActivity() {
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             if (task.isSuccessful && task.result != null) {
                 channel.invokeMethod("onPushTokenRefresh", task.result)
+            } else {
+                // 失败以前是静默丢弃的，排查"设备没有 push token"时看不到任何现场
+                channel.invokeMethod(
+                    "onPushTokenError",
+                    task.exception?.localizedMessage ?: "failed to get FCM token"
+                )
             }
         }
 

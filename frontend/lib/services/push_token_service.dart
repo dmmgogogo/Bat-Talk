@@ -80,16 +80,34 @@ class PushTokenService {
       if (token == null || token.trim().isEmpty) return null;
       return token.trim();
     } catch (e) {
-      _logger.w('[PushToken] getPushToken not implemented: $e');
+      // iOS 侧 APNs 注册失败会回 APNS_REGISTER_FAILED，未接原生实现会回 notImplemented
+      _logger.w('[PushToken] getPushToken 未拿到 token: $e');
       return null;
     }
   }
 
-  Future<void> _requestPushPermission() async {
+  /// 请求通知授权，返回原生侧的授权结果（拿不到结果时为 null）。
+  ///
+  /// ⚠️ 平台差异：iOS 回传用户在系统弹窗上的真实选择；Android 侧
+  /// （MainActivity.kt）目前固定回 true，不代表用户真的授权了。
+  /// 要按授权结果分支处理时必须先把 Android 补齐，否则只有 iOS 是准的。
+  ///
+  /// iOS 的 result 是在授权弹窗回调里才返回的，用户不点弹窗就不会返回，
+  /// 因此加超时上限：超时后照常继续取 token（token 由 App 启动时的 APNs
+  /// 注册下发，与授权弹窗无关），不能让设备注册被一个没人点的弹窗永久卡住。
+  Future<bool?> _requestPushPermission() async {
     try {
-      await _channel.invokeMethod('requestPushPermission');
+      final granted = await _channel
+          .invokeMethod<bool>('requestPushPermission')
+          .timeout(const Duration(seconds: 15));
+      _logger.i('[PushToken] 通知授权结果: granted=$granted');
+      return granted;
+    } on TimeoutException {
+      _logger.w('[PushToken] 通知授权弹窗超时未响应，继续后续流程');
+      return null;
     } catch (e) {
-      _logger.w('[PushToken] requestPushPermission not implemented: $e');
+      _logger.w('[PushToken] requestPushPermission 调用失败: $e');
+      return null;
     }
   }
 }

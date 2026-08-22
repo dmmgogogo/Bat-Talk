@@ -603,6 +603,7 @@ func MarkSMSCodeAsUsed(smsCodeID int64) error {
 func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
 	o := orm.NewOrm()
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
+	pushToken = strings.TrimSpace(pushToken)
 
 	device := &Device{}
 	err := o.QueryTable(new(Device).TableName()).
@@ -637,14 +638,33 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 	}
 
 	device.DeviceID = deviceID
-	device.DeviceName = deviceName
-	device.PushProvider = pushProvider
-	device.PushToken = pushToken
 	device.IsActive = true
 	device.UpdatedAt = now
 	device.LastSeenAt = &now
 
-	_, err = o.Update(device, "DeviceID", "DeviceName", "PushProvider", "PushToken", "IsActive", "UpdatedAt", "LastSeenAt")
+	cols := []string{"DeviceID", "IsActive", "UpdatedAt", "LastSeenAt"}
+
+	// 空值一律不参与更新：客户端可能只上报部分字段（iOS 冷启动时 APNs token 还没就绪），
+	// 把零值写进去会抹掉库里已有的有效值。push_token 被抹掉时该用户的推送会被静默跳过。
+	if deviceName != "" {
+		device.DeviceName = deviceName
+		cols = append(cols, "DeviceName")
+	}
+
+	// push_token 与 push_provider 是一对（apns token 只能走 APNs、jpush regid 只能走极光），
+	// 要么一起更新，要么一起保留，拆开会把 A 通道的 token 投递到 B 通道。
+	if pushToken != "" {
+		device.PushToken = pushToken
+		device.PushProvider = pushProvider
+		cols = append(cols, "PushToken", "PushProvider")
+	} else if device.PushToken != "" {
+		logs.Warn("[Device] 用户 %d 的 %s 设备上报空 push_token，保留已有 token/provider 不覆盖", userID, deviceType)
+	} else {
+		device.PushProvider = pushProvider
+		cols = append(cols, "PushProvider")
+	}
+
+	_, err = o.Update(device, cols...)
 	if err != nil {
 		return nil, err
 	}
@@ -688,9 +708,28 @@ func GetUserDevices(userID int64) ([]*Device, error) {
 
 // UpdateDevicePushToken 更新设备推送 token（按 user_id + device_type 定位）
 func UpdateDevicePushToken(userID int64, deviceType, pushProvider, pushToken string) error {
+	// 空 token 一律拒绝：这个接口的唯一用途就是写入有效 token，
+	// 允许空值只会把库里已有的 token 抹掉。
+	pushToken = strings.TrimSpace(pushToken)
+	if pushToken == "" {
+		return errors.New("push_token 不能为空")
+	}
+
 	o := orm.NewOrm()
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
 	now := time.Now()
+
+	// 设备行不存在时 Update 匹配 0 行且不报错，接口会回 200 —— 客户端据此认为
+	// token 已落库、不再重试，实际后端一个 token 都没有。这里先确认行存在。
+	// （不能用 RowsAffected 判断：MySQL 在新旧值完全相同时也返回 0 行。）
+	exist := o.QueryTable(new(Device).TableName()).
+		Filter("user_id", userID).
+		Filter("device_type", deviceType).
+		Exist()
+	if !exist {
+		return fmt.Errorf("设备不存在: user_id=%d device_type=%s", userID, deviceType)
+	}
+
 	params := orm.Params{
 		"push_token":    pushToken,
 		"push_provider": pushProvider,
