@@ -436,6 +436,9 @@ class AppText {
     'conv_delete': 'Delete',
     'conv_deleted_local_toast': 'Removed from your list',
     'operation_failed': 'Something went wrong, please try again',
+    'patch_ready_title': 'Update ready',
+    'patch_ready_body': 'A new version has finished downloading. Fully close the app (swipe it away from the app switcher) and open it again to start using it.',
+    'patch_ready_ok': 'Got it',
   };
 
   static const Map<String, String> _ja = {
@@ -808,6 +811,9 @@ class AppText {
     'conv_delete': '削除',
     'conv_deleted_local_toast': 'リストから削除しました',
     'operation_failed': '操作に失敗しました。もう一度お試しください',
+    'patch_ready_title': 'アップデートの準備ができました',
+    'patch_ready_body': '新しいバージョンのダウンロードが完了しました。アプリを完全に終了（アプリ切替画面から上にスワイプ）してから開き直すと反映されます。',
+    'patch_ready_ok': 'OK',
   };
 
   static const Map<String, String> _zh = {
@@ -1221,5 +1227,8 @@ class AppText {
     'conv_delete': '删除',
     'conv_deleted_local_toast': '已从列表中删除',
     'operation_failed': '操作失败，请重试',
+    'patch_ready_title': '更新已就绪',
+    'patch_ready_body': '新版本已下载完成。请彻底关闭 App（在多任务界面上滑退出），再重新打开即可生效。',
+    'patch_ready_ok': '知道了',
   };
 }
