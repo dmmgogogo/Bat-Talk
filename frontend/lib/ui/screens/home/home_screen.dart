@@ -171,8 +171,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
 
     final text = AppText(ref.read(appLanguageProvider));
-    // 用可关闭的 AlertDialog 而不是带按钮的 SnackBar：后者在开启无障碍导航的
-    // 设备上不会自动消失（见 conversations_tab.dart 里同一处踩坑注释）。
+    // 用可关闭的 AlertDialog 而不是带按钮的 SnackBar：带 action 的 SnackBar
+    // persist 默认为 true，到期不会自动消失（见 conversations_tab.dart 同处注释）。
     await showDialog<void>(
       context: context,
       barrierDismissible: true,

@@ -408,8 +408,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       return;
     }
     if (!mounted || !feedback) return;
-    // 不挂 SnackBarAction：带按钮的 SnackBar 在开启无障碍导航的设备上不会自动消失，
-    // 会一直糊在屏幕底部。要撤销走顶部「已归档」入口即可。
+    // 不挂 SnackBarAction：SnackBar 的 persist 默认就是 `action != null`
+    // （snack_bar.dart:303），而定时器命中 persist 会直接 return 不隐藏
+    // （scaffold.dart:619-626）——即 duration 形同虚设，提示条会一直糊在底部，
+    // 还把后续 SnackBar 全堵在队列里。要撤销走顶部「已归档」入口即可。
     _showToast(text.t(archived ? 'conv_archived_toast' : 'conv_unarchived_toast'));
   }
 
