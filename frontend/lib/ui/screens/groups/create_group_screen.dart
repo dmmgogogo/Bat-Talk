@@ -19,7 +19,6 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   final _formKey = GlobalKey<FormState>();
   final _groupNameController = TextEditingController();
   final _descriptionController = TextEditingController();
-  int _maxMembers = 500;
   XFile? _selectedAvatar;
 
   @override
@@ -136,52 +135,6 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
               ),
               const SizedBox(height: 16),
 
-              // 最大成员数
-              Container(
-                decoration: AppSkin.panelDecoration(context),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '最大成员数',
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          Text(
-                            '$_maxMembers 人',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              color: theme.colorScheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Slider(
-                        value: _maxMembers.toDouble(),
-                        min: 10,
-                        max: 5000,
-                        divisions: 50,
-                        label: '$_maxMembers',
-                        onChanged: (value) {
-                          setState(() {
-                            _maxMembers = value.round();
-                          });
-                        },
-                      ),
-                      Text(
-                        '建议：小型群组 10-100 人，大型群组 500-5000 人',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
               const SizedBox(height: 32),
 
               // 创建按钮
@@ -214,7 +167,6 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
             description: _descriptionController.text.trim().isNotEmpty
                 ? _descriptionController.text.trim()
                 : null,
-            maxMembers: _maxMembers,
           );
 
       bool avatarUploadFailed = false;

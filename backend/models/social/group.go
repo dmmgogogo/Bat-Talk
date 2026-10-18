@@ -152,20 +152,19 @@ func isAlphanumeric(s string) bool {
 // 群组业务方法
 // ==========================================
 
-// CreateGroup 创建群组
-func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate bool, maxMembers int) (*Group, error) {
-	o := orm.NewOrm()
+// GroupMaxMembers 群成员上限，由服务器统一规定，不接受客户端指定
+const GroupMaxMembers = 500
 
-	if maxMembers == 0 {
-		maxMembers = 500
-	}
+// CreateGroup 创建群组
+func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate bool) (*Group, error) {
+	o := orm.NewOrm()
 
 	group := &Group{
 		GroupName:   groupName,
 		Description: description,
 		Avatar:      avatar,
 		OwnerID:     ownerID,
-		MaxMembers:  maxMembers,
+		MaxMembers:  GroupMaxMembers,
 		IsPrivate:   isPrivate,
 		// groups.invite_code 上有唯一索引，MySQL 下空字符串会触发重复键冲突。
 		// 统一生成唯一邀请码，避免公开群写入空字符串导致创建失败。
@@ -361,8 +360,7 @@ func AddGroupMember(groupID, userID int64, role MemberRole, nickname string) err
 	}
 
 	// 检查群组是否存在
-	group, err := GetGroupByID(groupID)
-	if err != nil {
+	if _, err := GetGroupByID(groupID); err != nil {
 		return err
 	}
 
@@ -377,8 +375,9 @@ func AddGroupMember(groupID, userID int64, role MemberRole, nickname string) err
 		return err
 	}
 
-	if int(count) >= group.MaxMembers {
-		logs.Warn("[Group] 群组已满: group=%d, max=%d", groupID, group.MaxMembers)
+	// 统一按服务器上限判断：老群的 max_members 是旧版客户端自选的值，不再采信
+	if int(count) >= GroupMaxMembers {
+		logs.Warn("[Group] 群组已满: group=%d, max=%d", groupID, GroupMaxMembers)
 		return orm.ErrNoRows // TODO: 返回自定义错误
 	}
 

@@ -122,7 +122,7 @@ func countTx(t *testing.T, o orm.Ormer, query string, args ...interface{}) int64
 func TestCreateGroup_Commit(t *testing.T) {
 	o := setupTxTestDB(t)
 
-	group, err := CreateGroup(1, "正常群", "desc", "", false, 0)
+	group, err := CreateGroup(1, "正常群", "desc", "", false)
 	if err != nil {
 		t.Fatalf("CreateGroup 应成功, got err=%v", err)
 	}
@@ -132,6 +132,9 @@ func TestCreateGroup_Commit(t *testing.T) {
 
 	if n := countTx(t, o, "SELECT COUNT(*) FROM `groups` WHERE id=?", group.ID); n != 1 {
 		t.Fatalf("groups 应有 1 行, got=%d", n)
+	}
+	if n := countTx(t, o, "SELECT COUNT(*) FROM `groups` WHERE id=? AND max_members=?", group.ID, GroupMaxMembers); n != 1 {
+		t.Fatalf("成员上限应为服务器规定的 %d", GroupMaxMembers)
 	}
 	if n := countTx(t, o, "SELECT COUNT(*) FROM group_members WHERE group_id=? AND user_id=1 AND role='owner'", group.ID); n != 1 {
 		t.Fatalf("群主成员应有 1 行, got=%d", n)
@@ -145,7 +148,7 @@ func TestCreateGroup_RollbackOnMemberFailure(t *testing.T) {
 	execTx(t, o, "ALTER TABLE group_members ADD CONSTRAINT uk_gm_uid UNIQUE (user_id)")
 	execTx(t, o, "INSERT INTO group_members (group_id, user_id, role, joined_at, is_banned) VALUES (999, 1, 'member', NOW(), 0)")
 
-	group, err := CreateGroup(1, "回滚群", "desc", "", false, 0)
+	group, err := CreateGroup(1, "回滚群", "desc", "", false)
 	if err == nil {
 		t.Fatalf("CreateGroup 应因群主成员唯一键冲突失败, 但返回 nil error")
 	}

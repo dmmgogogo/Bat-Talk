@@ -15,7 +15,6 @@ class GroupService {
     String? description,
     String? avatar,
     bool isPrivate = false,
-    int maxMembers = 500,
   }) async {
     try {
       final response = await _apiService.post(
@@ -25,7 +24,6 @@ class GroupService {
           if (description != null) 'description': description,
           if (avatar != null) 'avatar': avatar,
           'is_private': isPrivate,
-          'max_members': maxMembers,
         },
       );
 

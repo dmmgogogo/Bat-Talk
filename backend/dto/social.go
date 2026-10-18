@@ -64,7 +64,6 @@ type CreateGroupReq struct {
 	Description string `json:"description" valid:"MaxSize(500)"`
 	Avatar      string `json:"avatar" valid:"MaxSize(500)"`
 	IsPrivate   bool   `json:"is_private"`
-	MaxMembers  int    `json:"max_members" valid:"Range(2,5000)"`
 }
 
 // UpdateGroupReq 更新群组请求

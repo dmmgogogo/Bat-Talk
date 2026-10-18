@@ -30,7 +30,7 @@ type GroupController struct {
 // CreateGroup 创建群组
 // @Title 创建群组
 // @Description 创建新群组
-// @Param body body object true "请求参数 {group_name: string, description: string, avatar: string, is_private: bool, max_members: int}"
+// @Param body body object true "请求参数 {group_name: string, description: string, avatar: string, is_private: bool}"
 // @Success 200 {object} map[string]interface{} "创建成功"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 500 {object} map[string]interface{} "服务器错误"
@@ -41,7 +41,6 @@ func (c *GroupController) CreateGroup() {
 		Description string `json:"description"`
 		Avatar      string `json:"avatar"`
 		IsPrivate   bool   `json:"is_private"`
-		MaxMembers  int    `json:"max_members"`
 	}
 
 	if err := c.ParseJson(&req); err != nil {
@@ -56,7 +55,7 @@ func (c *GroupController) CreateGroup() {
 	}
 
 	// 创建群组
-	group, err := social.CreateGroup(userID, req.GroupName, req.Description, req.Avatar, req.IsPrivate, req.MaxMembers)
+	group, err := social.CreateGroup(userID, req.GroupName, req.Description, req.Avatar, req.IsPrivate)
 	if err != nil {
 		logs.Error("[GroupController] 创建群组失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "创建群组失败")

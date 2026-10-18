@@ -71,11 +71,11 @@ func TestGroupJoin_PrivateRequiresInvite(t *testing.T) {
 
 	const owner, joiner = int64(1), int64(2)
 
-	priv, err := CreateGroup(owner, "私有群", "", "", true, 0)
+	priv, err := CreateGroup(owner, "私有群", "", "", true)
 	if err != nil {
 		t.Fatalf("创建私有群失败: %v", err)
 	}
-	pub, err := CreateGroup(owner, "公开群", "", "", false, 0)
+	pub, err := CreateGroup(owner, "公开群", "", "", false)
 	if err != nil {
 		t.Fatalf("创建公开群失败: %v", err)
 	}
@@ -114,5 +114,24 @@ func TestGroupJoin_PrivateRequiresInvite(t *testing.T) {
 	}
 	if !IsGroupMember(pub.ID, joiner) {
 		t.Fatal("公开群加入后应为群成员")
+	}
+}
+
+// TestGroupJoin_UsesServerMaxMembers 老群的 max_members 是旧版客户端自选的值，
+// 判满时应只看服务器上限 GroupMaxMembers，不采信该列。
+func TestGroupJoin_UsesServerMaxMembers(t *testing.T) {
+	setupGroupJoinTestDB(t)
+
+	const owner, joiner = int64(1), int64(2)
+	g, err := CreateGroup(owner, "老群", "", "", false)
+	if err != nil {
+		t.Fatalf("创建群失败: %v", err)
+	}
+	// 模拟旧版客户端把上限设成 1（群主已占满）
+	if _, err := orm.NewOrm().Raw("UPDATE `groups` SET max_members=1 WHERE id=?", g.ID).Exec(); err != nil {
+		t.Fatalf("改写 max_members 失败: %v", err)
+	}
+	if err := AddGroupMember(g.ID, joiner, RoleMember, ""); err != nil {
+		t.Fatalf("未达服务器上限 %d 时应能加入: %v", GroupMaxMembers, err)
 	}
 }

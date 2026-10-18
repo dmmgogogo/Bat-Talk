@@ -80,7 +80,6 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
     String? description,
     String? avatar,
     bool isPrivate = false,
-    int maxMembers = 500,
   }) async {
     try {
       final groupId = await _groupService.createGroup(
@@ -88,7 +87,6 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
         description: description,
         avatar: avatar,
         isPrivate: isPrivate,
-        maxMembers: maxMembers,
       );
       await loadGroups();
       return groupId;
