@@ -104,11 +104,13 @@ class ConversationsNotifier
     await loadConversations();
   }
 
-  /// 收到新消息时更新会话列表（本地更新，不请求服务器）
+  /// 收到新消息时更新会话列表（本地更新，不请求服务器）。
+  /// [countUnread] 为 false 时只更新最后消息和排序：用户正停在这个会话里，消息当场就读了。
   void onNewMessage({
     required int fromUserId,
     required String lastMessage,
     required int timestamp,
+    bool countUnread = true,
   }) {
     final currentState = state;
     if (currentState is! AsyncData<List<Conversation>>) return;
@@ -121,7 +123,7 @@ class ConversationsNotifier
     if (index >= 0) {
       // 已有会话：更新未读数 + 最后消息 + 置顶
       final updated = conversations[index].copyWith(
-        unreadCount: conversations[index].unreadCount + 1,
+        unreadCount: conversations[index].unreadCount + (countUnread ? 1 : 0),
         lastMessage: lastMessage,
         lastActiveAt: timestamp,
       );
@@ -265,11 +267,56 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
         state = AsyncValue.data(deduped);
         _persistToCache(deduped);
       }
+      await _refreshReadState();
     } catch (e) {
       debugPrint('增量同步私聊消息失败: $e');
     } finally {
       _syncing = false;
     }
+  }
+
+  bool _isUnreadMine(Message m) =>
+      m.senderUserId != contactUserId && m.readAt == null;
+
+  /// 增量同步只拉新消息，缓存里已有消息的已读状态不会变；
+  /// 对方在我不在线时读过的消息，靠这里拿服务器最近一页的已读时间补上双勾。
+  Future<void> _refreshReadState() async {
+    final current = state;
+    if (current is! AsyncData<List<Message>>) return;
+    if (!current.value.any(_isUnreadMine)) return;
+    final readTimes =
+        await _messageService.getReadTimes(conversationId: conversationId);
+    if (readTimes.isEmpty || !mounted) return;
+    final live = state;
+    if (live is! AsyncData<List<Message>>) return;
+    var changed = false;
+    final updated = live.value.map((m) {
+      if (!_isUnreadMine(m)) return m;
+      final key = m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
+      final readAt = readTimes[key];
+      if (readAt == null) return m;
+      changed = true;
+      return m.copyWith(readAt: readAt);
+    }).toList();
+    if (!changed) return;
+    state = AsyncValue.data(updated);
+    _persistToCache(updated);
+  }
+
+  /// 收到对方的已读回执：把我发出、尚未已读、且服务端 ID 不大于 [maxReadId] 的消息标为已读。
+  /// 按 ID 而不按时间判断：同一秒内刚发出、对方还没读的消息不会被误标。
+  void markMineRead({required int maxReadId, required int readAt}) {
+    final current = state;
+    if (current is! AsyncData<List<Message>>) return;
+    var changed = false;
+    final updated = current.value.map((m) {
+      if (!_isUnreadMine(m) || m.id > maxReadId) return m;
+      changed = true;
+      return m.copyWith(readAt: readAt);
+    }).toList();
+    if (!changed) return;
+    state = AsyncValue.data(updated);
+    _persistToCache(updated);
   }
 
   void _persistToCache(List<Message> messages) {

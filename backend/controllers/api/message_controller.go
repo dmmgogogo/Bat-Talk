@@ -442,13 +442,9 @@ func (c *MessageController) UpdateMessageStatus() {
 
 	switch req.Status {
 	case "delivered":
-		updateQuery = fmt.Sprintf(`
-			UPDATE messages 
-			SET read_at = ? 
-			WHERE id IN (%s) 
-			AND to_user_id = ? 
-			AND read_at IS NULL
-		`, inClause)
+		// messages 表没有送达时间列，送达不能写进 read_at，否则会被当成已读（对方看到双勾）。
+		c.Success(dto.UpdateMessageStatusResp{UpdatedCount: 0})
+		return
 	case "read":
 		updateQuery = fmt.Sprintf(`
 			UPDATE messages 
@@ -530,6 +526,53 @@ func (c *MessageController) MarkConversationRead() {
 
 	updatedCount, _ := result.RowsAffected()
 	logs.Info("[MarkConversationRead] user=%d, conversation=%d, marked=%d", userID, req.ConversationID, updatedCount)
+
+	// 有消息新变成已读时，通知发送方把这些消息显示为双勾。
+	// UPDATE 已按 to_user_id 限定为本人收到的消息，能更新到行就说明本人属于该会话。
+	if updatedCount > 0 {
+		conversationID := req.ConversationID
+		readAt := now.Unix()
+		utils.SafeGo("MessageController.markConversationRead.notify", func() {
+			hub := websocket.GetHub()
+			if hub == nil {
+				return
+			}
+			// 回执带「本次标为已读的最大消息 ID」，客户端按 ID 判断哪些消息已读：
+			// 按秒级时间比较会把同一秒内刚发出、实际未读的消息误标为已读。
+			var maxReadID int64
+			if err := dbase.Orm().Raw(
+				"SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = ? AND to_user_id = ? AND read_at = ?",
+				conversationID, userID, now,
+			).QueryRow(&maxReadID); err != nil || maxReadID == 0 {
+				logs.Error("[MarkConversationRead] 查询已读最大消息ID失败: %v", err)
+				return
+			}
+			type ConvRow struct {
+				User1ID int64 `orm:"column(user_1_id)"`
+				User2ID int64 `orm:"column(user_2_id)"`
+			}
+			var conv ConvRow
+			if err := dbase.Orm().Raw("SELECT user_1_id, user_2_id FROM conversations WHERE id = ?", conversationID).QueryRow(&conv); err != nil {
+				logs.Error("[MarkConversationRead] 查询会话失败: %v", err)
+				return
+			}
+			otherUserID := conv.User1ID
+			if conv.User1ID == userID {
+				otherUserID = conv.User2ID
+			}
+			hub.SendToUser(&websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeRead,
+				ToUserID:   otherUserID,
+				FromUserID: userID,
+				Timestamp:  readAt,
+				Metadata: map[string]interface{}{
+					"conversation_id": conversationID,
+					"read_at":         readAt,
+					"max_read_id":     maxReadID,
+				},
+			})
+		})
+	}
 
 	c.Success(map[string]interface{}{
 		"updated_count": updatedCount,

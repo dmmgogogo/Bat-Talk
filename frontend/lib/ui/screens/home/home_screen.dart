@@ -406,12 +406,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId != null &&
           wsMsg.ciphertext != null) {
-        // 如果用户正在查看该联系人的聊天，由 ChatScreen 播音效，此处不处理未读
-        if (wsService.activeContactId == wsMsg.fromUserId) {
-          return;
+        // 用户正在查看该联系人的聊天：音效由 ChatScreen 播、不计未读，
+        // 但仍要更新会话列表的最后一条预览和排序，否则退出后列表显示的是旧消息。
+        final isActiveChat = wsService.activeContactId == wsMsg.fromUserId;
+        if (!isActiveChat) {
+          // 未在该会话界面时：收到即播音效
+          MessageSoundService().playReceiveSound();
         }
-        // 未在该会话界面时：收到即播音效
-        MessageSoundService().playReceiveSound();
 
         final language = ref.read(appLanguageProvider);
         final text = AppText(language);
@@ -452,6 +453,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               fromUserId: wsMsg.fromUserId!,
               lastMessage: preview,
               timestamp: wsMsg.timestamp,
+              countUnread: !isActiveChat,
             );
 
         // 更新总未读数

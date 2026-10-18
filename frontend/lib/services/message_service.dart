@@ -379,6 +379,33 @@ class MessageService {
     }
   }
 
+  /// 取会话最近 [limit] 条消息的已读时间（秒），键为 message_key（为空时用 `id_<消息ID>`）。
+  /// 只用来刷新本地已读状态，不解密内容。
+  Future<Map<String, int>> getReadTimes({
+    required int conversationId,
+    int limit = 50,
+  }) async {
+    final response = await _apiService.get(
+      '/messages/history',
+      queryParameters: {'conversation_id': conversationId, 'limit': limit},
+    );
+    if (response.data['code'] != 200) {
+      throw Exception(response.data['msg'] ?? '获取失败');
+    }
+    final messagesList =
+        response.data['data']?['messages'] as List? ?? const [];
+    final readTimes = <String, int>{};
+    for (final json in messagesList) {
+      final message = Message.fromJson(json as Map<String, dynamic>);
+      if (message.readAt == null) continue;
+      final key = message.messageKey.isNotEmpty
+          ? message.messageKey
+          : 'id_${message.id}';
+      readTimes[key] = message.readAt!;
+    }
+    return readTimes;
+  }
+
   /// 更新消息状态
   Future<int> updateMessageStatus({
     required List<int> messageIds,
