@@ -325,6 +325,7 @@ class AppText {
     'login_password_hint': '8-64 characters, not all digits',
     'login_password_confirm_label': 'Confirm Password',
     'login_password_required': 'Please enter your password',
+    'login_password_optional_hint': 'Password (optional if never set)',
     'login_password_mismatch': 'The two passwords do not match',
     'login_password_too_short': 'Password must be at least 8 characters',
     'login_password_too_long': 'Password must be at most 64 characters',
@@ -345,6 +346,8 @@ class AppText {
     'set_password_logout_warning_body':
         'You have not set a login password yet. After signing out you may not be able to sign in again, and you would need to contact the administrator to recover your account. We recommend setting your password first.',
     'change_password_title': 'Change Password',
+    'password_not_set': 'Not set',
+    'set_password_action': 'Set password',
     'password_changed_relogin': 'Password changed. Please sign in again.',
     // EULA
     'eula_prefix': 'I agree to the ',
@@ -705,6 +708,7 @@ class AppText {
     'login_password_hint': '8〜64文字、数字のみは不可',
     'login_password_confirm_label': 'パスワード（確認）',
     'login_password_required': 'パスワードを入力してください',
+    'login_password_optional_hint': 'パスワード（未設定なら空欄）',
     'login_password_mismatch': 'パスワードが一致しません',
     'login_password_too_short': 'パスワードは8文字以上にしてください',
     'login_password_too_long': 'パスワードは64文字以内にしてください',
@@ -722,6 +726,8 @@ class AppText {
     'set_password_logout_warning_body':
         'まだログインパスワードを設定していません。ログアウトすると再度ログインできなくなる可能性があり、アカウントの復旧には管理者への連絡が必要になります。先にパスワードの設定を完了することをおすすめします。',
     'change_password_title': 'パスワードの変更',
+    'password_not_set': '未設定',
+    'set_password_action': 'パスワードを設定',
     'password_changed_relogin': 'パスワードが変更されました。再度ログインしてください。',
     // EULA
     'eula_prefix': '',
@@ -1125,6 +1131,7 @@ class AppText {
     'login_password_hint': '8-64 位，不能是纯数字',
     'login_password_confirm_label': '确认密码',
     'login_password_required': '请输入密码',
+    'login_password_optional_hint': '密码（未设置可不填）',
     'login_password_mismatch': '两次输入的密码不一致',
     'login_password_too_short': '密码长度不能少于 8 位',
     'login_password_too_long': '密码长度不能超过 64 位',
@@ -1142,6 +1149,8 @@ class AppText {
     'set_password_logout_warning_body':
         '你还没有设置登录密码。登出后可能无法再次登录，需要联系管理员才能恢复账号。建议先完成密码设置。',
     'change_password_title': '修改密码',
+    'password_not_set': '未设置',
+    'set_password_action': '设置密码',
     'password_changed_relogin': '密码已修改，请重新登录',
     // EULA
     'eula_prefix': '我同意',

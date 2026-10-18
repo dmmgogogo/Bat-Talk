@@ -206,7 +206,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
 
     final password = _passwordController.text;
-    if (password.isEmpty) {
+    // 登录允许不填密码：老账号（未设置过密码）只凭手机号登录；
+    // 设过密码的账号留空会被后端按密码错误拒绝。注册仍必须设密码。
+    if (_isRegister && password.isEmpty) {
       setState(() => _errorMessage = _text.t('login_password_required'));
       return;
     }
@@ -251,13 +253,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _authService.initializePostLoginServices(user.id);
 
       if (mounted) {
-        // 老用户登出后重新登录时同样要补设密码，否则要等下次冷启动才被拦下。
-        // login/verifySMS 已把响应里的 has_password 写进本地缓存，这里直接读。
-        // 只有明确为 false 才跳转：null 表示老后端没返回该字段，按已有密码处理，
-        // 免得把用户推进设置页却调到一个不存在的端点卡死。
-        final needSetPassword = _authService.hasPassword() == false;
-        Navigator.of(context)
-            .pushReplacementNamed(needSetPassword ? '/set-password' : '/home');
+        // 老账号保持只凭手机号登录，不再强制补设密码；想设密码可在「我的 → 密码」里自行设置。
+        Navigator.of(context).pushReplacementNamed('/home');
       }
     } catch (e) {
       setState(
@@ -436,8 +433,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         obscureText: _obscurePassword,
                         decoration: InputDecoration(
                           labelText: text.t('login_password_label'),
-                          hintText:
-                              _isRegister ? text.t('login_password_hint') : null,
+                          hintText: _isRegister
+                              ? text.t('login_password_hint')
+                              : text.t('login_password_optional_hint'),
                           prefixIcon: const Icon(Icons.lock),
                           suffixIcon: IconButton(
                             icon: Icon(_obscurePassword
@@ -778,7 +776,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           icon: Icons.lock_outline,
                           hint: _isRegister
                               ? text.t('login_password_hint')
-                              : text.t('login_password_label'),
+                              : text.t('login_password_optional_hint'),
                           suffixIcon: IconButton(
                             icon: Icon(
                               _obscurePassword

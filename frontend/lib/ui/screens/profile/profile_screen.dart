@@ -125,10 +125,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       _buildInfoTile(
                         icon: Icons.lock_outline,
                         label: text.t('login_password_label'),
-                        value: '••••••••',
+                        value: _accountHasPassword
+                            ? '••••••••'
+                            : text.t('password_not_set'),
                         theme: theme,
                         onTap: _openChangePassword,
-                        trailingLabel: text.t('change_password_title'),
+                        trailingLabel: _accountHasPassword
+                            ? text.t('change_password_title')
+                            : text.t('set_password_action'),
                       ),
                     ],
                   ),
@@ -460,7 +464,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _sonarSettingRow(
             icon: Icons.lock_outline,
             label: text.t('login_password_label'),
-            value: '••••••••',
+            value: _accountHasPassword ? '••••••••' : text.t('password_not_set'),
             onTap: _openChangePassword,
           ),
         ]),
@@ -1180,13 +1184,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  /// 打开修改密码页（非强制，可返回，需验证当前密码）
+  /// 老账号可能没设过密码（只凭手机号登录），密码行要显示「未设置」而不是一串圆点。
+  /// 缓存未知（null）时按已设置处理。
+  bool get _accountHasPassword => _authService.hasPassword() != false;
+
+  /// 打开设置/修改密码页（非强制，可返回；有密码时需验证当前密码）
   void _openChangePassword() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const SetPasswordScreen(isForced: false),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => const SetPasswordScreen(isForced: false),
+          ),
+        )
+        .then((_) {
+      // 设置成功后缓存变为 true，刷新密码行
+      if (mounted) setState(() {});
+    });
   }
 
   String _skinLabel(AppThemeSkin skin, AppText text) {

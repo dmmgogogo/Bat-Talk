@@ -1,8 +1,13 @@
 package utils
 
 import (
+	"crypto/hmac"
+	crand "crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/golang-jwt/jwt/v4"
@@ -11,9 +16,9 @@ import (
 
 const mathTokenExpMinutes = 5
 
-// MathClaims 口算验证 token 的声明（answer 仅服务端签发与校验，不暴露给前端）
+// MathClaims 口算验证 token 的声明。只含答案的 HMAC，不含答案明文。
 type MathClaims struct {
-	Answer int `json:"answer"`
+	AnswerMAC string `json:"am"`
 	jwt.RegisteredClaims
 }
 
@@ -50,11 +55,20 @@ func GenerateMathChallenge() (problem string, answer int) {
 	return problem, answer
 }
 
-// SignMathToken 签发口算验证 token，内含答案与过期时间
-func SignMathToken(answer int) (string, error) {
+// SignMathToken 签发口算验证 token。
+// token 里不放答案本身（JWT 载荷只是 base64，前端解码就能看到），只放
+// HMAC(密钥, 随机数|手机号|答案)：服务端用提交的答案重算比对，脚本无法从 token 读出答案；
+// 同时把 token 绑定到申请它的手机号，不能拿去给别的号用。
+func SignMathToken(answer int, phone string) (string, error) {
+	nonce := make([]byte, 16)
+	if _, err := crand.Read(nonce); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(nonce)
 	claims := &MathClaims{
-		Answer: answer,
+		AnswerMAC: mathAnswerMAC(id, phone, answer),
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        id,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(mathTokenExpMinutes * time.Minute)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
@@ -63,17 +77,33 @@ func SignMathToken(answer int) (string, error) {
 	return token.SignedString(jwtSecret)
 }
 
-// VerifyMathToken 校验口算 token，返回答案；无效或过期返回错误
-func VerifyMathToken(tokenString string) (answer int, err error) {
+// ErrMathAnswerWrong 口算答案错误（token 本身有效）。
+var ErrMathAnswerWrong = errors.New("wrong math answer")
+
+// VerifyMathAnswer 校验口算 token 与答案：token 无效/过期/不属于该手机号返回普通错误，
+// 答案不对返回 ErrMathAnswerWrong，通过返回 nil。
+func VerifyMathAnswer(tokenString, phone string, answer int) error {
 	token, err := jwt.ParseWithClaims(tokenString, &MathClaims{}, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, errors.New("unexpected signing method")
+		}
 		return jwtSecret, nil
 	})
 	if err != nil {
-		return 0, err
+		return err
 	}
 	claims, ok := token.Claims.(*MathClaims)
-	if !ok || !token.Valid {
-		return 0, errors.New("invalid math token")
+	if !ok || !token.Valid || claims.ID == "" || claims.AnswerMAC == "" {
+		return errors.New("invalid math token")
 	}
-	return claims.Answer, nil
+	if !hmac.Equal([]byte(claims.AnswerMAC), []byte(mathAnswerMAC(claims.ID, phone, answer))) {
+		return ErrMathAnswerWrong
+	}
+	return nil
+}
+
+func mathAnswerMAC(id, phone string, answer int) string {
+	m := hmac.New(sha256.New, jwtSecret)
+	m.Write([]byte("math-challenge|" + id + "|" + phone + "|" + strconv.Itoa(answer)))
+	return hex.EncodeToString(m.Sum(nil))
 }

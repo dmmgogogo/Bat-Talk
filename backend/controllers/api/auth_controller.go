@@ -90,7 +90,7 @@ func (c *AuthController) MathChallenge() {
 		req.Scene = "login"
 	}
 	problem, answer := utils.GenerateMathChallenge()
-	mathToken, err := utils.SignMathToken(answer)
+	mathToken, err := utils.SignMathToken(answer, req.PhoneNumber)
 	if err != nil {
 		logs.Error("[MathChallenge] SignMathToken: %v", err)
 		c.Error(conf.SERVER_ERROR)
@@ -229,13 +229,12 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
-	if err != nil {
-		c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
-		return
-	}
-	if req.Answer != expectedAnswer {
-		c.Error(conf.SMS_CODE_INVALID, "答案错误")
+	if err := utils.VerifyMathAnswer(req.MathToken, req.PhoneNumber, req.Answer); err != nil {
+		if errors.Is(err, utils.ErrMathAnswerWrong) {
+			c.Error(conf.SMS_CODE_INVALID, "答案错误")
+		} else {
+			c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
+		}
 		return
 	}
 
@@ -379,13 +378,12 @@ func (c *AuthController) Login() {
 		return
 	}
 
-	expectedAnswer, err := utils.VerifyMathToken(req.MathToken)
-	if err != nil {
-		c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
-		return
-	}
-	if req.Answer != expectedAnswer {
-		c.Error(conf.SMS_CODE_INVALID, "答案错误")
+	if err := utils.VerifyMathAnswer(req.MathToken, req.PhoneNumber, req.Answer); err != nil {
+		if errors.Is(err, utils.ErrMathAnswerWrong) {
+			c.Error(conf.SMS_CODE_INVALID, "答案错误")
+		} else {
+			c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
+		}
 		return
 	}
 

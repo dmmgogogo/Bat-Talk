@@ -44,7 +44,15 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
   @override
   void initState() {
     super.initState();
-    _accountHasPassword = _authService.hasPassword() ?? true;
+    final cached = _authService.hasPassword();
+    _accountHasPassword = cached ?? true;
+    // 缓存未知（刚升级、冷启动刷新还没回来）：向服务器确认，
+    // 免得让只凭手机号登录的老账号去填一个根本不存在的当前密码。
+    if (cached == null) {
+      _authService.refreshHasPassword().then((has) {
+        if (mounted) setState(() => _accountHasPassword = has);
+      }).catchError((Object _) {});
+    }
   }
 
   @override

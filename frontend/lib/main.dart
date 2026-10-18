@@ -10,7 +10,6 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ui/screens/auth/login_screen.dart';
-import 'ui/screens/auth/set_password_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/i18n/app_text.dart';
@@ -382,7 +381,6 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
       routes: {
         '/login': (context) => const LoginScreen(),
         '/home': (context) => const HomeScreen(),
-        '/set-password': (context) => const SetPasswordScreen(isForced: true),
       },
     );
   }
@@ -488,15 +486,15 @@ class _AuthCheckState extends State<AuthCheck> {
       // 使用 addPostFrameCallback 确保首帧已渲染
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _initializeNetworkServices(logger);
+        // 只刷新本地「是否已设密码」缓存，不强制跳转（老账号可继续只凭手机号登录）；
+        // 「我的 → 密码」靠这个缓存决定要不要填旧密码。失败静默，下次启动再刷。
+        AuthService().refreshHasPassword().catchError((Object e) {
+          logger.w('刷新密码设置状态失败: $e');
+          return true;
+        });
       });
     }
 
-    // 老用户密码迁移检查：同样放在首帧之后，不阻塞启动
-    if (isLoggedIn) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _checkPasswordSetup(logger);
-      });
-    }
   }
 
   Future<void> _warmUpLocalNetworkPermission(Logger logger) async {
@@ -536,31 +534,6 @@ class _AuthCheckState extends State<AuthCheck> {
       logger.w('WebSocket 自动连接失败: $e');
     }
 
-  }
-
-  /// 检查是否需要强制设置密码（老用户迁移 / 管理员重置密码）。
-  /// 冷启动一律拉一次 profile 以服务端为准：本地缓存可能已陈旧。
-  /// 例如管理员把 password_hash 置空（不动 token_version，让用户凭现有 token 自助重设），
-  /// 若信本地缓存的 true 就永远不会弹出强制设置页。
-  /// 拉取失败不打扰用户，静默跳过，下次启动再试。
-  Future<void> _checkPasswordSetup(Logger logger) async {
-    final authService = AuthService();
-
-    bool hasPassword;
-    try {
-      hasPassword = await authService.refreshHasPassword();
-    } catch (e) {
-      logger.w('检查密码设置状态失败，跳过本次: $e');
-      return;
-    }
-
-    if (hasPassword) return;
-
-    logger.i('该账号尚未设置登录密码，跳转强制设置页');
-    navigatorKey.currentState?.pushNamedAndRemoveUntil(
-      '/set-password',
-      (route) => false,
-    );
   }
 
   Future<void> _showUpgradeDialog({required bool force}) async {
