@@ -13,9 +13,9 @@ class AppConfig {
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.8.1+1';
+  static const String appVersion = '1.9.0+1';
   static const String appStoreUrl =
-      'https://apps.apple.com/sg/app/bat-talk/id6758876134';
+      'https://apps.apple.com/app/id6824183136';
   static const String playStoreUrl =
       'https://play.google.com/store/apps/details?id=com.iamxmm.battalk';
 

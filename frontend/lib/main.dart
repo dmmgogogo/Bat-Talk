@@ -742,16 +742,10 @@ class _BootSplashScreenState extends State<_BootSplashScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.black,
       body: DecoratedBox(
         decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFF050A17),
-              Color(0xFF0A1328),
-            ],
-          ),
+          color: Colors.black,
         ),
         child: Center(
           child: AnimatedBuilder(
