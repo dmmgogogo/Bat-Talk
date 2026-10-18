@@ -121,6 +121,26 @@ class AppSkin {
   static const Color _smSecondary = Color(0xFF9D8CFF);
   static const Color _smError = Color(0xFFFF6B6B);
 
+  // 经典蓝：参照 Telegram 浅色配色——白底、单一蓝色强调、聊天区浅灰蓝底，
+  // 发出气泡浅绿、收到气泡纯白，不加描边，只靠极淡投影分层。固定亮色。
+  static const Color _cbBg = Color(0xFFFFFFFF);
+  static const Color _cbSurface = Color(0xFFFFFFFF);
+  static const Color _cbSurfaceHigh = Color(0xFFF1F2F4); // 搜索框/输入框填充
+  static const Color _cbOutline = Color(0xFFDADCE0);
+  static const Color _cbOutlineVariant = Color(0xFFECEDF0);
+  static const Color _cbText = Color(0xFF000000);
+  static const Color _cbMuted = Color(0xFF707579);
+  // 强调色也用作文字（在线状态、链接、选中标签），取深一档的蓝以接近 AA。
+  static const Color _cbPrimary = Color(0xFF2481CC);
+  static const Color _cbSecondary = Color(0xFF1F6FB2);
+  static const Color _cbError = Color(0xFFE53935);
+  static const Color _cbChatBg = Color(0xFFE6EBEE); // 聊天区底色
+  static const Color _cbSentBubble = Color(0xFFEEFFDE);
+  static const Color _cbSentMeta = Color(0xFF3D9A3C); // 发出气泡的时间与已读勾
+  static const List<BoxShadow> _cbBubbleShadow = [
+    BoxShadow(color: Color(0x2610232F), blurRadius: 2, offset: Offset(0, 1)),
+  ];
+
   static const List<Color> _avatarPalette = [
     Color(0xFF4A90E2),
     Color(0xFF50BFA5),
@@ -132,14 +152,33 @@ class AppSkin {
     Color(0xFFF08A5D),
   ];
 
-  static Color avatarColorFromSeed(String seed) {
-    if (seed.isEmpty) return _avatarPalette.first;
+  // Telegram 的 7 组头像渐变（上浅下深），声呐版式的字母头像用这一套。
+  static const List<List<Color>> _avatarGradients = [
+    [Color(0xFFFF885E), Color(0xFFFF516A)], // 红
+    [Color(0xFFFFCD6A), Color(0xFFFFA85C)], // 橙
+    [Color(0xFF82B1FF), Color(0xFF665FFF)], // 紫
+    [Color(0xFFA0DE7E), Color(0xFF54CB68)], // 绿
+    [Color(0xFF53EDD6), Color(0xFF28C9B7)], // 青
+    [Color(0xFF72D5FD), Color(0xFF2A9EF1)], // 蓝
+    [Color(0xFFE0A2F3), Color(0xFFD669ED)], // 粉
+  ];
+
+  static int _seedHash(String seed) {
     var hash = 0;
     for (final unit in seed.codeUnits) {
       hash = (hash * 31 + unit) & 0x7fffffff;
     }
-    return _avatarPalette[hash % _avatarPalette.length];
+    return hash;
   }
+
+  static Color avatarColorFromSeed(String seed) {
+    if (seed.isEmpty) return _avatarPalette.first;
+    return _avatarPalette[_seedHash(seed) % _avatarPalette.length];
+  }
+
+  /// 按 seed 取一组头像渐变色 [上, 下]；同一 seed 在各处颜色一致。
+  static List<Color> avatarGradientFromSeed(String seed) =>
+      _avatarGradients[_seedHash(seed) % _avatarGradients.length];
 
   static Color avatarForegroundColor(Color backgroundColor) {
     final brightness = ThemeData.estimateBrightnessForColor(backgroundColor);
@@ -937,7 +976,85 @@ class AppSkin {
         inversePrimary: _swPrimary,
       );
 
+  /// 经典蓝：版式同 sonar，配色参照 Telegram 浅色，不跟随系统明暗。
+  static ThemeData classicBlueTheme() => _sonarVariantTheme(
+        brightness: Brightness.light,
+        bg: _cbBg,
+        surface: _cbSurface,
+        surfaceHigh: _cbSurfaceHigh,
+        outline: _cbOutline,
+        outlineVariant: _cbOutlineVariant,
+        text: _cbText,
+        muted: _cbMuted,
+        primary: _cbPrimary,
+        onPrimary: const Color(0xFFFFFFFF),
+        primaryContainer: const Color(0xFFE3F0FB),
+        onPrimaryContainer: const Color(0xFF0B3A62),
+        secondary: _cbSecondary,
+        onSecondary: const Color(0xFFFFFFFF),
+        secondaryContainer: const Color(0xFFE8EEF4),
+        onSecondaryContainer: const Color(0xFF1C2A36),
+        error: _cbError,
+        onError: const Color(0xFFFFFFFF),
+        errorContainer: const Color(0xFFFDE3E3),
+        onErrorContainer: const Color(0xFF6E1414),
+        inversePrimary: const Color(0xFF8CC4F2),
+        bubbles: const ChatBubbleMeta(
+          sentBgColor: _cbSentBubble,
+          sentTextColor: _cbText,
+          sentMetaColor: _cbSentMeta,
+          receivedBgColor: Color(0xFFFFFFFF),
+          receivedTextColor: _cbText,
+          receivedMetaColor: _cbMuted,
+          bubbleRadius: 16,
+          tailRadius: 5,
+          sentShadow: _cbBubbleShadow,
+          receivedShadow: _cbBubbleShadow,
+          chatBackgroundColor: _cbChatBg,
+        ),
+      );
+
+  /// 经典蓝·夜间：同经典蓝版式，配色参照 Telegram iOS 夜间模式
+  /// （纯黑底、深灰卡片、蓝色主色、发出气泡为蓝底白字）。
+  static ThemeData classicNightTheme() => _sonarVariantTheme(
+        brightness: Brightness.dark,
+        bg: const Color(0xFF000000),
+        surface: const Color(0xFF1C1C1D),
+        surfaceHigh: const Color(0xFF2C2C2E),
+        outline: const Color(0xFF38383A),
+        outlineVariant: const Color(0xFF242426),
+        text: const Color(0xFFFFFFFF),
+        muted: const Color(0xFF8D8E93),
+        primary: const Color(0xFF3E88F7),
+        onPrimary: const Color(0xFFFFFFFF),
+        primaryContainer: const Color(0xFF16304F),
+        onPrimaryContainer: const Color(0xFFCFE3FF),
+        secondary: const Color(0xFF5E9CF8),
+        onSecondary: const Color(0xFFFFFFFF),
+        secondaryContainer: const Color(0xFF1F2A38),
+        onSecondaryContainer: const Color(0xFFD6E2F0),
+        error: const Color(0xFFFF453A),
+        onError: const Color(0xFFFFFFFF),
+        errorContainer: const Color(0xFF5A1F1F),
+        onErrorContainer: const Color(0xFFFFD9D9),
+        inversePrimary: _cbPrimary,
+        bubbles: const ChatBubbleMeta(
+          sentBgColor: Color(0xFF3E88F7),
+          sentTextColor: Color(0xFFFFFFFF),
+          sentMetaColor: Color(0xCCFFFFFF),
+          receivedBgColor: Color(0xFF262628),
+          receivedTextColor: Color(0xFFFFFFFF),
+          receivedMetaColor: Color(0xFF8D8E93),
+          bubbleRadius: 16,
+          tailRadius: 5,
+          sentShadow: [],
+          receivedShadow: [],
+          chatBackgroundColor: Color(0xFF0E0E0F),
+        ),
+      );
+
   /// sonar 配色变体共用构造器：版式（SkinKind.sonar）固定，只替换色板。
+  /// [bubbles] 不传时沿用声呐的半透明主色气泡。
   static ThemeData _sonarVariantTheme({
     required Brightness brightness,
     required Color bg,
@@ -960,6 +1077,7 @@ class AppSkin {
     required Color errorContainer,
     required Color onErrorContainer,
     required Color inversePrimary,
+    ChatBubbleMeta? bubbles,
   }) {
     final colorScheme = ColorScheme(
       brightness: brightness,
@@ -1058,18 +1176,19 @@ class AppSkin {
       ),
       extensions: <ThemeExtension<dynamic>>[
         const SkinMeta(kind: SkinKind.sonar),
-        ChatBubbleMeta(
-          sentBgColor: primary.withValues(alpha: 0.10),
-          sentBorderColor: primary.withValues(alpha: 0.26),
-          sentTextColor: text,
-          sentMetaColor: muted,
-          receivedBgColor: surfaceHigh,
-          receivedTextColor: text,
-          receivedMetaColor: muted,
-          receivedBorderColor: outline,
-          bubbleRadius: 16,
-          tailRadius: 5,
-        ),
+        bubbles ??
+            ChatBubbleMeta(
+              sentBgColor: primary.withValues(alpha: 0.10),
+              sentBorderColor: primary.withValues(alpha: 0.26),
+              sentTextColor: text,
+              sentMetaColor: muted,
+              receivedBgColor: surfaceHigh,
+              receivedTextColor: text,
+              receivedMetaColor: muted,
+              receivedBorderColor: outline,
+              bubbleRadius: 16,
+              tailRadius: 5,
+            ),
       ],
     );
   }
@@ -1116,6 +1235,9 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
   final double tailRadius;
   final List<BoxShadow>? sentShadow;
   final List<BoxShadow>? receivedShadow;
+  // 聊天页底色；null 时沿用 scaffoldBackgroundColor。
+  // 经典蓝的白色收到气泡需要和白底列表页区分开的聊天区底色。
+  final Color? chatBackgroundColor;
 
   const ChatBubbleMeta({
     required this.sentBgColor,
@@ -1130,6 +1252,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
     this.tailRadius = 6,
     this.sentShadow,
     this.receivedShadow,
+    this.chatBackgroundColor,
   });
 
   @override
@@ -1146,6 +1269,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
     double? tailRadius,
     List<BoxShadow>? sentShadow,
     List<BoxShadow>? receivedShadow,
+    Color? chatBackgroundColor,
   }) {
     return ChatBubbleMeta(
       sentBgColor: sentBgColor ?? this.sentBgColor,
@@ -1160,6 +1284,7 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
       tailRadius: tailRadius ?? this.tailRadius,
       sentShadow: sentShadow ?? this.sentShadow,
       receivedShadow: receivedShadow ?? this.receivedShadow,
+      chatBackgroundColor: chatBackgroundColor ?? this.chatBackgroundColor,
     );
   }
 
@@ -1179,6 +1304,8 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
       tailRadius: tailRadius + (other.tailRadius - tailRadius) * t,
       sentShadow: BoxShadow.lerpList(sentShadow, other.sentShadow, t),
       receivedShadow: BoxShadow.lerpList(receivedShadow, other.receivedShadow, t),
+      chatBackgroundColor:
+          Color.lerp(chatBackgroundColor, other.chatBackgroundColor, t),
     );
   }
 }

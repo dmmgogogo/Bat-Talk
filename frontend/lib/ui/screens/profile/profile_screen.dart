@@ -1216,55 +1216,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         return text.t('theme_sonar_warm');
       case AppThemeSkin.sonarMidnight:
         return text.t('theme_sonar_midnight');
+      case AppThemeSkin.classicBlue:
+        return text.t('theme_classic_blue');
+      case AppThemeSkin.classicNight:
+        return text.t('theme_classic_night');
     }
   }
 
   Future<void> _showSkinPicker(AppThemeSkin currentSkin, AppText text) async {
     final result = await showModalBottomSheet<AppThemeSkin>(
       context: context,
-      // 6 个皮肤选项，放大字体时默认高度会被撑爆，故允许滚动。
+      // 放大字体时默认高度可能被撑爆，故允许滚动。
       isScrollControlled: true,
       builder: (context) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-            RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.modernBusiness,
-              groupValue: currentSkin,
-              title: Text(text.t('theme_modern_business')),
-              onChanged: (value) => Navigator.pop(context, value),
-            ),
-            RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.cream,
-              groupValue: currentSkin,
-              title: Text(text.t('theme_cream')),
-              onChanged: (value) => Navigator.pop(context, value),
-            ),
-            RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.graphitePurple,
-              groupValue: currentSkin,
-              title: Text(text.t('theme_graphite_purple')),
-              onChanged: (value) => Navigator.pop(context, value),
-            ),
-            RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.sonar,
-              groupValue: currentSkin,
-              title: Text(text.t('theme_sonar')),
-              onChanged: (value) => Navigator.pop(context, value),
-            ),
-            RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.sonarWarm,
-              groupValue: currentSkin,
-              title: Text(text.t('theme_sonar_warm')),
-              onChanged: (value) => Navigator.pop(context, value),
-            ),
-            RadioListTile<AppThemeSkin>(
-              value: AppThemeSkin.sonarMidnight,
-              groupValue: currentSkin,
-              title: Text(text.t('theme_sonar_midnight')),
-              onChanged: (value) => Navigator.pop(context, value),
-            ),
+              for (final skin in selectableSkins)
+                RadioListTile<AppThemeSkin>(
+                  value: skin,
+                  groupValue: currentSkin,
+                  title: Text(_skinLabel(skin, text)),
+                  onChanged: (value) => Navigator.pop(context, value),
+                ),
             ],
           ),
         ),

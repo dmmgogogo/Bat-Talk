@@ -20,6 +20,7 @@ import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 
 class ConversationsTab extends ConsumerStatefulWidget {
@@ -932,16 +933,16 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       onLongPress: () => _showConversationMenu(context, conversation, text),
       child: Container(
         color: isPinned ? cs.primaryContainer.withValues(alpha: 0.15) : null,
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
             SkinAvatar(
               seed: seed,
               label: name.isNotEmpty ? name[0].toUpperCase() : 'U',
-              size: 42,
+              size: 54,
               avatarUrl: conversation.contactAvatar,
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1085,53 +1086,17 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 archived.isEmpty ? null : _archivedEntryRow(archived, text);
             // 无会话，或「未读」筛选后为空（后者只在 sonar 下可能出现）。
             if (sorted.isEmpty || conversations.isEmpty) {
-              final emptyState = Align(
-                alignment: Alignment.topCenter,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 96),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 26,
-                      vertical: 24,
-                    ),
-                    decoration: AppSkin.panelDecoration(context),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          sorted.isEmpty
-                              ? Icons.chat_bubble_outline
-                              : Icons.search_off,
-                          size: 44,
-                          color: theme.colorScheme.onSurfaceVariant.withValues(
-                            alpha: 0.4,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          sorted.isEmpty
-                              ? text.t('empty_conversations')
-                              : text.t('search_no_results'),
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        if (sorted.isEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            text.t('start_chatting'),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color:
-                                  theme.colorScheme.onSurfaceVariant.withValues(
-                                alpha: 0.7,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+              final emptyState = EmptyState(
+                icon: sorted.isEmpty
+                    ? Icons.chat_bubble_rounded
+                    : Icons.search_off_rounded,
+                title: sorted.isEmpty
+                    ? text.t('empty_conversations')
+                    : text.t('search_no_results'),
+                subtitle: sorted.isEmpty ? text.t('start_chatting') : null,
+                actionLabel: sorted.isEmpty ? text.t('new_chat') : null,
+                onAction: sorted.isEmpty ? () => _showNewChatSheet(text) : null,
+                topOffset: 96,
               );
               // 声呐皮肤：空状态也保留顶部大标题 + 加密状态行（否则连加密提示都看不到）。
               // 会话全被归档时空状态上方也要留入口，否则归档列表进不去。

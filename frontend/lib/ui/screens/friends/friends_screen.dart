@@ -4,6 +4,7 @@ import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../utils/dialogs.dart';
+import '../../../utils/last_seen.dart';
 import '../chat/chat_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -11,6 +12,7 @@ import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 
 class FriendsScreen extends ConsumerStatefulWidget {
@@ -208,7 +210,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
         if (acceptedFriends.isEmpty && blockedFriends.isEmpty) {
           return _buildEmptyState(
-            icon: Icons.people_outline,
+            icon: Icons.people_alt_rounded,
             message: text.t('friends_empty'),
             subMessage: text.t('friends_empty_hint'),
             topOffset: 96,
@@ -293,8 +295,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             requests.where((request) => _matchesFriendQuery(request)).toList();
         if (filteredRequests.isEmpty) {
           return _buildEmptyState(
-            icon: Icons.inbox_outlined,
+            icon: Icons.person_add_alt_1_rounded,
             message: text.t('friends_requests_empty'),
+            subMessage: text.t('friends_requests_empty_hint'),
             topOffset: 96,
           );
         }
@@ -343,36 +346,11 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     return display.contains(_searchQuery) || username.contains(_searchQuery);
   }
 
-  String _formatLastSeen(DateTime? lastSeenAt, AppText text) {
-    if (lastSeenAt == null) return text.t('last_seen_recently');
-    final now = DateTime.now();
-    final diff = now.difference(lastSeenAt);
-
-    if (diff.inMinutes < 2) return text.t('online');
-    if (diff.inMinutes < 60) {
-      return text
-          .t('last_seen_minutes_ago')
-          .replaceAll('{count}', '${diff.inMinutes}');
-    }
-    if (diff.inHours < 24) {
-      return text
-          .t('last_seen_hours_ago')
-          .replaceAll('{count}', '${diff.inHours}');
-    }
-    if (diff.inDays == 1) return text.t('last_seen_yesterday');
-    if (diff.inDays < 30) {
-      return text
-          .t('last_seen_days_ago')
-          .replaceAll('{count}', '${diff.inDays}');
-    }
-    return text.t('last_seen_long_ago');
-  }
-
   /// 好友项
   Widget _buildFriendTile(Friend friend, {required bool showDivider}) {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
-    final lastSeenText = _formatLastSeen(friend.lastSeenAt, text);
+    final lastSeenText = formatLastSeen(friend.lastSeenAt, text);
     final isOnline = friend.lastSeenAt != null &&
         DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
     final hasAvatar = friend.avatar != null && friend.avatar!.trim().isNotEmpty;
@@ -954,7 +932,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final cs = Theme.of(context).colorScheme;
     final isOnline = friend.lastSeenAt != null &&
         DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
-    final lastSeenText = _formatLastSeen(friend.lastSeenAt, text);
+    final lastSeenText = formatLastSeen(friend.lastSeenAt, text);
     final seed = '${friend.userId}-${friend.username}';
     final label = friend.displayName.isNotEmpty
         ? friend.displayName[0].toUpperCase()
@@ -1294,49 +1272,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     String? subMessage,
     double topOffset = 0,
   }) {
-    final theme = Theme.of(context);
-    final card = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-      decoration: AppSkin.panelDecoration(context),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 44,
-            color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (subMessage != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              subMessage,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-              ),
-            ),
-          ],
-        ],
-      ),
+    return EmptyState(
+      icon: icon,
+      title: message,
+      subtitle: subMessage,
+      topOffset: topOffset,
     );
-
-    if (topOffset > 0) {
-      return Align(
-        alignment: Alignment.topCenter,
-        child: Padding(
-          padding: EdgeInsets.only(top: topOffset),
-          child: card,
-        ),
-      );
-    }
-
-    return Center(child: card);
   }
 
   /// 解析后端错误为友好文案

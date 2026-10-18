@@ -1,13 +1,20 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 class SonarNavItem {
   final IconData icon;
   final String label;
-  const SonarNavItem({required this.icon, required this.label});
+
+  /// 用头像代替图标（参照 Telegram：「我的」页签显示自己的头像）。
+  final Widget? avatar;
+  const SonarNavItem({required this.icon, required this.label, this.avatar});
 }
 
-/// 悬浮药丸底栏（声呐皮肤）：不透明 surface + 1px 描边 + 单层阴影，无 BackdropFilter。
-/// 四标签等宽，图标在上、文字在下；选中项只在图标底下垫一块药丸背景，不撑开也不挤走别人。
+/// 悬浮药丸底栏（声呐版式，参照 Telegram）：半透明 surface + 毛玻璃 + 细描边 + 淡阴影，
+/// 列表内容可从底栏后透出（首页 Scaffold 为 extendBody）。
+/// 底部只留安全区的一半，贴近 Home 指示条；无安全区的机型留 12。
+/// 四标签等宽，图标在上、文字在下；选中项整格垫一块浅灰胶囊、图标和文字用主色。
 class SonarBottomNav extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -24,34 +31,49 @@ class SonarBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final bottomGap = safeBottom > 0 ? safeBottom / 2 : 12.0;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-      child: Container(
-        height: 62,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, bottomGap),
+      child: DecoratedBox(
         decoration: BoxDecoration(
-          color: cs.surface,
           borderRadius: BorderRadius.circular(31),
-          border: Border.all(color: theme.dividerColor),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              blurRadius: 34,
-              offset: const Offset(0, 14),
+              color: Colors.black.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.45 : 0.10,
+              ),
+              blurRadius: 24,
+              offset: const Offset(0, 6),
             ),
           ],
         ),
-        child: Row(
-          children: [
-            for (var i = 0; i < items.length; i++)
-              Expanded(
-                child: _NavCell(
-                  item: items[i],
-                  selected: i == currentIndex,
-                  onTap: () => onTap(i),
-                ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(31),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: Container(
+              height: 62,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: cs.surface.withValues(alpha: 0.82),
+                borderRadius: BorderRadius.circular(31),
+                border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.8)),
               ),
-          ],
+              child: Row(
+                children: [
+                  for (var i = 0; i < items.length; i++)
+                    Expanded(
+                      child: _NavCell(
+                        item: items[i],
+                        selected: i == currentIndex,
+                        onTap: () => onTap(i),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -72,39 +94,32 @@ class _NavCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final activeColor = selected ? cs.primary : cs.onSurfaceVariant;
+    final color = selected ? cs.primary : cs.onSurface;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 52,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: selected
-                ? BoxDecoration(
-                    color: cs.primary,
-                    borderRadius: BorderRadius.circular(14),
-                  )
-                : null,
-            child: Icon(
-              item.icon,
-              size: 21,
-              color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+      borderRadius: BorderRadius.circular(27),
+      child: Container(
+        decoration: selected
+            ? BoxDecoration(
+                color: cs.onSurface.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(27),
+              )
+            : null,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            item.avatar ?? Icon(item.icon, size: 26, color: color),
+            const SizedBox(height: 2),
+            Text(
+              item.label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: color,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            item.label,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: activeColor,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

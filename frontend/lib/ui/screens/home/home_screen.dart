@@ -25,6 +25,7 @@ import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
+import '../../widgets/sonar/skin_avatar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -637,20 +638,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         index: _currentIndex,
         children: _pages,
       ),
+      // 声呐底栏自己处理底部安全区（贴近 Home 指示条，参照 Telegram），不再套 SafeArea。
       bottomNavigationBar: sonar
-          ? SafeArea(
-              top: false,
-              child: SonarBottomNav(
-                currentIndex: _currentIndex,
-                onTap: _selectTab,
-                items: [
-                  SonarNavItem(icon: Icons.forum, label: text.t('messages')),
-                  SonarNavItem(icon: Icons.group, label: text.t('tab_friends')),
-                  SonarNavItem(icon: Icons.hub, label: text.t('tab_groups')),
-                  SonarNavItem(
-                      icon: Icons.fingerprint, label: text.t('tab_me')),
-                ],
-              ),
+          ? SonarBottomNav(
+              currentIndex: _currentIndex,
+              onTap: _selectTab,
+              items: [
+                // 图标参照 Telegram：双气泡 / 圆形人像 / 多人；「我的」直接用自己的头像
+                SonarNavItem(icon: Icons.forum, label: text.t('messages')),
+                SonarNavItem(
+                    icon: Icons.account_circle, label: text.t('tab_friends')),
+                SonarNavItem(icon: Icons.groups, label: text.t('tab_groups')),
+                SonarNavItem(
+                  icon: Icons.account_circle,
+                  label: text.t('tab_me'),
+                  // 与个人页同一 seed（用户名），颜色一致
+                  avatar: profileAsync.valueOrNull == null
+                      ? null
+                      : SkinAvatar(
+                          seed: profileAsync.value!.username,
+                          label: meMonogram,
+                          size: 26,
+                          fontSize: 12,
+                          avatarUrl: meAvatarUrl,
+                        ),
+                ),
+              ],
             )
           : SafeArea(
         top: false,

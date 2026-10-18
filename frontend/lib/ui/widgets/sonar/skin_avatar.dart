@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../../config/app_config.dart';
 import '../../theme/app_skin.dart';
-import 'sonar_support.dart';
 
-/// 皮肤感知的头像：
-/// - 声呐皮肤：默认正圆（可传 circle:false 改回圆角方形）；有 [avatarUrl] 时铺图，
-///   否则按 seed 取色的深底浅字字母（或 [icon]）头像；可选头像外「回声环」。
-/// - 其它皮肤：沿用原有 CircleAvatar（有图显图、无图显描边字母），视觉不变。
+/// 头像（经典蓝 / 极简商务共用）：默认正圆（可传 circle:false 改回圆角方形）；
+/// 有 [avatarUrl] 时铺图，否则按 seed 取 Telegram 式渐变底 + 白色首字母（或 [icon]）头像；
+/// 可选头像外「回声环」。
 class SkinAvatar extends StatelessWidget {
   final String seed;
   final String label;
@@ -39,65 +37,26 @@ class SkinAvatar extends StatelessWidget {
 
   bool get _hasAvatar => avatarUrl != null && avatarUrl!.trim().isNotEmpty;
 
-  // 声呐调色板：8 个分散色相（对齐原 8 色头像调色板的区分度），
-  // 暗色取深底浅字、亮色取浅底深字，兼顾两种明暗。不同账号/群组按 seed 落到不同色相。
-  static const List<double> _hues = [190, 330, 160, 45, 255, 210, 15, 280];
-
-  double _hue() {
-    if (seed.isEmpty) return _hues.first;
-    var hash = 0;
-    for (final unit in seed.codeUnits) {
-      hash = (hash * 31 + unit) & 0x7fffffff;
-    }
-    return _hues[hash % _hues.length];
-  }
-
   @override
   Widget build(BuildContext context) {
     final resolvedUrl =
         _hasAvatar ? AppConfig.resolveFileUrl(avatarUrl!.trim()) : null;
 
-    if (!isSonarSkin(context)) {
-      final bg = AppSkin.avatarColorFromSeed(seed);
-      return CircleAvatar(
-        radius: size / 2,
-        backgroundColor: resolvedUrl != null ? null : bg,
-        backgroundImage:
-            resolvedUrl != null ? NetworkImage(resolvedUrl) : null,
-        child: resolvedUrl != null
-            ? null
-            : (icon != null
-                ? Icon(icon,
-                    size: fontSize ?? size * 0.46,
-                    color: AppSkin.avatarForegroundColor(bg))
-                : Text(
-                    label,
-                    style: AppSkin.avatarMonogramStyle(
-                        fontSize: fontSize ?? size * 0.38),
-                  )),
-      );
-    }
-
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final h = _hue();
-    final bg = dark
-        ? HSLColor.fromAHSL(1, h, 0.44, 0.22).toColor()
-        : HSLColor.fromAHSL(1, h, 0.52, 0.88).toColor();
-    final fg = dark
-        ? HSLColor.fromAHSL(1, h, 0.78, 0.72).toColor()
-        : HSLColor.fromAHSL(1, h, 0.55, 0.32).toColor();
+    // 参照 Telegram：按 seed 取一组上浅下深的渐变底，白色粗体首字母。
+    final gradient = AppSkin.avatarGradientFromSeed(seed);
+    const fg = Colors.white;
     final radius = circle ? size / 2 : size * 0.29; // 42 → ~12
 
-    // 无图时：群组等用图标，其余用首字母。两者都取 seed 派生的前景色。
+    // 无图时：传了图标用图标，否则用首字母。
     final Widget monogram = icon != null
         ? Icon(icon, size: fontSize ?? size * 0.46, color: fg)
         : Text(
             label,
             style: TextStyle(
               color: fg,
-              fontSize: fontSize ?? size * 0.38,
-              fontWeight: FontWeight.w500,
+              fontSize: fontSize ?? size * 0.40,
+              fontWeight: FontWeight.w600,
             ),
           );
 
@@ -107,7 +66,11 @@ class SkinAvatar extends StatelessWidget {
       alignment: Alignment.center,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: bg,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: gradient,
+        ),
         borderRadius: BorderRadius.circular(radius),
         boxShadow: echoRing
             ? [

@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:open_filex/open_filex.dart';
 import '../../../utils/debug_log_buffer.dart';
+import '../../../utils/last_seen.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/message_provider.dart';
@@ -33,14 +34,16 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import 'image_viewer_screen.dart';
+import 'widgets/chat_composer.dart';
+import 'widgets/chat_date_separator.dart';
 import 'widgets/encrypted_image.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
 import '../call/call_screen.dart';
 import 'package:hive/hive.dart';
 import '../../../utils/dialogs.dart';
-import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -131,7 +134,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 离开聊天时，清除当前查看的联系人标记
     _wsService.activeContactId = null;
     _wsService.activeConversationId = null;
-    const MethodChannel('secure_chat/push').invokeMethod('setActiveConversation', null);
+    const MethodChannel('secure_chat/push')
+        .invokeMethod('setActiveConversation', null);
     _wsSubscription?.cancel();
     _reconnectSubscription?.cancel();
     _messageController.dispose();
@@ -226,6 +230,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         return;
       }
 
+      // 对方已读回执 → 我发出的消息显示双勾
+      if (wsMsg.type == WsMessageType.read &&
+          wsMsg.fromUserId == widget.contactId &&
+          widget.conversationId != null &&
+          mounted) {
+        int? asInt(Object? v) => v is int ? v : int.tryParse('$v');
+        final maxReadId = asInt(wsMsg.metadata?['max_read_id']);
+        if (maxReadId != null) {
+          ref.read(messagesProvider(_chatKey).notifier).markMineRead(
+                maxReadId: maxReadId,
+                readAt: asInt(wsMsg.metadata?['read_at']) ?? wsMsg.timestamp,
+              );
+        }
+        return;
+      }
+
       // 只处理来自当前联系人的消息
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId == widget.contactId &&
@@ -255,6 +275,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ref.read(messagesProvider(_chatKey).notifier).addMessage(message);
             _scrollToBottom();
             MessageSoundService().playReceiveSound();
+            // 正停在会话里且 App 在前台：当场标记已读（对方随即看到双勾），
+            // 否则退出后会话列表还会把它算成未读。后台时等回到前台再由 resume 同步标记。
+            final lifecycle = WidgetsBinding.instance.lifecycleState;
+            if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
+              ref
+                  .read(conversationsProvider.notifier)
+                  .clearUnread(widget.contactId);
+            }
           }
         } catch (e) {
           // 解密失败，刷新消息列表
@@ -1099,35 +1127,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Widget _buildPinnedBar(ThemeData theme) {
     final pinned = _pinnedMessage!;
     final preview = pinned.decryptedContent ?? '';
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-        border: Border(
-          bottom: BorderSide(color: theme.dividerColor, width: 0.5),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.push_pin, size: 16, color: theme.colorScheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              preview.length > 50 ? '${preview.substring(0, 50)}...' : preview,
-              style: theme.textTheme.bodySmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+    return GlassSurface(
+      radius: 16,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Icon(Icons.push_pin, size: 16, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                preview.length > 50
+                    ? '${preview.substring(0, 50)}...'
+                    : preview,
+                style: theme.textTheme.bodySmall,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
-          GestureDetector(
-            onTap: () {
-              setState(() => _pinnedMessage = null);
-              _savePinnedMessage(null);
-            },
-            child: Icon(Icons.close,
-                size: 16, color: theme.colorScheme.onSurfaceVariant),
-          ),
-        ],
+            GestureDetector(
+              onTap: () {
+                setState(() => _pinnedMessage = null);
+                _savePinnedMessage(null);
+              },
+              child: Icon(Icons.close,
+                  size: 16, color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1238,25 +1265,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface.withValues(alpha: 0.92),
-        border: Border(
-          top: BorderSide(
-            color: theme.colorScheme.secondary.withValues(alpha: 0.15),
-          ),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(
-              alpha: theme.brightness == Brightness.dark ? 0.28 : 0.08,
-            ),
-            offset: const Offset(0, -2),
-            blurRadius: 14,
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: SafeArea(
         top: false,
         child: Column(
@@ -1271,43 +1282,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ),
               ),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // 表情按钮
-                IconButton(
-                  icon: Icon(
-                    _showEmojiPicker
-                        ? Icons.keyboard
-                        : Icons.emoji_emotions_outlined,
-                  ),
-                  onPressed: _toggleEmojiPicker,
-                ),
                 // 附件按钮
-                IconButton(
-                  icon: const Icon(Icons.add_circle_outline),
+                ComposerCircleButton(
+                  icon: Icons.attach_file,
                   onPressed: _isUploading ? null : _showAttachmentMenu,
                 ),
-                // 输入框
+                const SizedBox(width: 8),
+                // 输入框（表情按钮在框内右侧）
                 Expanded(
-                  child: TextField(
+                  child: ChatComposerStyle.inputPill(
+                    theme: theme,
                     controller: _messageController,
                     focusNode: _focusNode,
-                    decoration: InputDecoration(
-                      hintText: text.t('input_message_hint'),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        borderSide: BorderSide.none,
-                      ),
-                      filled: true,
-                      fillColor: theme.colorScheme.surfaceContainerHighest
-                          .withValues(alpha: 0.6),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                    ),
-                    maxLines: null,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _sendMessage(),
+                    hintText: text.t('input_message_hint'),
+                    showEmojiPicker: _showEmojiPicker,
+                    onToggleEmoji: _toggleEmojiPicker,
+                    onSubmitted: _sendMessage,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1330,32 +1322,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
         if (hasText || _isSending) {
           // 有文字时显示发送按钮
-          return Container(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                colors: [
-                  theme.colorScheme.secondary,
-                  theme.colorScheme.primary,
-                ],
-              ),
-            ),
-            child: IconButton(
-              icon: _isSending
-                  ? SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: theme.colorScheme.onSecondary,
-                      ),
-                    )
-                  : Icon(
-                      Icons.send_rounded,
-                      color: theme.colorScheme.onSecondary,
-                    ),
-              onPressed: _isSending ? null : _sendMessage,
-            ),
+          return ComposerSendButton(
+            isSending: _isSending,
+            onPressed: _sendMessage,
           );
         }
 
@@ -1400,123 +1369,239 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  Widget _buildAppBar(ThemeData theme, AppText text) {
-    return AppBar(
-      leading: IconButton(
-        icon: const Icon(Icons.arrow_back),
-        onPressed: () => Navigator.pop(context),
-      ),
-      title: Row(
+  /// 悬浮顶栏一行的高度（不含状态栏）：44 的玻璃控件 + 上下留白。
+  static const double _headerRowHeight = 52;
+
+  /// 顶部悬浮层（顶栏 + 置顶条 + 加密提示条）的总高度，消息列表据此留出顶部空白。
+  /// 顶部浮层渲染后的实际高度（随置顶条、皮肤、系统字号变化），由 [_measureTopOverlay] 回填。
+  final _topOverlayKey = GlobalKey();
+  double? _measuredTopOverlay;
+
+  void _measureTopOverlay() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final h = _topOverlayKey.currentContext?.size?.height;
+      if (h != null && (h - (_measuredTopOverlay ?? -1)).abs() > 0.5) {
+        setState(() => _measuredTopOverlay = h);
+      }
+    });
+  }
+
+  double _topOverlayHeight(BuildContext context) {
+    if (_measuredTopOverlay != null) return _measuredTopOverlay!;
+    // 首帧尚未测量：按各部分的大致高度估算，下一帧换成实测值。
+    var h = MediaQuery.paddingOf(context).top + _headerRowHeight;
+    if (_pinnedMessage != null) h += 46;
+    h += 40; // 加密提示胶囊
+    return h;
+  }
+
+  /// 参照 Telegram（iOS 26）：不铺整条顶栏，左侧圆形返回键、中间名字胶囊、右侧头像，
+  /// 都以玻璃底浮在聊天内容上；消息可以滚到它们下面。
+  Widget _buildTopOverlay(ThemeData theme, AppText text) {
+    return Padding(
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (isSonarSkin(context))
-            // 声呐皮肤：方形头像（有图铺图、无图字母；回声环为呼应 logo 的装饰）。
-            SkinAvatar(
-              seed: '${widget.contactId}-${widget.contactName}',
-              label: widget.contactName[0].toUpperCase(),
-              size: 34,
-              fontSize: 14,
-              avatarUrl: widget.contactAvatar,
-              echoRing: true,
-            )
-          else
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: theme.colorScheme.primaryContainer,
-              backgroundImage: widget.contactAvatar != null
-                  ? NetworkImage(widget.contactAvatar!)
-                  : null,
-              child: widget.contactAvatar == null
-                  ? Text(
-                      widget.contactName[0].toUpperCase(),
-                      style: AppSkin.avatarMonogramStyle(fontSize: 16),
-                    )
-                  : null,
+          SizedBox(
+            height: _headerRowHeight,
+            child: _buildAppBar(theme, text),
+          ),
+          if (_pinnedMessage != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 0),
+              child: _buildPinnedBar(theme),
             ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              widget.contactName,
-              style: const TextStyle(fontSize: 18),
-              overflow: TextOverflow.ellipsis,
+          // 加密状态行 + 身份波形，做成 Telegram 置顶条那样的玻璃胶囊（两套皮肤都显示）。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+            child: GlassSurface(
+              radius: 16,
+              child: EncryptionHairline(
+                text: text
+                    .t('sonar_chat_e2ee')
+                    .replaceAll('{name}', widget.contactName),
+                showWaveform: true,
+                waveformSeed: 'chat-${widget.contactId}',
+                divider: false,
+                padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+              ),
             ),
           ),
         ],
       ),
-      actions: [
-        // 语音通话按钮
-        IconButton(
-          icon: const Icon(Icons.call),
-          tooltip: text.t('voice_call'),
-          onPressed: () async {
-            await Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => CallScreen(
-                  contactId: widget.contactId,
-                  contactName: widget.contactName,
-                  contactAvatar: widget.contactAvatar,
-                  isOutgoing: true,
-                ),
-              ),
-            );
-            if (mounted && widget.conversationId != null) {
-              ref.read(messagesProvider(_chatKey).notifier).loadMessages();
-            }
-          },
+    );
+  }
+
+  Future<void> _startVoiceCall() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CallScreen(
+          contactId: widget.contactId,
+          contactName: widget.contactName,
+          contactAvatar: widget.contactAvatar,
+          isOutgoing: true,
         ),
-        PopupMenuButton<String>(
-          icon: const Icon(Icons.more_vert),
-          onSelected: (value) {
-            switch (value) {
-              case 'block':
-                _handleBlockUser(text);
-                break;
-              case 'unblock':
-                _handleUnblockUser(text);
-                break;
-              case 'report':
-                _showReportDialog(
-                  context: context,
-                  reportedUserId: widget.contactId,
-                  text: text,
-                  theme: Theme.of(context),
-                );
-                break;
-            }
-          },
-          itemBuilder: (context) {
-            final friends = ref.read(friendListProvider).valueOrNull ?? [];
-            final isBlocked = friends.any((f) =>
-                f.userId == widget.contactId &&
-                f.status == FriendStatus.blocked);
-            return [
-              PopupMenuItem(
-                value: isBlocked ? 'unblock' : 'block',
-                child: Row(
-                  children: [
-                    Icon(isBlocked ? Icons.block_outlined : Icons.block,
-                        size: 20),
-                    const SizedBox(width: 8),
-                    Text(isBlocked
-                        ? text.t('friends_unblock')
-                        : text.t('block_user')),
-                  ],
+      ),
+    );
+    if (mounted && widget.conversationId != null) {
+      ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+    }
+  }
+
+  Widget _buildAppBar(ThemeData theme, AppText text) {
+    // 参照 Telegram：名字 + 在线状态放在居中的玻璃胶囊里，头像放右侧；
+    // 语音通话和拉黑/举报都收进点头像弹出的菜单。
+    final friends =
+        ref.watch(friendListProvider).valueOrNull ?? const <Friend>[];
+    DateTime? lastSeenAt;
+    for (final f in friends) {
+      if (f.userId == widget.contactId) {
+        lastSeenAt = f.lastSeenAt;
+        break;
+      }
+    }
+    final online = isOnlineNow(lastSeenAt);
+    // 两套皮肤都用 SkinAvatar：有图铺图，无图按 seed 取色的字母头像。
+    final avatar = SkinAvatar(
+      seed: '${widget.contactId}-${widget.contactName}',
+      label: widget.contactName[0].toUpperCase(),
+      size: ChatComposerStyle.buttonSize,
+      fontSize: 17,
+      avatarUrl: widget.contactAvatar,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Row(
+        children: [
+          ComposerCircleButton(
+            icon: Icons.arrow_back_ios_new_rounded,
+            iconColor: theme.colorScheme.onSurface,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: () => Navigator.pop(context),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Center(
+              child: GlassSurface(
+                radius: ChatComposerStyle.buttonSize / 2,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 150,
+                    minHeight: ChatComposerStyle.buttonSize,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          widget.contactName,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          formatLastSeen(lastSeenAt, text),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: online
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              PopupMenuItem(
-                value: 'report',
-                child: Row(
-                  children: [
-                    const Icon(Icons.flag, size: 20),
-                    const SizedBox(width: 8),
-                    Text(text.t('report_user')),
-                  ],
-                ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: ChatComposerStyle.shadow(theme),
               ),
-            ];
-          },
-        ),
-      ],
+              child: avatar,
+            ),
+            onSelected: (value) {
+              switch (value) {
+                case 'call':
+                  _startVoiceCall();
+                  break;
+                case 'block':
+                  _handleBlockUser(text);
+                  break;
+                case 'unblock':
+                  _handleUnblockUser(text);
+                  break;
+                case 'report':
+                  _showReportDialog(
+                    context: context,
+                    reportedUserId: widget.contactId,
+                    text: text,
+                    theme: Theme.of(context),
+                  );
+                  break;
+              }
+            },
+            itemBuilder: (context) {
+              final friends = ref.read(friendListProvider).valueOrNull ?? [];
+              final isBlocked = friends.any((f) =>
+                  f.userId == widget.contactId &&
+                  f.status == FriendStatus.blocked);
+              return [
+                PopupMenuItem(
+                  value: 'call',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.call, size: 20),
+                      const SizedBox(width: 8),
+                      Text(text.t('voice_call')),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: isBlocked ? 'unblock' : 'block',
+                  child: Row(
+                    children: [
+                      Icon(isBlocked ? Icons.block_outlined : Icons.block,
+                          size: 20),
+                      const SizedBox(width: 8),
+                      Text(isBlocked
+                          ? text.t('friends_unblock')
+                          : text.t('block_user')),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'report',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.flag, size: 20),
+                      const SizedBox(width: 8),
+                      Text(text.t('report_user')),
+                    ],
+                  ),
+                ),
+              ];
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -1542,209 +1627,179 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final text = AppText(ref.watch(appLanguageProvider));
+    final language = ref.watch(appLanguageProvider);
+    final text = AppText(language);
+    final chatBackground =
+        theme.extension<ChatBubbleMeta>()?.chatBackgroundColor;
 
     // 如果没有传入 conversationId，允许直接发送消息（会自动创建会话）
     if (widget.conversationId == null) {
       return Scaffold(
-        appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(kToolbarHeight),
-          child: _buildAppBar(theme, text),
-        ),
-        body: AppSkin.background(
-          child: Column(
-            children: [
-              // 声呐皮肤：全新会话（尚无 conversationId）也显示加密状态行。
-              if (isSonarSkin(context))
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
-                  child: EncryptionHairline(
-                    text: text
-                        .t('sonar_chat_e2ee')
-                        .replaceAll('{name}', widget.contactName),
-                    showWaveform: true,
-                    waveformSeed: 'chat-${widget.contactId}',
-                  ),
-                ),
-              Expanded(
-                child: GestureDetector(
-                  onTap: _dismissInputUi,
-                  behavior: HitTestBehavior.opaque,
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 24, vertical: 20),
-                      decoration: AppSkin.panelDecoration(context),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.chat_bubble_outline,
-                            size: 44,
-                            color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.4),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            text.t('chat_start_new_conversation'),
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            text.t('chat_send_first_message'),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.7),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+        backgroundColor: chatBackground,
+        body: _buildChatBody(
+          theme,
+          text,
+          GestureDetector(
+            onTap: _dismissInputUi,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: EdgeInsets.only(top: _topOverlayHeight(context)),
+              child: EmptyState(
+                icon: Icons.chat_bubble_rounded,
+                title: text.t('chat_start_new_conversation'),
+                subtitle: text.t('chat_send_first_message'),
               ),
-              _buildInputArea(theme, text),
-              if (_showEmojiPicker) _buildEmojiPicker(theme),
-            ],
+            ),
           ),
         ),
       );
     }
 
     final messagesAsync = ref.watch(messagesProvider(_chatKey));
+    final topOverlayHeight = _topOverlayHeight(context);
 
     return Scaffold(
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(kToolbarHeight),
-        child: _buildAppBar(theme, text),
-      ),
-      body: AppSkin.background(
-        child: Column(
-          children: [
-            // 置顶消息条
-            if (_pinnedMessage != null) _buildPinnedBar(theme),
-            // 声呐皮肤：会话页顶部加密状态行 + 身份波形。
-            if (isSonarSkin(context))
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
-                child: EncryptionHairline(
-                  text: text
-                      .t('sonar_chat_e2ee')
-                      .replaceAll('{name}', widget.contactName),
-                  showWaveform: true,
-                  waveformSeed: 'chat-${widget.contactId}',
-                ),
-              ),
-            // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
-            Expanded(
-              child: GestureDetector(
-                onTap: _dismissInputUi,
-                behavior: HitTestBehavior.opaque,
-                child: messagesAsync.when(
-                data: (allMessages) {
-                  final messages = _hiddenMessageKeys.isEmpty
-                      ? allMessages
-                      : allMessages
-                          .where(
-                              (m) => !_hiddenMessageKeys.contains(m.messageKey))
-                          .toList();
-                  if (messages.isEmpty) {
-                    return Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 20,
-                        ),
-                        decoration: AppSkin.panelDecoration(context),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.chat_bubble_outline,
-                              size: 44,
-                              color: theme.colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.4),
+      backgroundColor: chatBackground,
+      body: _buildChatBody(
+        theme,
+        text,
+        // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
+        GestureDetector(
+          onTap: _dismissInputUi,
+          behavior: HitTestBehavior.opaque,
+          child: messagesAsync.when(
+            data: (allMessages) {
+              final messages = _hiddenMessageKeys.isEmpty
+                  ? allMessages
+                  : allMessages
+                      .where((m) => !_hiddenMessageKeys.contains(m.messageKey))
+                      .toList();
+              if (messages.isEmpty) {
+                return Padding(
+                  padding: EdgeInsets.only(top: topOverlayHeight),
+                  child: EmptyState(
+                    icon: Icons.chat_bubble_rounded,
+                    title: text.t('no_messages'),
+                    subtitle: text.t('start_chatting'),
+                  ),
+                );
+              }
+
+              return ListView.builder(
+                controller: _scrollController,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                reverse: true,
+                // 顶部留出悬浮顶栏的高度，最早的消息滚到底时不会被顶栏挡住。
+                padding: EdgeInsets.fromLTRB(16, topOverlayHeight + 8, 16, 16),
+                itemCount: messages.length,
+                itemBuilder: (context, index) {
+                  final message = messages[index];
+                  // 以「发送者是否为当前用户」判断左右（与 AuthService.getCurrentUserId 统一 int 类型，避免 iOS/H5 差异）
+                  // currentUserId 未就绪时回退为「发送者 != 联系人」
+                  final currentUserId = ref.watch(userIdProvider);
+                  final isMine = currentUserId != null
+                      ? message.senderUserId == currentUserId
+                      : message.senderUserId != widget.contactId;
+
+                  // reverse 列表：index + 1 是更早的一条；跨天时在这条上方插日期条
+                  final sentDate = DateTime.fromMillisecondsSinceEpoch(
+                      message.sentAt * 1000);
+                  final olderDate = index + 1 < messages.length
+                      ? DateTime.fromMillisecondsSinceEpoch(
+                          messages[index + 1].sentAt * 1000)
+                      : null;
+                  final bubble = _MessageBubble(
+                    key: ValueKey('${message.messageKey}_${message.id}'),
+                    message: message,
+                    isMine: isMine,
+                    formatTime: _formatTime,
+                    onDownloadFile: _downloadAndOpenFile,
+                    isDownloading: _isDownloading,
+                    text: text,
+                    onReport: isMine
+                        ? null
+                        : () => _showReportDialog(
+                              context: context,
+                              reportedUserId: message.senderUserId,
+                              text: text,
+                              theme: theme,
+                              messageId: message.id,
                             ),
-                            const SizedBox(height: 12),
-                            Text(
-                              text.t('no_messages'),
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
+                    onLongPress: (msg, mine) =>
+                        _showMessageActionMenu(context, msg, mine),
+                  );
+                  if (olderDate != null &&
+                      DateUtils.isSameDay(sentDate, olderDate)) {
+                    return bubble;
                   }
-
-                  return ListView.builder(
-                    controller: _scrollController,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    reverse: true,
-                    padding: const EdgeInsets.all(16),
-                    itemCount: messages.length,
-                    itemBuilder: (context, index) {
-                      final message = messages[index];
-                      // 以「发送者是否为当前用户」判断左右（与 AuthService.getCurrentUserId 统一 int 类型，避免 iOS/H5 差异）
-                      // currentUserId 未就绪时回退为「发送者 != 联系人」
-                      final currentUserId = ref.watch(userIdProvider);
-                      final isMine = currentUserId != null
-                          ? message.senderUserId == currentUserId
-                          : message.senderUserId != widget.contactId;
-
-                      return _MessageBubble(
-                        key: ValueKey('${message.messageKey}_${message.id}'),
-                        message: message,
-                        isMine: isMine,
-                        formatTime: _formatTime,
-                        onDownloadFile: _downloadAndOpenFile,
-                        isDownloading: _isDownloading,
+                  return Column(
+                    children: [
+                      ChatDateSeparator(
+                        date: sentDate,
+                        language: language,
                         text: text,
-                        onReport: isMine
-                            ? null
-                            : () => _showReportDialog(
-                                  context: context,
-                                  reportedUserId: message.senderUserId,
-                                  text: text,
-                                  theme: theme,
-                                  messageId: message.id,
-                                ),
-                        onLongPress: (msg, mine) =>
-                            _showMessageActionMenu(context, msg, mine),
-                      );
-                    },
+                      ),
+                      bubble,
+                    ],
                   );
                 },
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, stack) => Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.error_outline,
-                          size: 64, color: theme.colorScheme.error),
-                      const SizedBox(height: 16),
-                      Text('${text.t('load_failed')}: ${error.toString()}'),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: () => ref
-                            .read(messagesProvider(_chatKey).notifier)
-                            .loadMessages(),
-                        child: Text(text.t('retry')),
-                      ),
-                    ],
+              );
+            },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, stack) => Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.error_outline,
+                      size: 64, color: theme.colorScheme.error),
+                  const SizedBox(height: 16),
+                  Text('${text.t('load_failed')}: ${error.toString()}'),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () => ref
+                        .read(messagesProvider(_chatKey).notifier)
+                        .loadMessages(),
+                    child: Text(text.t('retry')),
                   ),
-                ),
-              ),
+                ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
 
+  /// 会话页主体：消息区铺满（可滚到悬浮顶栏下面），顶栏浮在上层，下面接输入栏和表情面板。
+  Widget _buildChatBody(ThemeData theme, AppText text, Widget content) {
+    _measureTopOverlay();
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // 没有 AppBar 后由这里决定状态栏文字颜色，避免浅色背景上出现白字。
+      value: theme.brightness == Brightness.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: AppSkin.background(
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(child: content),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: KeyedSubtree(
+                      key: _topOverlayKey,
+                      child: _buildTopOverlay(theme, text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             // 输入框
             _buildInputArea(theme, text),
-
             // 表情选择器
             if (_showEmojiPicker) _buildEmojiPicker(theme),
           ],
@@ -1844,8 +1899,8 @@ class _MessageBubbleState extends State<_MessageBubble>
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutCubic));
 
-    final ageMs = DateTime.now().millisecondsSinceEpoch -
-        widget.message.sentAt * 1000;
+    final ageMs =
+        DateTime.now().millisecondsSinceEpoch - widget.message.sentAt * 1000;
     if (ageMs < 3000) {
       _animCtrl.forward();
     } else {
@@ -1863,7 +1918,8 @@ class _MessageBubbleState extends State<_MessageBubble>
   Map<String, dynamic>? _parseMediaPayload() {
     if (widget.message.decryptedContent == null) return null;
     try {
-      return jsonDecode(widget.message.decryptedContent!) as Map<String, dynamic>;
+      return jsonDecode(widget.message.decryptedContent!)
+          as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
@@ -1906,7 +1962,8 @@ class _MessageBubbleState extends State<_MessageBubble>
           textColor: meta.sentTextColor,
           secondaryTextColor: meta.sentMetaColor,
           metaColor: meta.sentMetaColor,
-          statusActiveColor: meta.sentTextColor.withValues(alpha: 0.9),
+          // 已读勾与时间同色，靠单勾/双勾区分（参照 Telegram）
+          statusActiveColor: meta.sentMetaColor,
           iconTint: meta.sentTextColor,
         );
       }
@@ -1982,9 +2039,8 @@ class _MessageBubbleState extends State<_MessageBubble>
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(
-            mainAxisAlignment: widget.isMine
-                ? MainAxisAlignment.end
-                : MainAxisAlignment.start,
+            mainAxisAlignment:
+                widget.isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
             children: [
               Flexible(
                 child: GestureDetector(
@@ -2024,12 +2080,9 @@ class _MessageBubbleState extends State<_MessageBubble>
         Text(widget.formatTime(widget.message.sentAt), style: textStyle),
         if (widget.isMine) ...[
           const SizedBox(width: 4),
+          // 参照 Telegram：单勾 = 已发送，双勾 = 对方已读
           Icon(
-            widget.message.isRead
-                ? Icons.done_all
-                : widget.message.isDelivered
-                    ? Icons.done_all
-                    : Icons.done,
+            widget.message.isRead ? Icons.done_all : Icons.done,
             size: 13,
             color: overlay
                 ? Colors.white
@@ -2076,7 +2129,8 @@ class _MessageBubbleState extends State<_MessageBubble>
     Color iconColor;
 
     if (connected) {
-      statusText = '${widget.text.t('call_voice')} · ${_formatCallDuration(duration)}';
+      statusText =
+          '${widget.text.t('call_voice')} · ${_formatCallDuration(duration)}';
       icon = Icons.call;
       iconColor = Colors.green;
     } else if (reason == 'rejected') {
@@ -2149,8 +2203,8 @@ class _MessageBubbleState extends State<_MessageBubble>
 
   /// 文本消息气泡
   Widget _buildTextContent(BuildContext context, ThemeData theme) {
-    final content =
-        widget.message.decryptedContent ?? widget.text.t('preview_encrypted_message');
+    final content = widget.message.decryptedContent ??
+        widget.text.t('preview_encrypted_message');
     final bubbleTheme = _bubbleTheme(theme);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

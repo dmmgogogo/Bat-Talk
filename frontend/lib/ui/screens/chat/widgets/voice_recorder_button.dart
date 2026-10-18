@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../../services/audio_service.dart';
+import 'chat_composer.dart';
 
 /// 语音录制按钮（点击开始录音）
 ///
@@ -12,23 +13,7 @@ class VoiceRecorderButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-        ),
-        child: Icon(
-          Icons.mic,
-          color: theme.colorScheme.onSurfaceVariant,
-          size: 22,
-        ),
-      ),
-    );
+    return ComposerCircleButton(icon: Icons.mic_none_rounded, onPressed: onTap);
   }
 }
 

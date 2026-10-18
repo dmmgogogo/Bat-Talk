@@ -12,6 +12,7 @@ import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/empty_state.dart';
 import '../../../config/app_config.dart';
 
 class GroupsScreen extends ConsumerStatefulWidget {
@@ -323,20 +324,19 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         );
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
-            // 群头像：有图铺图，无图用 hub 图标 + 按群 seed 取色（不同群颜色不同）。
+            // 群头像：有图铺图，无图用群名首字母 + 按群 seed 取色（参照 Telegram）。
             SkinAvatar(
               seed: 'group-${group.id}-${group.groupName}',
               label: group.groupName.isNotEmpty
                   ? group.groupName[0].toUpperCase()
                   : '#',
-              size: 42,
-              icon: Icons.hub,
+              size: 54,
               avatarUrl: group.avatar,
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -409,72 +409,21 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   /// 空状态
   /// 搜索无匹配结果（有群但过滤后为空）——避免只剩一片空白。
   Widget _buildNoSearchResult(BuildContext context, AppText text) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 96),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          decoration: AppSkin.panelDecoration(context),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.search_off,
-                size: 44,
-                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                text.t('search_no_results'),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return EmptyState(
+      icon: Icons.search_off_rounded,
+      title: text.t('search_no_results'),
+      topOffset: 96,
     );
   }
 
   Widget _buildEmptyState(BuildContext context, AppText text) {
-    final theme = Theme.of(context);
-
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 96),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          decoration: AppSkin.panelDecoration(context),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.groups_outlined,
-                size: 44,
-                color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                text.t('groups_empty'),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                text.t('groups_empty_hint'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return EmptyState(
+      icon: Icons.groups_rounded,
+      title: text.t('groups_empty'),
+      subtitle: text.t('groups_empty_hint'),
+      actionLabel: text.t('groups_create'),
+      onAction: () => _navigateToCreateGroup(context),
+      topOffset: 96,
     );
   }
 
