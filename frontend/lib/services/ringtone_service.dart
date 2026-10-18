@@ -1,3 +1,6 @@
+// just_audio 的 StreamAudioSource 自 0.6.6 起一直标 @experimental（0.10.6 仍是），
+// 但签名多年未变，内存合成 WAV 正是其官方用例；刻意保留，依赖版本由 pubspec.lock 锁定。
+// ignore_for_file: experimental_member_use
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:just_audio/just_audio.dart';

@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show compute, kIsWeb;
-import 'package:hive/hive.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -300,12 +299,6 @@ class MessageService {
       _logger.e('获取会话列表失败', error: e);
       throw Exception(_handleError(e));
     }
-  }
-
-  /// 获取当前登录用户 ID
-  int get _currentUserId {
-    final box = Hive.box(AppConfig.userBox);
-    return box.get('user_id', defaultValue: 0);
   }
 
   /// 获取消息历史（使用 Signal Protocol 解密）

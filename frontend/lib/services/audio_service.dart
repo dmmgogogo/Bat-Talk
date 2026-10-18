@@ -281,8 +281,10 @@ class AudioService {
           fileKey,
           fileIv,
         );
-        // 使用 StreamAudioSource
-        await _player.setAudioSource(_BytesAudioSource(decrypted));
+        // Web 没有文件系统：解密字节直接以 data URI 交给 <audio>（与 just_audio 对 StreamAudioSource 的 Web 实现等价）
+        await _player.setAudioSource(
+          AudioSource.uri(Uri.dataFromBytes(decrypted, mimeType: 'audio/wav')),
+        );
       }
 
       _player.play();
@@ -332,24 +334,4 @@ class AudioPlayState {
   final bool isPlaying;
 
   AudioPlayState({required this.url, required this.isPlaying});
-}
-
-/// 从内存字节播放的 AudioSource（Web 端用）
-class _BytesAudioSource extends StreamAudioSource {
-  final Uint8List _bytes;
-
-  _BytesAudioSource(this._bytes);
-
-  @override
-  Future<StreamAudioResponse> request([int? start, int? end]) async {
-    start ??= 0;
-    end ??= _bytes.length;
-    return StreamAudioResponse(
-      sourceLength: _bytes.length,
-      contentLength: end - start,
-      offset: start,
-      stream: Stream.value(_bytes.sublist(start, end)),
-      contentType: 'audio/wav',
-    );
-  }
 }
