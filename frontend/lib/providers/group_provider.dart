@@ -217,7 +217,20 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       for (final m in existing) {
         if (m.id > cursor) cursor = m.id;
       }
-      if (cursor == 0) return;
+      if (cursor == 0) {
+        // 本地只有占位通知、没有任何服务端消息可作游标：刚建群并邀请成员后发第一条消息就是这样。
+        // 直接用服务端最新一页替换（占位通知在服务端都有对应的正式通知），
+        // 否则这条消息永远同步不下来，发送方自己看不到。
+        final latest = await _groupService.getGroupMessages(
+          groupId: groupId,
+          limit: 20,
+        );
+        if (latest.isNotEmpty && mounted) {
+          state = AsyncValue.data(latest);
+          _persistToCache(latest);
+        }
+        return;
+      }
       const batchLimit = 50;
       const maxBatches = 20; // 单次同步最多补 1000 条，剩余的下次同步继续
       final newMessages = <GroupMessage>[];
