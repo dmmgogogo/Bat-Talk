@@ -397,27 +397,33 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     }
   }
 
-  /// 发送消息
+  /// 发送消息。发送失败才抛异常；服务端收下之后的刷新失败只记日志，
+  /// 否则调用方会提示「发送失败」，用户重发就成了重复消息。
+  /// 列表已加载时只做增量同步：失败保留现有列表，不会像整页重载那样把列表换成「加载失败」。
   Future<int> sendMessage({
     required int messageType,
     required String ciphertext,
     required String messageKey,
     String? encryptedMetadata,
   }) async {
-    try {
-      final messageId = await _groupService.sendGroupMessage(
-        groupId: groupId,
-        messageType: messageType,
-        ciphertext: ciphertext,
-        messageKey: messageKey,
-        encryptedMetadata: encryptedMetadata,
-      );
+    final messageId = await _groupService.sendGroupMessage(
+      groupId: groupId,
+      messageType: messageType,
+      ciphertext: ciphertext,
+      messageKey: messageKey,
+      encryptedMetadata: encryptedMetadata,
+    );
 
-      await loadMessages();
-      return messageId;
+    try {
+      if (state is AsyncData<List<GroupMessage>>) {
+        await _syncNewMessages();
+      } else {
+        await loadMessages();
+      }
     } catch (e) {
-      rethrow;
+      debugPrint('群消息已发出，刷新列表失败: $e');
     }
+    return messageId;
   }
 
   /// 撤回消息

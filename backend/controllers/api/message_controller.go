@@ -133,24 +133,12 @@ func (c *MessageController) SendMessage() {
 				return
 			}
 
-			messagePreview := "发送了一条消息"
-			switch req.MessageType {
-			case 2:
-				messagePreview = "[图片]"
-			case 3:
-				messagePreview = "[文件]"
-			case 4:
-				messagePreview = "[语音]"
-			case 7:
-				messagePreview = "[贴纸]"
-			}
-
 			pushErr := pushManager.SendChatNotification(
 				req.RecipientUserID,
 				senderUserID,
 				conversationID,
 				sender.Username,
-				messagePreview,
+				privateMessagePushPreview(req.MessageType),
 			)
 			if pushErr != nil {
 				logs.Error("[SendMessage] 推送通知失败: %v", pushErr)
@@ -165,6 +153,24 @@ func (c *MessageController) SendMessage() {
 		Status:         "sent",
 		ConversationID: conversationID,
 	})
+}
+
+// privateMessagePushPreview 私聊推送里显示的消息摘要。消息体是端到端加密的，服务端只能按类型给占位文案；
+// 类型值与客户端 AppConfig.messageType* 一致，文本和其他类型统一显示「发送了一条消息」。
+func privateMessagePushPreview(messageType int) string {
+	switch messageType {
+	case 2:
+		return "[图片]"
+	case 3:
+		return "[视频]"
+	case 4:
+		return "[文件]"
+	case 5:
+		return "[语音]"
+	case 7:
+		return "[贴纸]"
+	}
+	return "发送了一条消息"
 }
 
 // getConversationsSQL 会话列表查询。
