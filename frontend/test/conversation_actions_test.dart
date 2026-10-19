@@ -178,7 +178,7 @@ void main() {
     expect(notifier.serverClearCalls, 1);
     // 不勾选不能删到对方那边
     expect(notifier.serverDeleteCalls, 0);
-    expect(find.text('已从列表中删除'), findsOneWidget);
+    expect(find.text('已删除对话'), findsOneWidget);
     expect(find.text('Alice'), findsNothing);
 
     // 关键回归点：切 tab / 下拉刷新会重新 loadConversations，

@@ -56,7 +56,7 @@
 | POST | `/messages/conversation-read` | 标记会话已读 |
 | POST | `/messages/delete` | 删除消息 |
 | POST | `/messages/delete-conversation` | 删除整段对话：双方全部消息，并通知对方（不在线则离线补投） |
-| POST | `/messages/clear-conversation-for-me` | 只为我删除整段对话：记下我的删除水位（会话当前最大消息 id），此后消息列表、增量拉取、会话列表都不再给我返回水位及之前的消息；对方不受影响，只通知我自己的其他设备。会话不属于我返回 404 |
+| POST | `/messages/clear-conversation-for-me` | 只为我删除整段对话：记下我的删除水位（会话当前最大消息 id），此后消息列表、增量拉取、会话列表都不再给我返回水位及之前的消息；对方不受影响，只通知我自己的其他设备。会话不存在或不属于我返回 code 404（HTTP 仍是 200） |
 | POST | `/messages/delete-my-messages` | 删除自己在会话中的全部消息（旧版客户端用） |
 
 ### 会话 `/api/v1/sessions`（均需登录）
