@@ -419,9 +419,13 @@ func deleteConversationMessages(conversationID, fromUserID int64) (int64, error)
 func CheckConversationAccess(conversationID, userID int64) (bool, error) {
 	o := orm.NewOrm()
 
+	// 条件必须一次拼好再 SetCond：SetCond 会整个替换掉之前 Filter 进去的条件，
+	// 先 Filter("id") 再 SetCond 等于只判断「这个用户有没有任何会话」。
+	cond := orm.NewCondition().
+		And("id", conversationID).
+		AndCond(orm.NewCondition().Or("user_1_id", userID).Or("user_2_id", userID))
 	count, err := o.QueryTable(new(Conversation).TableName()).
-		Filter("id", conversationID).
-		SetCond(orm.NewCondition().Or("user_1_id", userID).Or("user_2_id", userID)).
+		SetCond(cond).
 		Count()
 
 	if err != nil {

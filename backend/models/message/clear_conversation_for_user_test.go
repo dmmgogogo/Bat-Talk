@@ -106,3 +106,38 @@ func TestClearConversationForUser_EmptyConversation(t *testing.T) {
 		t.Fatalf("空会话水位应为 0, got %d", upTo)
 	}
 }
+
+// 新接口靠 CheckConversationAccess 挡越权：只有会话双方能通过，别人的会话、不存在的会话都不行
+func TestCheckConversationAccess_OnlyParticipants(t *testing.T) {
+	setupConvTestDB(t)
+
+	mine, err := GetOrCreateConversation(100, 200)
+	if err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+	others, err := GetOrCreateConversation(300, 400)
+	if err != nil {
+		t.Fatalf("建会话失败: %v", err)
+	}
+
+	cases := []struct {
+		name           string
+		conversationID int64
+		userID         int64
+		want           bool
+	}{
+		{"会话一方", mine, 100, true},
+		{"会话另一方", mine, 200, true},
+		{"别人的会话（我在别处有会话）", others, 100, false},
+		{"不存在的会话", 999999999, 100, false},
+	}
+	for _, tc := range cases {
+		got, err := CheckConversationAccess(tc.conversationID, tc.userID)
+		if err != nil {
+			t.Fatalf("%s: 查询失败: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s: want %v, got %v", tc.name, tc.want, got)
+		}
+	}
+}
