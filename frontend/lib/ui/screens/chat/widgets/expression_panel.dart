@@ -37,6 +37,9 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
 
   int _tab = 0;
 
+  /// 用户在面板上操作过（切标签 / 发贴纸）。box 还没打开、异步读回来时不能再覆盖这些操作。
+  bool _touched = false;
+
   /// 最近使用的贴纸（存本机，点一下就更新）。
   List<String> _recent = const [];
 
@@ -87,7 +90,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
   Future<void> _openBoxAndRestore(String suffix) async {
     try {
       final box = await Hive.openBox(_boxName);
-      if (mounted) setState(() => _applyLocalState(box, suffix));
+      if (mounted && !_touched) setState(() => _applyLocalState(box, suffix));
     } catch (e) {
       debugPrint('读取表情面板本机状态失败: $e');
     }
@@ -133,11 +136,13 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
 
   void _selectTab(int tab) {
     if (tab == _tab) return;
+    _touched = true;
     setState(() => _tab = tab);
     _put('expression_panel_tab', tab);
   }
 
   Future<void> _onStickerTap(StickerRef sticker) async {
+    _touched = true;
     if (!await widget.onStickerSelected(sticker)) return;
     _recent = pushRecentSticker(_recent, sticker.key);
     _put('sticker_recent', _recent);
