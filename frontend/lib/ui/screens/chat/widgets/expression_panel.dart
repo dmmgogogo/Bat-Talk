@@ -8,7 +8,8 @@ import '../../../../services/auth_service.dart';
 import '../../../i18n/app_text.dart';
 
 /// 单聊 / 群聊共用的表情面板（参照 Telegram）：底部「Emoji / 贴纸」两个标签，
-/// Emoji 页插入输入框，贴纸页按组左右切换、点一下直接发送，第一页是最近使用。
+/// Emoji 页插入输入框，贴纸页按组左右切换、点一下直接发送。
+/// 两页的「最近使用」都只在用过之后才出现，排在第一个；没用过时不显示空的那一栏。
 class ExpressionPanel extends StatefulWidget {
   final AppText text;
   final void Function(Category? category, Emoji emoji) onEmojiSelected;
@@ -33,11 +34,22 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
   static const int _stickerTab = 1;
 
   int _tab = 0;
+
+  /// 最近使用的贴纸（存本机，点一下就更新）。
   List<String> _recent = const [];
 
-  /// 贴纸页的页码：0 = 最近使用，之后依次是 [StickerCatalog.packs]。
-  int _page = 1;
-  PageController _pageController = PageController(initialPage: 1);
+  /// 打开面板时的最近使用，「最近使用」页显示它。面板开着时不跟着变，
+  /// 免得贴纸在手指下面换位置、页码跳动；刚发的贴纸下次打开面板时排在最前面。
+  List<StickerRef> _shownRecent = const [];
+  bool get _showRecentPage => _shownRecent.isNotEmpty;
+
+  /// 贴纸页的页码：有「最近使用」时它是第 0 页，之后依次是 [StickerCatalog.packs]。
+  int _page = 0;
+  final PageController _pageController = PageController();
+
+  /// Emoji 页同理：没用过表情就不显示「最近」那一栏（null = 还在读取）。
+  bool? _hasRecentEmoji;
+  final _emojiPickerKey = GlobalKey<EmojiPickerState>();
 
   String? get _keySuffix {
     final uid = AuthService().getCurrentUserId();
@@ -48,6 +60,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
   void initState() {
     super.initState();
     _restore();
+    _loadRecentEmoji();
   }
 
   @override
@@ -56,35 +69,48 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
     super.dispose();
   }
 
-  Future<void> _restore() async {
+  /// box 已经打开（聊天页加载置顶时就会打开）就同步读，避免先闪一下默认标签再切过去。
+  void _restore() {
     final suffix = _keySuffix;
     if (suffix == null) return;
+    if (Hive.isBoxOpen(_boxName)) {
+      _applyLocalState(Hive.box(_boxName), suffix);
+    } else {
+      _openBoxAndRestore(suffix);
+    }
+  }
+
+  Future<void> _openBoxAndRestore(String suffix) async {
     try {
       final box = await Hive.openBox(_boxName);
-      final tab = box.get('expression_panel_tab_$suffix');
-      final recent = box.get('sticker_recent_$suffix');
-      if (!mounted) return;
-      final recentKeys = recent is List
-          ? recent
-              .whereType<String>()
-              .where((k) => StickerRef.fromKey(k) != null)
-              .toList()
-          : <String>[];
-      final page = recentKeys.isEmpty ? 1 : 0;
-      setState(() {
-        _tab = tab == _stickerTab ? _stickerTab : 0;
-        _recent = recentKeys;
-        _page = page;
-      });
-      if (_pageController.hasClients) {
-        _pageController.jumpToPage(page);
-      } else {
-        _pageController.dispose();
-        _pageController = PageController(initialPage: page);
-      }
+      if (mounted) setState(() => _applyLocalState(box, suffix));
     } catch (e) {
       debugPrint('读取表情面板本机状态失败: $e');
     }
+  }
+
+  void _applyLocalState(Box box, String suffix) {
+    final tab = box.get('expression_panel_tab_$suffix');
+    final recent = box.get('sticker_recent_$suffix');
+    _tab = tab == _stickerTab ? _stickerTab : 0;
+    _shownRecent = recent is List
+        ? recent
+            .whereType<String>()
+            .map(StickerRef.fromKey)
+            .whereType<StickerRef>()
+            .toList()
+        : const [];
+    _recent = [for (final s in _shownRecent) s.key];
+  }
+
+  Future<void> _loadRecentEmoji() async {
+    var hasRecent = false;
+    try {
+      hasRecent = (await EmojiPickerUtils().getRecentEmojis()).isNotEmpty;
+    } catch (e) {
+      debugPrint('读取最近使用的表情失败: $e');
+    }
+    if (mounted) setState(() => _hasRecentEmoji = hasRecent);
   }
 
   Future<void> _put(String key, Object value) async {
@@ -106,7 +132,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
 
   void _onStickerTap(StickerRef sticker) {
     widget.onStickerSelected(sticker);
-    setState(() => _recent = pushRecentSticker(_recent, sticker.key));
+    _recent = pushRecentSticker(_recent, sticker.key);
     _put('sticker_recent', _recent);
   }
 
@@ -188,35 +214,51 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
   }
 
   Widget _buildEmojiPage(ThemeData theme) {
-    return EmojiPicker(
-      onEmojiSelected: widget.onEmojiSelected,
-      config: Config(
-        height: ExpressionPanel.contentHeight,
-        emojiViewConfig: EmojiViewConfig(
-          columns: 8,
-          emojiSizeMax: 28 *
-              (foundation.defaultTargetPlatform == TargetPlatform.iOS
-                  ? 1.20
-                  : 1.0),
-          backgroundColor: theme.colorScheme.surface,
-        ),
-        categoryViewConfig: CategoryViewConfig(
-          backgroundColor: theme.colorScheme.surface,
-          indicatorColor: theme.colorScheme.primary,
-          iconColorSelected: theme.colorScheme.primary,
-          iconColor: theme.colorScheme.onSurfaceVariant,
-        ),
-        bottomActionBarConfig: const BottomActionBarConfig(enabled: false),
-        searchViewConfig: SearchViewConfig(
-          backgroundColor: theme.colorScheme.surface,
-          buttonIconColor: theme.colorScheme.primary,
-        ),
+    final hasRecent = _hasRecentEmoji;
+    if (hasRecent == null) return const SizedBox.shrink();
+    final config = Config(
+      height: ExpressionPanel.contentHeight,
+      emojiViewConfig: EmojiViewConfig(
+        columns: 8,
+        emojiSizeMax: 28 *
+            (foundation.defaultTargetPlatform == TargetPlatform.iOS
+                ? 1.20
+                : 1.0),
+        backgroundColor: theme.colorScheme.surface,
       ),
+      categoryViewConfig: CategoryViewConfig(
+        // 没用过表情就不显示空的「最近」栏，直接从笑脸开始；用过就把「最近」放第一个
+        initCategory: hasRecent ? Category.RECENT : Category.SMILEYS,
+        recentTabBehavior:
+            hasRecent ? RecentTabBehavior.RECENT : RecentTabBehavior.NONE,
+        backgroundColor: theme.colorScheme.surface,
+        indicatorColor: theme.colorScheme.primary,
+        iconColorSelected: theme.colorScheme.primary,
+        iconColor: theme.colorScheme.onSurfaceVariant,
+      ),
+      bottomActionBarConfig: const BottomActionBarConfig(enabled: false),
+      searchViewConfig: SearchViewConfig(
+        backgroundColor: theme.colorScheme.surface,
+        buttonIconColor: theme.colorScheme.primary,
+      ),
+    );
+    return EmojiPicker(
+      key: _emojiPickerKey,
+      config: config,
+      onEmojiSelected: (category, emoji) {
+        // 不显示「最近」栏时库不会记录用过的表情，自己记一笔，下次打开面板就有了
+        if (!hasRecent) {
+          EmojiPickerUtils().addEmojiToRecentlyUsed(
+              key: _emojiPickerKey, emoji: emoji, config: config);
+        }
+        widget.onEmojiSelected(category, emoji);
+      },
     );
   }
 
   Widget _buildStickerPage(ThemeData theme) {
     const packs = StickerCatalog.packs;
+    final firstPackPage = _showRecentPage ? 1 : 0;
     return Column(
       children: [
         SizedBox(
@@ -225,23 +267,25 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             children: [
-              _packButton(
-                theme,
-                page: 0,
-                tooltip: widget.text.t('sticker_recent'),
-                child: Icon(
-                  Icons.access_time_rounded,
-                  size: 24,
-                  color: _page == 0
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
+              if (_showRecentPage)
+                _packButton(
+                  theme,
+                  page: 0,
+                  tooltip: widget.text.t('sticker_recent'),
+                  child: Icon(
+                    Icons.access_time_rounded,
+                    size: 24,
+                    color: _page == 0
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
               for (var i = 0; i < packs.length; i++)
                 _packButton(
                   theme,
-                  page: i + 1,
-                  child: StickerImage(sticker: packs[i].stickers.first, size: 30),
+                  page: firstPackPage + i,
+                  child:
+                      StickerImage(sticker: packs[i].stickers.first, size: 30),
                 ),
             ],
           ),
@@ -251,23 +295,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
             controller: _pageController,
             onPageChanged: (page) => setState(() => _page = page),
             children: [
-              _recent.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 32),
-                        child: Text(
-                          widget.text.t('sticker_recent_empty'),
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    )
-                  : _stickerGrid(_recent
-                      .map(StickerRef.fromKey)
-                      .whereType<StickerRef>()
-                      .toList()),
+              if (_showRecentPage) _stickerGrid(_shownRecent),
               for (final pack in packs) _stickerGrid(pack.stickers),
             ],
           ),
