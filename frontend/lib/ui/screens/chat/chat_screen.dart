@@ -47,6 +47,19 @@ import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 
+/// 非文字消息在置顶栏显示的占位文案 key；文字消息返回 null。
+/// 只有返回 null 的消息才能长按「复制」、在置顶栏显示原文：
+/// 图片 / 文件 / 语音的明文是 JSON，带着附件的解密密钥 file_key / file_iv。
+String? nonTextPreviewKey(int messageType) => switch (messageType) {
+      AppConfig.messageTypeImage => 'preview_image',
+      AppConfig.messageTypeVideo => 'preview_video',
+      AppConfig.messageTypeFile => 'preview_file',
+      AppConfig.messageTypeAudio => 'preview_audio',
+      AppConfig.messageTypeCall => 'preview_call',
+      AppConfig.messageTypeSticker => 'preview_sticker',
+      _ => null,
+    };
+
 class ChatScreen extends ConsumerStatefulWidget {
   final int? conversationId; // 可选，如果有则使用
   final int contactId; // 联系人 ID（必需）
@@ -1074,7 +1087,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _showMessageActionMenu(BuildContext ctx, Message message, bool isMine) {
     final text = _text;
-    final hasText = message.messageType != AppConfig.messageTypeSticker &&
+    final hasText = nonTextPreviewKey(message.messageType) == null &&
         message.decryptedContent != null &&
         message.decryptedContent!.trim().isNotEmpty;
     showModalBottomSheet(
@@ -1230,8 +1243,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Widget _buildPinnedBar(ThemeData theme) {
     final pinned = _pinnedMessage!;
-    final preview = pinned.messageType == AppConfig.messageTypeSticker
-        ? _text.t('preview_sticker')
+    final previewKey = nonTextPreviewKey(pinned.messageType);
+    final preview = previewKey != null
+        ? _text.t(previewKey)
         : pinned.decryptedContent ?? '';
     return GlassSurface(
       radius: 16,
