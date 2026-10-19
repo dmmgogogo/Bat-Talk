@@ -8,7 +8,6 @@ import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
-import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,6 +18,7 @@ import '../../../utils/debug_log_buffer.dart';
 import '../../../utils/last_seen.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
+import '../../../models/sticker.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/file_crypto_service.dart';
@@ -37,6 +37,7 @@ import 'image_viewer_screen.dart';
 import 'widgets/chat_composer.dart';
 import 'widgets/chat_date_separator.dart';
 import 'widgets/encrypted_image.dart';
+import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
 import '../call/call_screen.dart';
@@ -357,6 +358,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       }
     } finally {
       setState(() => _isSending = false);
+    }
+  }
+
+  /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样端到端加密。
+  Future<void> _sendSticker(StickerRef sticker) async {
+    if (_isSending) return;
+    setState(() => _isSending = true);
+    final plaintext = StickerCodec.encode(sticker);
+    try {
+      final encryptedContent = await _signalService.encryptMessage(
+        plaintext: plaintext,
+        recipientUserId: widget.contactId,
+      );
+      final result = await _messageService.sendMessage(
+        recipientUserId: widget.contactId,
+        encryptedContent: encryptedContent,
+        messageType: AppConfig.messageTypeSticker,
+      );
+      final message = Message(
+        id: result['message_id'],
+        messageKey: result['message_key'],
+        senderUserId: ref.read(userIdProvider)!,
+        senderDeviceId: AppConfig.defaultDeviceId,
+        encryptedContent: encryptedContent,
+        messageType: AppConfig.messageTypeSticker,
+        isPreKeyMessage: false,
+        sentAt: result['sent_at'],
+        decryptedContent: plaintext,
+      );
+      _handleSentMessage(message, result);
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${_text.t('send_failed')}: ${e.toString()}')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
     }
   }
 
@@ -1031,7 +1071,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _showMessageActionMenu(BuildContext ctx, Message message, bool isMine) {
     final text = _text;
-    final hasText = message.decryptedContent != null &&
+    final hasText = message.messageType != AppConfig.messageTypeSticker &&
+        message.decryptedContent != null &&
         message.decryptedContent!.trim().isNotEmpty;
     showModalBottomSheet(
       context: ctx,
@@ -1186,7 +1227,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Widget _buildPinnedBar(ThemeData theme) {
     final pinned = _pinnedMessage!;
-    final preview = pinned.decryptedContent ?? '';
+    final preview = pinned.messageType == AppConfig.messageTypeSticker
+        ? _text.t('preview_sticker')
+        : pinned.decryptedContent ?? '';
     return GlassSurface(
       radius: 16,
       child: Padding(
@@ -1330,6 +1373,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: SafeArea(
         top: false,
+        // 表情面板打开时，底部安全区由面板自己留
+        bottom: !_showEmojiPicker,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1393,39 +1438,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           onTap: () => setState(() => _isRecording = true),
         );
       },
-    );
-  }
-
-  Widget _buildEmojiPicker(ThemeData theme) {
-    return SizedBox(
-      height: 260,
-      child: EmojiPicker(
-        onEmojiSelected: _onEmojiSelected,
-        config: Config(
-          height: 260,
-          emojiViewConfig: EmojiViewConfig(
-            columns: 8,
-            emojiSizeMax: 28 *
-                (foundation.defaultTargetPlatform == TargetPlatform.iOS
-                    ? 1.20
-                    : 1.0),
-            backgroundColor: theme.colorScheme.surface,
-          ),
-          categoryViewConfig: CategoryViewConfig(
-            backgroundColor: theme.colorScheme.surface,
-            indicatorColor: theme.colorScheme.primary,
-            iconColorSelected: theme.colorScheme.primary,
-            iconColor: theme.colorScheme.onSurfaceVariant,
-          ),
-          bottomActionBarConfig: const BottomActionBarConfig(
-            enabled: false,
-          ),
-          searchViewConfig: SearchViewConfig(
-            backgroundColor: theme.colorScheme.surface,
-            buttonIconColor: theme.colorScheme.primary,
-          ),
-        ),
-      ),
     );
   }
 
@@ -1860,8 +1872,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
             // 输入框
             _buildInputArea(theme, text),
-            // 表情选择器
-            if (_showEmojiPicker) _buildEmojiPicker(theme),
+            // 表情 / 贴纸面板
+            if (_showEmojiPicker)
+              ExpressionPanel(
+                text: text,
+                onEmojiSelected: _onEmojiSelected,
+                onStickerSelected: _sendSticker,
+              ),
           ],
         ),
       ),
@@ -2165,6 +2182,8 @@ class _MessageBubbleState extends State<_MessageBubble>
         return _buildVoiceContent(context, theme);
       case AppConfig.messageTypeCall:
         return _buildCallContent(context, theme);
+      case AppConfig.messageTypeSticker:
+        return _buildStickerContent(context, theme);
       default:
         return _buildTextContent(context, theme);
     }
@@ -2262,8 +2281,37 @@ class _MessageBubbleState extends State<_MessageBubble>
   }
 
   /// 文本消息气泡
-  Widget _buildTextContent(BuildContext context, ThemeData theme) {
-    final content = widget.message.decryptedContent ??
+  /// 贴纸消息显示的大小（参照 Telegram，不带气泡）。
+  static const double _stickerSize = 140;
+
+  /// 贴纸：不带气泡的大图，时间和已读勾放在右下角的半透明胶囊里（参照 Telegram）。
+  /// 解析不了、或本机没有这张贴纸（比如新版本才有的组）时，显示「[贴纸]」文字气泡。
+  Widget _buildStickerContent(BuildContext context, ThemeData theme) {
+    if (widget.message.decryptedContent == null) {
+      return _buildTextContent(context, theme);
+    }
+    final sticker = StickerCodec.decode(widget.message.decryptedContent);
+    if (sticker == null) {
+      return _buildTextContent(context, theme,
+          placeholder: widget.text.t('preview_sticker'));
+    }
+    return SizedBox(
+      width: _stickerSize,
+      height: _stickerSize,
+      child: Stack(
+        children: [
+          StickerImage(sticker: sticker, size: _stickerSize),
+          _buildImageMetaOverlay(theme, _bubbleTheme(theme)),
+        ],
+      ),
+    );
+  }
+
+  /// [placeholder] 非空时显示它，而不是消息内容。
+  Widget _buildTextContent(BuildContext context, ThemeData theme,
+      {String? placeholder}) {
+    final content = placeholder ??
+        widget.message.decryptedContent ??
         widget.text.t('preview_encrypted_message');
     final bubbleTheme = _bubbleTheme(theme);
     return Container(

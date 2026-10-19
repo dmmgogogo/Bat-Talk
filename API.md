@@ -205,6 +205,10 @@
 ```
 > 早期 DTO 含 `is_prekey_message` 字段，但 `messages` 表无该列、不落库，属僵尸字段，可不传。
 
+`message_type`：1 文本、2 图片、3 视频、4 文件、5 语音、7 贴纸、10 通话记录（6 是群系统消息，客户端不发）。
+贴纸的明文是 `[贴纸] 组id/贴纸id`（如 `[贴纸] bat/hi`），和文本一样加密后放在 `encrypted_content`；
+图片打包在 App 里，服务端只看得到类型，推送文案为「[贴纸]」。群消息（`/api/v1/groups/messages/send`）同样用 7。
+
 响应：
 ```json
 { "code": 200, "msg": "success",

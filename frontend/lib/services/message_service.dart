@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show compute, kIsWeb;
+import 'package:flutter/foundation.dart' show compute, kIsWeb, visibleForTesting;
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -216,7 +216,8 @@ class MessageService {
   ///
   /// 对于文本消息，解密后截取前 30 字符
   /// 对于图片/文件消息，显示 [图片] / [文件] 等占位符
-  String _getMessagePreview(String decryptedContent, int messageType) {
+  @visibleForTesting
+  static String messagePreview(String decryptedContent, int messageType) {
     switch (messageType) {
       case AppConfig.messageTypeImage:
         return '[图片]';
@@ -228,6 +229,8 @@ class MessageService {
         return '[语音]';
       case AppConfig.messageTypeCall:
         return '[通话]';
+      case AppConfig.messageTypeSticker:
+        return '[贴纸]';
       default:
         return decryptedContent.length > 30
             ? '${decryptedContent.substring(0, 30)}...'
@@ -270,7 +273,7 @@ class MessageService {
             // 非文本消息直接显示类型占位符，无需解密
             if (conv.lastMessageType != AppConfig.messageTypeText) {
               decrypted.add(conv.copyWith(
-                lastMessage: _getMessagePreview('', conv.lastMessageType),
+                lastMessage: messagePreview('', conv.lastMessageType),
               ));
               continue;
             }
@@ -279,7 +282,7 @@ class MessageService {
                 encryptedContent: conv.lastMessage,
                 contactUserId: conv.contactUserId,
               );
-              final preview = _getMessagePreview(plaintext, conv.lastMessageType);
+              final preview = messagePreview(plaintext, conv.lastMessageType);
               decrypted.add(conv.copyWith(lastMessage: preview));
             } catch (e) {
               // 解密失败，显示占位符而非密文

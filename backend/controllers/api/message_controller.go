@@ -141,6 +141,8 @@ func (c *MessageController) SendMessage() {
 				messagePreview = "[文件]"
 			case 4:
 				messagePreview = "[语音]"
+			case 7:
+				messagePreview = "[贴纸]"
 			}
 
 			pushErr := pushManager.SendChatNotification(

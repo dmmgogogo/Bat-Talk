@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
@@ -18,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:open_filex/open_filex.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
+import '../../../models/sticker.dart';
 import '../../../providers/group_provider.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import '../../../services/auth_service.dart';
@@ -36,6 +36,7 @@ import '../../../services/audio_service.dart';
 import '../../../services/file_crypto_service.dart';
 import '../chat/widgets/encrypted_image.dart';
 import '../chat/widgets/chat_composer.dart';
+import '../chat/widgets/expression_panel.dart';
 import '../chat/widgets/chat_date_separator.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/widgets/voice_recorder_button.dart';
@@ -547,6 +548,38 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         showSnackBar(context, '${_text.t('send_failed')}: $e');
         _messageController.text = text;
       }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样用群密钥加密。
+  Future<void> _sendSticker(StickerRef sticker) async {
+    if (_isSending) return;
+    if (_groupKey == null) {
+      showSnackBar(context, _text.t('group_key_unavailable'));
+      unawaited(_loadGroupKey());
+      return;
+    }
+    setState(() => _isSending = true);
+    try {
+      final encoded = await _cryptoService.encryptGroupMessage(
+        plaintext: StickerCodec.encode(sticker),
+        groupKey: _groupKey!,
+      );
+      final messageKey =
+          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
+            messageType: AppConfig.messageTypeSticker,
+            ciphertext: encoded,
+            messageKey: messageKey,
+          );
+      MessageSoundService().playSendSound();
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');
     } finally {
       if (mounted) setState(() => _isSending = false);
     }
@@ -1303,8 +1336,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               // 输入框
               _buildInputArea(theme, text),
 
-              // 表情选择器
-              if (_showEmojiPicker) _buildEmojiPicker(theme),
+              // 表情 / 贴纸面板
+              if (_showEmojiPicker)
+                ExpressionPanel(
+                  text: text,
+                  onEmojiSelected: _onEmojiSelected,
+                  onStickerSelected: _sendSticker,
+                ),
             ],
           ),
         ),
@@ -1331,6 +1369,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: SafeArea(
         top: false,
+        // 表情面板打开时，底部安全区由面板自己留
+        bottom: !_showEmojiPicker,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1413,37 +1453,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 表情选择器
-  Widget _buildEmojiPicker(ThemeData theme) {
-    return SizedBox(
-      height: 260,
-      child: EmojiPicker(
-        onEmojiSelected: _onEmojiSelected,
-        config: Config(
-          height: 260,
-          emojiViewConfig: EmojiViewConfig(
-            columns: 8,
-            emojiSizeMax: 28 *
-                (foundation.defaultTargetPlatform == TargetPlatform.iOS
-                    ? 1.20
-                    : 1.0),
-            backgroundColor: theme.colorScheme.surface,
-          ),
-          categoryViewConfig: CategoryViewConfig(
-            backgroundColor: theme.colorScheme.surface,
-            indicatorColor: theme.colorScheme.primary,
-            iconColorSelected: theme.colorScheme.primary,
-            iconColor: theme.colorScheme.onSurfaceVariant,
-          ),
-          bottomActionBarConfig: const BottomActionBarConfig(enabled: false),
-          searchViewConfig: SearchViewConfig(
-            backgroundColor: theme.colorScheme.surface,
-            buttonIconColor: theme.colorScheme.primary,
-          ),
-        ),
-      ),
-    );
-  }
-
   // ============= 消息气泡 =============
 
   /// 头像底色与气泡内昵称颜色共用的取色种子（与好友列表 `userId-用户名` 同口径）。
@@ -1501,7 +1510,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final isInlineText = !message.isRecalled &&
         message.messageType != AppConfig.messageTypeImage &&
         message.messageType != AppConfig.messageTypeFile &&
-        message.messageType != AppConfig.messageTypeAudio;
+        message.messageType != AppConfig.messageTypeAudio &&
+        message.messageType != AppConfig.messageTypeSticker;
 
     return Padding(
       padding: EdgeInsets.only(bottom: isRunEnd ? 12 : 4),
@@ -1620,9 +1630,33 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return _buildFileBubble(message, isMe, theme);
       case AppConfig.messageTypeAudio:
         return _buildVoiceBubble(message, isMe, theme);
+      case AppConfig.messageTypeSticker:
+        return _buildStickerBubble(message, theme);
       default:
         return _buildTextBubble(message, isMe, theme);
     }
+  }
+
+  /// 贴纸：不带气泡的大图（昵称在上、时间在下，和图片一样）。
+  /// 解不开、解析不了或本机没有这张贴纸（比如新版本才有的组）时显示「[贴纸]」占位。
+  Widget _buildStickerBubble(GroupMessage message, ThemeData theme) {
+    final content = _decodeMessageContent(message.ciphertext);
+    if (content == null) return _buildLoadingBubble(theme);
+    final sticker = StickerCodec.decode(content);
+    if (sticker == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color:
+              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Text(_text.t('preview_sticker'),
+            style: theme.textTheme.bodyMedium
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      );
+    }
+    return StickerImage(sticker: sticker, size: 140);
   }
 
   /// 语音消息气泡
