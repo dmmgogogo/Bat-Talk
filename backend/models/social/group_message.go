@@ -2,6 +2,7 @@ package social
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,9 @@ import (
 )
 
 const MessageTypeSystem = 6
+
+// ErrSystemMessageNotAllowed 成员不能发系统通知类型：客户端会把它渲染成系统提示，等于可以伪造「XX 被移出了群组」
+var ErrSystemMessageNotAllowed = errors.New("群系统通知只能由服务端生成")
 
 // GroupMessage 群组消息模型
 type GroupMessage struct {
@@ -54,6 +58,11 @@ func init() {
 
 // CreateGroupMessage 创建群组消息
 func CreateGroupMessage(groupID, fromUserID int64, messageType int, ciphertext []byte, messageKey string, encryptedMetadata []byte) (*GroupMessage, error) {
+	// 系统通知只走 CreateSystemNotice
+	if messageType == MessageTypeSystem {
+		return nil, ErrSystemMessageNotAllowed
+	}
+
 	o := orm.NewOrm()
 
 	// Base64 编码

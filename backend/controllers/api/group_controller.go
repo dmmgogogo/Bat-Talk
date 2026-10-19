@@ -1201,6 +1201,12 @@ func (c *GroupController) SendGroupMessage() {
 		return
 	}
 
+	// 系统通知只能由服务端生成：客户端会把 type 6 渲染成系统提示，成员自己发就能伪造「XX 被移出了群组」
+	if req.MessageType == social.MessageTypeSystem {
+		c.Error(conf.PARAMS_ERROR, "不支持的消息类型")
+		return
+	}
+
 	// 检查是否是群组成员
 	if !social.IsGroupMember(req.GroupID, userID) {
 		c.Error(conf.FORBIDDEN, "您不是群组成员")
