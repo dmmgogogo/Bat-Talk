@@ -294,27 +294,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   children: [
                     Align(
                       alignment: Alignment.centerRight,
-                      child: PopupMenuButton<AppLanguage>(
-                        icon: const Icon(Icons.language),
-                        tooltip: text.t('language'),
-                        onSelected: (lang) => ref
-                            .read(appLanguageProvider.notifier)
-                            .setLanguage(lang),
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: AppLanguage.en,
-                            child: Text(text.t('language_english')),
-                          ),
-                          PopupMenuItem(
-                            value: AppLanguage.zh,
-                            child: Text(text.t('language_chinese')),
-                          ),
-                          PopupMenuItem(
-                            value: AppLanguage.ja,
-                            child: Text(text.t('language_japanese')),
-                          ),
-                        ],
-                      ),
+                      child: _buildLanguageMenu(text),
                     ),
                     // Logo
                     const Image(
@@ -587,376 +567,391 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ? text.t('login_math_get_problem')
         : (_isRegister ? text.t('login_register') : text.t('login_login'));
 
+    // 语言按钮固定在安全区右上角，不放进居中的滚动内容里：
+    // 否则它跟着内容一起居中，注册模式内容变长时位置还会上下跳。
     return AppSkin.background(
       child: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: PopupMenuButton<AppLanguage>(
-                      icon: const Icon(Icons.language),
-                      tooltip: text.t('language'),
-                      onSelected: (lang) => ref
-                          .read(appLanguageProvider.notifier)
-                          .setLanguage(lang),
-                      itemBuilder: (context) => [
-                        PopupMenuItem(
-                          value: AppLanguage.en,
-                          child: Text(text.t('language_english')),
-                        ),
-                        PopupMenuItem(
-                          value: AppLanguage.zh,
-                          child: Text(text.t('language_chinese')),
-                        ),
-                        PopupMenuItem(
-                          value: AppLanguage.ja,
-                          child: Text(text.t('language_japanese')),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 52),
-                  const Center(child: _SonarEchoLogo(logo: _batLogo)),
-                  const SizedBox(height: 20),
-                  Text(
-                    'BAT TALK',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 23,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 3,
-                      color: cs.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    text.t('sonar_login_tagline'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      letterSpacing: 0.6,
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 36),
-
-                  // 区号 + 手机号一行
-                  // （复用 _selectedDialCode / _phoneController / _resetChallenge）
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+        child: Stack(
+          children: [
+            Center(
+              child: SingleChildScrollView(
+                // 顶部留出语言按钮的高度，内容静止时不会压在按钮下面
+                padding: const EdgeInsets.fromLTRB(32, 56, 32, 24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      InkWell(
-                        onTap: () => _showDialCodePicker(text),
-                        borderRadius: BorderRadius.circular(13),
-                        child: Container(
-                          width: 88,
-                          height: 52,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerHighest,
+                      const Center(child: _SonarEchoLogo(logo: _batLogo)),
+                      const SizedBox(height: 20),
+                      Text(
+                        'BAT TALK',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 23,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 3,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        text.t('sonar_login_tagline'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          letterSpacing: 0.6,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 36),
+
+                      // 区号 + 手机号一行
+                      // （复用 _selectedDialCode / _phoneController / _resetChallenge）
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          InkWell(
+                            onTap: () => _showDialCodePicker(text),
                             borderRadius: BorderRadius.circular(13),
-                            border: Border.all(color: cs.outline),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  _selectedDialCode,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: sonarMono(
-                                    context,
-                                    fontSize: 13,
-                                    color: cs.onSurface,
+                            child: Container(
+                              width: 88,
+                              height: 52,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(13),
+                                border: Border.all(color: cs.outline),
+                              ),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      _selectedDialCode,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: sonarMono(
+                                        context,
+                                        fontSize: 13,
+                                        color: cs.onSurface,
+                                      ),
+                                    ),
                                   ),
+                                  Icon(
+                                    Icons.expand_more,
+                                    size: 18,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SizedBox(
+                              height: 52,
+                              child: TextField(
+                                controller: _phoneController,
+                                keyboardType: TextInputType.phone,
+                                onChanged: (_) => _resetChallenge(),
+                                decoration: _sonarInput(
+                                  context,
+                                  icon: Icons.phone_outlined,
+                                  hint: text.t('login_phone_hint'),
                                 ),
                               ),
-                              Icon(
-                                Icons.expand_more,
-                                size: 18,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SizedBox(
-                          height: 52,
-                          child: TextField(
-                            controller: _phoneController,
-                            keyboardType: TextInputType.phone,
-                            onChanged: (_) => _resetChallenge(),
-                            decoration: _sonarInput(
-                              context,
-                              icon: Icons.phone_outlined,
-                              hint: text.t('login_phone_hint'),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  // 口算题与答案（复用 _mathProblem / _answerController）
-                  if (_challengeShown) ...[
-                    const SizedBox(height: 12),
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: '${text.t('login_math_question')} ',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                          TextSpan(
-                            text: _mathProblem,
-                            style: sonarMono(
-                              context,
-                              fontSize: 15,
-                              color: cs.onSurface,
-                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 52,
-                      child: TextField(
-                        controller: _answerController,
-                        keyboardType: TextInputType.number,
-                        decoration: _sonarInput(
-                          context,
-                          icon: Icons.calculate_outlined,
-                          hint: text.t('login_math_answer_hint'),
-                        ),
-                      ),
-                    ),
-                  ],
 
-                  // 用户名（仅注册，复用 _usernameController）
-                  if (_challengeShown && _isRegister) ...[
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 52,
-                      child: TextField(
-                        controller: _usernameController,
-                        decoration: _sonarInput(
-                          context,
-                          icon: Icons.person_outline,
-                          hint: text.t('login_username_label'),
-                        ),
-                      ),
-                    ),
-                  ],
-
-                  // 密码（复用 _passwordController / _obscurePassword）
-                  if (_challengeShown) ...[
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 52,
-                      child: TextField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        decoration: _sonarInput(
-                          context,
-                          icon: Icons.lock_outline,
-                          hint: _isRegister
-                              ? text.t('login_password_hint')
-                              : text.t('login_password_optional_hint'),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                              size: 20,
-                            ),
-                            onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword),
+                      // 口算题与答案（复用 _mathProblem / _answerController）
+                      if (_challengeShown) ...[
+                        const SizedBox(height: 12),
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: '${text.t('login_math_question')} ',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                              TextSpan(
+                                text: _mathProblem,
+                                style: sonarMono(
+                                  context,
+                                  fontSize: 15,
+                                  color: cs.onSurface,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ),
-                  ],
-
-                  // 确认密码（仅注册，复用 _passwordConfirmController）
-                  if (_challengeShown && _isRegister) ...[
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 52,
-                      child: TextField(
-                        controller: _passwordConfirmController,
-                        obscureText: _obscurePassword,
-                        decoration: _sonarInput(
-                          context,
-                          icon: Icons.lock_outline,
-                          hint: text.t('login_password_confirm_label'),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 52,
+                          child: TextField(
+                            controller: _answerController,
+                            keyboardType: TextInputType.number,
+                            decoration: _sonarInput(
+                              context,
+                              icon: Icons.calculate_outlined,
+                              hint: text.t('login_math_answer_hint'),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
 
-                  // EULA 同意（仅注册，复用现有 _buildEulaCheckbox）
-                  if (_isRegister) ...[
-                    const SizedBox(height: 12),
-                    _buildEulaCheckbox(text, theme),
-                  ],
-
-                  // 错误提示（复用 _errorMessage）
-                  if (_errorMessage != null) ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: cs.errorContainer,
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                      child: Text(
-                        _errorMessage!,
-                        style: TextStyle(
-                          color: cs.onErrorContainer,
-                          fontSize: 13,
+                      // 用户名（仅注册，复用 _usernameController）
+                      if (_challengeShown && _isRegister) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 52,
+                          child: TextField(
+                            controller: _usernameController,
+                            decoration: _sonarInput(
+                              context,
+                              icon: Icons.person_outline,
+                              hint: text.t('login_username_label'),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
 
-                  const SizedBox(height: 20),
-
-                  // 主按钮（复用 _getMathChallenge / _submit）
-                  SizedBox(
-                    height: 52,
-                    child: ElevatedButton(
-                      onPressed: _isLoading
-                          ? null
-                          : (!_challengeShown ? _getMathChallenge : _submit),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: cs.primary,
-                        foregroundColor: cs.onPrimary,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(13),
-                        ),
-                      ),
-                      child: _isLoading
-                          ? SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: cs.onPrimary,
-                              ),
-                            )
-                          : Text(
-                              primaryLabel,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 2,
+                      // 密码（复用 _passwordController / _obscurePassword）
+                      if (_challengeShown) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 52,
+                          child: TextField(
+                            controller: _passwordController,
+                            obscureText: _obscurePassword,
+                            decoration: _sonarInput(
+                              context,
+                              icon: Icons.lock_outline,
+                              hint: _isRegister
+                                  ? text.t('login_password_hint')
+                                  : text.t('login_password_optional_hint'),
+                              suffixIcon: IconButton(
+                                icon: Icon(
+                                  _obscurePassword
+                                      ? Icons.visibility_off
+                                      : Icons.visibility,
+                                  size: 20,
+                                ),
+                                onPressed: () => setState(
+                                    () => _obscurePassword = !_obscurePassword),
                               ),
                             ),
-                    ),
-                  ),
+                          ),
+                        ),
+                      ],
 
-                  // 换一道题（复用 _getMathChallenge）
-                  if (_challengeShown) ...[
-                    const SizedBox(height: 4),
-                    TextButton(
-                      onPressed: _isLoading
-                          ? null
-                          : () async {
+                      // 确认密码（仅注册，复用 _passwordConfirmController）
+                      if (_challengeShown && _isRegister) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 52,
+                          child: TextField(
+                            controller: _passwordConfirmController,
+                            obscureText: _obscurePassword,
+                            decoration: _sonarInput(
+                              context,
+                              icon: Icons.lock_outline,
+                              hint: text.t('login_password_confirm_label'),
+                            ),
+                          ),
+                        ),
+                      ],
+
+                      // EULA 同意（仅注册，复用现有 _buildEulaCheckbox）
+                      if (_isRegister) ...[
+                        const SizedBox(height: 12),
+                        _buildEulaCheckbox(text, theme),
+                      ],
+
+                      // 错误提示（复用 _errorMessage）
+                      if (_errorMessage != null) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: cs.errorContainer,
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Text(
+                            _errorMessage!,
+                            style: TextStyle(
+                              color: cs.onErrorContainer,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+
+                      const SizedBox(height: 20),
+
+                      // 主按钮（复用 _getMathChallenge / _submit）
+                      SizedBox(
+                        height: 52,
+                        child: ElevatedButton(
+                          onPressed: _isLoading
+                              ? null
+                              : (!_challengeShown
+                                  ? _getMathChallenge
+                                  : _submit),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: cs.primary,
+                            foregroundColor: cs.onPrimary,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                          ),
+                          child: _isLoading
+                              ? SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: cs.onPrimary,
+                                  ),
+                                )
+                              : Text(
+                                  primaryLabel,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 2,
+                                  ),
+                                ),
+                        ),
+                      ),
+
+                      // 换一道题（复用 _getMathChallenge）
+                      if (_challengeShown) ...[
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: _isLoading
+                              ? null
+                              : () async {
+                                  setState(() {
+                                    _answerController.clear();
+                                    _errorMessage = null;
+                                  });
+                                  await _getMathChallenge();
+                                },
+                          child: Text(text.t('login_math_refresh')),
+                        ),
+                      ],
+
+                      const SizedBox(height: 8),
+
+                      // 注册/登录切换（复用现有切换逻辑）
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            _isRegister
+                                ? text.t('login_has_account')
+                                : text.t('login_no_account'),
+                            style: TextStyle(
+                              color: cs.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
                               setState(() {
-                                _answerController.clear();
+                                _isRegister = !_isRegister;
+                                _challengeShown = false;
+                                _mathProblem = '';
+                                _mathToken = '';
                                 _errorMessage = null;
+                                _eulaAccepted = false;
                               });
-                              await _getMathChallenge();
+                              _answerController.clear();
+                              _usernameController.clear();
+                              _passwordController.clear();
+                              _passwordConfirmController.clear();
                             },
-                      child: Text(text.t('login_math_refresh')),
-                    ),
-                  ],
-
-                  const SizedBox(height: 8),
-
-                  // 注册/登录切换（复用现有切换逻辑）
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        _isRegister
-                            ? text.t('login_has_account')
-                            : text.t('login_no_account'),
-                        style: TextStyle(
-                          color: cs.onSurfaceVariant,
-                          fontSize: 13,
-                        ),
+                            child: Text(
+                              _isRegister
+                                  ? text.t('login_switch_to_login')
+                                  : text.t('login_switch_to_register'),
+                            ),
+                          ),
+                        ],
                       ),
-                      TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _isRegister = !_isRegister;
-                            _challengeShown = false;
-                            _mathProblem = '';
-                            _mathToken = '';
-                            _errorMessage = null;
-                            _eulaAccepted = false;
-                          });
-                          _answerController.clear();
-                          _usernameController.clear();
-                          _passwordController.clear();
-                          _passwordConfirmController.clear();
-                        },
-                        child: Text(
-                          _isRegister
-                              ? text.t('login_switch_to_login')
-                              : text.t('login_switch_to_register'),
-                        ),
-                      ),
-                    ],
-                  ),
 
-                  const SizedBox(height: 20),
+                      const SizedBox(height: 20),
 
-                  // 底部隐私说明
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.lock_outline,
-                        size: 14,
-                        color: cs.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          text.t('sonar_login_privacy'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
+                      // 底部隐私说明
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.lock_outline,
+                            size: 14,
                             color: cs.onSurfaceVariant,
                           ),
-                        ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              text.t('sonar_login_privacy'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
+            Positioned(
+              top: 4,
+              right: 12,
+              child: _buildLanguageMenu(text),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  /// 登录页右上角的语言切换
+  Widget _buildLanguageMenu(AppText text) {
+    return PopupMenuButton<AppLanguage>(
+      icon: const Icon(Icons.language),
+      tooltip: text.t('language'),
+      onSelected: (lang) =>
+          ref.read(appLanguageProvider.notifier).setLanguage(lang),
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: AppLanguage.en,
+          child: Text(text.t('language_english')),
+        ),
+        PopupMenuItem(
+          value: AppLanguage.zh,
+          child: Text(text.t('language_chinese')),
+        ),
+        PopupMenuItem(
+          value: AppLanguage.ja,
+          child: Text(text.t('language_japanese')),
+        ),
+      ],
     );
   }
 
