@@ -526,6 +526,26 @@ class MessageService {
     }
   }
 
+  /// 只为我删除整段对话（参照 Telegram 不勾选「为我和对方删除」）：服务端记下我的删除水位，
+  /// 水位及之前的消息以后不再返回给我，对方不受影响；对方再发消息时只有新消息回来。
+  Future<void> clearConversationForMe(int conversationId) async {
+    try {
+      final response = await _apiService.post(
+        '/messages/clear-conversation-for-me',
+        data: {'conversation_id': conversationId},
+      );
+      if (response.data['code'] == 200) {
+        final upTo = response.data['data']?['cleared_up_to_message_id'];
+        _logger.i('只为我删除对话成功: conversation=$conversationId, cleared_up_to=$upTo');
+      } else {
+        throw Exception(response.data['msg'] ?? '删除失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('只为我删除对话失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
   /// 删除消息（双向物理删除）
   Future<void> deleteMessageForEveryone(int messageId) async {
     try {

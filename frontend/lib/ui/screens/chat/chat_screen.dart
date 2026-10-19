@@ -211,7 +211,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         return;
       }
 
-      // 对方批量删除了消息 → 刷新当前消息列表
+      // 对方批量删除了消息，或我在另一台设备上删除了这段对话 → 刷新当前消息列表
       if (wsMsg.type == WsMessageType.conversationCleared && mounted) {
         final convId = wsMsg.metadata?['conversation_id'];
         final id =

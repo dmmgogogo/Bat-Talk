@@ -1,5 +1,6 @@
-// 私聊会话行的本地操作：左滑（删除/归档）、长按菜单、删除对话（仅本机 / 为双方，参照 Telegram）。
+// 私聊会话行的本地操作：左滑（删除/归档）、长按菜单、删除对话（只为我 / 为双方，参照 Telegram）。
 //
+// 两种删除都由服务端完成，客户端只负责调对接口、清本机缓存和置顶、刷新列表。
 // 重点回归的是「删不掉」那个 bug：旧实现只把行从内存里移掉，
 // 重新拉一次会话列表就又回来了。
 import 'dart:io';
@@ -12,7 +13,6 @@ import 'package:hive/hive.dart';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/providers/message_provider.dart';
-import 'package:bat_talk/services/hidden_conversation_store.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 
@@ -35,20 +35,8 @@ Conversation _conversation({
 }
 
 /// 不走网络的会话列表：loadConversations/refresh 都只回放本地清单。
-/// 内存版水位线存储，避免 widget 测试在假时钟里等真实磁盘 IO
-class _MemoryHiddenStore implements HiddenConversationStore {
-  Map<int, HiddenMark> marks = const {};
-
-  @override
-  Future<Map<int, HiddenMark>> load() async => marks;
-
-  @override
-  Future<void> save(Map<int, HiddenMark> value) async => marks = value;
-}
-
 class _FakeConversationsNotifier extends ConversationsNotifier {
-  _FakeConversationsNotifier(this.items, HiddenConversationStore store)
-      : super(MessageService(), store);
+  _FakeConversationsNotifier(this.items) : super(MessageService());
 
   final List<Conversation> items;
   int markReadCalls = 0;
@@ -56,10 +44,14 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
   /// 「为我和 xx 删除」的调用记录。
   int serverDeleteCalls = 0;
 
-  /// 删除请求「在服务端发生」的副作用，用来模拟服务端会话状态的变化。
-  void Function()? onServerDelete;
+  /// 不勾选（只为我删除）的调用记录。
+  int serverClearCalls = 0;
 
-  // 只替掉网络这一层，loadConversations / refresh / 隐藏过滤都走真实实现
+  /// 删除请求「在服务端发生」的副作用，用来模拟服务端会话状态的变化（抛异常即模拟请求失败）。
+  void Function()? onServerDelete;
+  void Function()? onServerClear;
+
+  // 只替掉网络这一层，loadConversations / refresh 都走真实实现
   @override
   Future<List<Conversation>> fetchConversations() async => List.of(items);
 
@@ -67,6 +59,12 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
   Future<void> deleteConversationForBoth(int conversationId) async {
     serverDeleteCalls++;
     onServerDelete?.call();
+  }
+
+  @override
+  Future<void> clearConversationForMe(int conversationId) async {
+    serverClearCalls++;
+    onServerClear?.call();
   }
 
   @override
@@ -98,7 +96,7 @@ void main() {
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),
       _conversation(id: 2, name: 'Bob'),
-    ], _MemoryHiddenStore());
+    ]);
   });
 
   tearDown(() async {
@@ -142,11 +140,11 @@ void main() {
     expect(find.text('确定要删除此对话吗？'), findsOneWidget);
     expect(find.text('为我和 Alice 删除'), findsOneWidget);
     expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isFalse);
-    // 不勾选只是本机移走，要提示用户对方再发消息时会话会回来；勾上后提示消失
-    expect(find.text('不勾选时，收到新消息后会话会重新出现'), findsOneWidget);
+    // 不勾选只为我删除，提示对方不受影响；勾上后提示消失
+    expect(find.text('不勾选时只为你删除，对方的聊天记录不受影响'), findsOneWidget);
     await tester.tap(find.text('为我和 Alice 删除'));
     await tester.pumpAndSettle();
-    expect(find.text('不勾选时，收到新消息后会话会重新出现'), findsNothing);
+    expect(find.text('不勾选时只为你删除，对方的聊天记录不受影响'), findsNothing);
   });
 
   /// 长按会话 → 「删除对话」，弹出确认框
@@ -157,23 +155,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('不勾选只在本机删除，重新拉取列表也不会再出现', (tester) async {
-    await pumpTab(tester);
-
+  /// 不勾选直接点删除（只为我删除）。和 [deleteForBothSides] 一样要在 runAsync 里点：
+  /// 删除成功后清本地缓存是真实磁盘 IO。
+  Future<void> deleteForMeOnly(WidgetTester tester) async {
     await openDeleteDialog(tester);
     await tester.runAsync(() async {
       await tester.tap(find.text('删除'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
-    await tester.pumpAndSettle();
+    // 只推到提示入场结束就停：pumpAndSettle 会把展示时间也走完，断言时提示已经消失了。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
 
-    expect(find.text('Alice'), findsNothing);
-    // 不勾选只删本机，不能动服务端
+  testWidgets('不勾选：调用服务端「只为我删除」，会话行消失且重新拉取也不回来', (tester) async {
+    // 服务端记下我的水位后，会话列表不再返回这个会话（水位之后没有消息）
+    notifier.onServerClear = () => notifier.items.removeAt(0);
+
+    await pumpTab(tester);
+    await deleteForMeOnly(tester);
+
+    expect(notifier.serverClearCalls, 1);
+    // 不勾选不能删到对方那边
     expect(notifier.serverDeleteCalls, 0);
+    expect(find.text('已从列表中删除'), findsOneWidget);
+    expect(find.text('Alice'), findsNothing);
 
     // 关键回归点：切 tab / 下拉刷新会重新 loadConversations，
     // 旧实现在这一步会把已删除的会话又放回列表。
-    // Alice 带着 3 条未读，删掉后同样不该回来。
     await notifier.loadConversations();
     await tester.pumpAndSettle();
 
@@ -181,24 +190,60 @@ void main() {
     expect(find.text('Bob'), findsOneWidget);
   });
 
-  testWidgets('本机删除后收到更新的消息，会话重新出现', (tester) async {
-    await pumpTab(tester);
+  testWidgets('只为我删除后对方再发一条：会话回来，预览是新消息', (tester) async {
+    notifier.onServerClear = () => notifier.items.removeAt(0);
 
-    await openDeleteDialog(tester);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('删除'));
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
+    await pumpTab(tester);
+    await deleteForMeOnly(tester);
     await tester.pumpAndSettle();
     expect(find.text('Alice'), findsNothing);
 
-    // 服务器侧来了条更新的消息（lastActiveAt 超过删除时的水位线）
-    notifier.items[0] = notifier.items[0]
-        .copyWith(lastActiveAt: notifier.items[0].lastActiveAt + 60);
+    // 服务端只返回水位之后的消息：会话带着新消息回来，未读只算新的 1 条
+    notifier.items.insert(
+      0,
+      _conversation(id: 1, name: 'Alice', unread: 1)
+          .copyWith(lastMessage: 'only the new one'),
+    );
     await notifier.loadConversations();
     await tester.pumpAndSettle();
 
     expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('only the new one'), findsOneWidget);
+    expect(find.text('hello from Alice'), findsNothing);
+  });
+
+  testWidgets('只为我删除失败：提示删除失败，会话和本机状态都保留', (tester) async {
+    notifier.onServerClear = () => throw Exception('网络错误');
+    final box = Hive.box('chat_local_state');
+    await tester.runAsync(() => box.put('pinned_msg_conv_1', {'id': 9}));
+
+    await pumpTab(tester);
+    await deleteForMeOnly(tester);
+
+    expect(notifier.serverClearCalls, 1);
+    expect(find.text('删除消息失败'), findsOneWidget);
+    expect(find.text('Alice'), findsOneWidget);
+    // 服务端没删成，本机的置顶消息不能先清掉
+    expect(box.get('pinned_msg_conv_1'), isNotNull);
+  });
+
+  testWidgets('只为我删除成功：清掉会话置顶和置顶消息，保留逐条「仅为我删除」的记录', (tester) async {
+    notifier.onServerClear = () => notifier.items.removeAt(0);
+    final box = Hive.box('chat_local_state');
+    await tester.runAsync(() => box.putAll({
+          'pinned_conversations': [1, 2],
+          'pinned_msg_conv_1': {'id': 9},
+          'hidden_msgs_conv_1': ['k-hidden'],
+        }));
+
+    await pumpTab(tester);
+    await deleteForMeOnly(tester);
+    await tester.pumpAndSettle();
+
+    expect(notifier.serverClearCalls, 1);
+    expect(box.get('pinned_conversations'), [2]);
+    expect(box.get('pinned_msg_conv_1'), isNull);
+    expect(box.get('hidden_msgs_conv_1'), ['k-hidden']);
   });
 
   /// 走一遍：长按会话 → 「删除对话」→ 勾上「为我和 xx 删除」→ 删除。
@@ -229,6 +274,7 @@ void main() {
     await deleteForBothSides(tester);
 
     expect(notifier.serverDeleteCalls, 1);
+    expect(notifier.serverClearCalls, 0);
     expect(find.text('已为双方删除对话'), findsOneWidget);
     expect(find.text('Alice'), findsNothing);
 

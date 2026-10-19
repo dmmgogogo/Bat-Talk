@@ -407,7 +407,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 value: alsoForOther,
                 onChanged: (v) => setDialogState(() => alsoForOther = v ?? false),
                 title: Text(text.t('conv_delete_also_for').replaceAll('{name}', name)),
-                // 不勾选只是从自己的列表里移走，对方再发消息时会话会回来
+                // 不勾选只为我删除：对方的聊天记录不受影响
                 subtitle: alsoForOther ? null : Text(text.t('conv_delete_local_hint')),
                 controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
@@ -423,11 +423,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             TextButton(
               onPressed: () {
                 Navigator.pop(dialogCtx);
-                if (alsoForOther) {
-                  _deleteConversationForBoth(conversation, text);
-                } else {
-                  _hideConversationLocally(conversation, text);
-                }
+                _deleteConversation(conversation, text, forBoth: alsoForOther);
               },
               child: Text(text.t('conv_delete'),
                   style: const TextStyle(color: Colors.red)),
@@ -438,58 +434,31 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 
-  /// 仅在本机删除：水位线由 ConversationsNotifier 记录并落盘（列表和未读徽章
-  /// 都按它过滤），这里只清掉置顶/归档标记和本地消息缓存。
-  Future<void> _hideConversationLocally(
-      Conversation conversation, AppText text) async {
+  /// 删除对话，两种都由服务端完成，参照 Telegram：
+  /// - [forBoth] 为 true：服务端删掉双方的全部消息并实时通知对方；
+  /// - 否则只为我删除：服务端记下我的水位，以后不再给我返回水位及之前的消息，对方不受影响，
+  ///   对方再发消息时会话带着新消息回来，旧历史不再出现。
+  /// 两种情况服务端都不再返回这个会话，刷新后这一行自然消失。
+  Future<void> _deleteConversation(Conversation conversation, AppText text,
+      {required bool forBoth}) async {
     _openSwipeRowId.value = null;
-    final previousPinned = {..._pinnedConversationIds};
-    final previousArchived = {..._archivedConversationIds};
-    setState(() {
-      _pinnedConversationIds.remove(conversation.id);
-      _archivedConversationIds.remove(conversation.id);
-    });
-    ref.invalidate(
-        messagesProvider(ChatKey(conversation.id, conversation.contactUserId)));
+    final notifier = ref.read(conversationsProvider.notifier);
     try {
-      await ref
-          .read(conversationsProvider.notifier)
-          .hideConversation(conversation);
-      await _saveLocalConversationState();
-      // 缓存清理放最后：即便失败也只是留了份本地副本，会话本身已经删掉了。
-      await MessageCacheService().clearChatMessages(conversation.id);
+      if (forBoth) {
+        await notifier.deleteConversationForBoth(conversation.id);
+      } else {
+        await notifier.clearConversationForMe(conversation.id);
+      }
     } catch (e) {
-      debugPrint('本机删除会话失败: $e');
-      if (!mounted) return;
-      // 删除没成功就把置顶/归档标记改回去，否则用户看到的是「没删掉，
-      // 但置顶也没了」这种半截状态。
-      setState(() {
-        _pinnedConversationIds = previousPinned;
-        _archivedConversationIds = previousArchived;
-      });
-      _showToast(text.t('operation_failed'));
-      return;
-    }
-    if (!mounted) return;
-    _showToast(text.t('conv_deleted_local_toast'));
-  }
-
-  /// 为双方删除：服务端删掉双方的全部消息并实时通知对方。服务端不再返回没有消息的会话，
-  /// 刷新后这一行自然消失，不用再在本机打水位线。
-  Future<void> _deleteConversationForBoth(
-      Conversation conversation, AppText text) async {
-    _openSwipeRowId.value = null;
-    try {
-      await ref
-          .read(conversationsProvider.notifier)
-          .deleteConversationForBoth(conversation.id);
-    } catch (e) {
-      debugPrint('为双方删除对话失败: $e');
+      debugPrint('删除对话失败（forBoth=$forBoth）: $e');
       if (mounted) _showToast(text.t('msg_delete_failed'));
       return;
     }
-    // 服务端已经删掉、对方也收到了通知；下面的本机清理失败只记日志，不能再报「删除失败」
-    if (mounted) _showToast(text.t('conv_deleted_both_toast'));
+    // 服务端已经删掉；下面的本机清理失败只记日志，不能再报「删除失败」
+    if (mounted) {
+      _showToast(text.t(
+          forBoth ? 'conv_deleted_both_toast' : 'conv_deleted_local_toast'));
+    }
     try {
       // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
       // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。

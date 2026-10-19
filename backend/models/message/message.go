@@ -357,6 +357,37 @@ func DeleteMyMessagesInConversation(conversationID, userID int64) (int64, error)
 	return deleteConversationMessages(conversationID, userID)
 }
 
+// ClearConversationForUser 只为该用户删除整段对话（参照 Telegram 不勾选「为我和对方删除」）：
+// 把他在会话里的删除水位推到会话当前最大消息 id，id 不大于水位的消息此后对他不可见，对方不受影响。
+// 一条语句完成「取最大 id + 写水位」，重复调用只升不降（GREATEST），返回写入后的水位。
+func ClearConversationForUser(conversationID, userID int64) (int64, error) {
+	now := time.Now()
+	if _, err := orm.NewOrm().Raw(
+		`INSERT INTO conversation_user_clears (conversation_id, user_id, cleared_up_to_message_id, created_at, updated_at)
+		 SELECT ?, ?, COALESCE(MAX(id), 0), ?, ? FROM messages WHERE conversation_id = ?
+		 ON DUPLICATE KEY UPDATE
+			cleared_up_to_message_id = GREATEST(cleared_up_to_message_id, VALUES(cleared_up_to_message_id)),
+			updated_at = VALUES(updated_at)`,
+		conversationID, userID, now, now, conversationID,
+	).Exec(); err != nil {
+		return 0, err
+	}
+	return GetClearedUpTo(conversationID, userID)
+}
+
+// GetClearedUpTo 返回该用户在会话里的删除水位；没有只为自己删除过返回 0，即全部消息可见。
+func GetClearedUpTo(conversationID, userID int64) (int64, error) {
+	var upTo int64
+	err := orm.NewOrm().Raw(
+		"SELECT cleared_up_to_message_id FROM conversation_user_clears WHERE conversation_id = ? AND user_id = ?",
+		conversationID, userID,
+	).QueryRow(&upTo)
+	if err == orm.ErrNoRows {
+		return 0, nil
+	}
+	return upTo, err
+}
+
 // deleteConversationMessages fromUserID 为 0 时删除会话内全部消息，否则只删该用户发的。
 // 物理删除而非软删除：端到端加密的「删除」要让密文从服务器上消失。
 func deleteConversationMessages(conversationID, fromUserID int64) (int64, error) {

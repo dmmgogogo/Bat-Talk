@@ -69,8 +69,8 @@ class MessageCacheService {
     }
     // 置顶消息以明文存在聊天页的本机状态里（见 ChatScreen._pinnedKey），
     // 会话被删时一并清掉，否则会话回来后置顶横幅还显示已删内容。
-    // 「仅为我删除」的隐藏记录（hidden_msgs_conv_*）不能清：本机删除的会话在对方再发消息时
-    // 会带着历史回来，清掉的话用户逐条删过的消息会重新出现。
+    // 逐条「仅为我删除」的隐藏记录（hidden_msgs_conv_*）不在这里清：它按 messageKey 过滤，
+    // 对方之后发来的新消息 key 都不同，留着不会误藏；删除对话本身也不需要动它。
     try {
       final box = await _openBox('chat_local_state');
       await box.delete('pinned_msg_conv_$conversationId');

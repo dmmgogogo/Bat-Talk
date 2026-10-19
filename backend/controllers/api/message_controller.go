@@ -172,7 +172,9 @@ func (c *MessageController) SendMessage() {
 // 再用主键 JOIN 一次取回其 ciphertext 与 message_type，把每行的“最后消息”扫描从 2 次降为 1 次，
 // 且 ciphertext/message_type 必来自同一行。unread_count 子查询、字段、排序、分页与旧版逐字保持一致。
 // 用内连接：没有任何消息的会话（双方删除了整段对话、或只建了加密会话没聊过）不出现在列表里，参照 Telegram。
-// 占位符顺序：userID×5, PageSize, offset。
+// 「只为我删除」过的会话按 conversation_user_clears 里我的水位过滤：最后一条消息和未读数只算水位之后的，
+// 水位之后没有消息就整行不返回；对方再发消息才会带着新消息回来。cuc 必须在 lm 之前 JOIN，lm 的子查询要用它。
+// 占位符顺序：userID×6, PageSize, offset。
 const getConversationsSQL = `
 	SELECT
 		c.id as conversation_id,
@@ -184,21 +186,34 @@ const getConversationsSQL = `
 		(SELECT COUNT(*) FROM messages m
 		 WHERE m.conversation_id = c.id
 		 AND m.to_user_id = ?
-		 AND m.read_at IS NULL) as unread_count,
+		 AND m.read_at IS NULL
+		 AND m.id > COALESCE(cuc.cleared_up_to_message_id, 0)) as unread_count,
 		lm.ciphertext as last_message,
 		lm.message_type as last_message_type
 	FROM conversations c
+	LEFT JOIN conversation_user_clears cuc ON cuc.conversation_id = c.id AND cuc.user_id = ?
 	LEFT JOIN users u ON (
 		CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
 	)
 	JOIN messages lm ON lm.id = (
 		SELECT m2.id FROM messages m2
 		WHERE m2.conversation_id = c.id
+		AND m2.id > COALESCE(cuc.cleared_up_to_message_id, 0)
 		ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1
 	)
 	WHERE c.user_1_id = ? OR c.user_2_id = ?
 	ORDER BY c.updated_at DESC
 	LIMIT ? OFFSET ?
+`
+
+// countConversationsSQL 会话总数，和 getConversationsSQL 同一口径：只数我的水位之后还有消息的会话。
+// 占位符顺序：userID×3。
+const countConversationsSQL = `
+	SELECT COUNT(*) FROM conversations c
+	LEFT JOIN conversation_user_clears cuc ON cuc.conversation_id = c.id AND cuc.user_id = ?
+	WHERE (c.user_1_id = ? OR c.user_2_id = ?)
+	AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+		AND m.id > COALESCE(cuc.cleared_up_to_message_id, 0))
 `
 
 // GetConversations 获取会话列表
@@ -244,7 +259,7 @@ func (c *MessageController) GetConversations() {
 
 	// 查询会话列表（SQL 见包级常量 getConversationsSQL）
 	var rows []ConversationRow
-	_, err := dbase.Orm().Raw(getConversationsSQL, userID, userID, userID, userID, userID, query.PageSize, offset).QueryRows(&rows)
+	_, err := dbase.Orm().Raw(getConversationsSQL, userID, userID, userID, userID, userID, userID, query.PageSize, offset).QueryRows(&rows)
 	if err != nil {
 		logs.Error("[GetConversations] Failed to query conversations: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询会话失败")
@@ -269,11 +284,9 @@ func (c *MessageController) GetConversations() {
 		conversations = append(conversations, item)
 	}
 
-	// 查询总数
+	// 查询总数（SQL 见包级常量 countConversationsSQL）
 	var total int
-	countQuery := `SELECT COUNT(*) FROM conversations c WHERE (c.user_1_id = ? OR c.user_2_id = ?)
-		AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)`
-	dbase.Orm().Raw(countQuery, userID, userID).QueryRow(&total)
+	dbase.Orm().Raw(countConversationsSQL, userID, userID, userID).QueryRow(&total)
 
 	c.Success(dto.ConversationListResp{
 		Conversations: conversations,
@@ -329,6 +342,14 @@ func (c *MessageController) GetMessages() {
 		return
 	}
 
+	// 「只为我删除」过的会话：水位及之前的消息对我不可见（首屏、往前翻页、增量同步都一样）
+	clearedUpTo, err := msg.GetClearedUpTo(query.ConversationID, userID)
+	if err != nil {
+		logs.Error("[GetMessages] 查询删除水位失败: conversation=%d, user=%d, err=%v", query.ConversationID, userID, err)
+		c.Error(conf.SERVER_ERROR, "查询消息失败")
+		return
+	}
+
 	// 定义结构体接收查询结果 - 类型完全确定
 	type MessageRow struct {
 		ID          int64      `orm:"column(id)"`
@@ -347,10 +368,10 @@ func (c *MessageController) GetMessages() {
 			ciphertext, message_type,
 			created_at, read_at
 		FROM messages
-		WHERE conversation_id = ?
+		WHERE conversation_id = ? AND id > ?
 	`
 
-	args := []interface{}{query.ConversationID}
+	args := []interface{}{query.ConversationID, clearedUpTo}
 
 	if query.BeforeMessageID > 0 {
 		messagesQuery += " AND id < ?"
@@ -369,7 +390,7 @@ func (c *MessageController) GetMessages() {
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
 	var rows []MessageRow
-	_, err := dbase.Orm().Raw(messagesQuery, args...).QueryRows(&rows)
+	_, err = dbase.Orm().Raw(messagesQuery, args...).QueryRows(&rows)
 	if err != nil {
 		logs.Error("[GetMessages] Failed to query messages: %v", err)
 		c.Error(conf.SERVER_ERROR, "查询消息失败")
@@ -511,6 +532,14 @@ func (c *MessageController) MarkConversationRead() {
 		return
 	}
 
+	// 「只为我删除」之前的消息我没看到过，不能替它们发已读回执（否则对方那边旧消息会突然变成双勾）
+	clearedUpTo, err := msg.GetClearedUpTo(req.ConversationID, userID)
+	if err != nil {
+		logs.Error("[MarkConversationRead] 查询删除水位失败: conversation=%d, user=%d, err=%v", req.ConversationID, userID, err)
+		c.Error(conf.SERVER_ERROR, "标记已读失败")
+		return
+	}
+
 	now := time.Now()
 	updateQuery := `
 		UPDATE messages 
@@ -518,9 +547,10 @@ func (c *MessageController) MarkConversationRead() {
 		WHERE conversation_id = ? 
 		AND to_user_id = ? 
 		AND read_at IS NULL
+		AND id > ?
 	`
 
-	result, err := dbase.Orm().Raw(updateQuery, now, req.ConversationID, userID).Exec()
+	result, err := dbase.Orm().Raw(updateQuery, now, req.ConversationID, userID, clearedUpTo).Exec()
 	if err != nil {
 		logs.Error("[MarkConversationRead] 标记已读失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "标记已读失败")
@@ -618,24 +648,26 @@ func (c *MessageController) PullNewMessages() {
 		ReadAt      *time.Time `orm:"column(read_at)"`
 	}
 
-	// 查询新消息 (MySQL 使用 ?)
+	// 查询新消息 (MySQL 使用 ?)；「只为我删除」过的会话跳过水位及之前的消息
 	messagesQuery := `
 		SELECT 
-			id, message_key, from_user_id,
-			ciphertext, message_type,
-			created_at, read_at
-		FROM messages
-		WHERE to_user_id = ?
+			m.id, m.message_key, m.from_user_id,
+			m.ciphertext, m.message_type,
+			m.created_at, m.read_at
+		FROM messages m
+		LEFT JOIN conversation_user_clears cuc ON cuc.conversation_id = m.conversation_id AND cuc.user_id = ?
+		WHERE m.to_user_id = ?
+		AND (cuc.cleared_up_to_message_id IS NULL OR m.id > cuc.cleared_up_to_message_id)
 	`
 
-	args := []interface{}{userID}
+	args := []interface{}{userID, userID}
 
 	if query.AfterMessageID > 0 {
-		messagesQuery += " AND id > ?"
+		messagesQuery += " AND m.id > ?"
 		args = append(args, query.AfterMessageID)
 	}
 
-	messagesQuery += " ORDER BY created_at ASC LIMIT ?"
+	messagesQuery += " ORDER BY m.created_at ASC LIMIT ?"
 	args = append(args, query.Limit+1)
 
 	var rows []MessageRow
@@ -789,6 +821,76 @@ func (c *MessageController) UploadFile() {
 // @router /api/v1/messages/delete-conversation [post]
 func (c *MessageController) DeleteConversation() {
 	c.deleteConversationMessages(true)
+}
+
+// ClearConversationForMe 只为我删除整段对话（参照 Telegram 不勾选「为我和对方删除」）。
+// 服务端记下我的删除水位（会话当前最大消息 id），水位及之前的消息此后对我不可见，对方那边不受影响；
+// 对方再发消息时会话回到我的列表，但只有新消息。只通知我自己的其他设备，不通知对方。
+// @Title 只为我删除整段对话
+// @Description 记录当前用户在会话中的删除水位，消息列表、增量同步、会话列表此后都按水位过滤
+// @Param conversation_id body int64 true "会话ID"
+// @Success 200 {object} map[string]interface{} "删除成功，返回 cleared_up_to_message_id"
+// @router /api/v1/messages/clear-conversation-for-me [post]
+func (c *MessageController) ClearConversationForMe() {
+	var req struct {
+		ConversationID int64 `json:"conversation_id" valid:"Required"`
+	}
+
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 只能操作自己参与的会话：不存在和不属于我都回「会话不存在」，不暴露别人的会话是否存在
+	ok, err := msg.CheckConversationAccess(req.ConversationID, userID)
+	if err != nil {
+		logs.Error("[MessageController] 查询会话失败: conversation=%d, err=%v", req.ConversationID, err)
+		c.Error(conf.SERVER_ERROR, "删除对话失败")
+		return
+	}
+	if !ok {
+		c.Error(conf.NOT_FOUND, "会话不存在")
+		return
+	}
+
+	clearedUpTo, err := msg.ClearConversationForUser(req.ConversationID, userID)
+	if err != nil {
+		logs.Error("[MessageController] 只为我删除对话失败: conversation=%d, user=%d, err=%v", req.ConversationID, userID, err)
+		c.Error(conf.SERVER_ERROR, "删除对话失败")
+		return
+	}
+
+	// 通知我自己的其他设备清掉本机缓存并重拉；不在线就进离线队列，上线后补投
+	utils.SafeGo("MessageController.clearConversationForMe.notify", func() {
+		hub := websocket.GetHub()
+		if hub == nil {
+			return
+		}
+		wsMsg := &websocket.WebSocketMessage{
+			Type:       websocket.MessageTypeConversationCleared,
+			ToUserID:   userID,
+			FromUserID: userID,
+			Timestamp:  time.Now().Unix(),
+			Metadata: map[string]interface{}{
+				"conversation_id":          req.ConversationID,
+				"cleared_up_to_message_id": clearedUpTo,
+			},
+		}
+		if !hub.SendToUser(wsMsg) {
+			hub.QueueOfflineNotification(userID, wsMsg)
+		}
+	})
+
+	logs.Info("[MessageController] 只为我删除对话: conversation=%d, user=%d, cleared_up_to=%d", req.ConversationID, userID, clearedUpTo)
+	c.Success(map[string]interface{}{
+		"cleared_up_to_message_id": clearedUpTo,
+	})
 }
 
 // DeleteMyConversationMessages 删除会话中我发送的全部消息。

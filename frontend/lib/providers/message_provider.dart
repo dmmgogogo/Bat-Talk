@@ -2,48 +2,29 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/conversation_model.dart';
 import '../models/message_model.dart';
-import '../services/hidden_conversation_store.dart';
 import '../services/message_cache_service.dart';
 import '../services/message_service.dart';
 
 /// 消息服务 Provider
 final messageServiceProvider = Provider((ref) => MessageService());
 
-/// 「本机已删除」水位线的存储（测试可覆盖为内存实现）
-final hiddenConversationStoreProvider = Provider<HiddenConversationStore>(
-  (ref) => HiveHiddenConversationStore(),
-);
-
 /// 会话列表 Provider
 final conversationsProvider = StateNotifierProvider.autoDispose<ConversationsNotifier,
     AsyncValue<List<Conversation>>>((ref) {
-  return ConversationsNotifier(
-    ref.watch(messageServiceProvider),
-    ref.watch(hiddenConversationStoreProvider),
-  );
+  return ConversationsNotifier(ref.watch(messageServiceProvider));
 });
 
 class ConversationsNotifier
     extends StateNotifier<AsyncValue<List<Conversation>>> {
   final MessageService _messageService;
-  final HiddenConversationStore _hiddenStore;
 
-  /// 「删除对话」不勾选「为我和对方删除」的会话：会话 ID → 删除当时的水位线。
-  ///
-  /// 由本 notifier 自己读写，不依赖列表页灌进来：conversationsProvider 是
-  /// autoDispose，通话结束、首次建会话等地方都会 ref.invalidate 掉它，
-  /// 靠列表页 initState 推一次的话，重建后隐藏记录就全丢了。
-  /// 过滤放在这里而不是只在列表页，是为了让底栏未读徽章和列表看到同一份数据。
-  Map<int, HiddenMark> _hidden = const {};
-  bool _hiddenLoaded = false;
-
-  ConversationsNotifier(this._messageService, this._hiddenStore)
+  ConversationsNotifier(this._messageService)
       : super(const AsyncValue.loading()) {
     loadConversations();
   }
 
   /// 拉取会话列表。抽成独立方法是给测试替身留的接缝，
-  /// 这样测试仍然会走真实的 loadConversations（含隐藏过滤）。
+  /// 这样测试仍然会走真实的 loadConversations。
   @protected
   Future<List<Conversation>> fetchConversations() =>
       _messageService.getConversations();
@@ -54,47 +35,16 @@ class ConversationsNotifier
   Future<void> deleteConversationForBoth(int conversationId) =>
       _messageService.deleteConversationForBoth(conversationId);
 
-  Future<void> _ensureHiddenLoaded() async {
-    if (_hiddenLoaded) return;
-    _hidden = await _hiddenStore.load();
-    _hiddenLoaded = true;
-  }
-
-  /// 仅在本机删除某个会话：记下水位线并落盘，列表与未读徽章都立刻不再显示它。
-  /// 之后有更新的消息、或未读数比删除时更多，就会重新出现。
-  Future<void> hideConversation(Conversation conversation) async {
-    await _ensureHiddenLoaded();
-    final updated = {
-      ..._hidden,
-      conversation.id:
-          HiddenMark(conversation.lastActiveAt, conversation.unreadCount),
-    };
-    await _hiddenStore.save(updated);
-    if (!mounted) return;
-    _hidden = updated;
-    final current = state;
-    if (current is AsyncData<List<Conversation>>) {
-      state = AsyncValue.data(_withoutHidden(current.value));
-    }
-  }
-
-  List<Conversation> _withoutHidden(List<Conversation> conversations) {
-    if (_hidden.isEmpty) return conversations;
-    return conversations.where((c) {
-      final mark = _hidden[c.id];
-      if (mark == null) return true;
-      return c.lastActiveAt > mark.lastActiveAt ||
-          c.unreadCount > mark.unreadCount;
-    }).toList();
-  }
+  /// 只为我删除整段对话（服务端记水位，对方不受影响），接缝用途同上。
+  Future<void> clearConversationForMe(int conversationId) =>
+      _messageService.clearConversationForMe(conversationId);
 
   Future<void> loadConversations() async {
     state = const AsyncValue.loading();
     try {
-      await _ensureHiddenLoaded();
       final conversations = await fetchConversations();
       if (!mounted) return;
-      state = AsyncValue.data(_withoutHidden(conversations));
+      state = AsyncValue.data(conversations);
     } catch (e, stack) {
       if (mounted) state = AsyncValue.error(e, stack);
     }
