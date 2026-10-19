@@ -554,12 +554,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样用群密钥加密。
-  Future<void> _sendSticker(StickerRef sticker) async {
-    if (_isSending) return;
+  /// 返回是否发出去了。
+  Future<bool> _sendSticker(StickerRef sticker) async {
+    if (_isSending) return false;
     if (_groupKey == null) {
       showSnackBar(context, _text.t('group_key_unavailable'));
       unawaited(_loadGroupKey());
-      return;
+      return false;
     }
     setState(() => _isSending = true);
     try {
@@ -578,8 +579,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           );
       MessageSoundService().playSendSound();
       _scrollToBottom();
+      return true;
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');
+      return false;
     } finally {
       if (mounted) setState(() => _isSending = false);
     }
@@ -1452,7 +1455,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  /// 表情选择器
   // ============= 消息气泡 =============
 
   /// 头像底色与气泡内昵称颜色共用的取色种子（与好友列表 `userId-用户名` 同口径）。
@@ -1638,12 +1640,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 贴纸：不带气泡的大图（昵称在上、时间在下，和图片一样）。
-  /// 解不开、解析不了或本机没有这张贴纸（比如新版本才有的组）时显示「[贴纸]」占位。
+  /// 本机没有群密钥解不开时显示「[加密消息]」（和文字消息一致）；
+  /// 解开了但不认识（比如新版本才有的组）时显示「[贴纸]」占位。
   Widget _buildStickerBubble(GroupMessage message, ThemeData theme) {
     final content = _decodeMessageContent(message.ciphertext);
     if (content == null) return _buildLoadingBubble(theme);
     final sticker = StickerCodec.decode(content);
     if (sticker == null) {
+      final undecryptable = _text.t('preview_encrypted_message');
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
@@ -1651,7 +1655,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
           borderRadius: BorderRadius.circular(18),
         ),
-        child: Text(_text.t('preview_sticker'),
+        child: Text(
+            content == undecryptable
+                ? undecryptable
+                : _text.t('preview_sticker'),
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
       );

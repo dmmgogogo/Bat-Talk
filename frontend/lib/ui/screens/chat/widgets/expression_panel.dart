@@ -13,7 +13,9 @@ import '../../../i18n/app_text.dart';
 class ExpressionPanel extends StatefulWidget {
   final AppText text;
   final void Function(Category? category, Emoji emoji) onEmojiSelected;
-  final void Function(StickerRef sticker) onStickerSelected;
+
+  /// 返回是否真的发出去了；没发出去（发送中、缺密钥、失败）不记进最近使用。
+  final Future<bool> Function(StickerRef sticker) onStickerSelected;
 
   const ExpressionPanel({
     super.key,
@@ -48,7 +50,9 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
   final PageController _pageController = PageController();
 
   /// Emoji 页同理：没用过表情就不显示「最近」那一栏（null = 还在读取）。
-  bool? _hasRecentEmoji;
+  /// 读过一次就记在内存里，再打开面板不用等读取、不会先空白一下。
+  static bool? _hasRecentEmojiCache;
+  bool? _hasRecentEmoji = _hasRecentEmojiCache;
   final _emojiPickerKey = GlobalKey<EmojiPickerState>();
 
   String? get _keySuffix {
@@ -110,7 +114,10 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
     } catch (e) {
       debugPrint('读取最近使用的表情失败: $e');
     }
-    if (mounted) setState(() => _hasRecentEmoji = hasRecent);
+    _hasRecentEmojiCache = hasRecent;
+    if (mounted && _hasRecentEmoji == null) {
+      setState(() => _hasRecentEmoji = hasRecent);
+    }
   }
 
   Future<void> _put(String key, Object value) async {
@@ -130,8 +137,8 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
     _put('expression_panel_tab', tab);
   }
 
-  void _onStickerTap(StickerRef sticker) {
-    widget.onStickerSelected(sticker);
+  Future<void> _onStickerTap(StickerRef sticker) async {
+    if (!await widget.onStickerSelected(sticker)) return;
     _recent = pushRecentSticker(_recent, sticker.key);
     _put('sticker_recent', _recent);
   }
@@ -248,6 +255,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
       onEmojiSelected: (category, emoji) {
         // 不显示「最近」栏时库不会记录用过的表情，自己记一笔，下次打开面板就有了
         if (!hasRecent) {
+          _hasRecentEmojiCache = true;
           EmojiPickerUtils().addEmojiToRecentlyUsed(
               key: _emojiPickerKey, emoji: emoji, config: config);
         }

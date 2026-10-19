@@ -7,7 +7,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/../../assets/stickers/emoji"
-BASE="https://raw.githubusercontent.com/microsoft/fluentui-emoji/main"
+# 固定上游提交，重跑结果不随上游变化；要更新素材时改这里
+REV="1ffb34c752ecf5d402f04cfb4b392c77f57c54bc"
+BASE="https://raw.githubusercontent.com/microsoft/fluentui-emoji/$REV"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

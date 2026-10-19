@@ -362,8 +362,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样端到端加密。
-  Future<void> _sendSticker(StickerRef sticker) async {
-    if (_isSending) return;
+  /// 返回是否发出去了。
+  Future<bool> _sendSticker(StickerRef sticker) async {
+    if (_isSending) return false;
     setState(() => _isSending = true);
     final plaintext = StickerCodec.encode(sticker);
     try {
@@ -389,12 +390,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
       _handleSentMessage(message, result);
       _scrollToBottom();
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${_text.t('send_failed')}: ${e.toString()}')),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _isSending = false);
     }
@@ -2280,7 +2283,6 @@ class _MessageBubbleState extends State<_MessageBubble>
     return '$minutes分$remainingSeconds秒';
   }
 
-  /// 文本消息气泡
   /// 贴纸消息显示的大小（参照 Telegram，不带气泡）。
   static const double _stickerSize = 140;
 
@@ -2307,7 +2309,7 @@ class _MessageBubbleState extends State<_MessageBubble>
     );
   }
 
-  /// [placeholder] 非空时显示它，而不是消息内容。
+  /// 文本消息气泡。[placeholder] 非空时显示它，而不是消息内容。
   Widget _buildTextContent(BuildContext context, ThemeData theme,
       {String? placeholder}) {
     final content = placeholder ??
