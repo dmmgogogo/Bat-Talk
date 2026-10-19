@@ -276,7 +276,7 @@ class AppText {
     'group_admin': 'admin',
     'group_notice_kicked': '{name} was removed by {operator}',
     'group_notice_joined': '{name} joined the group',
-    'group_notice_invited': '{name} was invited by {inviter}',
+    'group_notice_invited': '{inviter} invited {name}',
     'msg_pin': 'Pin Message',
     'msg_unpin': 'Unpin Message',
     'msg_delete': 'Delete Message',
