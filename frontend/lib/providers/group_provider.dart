@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive/hive.dart';
 import '../models/group_model.dart';
+import '../services/auth_service.dart';
 import '../services/group_service.dart';
 import '../services/message_cache_service.dart';
 
@@ -164,17 +166,106 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
   final _cache = MessageCacheService();
   bool _syncing = false;
 
-  GroupMessagesNotifier(this._groupService, this.groupId) : super(const AsyncValue.loading()) {
+  /// 「清除历史记录」的锚点：服务端 id 不超过它的消息在本机不再显示，只影响自己（参照 Telegram）。
+  /// 和置顶/归档等本机状态一样放 chat_local_state，键带用户 id，同一台设备换账号不串；
+  /// 每次加载时现读，不靠页面传进来（provider 是 autoDispose，前后两个实例要看到同一个锚点）。
+  static const String _localStateBox = 'chat_local_state';
+  int _clearedBefore = 0;
+
+  /// 取当前登录用户 id；默认走 AuthService，测试可注入（AuthService 构造会订阅推送通道）
+  final int? Function() _currentUserId;
+
+  GroupMessagesNotifier(this._groupService, this.groupId, {int? Function()? currentUserId})
+      : _currentUserId = currentUserId ?? (() => AuthService().getCurrentUserId()),
+        super(const AsyncValue.loading()) {
     _loadWithCache();
+  }
+
+  String? get _clearedKey {
+    final uid = _currentUserId();
+    return uid == null ? null : 'group_cleared_before_${uid}_$groupId';
+  }
+
+  Future<void> _loadClearedBefore() async {
+    final key = _clearedKey;
+    if (key == null) return;
+    final v = (await Hive.openBox(_localStateBox)).get(key);
+    if (v is int && v > _clearedBefore) _clearedBefore = v;
+  }
+
+  List<GroupMessage> get _currentMessages {
+    final s = state;
+    return s is AsyncData<List<GroupMessage>> ? s.value : const [];
+  }
+
+  /// 本地最大服务端 id；本地占位通知是负 id，不参与。
+  static int _maxServerId(Iterable<GroupMessage> messages) {
+    var maxId = 0;
+    for (final m in messages) {
+      if (m.id > maxId) maxId = m.id;
+    }
+    return maxId;
+  }
+
+  /// 去掉锚点之前（含）的服务端消息；本地占位通知（id ≤ 0）不受影响。
+  List<GroupMessage> _visible(List<GroupMessage> messages) {
+    if (_clearedBefore <= 0) return messages;
+    return messages.where((m) => m.id <= 0 || m.id > _clearedBefore).toList();
+  }
+
+  /// 清除历史记录，只清自己这边，其他成员不受影响。锚点取服务端最新一条消息的 id：
+  /// 离线期间别人发了、本机还没同步到的消息也在锚点之内，不会清完一进群又冒出来。
+  /// 拿不到服务端最新一条（失败或 8 秒超时）时退回本机已有的最大 id；
+  /// 两边都拿不到就抛错，不改锚点、不清缓存，由调用方提示失败。
+  Future<void> clearHistory() async {
+    final key = _clearedKey;
+    if (key == null) throw StateError('未登录，无法清除历史记录');
+    var anchor = _maxServerId(_currentMessages);
+    var serverChecked = false;
+    try {
+      final latest = await _groupService
+          .getGroupMessages(groupId: groupId, limit: 1)
+          .timeout(const Duration(seconds: 8));
+      serverChecked = true;
+      final serverMax = _maxServerId(latest);
+      if (serverMax > anchor) anchor = serverMax;
+    } catch (e) {
+      debugPrint('获取最新群消息失败，按本机已有消息清除: $e');
+    }
+    if (anchor == 0) {
+      if (serverChecked) return; // 服务端确认群里没有消息，没有可清的
+      throw Exception('无法获取群消息，清除失败');
+    }
+    final box = await Hive.openBox(_localStateBox);
+    // 只升不降：别的实例刚写入的更大锚点不能被覆盖回去
+    final stored = box.get(key);
+    if (stored is int && stored > anchor) anchor = stored;
+    await box.put(key, anchor);
+    if (anchor > _clearedBefore) _clearedBefore = anchor;
+    // 等待期间实时推来的新消息（id 大于锚点）保留，其余清掉
+    final remaining = _visible(_currentMessages);
+    await _cache.saveGroupMessages(
+        groupId, remaining.map((m) => m.toJson()).toList());
+    if (mounted) state = AsyncValue.data(remaining);
   }
 
   Future<void> _loadWithCache() async {
     try {
+      await _loadClearedBefore();
+    } catch (e) {
+      debugPrint('读取群聊清除记录失败: $e');
+    }
+    try {
       final cached = await _cache.getGroupMessages(groupId);
       if (cached.isNotEmpty) {
-        final messages = cached.map((j) => GroupMessage.fromJson(j)).toList();
+        final messages =
+            _visible(cached.map((j) => GroupMessage.fromJson(j)).toList());
         messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
         state = AsyncValue.data(messages);
+        _syncNewMessages();
+      } else if (_clearedBefore > 0) {
+        // 清过历史、本地又没有缓存：只补锚点之后的新消息，别整页拉回来再全部滤掉（也免得闪 loading）
+        state = const AsyncValue.data([]);
         _syncNewMessages();
       } else {
         await _fullLoad();
@@ -191,10 +282,10 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
 
   Future<void> _fullLoad() async {
     state = const AsyncValue.loading();
-    final messages = await _groupService.getGroupMessages(
+    final messages = _visible(await _groupService.getGroupMessages(
       groupId: groupId,
       limit: 20,
-    );
+    ));
     state = AsyncValue.data(messages);
     _persistToCache(messages);
   }
@@ -212,11 +303,10 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       final existing = current.value;
       // 游标必须用本地最大服务端 id：列表按 sentAt 排序，首条的 id 不一定最大。
       // 服务端系统通知与普通消息共用同一自增 id，也参与游标；
-      // 本地占位通知（负 id，见 _insertSystemNotice）无服务端 id，不参与
-      var cursor = 0;
-      for (final m in existing) {
-        if (m.id > cursor) cursor = m.id;
-      }
+      // 本地占位通知（负 id，见 _insertSystemNotice）无服务端 id，不参与。
+      // 清除过历史时从锚点起算：清空后本地没有消息，也只补拉锚点之后的新消息
+      var cursor = _maxServerId(existing);
+      if (_clearedBefore > cursor) cursor = _clearedBefore;
       if (cursor == 0) {
         // 本地只有占位通知、没有任何服务端消息可作游标：刚建群并邀请成员后发第一条消息就是这样。
         // 直接用服务端最新一页替换（占位通知在服务端都有对应的正式通知），
@@ -256,7 +346,8 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
             : existing;
         final merged = [...newMessages, ...liveList];
         final seen = <int>{};
-        final deduped = merged.where((m) {
+        // 过一遍锚点：同步途中用户清除了历史时，这批里锚点之前的消息不能写回去
+        final deduped = _visible(merged).where((m) {
           // 本地占位系统通知（负 id）无服务端 id，直接保留；
           // 服务端系统通知有真实 id，与普通消息一样按 id 去重，避免每次同步重复累积
           if (m.isSystemNotice && m.id <= 0) return true;
@@ -290,11 +381,11 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     }
 
     try {
-      final messages = await _groupService.getGroupMessages(
+      final messages = _visible(await _groupService.getGroupMessages(
         groupId: groupId,
         limit: 20,
         offset: offset,
-      );
+      ));
 
       state.whenData((currentMessages) {
         final merged = [...currentMessages, ...messages];
@@ -356,6 +447,8 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
 
   /// 添加一条新消息（WebSocket 实时推送用）
   void addMessage(GroupMessage message) {
+    // 清除历史之前的消息（例如离线队列回放）不再显示
+    if (message.id > 0 && message.id <= _clearedBefore) return;
     state.whenData((currentMessages) {
       final exists = currentMessages.any((m) => m.messageKey == message.messageKey);
       if (!exists) {

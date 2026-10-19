@@ -346,22 +346,35 @@ func DeleteMessageByID(messageID int64) error {
 	})
 }
 
-// DeleteMyMessagesInConversation 删除指定会话中我发送的全部消息（事务）
+// DeleteAllMessagesInConversation 删除指定会话中双方的全部消息（事务），参照 Telegram「为我和对方删除」
+func DeleteAllMessagesInConversation(conversationID int64) (int64, error) {
+	return deleteConversationMessages(conversationID, 0)
+}
+
+// DeleteMyMessagesInConversation 删除指定会话中我发送的全部消息（事务）。
+// 只给旧版客户端（≤1.9.0 build 1）的「为我和对方删除」用，它的确认框写的是「删除你发送的消息」，行为保持不变。
 func DeleteMyMessagesInConversation(conversationID, userID int64) (int64, error) {
+	return deleteConversationMessages(conversationID, userID)
+}
+
+// deleteConversationMessages fromUserID 为 0 时删除会话内全部消息，否则只删该用户发的。
+// 物理删除而非软删除：端到端加密的「删除」要让密文从服务器上消失。
+func deleteConversationMessages(conversationID, fromUserID int64) (int64, error) {
+	cond, args := "conversation_id = ?", []interface{}{conversationID}
+	if fromUserID > 0 {
+		cond, args = "conversation_id = ? AND from_user_id = ?", []interface{}{conversationID, fromUserID}
+	}
 	o := orm.NewOrm()
 	var count int64
 	err := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
 		// 用子查询删除关联的送达状态
 		_, _ = txOrm.Raw(
-			"DELETE FROM message_delivery_status WHERE message_id IN (SELECT id FROM messages WHERE conversation_id = ? AND from_user_id = ?)",
-			conversationID, userID,
+			"DELETE FROM message_delivery_status WHERE message_id IN (SELECT id FROM messages WHERE "+cond+")",
+			args...,
 		).Exec()
 
 		// 批量删除消息
-		result, err := txOrm.Raw(
-			"DELETE FROM messages WHERE conversation_id = ? AND from_user_id = ?",
-			conversationID, userID,
-		).Exec()
+		result, err := txOrm.Raw("DELETE FROM messages WHERE "+cond, args...).Exec()
 		if err != nil {
 			return err
 		}

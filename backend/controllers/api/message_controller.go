@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 
 	"std-library-slim/dbase"
@@ -168,9 +169,10 @@ func (c *MessageController) SendMessage() {
 //
 // 相比旧版（分别用两条相关子查询取 last_message 与 last_message_type，每行扫描两次“最后一条消息”），
 // 这里只用一条子查询定位每个会话最后一条消息的 id（ORDER BY created_at DESC LIMIT 1），
-// 再用主键 LEFT JOIN 一次取回其 ciphertext 与 message_type，把每行的“最后消息”扫描从 2 次降为 1 次，
-// 且 ciphertext/message_type 必来自同一行。unread_count 子查询、字段、过滤、排序、分页与旧版逐字保持一致，
-// 结果（会话顺序、last_message、未读数等）不变。占位符顺序：userID×5, PageSize, offset。
+// 再用主键 JOIN 一次取回其 ciphertext 与 message_type，把每行的“最后消息”扫描从 2 次降为 1 次，
+// 且 ciphertext/message_type 必来自同一行。unread_count 子查询、字段、排序、分页与旧版逐字保持一致。
+// 用内连接：没有任何消息的会话（双方删除了整段对话、或只建了加密会话没聊过）不出现在列表里，参照 Telegram。
+// 占位符顺序：userID×5, PageSize, offset。
 const getConversationsSQL = `
 	SELECT
 		c.id as conversation_id,
@@ -189,10 +191,10 @@ const getConversationsSQL = `
 	LEFT JOIN users u ON (
 		CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
 	)
-	LEFT JOIN messages lm ON lm.id = (
+	JOIN messages lm ON lm.id = (
 		SELECT m2.id FROM messages m2
 		WHERE m2.conversation_id = c.id
-		ORDER BY m2.created_at DESC LIMIT 1
+		ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1
 	)
 	WHERE c.user_1_id = ? OR c.user_2_id = ?
 	ORDER BY c.updated_at DESC
@@ -269,7 +271,8 @@ func (c *MessageController) GetConversations() {
 
 	// 查询总数
 	var total int
-	countQuery := `SELECT COUNT(*) FROM conversations WHERE user_1_id = ? OR user_2_id = ?`
+	countQuery := `SELECT COUNT(*) FROM conversations c WHERE (c.user_1_id = ? OR c.user_2_id = ?)
+		AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)`
 	dbase.Orm().Raw(countQuery, userID, userID).QueryRow(&total)
 
 	c.Success(dto.ConversationListResp{
@@ -777,8 +780,29 @@ func (c *MessageController) UploadFile() {
 	})
 }
 
-// DeleteMyConversationMessages 删除会话中我发送的全部消息
+// DeleteConversation 删除整段对话：双方的全部消息都删掉，并实时通知对方（参照 Telegram「为我和对方删除」）。
+// 删完后这个会话不再出现在双方的会话列表里（列表只返回有消息的会话），有人再发消息时自然回来。
+// @Title 删除整段对话
+// @Description 删除会话中双方的全部消息，并通知对方和自己的其他设备
+// @Param conversation_id body int64 true "会话ID"
+// @Success 200 {object} map[string]interface{} "删除成功，返回 deleted_count"
+// @router /api/v1/messages/delete-conversation [post]
+func (c *MessageController) DeleteConversation() {
+	c.deleteConversationMessages(true)
+}
+
+// DeleteMyConversationMessages 删除会话中我发送的全部消息。
+// 只给旧版客户端（≤1.9.0 build 1）的「为我和对方删除」用，它的确认框写的是「删除你发送的消息」，行为保持不变。
+// @Title 删除我在会话中发送的消息（旧版客户端）
+// @Param conversation_id body int64 true "会话ID"
+// @Success 200 {object} map[string]interface{} "删除成功，返回 deleted_count"
+// @router /api/v1/messages/delete-my-messages [post]
 func (c *MessageController) DeleteMyConversationMessages() {
+	c.deleteConversationMessages(false)
+}
+
+// deleteConversationMessages both 为 true 删双方全部消息，否则只删我发的；删完通知对方和自己的其他设备
+func (c *MessageController) deleteConversationMessages(both bool) {
 	var req struct {
 		ConversationID int64 `json:"conversation_id" valid:"Required"`
 	}
@@ -794,41 +818,45 @@ func (c *MessageController) DeleteMyConversationMessages() {
 		return
 	}
 
-	// 验证用户属于该会话
-	var exists bool
-	checkQuery := `
-		SELECT EXISTS(
-			SELECT 1 FROM conversations
-			WHERE id = ? AND (user_1_id = ? OR user_2_id = ?)
-		)
-	`
-	dbase.Orm().Raw(checkQuery, req.ConversationID, userID, userID).QueryRow(&exists)
-	if !exists {
-		c.Error(conf.NOT_FOUND, "会话不存在")
-		return
-	}
-
-	// 查出对方的 user_id（用于 WS 通知）
+	// 校验归属并取出对方 user_id（用于 WS 通知）：查不到行说明会话不存在或不属于我
 	type ConvRow struct {
 		User1ID int64 `orm:"column(user_1_id)"`
 		User2ID int64 `orm:"column(user_2_id)"`
 	}
 	var conv ConvRow
-	dbase.Orm().Raw("SELECT user_1_id, user_2_id FROM conversations WHERE id = ?", req.ConversationID).QueryRow(&conv)
+	err := dbase.Orm().Raw(
+		"SELECT user_1_id, user_2_id FROM conversations WHERE id = ? AND (user_1_id = ? OR user_2_id = ?)",
+		req.ConversationID, userID, userID,
+	).QueryRow(&conv)
+	if err == orm.ErrNoRows {
+		c.Error(conf.NOT_FOUND, "会话不存在")
+		return
+	}
+	if err != nil {
+		logs.Error("[MessageController] 查询会话失败: conversation=%d, err=%v", req.ConversationID, err)
+		c.Error(conf.SERVER_ERROR, "删除消息失败")
+		return
+	}
 	otherUserID := conv.User2ID
 	if conv.User2ID == userID {
 		otherUserID = conv.User1ID
 	}
 
-	count, err := msg.DeleteMyMessagesInConversation(req.ConversationID, userID)
+	var count int64
+	if both {
+		count, err = msg.DeleteAllMessagesInConversation(req.ConversationID)
+	} else {
+		count, err = msg.DeleteMyMessagesInConversation(req.ConversationID, userID)
+	}
 	if err != nil {
 		logs.Error("[MessageController] 批量删除消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "删除消息失败")
 		return
 	}
 
-	// 通知对方刷新消息列表
-	utils.SafeGo("MessageController.deleteMyMessages.notify", func() {
+	// 通知对方和自己的其他设备清掉这段对话；不在线就进离线队列，上线后补投，
+	// 否则对方本机缓存里被删的消息会在下次进会话时重新显示
+	utils.SafeGo("MessageController.deleteConversation.notify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
 			return
@@ -837,24 +865,21 @@ func (c *MessageController) DeleteMyConversationMessages() {
 			"conversation_id": req.ConversationID,
 			"deleted_count":   count,
 		}
-		hub.SendToUser(&websocket.WebSocketMessage{
-			Type:       websocket.MessageTypeConversationCleared,
-			ToUserID:   otherUserID,
-			FromUserID: userID,
-			Timestamp:  time.Now().Unix(),
-			Metadata:   meta,
-		})
-		// 通知自己的其他设备
-		hub.SendToUser(&websocket.WebSocketMessage{
-			Type:       websocket.MessageTypeConversationCleared,
-			ToUserID:   userID,
-			FromUserID: userID,
-			Timestamp:  time.Now().Unix(),
-			Metadata:   meta,
-		})
+		for _, to := range []int64{otherUserID, userID} {
+			wsMsg := &websocket.WebSocketMessage{
+				Type:       websocket.MessageTypeConversationCleared,
+				ToUserID:   to,
+				FromUserID: userID,
+				Timestamp:  time.Now().Unix(),
+				Metadata:   meta,
+			}
+			if !hub.SendToUser(wsMsg) {
+				hub.QueueOfflineNotification(to, wsMsg)
+			}
+		}
 	})
 
-	logs.Info("[MessageController] 批量删除我的消息: conversation=%d, user=%d, count=%d", req.ConversationID, userID, count)
+	logs.Info("[MessageController] 删除会话消息: conversation=%d, user=%d, both=%v, count=%d", req.ConversationID, userID, both, count)
 	c.Success(map[string]interface{}{
 		"deleted_count": count,
 	})

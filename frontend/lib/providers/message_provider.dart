@@ -28,7 +28,7 @@ class ConversationsNotifier
   final MessageService _messageService;
   final HiddenConversationStore _hiddenStore;
 
-  /// 「仅在我的设备中删除」的会话：会话 ID → 删除当时的水位线。
+  /// 「删除对话」不勾选「为我和对方删除」的会话：会话 ID → 删除当时的水位线。
   ///
   /// 由本 notifier 自己读写，不依赖列表页灌进来：conversationsProvider 是
   /// autoDispose，通话结束、首次建会话等地方都会 ref.invalidate 掉它，
@@ -48,11 +48,11 @@ class ConversationsNotifier
   Future<List<Conversation>> fetchConversations() =>
       _messageService.getConversations();
 
-  /// 删除服务端「我在这个会话里发过的消息」，返回实际删除条数。
+  /// 为双方删除整段对话（服务端删掉双方的全部消息）。
   /// 和 [fetchConversations] 一样，单独抽出来是给测试替身留的接缝
   /// （MessageService 是私有构造的单例，测试里没法替换）。
-  Future<int> deleteMyMessagesOnServer(int conversationId) =>
-      _messageService.deleteMyConversationMessages(conversationId);
+  Future<void> deleteConversationForBoth(int conversationId) =>
+      _messageService.deleteConversationForBoth(conversationId);
 
   Future<void> _ensureHiddenLoaded() async {
     if (_hiddenLoaded) return;
@@ -195,6 +195,9 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   final _cache = MessageCacheService();
   bool _syncing = false;
 
+  /// 同步进行中收到「对话被清空」时先记下，等这次同步结束再整份重拉，否则这次通知就丢了
+  bool _reloadPending = false;
+
   MessagesNotifier(this._messageService, this.conversationId, this.contactUserId)
       : super(const AsyncValue.loading()) {
     _loadWithCache();
@@ -272,7 +275,14 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
       debugPrint('增量同步私聊消息失败: $e');
     } finally {
       _syncing = false;
+      _runPendingReload();
     }
+  }
+
+  void _runPendingReload() {
+    if (!_reloadPending || !mounted) return;
+    _reloadPending = false;
+    reloadFromServer();
   }
 
   bool _isUnreadMine(Message m) =>
@@ -332,7 +342,10 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   /// 增量同步只往列表里加消息，不重拉的话已删除的消息会一直留在本地。
   /// 先拉再覆盖：网络失败时保留原有列表与缓存。
   Future<void> reloadFromServer() async {
-    if (_syncing) return;
+    if (_syncing) {
+      _reloadPending = true;
+      return;
+    }
     _syncing = true;
     try {
       final current = state;
@@ -353,6 +366,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
       debugPrint('重拉私聊消息失败: $e');
     } finally {
       _syncing = false;
+      _runPendingReload();
     }
   }
 

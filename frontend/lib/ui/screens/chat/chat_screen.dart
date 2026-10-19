@@ -115,10 +115,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveGroup', null);
 
-    // 进入聊天时，清除该会话的未读数
-    Future.microtask(() {
-      ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
-    });
+    // 进入聊天时，清除该会话的未读数并上报已读
+    Future.microtask(_markCurrentConversationRead);
 
     // 监听焦点变化：键盘弹出时关闭表情面板
     _focusNode.addListener(() {
@@ -166,7 +164,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await _wsService.connect();
       await ref.read(messagesProvider(_chatKey).notifier).loadMessages();
       await ref.read(conversationsProvider.notifier).refresh();
-      ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
+      _markCurrentConversationRead();
       _logger.i('聊天页前台恢复后已同步消息');
     } catch (e) {
       _logger.w('聊天页前台恢复同步失败: $e');
@@ -226,6 +224,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           // 必须走 reloadFromServer：loadMessages 会先读本地缓存，
           // 而增量同步只加不减，已被对方删除的消息会一直留在本地。
           ref.read(messagesProvider(_chatKey).notifier).reloadFromServer();
+          // 置顶消息以明文存在本机，对话被删后横幅不能再显示已删内容
+          if (_pinnedMessage != null) {
+            setState(() => _pinnedMessage = null);
+            _savePinnedMessage(null);
+          }
         }
         return;
       }
@@ -250,6 +253,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (wsMsg.type == WsMessageType.message &&
           wsMsg.fromUserId == widget.contactId &&
           wsMsg.ciphertext != null) {
+        // 从好友页打开、本机还没有会话 id 时（新好友首次聊天，或对话被双方删除后）收到对方消息：
+        // 服务端此时已有这个会话，查出 id 换成带 id 的聊天页，这条消息由新页面从服务端加载
+        if (widget.conversationId == null) {
+          _openConversationFromServer();
+          return;
+        }
         // 解密消息
         try {
           final decrypted = await _signalService.decryptMessage(
@@ -279,9 +288,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             // 否则退出后会话列表还会把它算成未读。后台时等回到前台再由 resume 同步标记。
             final lifecycle = WidgetsBinding.instance.lifecycleState;
             if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
-              ref
-                  .read(conversationsProvider.notifier)
-                  .clearUnread(widget.contactId);
+              _markCurrentConversationRead();
             }
           }
         } catch (e) {
@@ -607,6 +614,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ),
         );
       }
+    }
+  }
+
+  /// 清掉当前会话的未读并上报已读。会话不在列表里时（刚从好友页进来、列表正在重新加载，
+  /// 或对话被删除后对方又发来消息）直接按会话 id 上报，上报完刷新列表，
+  /// 否则正在看的消息会显示成未读，对方也看不到双勾。
+  void _markCurrentConversationRead() {
+    if (!mounted) return;
+    final cleared =
+        ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
+    if (cleared || widget.conversationId == null) return;
+    _messageService.markConversationRead(widget.conversationId!).then((_) {
+      if (mounted) ref.read(conversationsProvider.notifier).refresh();
+    });
+  }
+
+  bool _openingConversation = false;
+
+  /// 本页还没有会话 id 时，从服务端会话列表按联系人找出会话，换成带 id 的聊天页。
+  /// 刚收到对方消息时这个会话一定在最近更新的第一页里。
+  Future<void> _openConversationFromServer() async {
+    if (_openingConversation) return;
+    _openingConversation = true;
+    try {
+      final conversations = await _messageService.getConversations();
+      if (!mounted) return;
+      int? conversationId;
+      for (final c in conversations) {
+        if (c.contactUserId == widget.contactId) {
+          conversationId = c.id;
+          break;
+        }
+      }
+      if (conversationId == null) return;
+      ref.invalidate(conversationsProvider);
+      // pushReplacement 替换的是最顶层路由：先关掉本页上方的菜单/对话框，换掉的才是本页
+      final navigator = Navigator.of(context);
+      final route = ModalRoute.of(context);
+      if (route != null) navigator.popUntil((r) => r == route);
+      navigator.pushReplacement(
+        MaterialPageRoute(
+          builder: (context) => ChatScreen(
+            conversationId: conversationId,
+            contactId: widget.contactId,
+            contactName: widget.contactName,
+            contactAvatar: widget.contactAvatar,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('查找会话失败: $e');
+    } finally {
+      _openingConversation = false;
     }
   }
 

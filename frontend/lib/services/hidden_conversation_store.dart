@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 
-/// 「仅在我的设备中删除」时记下的水位线。
+/// 「删除对话」不勾选「为我和对方删除」时记下的水位线。
 ///
 /// lastActiveAt 只精确到秒，所以额外记一份删除当时的未读数：
 /// 同一秒到达的新消息靠未读数变化兜底，不会被永久藏掉。

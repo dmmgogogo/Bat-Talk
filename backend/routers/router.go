@@ -54,6 +54,8 @@ func init() {
 			web.NSRouter("/conversation-read", &api.MessageController{}, "post:MarkConversationRead"),
 			web.NSRouter("/pull", &api.MessageController{}, "get:PullNewMessages"),
 			web.NSRouter("/delete", &api.MessageController{}, "post:DeleteMessage"),
+			web.NSRouter("/delete-conversation", &api.MessageController{}, "post:DeleteConversation"),
+			// 旧版客户端（≤1.9.0 build 1）的「为我和对方删除」，只删我发的消息，行为不变
 			web.NSRouter("/delete-my-messages", &api.MessageController{}, "post:DeleteMyConversationMessages"),
 		),
 

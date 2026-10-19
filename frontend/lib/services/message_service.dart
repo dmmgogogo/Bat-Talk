@@ -507,22 +507,21 @@ class MessageService {
     }
   }
 
-  /// 删除会话中我发送的全部消息（服务器物理删除）
-  Future<int> deleteMyConversationMessages(int conversationId) async {
+  /// 删除整段对话：双方的全部消息都从服务器物理删除，对方会实时收到通知（参照 Telegram「为我和对方删除」）
+  Future<void> deleteConversationForBoth(int conversationId) async {
     try {
       final response = await _apiService.post(
-        '/messages/delete-my-messages',
+        '/messages/delete-conversation',
         data: {'conversation_id': conversationId},
       );
       if (response.data['code'] == 200) {
         final count = response.data['data']?['deleted_count'] ?? 0;
-        _logger.i('批量删除我的消息成功: conversation=$conversationId, count=$count');
-        return count;
+        _logger.i('删除整段对话成功: conversation=$conversationId, count=$count');
       } else {
         throw Exception(response.data['msg'] ?? '删除失败');
       }
     } on DioException catch (e) {
-      _logger.e('批量删除消息失败', error: e);
+      _logger.e('删除整段对话失败', error: e);
       throw Exception(_handleError(e));
     }
   }

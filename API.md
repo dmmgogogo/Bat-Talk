@@ -49,13 +49,14 @@
 |------|------|------|
 | POST | `/messages/send` | 发送 1v1 加密消息 |
 | POST | `/messages/upload` | 上传媒体文件（图片/语音/文件） |
-| GET | `/messages/conversations` | 会话列表 |
+| GET | `/messages/conversations` | 会话列表（只返回有消息的会话） |
 | GET | `/messages/history` | 会话消息历史 |
 | GET | `/messages/pull` | 拉取某消息 id 之后的新消息 |
 | PUT | `/messages/status` | 更新送达/已读状态 |
 | POST | `/messages/conversation-read` | 标记会话已读 |
 | POST | `/messages/delete` | 删除消息 |
-| POST | `/messages/delete-my-messages` | 删除自己在会话中的全部消息 |
+| POST | `/messages/delete-conversation` | 删除整段对话：双方全部消息，并通知对方（不在线则离线补投） |
+| POST | `/messages/delete-my-messages` | 删除自己在会话中的全部消息（旧版客户端用） |
 
 ### 会话 `/api/v1/sessions`（均需登录）
 | 方法 | 路径 | 功能 |

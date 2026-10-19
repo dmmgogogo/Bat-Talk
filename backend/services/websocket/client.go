@@ -134,9 +134,10 @@ func (c *Client) ReadPump() {
 }
 
 // isReliableForRequeue 判断消息是否为"必须可靠送达"类型：
-// 仅 1v1 与群消息在连接断开时需回退离线队列，typing/回执/心跳/上下线等瞬时消息不回退。
+// 1v1 与群消息、以及「对话被删除」通知在连接断开时需回退离线队列（漏掉删除通知，
+// 对方本机缓存里被删的消息会复活）；typing/回执/心跳/上下线等瞬时消息不回退。
 func isReliableForRequeue(t MessageType) bool {
-	return t == MessageTypeText || t == MessageTypeGroupMessage
+	return t == MessageTypeText || t == MessageTypeGroupMessage || t == MessageTypeConversationCleared
 }
 
 // drainSend 遍历 send 通道里全部缓冲消息并交给 requeue 处理。

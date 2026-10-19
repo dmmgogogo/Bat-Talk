@@ -856,14 +856,17 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   ///
   /// 返回值：
   ///   null  → 密钥正在加载中（显示 loading 占位）
-  ///   其他  → 解密后的明文；解密失败时返回原始 ciphertext（兼容旧行为）
+  ///   其他  → 解密后的明文；是加密消息但解不开时返回「[加密消息]」占位；
+  ///           不是加密格式的旧消息原样返回
   String? _decodeMessageContent(String ciphertext) {
     // 密钥仍在加载中，返回 null 触发 loading 占位
     if (_isLoadingGroupKeys) return null;
 
     // 密钥加载完成（无论是否有可用密钥），以下均不再 loading
-    if (_allGroupKeys.isEmpty) return ciphertext;
-
+    // 是加密消息但本机没有能解开它的群密钥（换设备登录、重装后的历史消息就是这样）：
+    // 显示「[加密消息]」占位，和私聊一致，不能把密文原样显示出来
+    final undecryptable = _text.t('preview_encrypted_message');
+    var isEncrypted = false;
     try {
       final jsonStr = _extractEncryptedJson(ciphertext);
       if (jsonStr == null) return ciphertext;
@@ -872,6 +875,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (!data.containsKey('iv') || !data.containsKey('ciphertext')) {
         return ciphertext;
       }
+      isEncrypted = true;
+      if (_allGroupKeys.isEmpty) return undecryptable;
 
       final iv = encrypt_lib.IV.fromBase64(data['iv'] as String);
       final encrypted =
@@ -888,10 +893,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           continue;
         }
       }
-      // 所有密钥均解密失败，返回原始内容（不阻塞显示）
-      return ciphertext;
+      // 所有密钥均解密失败
+      return undecryptable;
     } catch (_) {
-      return ciphertext;
+      // 已确认是加密消息、但 iv/密文字段损坏解析出错，同样不能把密文露出来
+      return isEncrypted ? undecryptable : ciphertext;
     }
   }
 
@@ -1907,6 +1913,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       return _buildLoadingBubble(theme);
     }
     final payload = _parseMediaPayload(message.ciphertext);
+    // 解不开（换设备后的历史消息）时和图片、语音一样退回文本气泡显示「[加密消息]」，而不是「未知文件 0 B」
+    if (payload?['url'] == null) return _buildTextBubble(message, isMe, theme);
     final name = payload?['name'] as String? ?? _text.t('unknown_file');
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
@@ -2146,6 +2154,45 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
     if (group == null) return false;
     return group.myRole == GroupRole.owner;
+  }
+
+  /// 清除历史记录：只清自己这边，其他成员不受影响（参照 Telegram）
+  Future<void> _confirmClearHistory(BuildContext screenContext) async {
+    final confirmed = await showDialog<bool>(
+      context: screenContext,
+      builder: (dlgContext) => AlertDialog(
+        title: Text(_text.t('group_clear_history')),
+        content: Text(_text.t('group_clear_history_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgContext, false),
+            child: Text(_text.t('cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dlgContext, true),
+            child: Text(_text.t('group_clear_history_action')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    // 要等服务端返回最新一条消息（最多 8 秒），期间挡住界面，避免用户以为没点上又点一次或中途离开
+    showLoadingDialog(screenContext, message: _text.t('group_clear_history'));
+    try {
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .clearHistory();
+      if (!mounted) return;
+      Navigator.pop(screenContext); // dismiss loading
+      showSnackBar(screenContext, _text.t('group_history_cleared'));
+    } catch (e) {
+      debugPrint('清除群聊历史失败: $e');
+      if (!mounted) return;
+      Navigator.pop(screenContext); // dismiss loading
+      showSnackBar(screenContext, _text.t('operation_failed'));
+    }
   }
 
   Future<void> _confirmDissolveGroup(BuildContext screenContext) async {
@@ -2447,6 +2494,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             onTap: () {
               Navigator.pop(sheetContext);
               _showInviteDialog();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.cleaning_services_outlined),
+            title: Text(_text.t('group_clear_history')),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              _confirmClearHistory(screenContext);
             },
           ),
           const Divider(),

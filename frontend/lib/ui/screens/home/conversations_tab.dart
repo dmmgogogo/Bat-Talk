@@ -64,7 +64,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     super.dispose();
   }
 
-  /// 读取置顶 / 归档。「仅在我的设备中删除」的水位线由 ConversationsNotifier
+  /// 读取置顶 / 归档。「删除对话」不勾选「为我和对方删除」的水位线由 ConversationsNotifier
   /// 自己读写，不在这里维护第二份。
   Future<void> _loadLocalConversationState() async {
     Set<int> pinned;
@@ -287,57 +287,14 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 _setConversationArchived(conversation, !isArchived, text);
               },
             ),
-            ..._deleteOptionTiles(ctx, sheetCtx, conversation, text),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 两种删除方式的菜单项。长按菜单和左滑「删除」共用，避免两处走偏。
-  List<Widget> _deleteOptionTiles(
-    BuildContext ctx,
-    BuildContext sheetCtx,
-    Conversation conversation,
-    AppText text,
-  ) {
-    return [
-      ListTile(
-        leading: const Icon(Icons.delete_outline),
-        title: Text(text.t('conv_delete_local')),
-        onTap: () {
-          Navigator.pop(sheetCtx);
-          _confirmDeleteLocal(ctx, conversation, text);
-        },
-      ),
-      ListTile(
-        leading: const Icon(Icons.delete_forever, color: Colors.red),
-        title: Text(
-          text.t('conv_delete_server')
-              .replaceAll('{name}', _preferredConversationName(conversation)),
-          style: const TextStyle(color: Colors.red),
-        ),
-        onTap: () {
-          Navigator.pop(sheetCtx);
-          _confirmDeleteServer(ctx, conversation, text);
-        },
-      ),
-    ];
-  }
-
-  /// 左滑「删除」按钮：两种删除方式都放这里选，和长按菜单保持一致。
-  void _showDeleteOptions(BuildContext ctx, Conversation conversation, AppText text) {
-    showModalBottomSheet(
-      context: ctx,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ..._deleteOptionTiles(ctx, sheetCtx, conversation, text),
             ListTile(
-              leading: const Icon(Icons.close),
-              title: Text(text.t('cancel')),
-              onTap: () => Navigator.pop(sheetCtx),
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: Text(text.t('conv_delete_chat'),
+                  style: const TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _confirmDeleteConversation(ctx, conversation, text);
+              },
             ),
           ],
         ),
@@ -430,25 +387,53 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 
-  void _confirmDeleteLocal(BuildContext ctx, Conversation conversation, AppText text) {
+  /// 删除对话确认框，参照 Telegram：默认只删自己这边；勾上「为我和 xx 删除」则双方的全部消息都删掉。
+  void _confirmDeleteConversation(
+      BuildContext ctx, Conversation conversation, AppText text) {
+    final name = _preferredConversationName(conversation);
+    var alsoForOther = false;
     showDialog(
       context: ctx,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text(text.t('conv_delete_local')),
-        content: Text(text.t('conv_delete_local_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: Text(text.t('cancel')),
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: Text(text.t('conv_delete_chat')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(text.t('conv_delete_chat_confirm')),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                value: alsoForOther,
+                onChanged: (v) => setDialogState(() => alsoForOther = v ?? false),
+                title: Text(text.t('conv_delete_also_for').replaceAll('{name}', name)),
+                // 不勾选只是从自己的列表里移走，对方再发消息时会话会回来
+                subtitle: alsoForOther ? null : Text(text.t('conv_delete_local_hint')),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(dialogCtx);
-              _hideConversationLocally(conversation, text);
-            },
-            child: Text(text.t('confirm'), style: const TextStyle(color: Colors.red)),
-          ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: Text(text.t('cancel')),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                if (alsoForOther) {
+                  _deleteConversationForBoth(conversation, text);
+                } else {
+                  _hideConversationLocally(conversation, text);
+                }
+              },
+              child: Text(text.t('conv_delete'),
+                  style: const TextStyle(color: Colors.red)),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -489,86 +474,38 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     _showToast(text.t('conv_deleted_local_toast'));
   }
 
-  /// 从当前列表里取某个会话的最新快照，不在列表里（已隐藏/已消失）时返回 null。
-  Conversation? _findConversationById(int conversationId) {
-    final current = ref.read(conversationsProvider);
-    if (current is! AsyncData<List<Conversation>>) return null;
-    for (final c in current.value) {
-      if (c.id == conversationId) return c;
-    }
-    return null;
-  }
-
-  void _confirmDeleteServer(BuildContext ctx, Conversation conversation, AppText text) {
-    final name = _preferredConversationName(conversation);
-    showDialog(
-      context: ctx,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text(text.t('conv_delete_server').replaceAll('{name}', name)),
-        content: Text(text.t('conv_delete_server_confirm').replaceAll('{name}', name)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: Text(text.t('cancel')),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(dialogCtx);
-              _deleteMyServerMessages(ctx, conversation, text);
-            },
-            child: Text(text.t('confirm'), style: const TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _deleteMyServerMessages(BuildContext ctx, Conversation conversation, AppText text) async {
+  /// 为双方删除：服务端删掉双方的全部消息并实时通知对方。服务端不再返回没有消息的会话，
+  /// 刷新后这一行自然消失，不用再在本机打水位线。
+  Future<void> _deleteConversationForBoth(
+      Conversation conversation, AppText text) async {
     _openSwipeRowId.value = null;
     try {
-      final count = await ref
+      await ref
           .read(conversationsProvider.notifier)
-          .deleteMyMessagesOnServer(conversation.id);
+          .deleteConversationForBoth(conversation.id);
+    } catch (e) {
+      debugPrint('为双方删除对话失败: $e');
+      if (mounted) _showToast(text.t('msg_delete_failed'));
+      return;
+    }
+    // 服务端已经删掉、对方也收到了通知；下面的本机清理失败只记日志，不能再报「删除失败」
+    if (mounted) _showToast(text.t('conv_deleted_both_toast'));
+    try {
       // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
       // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。
       await MessageCacheService().clearChatMessages(conversation.id);
       if (!mounted) return;
       ref.invalidate(
           messagesProvider(ChatKey(conversation.id, conversation.contactUserId)));
-      if (ctx.mounted) {
-        ScaffoldMessenger.of(ctx)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              // 一条都没删掉时别报「已删除 0 条消息」，那看起来像失败。
-              content: Text(count > 0
-                  ? text.t('conv_server_deleted').replaceAll('{count}', '$count')
-                  : text.t('conv_delete_server_none')),
-              duration: const Duration(seconds: 2),
-            ),
-          );
-      }
-      await ref.read(conversationsProvider.notifier).refresh();
+      setState(() {
+        _pinnedConversationIds.remove(conversation.id);
+        _archivedConversationIds.remove(conversation.id);
+      });
+      await _saveLocalConversationState();
       if (!mounted) return;
-      // 后端没有「删除会话」这回事（conversations 行建出来就一直在，
-      // 与还剩几条消息无关），所以删完消息还要在本机打一条水位线，
-      // 否则这一行永远赖在列表里，用户会以为没删掉。
-      //
-      // 必须用 refresh 之后那份会话对象：水位线记的是
-      // (lastActiveAt, unreadCount)，拿刷新前的旧值去打，刷新后的新值
-      // 只要大一点点就会「超过」水位线，会话立刻又冒出来。
-      final latest = _findConversationById(conversation.id);
-      if (latest != null) {
-        await ref.read(conversationsProvider.notifier).hideConversation(latest);
-      }
+      await ref.read(conversationsProvider.notifier).refresh();
     } catch (e) {
-      if (ctx.mounted) {
-        ScaffoldMessenger.of(ctx)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text(text.t('msg_delete_failed'))),
-          );
-      }
+      debugPrint('删除对话后清理本机状态失败: $e');
     }
   }
 
@@ -728,7 +665,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           icon: Icons.delete_outline,
           label: text.t('conv_delete'),
           background: const Color(0xFFE53935),
-          onTap: () => _showDeleteOptions(context, conversation, text),
+          onTap: () => _confirmDeleteConversation(context, conversation, text),
         ),
         _SwipeAction(
           icon: Icons.archive_outlined,

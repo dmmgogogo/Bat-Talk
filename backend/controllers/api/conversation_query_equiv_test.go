@@ -17,8 +17,9 @@ import (
 
 var registerConvTestDB sync.Once
 
-// legacyGetConversationsSQL 为优化前的原始查询（两条相关子查询分别取 last_message 与
-// last_message_type），仅用于测试对照，证明新查询结果与其一致。
+// legacyGetConversationsSQL 参照实现：用两条相关子查询分别取 last_message 与 last_message_type，
+// 并用 EXISTS 只保留有消息的会话（与线上语义一致）。用它对照 getConversationsSQL 的单子查询 + 主键 JOIN
+// 写法，证明两种写法结果逐行一致。
 const legacyGetConversationsSQL = `
 	SELECT
 		c.id as conversation_id,
@@ -33,15 +34,16 @@ const legacyGetConversationsSQL = `
 		 AND m.read_at IS NULL) as unread_count,
 		(SELECT m2.ciphertext FROM messages m2
 		 WHERE m2.conversation_id = c.id
-		 ORDER BY m2.created_at DESC LIMIT 1) as last_message,
+		 ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) as last_message,
 		(SELECT m2.message_type FROM messages m2
 		 WHERE m2.conversation_id = c.id
-		 ORDER BY m2.created_at DESC LIMIT 1) as last_message_type
+		 ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) as last_message_type
 	FROM conversations c
 	LEFT JOIN users u ON (
 		CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
 	)
-	WHERE c.user_1_id = ? OR c.user_2_id = ?
+	WHERE (c.user_1_id = ? OR c.user_2_id = ?)
+		AND EXISTS (SELECT 1 FROM messages m3 WHERE m3.conversation_id = c.id)
 	ORDER BY c.updated_at DESC
 	LIMIT ? OFFSET ?
 `
@@ -119,7 +121,7 @@ func setupConvEquivTestDB(t *testing.T) {
 			(11,1,100,200,'c-reply1','k11',1,'2026-07-20 09:30:00','2026-07-20 09:30:00'),
 			(12,1,200,100,'c-reply2','k12',2,NULL,'2026-07-20 09:30:00'),
 			(20,2,300,100,'c-conv2last','k20',1,NULL,'2026-07-21 08:00:00')`,
-		// conv3 无消息 -> last_message NULL、unread 0
+		// conv3 无消息（双方删除了整段对话） -> 不出现在列表里
 	}
 	for _, s := range seed {
 		if _, err := o.Raw(s).Exec(); err != nil {
@@ -145,15 +147,15 @@ func TestGetConversationsSQL_EquivalentToLegacy(t *testing.T) {
 		t.Fatalf("optimized 查询失败: %v", err)
 	}
 
-	if len(legacy) != 3 {
-		t.Fatalf("legacy 应返回 3 行, got %d", len(legacy))
+	if len(legacy) != 2 {
+		t.Fatalf("legacy 应返回 2 行（无消息的 conv3 不返回）, got %d", len(legacy))
 	}
 	if !reflect.DeepEqual(legacy, optimized) {
 		t.Fatalf("新旧查询结果不一致:\nlegacy=%+v\noptimized=%+v", legacy, optimized)
 	}
 
-	// 关键行为点显式校验：顺序按 updated_at DESC -> conv 2,1,3
-	if optimized[0].ConversationID != 2 || optimized[1].ConversationID != 1 || optimized[2].ConversationID != 3 {
+	// 关键行为点显式校验：顺序按 updated_at DESC -> conv 2,1；无消息的 conv3 不返回
+	if len(optimized) != 2 || optimized[0].ConversationID != 2 || optimized[1].ConversationID != 1 {
 		t.Fatalf("会话顺序错误: %+v", optimized)
 	}
 	// conv1 平局取 id=12（c-reply2, type=2）
@@ -163,9 +165,5 @@ func TestGetConversationsSQL_EquivalentToLegacy(t *testing.T) {
 	// conv1 未读 = 2（id 10、12 均 to=100 未读）
 	if optimized[1].UnreadCount != 2 {
 		t.Fatalf("conv1 未读应为 2: %+v", optimized[1])
-	}
-	// conv3 无消息：last_message 空串、type 0、未读 0
-	if optimized[2].LastMessage != "" || optimized[2].LastMessageType != 0 || optimized[2].UnreadCount != 0 {
-		t.Fatalf("conv3 应为空 last_message: %+v", optimized[2])
 	}
 }

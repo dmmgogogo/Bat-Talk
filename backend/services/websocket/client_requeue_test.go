@@ -34,10 +34,10 @@ func TestConcurrentSendCloseDrainNoRace(t *testing.T) {
 	c.drainSend(c.requeueReliable)
 }
 
-// TestIsReliableForRequeue 只有 1v1 与群消息属于"必须可靠送达"、断连时应回退离线队列的类型；
+// TestIsReliableForRequeue 1v1 与群消息、对话被删除通知属于"必须可靠送达"、断连时应回退离线队列的类型；
 // typing/回执/心跳/上下线等瞬时消息不回退。
 func TestIsReliableForRequeue(t *testing.T) {
-	reliable := []MessageType{MessageTypeText, MessageTypeGroupMessage}
+	reliable := []MessageType{MessageTypeText, MessageTypeGroupMessage, MessageTypeConversationCleared}
 	for _, mt := range reliable {
 		if !isReliableForRequeue(mt) {
 			t.Errorf("%s 应被判为可靠消息、需回退", mt)
