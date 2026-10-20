@@ -50,6 +50,9 @@ type Hub struct {
 
 	// 优雅停机：Run 协程完成 shutdown（关闭所有连接）后 close，供 Shutdown() 同步等待
 	done chan struct{}
+
+	// 最近一次上下线事件的时间戳（毫秒），只在 Run 协程里读写，见 nextPresenceTs
+	lastPresenceTs int64
 }
 
 // PendingCall 暂存的离线来电
@@ -560,8 +563,22 @@ func (h *Hub) sendPushNotification(msg *WebSocketMessage) {
 }
 
 
+// nextPresenceTs 返回严格递增的上下线事件时间戳（毫秒）。只在 Run 协程里调用（注册/注销都在那里处理）。
+// 同一毫秒内先注销再注册时，两条事件若取到相同时间戳，客户端分不出先后，乱序到达就会选错。
+func (h *Hub) nextPresenceTs() int64 {
+	ts := time.Now().UnixMilli()
+	if ts <= h.lastPresenceTs {
+		ts = h.lastPresenceTs + 1
+	}
+	h.lastPresenceTs = ts
+	return ts
+}
+
 // notifyOnlineStatus 通知在线好友上线/离线状态
 func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
+	// 时间戳在这里取（Run 单协程按发生顺序处理注册/注销），不能等协程查完好友再取：
+	// 同一用户先后两次上下线的协程可能乱序完成，客户端靠这个时间戳丢弃后到的旧事件。
+	ts := h.nextPresenceTs()
 	utils.SafeGo("Hub.notifyOnlineStatus", func() {
 		// 查询已接受的好友列表
 		friendships, err := social.GetFriendList(userID, social.FriendshipAccepted)
@@ -581,7 +598,7 @@ func (h *Hub) notifyOnlineStatus(userID int64, online bool) {
 		msg := &WebSocketMessage{
 			Type:       msgType,
 			FromUserID: userID,
-			Timestamp:  time.Now().UnixMilli(),
+			Timestamp:  ts,
 		}
 
 		h.clientsMu.RLock()

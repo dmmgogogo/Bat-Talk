@@ -350,9 +350,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   Widget _buildFriendTile(Friend friend, {required bool showDivider}) {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
-    final lastSeenText = formatLastSeen(friend.lastSeenAt, text);
-    final isOnline = friend.lastSeenAt != null &&
-        DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
+    final lastSeenText =
+        formatLastSeen(friend.lastSeenAt, text, online: friend.isOnline);
+    final isOnline = isOnlineNow(friend.lastSeenAt, online: friend.isOnline);
     final hasAvatar = friend.avatar != null && friend.avatar!.trim().isNotEmpty;
     final avatarBg =
         AppSkin.avatarColorFromSeed('${friend.userId}-${friend.username}');
@@ -930,9 +930,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     required bool showDivider,
   }) {
     final cs = Theme.of(context).colorScheme;
-    final isOnline = friend.lastSeenAt != null &&
-        DateTime.now().difference(friend.lastSeenAt!).inMinutes < 2;
-    final lastSeenText = formatLastSeen(friend.lastSeenAt, text);
+    final isOnline = isOnlineNow(friend.lastSeenAt, online: friend.isOnline);
+    final lastSeenText =
+        formatLastSeen(friend.lastSeenAt, text, online: friend.isOnline);
     final seed = '${friend.userId}-${friend.username}';
     final label = friend.displayName.isNotEmpty
         ? friend.displayName[0].toUpperCase()

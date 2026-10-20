@@ -70,6 +70,10 @@ class Friend {
   final DateTime createdAt;
   final DateTime? lastSeenAt;
 
+  /// 是否在线：服务端快照（is_online）或 WS 上下线事件给出的确定值。
+  /// null 表示不知道（老后端不返回，或对方那一侧的关系不是 accepted），由调用方按 lastSeenAt 推算。
+  final bool? isOnline;
+
   Friend({
     required this.userId,
     required this.username,
@@ -80,10 +84,12 @@ class Friend {
     this.message,
     required this.createdAt,
     this.lastSeenAt,
+    this.isOnline,
   });
 
   factory Friend.fromJson(Map<String, dynamic> json) {
     final lastSeenTs = JsonUtils.getInt(json, 'last_seen_at');
+    final online = json['is_online'];
     return Friend(
       userId: JsonUtils.getInt(json, 'user_id'),
       username: JsonUtils.getString(json, 'username', defaultValue: 'unknown'),
@@ -100,6 +106,23 @@ class Friend {
       lastSeenAt: lastSeenTs > 0
           ? DateTime.fromMillisecondsSinceEpoch(lastSeenTs * 1000)
           : null,
+      isOnline: online is bool ? online : null,
+    );
+  }
+
+  /// 只换在线状态相关字段（WS 上下线事件覆盖服务端快照时用）
+  Friend copyWith({bool? isOnline, DateTime? lastSeenAt}) {
+    return Friend(
+      userId: userId,
+      username: username,
+      nickname: nickname,
+      avatar: avatar,
+      status: status,
+      isInitiator: isInitiator,
+      message: message,
+      createdAt: createdAt,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+      isOnline: isOnline ?? this.isOnline,
     );
   }
 

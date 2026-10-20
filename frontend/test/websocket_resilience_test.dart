@@ -273,6 +273,45 @@ void main() {
     });
   });
 
+  test('T4b: onConnected 首次连上和断线重连都触发，握手失败不触发', () {
+    FakeAsync().run((async) {
+      final base = DateTime(2020, 1, 1);
+      final ws = WebSocketService();
+      ws.nowProvider = () => base.add(async.elapsed);
+      final channels = <FakeWebSocketChannel>[];
+      Object? readyError = 'dial failed'; // 第一次拨号失败
+      ws.channelFactory = (uri) {
+        final ch = FakeWebSocketChannel(readyError: readyError);
+        channels.add(ch);
+        return ch;
+      };
+
+      var connected = 0;
+      final sub = ws.onConnected.listen((_) => connected++);
+
+      ws.connect();
+      async.flushMicrotasks();
+      expect(connected, 0, reason: '握手失败不应触发 onConnected');
+
+      readyError = null;
+      async.elapse(const Duration(seconds: 2));
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue);
+      expect(connected, 1,
+          reason: '首次连上也要触发：好友在线状态要在连上之后按快照对齐');
+
+      channels.last.emitDone();
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 2));
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue);
+      expect(connected, 2, reason: '断线重连成功也要触发');
+
+      sub.cancel();
+      ws.disconnect();
+    });
+  });
+
   test('Important#1: 握手进行中 disconnect()，ready 完成后保持断开且不重连；之后可正常重连', () {
     FakeAsync().run((async) {
       final ws = WebSocketService();

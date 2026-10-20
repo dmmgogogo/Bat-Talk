@@ -153,6 +153,13 @@ class WebSocketService {
   /// 断线后重连成功时触发（首次连接不触发），供各页面补拉断线期间漏掉的消息。
   Stream<void> get onReconnected => _reconnectedController.stream;
 
+  // 每次连接成功（含首次连接）的通知流
+  final _connectedController = StreamController<void>.broadcast();
+
+  /// 每次连接成功时触发（首次连接与断线重连都触发）。
+  /// 好友上下线只推变化：连上之前发生的变化收不到，要在连上之后按服务端快照对齐一次。
+  Stream<void> get onConnected => _connectedController.stream;
+
   /// 是否已连接
   bool get isConnected => _isConnected;
 
@@ -267,6 +274,9 @@ class WebSocketService {
       _hasConnectedBefore = true;
       if (isReconnect && !_reconnectedController.isClosed) {
         _reconnectedController.add(null);
+      }
+      if (!_connectedController.isClosed) {
+        _connectedController.add(null);
       }
 
       _logger.i('WebSocket: 连接成功');
@@ -470,6 +480,7 @@ class WebSocketService {
     disconnect();
     _messageController.close();
     _reconnectedController.close();
+    _connectedController.close();
   }
 
   /// 测试专用：将单例内部状态复位到初始值（不关闭广播控制器，以便跨测试复用）。

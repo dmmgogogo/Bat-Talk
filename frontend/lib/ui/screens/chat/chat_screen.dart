@@ -1544,16 +1544,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Widget _buildAppBar(ThemeData theme, AppText text) {
     // 参照 Telegram：名字 + 在线状态放在居中的玻璃胶囊里，头像放右侧；
     // 语音通话和拉黑/举报都收进点头像弹出的菜单。
-    final friends =
-        ref.watch(friendListProvider).valueOrNull ?? const <Friend>[];
-    DateTime? lastSeenAt;
-    for (final f in friends) {
-      if (f.userId == widget.contactId) {
-        lastSeenAt = f.lastSeenAt;
-        break;
+    // 只订阅当前联系人的在线状态：好友列表会随任何一个好友的上下线事件更新，
+    // 整个 watch 的话每条事件都会让整个聊天页（含消息列表）重建
+    final (isOnline, lastSeenAt) = ref.watch(
+        friendListProvider.select<(bool?, DateTime?)>((friends) {
+      for (final f in friends.valueOrNull ?? const <Friend>[]) {
+        if (f.userId == widget.contactId) return (f.isOnline, f.lastSeenAt);
       }
-    }
-    final online = isOnlineNow(lastSeenAt);
+      return (null, null);
+    }));
+    final online = isOnlineNow(lastSeenAt, online: isOnline);
     // 两套皮肤都用 SkinAvatar：有图铺图，无图按 seed 取色的字母头像。
     final avatar = SkinAvatar(
       seed: '${widget.contactId}-${widget.contactName}',
@@ -1599,7 +1599,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          formatLastSeen(lastSeenAt, text),
+                          formatLastSeen(lastSeenAt, text, online: isOnline),
                           style: TextStyle(
                             fontSize: 12,
                             color: online

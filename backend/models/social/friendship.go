@@ -366,6 +366,33 @@ func IsFriend(userID, friendID int64) bool {
 	return count > 0
 }
 
+// GetUserIDsAcceptingFriend 返回 userIDs 中「自己那一侧与 friendID 的关系为 accepted」的用户集合。
+// 上下线事件按上下线那个人自己的 accepted 好友扇出（Hub.notifyOnlineStatus），
+// 好友列表的 is_online 要用同一口径：对方拉黑或删除了你之后，你收不到对方后续的上下线事件，
+// 这时再给你一份在线快照，展示会一直停在快照那一刻。
+func GetUserIDsAcceptingFriend(friendID int64, userIDs []int64) (map[int64]bool, error) {
+	result := make(map[int64]bool, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+
+	var rows []*Friendship
+	_, err := orm.NewOrm().QueryTable(new(Friendship)).
+		Filter("user_id__in", userIDs).
+		Filter("friend_id", friendID).
+		Filter("status", FriendshipAccepted).
+		All(&rows, "UserID")
+	if err != nil {
+		logs.Error("[Friendship] 查询对方一侧的好友关系失败: friend=%d error=%v", friendID, err)
+		return nil, err
+	}
+
+	for _, r := range rows {
+		result[r.UserID] = true
+	}
+	return result, nil
+}
+
 // GetFriendshipStatus 获取好友关系状态
 func GetFriendshipStatus(userID, friendID int64) (FriendshipStatus, error) {
 	o := orm.NewOrm()

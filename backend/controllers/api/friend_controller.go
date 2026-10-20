@@ -402,6 +402,21 @@ func (c *FriendController) GetFriendList() {
 		logs.Error("[FriendController] 批量获取最后在线时间失败: %v", err)
 		lastSeenMap = map[int64]*time.Time{}
 	}
+	// is_online 是 WS 实时上下线事件的基线：last_seen_at 只在连上/断开时写，
+	// 区分不了「10 分钟前连上、现在还在线」和「10 分钟前断开」。
+	// 只给对方那一侧也是 accepted 的好友（口径见 GetUserIDsAcceptingFriend），其余不带该字段，
+	// 客户端退回 last_seen_at 推算。
+	hub := websocket.GetHub()
+	presenceVisible := map[int64]bool{}
+	if hub != nil {
+		visible, err := social.GetUserIDsAcceptingFriend(userID, friendIDs)
+		if err != nil {
+			// 非致命：不带 is_online，客户端退回 last_seen_at 推算
+			logs.Error("[FriendController] 查询在线状态可见范围失败: %v", err)
+		} else {
+			presenceVisible = visible
+		}
+	}
 
 	// 组装返回数据，包含用户信息（含昵称、头像）
 	var result []map[string]interface{}
@@ -422,7 +437,7 @@ func (c *FriendController) GetFriendList() {
 			lastSeenAt = ts.Unix()
 		}
 
-		result = append(result, map[string]interface{}{
+		item := map[string]interface{}{
 			"user_id":      friend.FriendID,
 			"username":     username,
 			"nickname":     nickname,
@@ -432,7 +447,11 @@ func (c *FriendController) GetFriendList() {
 			"message":      friend.Message,
 			"created_at":   friend.CreatedAt.Unix(),
 			"last_seen_at": lastSeenAt,
-		})
+		}
+		if hub != nil && presenceVisible[friend.FriendID] {
+			item["is_online"] = hub.IsUserOnline(friend.FriendID)
+		}
+		result = append(result, item)
 	}
 
 	c.Success(map[string]interface{}{

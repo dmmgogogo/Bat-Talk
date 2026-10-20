@@ -39,6 +39,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   int _currentIndex = 0;
   StreamSubscription<WsMessage>? _wsSubscription;
   StreamSubscription<void>? _reconnectSubscription;
+  StreamSubscription<void>? _connectedSubscription;
   final _signalService = SignalProtocolService();
   final _patchUpdateService = PatchUpdateService();
   final _logger = createLogger();
@@ -62,6 +63,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     _listenWebSocket();
     _listenReconnected();
+    _listenConnected();
     _loadInitialFriendRequestCount();
     // 冷启动被好友类推送拉起时，跳转意图早于本页挂载写入，build 里的 listen 收不到，这里补读一次。
     // 过期意图（可能是被登录页/设密码页顶掉后没人消费的残留）直接忽略，交给 FriendsScreen 清理。
@@ -107,6 +109,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _wsSubscription?.cancel();
     _reconnectSubscription?.cancel();
+    _connectedSubscription?.cancel();
     super.dispose();
   }
 
@@ -119,6 +122,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       ref.read(groupListProvider.notifier).refresh();
       _logger.i('WebSocket 重连成功，已刷新会话/群组列表');
     });
+  }
+
+  /// 每次 WS 连上（含首次）都按服务端快照对齐好友在线状态：上下线只推变化，
+  /// 连上之前、断线期间发生的变化收不到。快照要在连上之后再拉，才不会漏掉中间那一段。
+  void _listenConnected() {
+    _connectedSubscription = WebSocketService().onConnected.listen((_) {
+      if (!mounted) return;
+      _syncFriendPresence();
+    });
+  }
+
+  /// 好友列表 provider 在时才对齐；不在就不管，下次建出来自带一份新快照。
+  /// 不能直接 ref.read 硬建：autoDispose 的 provider 没人 watch 会马上销毁，白拉一次列表。
+  void _syncFriendPresence() {
+    if (!ref.exists(friendListProvider)) return;
+    ref.read(friendListProvider.notifier).syncPresence();
   }
 
   @override
@@ -142,7 +161,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _resumeSyncRunning = true;
     _lastResumeSyncAt = now;
     try {
+      // 本来就连着时 connect() 什么都不做、onConnected 不会触发，但连接可能已在后台被断成半开，
+      // 要等 pong 超时（约 65 秒）才重连，这期间收不到上下线事件，这里先按快照对齐一次；
+      // 真的新建了连接的话 onConnected 会对齐，不用重复拉
+      final wasConnected = WebSocketService().isConnected;
       await WebSocketService().connect();
+      if (wasConnected) _syncFriendPresence();
       await ref.read(conversationsProvider.notifier).refresh();
       await ref.read(groupListProvider.notifier).refresh();
       _logger.i('前台恢复后已完成会话/群组同步');
@@ -249,6 +273,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           setState(() {
             _friendRequestUnread++;
           });
+        }
+        return;
+      }
+
+      // === 好友上线 / 下线（后端只推给对方那一侧关系为 accepted 的在线好友）===
+      // 时间戳是服务端毫秒，不要照群消息那段乘 1000。
+      if (wsMsg.type == WsMessageType.online ||
+          wsMsg.type == WsMessageType.offline) {
+        final uid = wsMsg.fromUserId;
+        // provider 不在时丢弃：下次建出来自带新快照；ref.read 硬建会让每条事件都拉一次列表
+        if (uid != null && mounted && ref.exists(friendListProvider)) {
+          ref.read(friendListProvider.notifier).applyPresence(
+                uid,
+                online: wsMsg.type == WsMessageType.online,
+                timestampMs: wsMsg.timestamp,
+              );
         }
         return;
       }
