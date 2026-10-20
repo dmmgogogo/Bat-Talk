@@ -51,8 +51,10 @@ type Hub struct {
 	// 优雅停机：Run 协程完成 shutdown（关闭所有连接）后 close，供 Shutdown() 同步等待
 	done chan struct{}
 
-	// 最近一次上下线事件的时间戳（毫秒），只在 Run 协程里读写，见 nextPresenceTs
+	// 最近一次上下线事件的时间戳（毫秒），由 presenceTsMu 保护：
+	// 注册/注销在 Run 协程取，超时清理在 cleanupWorker 协程取，见 nextPresenceTs
 	lastPresenceTs int64
+	presenceTsMu   sync.Mutex
 }
 
 // PendingCall 暂存的离线来电
@@ -563,9 +565,13 @@ func (h *Hub) sendPushNotification(msg *WebSocketMessage) {
 }
 
 
-// nextPresenceTs 返回严格递增的上下线事件时间戳（毫秒）。只在 Run 协程里调用（注册/注销都在那里处理）。
+// nextPresenceTs 返回严格递增的上下线事件时间戳（毫秒）。
 // 同一毫秒内先注销再注册时，两条事件若取到相同时间戳，客户端分不出先后，乱序到达就会选错。
+// 注册/注销走 Run 协程，超时清理走 cleanupWorker 协程，两个协程都会取，故用 presenceTsMu 保护。
 func (h *Hub) nextPresenceTs() int64 {
+	h.presenceTsMu.Lock()
+	defer h.presenceTsMu.Unlock()
+
 	ts := time.Now().UnixMilli()
 	if ts <= h.lastPresenceTs {
 		ts = h.lastPresenceTs + 1
@@ -739,12 +745,31 @@ func (h *Hub) cleanupWorker() {
 
 // cleanupStaleConnections 清理超时连接
 func (h *Hub) cleanupStaleConnections() {
+	// 条目在这里直接删除，迟到的注销会被 removeClient 判为实例不匹配而忽略，
+	// 因此 unregisterClient 的收尾（写最后在线时间、通知好友离线）不会被触发，
+	// 必须在这里自己补上：否则好友端收不到 offline 事件，列表里一直显示「在线」，
+	// 直到客户端下一次快照对齐（前台 5 分钟一次）才纠正。
+	wentOffline := h.evictStaleConnections()
+
+	// 锁外执行：扇出要查好友表并抢 clientsMu 读锁
+	for _, userID := range wentOffline {
+		uid := userID
+		utils.SafeGo("Hub.cleanupStaleConnections.updateDeviceLastSeen", func() { auth.UpdateDeviceLastSeen(uid) })
+		h.notifyOnlineStatus(uid, false)
+	}
+}
+
+// evictStaleConnections 持锁摘掉所有心跳超时的连接，
+// 返回因本次清理而再无设备在线（需要通知好友离线）的用户。
+func (h *Hub) evictStaleConnections() []int64 {
 	h.clientsMu.Lock()
 	defer h.clientsMu.Unlock()
 
 	timeout := time.Now().Add(-2 * h.config.PongWait)
+	var wentOffline []int64
 
 	for userID, devices := range h.clients {
+		cleaned := false
 		for deviceID, client := range devices {
 			info := client.GetInfo()
 			if info.LastPing.Before(timeout) {
@@ -753,13 +778,20 @@ func (h *Hub) cleanupStaleConnections() {
 				delete(devices, deviceID)
 				// 条目已直接删除，被清理连接迟到的注销不会再计数，活跃数在此递减
 				atomic.AddInt64(&h.stats.ActiveConnections, -1)
+				cleaned = true
 			}
 		}
 
 		if len(devices) == 0 {
 			delete(h.clients, userID)
+			// 只有本次确实清理掉了设备才算离线，避免给偶发空条目误发 offline
+			if cleaned {
+				wentOffline = append(wentOffline, userID)
+			}
 		}
 	}
+
+	return wentOffline
 }
 
 // Shutdown 关闭 Hub

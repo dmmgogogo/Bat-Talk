@@ -164,6 +164,63 @@ func TestCleanupStaleConnectionsDecrementsActiveCount(t *testing.T) {
 	}
 }
 
+// TestCleanupStaleConnectionsNotifiesOffline 超时清理掉用户最后一个设备时必须通知好友离线：
+// 条目被直接删除后，迟到的注销会被 removeClient 判为实例不匹配而忽略，unregisterClient 的收尾不会跑。
+// 少这一步，好友端就收不到 offline 事件，列表里一直显示「在线」，直到客户端下一次快照对齐才纠正。
+func TestCleanupStaleConnectionsNotifiesOffline(t *testing.T) {
+	h := NewHub(DefaultConfig(), nil, nil)
+
+	stale := newTestClient(t, h, 1, "dev-A")
+	h.addClient(stale)
+
+	// 将心跳时间拨到超时阈值之前
+	stale.mu.Lock()
+	stale.lastPing = time.Now().Add(-3 * h.config.PongWait)
+	stale.mu.Unlock()
+
+	h.cleanupStaleConnections()
+
+	// notifyOnlineStatus 同步取事件时间戳（只有扇出是异步的），取过即说明 offline 事件已发出
+	h.presenceTsMu.Lock()
+	ts := h.lastPresenceTs
+	h.presenceTsMu.Unlock()
+
+	if ts == 0 {
+		t.Fatalf("清理掉最后一个设备后应通知好友离线，但没有取过事件时间戳")
+	}
+	if h.IsUserOnline(1) {
+		t.Fatalf("超时连接被清理后用户应离线")
+	}
+}
+
+// TestCleanupStaleConnectionsKeepsUserOnlineWithOtherDevice 用户还有别的设备在线时，
+// 清理掉其中一个超时设备不能通知好友离线（口径与 unregisterClient 的 lastDevice 一致）。
+func TestCleanupStaleConnectionsKeepsUserOnlineWithOtherDevice(t *testing.T) {
+	h := NewHub(DefaultConfig(), nil, nil)
+
+	stale := newTestClient(t, h, 1, "dev-A")
+	fresh := newTestClient(t, h, 1, "dev-B")
+	h.addClient(stale)
+	h.addClient(fresh)
+
+	stale.mu.Lock()
+	stale.lastPing = time.Now().Add(-3 * h.config.PongWait)
+	stale.mu.Unlock()
+
+	h.cleanupStaleConnections()
+
+	h.presenceTsMu.Lock()
+	ts := h.lastPresenceTs
+	h.presenceTsMu.Unlock()
+
+	if ts != 0 {
+		t.Fatalf("dev-B 仍在线，不应通知好友离线")
+	}
+	if !h.IsUserOnline(1) {
+		t.Fatalf("dev-B 仍在线，用户应在线")
+	}
+}
+
 // TestReplaceAtDeviceLimitDoesNotEvictOtherDevice 设备数达到上限时，
 // 同 deviceID 重连是原地替换、不增加设备数，不应误踢其他设备。
 func TestReplaceAtDeviceLimitDoesNotEvictOtherDevice(t *testing.T) {
