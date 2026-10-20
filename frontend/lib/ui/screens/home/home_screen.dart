@@ -163,10 +163,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     try {
       // 本来就连着时 connect() 什么都不做、onConnected 不会触发，但连接可能已在后台被断成半开，
       // 要等 pong 超时（约 65 秒）才重连，这期间收不到上下线事件，这里先按快照对齐一次；
-      // 真的新建了连接的话 onConnected 会对齐，不用重复拉
+      // 真的新建了连接的话 onConnected 会对齐，不用重复拉。
+      // 本来没连、这次也没连上（已在重连退避中被并发守卫早退，或握手失败）同样要自己对齐：
+      // 否则在线状态会沿用进后台前的值，等到重连成功或 5 分钟定时器才纠正。
       final wasConnected = WebSocketService().isConnected;
       await WebSocketService().connect();
-      if (wasConnected) _syncFriendPresence();
+      if (wasConnected || !WebSocketService().isConnected) _syncFriendPresence();
       await ref.read(conversationsProvider.notifier).refresh();
       await ref.read(groupListProvider.notifier).refresh();
       _logger.i('前台恢复后已完成会话/群组同步');
