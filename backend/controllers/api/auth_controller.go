@@ -518,35 +518,44 @@ func (c *AuthController) RefreshToken() {
 	})
 }
 
-// Logout 登出：将当前 token 加入黑名单，使其立即失效。
-// 只影响本次登出的这个 token；其它设备 / 未登出的 token 不受影响（对老用户零影响）。
+// Logout 登出：作废本次登录的 access token 和 refresh token，让它们立即失效。
+//
+// 两个 token 都要作废，缺一个登出就等于没做：二者签名方式和 Claims 结构完全一致，
+// refresh token 本身就能当 Bearer token 直接鉴权，还能走 /auth/refresh-token
+// 换出全新的 access token，而它的有效期是 180 天（access 只有 30 天）。
+//
+// 作废粒度是"token 串"，所以只踢掉发起登出的这台设备：该用户其他设备手上是另一对
+// token 串，不受影响。刻意不走 users.token_version 自增那条路——那会把该用户
+// 所有设备一起踢下线，不是登出该有的语义。
+//
+// 本端点在 conf.NonLoginPathsBackend 白名单里，不经 BaseController.Prepare() 鉴权：
+//  1. access token 已过期（30 天）而 refresh token 仍有效（180 天）时也要能登出——
+//     这恰恰是最该堵的场景，此时 refresh token 是唯一还活着的凭据；
+//  2. 重复调用要幂等：第一次登出后 token 已在黑名单里，再经 Prepare() 会被判 2201；
+//  3. 客户端拿到 2201 会触发拦截器的"自动续期 + 跳登录页"，和调用方自己的登出清理撞车。
+//
+// 不鉴权不会放大权限：能作废的只有请求方自己带上来、且签名校验通过的 token，
+// 而持有 token 本来就等于能用它鉴权，把它作废只会收紧权限。
+//
+// 恒返回成功（best-effort）：客户端那边本地凭据无论如何都要清掉，接口报错也换不回来，
+// 返回失败只会让用户卡在登出页。Redis 故障等真实降级在服务端打 Error 日志。
 // @Title 登出
-// @Description 登出并使当前 token 失效
+// @Description 登出并作废本设备的 access / refresh token（best-effort，恒返回成功）
+// @Param body body dto.LogoutReq false "请求参数（老客户端可不带）"
 // @Success 200 {object} map[string]interface{} "已登出"
 // @router /api/v1/auth/logout [post]
 func (c *AuthController) Logout() {
-	authHeader := c.Ctx.Input.Header("Authorization")
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if token == "" || token == authHeader {
-		c.Success(map[string]interface{}{"message": "已登出"})
-		return
+	// 老客户端不带 body。空 body 直接喂给 ParseJson 会报 unexpected end of JSON input
+	// 并打一条 error 日志，所以先判长度。解析失败也不能让登出失败，按"没带 refresh_token"处理。
+	var req dto.LogoutReq
+	if len(c.Ctx.Input.RequestBody) > 0 {
+		if err := c.ParseJson(&req); err != nil {
+			logs.Warn("[Logout] 请求体解析失败，按不带 refresh_token 处理")
+		}
 	}
-	claims, err := utils.ParseToken(token)
-	if err != nil {
-		// 已无效的 token 无需拉黑，直接视为登出成功
-		c.Success(map[string]interface{}{"message": "已登出"})
-		return
-	}
-	var ttl time.Duration
-	if claims.ExpiresAt != nil {
-		ttl = time.Until(claims.ExpiresAt.Time)
-	}
-	if err := utils.BlacklistToken(token, ttl); err != nil {
-		logs.Error("[Logout] 加入黑名单失败: userID=%d error=%v", claims.UserID, err)
-		c.Error(conf.SERVER_ERROR, "登出失败")
-		return
-	}
-	logs.Info("[Logout] 用户已登出: userID=%d", claims.UserID)
+
+	utils.RevokeSessionTokens(c.Ctx.Input.Header("Authorization"), req.RefreshToken)
+
 	c.Success(map[string]interface{}{"message": "已登出"})
 }
 

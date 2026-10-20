@@ -95,6 +95,16 @@ type RefreshTokenResp struct {
 	ExpiresIn int64  `json:"expires_in"` // 秒
 }
 
+// ============= 登出 =============
+
+// LogoutReq 登出请求
+// access token 从 Authorization 头取，refresh_token 只能由客户端送进来。
+// 该字段可选：老客户端（App Store 历史版本 / Shorebird 热更旧包）不带 body，
+// 此时只作废 access token，行为与改动前完全一致。
+type LogoutReq struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
 // ============= 设置/修改密码 =============
 
 // SetPasswordReq 设置或修改密码请求

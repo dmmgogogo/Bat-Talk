@@ -68,4 +68,9 @@ var NonLoginPathsBackend = []string{
 	"/api/v1/auth/verify-sms",
 	"/api/v1/auth/login",
 	"/api/v1/auth/refresh-token",
+	// 登出：刻意不鉴权。原因见 AuthController.Logout() 的注释——
+	// access token 过期后仍要能作废 refresh token（它还有 180 天），
+	// 且重复登出要幂等。能作废的只有请求方自己带上来、签名校验通过的 token，
+	// 不鉴权不会放大权限。
+	"/api/v1/auth/logout",
 }

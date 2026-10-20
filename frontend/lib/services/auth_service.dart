@@ -345,27 +345,57 @@ class AuthService {
       _pendingPushProvider = null;
       _pushReportRetry = 0;
 
-      // 通知后端停用本设备（并清掉 push_token）。必须在清 Hive 之前发——token 一清就没法鉴权。
-      //
-      // 只在真正会注册设备行的原生平台上发：_resolveDeviceType() 把 web 和桌面端
-      // 都兜底成 'android'，而后端只按 (user_id, device_type) 定位设备，
-      // 于是在 web 上登出会把用户真实 Android 手机那一行的 push_token 抹掉，
-      // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
-      if (notifyServer && !kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+      // 通知后端的两件事都必须在清 Hive 之前发——token 一清就没法鉴权。
+      // 两件事各自 try/catch：停用设备失败不能连带着让凭据作废不掉，反之亦然。
+      final box = Hive.box(AppConfig.userBox);
+      // refresh token 必须在发任何请求之前取出来。下面停用设备走的是同一个 ApiService
+      // 单例，拦截器在 access token 已失效、续期又没成功（网络抖动 / 5xx / 超时）时会走
+      // _handleTokenInvalid()，把 token 和 refresh_token 从 box 里删掉；等到发登出请求时
+      // 再读就只剩空串，那个仍然有效、还有 180 天寿命的 refresh token 就永远作废不掉了。
+      final refreshToken = box.get('refresh_token')?.toString() ?? '';
+      if (notifyServer) {
+        // 一、停用本设备（并清掉 push_token）。
+        //
+        // 只在真正会注册设备行的原生平台上发：_resolveDeviceType() 把 web 和桌面端
+        // 都兜底成 'android'，而后端只按 (user_id, device_type) 定位设备，
+        // 于是在 web 上登出会把用户真实 Android 手机那一行的 push_token 抹掉，
+        // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
+        if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+          try {
+            // 登出不能为了停用设备把人卡住：Dio 默认 connect/receive 各 30 秒，
+            // 碰上 401 续期重试链路最坏要两三分钟，而两个调用点都没有 loading 遮罩。
+            await _deviceService
+                .deactivateDevice(_resolveDeviceType())
+                .timeout(const Duration(seconds: 5));
+          } catch (e) {
+            // 网络不通或超时都不能阻塞登出。后端另有兜底：下一个账号在这台机器登录、
+            // 并且真正拿到 push_token 时，会把本账号的设备行摘掉。
+            _logger.w('停用设备失败，本地登出继续: $e');
+          }
+        }
+
+        // 二、让服务端作废这台设备的 token。不发的话"登出"在服务端只意味着不再收推送：
+        // access token（30 天）和 refresh token（180 天）都还能照常鉴权，
+        // 而 refresh token 和 access token 结构一致，既能直接当 Bearer token 用，
+        // 也能换出全新的 access token，所以两个都要送上去。
+        //
+        // 不限平台：凭据作废和设备类型无关，web / 桌面端同样要作废。
         try {
-          // 登出不能为了停用设备把人卡住：Dio 默认 connect/receive 各 30 秒，
-          // 碰上 401 续期重试链路最坏要两三分钟，而两个调用点都没有 loading 遮罩。
-          await _deviceService
-              .deactivateDevice(_resolveDeviceType())
-              .timeout(const Duration(seconds: 5));
+          // 3 秒而不是 5 秒：这两个请求只能串行（登出会把 access token 拉黑，
+          // 先发登出就会让停用设备拿 2201），超时是累加的，而调用点没有 loading 遮罩。
+          // 作废凭据在服务端只是一次 Redis 写，3 秒对能用的网络绰绰有余；
+          // 真遇到 3 秒都不够的网络，上一步的 5 秒也早耗光了。
+          await _apiService.post(
+            '/auth/logout',
+            data: {'refresh_token': refreshToken},
+          ).timeout(const Duration(seconds: 3));
         } catch (e) {
-          // 网络不通或超时都不能阻塞登出。后端另有兜底：下一个账号在这台机器登录、
-          // 并且真正拿到 push_token 时，会把本账号的设备行摘掉。
-          _logger.w('停用设备失败，本地登出继续: $e');
+          // 同样不能阻塞登出。代价是这次的 token 会一直有效到自然过期——
+          // 本地凭据已经清掉，用户无感，但服务端那边确实没作废成功。
+          _logger.w('作废服务端 token 失败，本地登出继续: $e');
         }
       }
 
-      final box = Hive.box(AppConfig.userBox);
       await box.clear();
 
       // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
