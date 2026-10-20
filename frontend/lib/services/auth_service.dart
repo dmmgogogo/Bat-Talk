@@ -53,6 +53,12 @@ class AuthService {
   int _pushReportRetry = 0;
   static const int _pushReportMaxRetry = 3;
 
+  /// 正在登出。登出要先请求后端停用本设备，这期间 Hive 里的 token 还在、
+  /// isLoggedIn() 仍为 true，原生 token 刷新事件一到就会把 push_token 重新写回后端，
+  /// 把 deactivate 的效果抵消掉。按 _pushSession 判断挡不住事件驱动的那条路径
+  /// （它拿不到登出前的 session），所以用一个显式标志。
+  bool _loggingOut = false;
+
   /// 订阅原生侧 token 刷新事件，自动上报后端
   /// 直接使用事件中的 token 注册，不重新请求权限（避免 iOS 死循环）
   void _subscribeTokenRefresh() {
@@ -100,7 +106,7 @@ class AuthService {
 
     _reportingPushToken = true;
     try {
-      while (isLoggedIn()) {
+      while (isLoggedIn() && !_loggingOut) {
         final session = _pushSession;
         final next = _pendingPushToken;
         final nextProvider = _pendingPushProvider;
@@ -144,7 +150,7 @@ class AuthService {
     final attempt = ++_pushReportRetry;
     final session = _pushSession;
     Future<void>.delayed(Duration(seconds: 10 * attempt), () async {
-      if (!isLoggedIn() || session != _pushSession) return;
+      if (!isLoggedIn() || _loggingOut || session != _pushSession) return;
       final token = _pendingPushToken;
       final provider = _pendingPushProvider;
       if (token == null || provider == null || token == _registeredPushToken) {
@@ -317,29 +323,65 @@ class AuthService {
   ///
   /// 密钥按 userId 隔离存储（keysBox / sessionsBox），永不删除。
   /// 切换账号后重新登录会自动读取对应用户的密钥。
-  Future<void> logout() async {
-    // 断开实时连接，避免旧账号消息继续进入
-    WebSocketService().disconnect();
-
-    final box = Hive.box(AppConfig.userBox);
-    await box.clear();
-
-    _pushSession++;
-    _registeredPushToken = null;
-    _pendingPushToken = null;
-    _pendingPushProvider = null;
-    _pushReportRetry = 0;
-
-    // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
-    // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
+  ///
+  /// [notifyServer] 为 true 时先请求后端停用本设备（并清掉 push_token），再清本地数据。
+  /// push_token 是设备级凭据：留在后端的话，本账号的推送会继续投到这台手机，
+  /// 下一个在这台机器上登录的人会在锁屏看到前一个账号的联系人名和消息预览。
+  ///
+  /// 注销账号那条路径要传 false —— 服务端删号时已经停用了全部设备，
+  /// 此时再带着已失效的 token 发请求会触发 401 拦截器跳登录页，和这里的清理撞车。
+  Future<void> logout({bool notifyServer = true}) async {
+    _loggingOut = true;
     try {
-      await Hive.box(AppConfig.messagesBox).clear();
-      await Hive.box(AppConfig.conversationsBox).clear();
-    } catch (e) {
-      _logger.w('清理本地缓存失败: $e');
-    }
+      // 先作废本地推送状态，再发网络请求——顺序是这段的要害。
+      // deactivate 要等网络，这期间 _schedulePushTokenRetry（10/20/30 秒）和
+      // _refreshPushTokenLater 的重投都还活着，它们的守卫比对的是调用时捕获的
+      // _pushSession，先自增才能让它们自己退出；否则一次重投就把 push_token
+      // 原地写回后端，这个方法做的清理全白费。
+      WebSocketService().disconnect();
+      _pushSession++;
+      _registeredPushToken = null;
+      _pendingPushToken = null;
+      _pendingPushProvider = null;
+      _pushReportRetry = 0;
 
-    _logger.i('用户已登出（密钥按用户隔离保留）');
+      // 通知后端停用本设备（并清掉 push_token）。必须在清 Hive 之前发——token 一清就没法鉴权。
+      //
+      // 只在真正会注册设备行的原生平台上发：_resolveDeviceType() 把 web 和桌面端
+      // 都兜底成 'android'，而后端只按 (user_id, device_type) 定位设备，
+      // 于是在 web 上登出会把用户真实 Android 手机那一行的 push_token 抹掉，
+      // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
+      if (notifyServer && !kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+        try {
+          // 登出不能为了停用设备把人卡住：Dio 默认 connect/receive 各 30 秒，
+          // 碰上 401 续期重试链路最坏要两三分钟，而两个调用点都没有 loading 遮罩。
+          await _deviceService
+              .deactivateDevice(_resolveDeviceType())
+              .timeout(const Duration(seconds: 5));
+        } catch (e) {
+          // 网络不通或超时都不能阻塞登出。后端另有兜底：下一个账号在这台机器登录、
+          // 并且真正拿到 push_token 时，会把本账号的设备行摘掉。
+          _logger.w('停用设备失败，本地登出继续: $e');
+        }
+      }
+
+      final box = Hive.box(AppConfig.userBox);
+      await box.clear();
+
+      // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
+      // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
+      try {
+        await Hive.box(AppConfig.messagesBox).clear();
+        await Hive.box(AppConfig.conversationsBox).clear();
+      } catch (e) {
+        _logger.w('清理本地缓存失败: $e');
+      }
+
+      _logger.i('用户已登出（密钥按用户隔离保留）');
+    } finally {
+      // 必须复位，否则下次登录后 push token 一条都上报不出去
+      _loggingOut = false;
+    }
   }
 
   /// 删除账号
@@ -351,8 +393,9 @@ class AuthService {
       );
 
       if (response.data['code'] == 200) {
-        // 删除成功，清除本地数据
-        await logout();
+        // 删除成功，清除本地数据。
+        // 服务端注销时已停用全部设备，不要再发停用请求（token 已失效，会触发 401 跳转）。
+        await logout(notifyServer: false);
         _logger.i('账号已删除');
       } else {
         throw Exception(response.data['msg'] ?? '删除账号失败');
@@ -525,7 +568,7 @@ class AuthService {
   void _refreshPushTokenLater({required String deviceType}) {
     final session = _pushSession;
     Future<void>.delayed(const Duration(seconds: 10), () async {
-      if (!isLoggedIn() || session != _pushSession) return;
+      if (!isLoggedIn() || _loggingOut || session != _pushSession) return;
       try {
         final registration = await _pushTokenService.getRegistration();
         final token = registration?.token;

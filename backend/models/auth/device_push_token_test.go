@@ -1,0 +1,287 @@
+package auth
+
+import (
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/beego/beego/v2/client/orm"
+	_ "github.com/go-sql-driver/mysql"
+)
+
+// 集成测试：推送 token 是设备级凭据，同一时刻只能挂在一个账号名下。
+// 需 TEST_MYSQL_DSN，未设则跳过。
+//
+// 覆盖的核心场景是线上实际发生的那个：A 登出（后端收不到任何通知）、
+// B 在同一台手机登录，此前发给 A 的推送会弹在 B 的锁屏上。
+
+var devicePushTestOnce sync.Once
+
+func setupDeviceTestDB(t *testing.T) orm.Ormer {
+	t.Helper()
+	dsn := os.Getenv("TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("未设置 TEST_MYSQL_DSN，跳过设备推送 token 测试")
+	}
+	// 本文件会 DROP TABLE devices。DSN 完全来自环境变量，万一有人把正式库的
+	// DSN 导进来跑 go test，全站推送凭据就没了。要求库名里带 test 作为机械保证。
+	if !strings.Contains(dsn, "test") {
+		t.Fatalf("TEST_MYSQL_DSN 的库名必须含 test（本测试会 DROP TABLE devices），当前 DSN 不符合")
+	}
+	devicePushTestOnce.Do(func() {
+		if err := orm.RegisterDataBase("default", "mysql", dsn); err != nil {
+			t.Fatalf("注册测试库失败: %v", err)
+		}
+	})
+	o := orm.NewOrm()
+	for _, stmt := range []string{
+		`DROP TABLE IF EXISTS devices`,
+		// (user_id, device_type) 唯一索引：已对正式库只读核对确认存在（重复组数 0）。
+		// 其余列按 ORM tag 和 012 迁移反推——仓库里两份 devices 建表脚本是 PG 方言且互相矛盾，
+		// 没有可直接对照的 MySQL DDL。
+		`CREATE TABLE devices (
+			id BIGINT PRIMARY KEY AUTO_INCREMENT,
+			user_id BIGINT NOT NULL,
+			device_id VARCHAR(100) NOT NULL,
+			device_name VARCHAR(100) NULL,
+			device_type VARCHAR(50) NULL,
+			push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
+			push_token VARCHAR(500) NULL,
+			is_active TINYINT(1) NOT NULL DEFAULT 1,
+			created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL,
+			last_seen_at DATETIME NULL,
+			UNIQUE KEY uk_devices_user_type (user_id, device_type)
+		) ENGINE=InnoDB`,
+	} {
+		if _, err := o.Raw(stmt).Exec(); err != nil {
+			t.Fatalf("建表失败: %v\nSQL: %s", err, stmt)
+		}
+	}
+	return o
+}
+
+// seedDevice 直接插一行活跃设备，模拟"某账号已在某台机器上登录过"
+func seedDevice(t *testing.T, o orm.Ormer, userID int64, deviceType, pushToken string) {
+	t.Helper()
+	_, err := o.Raw(`INSERT INTO devices
+		(user_id, device_id, device_name, device_type, push_provider, push_token, is_active, created_at, updated_at)
+		VALUES (?, 'default-device', 'iPhone', ?, 'apns', ?, 1, NOW(), NOW())`,
+		userID, deviceType, pushToken).Exec()
+	if err != nil {
+		t.Fatalf("插入设备失败: %v", err)
+	}
+}
+
+type deviceRow struct {
+	PushToken string
+	IsActive  bool
+}
+
+func readDevice(t *testing.T, o orm.Ormer, userID int64, deviceType string) deviceRow {
+	t.Helper()
+	var r deviceRow
+	err := o.Raw(`SELECT push_token, is_active FROM devices WHERE user_id = ? AND device_type = ?`,
+		userID, deviceType).QueryRow(&r)
+	if err != nil {
+		t.Fatalf("查设备失败 (user=%d type=%s): %v", userID, deviceType, err)
+	}
+	return r
+}
+
+func countActiveWithToken(t *testing.T, o orm.Ormer, token string) int {
+	t.Helper()
+	var n int
+	if err := o.Raw(`SELECT COUNT(*) FROM devices WHERE push_token = ? AND is_active = 1`, token).
+		QueryRow(&n); err != nil {
+		t.Fatalf("计数失败: %v", err)
+	}
+	return n
+}
+
+// ⚠️ 本次改动唯一的灾难性失败模式：空 token 漏守卫时，Filter("push_token", "")
+// 会命中线上每一台冷启动尚未拿到 token 的设备，把它们全部停用。
+func TestReleasePushToken_EmptyTokenTouchesNothing(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	// 三台设备都还没拿到 token（iOS 冷启动的真实状态）
+	seedDevice(t, o, 100, "ios", "")
+	seedDevice(t, o, 200, "ios", "")
+	seedDevice(t, o, 300, "android", "")
+
+	if err := releasePushTokenFromOtherUsers(999, ""); err != nil {
+		t.Fatalf("空 token 不该报错: %v", err)
+	}
+	for _, c := range []struct {
+		uid int64
+		typ string
+	}{{100, "ios"}, {200, "ios"}, {300, "android"}} {
+		if got := readDevice(t, o, c.uid, c.typ); !got.IsActive {
+			t.Fatalf("user %d 的 %s 设备被误停用", c.uid, c.typ)
+		}
+	}
+
+	// 纯空白串同理（TrimSpace 之后仍是空）
+	if err := releasePushTokenFromOtherUsers(999, "   "); err != nil {
+		t.Fatalf("纯空白 token 不该报错: %v", err)
+	}
+	for _, c := range []struct {
+		uid int64
+		typ string
+	}{{100, "ios"}, {200, "ios"}, {300, "android"}} {
+		if got := readDevice(t, o, c.uid, c.typ); !got.IsActive {
+			t.Fatalf("user %d 的 %s 设备被纯空白 token 误停用", c.uid, c.typ)
+		}
+	}
+}
+
+// 生产历史行的 push_token 是 NULL（012 迁移的 ADD COLUMN 没给 DEFAULT），
+// 而 seedDevice 只能产生空串，所以"无 token"在库里有两种表示。
+// 这条用例把 NULL 那种也钉住：无论释放空 token 还是释放一个真 token，都不能碰到它。
+func TestReleasePushToken_NullTokenRowsUntouched(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	if _, err := o.Raw(`INSERT INTO devices
+		(user_id, device_id, device_name, device_type, push_provider, push_token, is_active, created_at, updated_at)
+		VALUES (100, 'default-device', 'iPhone', 'ios', 'apns', NULL, 1, NOW(), NOW())`).Exec(); err != nil {
+		t.Fatalf("插入 NULL token 设备失败: %v", err)
+	}
+
+	if err := releasePushTokenFromOtherUsers(200, ""); err != nil {
+		t.Fatalf("释放空 token 不该报错: %v", err)
+	}
+	if got := readDevice(t, o, 100, "ios"); !got.IsActive {
+		t.Fatalf("NULL token 的行被空 token 误停用, got %+v", got)
+	}
+
+	if err := releasePushTokenFromOtherUsers(200, "apns-token-REAL"); err != nil {
+		t.Fatalf("释放真 token 不该报错: %v", err)
+	}
+	if got := readDevice(t, o, 100, "ios"); !got.IsActive {
+		t.Fatalf("NULL token 的行被别的 token 误停用, got %+v", got)
+	}
+}
+
+func TestReleasePushToken_ReleasesOtherUserKeepsMine(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	const token = "apns-token-SHARED"
+	seedDevice(t, o, 100, "ios", token)   // 别人的（A）
+	seedDevice(t, o, 200, "ios", token)   // 自己的（B，同一台机器换账号）
+	seedDevice(t, o, 300, "ios", "other") // 不相干的 token
+
+	if err := releasePushTokenFromOtherUsers(200, token); err != nil {
+		t.Fatalf("释放失败: %v", err)
+	}
+
+	// A：停用且 token 清空 —— 发给 A 的推送不再投到这台机器
+	if got := readDevice(t, o, 100, "ios"); got.IsActive || got.PushToken != "" {
+		t.Fatalf("A 的设备应停用且无 token, got %+v", got)
+	}
+	// B：自己的行一个字段都不能动（Exclude user_id）
+	if got := readDevice(t, o, 200, "ios"); !got.IsActive || got.PushToken != token {
+		t.Fatalf("B 自己的设备不该被影响, got %+v", got)
+	}
+	// 不相干的 token 不受影响
+	if got := readDevice(t, o, 300, "ios"); !got.IsActive || got.PushToken != "other" {
+		t.Fatalf("其他 token 的设备不该被影响, got %+v", got)
+	}
+	if n := countActiveWithToken(t, o, token); n != 1 {
+		t.Fatalf("同一个 token 最多只能有 1 台活跃设备, got %d", n)
+	}
+}
+
+// 用户报的现象，端到端复现：A 登录 → A"登出"（后端什么都没收到）→ B 在同一台手机登录
+func TestRegisterDevice_SecondAccountTakesOverToken(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	const token = "apns-token-SAME-PHONE"
+
+	// A 登录并上报 token（走 Insert 分支）
+	if _, err := RegisterOrUpdateDevice(100, "default-device", "iPhone", "ios", "apns", token); err != nil {
+		t.Fatalf("A 注册设备失败: %v", err)
+	}
+	// A 登出：客户端只清本地，后端一无所知，所以这里什么都不做。
+	// B 在同一台手机登录，拿到的是同一个 APNs token（Insert 分支，B 此前没有设备行）
+	if _, err := RegisterOrUpdateDevice(200, "default-device", "iPhone", "ios", "apns", token); err != nil {
+		t.Fatalf("B 注册设备失败: %v", err)
+	}
+
+	if got := readDevice(t, o, 100, "ios"); got.IsActive || got.PushToken != "" {
+		t.Fatalf("A 的设备应被摘掉（否则发给 A 的推送会弹在 B 的锁屏上）, got %+v", got)
+	}
+	if got := readDevice(t, o, 200, "ios"); !got.IsActive || got.PushToken != token {
+		t.Fatalf("B 应持有该 token, got %+v", got)
+	}
+	if n := countActiveWithToken(t, o, token); n != 1 {
+		t.Fatalf("同一个 token 只能有 1 台活跃设备, got %d", n)
+	}
+}
+
+// Update 分支：B 之前登录过（有设备行），再次登录时拿到 A 手上那个 token
+func TestRegisterDevice_UpdateBranchAlsoTakesOver(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	const token = "apns-token-REUSED"
+	seedDevice(t, o, 100, "ios", token) // A 占着
+	seedDevice(t, o, 200, "ios", "")    // B 有行但还没 token（冷启动空注册过）
+
+	if _, err := RegisterOrUpdateDevice(200, "default-device", "iPhone", "ios", "apns", token); err != nil {
+		t.Fatalf("B 更新设备失败: %v", err)
+	}
+
+	if got := readDevice(t, o, 100, "ios"); got.IsActive || got.PushToken != "" {
+		t.Fatalf("A 的设备应被摘掉, got %+v", got)
+	}
+	if got := readDevice(t, o, 200, "ios"); !got.IsActive || got.PushToken != token {
+		t.Fatalf("B 应持有该 token, got %+v", got)
+	}
+}
+
+// iOS 真实链路：先空注册、拿到 APNs token 后走 UpdateDevicePushToken 补传
+func TestUpdateDevicePushToken_AlsoTakesOver(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	const token = "apns-token-LATE-REPORT"
+	seedDevice(t, o, 100, "ios", token) // A 占着
+	seedDevice(t, o, 200, "ios", "")    // B 空注册完成
+
+	if err := UpdateDevicePushToken(200, "ios", "apns", token); err != nil {
+		t.Fatalf("B 补传 token 失败: %v", err)
+	}
+
+	if got := readDevice(t, o, 100, "ios"); got.IsActive || got.PushToken != "" {
+		t.Fatalf("A 的设备应被摘掉, got %+v", got)
+	}
+	if got := readDevice(t, o, 200, "ios"); !got.IsActive || got.PushToken != token {
+		t.Fatalf("B 应持有该 token, got %+v", got)
+	}
+}
+
+// 空注册不能牵连别人：B 冷启动上报空 token 时，A 的设备不该被停用
+func TestRegisterDevice_EmptyTokenDoesNotTouchOthers(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	const token = "apns-token-A-ONLY"
+	seedDevice(t, o, 100, "ios", token)
+
+	if _, err := RegisterOrUpdateDevice(200, "default-device", "iPhone", "ios", "apns", ""); err != nil {
+		t.Fatalf("B 空注册失败: %v", err)
+	}
+
+	if got := readDevice(t, o, 100, "ios"); !got.IsActive || got.PushToken != token {
+		t.Fatalf("B 上报空 token 不该影响 A, got %+v", got)
+	}
+}
+
+func TestDeactivateDevice_ClearsPushToken(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	seedDevice(t, o, 100, "ios", "apns-token-LOGOUT")
+	seedDevice(t, o, 100, "android", "fcm-token-KEEP")
+
+	if err := DeactivateDevice(100, "ios"); err != nil {
+		t.Fatalf("停用设备失败: %v", err)
+	}
+
+	if got := readDevice(t, o, 100, "ios"); got.IsActive || got.PushToken != "" {
+		t.Fatalf("停用后应无 token 且不活跃, got %+v", got)
+	}
+	// 只停指定平台，同账号另一台设备不受影响
+	if got := readDevice(t, o, 100, "android"); !got.IsActive || got.PushToken != "fcm-token-KEEP" {
+		t.Fatalf("另一平台的设备不该被影响, got %+v", got)
+	}
+}

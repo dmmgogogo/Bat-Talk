@@ -445,11 +445,7 @@ func SoftDeleteUser(userID int64) error {
 	// 停用所有设备
 	_, _ = o.QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
-		Update(orm.Params{
-			"is_active":  false,
-			"push_token": "",
-			"updated_at": now,
-		})
+		Update(deactivateDeviceParams(now))
 
 	return nil
 }
@@ -605,6 +601,13 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
 	pushToken = strings.TrimSpace(pushToken)
 
+	// 放在查询设备行之前：Insert（Android 首次登录就拿到 FCM token）和 Update
+	// 两个分支都要覆盖。释放失败就不往下写——宁可本次注册失败让客户端重试，
+	// 也不能让一个 token 同时挂在两个账号上，那会把私聊内容推到别人的锁屏。
+	if err := releasePushTokenFromOtherUsers(userID, pushToken); err != nil {
+		return nil, err
+	}
+
 	device := &Device{}
 	err := o.QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
@@ -730,6 +733,12 @@ func UpdateDevicePushToken(userID int64, deviceType, pushProvider, pushToken str
 		return fmt.Errorf("设备不存在: user_id=%d device_type=%s", userID, deviceType)
 	}
 
+	// iOS 的链路是"先空注册、拿到 APNs token 后再补传"，补传走的就是这个接口，
+	// 所以它和 RegisterOrUpdateDevice 一样是 token 入口，同样要先释放。
+	if err := releasePushTokenFromOtherUsers(userID, pushToken); err != nil {
+		return err
+	}
+
 	params := orm.Params{
 		"push_token":    pushToken,
 		"push_provider": pushProvider,
@@ -777,17 +786,76 @@ func UpdateDeviceLastSeen(userID int64) error {
 	return err
 }
 
-// DeactivateDevice 停用设备（按 user_id + device_type 定位）
+// deactivateDeviceParams 停用设备要写的字段。
+// 停用的同时必须清掉 push_token：只置 is_active=false 会让这行继续留着一份有效的
+// 推送凭据，而"设备行留着有效 token"正是「登出不下线设备」那个 bug 的形态。
+// 三处停用设备的地方共用这里，避免将来加字段时漏掉其中一处。
+func deactivateDeviceParams(now time.Time) orm.Params {
+	return orm.Params{
+		"is_active":  false,
+		"push_token": "",
+		"updated_at": now,
+	}
+}
+
+// releasePushTokenFromOtherUsers 把同一个推送 token 从其他账号名下摘掉。
+//
+// push_token 是物理设备级的凭据（APNs token / 极光 regid），同一时刻只能属于一个登录账号。
+// 用户 A 登出时后端不一定收到通知（客户端被动退出那条路径不通知后端），A 的设备行会留着
+// is_active=true 和有效 token；B 随后在同一台手机登录，同一个 token 就同时挂在 A、B 两行上，
+// 于是发给 A 的推送会弹在 B 的锁屏上，带联系人名和消息预览。所以每个 token 入库前先释放。
+//
+// ⚠️ 覆盖范围有个边界：释放是由"B 上报了非空 token"触发的。B 拒绝通知权限、
+// 或 iOS 冷启动走空注册（要等约 10 秒补传）期间，A 的设备行还在，推送仍会投到这台机器。
+// 客户端登出时主动调 /devices/:type/deactivate 就是为了关掉这段窗口，两者缺一不可。
+//
+// ⚠️ 空 token 必须直接返回：devices 里冷启动尚未拿到 token 的行 push_token 都是空串，
+// 拿空串去匹配会把线上所有这类设备一起停用。
+//
+// 归属校验说明：服务端无法证明某个 token 真的属于发起请求的那台设备，所以这里以
+// 客户端自报的 token 为准。代价是已知他人 token 的人能把对方设备摘掉（对方下次冷启动
+// 重新上报即可恢复）；收益是堵住"推送投到别人锁屏"这条确定会发生的泄露。
+// APNs/FCM token 是不可枚举的随机值，且正常只有持有该设备的人知道，故取后者。
+func releasePushTokenFromOtherUsers(userID int64, pushToken string) error {
+	pushToken = strings.TrimSpace(pushToken)
+	if pushToken == "" {
+		return nil
+	}
+
+	o := orm.NewOrm()
+	qs := o.QueryTable(new(Device).TableName()).
+		Filter("push_token", pushToken).
+		Exclude("user_id", userID)
+
+	// 先查出被摘掉的是谁：日志里有原账号 id，以后排查"我怎么收不到推送了"能直接定位。
+	var previous []*Device
+	if _, err := qs.All(&previous, "UserID", "DeviceType"); err != nil {
+		return err
+	}
+	if len(previous) == 0 {
+		return nil
+	}
+
+	if _, err := qs.Update(deactivateDeviceParams(time.Now())); err != nil {
+		return err
+	}
+
+	for _, d := range previous {
+		logs.Info("[Device] 推送 token 已从 userID=%d 的 %s 设备转移到 userID=%d，原设备停止接收推送",
+			d.UserID, d.DeviceType, userID)
+	}
+	return nil
+}
+
+// DeactivateDevice 停用设备（按 user_id + device_type 定位），并清掉 push_token。
+// 客户端登出时调它，让这台机器立刻停止接收本账号的推送，不必等下一个账号登录。
 func DeactivateDevice(userID int64, deviceType string) error {
 	o := orm.NewOrm()
 
 	_, err := o.QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
 		Filter("device_type", deviceType).
-		Update(orm.Params{
-			"is_active":  false,
-			"updated_at": time.Now(),
-		})
+		Update(deactivateDeviceParams(time.Now()))
 
 	return err
 }
