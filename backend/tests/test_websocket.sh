@@ -20,7 +20,7 @@ NC='\033[0m'
 # ==========================================
 # 1. 创建两个测试用户
 # ==========================================
-echo -e "${YELLOW}[1/3] 创建测试用户...${NC}"
+echo -e "${YELLOW}[1/2] 创建测试用户...${NC}"
 
 # 用户 A
 PHONE_A="138$(date +%s | tail -c 9)"
@@ -65,17 +65,9 @@ echo -e "${GREEN}✅ 用户 B: $USERNAME_B (ID: $USER_ID_B)${NC}"
 echo ""
 
 # ==========================================
-# 2. 检查 WebSocket 服务状态
+# 2. 测试 WebSocket 连接
 # ==========================================
-echo -e "${YELLOW}[2/3] 检查 WebSocket 服务状态...${NC}"
-STATS=$(curl -s "$BASE_URL/ws/stats")
-echo "$STATS" | python3 -m json.tool 2>/dev/null || echo "$STATS"
-echo ""
-
-# ==========================================
-# 3. 测试 WebSocket 连接
-# ==========================================
-echo -e "${YELLOW}[3/3] 测试 WebSocket 连接...${NC}"
+echo -e "${YELLOW}[2/2] 测试 WebSocket 连接...${NC}"
 echo "用户 A 连接: $WS_URL?token=$TOKEN_A"
 echo "用户 B 连接: $WS_URL?token=$TOKEN_B"
 echo ""

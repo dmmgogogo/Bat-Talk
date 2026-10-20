@@ -8,7 +8,6 @@ import (
 	"github.com/beego/beego/v2/server/web"
 	"github.com/gorilla/websocket"
 
-	"secure-chat/conf"
 	ws "secure-chat/services/websocket"
 	"secure-chat/utils"
 )
@@ -97,54 +96,4 @@ func (c *WebSocketController) writeHTTPError(status int, body string) {
 	c.Ctx.ResponseWriter.WriteHeader(status)
 	_, _ = c.Ctx.ResponseWriter.Write([]byte(body))
 	c.StopRun()
-}
-
-// requireAuth 校验统计类 HTTP 端点的 JWT（与 Connect 相同的取 token 逻辑）。
-// 未通过时写出 401 并终止请求，返回 ok=false。
-func (c *WebSocketController) requireAuth() (int64, bool) {
-	token := c.GetString("token")
-	if token == "" {
-		token = c.Ctx.Request.Header.Get("Authorization")
-		token = strings.TrimPrefix(token, "Bearer ")
-	}
-	if token == "" {
-		c.writeHTTPError(http.StatusUnauthorized, "missing token")
-		return 0, false
-	}
-	claims, err := ValidateTokenFully(token)
-	if err != nil {
-		logs.Warn("[WebSocket] Token 验证失败: error=%v", err)
-		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
-		return 0, false
-	}
-	return claims.UserID, true
-}
-
-// Stats 获取 WebSocket 统计信息
-// @Title 获取统计信息
-// @Description 获取 WebSocket 连接统计
-// @Success 200 {object} dto.ApiResponse{data=websocket.ConnectionStats}
-// @router /stats [get]
-func (c *WebSocketController) Stats() {
-	if _, ok := c.requireAuth(); !ok {
-		return
-	}
-	hub := ws.GetHub()
-	if hub == nil {
-		c.Data["json"] = map[string]interface{}{
-			"code": conf.SERVER_ERROR,
-			"msg":  "Hub 未初始化",
-		}
-		c.ServeJSON()
-		return
-	}
-
-	stats := hub.GetStats()
-
-	c.Data["json"] = map[string]interface{}{
-		"code": conf.SUCCESS,
-		"msg":  "success",
-		"data": stats,
-	}
-	c.ServeJSON()
 }

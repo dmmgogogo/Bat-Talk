@@ -77,13 +77,6 @@ func init() {
 			web.NSRouter("/:device_type/deactivate", &api.DeviceController{}, "post:DeactivateDevice"),
 		),
 
-		// WebSocket 路由（Phase 4 - 已实现）
-		// 在线状态只经 /friends/list 的 is_online 和 WS 上下线事件下发（口径见 GetUserIDsAcceptingFriend），
-		// 不提供按 user_id 查在线、列全站在线用户的接口：那会绕过好友口径，任何登录用户都能查任意人（包括拉黑了自己的人）是否在线。
-		web.NSNamespace("/ws",
-			web.NSRouter("/stats", &api.WebSocketController{}, "get:Stats"),
-		),
-
 		// 通话路由
 		web.NSNamespace("/call",
 			web.NSRouter("/turn-credentials", &api.CallController{}, "get:GetTurnCredentials"),
@@ -141,6 +134,10 @@ func init() {
 
 	web.AddNamespace(ns)
 
-	// WebSocket 连接路由（独立路由，不在命名空间内）
+	// WebSocket 连接路由（独立路由，不在命名空间内），/ws 下只有这一个路由。
+	// 在线状态只经 /friends/list 的 is_online 和 WS 上下线事件下发（口径见 GetUserIDsAcceptingFriend），
+	// 不提供按 user_id 查在线、列全站在线用户、全站连接数统计的接口：那会绕过好友口径，任何登录用户都能查
+	// 任意人（包括拉黑了自己的人）是否在线，或盯着全站连接数的加减推断对方何时上下线。
+	// 连接统计只写服务端日志（Hub.statsWorker 每 30 秒一条）。
 	web.Router("/api/v1/ws/connect", &api.WebSocketController{}, "get:Connect")
 }

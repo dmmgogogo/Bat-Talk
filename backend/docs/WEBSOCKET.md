@@ -194,29 +194,6 @@ GET /api/v1/ws/connect?token=JWT_TOKEN
 
 升级到 WebSocket 连接。
 
-### 2. 获取统计信息
-
-```bash
-curl http://localhost:8080/api/v1/ws/stats
-```
-
-响应：
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "total_connections": 10000,
-    "active_connections": 2000,
-    "messages_sent": 1000000,
-    "messages_received": 1000000,
-    "messages_queued": 100,
-    "peak_connections": 10000,
-    "last_updated": 1738582800
-  }
-}
-```
-
 ## 🧪 测试
 
 ### 1. 功能测试
@@ -389,8 +366,8 @@ curl -X POST http://localhost:8080/api/v1/auth/login \
 
 **解决方案**:
 ```bash
-# 查看统计信息
-curl http://localhost:8080/api/v1/ws/stats
+# 查看连接统计（Hub 每 30 秒写一条日志；在后端运行目录下执行，app.log 按天轮转，只含当天）
+grep -F '[WebSocket Hub] 统计' logs/app.log | tail -n 5
 
 # 查看系统资源
 top -pid $(pgrep secure-chat)
