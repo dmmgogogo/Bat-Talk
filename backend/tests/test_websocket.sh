@@ -20,7 +20,7 @@ NC='\033[0m'
 # ==========================================
 # 1. 创建两个测试用户
 # ==========================================
-echo -e "${YELLOW}[1/5] 创建测试用户...${NC}"
+echo -e "${YELLOW}[1/3] 创建测试用户...${NC}"
 
 # 用户 A
 PHONE_A="138$(date +%s | tail -c 9)"
@@ -67,7 +67,7 @@ echo ""
 # ==========================================
 # 2. 检查 WebSocket 服务状态
 # ==========================================
-echo -e "${YELLOW}[2/5] 检查 WebSocket 服务状态...${NC}"
+echo -e "${YELLOW}[2/3] 检查 WebSocket 服务状态...${NC}"
 STATS=$(curl -s "$BASE_URL/ws/stats")
 echo "$STATS" | python3 -m json.tool 2>/dev/null || echo "$STATS"
 echo ""
@@ -75,7 +75,7 @@ echo ""
 # ==========================================
 # 3. 测试 WebSocket 连接
 # ==========================================
-echo -e "${YELLOW}[3/5] 测试 WebSocket 连接...${NC}"
+echo -e "${YELLOW}[3/3] 测试 WebSocket 连接...${NC}"
 echo "用户 A 连接: $WS_URL?token=$TOKEN_A"
 echo "用户 B 连接: $WS_URL?token=$TOKEN_B"
 echo ""
@@ -84,24 +84,6 @@ echo "  - 服务器转发加密消息（不解密）"
 echo "  - 支持实时消息推送"
 echo "  - 支持离线消息队列"
 echo "  - 消息完全端到端加密"
-echo ""
-
-# ==========================================
-# 4. 测试在线状态
-# ==========================================
-echo -e "${YELLOW}[4/5] 测试在线状态查询...${NC}"
-echo "用户 A 是否在线:"
-curl -s "$BASE_URL/ws/check-online/$USER_ID_A" | python3 -m json.tool 2>/dev/null
-echo ""
-echo "用户 B 是否在线:"
-curl -s "$BASE_URL/ws/check-online/$USER_ID_B" | python3 -m json.tool 2>/dev/null
-echo ""
-
-# ==========================================
-# 5. 获取在线用户列表
-# ==========================================
-echo -e "${YELLOW}[5/5] 获取在线用户列表...${NC}"
-curl -s "$BASE_URL/ws/online-users" | python3 -m json.tool 2>/dev/null
 echo ""
 
 echo "=========================================="

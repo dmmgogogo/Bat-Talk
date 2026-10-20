@@ -217,42 +217,6 @@ curl http://localhost:8080/api/v1/ws/stats
 }
 ```
 
-### 3. 检查用户在线状态
-
-```bash
-curl http://localhost:8080/api/v1/ws/check-online/2
-```
-
-响应：
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "user_id": 2,
-    "online": true
-  }
-}
-```
-
-### 4. 获取在线用户列表
-
-```bash
-curl http://localhost:8080/api/v1/ws/online-users
-```
-
-响应：
-```json
-{
-  "code": 200,
-  "msg": "success",
-  "data": {
-    "count": 100,
-    "users": [1, 2, 3, ...]
-  }
-}
-```
-
 ## 🧪 测试
 
 ### 1. 功能测试

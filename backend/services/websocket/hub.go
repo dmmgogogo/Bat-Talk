@@ -688,18 +688,6 @@ func (h *Hub) IsUserOnline(userID int64) bool {
 	return ok && len(devices) > 0
 }
 
-// GetOnlineUsers 获取所有在线用户
-func (h *Hub) GetOnlineUsers() []int64 {
-	h.clientsMu.RLock()
-	defer h.clientsMu.RUnlock()
-
-	users := make([]int64, 0, len(h.clients))
-	for userID := range h.clients {
-		users = append(users, userID)
-	}
-	return users
-}
-
 // GetStats 获取统计信息
 func (h *Hub) GetStats() *ConnectionStats {
 	return &ConnectionStats{

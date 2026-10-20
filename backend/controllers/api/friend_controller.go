@@ -396,27 +396,33 @@ func (c *FriendController) GetFriendList() {
 		c.Error(conf.SERVER_ERROR, "获取好友列表失败")
 		return
 	}
-	lastSeenMap, err := auth.GetUsersLastSeenAt(friendIDs)
+	// 在线状态（last_seen_at、is_online）只给对方那一侧也是 accepted 的好友，口径与 WS 上下线事件的扇出一致
+	// （见 GetUserIDsAcceptingFriend）。拉黑或删除了我的人，其上下线事件本就不推给我，最后在线时间也不能给：
+	// 否则被拉黑方仍能看到拉黑者的精确活动时间，客户端还会把 2 分钟内的 last_seen_at 推算成「在线」。
+	// 查不出可见范围就整个请求失败（与上面查用户信息失败一致）：退回全量返回会泄露；当成全不可见返回也不行，
+	// 客户端会把这份快照当成更新的数据，盖掉已收到的 WS 上下线事件，全部好友显示「最近在线」直到下一次对齐。
+	presenceVisible, err := social.GetUserIDsAcceptingFriend(userID, friendIDs)
+	if err != nil {
+		logs.Error("[FriendController] 查询在线状态可见范围失败: %v", err)
+		c.Error(conf.SERVER_ERROR, "获取好友列表失败")
+		return
+	}
+	// 不可见的人连最后在线时间都不查
+	visibleIDs := make([]int64, 0, len(presenceVisible))
+	for _, id := range friendIDs {
+		if presenceVisible[id] {
+			visibleIDs = append(visibleIDs, id)
+		}
+	}
+	lastSeenMap, err := auth.GetUsersLastSeenAt(visibleIDs)
 	if err != nil {
 		// 非致命：last_seen 缺失不影响列表展示
 		logs.Error("[FriendController] 批量获取最后在线时间失败: %v", err)
 		lastSeenMap = map[int64]*time.Time{}
 	}
 	// is_online 是 WS 实时上下线事件的基线：last_seen_at 只在连上/断开时写，
-	// 区分不了「10 分钟前连上、现在还在线」和「10 分钟前断开」。
-	// 只给对方那一侧也是 accepted 的好友（口径见 GetUserIDsAcceptingFriend），其余不带该字段，
-	// 客户端退回 last_seen_at 推算。
+	// 区分不了「10 分钟前连上、现在还在线」和「10 分钟前断开」。hub 未初始化时不带该字段，客户端退回 last_seen_at 推算。
 	hub := websocket.GetHub()
-	presenceVisible := map[int64]bool{}
-	if hub != nil {
-		visible, err := social.GetUserIDsAcceptingFriend(userID, friendIDs)
-		if err != nil {
-			// 非致命：不带 is_online，客户端退回 last_seen_at 推算
-			logs.Error("[FriendController] 查询在线状态可见范围失败: %v", err)
-		} else {
-			presenceVisible = visible
-		}
-	}
 
 	// 组装返回数据，包含用户信息（含昵称、头像）
 	var result []map[string]interface{}
@@ -432,8 +438,8 @@ func (c *FriendController) GetFriendList() {
 			username, _ = social.GetUsernameByID(friend.FriendID)
 		}
 
-		var lastSeenAt int64
-		if ts, ok := lastSeenMap[friend.FriendID]; ok && ts != nil {
+		var lastSeenAt int64 // 不可见时保持 0，客户端 Friend.fromJson 解析为 null
+		if ts, ok := lastSeenMap[friend.FriendID]; ok && ts != nil && presenceVisible[friend.FriendID] {
 			lastSeenAt = ts.Unix()
 		}
 

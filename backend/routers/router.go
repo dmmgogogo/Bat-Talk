@@ -78,10 +78,10 @@ func init() {
 		),
 
 		// WebSocket 路由（Phase 4 - 已实现）
+		// 在线状态只经 /friends/list 的 is_online 和 WS 上下线事件下发（口径见 GetUserIDsAcceptingFriend），
+		// 不提供按 user_id 查在线、列全站在线用户的接口：那会绕过好友口径，任何登录用户都能查任意人（包括拉黑了自己的人）是否在线。
 		web.NSNamespace("/ws",
 			web.NSRouter("/stats", &api.WebSocketController{}, "get:Stats"),
-			web.NSRouter("/online-users", &api.WebSocketController{}, "get:OnlineUsers"),
-			web.NSRouter("/check-online/:user_id", &api.WebSocketController{}, "get:CheckOnline"),
 		),
 
 		// 通话路由

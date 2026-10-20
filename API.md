@@ -108,7 +108,7 @@
 | GET | `/devices/list` | 设备列表 | ✅ |
 | POST | `/devices/:device_type/deactivate` | 停用设备 | ✅ |
 | GET | `/ws/connect` | 建立 WebSocket（token 走 query 或 Authorization） | ✅ |
-| GET | `/ws/stats` `/ws/online-users` `/ws/check-online/:user_id` | 连接统计/在线用户/在线检查 | ✅ |
+| GET | `/ws/stats` | 连接统计 | ✅ |
 | GET | `/call/turn-credentials` | 获取 TURN 临时凭证 | ✅ |
 | POST | `/call/diag` | 上报通话诊断 | ✅ |
 | POST | `/reports/submit` | 提交举报 | ✅ |
