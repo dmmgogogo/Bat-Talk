@@ -134,9 +134,11 @@ func TestEvictOldestDeviceDecrementsActiveCount(t *testing.T) {
 	}
 }
 
-// TestCleanupStaleConnectionsDecrementsActiveCount 清理超时连接与踢最旧设备同理：
-// 条目直接删除后迟到注销不再计数，活跃数必须在清理时递减。
-func TestCleanupStaleConnectionsDecrementsActiveCount(t *testing.T) {
+// TestCleanupStaleConnectionsHandsOffToUnregister 清理超时连接只关连接、交给 Run 协程走正常注销，不自己删条目：
+// 删条目、减活跃数、通知好友离线都由 unregisterClient 统一完成，上下线事件的时间戳因此只在 Run 协程里按顺序取。
+// 清理若自己删条目再在锁外补发 offline，Run 在间隙处理同一用户的重新注册会先取到更小的 online 时间戳，
+// 好友端会把在线的人显示成离线。
+func TestCleanupStaleConnectionsHandsOffToUnregister(t *testing.T) {
 	h := NewHub(DefaultConfig(), nil, nil)
 
 	stale := newTestClient(t, h, 1, "dev-A")
@@ -152,72 +154,70 @@ func TestCleanupStaleConnectionsDecrementsActiveCount(t *testing.T) {
 
 	h.cleanupStaleConnections()
 
-	if active := atomic.LoadInt64(&h.stats.ActiveConnections); active != 1 {
-		t.Fatalf("清理超时连接后 ActiveConnections 应为 1, got %d", active)
-	}
 	if !stale.IsClosed() {
 		t.Fatalf("超时连接应被关闭")
+	}
+	if fresh.IsClosed() {
+		t.Fatalf("未超时的连接不应被关闭")
+	}
+	if n := len(h.Unregister); n != 1 {
+		t.Fatalf("应只把超时连接交给注销, got %d 个", n)
+	}
+	if got := <-h.Unregister; got != stale {
+		t.Fatalf("交给注销的应是超时的 dev-A")
+	}
+
+	// 模拟 Run 协程处理这次注销：dev-B 仍在线，不是最后一台设备
+	removed, lastDevice := h.removeClient(stale)
+	if !removed || lastDevice {
+		t.Fatalf("应移除 dev-A 且用户仍有设备在线, removed=%v lastDevice=%v", removed, lastDevice)
+	}
+	if active := atomic.LoadInt64(&h.stats.ActiveConnections); active != 1 {
+		t.Fatalf("注销后 ActiveConnections 应为 1, got %d", active)
 	}
 	devices := h.snapshotDevices(1)
 	if len(devices) != 1 || devices[0] != fresh {
 		t.Fatalf("连接表中应只剩 dev-B")
 	}
+
+	// 被清理连接的 ReadPump 退出时还会再投一次注销，必须是空操作
+	if removed, _ := h.removeClient(stale); removed {
+		t.Fatalf("迟到的重复注销不应再移除任何连接")
+	}
+	if active := atomic.LoadInt64(&h.stats.ActiveConnections); active != 1 {
+		t.Fatalf("重复注销不应再递减, got %d", active)
+	}
 }
 
-// TestCleanupStaleConnectionsNotifiesOffline 超时清理掉用户最后一个设备时必须通知好友离线：
-// 条目被直接删除后，迟到的注销会被 removeClient 判为实例不匹配而忽略，unregisterClient 的收尾不会跑。
-// 少这一步，好友端就收不到 offline 事件，列表里一直显示「在线」，直到客户端下一次快照对齐才纠正。
-func TestCleanupStaleConnectionsNotifiesOffline(t *testing.T) {
+// TestCleanupStaleConnectionsLastDeviceGoesOffline 清理掉用户最后一台设备时，交给注销后
+// removeClient 应报告 lastDevice=true——这正是 unregisterClient 通知好友离线的门控。
+// 清理若自己先删了条目，迟到的注销会被判为实例不匹配而忽略，好友端永远收不到 offline。
+func TestCleanupStaleConnectionsLastDeviceGoesOffline(t *testing.T) {
 	h := NewHub(DefaultConfig(), nil, nil)
 
 	stale := newTestClient(t, h, 1, "dev-A")
 	h.addClient(stale)
 
-	// 将心跳时间拨到超时阈值之前
 	stale.mu.Lock()
 	stale.lastPing = time.Now().Add(-3 * h.config.PongWait)
 	stale.mu.Unlock()
 
 	h.cleanupStaleConnections()
 
-	// notifyOnlineStatus 同步取事件时间戳（只有扇出是异步的），取过即说明 offline 事件已发出
-	h.presenceTsMu.Lock()
-	ts := h.lastPresenceTs
-	h.presenceTsMu.Unlock()
+	// 清理本身不改连接表，条目留给注销路径删
+	if !h.IsUserOnline(1) {
+		t.Fatalf("清理不应自己删条目")
+	}
+	if n := len(h.Unregister); n != 1 {
+		t.Fatalf("应把超时连接交给注销, got %d 个", n)
+	}
 
-	if ts == 0 {
-		t.Fatalf("清理掉最后一个设备后应通知好友离线，但没有取过事件时间戳")
+	removed, lastDevice := h.removeClient(<-h.Unregister)
+	if !removed || !lastDevice {
+		t.Fatalf("注销应移除最后一台设备, removed=%v lastDevice=%v", removed, lastDevice)
 	}
 	if h.IsUserOnline(1) {
-		t.Fatalf("超时连接被清理后用户应离线")
-	}
-}
-
-// TestCleanupStaleConnectionsKeepsUserOnlineWithOtherDevice 用户还有别的设备在线时，
-// 清理掉其中一个超时设备不能通知好友离线（口径与 unregisterClient 的 lastDevice 一致）。
-func TestCleanupStaleConnectionsKeepsUserOnlineWithOtherDevice(t *testing.T) {
-	h := NewHub(DefaultConfig(), nil, nil)
-
-	stale := newTestClient(t, h, 1, "dev-A")
-	fresh := newTestClient(t, h, 1, "dev-B")
-	h.addClient(stale)
-	h.addClient(fresh)
-
-	stale.mu.Lock()
-	stale.lastPing = time.Now().Add(-3 * h.config.PongWait)
-	stale.mu.Unlock()
-
-	h.cleanupStaleConnections()
-
-	h.presenceTsMu.Lock()
-	ts := h.lastPresenceTs
-	h.presenceTsMu.Unlock()
-
-	if ts != 0 {
-		t.Fatalf("dev-B 仍在线，不应通知好友离线")
-	}
-	if !h.IsUserOnline(1) {
-		t.Fatalf("dev-B 仍在线，用户应在线")
+		t.Fatalf("最后一台设备注销后用户应离线")
 	}
 }
 
