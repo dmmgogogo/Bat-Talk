@@ -267,6 +267,10 @@ func (h *Hub) snapshotDevices(userID int64) []*Client {
 	return clients
 }
 
+// isBlocked 测试缝：单测替换此变量注入桩，避免依赖真实数据库。
+// 生产路径始终指向 social.IsBlocked，不要在非测试代码中改写。
+var isBlocked = social.IsBlocked
+
 // handleMessage 处理消息（不解密，只转发）
 func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 	// 更新统计
@@ -285,7 +289,7 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 	}
 
 	// 3. 接收方已屏蔽发送方：不转发、不入队、不落库，回执 blocked 并提醒发送方
-	if social.IsBlocked(msg.ToUserID, client.userID) {
+	if isBlocked(msg.ToUserID, client.userID) {
 		client.SendAck(msg.MessageKey, "blocked")
 		client.Send(&WebSocketMessage{
 			Type:      MessageTypeMessageBlocked,
@@ -367,6 +371,18 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 		return
 	}
 
+	// 接收方已屏蔽发起方：来电不转发、不暂存、不推送，按忙线回给发起方（与消息通道的屏蔽口径一致）。
+	// 只拦 call_offer：通话由它发起。其余信令属于一通已经建立的通话——
+	// 屏蔽方主动打给被屏蔽方时，对方回来的 answer / ICE 不能在这里被拦掉。
+	if msg.Type == MessageTypeCallOffer && isBlocked(msg.ToUserID, client.userID) {
+		client.Send(&WebSocketMessage{
+			Type:      MessageTypeCallBusy,
+			ToUserID:  client.userID,
+			Timestamp: msg.Timestamp,
+		})
+		return
+	}
+
 	// 语音呼叫发起时（call_offer）直接通知对方：
 	// 不依赖在线状态判断，避免“假在线”导致漏通知。
 	if msg.Type == MessageTypeCallOffer && h.pushManager != nil && h.pushManager.IsEnabled() {
@@ -439,7 +455,7 @@ func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 
 	} else if msg.Type == MessageTypeCallHangup {
 		// 发起方主动挂断，清理 pending call
-		h.cancelPendingCall(msg.ToUserID)
+		h.cancelPendingCall(msg.ToUserID, client.userID)
 	}
 	// 其他离线信令（answer/ICE/reject 等）直接丢弃
 
@@ -472,12 +488,14 @@ func (h *Hub) expirePendingCall(toUserID int64, callerClient *Client) {
 	}
 }
 
-// cancelPendingCall 取消暂存的来电（发起方挂断）
-func (h *Hub) cancelPendingCall(toUserID int64) {
+// cancelPendingCall 取消暂存的来电（发起方挂断）。
+// 只有这通来电的发起方能取消：暂存按被叫 ID 存，不比对发起方的话，
+// 任何人给离线的被叫发一条 call_hangup 就能取消别人打给他的来电。
+func (h *Hub) cancelPendingCall(toUserID, callerID int64) {
 	h.pendingCallsMu.Lock()
 	defer h.pendingCallsMu.Unlock()
 
-	if pc, exists := h.pendingCalls[toUserID]; exists {
+	if pc, exists := h.pendingCalls[toUserID]; exists && pc.CallerID == callerID {
 		pc.Timer.Stop()
 		delete(h.pendingCalls, toUserID)
 		logs.Info("[WebSocket Hub] 暂存来电已取消: to=%d", toUserID)
@@ -536,7 +554,7 @@ func (h *Hub) pushOfflineMessages(client *Client) {
 
 	var sent int
 	for _, msg := range messages {
-		if social.IsBlocked(client.userID, msg.FromUserID) {
+		if isBlocked(client.userID, msg.FromUserID) {
 			continue
 		}
 		client.Send(msg)
