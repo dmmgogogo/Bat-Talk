@@ -123,8 +123,61 @@ class CallService {
     _logger.i('CallService 已初始化');
   }
 
+  /// 判断一条通话信令该不该处理。服务端对通话信令是纯转发，
+  /// 不校验的话任何人发一条 call_hangup / call_busy / call_reject 都能结束别人正在进行的通话。
+  ///
+  /// 来电 offer 和非通话消息不归这里管（offer 由 [_handleIncomingCall] 自己判断）。
+  /// 其余通话信令必须属于当前这通通话：
+  /// - 带发送方的：发送方必须是当前通话的对端；
+  /// - 不带发送方的：只可能是服务端自己发的忙线 / 振铃，其它类型一律丢弃；
+  /// - 信令和本地都带 call_id 时两者必须相等。
+  ///   客户端回的忙线、服务端发的信令、旧版客户端的信令都可能不带 call_id，缺一侧时不比。
+  static bool shouldHandleCallSignal({
+    required String type,
+    required int? fromUserId,
+    required int? remoteUserId,
+    required String? signalCallId,
+    required String? currentCallId,
+  }) {
+    if (!type.startsWith('call_') || type == WsMessageType.callOffer) {
+      return true;
+    }
+
+    if (fromUserId == null) {
+      if (type != WsMessageType.callBusy && type != WsMessageType.callRinging) {
+        return false;
+      }
+    } else if (fromUserId != remoteUserId) {
+      return false;
+    }
+
+    final theirs = (signalCallId ?? '').trim();
+    final mine = (currentCallId ?? '').trim();
+    if (theirs.isNotEmpty && mine.isNotEmpty && theirs != mine) return false;
+
+    return true;
+  }
+
   /// 处理 WebSocket 中的通话信令
   void _handleWsMessage(WsMessage msg) {
+    if (!shouldHandleCallSignal(
+      type: msg.type,
+      fromUserId: msg.fromUserId,
+      remoteUserId: _remoteUserId,
+      signalCallId: msg.metadata?['call_id']?.toString(),
+      currentCallId: _callId,
+    )) {
+      // 挂断后对端还在路上的 ICE 候选属于正常现象，只记调试日志
+      final note =
+          '[Call] 忽略不属于当前通话的信令: type=${msg.type}, from=${msg.fromUserId}';
+      if (msg.type == WsMessageType.callIce) {
+        _logger.d(note);
+      } else {
+        _logger.w(note);
+      }
+      return;
+    }
+
     switch (msg.type) {
       case WsMessageType.callOffer:
         _handleIncomingCall(msg);
@@ -159,8 +212,9 @@ class CallService {
       return;
     }
 
+    final callId = _newCallId();
     try {
-      _callId = _newCallId();
+      _callId = callId;
       _callInitTime = DateTime.now();
       _remoteUserId = recipientUserId;
       _isOutgoing = true;
@@ -200,6 +254,14 @@ class CallService {
       });
       await _peerConnection!.setLocalDescription(offer);
 
+      // 上面几步都是异步的（取 TURN 凭证、建连接、开麦克风）。期间用户点了挂断的话，
+      // _endCall 执行时这些资源还不存在，没被释放；这里再发 offer，对方会对着一通已取消的电话响铃。
+      if (_callId != callId) {
+        _logger.i('[Call] 准备期间通话已结束，不再发起呼叫');
+        if (_state == CallState.idle) _releaseOrphanedSetup();
+        return;
+      }
+
       // 5. 通过 WebSocket 发送 Offer
       _wsService.sendCallSignal(
         type: WsMessageType.callOffer,
@@ -232,6 +294,12 @@ class CallService {
 
   /// 处理来电
   void _handleIncomingCall(WsMessage msg) {
+    // 来电必须有发送方：没有的话后面回振铃、拒接都无从发起，状态会卡在来电中
+    if (msg.fromUserId == null) {
+      _logger.w('[Call] 忽略没有发送方的来电');
+      return;
+    }
+
     if (_state != CallState.idle) {
       // 忙线
       _wsService.sendCallSignal(
@@ -503,6 +571,10 @@ class CallService {
   }
 
   void _handleBusy(WsMessage msg) {
+    // 忙线是对"我发出的呼叫"的答复，只在呼出、对方振铃阶段有效；
+    // 接通之后再到的忙线（比如上一通残留的暂存来电超时）不能把通话结束掉。
+    if (_state != CallState.outgoing && _state != CallState.ringing) return;
+
     final reason = msg.metadata?['reason'];
     _recordDiag(
       event: 'remote_busy_or_offline',
@@ -519,6 +591,9 @@ class CallService {
   }
 
   void _handleRejected(WsMessage msg) {
+    // 同 _handleBusy：拒接只在呼出、对方振铃阶段有效
+    if (_state != CallState.outgoing && _state != CallState.ringing) return;
+
     _recordDiag(
       event: 'remote_rejected',
       stage: 'signaling',
@@ -856,6 +931,18 @@ class CallService {
       },
     );
     return AppConfig.iceServers;
+  }
+
+  /// 释放"通话已结束之后才建出来"的连接和麦克风，不改状态、不发事件。
+  /// 只在本端空闲时调用：如果用户已经又拨出了一通新的，这些字段可能属于新通话，不能动。
+  void _releaseOrphanedSetup() {
+    _peerConnection?.close();
+    _peerConnection = null;
+    _localStream?.getTracks().forEach((track) => track.stop());
+    _localStream?.dispose();
+    _localStream = null;
+    _pendingRemoteCandidates.clear();
+    _deactivateAudioSession();
   }
 
   void _setState(CallState newState) {
