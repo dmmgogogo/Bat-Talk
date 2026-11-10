@@ -30,6 +30,12 @@ func (c *FriendController) notifyFriendEvent(
 	logLabel string,
 	pushSender func(*push.Manager) error,
 ) {
+	// 对方已屏蔽我：好友事件不通知对方（不走 WS、不入离线队列、不推送）。
+	// 关系本身照常变更，只是被屏蔽的人不能借好友接口给屏蔽方推通知。
+	if social.IsBlocked(toUserID, fromUserID) {
+		return
+	}
+
 	wsDelivered := false
 
 	if hub := websocket.GetHub(); hub != nil {
@@ -110,28 +116,37 @@ func (c *FriendController) SendFriendRequest() {
 	}
 
 	// 发送好友请求
-	friendship, err := social.SendFriendRequest(userID, friendID, req.Message)
+	friendship, created, err := social.SendFriendRequest(userID, friendID, req.Message)
+	if err == social.ErrBlockedByTarget {
+		// 对方已屏蔽我：不建请求、不发通知（与发消息被屏蔽时的口径一致）
+		c.Error(conf.FORBIDDEN, "对方已屏蔽你，无法发送好友请求")
+		return
+	}
 	if err != nil {
 		logs.Error("[FriendController] 发送好友请求失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "发送好友请求失败")
 		return
 	}
 
-	fromUsername, _ := social.GetUsernameByID(userID)
-	c.notifyFriendEvent(
-		friendID,
-		userID,
-		fromUsername,
-		websocket.MessageTypeFriendRequest,
-		map[string]interface{}{
-			"from_username": fromUsername,
-			"message":       req.Message,
-		},
-		"好友请求",
-		func(pm *push.Manager) error {
-			return pm.SendFriendRequestNotification(friendID, userID, fromUsername)
-		},
-	)
+	// 只在这次调用真的建立（或重新发起）了请求时通知对方：
+	// 关系已存在时接口照常返回成功，但不能让重复调用反复给对方推通知。
+	if created {
+		fromUsername, _ := social.GetUsernameByID(userID)
+		c.notifyFriendEvent(
+			friendID,
+			userID,
+			fromUsername,
+			websocket.MessageTypeFriendRequest,
+			map[string]interface{}{
+				"from_username": fromUsername,
+				"message":       req.Message,
+			},
+			"好友请求",
+			func(pm *push.Manager) error {
+				return pm.SendFriendRequestNotification(friendID, userID, fromUsername)
+			},
+		)
+	}
 
 	c.Success(map[string]interface{}{
 		"friendship": friendship,
@@ -163,7 +178,7 @@ func (c *FriendController) AcceptFriendRequest() {
 	}
 
 	// 接受好友请求
-	err := social.AcceptFriendRequest(userID, req.FriendID)
+	changed, err := social.AcceptFriendRequest(userID, req.FriendID)
 	if err == social.ErrFriendRequestNotAcceptable {
 		// 不存在的请求、非 pending、或发起方尝试接受自己发的请求（越权）
 		c.Error(conf.FORBIDDEN, "无法接受该好友请求")
@@ -175,20 +190,23 @@ func (c *FriendController) AcceptFriendRequest() {
 		return
 	}
 
-	acceptorUsername, _ := social.GetUsernameByID(userID)
-	c.notifyFriendEvent(
-		req.FriendID,
-		userID,
-		acceptorUsername,
-		websocket.MessageTypeFriendAccepted,
-		map[string]interface{}{
-			"from_username": acceptorUsername,
-		},
-		"好友接受",
-		func(pm *push.Manager) error {
-			return pm.SendFriendAcceptedNotification(req.FriendID, userID, acceptorUsername)
-		},
-	)
+	// 只在这次调用真的接受了一条请求时通知对方，重复接受不再通知（同 RejectFriendRequest）
+	if changed {
+		acceptorUsername, _ := social.GetUsernameByID(userID)
+		c.notifyFriendEvent(
+			req.FriendID,
+			userID,
+			acceptorUsername,
+			websocket.MessageTypeFriendAccepted,
+			map[string]interface{}{
+				"from_username": acceptorUsername,
+			},
+			"好友接受",
+			func(pm *push.Manager) error {
+				return pm.SendFriendAcceptedNotification(req.FriendID, userID, acceptorUsername)
+			},
+		)
+	}
 
 	c.Success(map[string]interface{}{
 		"msg": "已接受好友请求",
@@ -220,27 +238,36 @@ func (c *FriendController) RejectFriendRequest() {
 	}
 
 	// 拒绝好友请求
-	err := social.RejectFriendRequest(userID, req.FriendID)
+	changed, err := social.RejectFriendRequest(userID, req.FriendID)
+	if err == social.ErrFriendRequestNotRejectable {
+		// 不存在的请求、非 pending、或发起方尝试拒绝自己发的请求
+		c.Error(conf.FORBIDDEN, "无法拒绝该好友请求")
+		return
+	}
 	if err != nil {
 		logs.Error("[FriendController] 拒绝好友请求失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "拒绝好友请求失败")
 		return
 	}
 
-	rejectorUsername, _ := social.GetUsernameByID(userID)
-	c.notifyFriendEvent(
-		req.FriendID,
-		userID,
-		rejectorUsername,
-		websocket.MessageTypeFriendRejected,
-		map[string]interface{}{
-			"from_username": rejectorUsername,
-		},
-		"好友拒绝",
-		func(pm *push.Manager) error {
-			return pm.SendFriendRejectedNotification(req.FriendID, userID, rejectorUsername)
-		},
-	)
+	// 只在这次调用真的拒绝了一条请求时通知对方：重复拒绝不再通知，
+	// 更不能让任何人凭一个 friend_id 就给对方发"好友拒绝"的通知和推送。
+	if changed {
+		rejectorUsername, _ := social.GetUsernameByID(userID)
+		c.notifyFriendEvent(
+			req.FriendID,
+			userID,
+			rejectorUsername,
+			websocket.MessageTypeFriendRejected,
+			map[string]interface{}{
+				"from_username": rejectorUsername,
+			},
+			"好友拒绝",
+			func(pm *push.Manager) error {
+				return pm.SendFriendRejectedNotification(req.FriendID, userID, rejectorUsername)
+			},
+		)
+	}
 
 	c.Success(map[string]interface{}{
 		"msg": "已拒绝好友请求",

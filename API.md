@@ -67,11 +67,11 @@
 ### 好友 `/api/v1/friends`（均需登录）
 | 方法 | 路径 | 功能 |
 |------|------|------|
-| POST | `/friends/request` | 发起好友请求 |
-| POST | `/friends/accept` | 接受（仅被请求方，幂等） |
-| POST | `/friends/reject` | 拒绝 |
-| DELETE | `/friends/delete` | 删除好友 |
-| POST | `/friends/block` `/friends/unblock` | 拉黑 / 解除 |
+| POST | `/friends/request` | 发起好友请求。对方已屏蔽我时返回 403；关系已存在时照常返回成功，但不再通知对方 |
+| POST | `/friends/accept` | 接受（仅被请求方，幂等；重复接受不再通知对方） |
+| POST | `/friends/reject` | 拒绝（仅被请求方、且请求仍待确认，否则 403；幂等，重复拒绝不再通知对方） |
+| DELETE | `/friends/delete` | 删除好友（对方若已屏蔽我，对方的屏蔽保持不变） |
+| POST | `/friends/block` `/friends/unblock` | 拉黑 / 解除。解除只对已拉黑的关系生效，并还原到拉黑前的关系；对方也拉黑着我或已删除我时还原为已删除 |
 | GET | `/friends/list` | 好友列表 |
 | GET | `/friends/requests` | 待处理请求 |
 | GET | `/friends/status` | 与某用户的关系状态 |

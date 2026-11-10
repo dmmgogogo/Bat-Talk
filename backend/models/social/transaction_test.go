@@ -171,7 +171,7 @@ func TestCreateGroup_RollbackOnMemberFailure(t *testing.T) {
 func TestSendFriendRequest_Commit(t *testing.T) {
 	o := setupTxTestDB(t)
 
-	fr, err := SendFriendRequest(1, 2, "hi")
+	fr, _, err := SendFriendRequest(1, 2, "hi")
 	if err != nil {
 		t.Fatalf("SendFriendRequest 应成功, got err=%v", err)
 	}
@@ -194,7 +194,7 @@ func TestSendFriendRequest_RollbackOnReverseFailure(t *testing.T) {
 	execTx(t, o, "ALTER TABLE friendships ADD CONSTRAINT uk_fs_pair UNIQUE (user_id, friend_id)")
 	execTx(t, o, "INSERT INTO friendships (user_id, friend_id, status, initiator_id, message, created_at, updated_at) VALUES (2, 1, 'accepted', 2, '', NOW(), NOW())")
 
-	fr, err := SendFriendRequest(1, 2, "hi")
+	fr, _, err := SendFriendRequest(1, 2, "hi")
 	if err == nil {
 		t.Fatalf("SendFriendRequest 应因反向记录唯一键冲突失败, 但返回 nil error")
 	}

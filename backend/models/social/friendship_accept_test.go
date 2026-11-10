@@ -71,10 +71,10 @@ func TestAcceptFriendRequest_Authorization(t *testing.T) {
 	const initiator, recipient = int64(1), int64(2)
 
 	// ② 发起方不能接受自己发的请求
-	if _, err := SendFriendRequest(initiator, recipient, "hi"); err != nil {
+	if _, _, err := SendFriendRequest(initiator, recipient, "hi"); err != nil {
 		t.Fatalf("发送好友请求失败: %v", err)
 	}
-	if err := AcceptFriendRequest(initiator, recipient); err != ErrFriendRequestNotAcceptable {
+	if _, err := AcceptFriendRequest(initiator, recipient); err != ErrFriendRequestNotAcceptable {
 		t.Fatalf("发起方接受自己请求应返回 ErrFriendRequestNotAcceptable, got %v", err)
 	}
 	if s := statusOf(t, o, recipient, initiator); s != FriendshipPending {
@@ -82,7 +82,7 @@ func TestAcceptFriendRequest_Authorization(t *testing.T) {
 	}
 
 	// ① 被请求方可接受
-	if err := AcceptFriendRequest(recipient, initiator); err != nil {
+	if _, err := AcceptFriendRequest(recipient, initiator); err != nil {
 		t.Fatalf("被请求方接受应成功, got %v", err)
 	}
 	if s := statusOf(t, o, recipient, initiator); s != FriendshipAccepted {
@@ -93,12 +93,12 @@ func TestAcceptFriendRequest_Authorization(t *testing.T) {
 	}
 
 	// ③ 被请求方重复接受（已 accepted）：幂等成功，不报错（双击/网络重试）
-	if err := AcceptFriendRequest(recipient, initiator); err != nil {
+	if _, err := AcceptFriendRequest(recipient, initiator); err != nil {
 		t.Fatalf("被请求方重复接受应幂等成功, got %v", err)
 	}
 
 	// ④ 发起方对已 accepted 关系接受：仍被拒（幂等只对接收方成立）
-	if err := AcceptFriendRequest(initiator, recipient); err != ErrFriendRequestNotAcceptable {
+	if _, err := AcceptFriendRequest(initiator, recipient); err != ErrFriendRequestNotAcceptable {
 		t.Fatalf("发起方接受已 accepted 关系应返回 ErrFriendRequestNotAcceptable, got %v", err)
 	}
 }

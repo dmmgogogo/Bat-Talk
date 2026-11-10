@@ -11,10 +11,10 @@ import "testing"
 
 func makeFriends(t *testing.T, a, b int64) {
 	t.Helper()
-	if _, err := SendFriendRequest(a, b, ""); err != nil {
+	if _, _, err := SendFriendRequest(a, b, ""); err != nil {
 		t.Fatalf("发送好友请求失败: %d→%d err=%v", a, b, err)
 	}
-	if err := AcceptFriendRequest(b, a); err != nil {
+	if _, err := AcceptFriendRequest(b, a); err != nil {
 		t.Fatalf("接受好友请求失败: %d←%d err=%v", b, a, err)
 	}
 }
@@ -44,7 +44,7 @@ func TestGetUserIDsAcceptingFriend(t *testing.T) {
 	if err := DeleteFriend(me, deleted); err != nil {
 		t.Fatalf("删除好友失败: %v", err)
 	}
-	if _, err := SendFriendRequest(me, pending, ""); err != nil {
+	if _, _, err := SendFriendRequest(me, pending, ""); err != nil {
 		t.Fatalf("发送好友请求失败: %v", err)
 	}
 

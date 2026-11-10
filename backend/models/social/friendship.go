@@ -13,6 +13,12 @@ import (
 // 记录不存在、状态非 pending，或当前用户不是被请求方（发起方不能接受自己发的请求）。
 var ErrFriendRequestNotAcceptable = errors.New("好友请求不存在或无权接受")
 
+// ErrFriendRequestNotRejectable 没有可拒绝的好友请求：不存在、不是 pending，或发起方想拒绝自己发出的请求
+var ErrFriendRequestNotRejectable = errors.New("好友请求不存在或无权拒绝")
+
+// ErrBlockedByTarget 对方已屏蔽当前用户，不能向对方发好友请求
+var ErrBlockedByTarget = errors.New("对方已屏蔽你")
+
 // FriendshipStatus 好友状态
 type FriendshipStatus string
 
@@ -49,9 +55,18 @@ func init() {
 // 业务方法
 // ==========================================
 
-// SendFriendRequest 发送好友请求
-func SendFriendRequest(userID, friendID int64, message string) (*Friendship, error) {
+// SendFriendRequest 发送好友请求。
+// 返回值 created 表示这次调用是否真的建立（或重新发起）了一条请求：
+// 关系已存在而没有任何改动时为 false，调用方据此不再通知对方，避免重复调用反复推通知。
+func SendFriendRequest(userID, friendID int64, message string) (*Friendship, bool, error) {
 	o := orm.NewOrm()
+
+	// 对方已屏蔽我：不建请求、不改任何一行，调用方据此不发通知。
+	// 不拦的话，被屏蔽的人可以靠反复发请求给屏蔽方推通知，
+	// 下面"重新发送请求"那条分支还会把对方的屏蔽行改回 pending，等于替对方解除了屏蔽。
+	if IsBlocked(friendID, userID) {
+		return nil, false, ErrBlockedByTarget
+	}
 
 	// 检查是否已存在好友关系
 	existing := &Friendship{}
@@ -74,10 +89,11 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 					logs.Error("[Friendship] 更新好友请求失败: error=%v", err)
 					return err
 				}
-				// 同时更新反向记录
+				// 同时更新反向记录（对方的屏蔽行只能由对方自己改，见 DeleteFriend 的说明）
 				if _, err := txOrm.QueryTable(new(Friendship)).
 					Filter("user_id", friendID).
 					Filter("friend_id", userID).
+					Exclude("status", FriendshipBlocked).
 					Update(orm.Params{
 						"status":       FriendshipPending,
 						"initiator_id": userID,
@@ -89,13 +105,13 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 				return nil
 			})
 			if txErr != nil {
-				return nil, txErr
+				return nil, false, txErr
 			}
 
-			return existing, nil
+			return existing, true, nil
 		}
 		logs.Warn("[Friendship] 好友关系已存在: user=%d, friend=%d, status=%s", userID, friendID, existing.Status)
-		return existing, nil
+		return existing, false, nil
 	}
 
 	// 创建双向好友关系（一方为 pending，另一方也为 pending）
@@ -128,18 +144,21 @@ func SendFriendRequest(userID, friendID int64, message string) (*Friendship, err
 		return nil
 	})
 	if txErr != nil {
-		return nil, txErr
+		return nil, false, txErr
 	}
 
 	logs.Info("[Friendship] 好友请求已发送: user=%d → friend=%d", userID, friendID)
-	return friendship1, nil
+	return friendship1, true, nil
 }
 
 // AcceptFriendRequest 接受好友请求。
 // userID 为当前登录用户（应为被请求方），friendID 为发起方。
 // 越权校验：必须存在 (user_id=userID, friend_id=friendID, status=pending) 且当前用户不是发起方，
 // 否则拒绝（防止发起方自我批准、或对非 pending 关系重复置为 accepted）。
-func AcceptFriendRequest(userID, friendID int64) error {
+//
+// 返回值 changed 表示这次调用是否真的把请求从 pending 改成了 accepted。
+// 调用方只在 changed 为 true 时通知对方，重复接受（双击/网络重试）幂等成功但不再通知。
+func AcceptFriendRequest(userID, friendID int64) (bool, error) {
 	o := orm.NewOrm()
 
 	// 校验当前用户是被请求方且请求处于 pending
@@ -149,105 +168,146 @@ func AcceptFriendRequest(userID, friendID int64) error {
 		Filter("friend_id", friendID).
 		One(record)
 	if err == orm.ErrNoRows {
-		return ErrFriendRequestNotAcceptable
+		return false, ErrFriendRequestNotAcceptable
 	}
 	if err != nil {
 		logs.Error("[Friendship] 查询好友请求失败: error=%v", err)
-		return err
+		return false, err
 	}
 	if record.Status == FriendshipAccepted && record.InitiatorID != userID {
 		// 已是好友且当前用户为接收方：幂等成功（双击/网络重试后重复接受），不报错
-		return nil
+		return false, nil
 	}
 	if record.Status != FriendshipPending || record.InitiatorID == userID {
 		// 非 pending（如被拒/拉黑），或发起方尝试接受自己发的请求 → 拒绝
-		return ErrFriendRequestNotAcceptable
+		return false, ErrFriendRequestNotAcceptable
 	}
 
-	// 更新双方状态为 accepted
-	_, err = o.QueryTable(new(Friendship)).
-		Filter("user_id", userID).
-		Filter("friend_id", friendID).
-		Update(orm.Params{
-			"status": FriendshipAccepted,
-		})
-
+	changed, err := transitionPendingRequest(o, userID, friendID, FriendshipAccepted)
 	if err != nil {
 		logs.Error("[Friendship] 接受好友请求失败: error=%v", err)
-		return err
+		return false, err
 	}
-
-	_, err = o.QueryTable(new(Friendship)).
-		Filter("user_id", friendID).
-		Filter("friend_id", userID).
-		Update(orm.Params{
-			"status": FriendshipAccepted,
-		})
-
-	if err != nil {
-		logs.Error("[Friendship] 更新反向好友状态失败: error=%v", err)
-		return err
+	if changed {
+		logs.Info("[Friendship] 好友请求已接受: user=%d ↔ friend=%d", userID, friendID)
 	}
-
-	logs.Info("[Friendship] 好友请求已接受: user=%d ↔ friend=%d", userID, friendID)
-	return nil
+	return changed, nil
 }
 
-// RejectFriendRequest 拒绝好友请求
-func RejectFriendRequest(userID, friendID int64) error {
+// RejectFriendRequest 拒绝好友请求。
+// userID 为当前登录用户（应为被请求方），friendID 为发起方。
+// 只有"对方发给我、且仍是 pending"的请求能拒绝，其余一律返回 ErrFriendRequestNotRejectable：
+// 不校验的话，这个接口能把任意状态的关系（包括对方对我的屏蔽）改成 rejected。
+//
+// 返回值 changed 表示这次调用是否真的把请求从 pending 改成了 rejected。
+// 调用方只在 changed 为 true 时通知对方，重复拒绝（双击/网络重试）幂等成功但不再通知。
+func RejectFriendRequest(userID, friendID int64) (bool, error) {
 	o := orm.NewOrm()
 
-	// 更新双方状态为 rejected（保留记录，方便双方查看）
-	_, err := o.QueryTable(new(Friendship)).
+	record := &Friendship{}
+	err := o.QueryTable(new(Friendship)).
 		Filter("user_id", userID).
 		Filter("friend_id", friendID).
-		Update(orm.Params{
-			"status": FriendshipRejected,
-		})
+		One(record)
+	if err == orm.ErrNoRows {
+		return false, ErrFriendRequestNotRejectable
+	}
+	if err != nil {
+		logs.Error("[Friendship] 查询好友请求失败: error=%v", err)
+		return false, err
+	}
+	if record.Status == FriendshipRejected && record.InitiatorID != userID {
+		return false, nil
+	}
+	if record.Status != FriendshipPending || record.InitiatorID == userID {
+		return false, ErrFriendRequestNotRejectable
+	}
 
+	// 双方都改成 rejected（保留记录，方便双方查看）
+	changed, err := transitionPendingRequest(o, userID, friendID, FriendshipRejected)
 	if err != nil {
 		logs.Error("[Friendship] 拒绝好友请求失败: error=%v", err)
+		return false, err
+	}
+	if changed {
+		logs.Info("[Friendship] 好友请求已拒绝: user=%d → friend=%d", userID, friendID)
+	}
+	return changed, nil
+}
+
+// transitionPendingRequest 把一条仍是 pending 的好友请求改成 to（accepted / rejected），接受和拒绝共用。
+// userID 是被请求方，friendID 是发起方。两条更新在一个事务里，任一失败整体回滚：
+// 只改成一侧的话，重试会命中调用方的幂等分支直接返回，对方那一行就永远停在 pending。
+//
+// 两条都只改仍是 pending 的行：
+//   - 自己这一行已经不是 pending（并发的重复请求、或另一台设备先点了接受 / 拒绝）时什么都不改，
+//     返回 false，调用方据此不重复通知，也不会覆盖刚定下来的结果；
+//   - 对方那一行若是 blocked（对方发出请求后又把我屏蔽了）保持不动，见 DeleteFriend 的说明。
+func transitionPendingRequest(o orm.Ormer, userID, friendID int64, to FriendshipStatus) (bool, error) {
+	changed := false
+	txErr := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		num, err := txOrm.QueryTable(new(Friendship)).
+			Filter("user_id", userID).
+			Filter("friend_id", friendID).
+			Filter("status", FriendshipPending).
+			Update(orm.Params{
+				"status": to,
+			})
+		if err != nil {
+			return err
+		}
+		if num == 0 {
+			return nil
+		}
+		changed = true
+
+		_, err = txOrm.QueryTable(new(Friendship)).
+			Filter("user_id", friendID).
+			Filter("friend_id", userID).
+			Filter("status", FriendshipPending).
+			Update(orm.Params{
+				"status": to,
+			})
 		return err
+	})
+	if txErr != nil {
+		return false, txErr
 	}
-
-	_, err = o.QueryTable(new(Friendship)).
-		Filter("user_id", friendID).
-		Filter("friend_id", userID).
-		Update(orm.Params{
-			"status": FriendshipRejected,
-		})
-
-	if err != nil {
-		logs.Error("[Friendship] 更新反向拒绝状态失败: error=%v", err)
-	}
-
-	logs.Info("[Friendship] 好友请求已拒绝: user=%d → friend=%d", userID, friendID)
-	return nil
+	return changed, nil
 }
 
 // DeleteFriend 删除好友
 func DeleteFriend(userID, friendID int64) error {
 	o := orm.NewOrm()
 
-	// 更新双方状态为 deleted
-	_, err := o.QueryTable(new(Friendship)).
-		Filter("user_id", userID).
-		Filter("friend_id", friendID).
-		Update(orm.Params{
-			"status": FriendshipDeleted,
-		})
+	// 更新双方状态为 deleted。两条更新用事务包裹，任一失败整体回滚，
+	// 避免只删了一侧：自己这边已删除，对方的好友列表里却还留着。
+	txErr := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+		if _, err := txOrm.QueryTable(new(Friendship)).
+			Filter("user_id", userID).
+			Filter("friend_id", friendID).
+			Update(orm.Params{
+				"status": FriendshipDeleted,
+			}); err != nil {
+			return err
+		}
 
-	if err != nil {
-		logs.Error("[Friendship] 删除好友失败: error=%v", err)
+		// 对方那一行若是 blocked 就不动：屏蔽是对方单方面的设置，只能由对方自己解除。
+		// 改写它的话，被屏蔽的人删一次好友就把对方的屏蔽抹掉了，之后又能给对方发消息。
+		// 发请求、接受、拒绝这几处更新对方那一行时同理。
+		_, err := txOrm.QueryTable(new(Friendship)).
+			Filter("user_id", friendID).
+			Filter("friend_id", userID).
+			Exclude("status", FriendshipBlocked).
+			Update(orm.Params{
+				"status": FriendshipDeleted,
+			})
 		return err
+	})
+	if txErr != nil {
+		logs.Error("[Friendship] 删除好友失败: error=%v", txErr)
+		return txErr
 	}
-
-	_, err = o.QueryTable(new(Friendship)).
-		Filter("user_id", friendID).
-		Filter("friend_id", userID).
-		Update(orm.Params{
-			"status": FriendshipDeleted,
-		})
 
 	logs.Info("[Friendship] 好友已删除: user=%d ✗ friend=%d", userID, friendID)
 	return nil
@@ -282,20 +342,47 @@ func IsBlocked(userID, friendID int64) bool {
 		Filter("status", FriendshipBlocked).
 		Count()
 	if err != nil {
+		// 查询失败按"未屏蔽"放行（与消息通道一贯的口径一致），但必须留日志：这期间屏蔽是失效的
+		logs.Error("[Friendship] 查询屏蔽状态失败，按未屏蔽放行: user=%d friend=%d error=%v", userID, friendID, err)
 		return false
 	}
 	return n > 0
 }
 
-// UnblockFriend 取消屏蔽好友
+// UnblockFriend 取消屏蔽好友。
+// 只对自己这一行处于 blocked 时生效，并还原到屏蔽前的关系，而不是一律置为 accepted：
+// 否则只要和对方有过任何关系行（比如刚发出一条还没被接受的请求），调一次本接口
+// 就能把自己这一侧变成"已是好友"。
+// 屏蔽前的关系从对方那一行读：两行在非屏蔽状态下总是成对变化。
+// 对方那一行是 deleted / blocked、或根本没有时，无从证明双方曾是好友，按最保守的 deleted 处理：
+// 对方也屏蔽着我时若默认还原成 accepted，双方各自"屏蔽再取消"一轮，就能在没人接受过请求的情况下变成好友。
+// 代价是互相屏蔽的好友都取消屏蔽后要重新加一次。
 func UnblockFriend(userID, friendID int64) error {
 	o := orm.NewOrm()
 
-	_, err := o.QueryTable(new(Friendship)).
+	restored := FriendshipDeleted
+	peer := &Friendship{}
+	err := o.QueryTable(new(Friendship)).
+		Filter("user_id", friendID).
+		Filter("friend_id", userID).
+		One(peer)
+	if err != nil && err != orm.ErrNoRows {
+		logs.Error("[Friendship] 查询对方一侧的好友关系失败: error=%v", err)
+		return err
+	}
+	if err == nil {
+		switch peer.Status {
+		case FriendshipAccepted, FriendshipPending, FriendshipRejected:
+			restored = peer.Status
+		}
+	}
+
+	_, err = o.QueryTable(new(Friendship)).
 		Filter("user_id", userID).
 		Filter("friend_id", friendID).
+		Filter("status", FriendshipBlocked).
 		Update(orm.Params{
-			"status": FriendshipAccepted,
+			"status": restored,
 		})
 
 	if err != nil {
