@@ -156,3 +156,29 @@ func TestGenerateTokenCarriesTokenVersion(t *testing.T) {
 		t.Errorf("TokenVersion 应为 3，实际 %d", parsed.TokenVersion)
 	}
 }
+
+// TestParseToken_RejectsNonPositiveUserID 登录 token 必须指向真实用户：
+// 即使用同一把密钥签出、未过期，user_id 为 0 或负数的 token 也必须拒绝，
+// 否则声明里没有 user_id 的其它 JWT 会被当成「用户 0」通过鉴权。
+func TestParseToken_RejectsNonPositiveUserID(t *testing.T) {
+	InitJWTSecretForTest(t)
+
+	for _, userID := range []int64{0, -1} {
+		token, err := GenerateToken(userID, "default-device", 0)
+		if err != nil {
+			t.Fatalf("GenerateToken(%d) 失败: %v", userID, err)
+		}
+		if claims, err := ParseToken(token); err == nil {
+			t.Fatalf("user_id=%d 的 token 必须被拒绝，实际解析出 claims=%+v", userID, claims)
+		}
+	}
+
+	// 对照：正数 user_id 照常通过
+	token, err := GenerateToken(1, "default-device", 0)
+	if err != nil {
+		t.Fatalf("GenerateToken(1) 失败: %v", err)
+	}
+	if _, err := ParseToken(token); err != nil {
+		t.Fatalf("user_id=1 的 token 应正常解析，实际: %v", err)
+	}
+}

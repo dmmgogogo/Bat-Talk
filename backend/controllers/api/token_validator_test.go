@@ -126,3 +126,42 @@ func TestValidateTokenFully_LegacyTokenZeroVersion(t *testing.T) {
 		t.Fatal("老 token 应返回 tv=0 的 claims")
 	}
 }
+
+// TestValidateTokenFully_RejectsMathToken 口算题接口免登录，它签出的 token 不能通过登录鉴权。
+// 桩故意返回错误：用户 0 在库里查不到行，走的正是"查询失败保守放行"分支，
+// 所以必须在解析阶段就拒绝，不能指望 token_version 比对来挡。
+func TestValidateTokenFully_RejectsMathToken(t *testing.T) {
+	initTokenValidatorDeps(t)
+	queried := false
+	stubTokenVersion(t, func(userID int64) (int, error) {
+		queried = true
+		return 0, errors.New("模拟查不到用户行")
+	})
+
+	mathToken, err := utils.SignMathToken(7, "+12025550100")
+	if err != nil {
+		t.Fatalf("SignMathToken 失败: %v", err)
+	}
+
+	claims, err := ValidateTokenFully(mathToken)
+	if err == nil {
+		t.Fatalf("口算 token 不应通过登录鉴权，实际返回 claims=%+v", claims)
+	}
+	if queried {
+		t.Error("口算 token 应在解析阶段被拒绝，不应走到 token_version 查询")
+	}
+}
+
+// TestValidateTokenFully_RejectsZeroUserToken user_id 为 0 的 token 即使签名有效也不能放行，
+// 同样不能依赖 token_version 查询（查不到行时是保守放行）。
+func TestValidateTokenFully_RejectsZeroUserToken(t *testing.T) {
+	initTokenValidatorDeps(t)
+	stubTokenVersion(t, func(userID int64) (int, error) {
+		return 0, errors.New("模拟查不到用户行")
+	})
+
+	claims, err := ValidateTokenFully(newTestToken(t, 0, 0))
+	if err == nil {
+		t.Fatalf("user_id=0 的 token 不应通过鉴权，实际返回 claims=%+v", claims)
+	}
+}

@@ -55,11 +55,27 @@ func GenerateMathChallenge() (problem string, answer int) {
 	return problem, answer
 }
 
+// mathTokenKey 口算验证 token 的专用签名密钥，从 jwtSecret 派生，和登录 token 的密钥不是同一把。
+// 口算题接口免登录，签出的 token 若和登录 token 同钥，就能通过 ParseToken 的验签。
+// 每次按当前 jwtSecret 现算、不缓存：密钥在启动时才加载，测试也会直接改写 jwtSecret。
+func mathTokenKey() ([]byte, error) {
+	if len(jwtSecret) == 0 {
+		return nil, errors.New("jwt secret not initialized")
+	}
+	m := hmac.New(sha256.New, jwtSecret)
+	m.Write([]byte("math-challenge-token-key|v1"))
+	return m.Sum(nil), nil
+}
+
 // SignMathToken 签发口算验证 token。
 // token 里不放答案本身（JWT 载荷只是 base64，前端解码就能看到），只放
 // HMAC(密钥, 随机数|手机号|答案)：服务端用提交的答案重算比对，脚本无法从 token 读出答案；
 // 同时把 token 绑定到申请它的手机号，不能拿去给别的号用。
 func SignMathToken(answer int, phone string) (string, error) {
+	key, err := mathTokenKey()
+	if err != nil {
+		return "", err
+	}
 	nonce := make([]byte, 16)
 	if _, err := crand.Read(nonce); err != nil {
 		return "", err
@@ -74,7 +90,7 @@ func SignMathToken(answer int, phone string) (string, error) {
 		},
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtSecret)
+	return token.SignedString(key)
 }
 
 // ErrMathAnswerWrong 口算答案错误（token 本身有效）。
@@ -87,7 +103,7 @@ func VerifyMathAnswer(tokenString, phone string, answer int) error {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, errors.New("unexpected signing method")
 		}
-		return jwtSecret, nil
+		return mathTokenKey()
 	})
 	if err != nil {
 		return err

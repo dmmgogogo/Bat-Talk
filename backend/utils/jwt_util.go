@@ -115,6 +115,11 @@ func ParseToken(tokenString string) (*Claims, error) {
 	}
 
 	if claims, ok := token.Claims.(*Claims); ok && token.Valid {
+		// 登录 token 必须指向一个真实用户。用同一把密钥签出的其它形状的 JWT（声明里没有 user_id）
+		// 反序列化后 UserID 为 0，这里不拒绝的话会被当成「用户 0」通过鉴权。
+		if claims.UserID <= 0 {
+			return nil, errors.New("invalid token: missing user id")
+		}
 		return claims, nil
 	}
 
