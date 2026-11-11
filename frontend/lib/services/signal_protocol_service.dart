@@ -31,6 +31,21 @@ Future<List<Map<String, String>>> _generatePreKeyPairsInBackground(
   return results;
 }
 
+/// 本机没有当前账号的身份密钥对（X25519）。
+///
+/// 加解密和 ECDH 路径只读本机已有的密钥，读不到就抛这个异常，绝不当场生成：
+/// 换新手机登录后如果在解密时悄悄生成一把新钥，之后就没法再从旧手机迁移密钥了。
+/// 新密钥只在 [SignalProtocolService.initializeKeys] 里生成。
+class NoIdentityKeyException implements Exception {
+  final int? userId;
+
+  const NoIdentityKeyException({this.userId});
+
+  @override
+  // 发送失败提示条会直接拼接 toString()，这里不带 userId，用中性短句
+  String toString() => 'No identity key on this device';
+}
+
 /// 端到端加密服务
 /// 使用 X25519 ECDH + HKDF + AES-256-GCM
 ///
@@ -83,7 +98,13 @@ class SignalProtocolService {
   /// 初始化密钥（生成 X25519 密钥对并上传公钥到服务器）
   Future<void> initializeKeys({required String deviceId}) async {
     try {
-      final keyPair = await _getOrCreateKeyPair();
+      // 新密钥只在这里生成；加解密路径一律用 loadKeyPair()，无钥时抛异常
+      SimpleKeyPair keyPair;
+      try {
+        keyPair = await loadKeyPair();
+      } on NoIdentityKeyException {
+        keyPair = await _createAndSaveKeyPair();
+      }
       final publicKey = await keyPair.extractPublicKey();
 
       // 清除当前用户的 session key 缓存
@@ -490,7 +511,7 @@ class SignalProtocolService {
       int contactUserId, String contactDeviceId) async {
     try {
       // 获取我的 X25519 密钥对（私钥只存在本地）
-      final myKeyPair = await _getOrCreateKeyPair();
+      final myKeyPair = await loadKeyPair();
 
       // 获取对方的 X25519 公钥（从服务器获取，公钥可安全传输）
       final bundle = await _keyService.getPreKeyBundle(
@@ -534,7 +555,7 @@ class SignalProtocolService {
   /// 执行 ECDH 并返回双方指纹（加密时使用）
   Future<_ECDHResult> _performECDHWithFingerprints(
       int contactUserId, String contactDeviceId) async {
-    final myKeyPair = await _getOrCreateKeyPair();
+    final myKeyPair = await loadKeyPair();
     final myPublicKey = await myKeyPair.extractPublicKey();
     final myFingerprint = _computeFingerprint(myPublicKey.bytes);
 
@@ -577,7 +598,7 @@ class SignalProtocolService {
   /// 按指纹执行 ECDH（解密历史消息时使用）
   Future<Uint8List> _performECDHByFingerprint(
       int contactUserId, String contactDeviceId, String fingerprint) async {
-    final myKeyPair = await _getOrCreateKeyPair();
+    final myKeyPair = await loadKeyPair();
 
     // 先尝试当前公钥
     try {
@@ -632,7 +653,7 @@ class SignalProtocolService {
 
   /// 获取我的当前密钥指纹
   Future<String> _getMyKeyFingerprint() async {
-    final keyPair = await _getOrCreateKeyPair();
+    final keyPair = await loadKeyPair();
     final publicKey = await keyPair.extractPublicKey();
     return _computeFingerprint(publicKey.bytes);
   }
@@ -740,10 +761,15 @@ class SignalProtocolService {
 
   // ============= X25519 密钥对管理 =============
 
-  /// 获取或创建 X25519 密钥对
+  /// 读取本机的 X25519 密钥对（只读，不生成）
   /// 私钥只存在本地 Hive，永远不上传
   /// 密钥按 userId 隔离存储，不同账号拥有独立的密钥对
-  Future<SimpleKeyPair> _getOrCreateKeyPair() async {
+  ///
+  /// 本机无钥时抛 [NoIdentityKeyException]。
+  ///
+  /// 返回的是服务内部缓存的对象，调用方不得 destroy() 或修改；
+  /// 需要私钥字节请复制后自行清理。
+  Future<SimpleKeyPair> loadKeyPair() async {
     if (_cachedKeyPair != null) return _cachedKeyPair!;
 
     final box = Hive.box(AppConfig.keysBox);
@@ -766,6 +792,17 @@ class SignalProtocolService {
       return _cachedKeyPair!;
     }
 
+    throw NoIdentityKeyException(userId: _userId);
+  }
+
+  /// 生成新的 X25519 密钥对并保存到本机
+  /// 只能由 [initializeKeys] 调用，加解密路径不得生成密钥
+  Future<SimpleKeyPair> _createAndSaveKeyPair() async {
+    final box = Hive.box(AppConfig.keysBox);
+    final prefixedKey = '${_keyPrefix}local_keypair';
+    // 生成和写盘中间有 await，期间可能已切换账号；只有账号没变才写缓存
+    final ownerUserId = _userId;
+
     _logger.w('本地无 X25519 密钥对 (user=$_userId)，生成新的');
     final keyPair = await _x25519.newKeyPair();
     final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
@@ -780,7 +817,7 @@ class SignalProtocolService {
 
     _logger.i(
         '已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
-    _cachedKeyPair = keyPair;
+    if (_userId == ownerUserId) _cachedKeyPair = keyPair;
     return keyPair;
   }
 
