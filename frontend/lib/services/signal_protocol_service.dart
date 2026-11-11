@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -69,6 +70,10 @@ class SignalProtocolService {
   /// 内存缓存的密钥对，避免每次解密都从 Hive 读取
   SimpleKeyPair? _cachedKeyPair;
 
+  /// 身份密钥写入锁的队尾：initializeKeys 的「查无钥→生成→写盘」和
+  /// 换机迁移的导入写入都排在这条链上，互不交错。
+  Future<void> _keyWriteTail = Future.value();
+
   /// 按 环境+userId 隔离的 Hive key 前缀
   /// 开发服 userId=1 → "dev_u1_"，正式服 userId=1 → "prod_u1_"
   /// 避免不同环境相同 userId 的密钥冲突
@@ -99,12 +104,14 @@ class SignalProtocolService {
   Future<void> initializeKeys({required String deviceId}) async {
     try {
       // 新密钥只在这里生成；加解密路径一律用 loadKeyPair()，无钥时抛异常
-      SimpleKeyPair keyPair;
-      try {
-        keyPair = await loadKeyPair();
-      } on NoIdentityKeyException {
-        keyPair = await _createAndSaveKeyPair();
-      }
+      // 「查无钥→生成→写盘」在写入锁内完成，与迁移导入互斥；锁内再查一次本机
+      final keyPair = await runWithKeyWriteLock(() async {
+        try {
+          return await loadKeyPair();
+        } on NoIdentityKeyException {
+          return _createAndSaveKeyPair();
+        }
+      });
       final publicKey = await keyPair.extractPublicKey();
 
       // 清除当前用户的 session key 缓存
@@ -757,6 +764,36 @@ class SignalProtocolService {
     if (keysToDelete.isNotEmpty) {
       _logger.i('已清除 ${keysToDelete.length} 个 session key 缓存 (prefix=$prefix)');
     }
+  }
+
+  // ============= 密钥写入锁与迁移用的只读辅助 =============
+
+  /// 在身份密钥写入锁内执行 [action]。前一个任务失败不影响后续任务。
+  ///
+  /// 不可重入：[action] 内不得再调用本方法或 [initializeKeys]，否则死锁。
+  Future<T> runWithKeyWriteLock<T>(Future<T> Function() action) {
+    final previous = _keyWriteTail;
+    final done = Completer<void>();
+    _keyWriteTail = done.future;
+    return previous.then((_) => action()).whenComplete(done.complete);
+  }
+
+  /// 当前初始化的用户 ID（未初始化为 null）
+  int? get currentUserId => _userId;
+
+  /// 当前用户在 keys / sessions box 里的键前缀（如 "prod_u1_"）
+  String get keyStoragePrefix => _keyPrefix;
+
+  /// 公钥指纹：SHA-256 前 8 字节的 hex（与后端 ComputeKeyFingerprint 一致）
+  String computeKeyFingerprint(List<int> publicKeyBytes) =>
+      _computeFingerprint(publicKeyBytes);
+
+  /// 清除内存中的身份密钥缓存和当前用户的常规 session key 缓存
+  /// （与 initializeKeys 清的范围一致，指纹缓存保留）。
+  /// 本机身份密钥被迁移导入改写或回滚后调用。
+  Future<void> invalidateIdentityKeyCaches() async {
+    _cachedKeyPair = null;
+    await _clearUserSessionCache();
   }
 
   // ============= X25519 密钥对管理 =============
