@@ -17,7 +17,7 @@ dependencies:
   
   # 加密算法
   pointycastle: ^3.7.4
-  cryptography: ^2.7.0
+  cryptography: ^2.9.0
 
   # 网络请求
   dio: ^5.4.0
