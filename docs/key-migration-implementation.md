@@ -58,3 +58,5 @@
 - **上传失败要留标记**（既有问题）：`initializeKeys` 生成新钥后上传失败，现在既不回滚也不记录，之后冷启动见本机有钥就不再上传。S4 改闸门时一并处理：记 `identity_key_upload_pending`，冷启动见到就重传。
 - **闸门收拢到一处**：「有没有钥」现在在 `main.dart` 用手拼的 Hive key 判断。S4 在服务层加只读的 `hasIdentityKey()`，`main.dart` 和 `auth_service.dart` 都只调它，生成新钥只能经过闸门批准的一个入口。
 - **服务未初始化≠本机无钥**：release 包里服务没 `initialize` 时 `loadKeyPair` 会按 `prod_unull_` 查找并抛 `NoIdentityKeyException`。S5 的「需要迁移」提示不能只凭这个异常判断，要先确认服务已初始化、用户已登录。
+- **注册瞬间的并发窗口**：登录/注册后 `initializeKeys` 与 WS、首页并行（`auth_service` 的 `Future.wait`），钥写盘前到达的解密、拉群钥会抛 `NoIdentityKeyException` 并静默放弃，之后不重试。S4 让「有钥」成为 WS 和首页开始工作的前提，或钥就绪后补拉一次。
+- **错误提示多语言**：`NoIdentityKeyException`、`MigrationException` 的 `toString()` 不是给用户看的（混淆包里 `runtimeType` 会变成乱码），S5 界面按异常类型映射到 `app_text.dart` 的三语文案，不直接拼 `$e`。
