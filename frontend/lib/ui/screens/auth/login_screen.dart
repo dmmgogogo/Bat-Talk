@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/key_migration/identity_key_gate.dart';
+import 'migration_prompt_screen.dart';
 import '../../../models/user_model.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/auth_provider.dart';
@@ -249,13 +251,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       ref.read(currentUserProvider.notifier).state = user;
 
-      // 先导航到主页，再后台初始化密钥/WebSocket/设备注册（不 await）
-      _authService.initializePostLoginServices(user.id);
-
-      if (mounted) {
-        // 老账号保持只凭手机号登录，不再强制补设密码；想设密码可在「我的 → 密码」里自行设置。
-        Navigator.of(context).pushReplacementNamed('/home');
+      // 登录闸门（ADR 0002）：登录且本机无钥时先问要不要迁移，问完才生成；
+      // 注册时等钥生成并落盘再进首页，避免首页和 WS 在钥就绪前就开始解密
+      final gate = await _authService.prepareIdentityKeyAfterAuth(
+        user.id,
+        isRegistration: _isRegister,
+      );
+      if (!mounted) return;
+      if (gate == KeyGateResult.needsMigrationPrompt) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const MigrationPromptScreen()),
+        );
+        return;
       }
+
+      // WS / 通话 / 设备注册在后台启动（不 await）
+      _authService.startPostLoginNetworkServices();
+      // 老账号保持只凭手机号登录，不再强制补设密码；想设密码可在「我的 → 密码」里自行设置。
+      Navigator.of(context).pushReplacementNamed('/home');
     } catch (e) {
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));

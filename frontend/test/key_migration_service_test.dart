@@ -633,7 +633,8 @@ void main() {
     service.debugAfterLocalCheck = () async {
       // 导入已确认本机无钥、还没写盘：此时让 initializeKeys 插进来
       init = signal
-          .initializeKeys(deviceId: AppConfig.defaultDeviceId)
+          .initializeKeys(
+              deviceId: AppConfig.defaultDeviceId, allowGenerate: true)
           .catchError((_) {}); // 上传会因没有 userBox 失败，忽略
       await Future<void>.delayed(const Duration(milliseconds: 200));
     };

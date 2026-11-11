@@ -357,6 +357,16 @@ class AppText {
     'set_password_logout_warning_title': 'Are you sure you want to sign out?',
     'set_password_logout_warning_body':
         'You have not set a login password yet. After signing out you may not be able to sign in again, and you would need to contact the administrator to recover your account. We recommend setting your password first.',
+    'migration_prompt_title': 'Encryption Key',
+    'migration_prompt_heading': 'This phone does not have your key yet',
+    'migration_prompt_body':
+        'If you used this account on another phone, you can move your key over from the old phone. Your old chats and groups can then be decrypted on this phone.\n\nIf you do not migrate, this phone will create a new key. Old chats and group messages cannot be decrypted on this phone, and you can no longer move the old key here later.',
+    'migration_prompt_migrate': 'Migrate from old phone',
+    'migration_prompt_decline': 'Do not migrate, use a new key',
+    'migration_prompt_decline_confirm_title': 'Skip migration?',
+    'migration_prompt_decline_confirm_body':
+        'After a new key is created, chats and group messages from your old phone can never be decrypted on this phone, and the old key can no longer be moved here.',
+    'migration_prompt_failed': 'Could not create a key. Please try again.',
     'change_password_title': 'Change Password',
     'password_not_set': 'Not set',
     'set_password_action': 'Set password',
@@ -748,6 +758,16 @@ class AppText {
     'set_password_logout_warning_title': 'ログアウトしてもよろしいですか？',
     'set_password_logout_warning_body':
         'まだログインパスワードを設定していません。ログアウトすると再度ログインできなくなる可能性があり、アカウントの復旧には管理者への連絡が必要になります。先にパスワードの設定を完了することをおすすめします。',
+    'migration_prompt_title': '暗号鍵',
+    'migration_prompt_heading': 'この端末にはまだあなたの鍵がありません',
+    'migration_prompt_body':
+        '以前ほかの端末でこのアカウントを使っていた場合は、古い端末から鍵を移行できます。移行すると、以前のチャットやグループをこの端末で復号できます。\n\n移行しない場合、この端末で新しい鍵を作成します。以前のチャットやグループのメッセージはこの端末で復号できず、あとから古い端末の鍵を移すこともできなくなります。',
+    'migration_prompt_migrate': '古い端末から移行',
+    'migration_prompt_decline': '移行せず新しい鍵を使う',
+    'migration_prompt_decline_confirm_title': '移行しなくてもよろしいですか？',
+    'migration_prompt_decline_confirm_body':
+        '新しい鍵を作成すると、古い端末のチャットやグループのメッセージはこの端末で二度と復号できず、古い鍵を移すこともできなくなります。',
+    'migration_prompt_failed': '鍵を作成できませんでした。もう一度お試しください。',
     'change_password_title': 'パスワードの変更',
     'password_not_set': '未設定',
     'set_password_action': 'パスワードを設定',
@@ -1182,6 +1202,16 @@ class AppText {
     'set_password_logout_warning_title': '确定要登出吗？',
     'set_password_logout_warning_body':
         '你还没有设置登录密码。登出后可能无法再次登录，需要联系管理员才能恢复账号。建议先完成密码设置。',
+    'migration_prompt_title': '加密密钥',
+    'migration_prompt_heading': '这台手机还没有你的密钥',
+    'migration_prompt_body':
+        '如果你之前在别的手机上用过这个账号，可以从旧手机把密钥迁移过来，旧的聊天记录和群就能在这台手机上解开。\n\n如果不迁移，这台手机会生成新的密钥：旧的聊天记录和群消息在这台手机上无法解密，之后也不能再从旧手机迁入。',
+    'migration_prompt_migrate': '从旧手机迁移',
+    'migration_prompt_decline': '不迁移，使用新密钥',
+    'migration_prompt_decline_confirm_title': '确定不迁移吗？',
+    'migration_prompt_decline_confirm_body':
+        '生成新密钥后，旧手机上的聊天记录和群消息在这台手机上将永远无法解密，之后也不能再从旧手机迁入。',
+    'migration_prompt_failed': '生成密钥失败，请重试',
     'change_password_title': '修改密码',
     'password_not_set': '未设置',
     'set_password_action': '设置密码',

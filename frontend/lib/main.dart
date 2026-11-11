@@ -10,6 +10,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ui/screens/auth/login_screen.dart';
+import 'ui/screens/auth/migration_prompt_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/i18n/app_text.dart';
@@ -20,6 +21,7 @@ import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
 import 'providers/friend_provider.dart';
 import 'services/signal_protocol_service.dart';
+import 'services/key_migration/identity_key_gate.dart';
 import 'services/websocket_service.dart';
 import 'services/auth_service.dart';
 import 'services/call_service.dart';
@@ -114,6 +116,8 @@ class _PushTapRouter {
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     if (token == null || token.toString().isEmpty) return false;
+    // 本机身份钥未就绪（停在迁移询问页）：不进聊天页、不连 WS
+    if (!SignalProtocolService().isIdentityKeyReady) return false;
 
     final type = payload['type']?.toString();
 
@@ -408,6 +412,7 @@ class AuthCheck extends StatefulWidget {
 
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
+  bool _needsMigrationPrompt = false;
   bool _forceUpgrade = false;
   bool _shouldPromptUpgrade = false;
   bool _upgradePromptShown = false;
@@ -448,24 +453,17 @@ class _AuthCheckState extends State<AuthCheck> {
       await signalService.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
 
-      // 检查本地是否已有密钥对（按 环境+userId 隔离存储）
-      final keysBox = Hive.box(AppConfig.keysBox);
-      const envPrefix =
-          AppConfig.currentEnvironment == AppEnvironment.production
-              ? 'prod'
-              : 'dev';
-      final hasKeyPair =
-          keysBox.get('${envPrefix}_u${userId}_local_keypair') != null;
-
-      if (!hasKeyPair) {
-        // 首次使用：只生成身份密钥对并上传
-        logger.i('未检测到本地密钥对 (user=$userId)，生成新的 X25519 密钥对...');
-        await signalService.initializeKeys(deviceId: AppConfig.defaultDeviceId);
-        logger.i('X25519 密钥对已生成并上传公钥到服务器');
-      } else {
-        logger.i('加密服务初始化成功（密钥对已存在, user=$userId）');
-      }
+      // 登录闸门（ADR 0002）：本机有钥直接进首页、不上传；本机无钥（换机、重装、
+      // 上次停在询问页时被杀）回询问页，不在这里生成新钥
+      final gate = await IdentityKeyGate().onColdStart(
+        onBackgroundUploadError: (e) => logger.w('重传身份公钥失败: $e'),
+      );
+      _needsMigrationPrompt = gate == KeyGateResult.needsMigrationPrompt;
+      logger.i(_needsMigrationPrompt
+          ? '本机无身份钥 (user=$userId)，进入迁移询问页'
+          : '加密服务初始化成功（密钥对已存在, user=$userId）');
     }
+    final bool keyReady = isLoggedIn && !_needsMigrationPrompt;
 
     // 保证启动动画有最短展示时长（但首次密钥生成已经很慢，只在快速路径时补齐）
     final elapsed = DateTime.now().difference(startedAt);
@@ -485,7 +483,7 @@ class _AuthCheckState extends State<AuthCheck> {
       });
     }
 
-    if (isLoggedIn) {
+    if (keyReady) {
       // 冷启动场景：用户点击通知启动 App
       _pushTapRouter.consumeInitialTap();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -494,7 +492,8 @@ class _AuthCheckState extends State<AuthCheck> {
     }
 
     // ── 阶段2：延迟初始化（UI 已显示，后台完成网络连接） ──
-    if (isLoggedIn) {
+    // 停在迁移询问页时不连 WS，选完「不迁移」由询问页启动
+    if (keyReady) {
       // 使用 addPostFrameCallback 确保首帧已渲染
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _initializeNetworkServices(logger);
@@ -571,8 +570,9 @@ class _AuthCheckState extends State<AuthCheck> {
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
 
-    // 如果有 token，进入主页，否则进入登录页
+    // 如果有 token，进入主页（本机无身份钥时先进迁移询问页），否则进入登录页
     if (token != null && token.isNotEmpty) {
+      if (_needsMigrationPrompt) return const MigrationPromptScreen();
       return const HomeScreen();
     } else {
       return const LoginScreen();

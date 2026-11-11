@@ -12,6 +12,7 @@ import '../models/user_model.dart';
 import 'api_service.dart';
 import 'call_service.dart';
 import 'device_service.dart';
+import 'key_migration/identity_key_gate.dart';
 import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
@@ -64,7 +65,9 @@ class AuthService {
   void _subscribeTokenRefresh() {
     _tokenRefreshSub?.cancel();
     _tokenRefreshSub = _pushTokenService.tokenRefreshStream.listen((reg) async {
-      if (!isLoggedIn()) return;
+      // 停在迁移询问页（本机无身份钥）时不上报：后端按 (user_id, device_type) 只记一台，
+      // 新机此时上报会把旧手机的推送抢走，而新机还解不开消息
+      if (!isLoggedIn() || !_signalService.isIdentityKeyReady) return;
       final token = reg.token;
       if (token == null || token.isEmpty) return;
       await _reportPushToken(token, reg.provider);
@@ -72,7 +75,10 @@ class AuthService {
 
     // 兜底：订阅完成后延迟主动注册一次（防止 stream 事件在订阅前已触发）
     Future.delayed(const Duration(seconds: 5), () async {
-      if (!isLoggedIn() || _registeredPushToken != null || _reportingPushToken) {
+      if (!isLoggedIn() ||
+          !_signalService.isIdentityKeyReady ||
+          _registeredPushToken != null ||
+          _reportingPushToken) {
         return;
       }
       try {
@@ -270,39 +276,30 @@ class AuthService {
     }
   }
 
-  /// 登录/注册成功后的后台初始化（密钥生成、WebSocket、设备注册）
+  /// 登录/注册成功后：初始化加密服务，过登录闸门（ADR 0002）。
   ///
-  /// 调用方不应 await，让其在后台执行，不阻塞 UI 导航。
-  /// 执行顺序：先设置 _userId（同步），然后密钥生成和网络服务并行执行。
-  Future<void> initializePostLoginServices(int userId) async {
-    // _userId 必须最先设置（同步完成，在首次 yield 前生效）
-    try {
-      await _signalService.initialize(
-        userId: userId,
-        deviceId: AppConfig.defaultDeviceId,
-      );
-    } catch (e) {
-      _logger.w('Signal Protocol 初始化失败: $e');
-      return;
-    }
-
-    // 密钥生成（Isolate）和网络服务并行执行，互不阻塞
-    await Future.wait([
-      _initializeKeysBackground(),
-      _initializeNetworkServices(),
-    ]);
+  /// 返回 [KeyGateResult.ready]：本机已有钥（注册时已生成），调用方再调
+  /// [startPostLoginNetworkServices] 并进首页。
+  /// 返回 [KeyGateResult.needsMigrationPrompt]：进询问页，此时不启动 WS、不注册设备。
+  ///
+  /// 不要在别处直接调 initializeKeys(allowGenerate: true)：换机用户迁移前生成新钥，
+  /// 旧手机的群和单聊历史就再也迁不过来。
+  Future<KeyGateResult> prepareIdentityKeyAfterAuth(
+    int userId, {
+    required bool isRegistration,
+  }) async {
+    await _signalService.initialize(
+      userId: userId,
+      deviceId: AppConfig.defaultDeviceId,
+    );
+    return IdentityKeyGate().afterAuth(
+      isRegistration: isRegistration,
+      onBackgroundUploadError: (e) => _logger.w('重传身份公钥失败: $e'),
+    );
   }
 
-  /// 后台密钥生成（在 Isolate 中执行，不阻塞 UI）
-  Future<void> _initializeKeysBackground() async {
-    try {
-      await _signalService.initializeKeys(
-          deviceId: AppConfig.defaultDeviceId);
-      _logger.i('Signal Protocol 密钥初始化成功');
-    } catch (e) {
-      _logger.w('Signal Protocol 密钥初始化失败: $e');
-    }
-  }
+  /// 闸门放行后在后台启动 WebSocket、通话、设备注册（调用方不 await）。
+  Future<void> startPostLoginNetworkServices() => _initializeNetworkServices();
 
   /// 网络服务初始化（WebSocket + 通话 + 设备注册）
   Future<void> _initializeNetworkServices() async {
@@ -330,7 +327,13 @@ class AuthService {
   ///
   /// 注销账号那条路径要传 false —— 服务端删号时已经停用了全部设备，
   /// 此时再带着已失效的 token 发请求会触发 401 拦截器跳登录页，和这里的清理撞车。
-  Future<void> logout({bool notifyServer = true}) async {
+  ///
+  /// [deactivateDevice] 为 false 时不停用设备：迁移询问页上登出用。这台手机还没
+  /// 注册过设备，后端按 (user_id, device_type) 定位，停用的会是旧手机那一行。
+  Future<void> logout({
+    bool notifyServer = true,
+    bool deactivateDevice = true,
+  }) async {
     _loggingOut = true;
     try {
       // 先作废本地推送状态，再发网络请求——顺序是这段的要害。
@@ -360,7 +363,9 @@ class AuthService {
         // 都兜底成 'android'，而后端只按 (user_id, device_type) 定位设备，
         // 于是在 web 上登出会把用户真实 Android 手机那一行的 push_token 抹掉，
         // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
-        if (!kIsWeb && (Platform.isIOS || Platform.isAndroid)) {
+        if (deactivateDevice &&
+            !kIsWeb &&
+            (Platform.isIOS || Platform.isAndroid)) {
           try {
             // 登出不能为了停用设备把人卡住：Dio 默认 connect/receive 各 30 秒，
             // 碰上 401 续期重试链路最坏要两三分钟，而两个调用点都没有 loading 遮罩。

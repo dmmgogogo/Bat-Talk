@@ -100,15 +100,29 @@ class SignalProtocolService {
     _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=$_keyPrefix');
   }
 
-  /// 初始化密钥（生成 X25519 密钥对并上传公钥到服务器）
-  Future<void> initializeKeys({required String deviceId}) async {
+  /// 上传本机身份公钥和 PreKeys 到服务器。
+  ///
+  /// 默认只上传已有的钥：本机无钥时抛 [NoIdentityKeyException]，不生成。
+  /// [allowGenerate] 为 true 时本机无钥会生成新钥——只有登录闸门
+  /// （IdentityKeyGate，ADR 0002）可以这样调用；别处无条件生成会让换机用户
+  /// 在迁移前就把服务器公钥换掉。
+  ///
+  /// 新生成的钥和「上传未完成」标记一起落盘，上传成功后才清标记；
+  /// 上传失败照常抛错，本机钥保留，冷启动见到标记会重传。
+  Future<void> initializeKeys({
+    required String deviceId,
+    bool allowGenerate = false,
+  }) async {
+    // 上传期间可能切了账号：标记键在入口按当前账号取定
+    final uploadPendingKey = '$_keyPrefix$_uploadPendingSuffix';
     try {
-      // 新密钥只在这里生成；加解密路径一律用 loadKeyPair()，无钥时抛异常
+      // 加解密路径一律用 loadKeyPair()，无钥时抛异常
       // 「查无钥→生成→写盘」在写入锁内完成，与迁移导入互斥；锁内再查一次本机
       final keyPair = await runWithKeyWriteLock(() async {
         try {
           return await loadKeyPair();
         } on NoIdentityKeyException {
+          if (!allowGenerate) rethrow;
           return _createAndSaveKeyPair();
         }
       });
@@ -128,6 +142,7 @@ class SignalProtocolService {
       // 生成并上传 PreKeys
       await _uploadPreKeys(deviceId);
 
+      await Hive.box(AppConfig.keysBox).delete(uploadPendingKey);
       _logger.i('X25519 密钥初始化完成');
     } catch (e) {
       _logger.e('密钥初始化失败', error: e);
@@ -781,6 +796,31 @@ class SignalProtocolService {
   /// 当前初始化的用户 ID（未初始化为 null）
   int? get currentUserId => _userId;
 
+  static const String _uploadPendingSuffix = 'identity_key_upload_pending';
+
+  /// 本机是否有当前账号的身份钥（只读 Hive，不生成）。
+  ///
+  /// 服务未初始化时抛 [StateError]：未初始化≠本机无钥，不能据此判断要不要迁移。
+  bool hasIdentityKey() {
+    if (_userId == null) {
+      throw StateError('SignalProtocolService 未初始化');
+    }
+    return Hive.box(AppConfig.keysBox).get('${_keyPrefix}local_keypair') !=
+        null;
+  }
+
+  /// 已初始化且本机有身份钥：WS、推送跳转、首页可以开始工作。
+  bool get isIdentityKeyReady => _userId != null && hasIdentityKey();
+
+  /// 新生成的身份钥还没成功上传到服务器（需要重传）。
+  bool get identityKeyUploadPending {
+    if (_userId == null) {
+      throw StateError('SignalProtocolService 未初始化');
+    }
+    return Hive.box(AppConfig.keysBox).get('$_keyPrefix$_uploadPendingSuffix') ==
+        true;
+  }
+
   /// 当前用户在 keys / sessions box 里的键前缀（如 "prod_u1_"）
   String get keyStoragePrefix => _keyPrefix;
 
@@ -833,10 +873,11 @@ class SignalProtocolService {
   }
 
   /// 生成新的 X25519 密钥对并保存到本机
-  /// 只能由 [initializeKeys] 调用，加解密路径不得生成密钥
+  /// 只能由 [initializeKeys]（allowGenerate: true）调用，加解密路径不得生成密钥
   Future<SimpleKeyPair> _createAndSaveKeyPair() async {
     final box = Hive.box(AppConfig.keysBox);
     final prefixedKey = '${_keyPrefix}local_keypair';
+    final uploadPendingKey = '$_keyPrefix$_uploadPendingSuffix';
     // 生成和写盘中间有 await，期间可能已切换账号；只有账号没变才写缓存
     final ownerUserId = _userId;
 
@@ -845,12 +886,15 @@ class SignalProtocolService {
     final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
     final publicKey = await keyPair.extractPublicKey();
 
-    await box.put(
-        prefixedKey,
-        jsonEncode({
-          'publicKey': base64Encode(publicKey.bytes),
-          'privateKey': base64Encode(privateKeyBytes),
-        }));
+    // 钥和「上传未完成」标记一次写入：写钥后被杀，冷启动也知道要重传。
+    // 标记放在前面：万一只写进一半，宁可多重传一次，不能有钥没标记
+    await box.putAll({
+      uploadPendingKey: true,
+      prefixedKey: jsonEncode({
+        'publicKey': base64Encode(publicKey.bytes),
+        'privateKey': base64Encode(privateKeyBytes),
+      }),
+    });
 
     _logger.i(
         '已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');

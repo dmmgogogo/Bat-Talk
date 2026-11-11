@@ -220,7 +220,8 @@ void main() {
       // （密钥先落盘再上传，上传失败钥仍留在本机，与改动前一致）
       Object? uploadError;
       try {
-        await service.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+        await service.initializeKeys(
+            deviceId: AppConfig.defaultDeviceId, allowGenerate: true);
       } catch (e) {
         uploadError = e;
       }
@@ -233,12 +234,26 @@ void main() {
       final publicKeyBytes = base64Decode(data['publicKey'] as String);
       expect(publicKeyBytes, hasLength(32));
       expect(base64Decode(data['privateKey'] as String), hasLength(32));
+      // 上传失败：「上传未完成」标记留着，冷启动据此重传
+      expect(service.identityKeyUploadPending, isTrue);
 
       // 重新初始化清掉内存缓存，确认从盘上读回的是同一把
       await service.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
       final loaded = await service.loadKeyPair();
       expect((await loaded.extractPublicKey()).bytes, publicKeyBytes);
+    });
+
+    test('不带 allowGenerate 时本机无钥只抛 NoIdentityKeyException，不生成', () async {
+      const userId = 303;
+      await service.initialize(
+          userId: userId, deviceId: AppConfig.defaultDeviceId);
+      final before = keys.toMap();
+      await expectLater(
+          service.initializeKeys(deviceId: AppConfig.defaultDeviceId),
+          throwsA(isA<NoIdentityKeyException>()));
+      expect(keys.toMap(), before);
+      expect(service.hasIdentityKey(), isFalse);
     });
 
     test('本机已有钥时沿用，不重新生成', () async {
@@ -291,7 +306,8 @@ void main() {
 
         Object? initError;
         try {
-          await service.initializeKeys(deviceId: AppConfig.defaultDeviceId);
+          await service.initializeKeys(
+              deviceId: AppConfig.defaultDeviceId, allowGenerate: true);
         } catch (e) {
           initError = e;
         }
