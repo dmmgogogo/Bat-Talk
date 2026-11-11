@@ -452,7 +452,7 @@ class KeyMigrationService {
     }
     final payloadFp = _signal.computeKeyFingerprint(publicKeyBytes);
 
-    // 先在锁外看一次本机钥：注定被拒时不去查服务器（查一次会消耗自己一个一次性 PreKey）。
+    // 先在锁外看一次本机钥：注定被拒时不必再去查服务器。
     // 锁内还会再查一次。
     _checkLocalIdentity(Hive.box(AppConfig.keysBox), identityKey, payloadFp);
 
@@ -673,20 +673,32 @@ class KeyMigrationService {
     return (entries: entries, added: added);
   }
 
-  /// 用现有接口查服务器上自己的当前身份公钥指纹。
+  /// 查服务器上自己当前在用的身份公钥指纹（`GET /keys/status` 的
+  /// `identity_key_fingerprint` 字段）。只读，不消耗 PreKey。
   ///
-  /// 只有 `/keys/prekey-bundle/{自己}` 返回 key_fingerprint（`/keys/status` 不返回指纹，
-  /// `identity-by-fp` 会命中历史钥，不能用）。副作用：会消耗自己一个一次性 PreKey，
-  /// 并受 bundle 限流；缺 signed prekey 时整个接口报错；现有封装丢了错误码，
-  /// 「服务器无钥」和「不可达」都表现为抛异常（导入按不可达处理）。
-  static Future<String?> fetchOwnServerFingerprintViaBundle(int userId) async {
-    final bundle = await KeyService()
-        .getPreKeyBundle(userId, deviceId: AppConfig.defaultDeviceId);
-    final fp = bundle['key_fingerprint'] as String?;
-    if (fp != null && fp.isNotEmpty) return fp.toLowerCase();
-    final ik = bundle['identity_key'] as String?;
-    if (ik == null) return null;
-    return SignalProtocolService().computeKeyFingerprint(base64Decode(ik));
+  /// 返回 null：服务器上没有在用的钥（导入按「指纹不符」拒绝）。
+  /// 网络或接口出错、后端还没有这个字段：抛异常（导入按「不可达」拒绝）。
+  static Future<String?> fetchOwnServerFingerprint() async {
+    final status =
+        await KeyService().getKeyStatus(deviceId: AppConfig.defaultDeviceId);
+    return parseServerFingerprint(status);
+  }
+
+  /// 从 `/keys/status` 的 data 里取指纹，见 [fetchOwnServerFingerprint]。
+  ///
+  /// 字段缺失（后端没部署新版本）或类型不对时抛 [FormatException]，
+  /// 不能当成「服务器没有钥」，否则会误报指纹不符。
+  @visibleForTesting
+  static String? parseServerFingerprint(Map<String, dynamic> status) {
+    if (!status.containsKey('identity_key_fingerprint')) {
+      throw const FormatException('keys/status 缺少 identity_key_fingerprint');
+    }
+    final fp = status['identity_key_fingerprint'];
+    if (fp is! String) {
+      throw const FormatException('identity_key_fingerprint 不是字符串');
+    }
+    if (fp.isEmpty) return null;
+    return fp.toLowerCase();
   }
 }
 

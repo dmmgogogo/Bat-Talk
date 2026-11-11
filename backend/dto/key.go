@@ -108,4 +108,7 @@ type KeyStatusResp struct {
 	RemainingPreKeys    int    `json:"remaining_prekeys"`     // 剩余可用的 PreKey 数量
 	NeedPreKeyRefill    bool   `json:"need_prekey_refill"`    // 是否需要补充 PreKey
 	SignedPreKeyExpired bool   `json:"signed_prekey_expired"` // 签名 PreKey 是否过期（超过 30 天）
+
+	// 当前在用身份公钥的指纹（SHA-256 前 8 字节 hex）；没有在用的钥时为空串
+	IdentityKeyFingerprint string `json:"identity_key_fingerprint"`
 }

@@ -654,4 +654,53 @@ void main() {
     final kp = await signal.loadKeyPair();
     expect(_fp((await kp.extractPublicKey()).bytes), id.fp);
   });
+
+  group('从 /keys/status 取服务器指纹', () {
+    test('有指纹：转小写返回', () {
+      expect(
+          KeyMigrationService.parseServerFingerprint(
+              {'has_identity_key': true, 'identity_key_fingerprint': 'A5022B02B78AC636'}),
+          'a5022b02b78ac636');
+    });
+
+    test('空串：服务器没有在用的钥，返回 null', () {
+      expect(
+          KeyMigrationService.parseServerFingerprint(
+              {'has_identity_key': false, 'identity_key_fingerprint': ''}),
+          isNull);
+    });
+
+    test('后端没有这个字段（旧版本）：抛错，不能当成没有钥', () {
+      expect(
+          () => KeyMigrationService.parseServerFingerprint(
+              {'has_identity_key': true, 'remaining_prekeys': 80}),
+          throwsFormatException);
+    });
+
+    test('字段类型不对：抛错', () {
+      expect(
+          () => KeyMigrationService.parseServerFingerprint(
+              {'identity_key_fingerprint': null}),
+          throwsFormatException);
+    });
+
+    test('取指纹抛错时导入按「不可达」拒绝，本机不改', () async {
+      final uid = await freshUser();
+      final id = await _newIdentity();
+      final before = snapshot();
+      await expectLater(
+          service.importPayload(
+              MigrationPayload(
+                  env: _env,
+                  userId: uid,
+                  identityPrivateKey: id.privateKey,
+                  groups: const []),
+              currentUserId: uid,
+              fetchServerFingerprint: () async =>
+                  KeyMigrationService.parseServerFingerprint(const {})),
+          throwsA(isA<ImportRejectedException>().having((e) => e.reason,
+              'reason', ImportRejectionReason.serverUnreachable)));
+      expect(snapshot(), before);
+    });
+  });
 }

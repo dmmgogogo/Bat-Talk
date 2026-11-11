@@ -468,6 +468,15 @@ func (c *KeyController) GetKeyStatus() {
 	// 判断 Signed PreKey 是否过期（超过 30 天）
 	signedPreKeyExpired := time.Since(signedPreKeyCreatedAt) > 30*24*time.Hour
 
+	// 当前在用身份公钥的指纹：换机迁移导入前，新机用它核对载荷是不是服务器当前的钥。
+	// 查询出错必须报错，不能返回空串，否则客户端会当成「服务器没有钥」
+	identityKeyFingerprint, err := key.GetActiveIdentityKeyFingerprint(userID, deviceID)
+	if err != nil {
+		logs.Error("[GetKeyStatus] 查询身份公钥指纹失败: user=%d, device=%s, err=%v", userID, deviceID, err)
+		c.Error(conf.SERVER_ERROR, "查询密钥状态失败")
+		return
+	}
+
 	c.Success(dto.KeyStatusResp{
 		DeviceID:            deviceID,
 		HasIdentityKey:      hasIdentityKey,
@@ -475,5 +484,7 @@ func (c *KeyController) GetKeyStatus() {
 		RemainingPreKeys:    remainingPreKeys,
 		NeedPreKeyRefill:    needPreKeyRefill,
 		SignedPreKeyExpired: signedPreKeyExpired,
+
+		IdentityKeyFingerprint: identityKeyFingerprint,
 	})
 }

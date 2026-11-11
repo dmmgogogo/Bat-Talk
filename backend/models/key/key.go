@@ -399,6 +399,27 @@ func ComputeKeyFingerprint(identityKeyBase64 string) string {
 	return hex.EncodeToString(hash[:8])
 }
 
+// GetActiveIdentityKeyFingerprint 返回该设备当前在用的身份公钥指纹；没有在用的钥返回 ""。
+// 库里 key_fingerprint 为空（旧数据）时按 identity_key 实时计算。
+// 查询出错返回 error，调用方不能把它当成「没有钥」。
+func GetActiveIdentityKeyFingerprint(userID int64, deviceID string) (string, error) {
+	var identityKey, fingerprint string
+	err := orm.NewOrm().Raw(
+		`SELECT identity_key, COALESCE(key_fingerprint, '') FROM identity_keys WHERE user_id = ? AND device_id = ? AND is_active = true LIMIT 1`,
+		userID, deviceID,
+	).QueryRow(&identityKey, &fingerprint)
+	if err == orm.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if fingerprint == "" {
+		fingerprint = ComputeKeyFingerprint(identityKey)
+	}
+	return fingerprint, nil
+}
+
 // GetIdentityKeyByFingerprint 按指纹查询 Identity Key（先查当前表，再查历史表）
 func GetIdentityKeyByFingerprint(userID int64, fingerprint string) (string, error) {
 	o := orm.NewOrm()
