@@ -207,4 +207,24 @@ void main() {
       expect(await gate.onColdStart(), KeyGateResult.needsMigrationPrompt);
     });
   });
+
+  group('迁移导入完成', () {
+    test('本机没有钥：抛错，待迁移标记保留', () async {
+      expect(await gate.afterAuth(isRegistration: false),
+          KeyGateResult.needsMigrationPrompt);
+      await expectLater(gate.completeMigration(), throwsStateError);
+      expect(gate.migrationPending, isTrue);
+    });
+
+    test('导入后有钥：清待迁移标记，不上传；冷启动按导入的钥直接放行', () async {
+      expect(await gate.afterAuth(isRegistration: false),
+          KeyGateResult.needsMigrationPrompt);
+      await seedKey(); // 模拟导入写入的钥（不带上传标记）
+      await gate.completeMigration();
+      expect(gate.migrationPending, isFalse);
+      expect(await gate.onColdStart(), KeyGateResult.ready);
+      await settle();
+      expect(upload.calls, isEmpty, reason: '导入的钥不重新上传');
+    });
+  });
 }

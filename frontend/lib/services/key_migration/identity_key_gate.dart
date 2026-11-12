@@ -123,6 +123,18 @@ class IdentityKeyGate {
     await _box.delete(_migrationPendingKey);
   }
 
+  /// 迁移导入成功后调用：本机已有导入的钥，清「待迁移」标记。
+  ///
+  /// 本机没有钥时抛 [StateError]（导入没成功，不能放行）。导入不上传公钥
+  /// （载荷指纹本来就等于服务器指纹），也不写上传标记，冷启动按「导入的钥」处理。
+  Future<void> completeMigration() async {
+    _requireInitialized();
+    if (!_signal.hasIdentityKey()) {
+      throw StateError('本机没有身份钥，迁移没有完成');
+    }
+    await _box.delete(_migrationPendingKey);
+  }
+
   Future<void> _generateAndUpload() async {
     try {
       await _uploadKeys(allowGenerate: true);

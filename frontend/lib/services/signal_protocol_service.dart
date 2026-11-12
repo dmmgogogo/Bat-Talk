@@ -47,6 +47,14 @@ class NoIdentityKeyException implements Exception {
   String toString() => 'No identity key on this device';
 }
 
+/// 服务器给我的群密钥包裹，用本机身份钥解不开（会话密钥已拿到，解密失败）。
+class GroupKeyUnwrapFailedException implements Exception {
+  const GroupKeyUnwrapFailedException();
+
+  @override
+  String toString() => 'Group key wrapped for a different identity key';
+}
+
 /// 端到端加密服务
 /// 使用 X25519 ECDH + HKDF + AES-256-GCM
 ///
@@ -344,7 +352,24 @@ class SignalProtocolService {
     final deviceId = distributorDeviceId ?? AppConfig.defaultDeviceId;
     final sessionKey = await _getOrCreateSessionKey(distributorUserId, deviceId);
 
-    final decrypted = _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+    String decrypted;
+    try {
+      decrypted = _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+    } catch (e) {
+      // 缓存的会话密钥可能是按分发者旧公钥算的：删掉、按当前公钥重算再试一次
+      // （和 v1 消息解密一样）。重算时的网络错误照常抛出，不算「解不开」
+      _logger.w('群密钥包裹解密失败，重算会话密钥后重试: distributor=$distributorUserId, error=$e');
+      await _deleteSessionKey(distributorUserId, deviceId);
+      final freshKey = await _performECDH(distributorUserId, deviceId);
+      await _saveSessionKey(distributorUserId, deviceId, freshKey);
+      try {
+        decrypted = _doDecrypt(freshKey, ivBase64, ciphertextBase64);
+      } catch (_) {
+        // 用分发者当前公钥重算后仍解不开：这份包裹是给另一把身份钥的
+        // （我换过手机没迁移，或分发者包裹时用的钥已经换掉）。单独抛类型，界面据此说明
+        throw const GroupKeyUnwrapFailedException();
+      }
+    }
     return Uint8List.fromList(base64Decode(decrypted));
   }
 

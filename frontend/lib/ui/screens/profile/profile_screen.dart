@@ -23,6 +23,7 @@ import '../../widgets/sonar/safety_waveform.dart';
 import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
 import '../help/help_feedback_screen.dart';
+import '../migration/export_migration_screen.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -133,6 +134,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         trailingLabel: _accountHasPassword
                             ? text.t('change_password_title')
                             : text.t('set_password_action'),
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.phonelink_setup,
+                        label: text.t('migration_export_title'),
+                        value: '',
+                        theme: theme,
+                        onTap: _openMigrationExport,
                       ),
                     ],
                   ),
@@ -466,6 +474,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             label: text.t('login_password_label'),
             value: _accountHasPassword ? '••••••••' : text.t('password_not_set'),
             onTap: _openChangePassword,
+          ),
+          _sonarSettingRow(
+            icon: Icons.phonelink_setup,
+            label: text.t('migration_export_title'),
+            value: '',
+            onTap: _openMigrationExport,
           ),
         ]),
         const SizedBox(height: 22),
@@ -1187,6 +1201,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   /// 老账号可能没设过密码（只凭手机号登录），密码行要显示「未设置」而不是一串圆点。
   /// 缓存未知（null）时按已设置处理。
   bool get _accountHasPassword => _authService.hasPassword() != false;
+
+  /// 打开「迁移到新手机」（出迁移码）
+  void _openMigrationExport() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ExportMigrationScreen()),
+    );
+  }
 
   /// 打开设置/修改密码页（非强制，可返回；有密码时需验证当前密码）
   void _openChangePassword() {

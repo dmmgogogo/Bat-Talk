@@ -40,7 +40,7 @@
 		<string>_http._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Bat Talk 需要使用相机来拍摄照片发送给好友</string>
+	<string>Bat Talk 需要使用相机来拍摄照片发送给好友，以及换手机时扫描迁移二维码</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Bat Talk 需要访问本地网络以连接聊天服务器</string>
 	<key>NSMicrophoneUsageDescription</key>

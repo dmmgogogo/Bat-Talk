@@ -75,6 +75,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isRecording = false;
   bool _isLoadingGroupKeys = true;
   bool _groupKeyError = false;
+
+  /// 服务器有给我的群密钥包裹，但本机身份钥解不开（多半是换过手机没迁移）
+  bool _groupKeyWrongIdentity = false;
   bool _backfilling = false;
   Uint8List? _groupKey;
   List<Uint8List> _allGroupKeys = [];
@@ -117,6 +120,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       setState(() {
         _isLoadingGroupKeys = true;
         _groupKeyError = false;
+        _groupKeyWrongIdentity = false;
       });
     }
     try {
@@ -147,6 +151,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (_groupKey != null && triggerBackfill) {
         unawaited(_backfillMissingMemberKeys());
       }
+    } on GroupKeyUnwrapFailedException catch (e) {
+      debugPrint('加载群密钥失败: $e');
+      _groupKeyWrongIdentity = true;
     } catch (e) {
       debugPrint('加载群密钥失败: $e');
     } finally {
@@ -1381,7 +1388,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: InkWell(
-                  onTap: _loadGroupKey,
+                  // 解不开别人发给我的包裹时重试无用（已用当前公钥重算过），不给点
+                  onTap: _groupKeyWrongIdentity ? null : _loadGroupKey,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1390,7 +1398,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          text.t('group_key_unavailable'),
+                          text.t(_groupKeyWrongIdentity
+                              ? 'group_key_wrong_identity'
+                              : 'group_key_unavailable'),
                           style: TextStyle(
                               color: theme.colorScheme.error, fontSize: 13),
                         ),

@@ -7,16 +7,14 @@ import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../migration/import_migration_screen.dart';
 
 /// 登录后本机没有身份钥时的询问页（ADR 0002）：要不要从旧手机迁移。
 ///
 /// 停在这一页期间不生成、不上传身份钥，也不启动 WS。只有选「不迁移」才生成新钥。
 /// 不能返回（唯一出口是「不迁移」、迁移或退出登录）。
 class MigrationPromptScreen extends ConsumerStatefulWidget {
-  /// 「从旧手机迁移」入口，由 S5 接线；为 null 时不显示这个选项。
-  final Future<void> Function(BuildContext context)? onMigrate;
-
-  const MigrationPromptScreen({super.key, this.onMigrate});
+  const MigrationPromptScreen({super.key});
 
   @override
   ConsumerState<MigrationPromptScreen> createState() =>
@@ -61,10 +59,11 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
     }
   }
 
+  /// 从旧手机迁移：扫码导入成功后由导入页直接进首页；返回则仍停在这一页。
   Future<void> _migrate() async {
-    final onMigrate = widget.onMigrate;
-    if (onMigrate == null) return;
-    await onMigrate(context);
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ImportMigrationScreen()),
+    );
   }
 
   Future<void> _logout() async {
@@ -147,16 +146,14 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                         ),
                       ],
                       const SizedBox(height: 24),
-                      if (widget.onMigrate != null) ...[
-                        ElevatedButton(
-                          onPressed: _isLoading ? null : _migrate,
-                          style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                          child: Text(text.t('migration_prompt_migrate')),
+                      ElevatedButton(
+                        onPressed: _isLoading ? null : _migrate,
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
                         ),
-                        const SizedBox(height: 12),
-                      ],
+                        child: Text(text.t('migration_prompt_migrate')),
+                      ),
+                      const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: _isLoading ? null : _decline,
                         style: OutlinedButton.styleFrom(
