@@ -1419,9 +1419,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                ComposerCircleButton(
-                  icon: Icons.attach_file,
-                  onPressed: _isUploading ? null : _showAttachmentMenu,
+                // 语音录制按钮（最左侧）
+                VoiceRecorderButton(
+                  onTap: () => setState(() => _isRecording = true),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1433,10 +1433,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    showEmojiButton: false,
                   ),
                 ),
                 const SizedBox(width: 8),
-                _buildSendOrVoiceButton(theme),
+                // 表情 / 键盘切换
+                ComposerCircleButton(
+                  icon: _showEmojiPicker
+                      ? Icons.keyboard
+                      : Icons.emoji_emotions_outlined,
+                  onPressed: _toggleEmojiPicker,
+                ),
+                const SizedBox(width: 8),
+                // 发送按钮 / 「+」附件菜单
+                _buildSendOrMoreButton(theme),
               ],
             ),
           ],
@@ -1445,7 +1455,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     );
   }
 
-  Widget _buildSendOrVoiceButton(ThemeData theme) {
+  /// 根据输入框内容切换发送按钮 / 「+」附件菜单按钮
+  Widget _buildSendOrMoreButton(ThemeData theme) {
     return ListenableBuilder(
       listenable: _messageController,
       builder: (context, _) {
@@ -1458,8 +1469,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           );
         }
 
-        return VoiceRecorderButton(
-          onTap: () => setState(() => _isRecording = true),
+        // 无文字时显示「+」：拍照、相册、文件
+        return ComposerCircleButton(
+          icon: Icons.add_rounded,
+          onPressed: _isUploading ? null : _showAttachmentMenu,
         );
       },
     );
