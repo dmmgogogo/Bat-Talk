@@ -341,7 +341,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   .addMessage(newMessage);
             } catch (_) {}
           } else {
-            MessageSoundService().playReceiveSound();
+            // 本机静音的群不响提示音（未读照记，列表里灰色显示，不计入底栏角标）
+            if (!ref.read(groupMuteProvider).contains(gid)) {
+              MessageSoundService().playReceiveSound();
+            }
             ref.read(groupUnreadProvider.notifier).increment(gid);
             _updateGroupUnread();
           }
@@ -569,9 +572,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
+  /// 底栏群组角标：不计本机静音的群
+  static int _unmutedGroupUnread(Map<int, int> unread, Set<int> muted) {
+    var total = 0;
+    unread.forEach((gid, n) {
+      if (!muted.contains(gid)) total += n;
+    });
+    return total;
+  }
+
   /// 统计群组总未读数
   void _updateGroupUnread() {
-    final total = ref.read(groupUnreadProvider.notifier).totalUnread;
+    final total = _unmutedGroupUnread(
+        ref.read(groupUnreadProvider), ref.read(groupMuteProvider));
     if (total != _groupTotalUnread && mounted) {
       setState(() {
         _groupTotalUnread = total;
@@ -635,14 +648,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
 
     // 监听群组未读数变化
-    ref.listen(groupUnreadProvider, (prev, next) {
-      final total = next.values.fold(0, (sum, v) => sum + v);
-      if (total != _groupTotalUnread) {
-        setState(() {
-          _groupTotalUnread = total;
-        });
-      }
-    });
+    ref.listen(groupUnreadProvider, (prev, next) => _updateGroupUnread());
+    // 切换群静音后底栏角标立刻重算（静音的群不计入）
+    ref.listen(groupMuteProvider, (prev, next) => _updateGroupUnread());
 
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);

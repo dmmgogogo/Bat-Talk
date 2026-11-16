@@ -13,6 +13,9 @@ import '../../widgets/sonar/encryption_hairline.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/swipe_action_row.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../services/group_service.dart';
 import '../../../config/app_config.dart';
 
 class GroupsScreen extends ConsumerStatefulWidget {
@@ -29,9 +32,13 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
+  /// 当前展开左滑按钮的群（同一时刻只展开一行）
+  final ValueNotifier<int?> _openSwipeRowId = ValueNotifier<int?>(null);
+
   @override
   void dispose() {
     _searchController.dispose();
+    _openSwipeRowId.dispose();
     super.dispose();
   }
 
@@ -117,12 +124,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 itemBuilder: (context, index) {
                   final group = groups[index];
                   if (sonar) {
-                    return _sonarGroupTile(context, ref, group, text);
+                    return _swipeable(group, text,
+                        _sonarGroupTile(context, ref, group, text));
                   }
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _buildGroupTile(context, ref, group, text),
+                      _swipeable(group, text,
+                          _buildGroupTile(context, ref, group, text)),
                       if (groups.length == 1)
                         Divider(
                           height: 1,
@@ -181,6 +190,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final wsUnread = ref.watch(groupUnreadProvider)[group.id] ?? 0;
     final apiUnread = group.unreadCount ?? 0;
     final totalUnread = apiUnread + wsUnread;
+    final muted = ref.watch(groupMuteProvider).contains(group.id);
 
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -206,6 +216,11 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           ),
           if (group.isPrivate)
             Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
+          if (muted) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.volume_off,
+                size: 16, color: theme.colorScheme.onSurfaceVariant),
+          ],
         ],
       ),
       subtitle: Text(
@@ -215,13 +230,18 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
-                color: theme.colorScheme.error,
+                // 静音的群未读显示成灰色（参照 Telegram）
+                color: muted
+                    ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)
+                    : theme.colorScheme.error,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
                 totalUnread > 99 ? '99+' : '$totalUnread',
                 style: TextStyle(
-                  color: theme.colorScheme.onError,
+                  color: muted
+                      ? theme.colorScheme.surface
+                      : theme.colorScheme.onError,
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                 ),
@@ -307,6 +327,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final wsUnread = ref.watch(groupUnreadProvider)[group.id] ?? 0;
     final apiUnread = group.unreadCount ?? 0;
     final totalUnread = apiUnread + wsUnread;
+    final muted = ref.watch(groupMuteProvider).contains(group.id);
+    // 静音的群未读用灰色
+    final unreadColor = muted ? cs.onSurfaceVariant : cs.primary;
 
     // 副行「N 位成员」：仅成员数字用等宽族，其余普通。
     final countParts = text.t('groups_people_count').split('{count}');
@@ -364,13 +387,18 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         const SizedBox(width: 6),
                         Icon(Icons.lock, size: 13, color: cs.onSurfaceVariant),
                       ],
+                      if (muted) ...[
+                        const SizedBox(width: 6),
+                        Icon(Icons.volume_off,
+                            size: 14, color: cs.onSurfaceVariant),
+                      ],
                       if (totalUnread > 0) ...[
                         const SizedBox(width: 8),
                         Container(
                           width: 5,
                           height: 5,
                           decoration: BoxDecoration(
-                            color: cs.primary,
+                            color: unreadColor,
                             borderRadius: BorderRadius.circular(3),
                           ),
                         ),
@@ -378,7 +406,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         Text(
                           totalUnread > 99 ? '99+' : '$totalUnread',
                           style: sonarMono(context,
-                              fontSize: 11, color: cs.primary),
+                              fontSize: 11, color: unreadColor),
                         ),
                       ],
                     ],
@@ -408,6 +436,121 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         ),
       ),
     );
+  }
+
+  /// 群行左滑：静音 / 删除（清空本机聊天记录，不退群）/ 退出群组。
+  /// 群主不能退群（群里原本也只能解散），所以群主那行没有「退出群组」。
+  Widget _swipeable(Group group, AppText text, Widget child) {
+    final muted = ref.watch(groupMuteProvider).contains(group.id);
+    final isOwner = group.ownerId == ref.watch(userIdProvider);
+    return SwipeActionRow(
+      // 列表按活跃度会重排，必须带 key，否则展开状态会留在原位置、对着另一个群操作
+      key: ValueKey('group-${group.id}'),
+      rowId: group.id,
+      openRowId: _openSwipeRowId,
+      actions: [
+        SwipeAction(
+          icon: muted ? Icons.volume_up : Icons.volume_off,
+          label: text.t(muted ? 'group_unmute' : 'group_mute'),
+          background: const Color(0xFFF09A37),
+          onTap: () => ref.read(groupMuteProvider.notifier).toggle(group.id),
+        ),
+        SwipeAction(
+          icon: Icons.delete_outline,
+          label: text.t('conv_delete'),
+          background: const Color(0xFFE53935),
+          onTap: () => _confirmClearGroupHistory(group, text),
+        ),
+        if (!isOwner)
+          SwipeAction(
+            icon: Icons.exit_to_app,
+            label: text.t('group_leave'),
+            background: const Color(0xFF6E6E73),
+            onTap: () => _confirmLeaveGroup(group, text),
+          ),
+      ],
+      child: child,
+    );
+  }
+
+  /// 删除 = 清空本机这个群的聊天记录（只清自己这边，不退群），同时清掉未读
+  Future<void> _confirmClearGroupHistory(Group group, AppText text) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgContext) => AlertDialog(
+        title: Text(text.t('group_clear_history')),
+        content: Text(text.t('group_clear_history_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgContext, false),
+            child: Text(text.t('cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dlgContext, true),
+            child: Text(text.t('group_clear_history_action')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    // 群消息 provider 是 autoDispose：清除要等服务端返回（最多 8 秒），期间保持监听免得中途被释放
+    final sub = ref.listenManual(groupMessagesProvider(group.id), (_, __) {});
+    showLoadingDialog(context, message: text.t('group_clear_history'));
+    try {
+      await ref.read(groupMessagesProvider(group.id).notifier).clearHistory();
+      ref.read(groupUnreadProvider.notifier).clear(group.id);
+      ref.read(groupListProvider.notifier).clearUnreadCount(group.id);
+      // 服务端未读也清掉，否则下次刷新列表未读又回来
+      GroupService().markAllGroupMessagesRead(group.id).catchError((e) {
+        debugPrint('清除记录后标记群消息已读失败: $e');
+      });
+      if (!mounted) return;
+      Navigator.pop(context); // 关掉 loading
+      showSnackBar(context, text.t('group_history_cleared'));
+    } catch (e) {
+      debugPrint('清除群聊历史失败: $e');
+      if (!mounted) return;
+      Navigator.pop(context); // 关掉 loading
+      showSnackBar(context, text.t('operation_failed'));
+    } finally {
+      sub.close();
+    }
+  }
+
+  /// 退出群组（与群聊页里的「退出群组」同一流程）
+  Future<void> _confirmLeaveGroup(Group group, AppText text) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgContext) => AlertDialog(
+        title: Text(text.t('group_leave')),
+        content: Text(text.t('group_leave_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgContext, false),
+            child: Text(text.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dlgContext, true),
+            child: Text(text.t('group_leave')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    showLoadingDialog(context, message: text.t('group_leaving'));
+    try {
+      await ref.read(groupListProvider.notifier).leaveGroup(group.id);
+      if (!mounted) return;
+      Navigator.pop(context); // 关掉 loading
+      showSnackBar(context, text.t('group_left_success'));
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context); // 关掉 loading
+      showErrorDialog(context, text.t('group_leave_failed'), e.toString());
+    }
   }
 
   /// 空状态
