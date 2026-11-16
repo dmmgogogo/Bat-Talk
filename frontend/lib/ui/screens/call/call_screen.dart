@@ -540,15 +540,22 @@ class _CallScreenState extends ConsumerState<CallScreen>
             // SAS 校验 emoji：从与对方的真实共享密钥派生，两端一致 = 没有中间人。
             // 取不到共享密钥（离线且无缓存）时回退到端到端加密文案。
             if (_sasEmoji != null) ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  for (final e in _sasEmoji!)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(e, style: const TextStyle(fontSize: 26)),
-                    ),
-                ],
+              // 放不下时整体等比缩小，避免窄屏/大字号/字形回退时横向溢出。
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final e in _sasEmoji!)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(e, style: const TextStyle(fontSize: 26)),
+                        ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 6),
               Padding(

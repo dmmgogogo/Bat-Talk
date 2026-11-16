@@ -755,8 +755,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           const SizedBox(height: 6),
           EncryptionHairline(
             text: text.t('sonar_all_e2ee'),
-            showWaveform: true,
-            waveformSeed: 'bat-talk-e2ee',
           ),
           const SizedBox(height: 12),
           // 常驻搜索框（三处共用同一组件，高度/样式一致）
