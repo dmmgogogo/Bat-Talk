@@ -1401,17 +1401,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                     child: Row(
                       children: [
-                        CircleAvatar(
-                          radius: 22,
-                          backgroundImage: profile.avatarUrl.isNotEmpty
-                              ? NetworkImage(profile.avatarUrl)
-                              : null,
-                          child: profile.avatarUrl.isEmpty
-                              ? Text(
-                                  profile.displayName[0].toUpperCase(),
-                                  style: AppSkin.avatarMonogramStyle(),
-                                )
-                              : null,
+                        // 与资料页头像同一组件：相对路径要补成完整地址，裸 NetworkImage 加载不出来
+                        SkinAvatar(
+                          seed: profile.username,
+                          label: profile.displayName.isNotEmpty
+                              ? profile.displayName[0].toUpperCase()
+                              : '?',
+                          size: 44,
+                          avatarUrl: profile.avatarUrl,
+                          circle: true,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
