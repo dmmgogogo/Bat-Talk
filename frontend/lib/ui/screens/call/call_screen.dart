@@ -704,7 +704,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
             height: size,
             decoration: BoxDecoration(
               color: background,
-              borderRadius: BorderRadius.circular(18),
+              shape: BoxShape.circle,
             ),
             child: Icon(icon, color: iconColor, size: size * 0.42),
           ),
