@@ -728,7 +728,82 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // ============= 附件选择 =============
 
-  void _showAttachmentMenu() {
+  /// 输入栏「+」弹出的菜单：附件（拍照 / 相册 / 文件）+ 语音通话、拉黑、举报。
+  void _showMoreMenu() {
+    final text = _text;
+    final friends = ref.read(friendListProvider).valueOrNull ?? [];
+    final isBlocked = friends.any((f) =>
+        f.userId == widget.contactId && f.status == FriendStatus.blocked);
+
+    // 上传中不能再选附件（与原附件按钮上传时禁用一致）
+    VoidCallback attach(VoidCallback pick) => () {
+          Navigator.pop(context);
+          if (_isUploading) return;
+          pick();
+        };
+
+    final options = <Widget>[
+      _AttachmentOption(
+        icon: Icons.camera_alt,
+        label: text.t('take_photo'),
+        color: Colors.blue,
+        onTap: attach(_pickImageFromCamera),
+      ),
+      _AttachmentOption(
+        icon: Icons.photo_library,
+        label: text.t('pick_from_gallery'),
+        color: Colors.green,
+        onTap: attach(_pickImageFromGallery),
+      ),
+      _AttachmentOption(
+        icon: Icons.insert_drive_file,
+        label: text.t('attach_file'),
+        color: Colors.orange,
+        onTap: attach(_pickFile),
+      ),
+      _AttachmentOption(
+        icon: Icons.call,
+        label: text.t('voice_call'),
+        color: Colors.teal,
+        onTap: () {
+          Navigator.pop(context);
+          _startVoiceCall();
+        },
+      ),
+      _AttachmentOption(
+        icon: isBlocked ? Icons.block_outlined : Icons.block,
+        label: isBlocked ? text.t('friends_unblock') : text.t('block_user'),
+        color: Colors.grey,
+        onTap: () {
+          Navigator.pop(context);
+          if (isBlocked) {
+            _handleUnblockUser(text);
+          } else {
+            _handleBlockUser(text);
+          }
+        },
+      ),
+      _AttachmentOption(
+        icon: Icons.flag,
+        label: text.t('report_user'),
+        color: Colors.red,
+        onTap: () {
+          Navigator.pop(context);
+          _showReportDialog(
+            context: context,
+            reportedUserId: widget.contactId,
+            text: text,
+            theme: Theme.of(context),
+          );
+        },
+      ),
+    ];
+
+    Widget row(List<Widget> items) => Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final w in items) Expanded(child: w)],
+        );
+
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -736,37 +811,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ),
       builder: (context) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 20),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              _AttachmentOption(
-                icon: Icons.camera_alt,
-                label: _text.t('take_photo'),
-                color: Colors.blue,
-                onTap: () {
-                  Navigator.pop(context);
-                  _pickImageFromCamera();
-                },
-              ),
-              _AttachmentOption(
-                icon: Icons.photo_library,
-                label: _text.t('pick_from_gallery'),
-                color: Colors.green,
-                onTap: () {
-                  Navigator.pop(context);
-                  _pickImageFromGallery();
-                },
-              ),
-              _AttachmentOption(
-                icon: Icons.insert_drive_file,
-                label: _text.t('attach_file'),
-                color: Colors.orange,
-                onTap: () {
-                  Navigator.pop(context);
-                  _pickFile();
-                },
-              ),
+              row(options.sublist(0, 3)),
+              const SizedBox(height: 20),
+              row(options.sublist(3)),
             ],
           ),
         ),
@@ -1406,13 +1457,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // 附件按钮
-                ComposerCircleButton(
-                  icon: Icons.attach_file,
-                  onPressed: _isUploading ? null : _showAttachmentMenu,
+                // 语音录制按钮（最左侧）
+                VoiceRecorderButton(
+                  onTap: () => setState(() => _isRecording = true),
                 ),
                 const SizedBox(width: 8),
-                // 输入框（表情按钮在框内右侧）
+                // 输入框
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1422,11 +1472,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    showEmojiButton: false,
                   ),
                 ),
                 const SizedBox(width: 8),
-                // 发送按钮 / 语音录制按钮
-                _buildSendOrVoiceButton(theme),
+                // 表情 / 键盘切换
+                ComposerCircleButton(
+                  icon: _showEmojiPicker
+                      ? Icons.keyboard
+                      : Icons.emoji_emotions_outlined,
+                  onPressed: _toggleEmojiPicker,
+                ),
+                const SizedBox(width: 8),
+                // 发送按钮 / 「+」更多菜单
+                _buildSendOrMoreButton(theme),
               ],
             ),
           ],
@@ -1435,8 +1494,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  /// 根据输入框内容切换发送按钮 / 语音录制按钮
-  Widget _buildSendOrVoiceButton(ThemeData theme) {
+  /// 根据输入框内容切换发送按钮 / 「+」更多菜单按钮
+  Widget _buildSendOrMoreButton(ThemeData theme) {
     return ListenableBuilder(
       listenable: _messageController,
       builder: (context, _) {
@@ -1450,9 +1509,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           );
         }
 
-        // 无文字时显示语音录制按钮
-        return VoiceRecorderButton(
-          onTap: () => setState(() => _isRecording = true),
+        // 无文字时显示「+」：附件、语音通话、拉黑、举报
+        return ComposerCircleButton(
+          icon: Icons.add_rounded,
+          onPressed: _showMoreMenu,
         );
       },
     );
@@ -1615,77 +1675,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
           ),
           const SizedBox(width: 10),
-          PopupMenuButton<String>(
-            padding: EdgeInsets.zero,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                boxShadow: ChatComposerStyle.shadow(theme),
-              ),
-              child: avatar,
+          // 语音通话、拉黑、举报已移到输入栏「+」菜单，头像只做展示
+          DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: ChatComposerStyle.shadow(theme),
             ),
-            onSelected: (value) {
-              switch (value) {
-                case 'call':
-                  _startVoiceCall();
-                  break;
-                case 'block':
-                  _handleBlockUser(text);
-                  break;
-                case 'unblock':
-                  _handleUnblockUser(text);
-                  break;
-                case 'report':
-                  _showReportDialog(
-                    context: context,
-                    reportedUserId: widget.contactId,
-                    text: text,
-                    theme: Theme.of(context),
-                  );
-                  break;
-              }
-            },
-            itemBuilder: (context) {
-              final friends = ref.read(friendListProvider).valueOrNull ?? [];
-              final isBlocked = friends.any((f) =>
-                  f.userId == widget.contactId &&
-                  f.status == FriendStatus.blocked);
-              return [
-                PopupMenuItem(
-                  value: 'call',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.call, size: 20),
-                      const SizedBox(width: 8),
-                      Text(text.t('voice_call')),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: isBlocked ? 'unblock' : 'block',
-                  child: Row(
-                    children: [
-                      Icon(isBlocked ? Icons.block_outlined : Icons.block,
-                          size: 20),
-                      const SizedBox(width: 8),
-                      Text(isBlocked
-                          ? text.t('friends_unblock')
-                          : text.t('block_user')),
-                    ],
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'report',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.flag, size: 20),
-                      const SizedBox(width: 8),
-                      Text(text.t('report_user')),
-                    ],
-                  ),
-                ),
-              ];
-            },
+            child: avatar,
           ),
         ],
       ),
@@ -1935,6 +1931,7 @@ class _AttachmentOption extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             label,
+            textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],

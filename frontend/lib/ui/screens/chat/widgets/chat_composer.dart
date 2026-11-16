@@ -78,6 +78,8 @@ class ChatComposerStyle {
     required bool showEmojiPicker,
     required VoidCallback onToggleEmoji,
     required VoidCallback onSubmitted,
+    // 私聊把表情按钮放到输入框外面，这里传 false 不在框内画
+    bool showEmojiButton = true,
   }) {
     return GlassSurface(
       radius: buttonSize / 2,
@@ -97,7 +99,8 @@ class ChatComposerStyle {
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   isDense: true,
-                  contentPadding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+                  contentPadding:
+                      EdgeInsets.fromLTRB(16, 12, showEmojiButton ? 4 : 16, 12),
                 ),
                 minLines: 1,
                 maxLines: 5,
@@ -105,15 +108,16 @@ class ChatComposerStyle {
                 onSubmitted: (_) => onSubmitted(),
               ),
             ),
-            IconButton(
-              icon: Icon(
-                showEmojiPicker
-                    ? Icons.keyboard
-                    : Icons.emoji_emotions_outlined,
-                color: theme.colorScheme.onSurfaceVariant,
+            if (showEmojiButton)
+              IconButton(
+                icon: Icon(
+                  showEmojiPicker
+                      ? Icons.keyboard
+                      : Icons.emoji_emotions_outlined,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                onPressed: onToggleEmoji,
               ),
-              onPressed: onToggleEmoji,
-            ),
           ],
         ),
       ),
