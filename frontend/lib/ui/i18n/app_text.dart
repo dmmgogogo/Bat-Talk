@@ -131,7 +131,7 @@ class AppText {
     'sonar_all_e2ee': 'All chats are end-to-end encrypted',
     'sonar_filter_all': 'All',
     'sonar_filter_unread': 'Unread',
-    'sonar_chat_e2ee': 'Only you and {name} can read this, end-to-end encrypted',
+    'sonar_chat_e2ee': 'End-to-end encrypted',
     'sonar_my_safety_code': 'My identity waveform',
     'sonar_safety_hint':
         'This waveform is generated from your account identity — a visual signature unique to this account.',
