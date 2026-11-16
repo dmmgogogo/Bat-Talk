@@ -327,6 +327,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             sentAt: DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
           );
 
+          // 群列表按最近活跃排序；系统通知（入群/退群等）不算活跃，与服务端口径一致
+          if (newMessage.messageType != AppConfig.messageTypeSystem) {
+            ref
+                .read(groupActivityProvider.notifier)
+                .touch(gid, newMessage.sentAt);
+          }
+
           if (wsService.activeGroupId == gid) {
             try {
               ref

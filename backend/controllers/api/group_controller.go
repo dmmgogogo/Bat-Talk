@@ -376,11 +376,12 @@ func (c *GroupController) GetUserGroups() {
 	}
 	memberCounts := social.GetGroupMemberCounts(groupIDs)
 	unreadCounts := social.GetUnreadGroupMessagesCounts(groupIDs, userID)
+	lastMessageTimes := social.GetGroupLastMessageTimes(groupIDs)
 
 	// 为每个群组附加 member_count 和 unread_count
 	groupsResp := make([]map[string]interface{}, 0, len(groups))
 	for _, group := range groups {
-		groupsResp = append(groupsResp, map[string]interface{}{
+		item := map[string]interface{}{
 			"id":           group.ID,
 			"group_name":   group.GroupName,
 			"description":  group.Description,
@@ -393,7 +394,13 @@ func (c *GroupController) GetUserGroups() {
 			"unread_count": unreadCounts[group.ID],
 			"created_at":   group.CreatedAt,
 			"updated_at":   group.UpdatedAt,
-		})
+		}
+		// 最后一条聊天消息的时间，客户端据此把最活跃的群排在上面；没有消息时为 null
+		item["last_message_at"] = nil
+		if t, ok := lastMessageTimes[group.ID]; ok {
+			item["last_message_at"] = t
+		}
+		groupsResp = append(groupsResp, item)
 	}
 
 	c.Success(map[string]interface{}{

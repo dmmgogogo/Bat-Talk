@@ -59,6 +59,7 @@ class Group {
   final bool? isMuted; // 当前用户是否被禁言
   final int? unreadCount; // 未读消息数
   final DateTime createdAt;
+  final DateTime? lastMessageAt; // 最后一条聊天消息时间（无消息为 null），群列表按它排活跃度
 
   Group({
     required this.id,
@@ -74,6 +75,7 @@ class Group {
     this.isMuted,
     this.unreadCount,
     required this.createdAt,
+    this.lastMessageAt,
   });
 
   Group copyWith({int? unreadCount}) {
@@ -91,6 +93,7 @@ class Group {
       isMuted: isMuted,
       unreadCount: unreadCount ?? this.unreadCount,
       createdAt: createdAt,
+      lastMessageAt: lastMessageAt,
     );
   }
 
@@ -114,6 +117,10 @@ class Group {
       isMuted: json['is_muted'] as bool?,
       unreadCount: JsonUtils.getIntOrNull(json, 'unread_count'),
       createdAt: createdAt,
+      // 解析不了就当没有，不能像 created_at 那样回退成「现在」，否则该群会被顶到最上面
+      lastMessageAt: json['last_message_at'] is String
+          ? DateTime.tryParse(json['last_message_at'] as String)?.toLocal()
+          : null,
     );
   }
 

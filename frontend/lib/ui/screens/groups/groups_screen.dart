@@ -62,7 +62,11 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       ),
       body: AppSkin.background(
         child: groupsAsync.when(
-          data: (allGroups) {
+          data: (loadedGroups) {
+            // 最活跃的群排在上面：取服务端给的最后消息时间和本机后来看到的
+            // 收发时间里较晚的那个；从没聊过的群按建群时间。
+            final allGroups = _sortByActivity(
+                loadedGroups, ref.watch(groupActivityProvider));
             // 声呐皮肤支持就地按群名搜索；其它皮肤沿用全量列表。
             final groups = (sonar && _searchQuery.isNotEmpty)
                 ? allGroups
@@ -414,6 +418,23 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       title: text.t('search_no_results'),
       topOffset: 96,
     );
+  }
+
+  /// 按最近活跃时间倒序；时间相同（如都没消息且同一秒建群）按群 id 倒序，保证顺序稳定。
+  static List<Group> _sortByActivity(
+      List<Group> groups, Map<int, DateTime> localActivity) {
+    DateTime activityOf(Group g) {
+      final server = g.lastMessageAt ?? g.createdAt;
+      final local = localActivity[g.id];
+      return (local != null && local.isAfter(server)) ? local : server;
+    }
+
+    final sorted = [...groups];
+    sorted.sort((a, b) {
+      final byTime = activityOf(b).compareTo(activityOf(a));
+      return byTime != 0 ? byTime : b.id.compareTo(a.id);
+    });
+    return sorted;
   }
 
   Widget _buildEmptyState(BuildContext context, AppText text) {

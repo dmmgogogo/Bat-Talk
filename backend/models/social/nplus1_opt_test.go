@@ -310,3 +310,41 @@ func TestGetUnreadGroupMessagesCounts_MismatchedReadRecord(t *testing.T) {
 		t.Fatalf("群 1 应有 2 条未读（错配已读不生效）, got %d", batch[1])
 	}
 }
+
+// TestGetGroupLastMessageTimes 群列表按活跃度排序用：取各群最后一条聊天消息时间，
+// 系统通知（type 6）不算；撤回的、自己发的照算；没有聊天消息的群不在结果里。
+func TestGetGroupLastMessageTimes(t *testing.T) {
+	setupNPlus1TestDB(t)
+	seedGroupsAndMembers(t)
+
+	o := orm.NewOrm()
+	// g1: 最后一条是系统通知(00:00:09)，其前的已撤回消息(00:00:05) 才是最后一条聊天消息
+	// g2: 两条普通消息，最后 2026-02-02 00:00:01
+	// g3: 只有系统通知 → 视为没有聊天消息
+	if _, err := o.Raw(`INSERT INTO group_messages(id,group_id,from_user_id,message_type,ciphertext,message_key,is_recalled,sent_at) VALUES
+		(101,1,2,1,'x','lt101',0,'2026-02-01 00:00:00'),
+		(102,1,1,1,'x','lt102',1,'2026-02-01 00:00:05'),
+		(103,1,2,6,'x','lt103',0,'2026-02-01 00:00:09'),
+		(201,2,2,1,'x','lt201',0,'2026-02-02 00:00:00'),
+		(202,2,3,1,'x','lt202',0,'2026-02-02 00:00:01'),
+		(301,3,2,6,'x','lt301',0,'2026-02-03 00:00:00')`).Exec(); err != nil {
+		t.Fatalf("seed 群消息失败: %v", err)
+	}
+
+	got := GetGroupLastMessageTimes([]int64{1, 2, 3})
+	want := map[int64]string{
+		1: "2026-02-01 00:00:05",
+		2: "2026-02-02 00:00:01",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("应只返回有聊天消息的群 %v, got %+v", want, got)
+	}
+	for id, w := range want {
+		if g, ok := got[id]; !ok || g.Format("2006-01-02 15:04:05") != w {
+			t.Fatalf("群 %d 最后消息时间应为 %s, got %v (ok=%v)", id, w, g, ok)
+		}
+	}
+	if got := GetGroupLastMessageTimes(nil); len(got) != 0 {
+		t.Fatalf("空输入应返回空 map, got %+v", got)
+	}
+}

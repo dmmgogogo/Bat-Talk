@@ -397,6 +397,44 @@ func GetUnreadGroupMessagesCounts(groupIDs []int64, userID int64) map[int64]int6
 	return counts
 }
 
+// GetGroupLastMessageTimes 批量获取多个群最后一条聊天消息的发送时间（群列表按活跃度排序用）。
+//
+// 只看成员发的消息（含自己发的、含已撤回的），不算系统通知（入群/退群/被移出等 type 6）。
+// 返回 group_id -> 时间；没有聊天消息的群不在 map 中，查询出错时返回空 map（调用方按无消息处理）。
+func GetGroupLastMessageTimes(groupIDs []int64) map[int64]time.Time {
+	times := make(map[int64]time.Time, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return times
+	}
+
+	o := orm.NewOrm()
+	placeholders := make([]string, len(groupIDs))
+	args := make([]interface{}, len(groupIDs))
+	for i, id := range groupIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+
+	var rows []struct {
+		GroupID  int64     `orm:"column(group_id)"`
+		LastSent time.Time `orm:"column(last_sent)"`
+	}
+	query := fmt.Sprintf(`
+		SELECT group_id, MAX(sent_at) AS last_sent FROM group_messages
+		WHERE group_id IN (%s) AND message_type != 6
+		GROUP BY group_id
+	`, strings.Join(placeholders, ","))
+
+	if _, err := o.Raw(query, args...).QueryRows(&rows); err != nil {
+		logs.Error("[GroupMessage] 批量查询群最后消息时间失败: error=%v", err)
+		return times
+	}
+	for _, r := range rows {
+		times[r.GroupID] = r.LastSent
+	}
+	return times
+}
+
 // MarkAllGroupMessagesAsRead 批量标记群组所有未读消息为已读
 // 使用 INSERT ... SELECT 一次性插入所有未读消息的已读记录
 func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {

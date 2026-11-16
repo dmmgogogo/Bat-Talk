@@ -34,6 +34,26 @@ class GroupUnreadNotifier extends StateNotifier<Map<int, int>> {
   int get totalUnread => state.values.fold(0, (sum, v) => sum + v);
 }
 
+/// 群组最近活跃时间（group_id -> 本机看到的最后一条聊天消息时间）
+///
+/// 群列表接口只在加载时给出 last_message_at；之后收到/发出的消息记在这里，
+/// 群列表据此实时把最活跃的群排到上面，不用重新拉接口。
+final groupActivityProvider =
+    StateNotifierProvider<GroupActivityNotifier, Map<int, DateTime>>((ref) {
+  return GroupActivityNotifier();
+});
+
+class GroupActivityNotifier extends StateNotifier<Map<int, DateTime>> {
+  GroupActivityNotifier() : super({});
+
+  /// 记一次活跃；只往后挪，乱序到达的旧消息不会把时间改早
+  void touch(int groupId, DateTime at) {
+    final current = state[groupId];
+    if (current != null && !at.isAfter(current)) return;
+    state = {...state, groupId: at};
+  }
+}
+
 // 群组列表 Provider
 final groupListProvider = StateNotifierProvider.autoDispose<GroupListNotifier, AsyncValue<List<Group>>>((ref) {
   return GroupListNotifier(ref.watch(groupServiceProvider));
@@ -156,7 +176,13 @@ final groupMembersProvider = FutureProvider.autoDispose.family<List<GroupMember>
 // 群组消息列表 Provider
 final groupMessagesProvider = StateNotifierProvider.autoDispose.family<GroupMessagesNotifier, AsyncValue<List<GroupMessage>>, int>(
   (ref, groupId) {
-    return GroupMessagesNotifier(ref.watch(groupServiceProvider), groupId);
+    return GroupMessagesNotifier(
+      ref.watch(groupServiceProvider),
+      groupId,
+      onSent: () => ref
+          .read(groupActivityProvider.notifier)
+          .touch(groupId, DateTime.now()),
+    );
   },
 );
 
@@ -175,8 +201,13 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
   /// 取当前登录用户 id；默认走 AuthService，测试可注入（AuthService 构造会订阅推送通道）
   final int? Function() _currentUserId;
 
-  GroupMessagesNotifier(this._groupService, this.groupId, {int? Function()? currentUserId})
-      : _currentUserId = currentUserId ?? (() => AuthService().getCurrentUserId()),
+  /// 自己的消息发送成功后回调（群列表据此把该群排到上面）
+  final void Function()? _onSent;
+
+  GroupMessagesNotifier(this._groupService, this.groupId,
+      {int? Function()? currentUserId, void Function()? onSent})
+      : _onSent = onSent,
+        _currentUserId = currentUserId ?? (() => AuthService().getCurrentUserId()),
         super(const AsyncValue.loading()) {
     _loadWithCache();
   }
@@ -413,6 +444,7 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       messageKey: messageKey,
       encryptedMetadata: encryptedMetadata,
     );
+    _onSent?.call();
 
     try {
       if (state is AsyncData<List<GroupMessage>>) {
