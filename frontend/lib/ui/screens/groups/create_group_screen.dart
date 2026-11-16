@@ -198,7 +198,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
           context,
           avatarUploadFailed
               ? '群组已创建，头像上传失败可稍后在群设置中重试'
-              : '群组创建成功！群组 ID: $groupId',
+              : '群组创建成功',
         );
       }
     } catch (e) {
