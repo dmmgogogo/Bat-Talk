@@ -779,8 +779,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               CircleAvatar(
                 radius: 50,
                 backgroundColor: theme.colorScheme.primaryContainer,
+                // 服务器给的是相对路径，要补成完整地址才能加载
                 backgroundImage: profile.avatarUrl.isNotEmpty
-                    ? NetworkImage(profile.avatarUrl)
+                    ? NetworkImage(AppConfig.resolveFileUrl(profile.avatarUrl))
                     : null,
                 child: profile.avatarUrl.isEmpty
                     ? Text(

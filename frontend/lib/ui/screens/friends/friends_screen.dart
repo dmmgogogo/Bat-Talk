@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../config/app_config.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
@@ -369,7 +370,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 radius: 26,
                 backgroundColor: hasAvatar ? null : avatarBg,
                 backgroundImage:
-                    hasAvatar ? NetworkImage(friend.avatar!) : null,
+                    hasAvatar ? NetworkImage(AppConfig.resolveFileUrl(friend.avatar!)) : null,
                 child: !hasAvatar
                     ? Text(
                         friend.displayName.isNotEmpty
@@ -498,7 +499,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           leading: CircleAvatar(
             radius: 26,
             backgroundColor: hasAvatar ? null : avatarBg,
-            backgroundImage: hasAvatar ? NetworkImage(friend.avatar!) : null,
+            backgroundImage: hasAvatar ? NetworkImage(AppConfig.resolveFileUrl(friend.avatar!)) : null,
             child: !hasAvatar
                 ? Text(
                     friend.displayName.isNotEmpty
@@ -569,7 +570,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                     radius: 24,
                     backgroundColor: hasAvatar ? null : avatarBg,
                     backgroundImage:
-                        hasAvatar ? NetworkImage(request.avatar!) : null,
+                        hasAvatar ? NetworkImage(AppConfig.resolveFileUrl(request.avatar!)) : null,
                     child: !hasAvatar
                         ? Text(
                             request.displayName.isNotEmpty

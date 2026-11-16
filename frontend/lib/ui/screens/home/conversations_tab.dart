@@ -205,7 +205,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                               leading: CircleAvatar(
                                 backgroundColor: hasAvatar ? null : avatarBg,
                                 backgroundImage: hasAvatar
-                                    ? NetworkImage(friend.avatar!)
+                                    ? NetworkImage(
+                                        AppConfig.resolveFileUrl(friend.avatar!))
                                     : null,
                                 child: !hasAvatar
                                     ? Text(
