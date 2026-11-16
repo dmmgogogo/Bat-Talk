@@ -55,24 +55,32 @@ class GroupActivityNotifier extends StateNotifier<Map<int, DateTime>> {
 }
 
 /// 本机静音的群（只在这台手机生效：不响提示音、未读不计入底栏角标，离线推送照常）。
-///
-/// 存在 chat_local_state，键带用户 id，同一台设备换账号不串；autoDispose 让换账号后重新读取。
 final groupMuteProvider =
-    StateNotifierProvider.autoDispose<GroupMuteNotifier, Set<int>>((ref) {
-  return GroupMuteNotifier();
+    StateNotifierProvider.autoDispose<LocalGroupSetNotifier, Set<int>>((ref) {
+  return LocalGroupSetNotifier('muted_groups');
 });
 
-class GroupMuteNotifier extends StateNotifier<Set<int>> {
+/// 本机置顶的群（只在这台手机生效），群列表里排在最上面。
+final groupPinProvider =
+    StateNotifierProvider.autoDispose<LocalGroupSetNotifier, Set<int>>((ref) {
+  return LocalGroupSetNotifier('pinned_groups');
+});
+
+/// 本机保存的一组群 id（静音、置顶共用）。
+///
+/// 存在 chat_local_state，键带用户 id，同一台设备换账号不串；autoDispose 让换账号后重新读取。
+class LocalGroupSetNotifier extends StateNotifier<Set<int>> {
   static const String _box = 'chat_local_state';
+  final String _prefix;
   final int? _userId;
 
-  GroupMuteNotifier({int? userId})
+  LocalGroupSetNotifier(this._prefix, {int? userId})
       : _userId = userId ?? AuthService().getCurrentUserId(),
         super(const {}) {
     _load();
   }
 
-  String? get _key => _userId == null ? null : 'muted_groups_$_userId';
+  String? get _key => _userId == null ? null : '${_prefix}_$_userId';
 
   /// 读盘完成前用户已经切换过：以内存为准，不再用盘上的旧值覆盖
   bool _changed = false;
@@ -86,13 +94,11 @@ class GroupMuteNotifier extends StateNotifier<Set<int>> {
         state = v.whereType<int>().toSet();
       }
     } catch (e) {
-      debugPrint('读取群静音设置失败: $e');
+      debugPrint('读取本机群设置失败($_prefix): $e');
     }
   }
 
-  bool isMuted(int groupId) => state.contains(groupId);
-
-  /// 切换静音；先改内存（界面立刻生效），再落盘
+  /// 切换；先改内存（界面立刻生效），再落盘
   Future<void> toggle(int groupId) async {
     _changed = true;
     final next = {...state};
@@ -103,7 +109,7 @@ class GroupMuteNotifier extends StateNotifier<Set<int>> {
     try {
       await (await Hive.openBox(_box)).put(key, next.toList());
     } catch (e) {
-      debugPrint('保存群静音设置失败: $e');
+      debugPrint('保存本机群设置失败($_prefix): $e');
     }
   }
 }

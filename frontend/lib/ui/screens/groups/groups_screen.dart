@@ -70,10 +70,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       body: AppSkin.background(
         child: groupsAsync.when(
           data: (loadedGroups) {
-            // 最活跃的群排在上面：取服务端给的最后消息时间和本机后来看到的
+            // 置顶的群在最上面；其余最活跃的在上面：取服务端给的最后消息时间和本机后来看到的
             // 收发时间里较晚的那个；从没聊过的群按建群时间。
-            final allGroups = _sortByActivity(
-                loadedGroups, ref.watch(groupActivityProvider));
+            final allGroups = _sortByActivity(loadedGroups,
+                ref.watch(groupActivityProvider), ref.watch(groupPinProvider));
             // 声呐皮肤支持就地按群名搜索；其它皮肤沿用全量列表。
             final groups = (sonar && _searchQuery.isNotEmpty)
                 ? allGroups
@@ -193,6 +193,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final muted = ref.watch(groupMuteProvider).contains(group.id);
 
     return ListTile(
+      onLongPress: () => _showGroupMenu(group, text),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       leading: CircleAvatar(
         radius: 26,
@@ -216,6 +217,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           ),
           if (group.isPrivate)
             Icon(Icons.lock, size: 16, color: theme.colorScheme.secondary),
+          if (ref.watch(groupPinProvider).contains(group.id)) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.push_pin, size: 15, color: theme.colorScheme.primary),
+          ],
           if (muted) ...[
             const SizedBox(width: 4),
             Icon(Icons.volume_off,
@@ -340,6 +345,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     );
 
     return InkWell(
+      onLongPress: () => _showGroupMenu(group, text),
       onTap: () {
         // 清除该群组的本地未读数
         ref.read(groupUnreadProvider.notifier).clear(group.id);
@@ -386,6 +392,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       if (group.isPrivate) ...[
                         const SizedBox(width: 6),
                         Icon(Icons.lock, size: 13, color: cs.onSurfaceVariant),
+                      ],
+                      if (ref.watch(groupPinProvider).contains(group.id)) ...[
+                        const SizedBox(width: 6),
+                        Icon(Icons.push_pin, size: 13, color: cs.primary),
                       ],
                       if (muted) ...[
                         const SizedBox(width: 6),
@@ -470,6 +480,29 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           ),
       ],
       child: child,
+    );
+  }
+
+  /// 长按群：置顶 / 取消置顶（参照私聊列表的长按菜单）
+  void _showGroupMenu(Group group, AppText text) {
+    final pinned = ref.read(groupPinProvider).contains(group.id);
+    showModalBottomSheet(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(pinned ? Icons.push_pin_outlined : Icons.push_pin),
+              title: Text(text.t(pinned ? 'group_unpin' : 'group_pin')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                ref.read(groupPinProvider.notifier).toggle(group.id);
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -563,9 +596,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     );
   }
 
-  /// 按最近活跃时间倒序；时间相同（如都没消息且同一秒建群）按群 id 倒序，保证顺序稳定。
-  static List<Group> _sortByActivity(
-      List<Group> groups, Map<int, DateTime> localActivity) {
+  /// 置顶的群在前；同组内按最近活跃时间倒序；时间相同（如都没消息且同一秒建群）按群 id 倒序，保证顺序稳定。
+  static List<Group> _sortByActivity(List<Group> groups,
+      Map<int, DateTime> localActivity, Set<int> pinned) {
     DateTime activityOf(Group g) {
       final server = g.lastMessageAt ?? g.createdAt;
       final local = localActivity[g.id];
@@ -574,6 +607,8 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
 
     final sorted = [...groups];
     sorted.sort((a, b) {
+      final aPinned = pinned.contains(a.id), bPinned = pinned.contains(b.id);
+      if (aPinned != bPinned) return aPinned ? -1 : 1;
       final byTime = activityOf(b).compareTo(activityOf(a));
       return byTime != 0 ? byTime : b.id.compareTo(a.id);
     });
