@@ -1,7 +1,7 @@
 name: bat_talk
 description: End-to-end encrypted chat application with Signal Protocol
 publish_to: 'none'
-version: 1.9.0+10
+version: 1.9.0+11
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
