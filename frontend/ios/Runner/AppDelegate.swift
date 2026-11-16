@@ -3,7 +3,7 @@ import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let pushChannelName = "secure_chat/push"
   private var apnsTokenHex: String?
   private var pushChannel: FlutterMethodChannel?
@@ -51,39 +51,44 @@ import UserNotifications
     // 参考 https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns
     startAPNsRegistration()
 
-    GeneratedPluginRegistrant.register(with: self)
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
 
-    if let controller = window?.rootViewController as? FlutterViewController {
-      let channel = FlutterMethodChannel(name: pushChannelName, binaryMessenger: controller.binaryMessenger)
-      pushChannel = channel
-      channel.setMethodCallHandler { [weak self] call, result in
-        // self 为 nil 时也必须回复，否则 Flutter 侧的 await 会永远挂住
-        guard let self = self else {
-          result(FlutterError(code: "UNAVAILABLE", message: "AppDelegate 已释放", details: nil))
-          return
-        }
-        switch call.method {
-        case "getPushProvider":
-          result("apns")
-        case "getPushToken":
-          self.handleGetPushToken(result: result)
-        case "requestPushPermission":
-          self.requestPushPermission(result: result)
-        case "getInitialNotificationTap":
-          result(self.consumePendingNotificationTap())
-        case "setActiveConversation":
-          AppDelegate.activeContactId = call.arguments as? Int
-          result(nil)
-        case "setActiveGroup":
-          AppDelegate.activeGroupId = call.arguments as? Int
-          result(nil)
-        default:
-          result(FlutterMethodNotImplemented)
-        }
+  /// UIScene 生命周期下 didFinishLaunching 时还没有窗口和 FlutterViewController，
+  /// 插件注册和 MethodChannel 都在引擎创建后的这个回调里做（Flutter 官方迁移指南）。
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+
+    let channel = FlutterMethodChannel(
+      name: pushChannelName,
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    pushChannel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      // self 为 nil 时也必须回复，否则 Flutter 侧的 await 会永远挂住
+      guard let self = self else {
+        result(FlutterError(code: "UNAVAILABLE", message: "AppDelegate 已释放", details: nil))
+        return
+      }
+      switch call.method {
+      case "getPushProvider":
+        result("apns")
+      case "getPushToken":
+        self.handleGetPushToken(result: result)
+      case "requestPushPermission":
+        self.requestPushPermission(result: result)
+      case "getInitialNotificationTap":
+        result(self.consumePendingNotificationTap())
+      case "setActiveConversation":
+        AppDelegate.activeContactId = call.arguments as? Int
+        result(nil)
+      case "setActiveGroup":
+        AppDelegate.activeGroupId = call.arguments as? Int
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
       }
     }
-
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   override func application(
@@ -121,7 +126,10 @@ import UserNotifications
     super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 
-  override func applicationDidBecomeActive(_ application: UIApplication) {
+  /// 回到前台：清角标、补注册 APNs、清掉已投递的通知。
+  /// UIScene 生命周期下系统不再调用 applicationDidBecomeActive，由 SceneDelegate 转调。
+  func handleSceneDidBecomeActive() {
+    let application = UIApplication.shared
     application.applicationIconBadgeNumber = 0
     // Apple 文档对注册失败的要求是"set a flag and try to register again at a later time"。
     // 回到前台是天然的重试点：断网冷启动失败后，联网再切回前台就能把 token 补上。
@@ -131,7 +139,6 @@ import UserNotifications
     if #available(iOS 10.0, *) {
       UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
-    super.applicationDidBecomeActive(application)
   }
 
   @available(iOS 10.0, *)
@@ -301,5 +308,14 @@ import UserNotifications
         result(true)
       }
     }
+  }
+}
+
+/// iOS 27 起用新 SDK 编译的 App 必须采用 UIScene 生命周期，否则启动即崩溃。
+/// 必须继承 FlutterSceneDelegate（Flutter 官方迁移指南）。
+class SceneDelegate: FlutterSceneDelegate {
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+    super.sceneDidBecomeActive(scene)
+    (UIApplication.shared.delegate as? AppDelegate)?.handleSceneDidBecomeActive()
   }
 }
