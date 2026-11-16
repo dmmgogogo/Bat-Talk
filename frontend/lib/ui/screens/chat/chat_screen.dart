@@ -1512,8 +1512,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 text: text
                     .t('sonar_chat_e2ee')
                     .replaceAll('{name}', widget.contactName),
-                showWaveform: true,
-                waveformSeed: 'chat-${widget.contactId}',
                 divider: false,
                 padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
               ),
