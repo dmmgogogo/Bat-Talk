@@ -106,20 +106,21 @@ class IncomingCallManager {
 
             // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              navigatorKey?.currentState?.push(
-                MaterialPageRoute(
-                  builder: (_) => CallScreen(
-                    contactId: callerUserId,
-                    contactName: getFriendName(callerUserId),
-                    contactAvatar: getFriendAvatar(callerUserId),
-                    isOutgoing: false,
-                  ),
+              final route = MaterialPageRoute<void>(
+                builder: (_) => CallScreen(
+                  contactId: callerUserId,
+                  contactName: getFriendName(callerUserId),
+                  contactAvatar: getFriendAvatar(callerUserId),
+                  isOutgoing: false,
                 ),
               );
-              // 让通话页面先渲染首帧，再启动重任务（PeerConnection/getUserMedia），降低切页卡顿。
-              Future<void>.delayed(const Duration(milliseconds: 120), () {
+              final nav = navigatorKey?.currentState;
+              if (nav == null) {
                 _callService.answerCall();
-              });
+                return;
+              }
+              nav.push(route);
+              _answerAfterTransition(route);
             });
           });
         },
@@ -140,6 +141,40 @@ class IncomingCallManager {
       _isShowing = false;
       _ringtoneService.stopRingtone();
     });
+  }
+
+  /// 通话页滑入动画结束后再接听。
+  ///
+  /// 接听要建 PeerConnection、切音频会话、开麦克风、设扬声器路由，都是原生调用；
+  /// iOS 上它们和 Flutter 画帧共用主线程，放在转场中间会让滑入动画明显卡一下。
+  /// 动画被打断（滑入途中被关掉等）拿不到 completed，用兜底计时保证照样接听，
+  /// 和改动前「推页面后必接听」的行为一致；answerCall 自己会检查是否仍在来电状态。
+  ///
+  /// 不能看 push 后的「当前状态」：Hero 机制会在推入那一帧把新页面设成 offstage，
+  /// 此时 route.animation 临时指向恒为 completed 的动画；所以只认之后发生的
+  /// 「变成 completed」这次通知。
+  void _answerAfterTransition(Route<void> route) {
+    final animation = route is ModalRoute<void> ? route.animation : null;
+    if (animation == null) {
+      _callService.answerCall();
+      return;
+    }
+
+    var answered = false;
+    late final AnimationStatusListener listener;
+    void answer() {
+      if (answered) return;
+      answered = true;
+      animation.removeStatusListener(listener);
+      _callService.answerCall();
+    }
+
+    listener = (status) {
+      if (status == AnimationStatus.completed) answer();
+    };
+    animation.addStatusListener(listener);
+    // 兜底时长要明显长于 iOS 滑入动画（约 500ms），慢机首帧拖长时也不至于半路开始接听。
+    Future<void>.delayed(const Duration(milliseconds: 1200), answer);
   }
 
   void dispose() {
