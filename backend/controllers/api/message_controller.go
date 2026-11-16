@@ -1018,14 +1018,19 @@ func (c *MessageController) DeleteMessage() {
 		return
 	}
 
-	// 只能删除自己发送的消息
-	if message.FromUserID != userID {
-		c.Error(conf.FORBIDDEN, "只能删除自己发送的消息")
+	// 会话双方都能「为双方删除」这条消息（参照 Telegram），第三方不行
+	if message.FromUserID != userID && message.ToUserID != userID {
+		c.Error(conf.FORBIDDEN, "只能删除自己会话中的消息")
 		return
 	}
 
-	recipientID := message.ToUserID
+	// 要通知的对方：删自己发的就通知接收方，删对方发的就通知发送方
+	peerID := message.ToUserID
+	if message.FromUserID != userID {
+		peerID = message.FromUserID
+	}
 	messageKey := message.MessageKey
+	conversationID := message.ConversationID
 
 	if err := msg.DeleteMessageByID(req.MessageID); err != nil {
 		logs.Error("[MessageController] 删除消息失败: %v", err)
@@ -1042,16 +1047,21 @@ func (c *MessageController) DeleteMessage() {
 		meta := map[string]interface{}{
 			"message_id":  req.MessageID,
 			"message_key": messageKey,
+			// 客户端据此在聊天页没打开时也能把这条从本机缓存里删掉
+			"conversation_id": conversationID,
 		}
-		// 通知接收方
-		hub.SendToUser(&websocket.WebSocketMessage{
+		// 通知对方；对方不在线就排进离线队列，上线后照样能把这条从本机缓存里删掉
+		peerMsg := &websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeMessageDeleted,
-			ToUserID:   recipientID,
+			ToUserID:   peerID,
 			FromUserID: userID,
 			Timestamp:  time.Now().Unix(),
 			Metadata:   meta,
-		})
-		// 通知发送者自己的其他设备
+		}
+		if !hub.SendToUser(peerMsg) {
+			hub.QueueOfflineNotification(peerID, peerMsg)
+		}
+		// 通知删除者自己的其他设备
 		hub.SendToUser(&websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeMessageDeleted,
 			ToUserID:   userID,

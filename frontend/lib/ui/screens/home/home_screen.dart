@@ -430,6 +430,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         if (mounted) {
           ref.read(conversationsProvider.notifier).refresh();
         }
+        // 该会话的聊天页开着时由 ChatScreen 自己移除并写回缓存；没开着就在这里删缓存，
+        // 否则下次进聊天会先读到缓存里那条已被删掉的消息。
+        final convId = wsMsg.metadata?['conversation_id'];
+        final cid = convId is int ? convId : int.tryParse('$convId');
+        if (cid != null && cid > 0 && wsService.activeConversationId != cid) {
+          final msgId = wsMsg.metadata?['message_id'];
+          MessageCacheService().removeChatMessage(
+            cid,
+            messageId: msgId is int ? msgId : int.tryParse('$msgId'),
+            messageKey: wsMsg.metadata?['message_key']?.toString(),
+          );
+        }
         return;
       }
 

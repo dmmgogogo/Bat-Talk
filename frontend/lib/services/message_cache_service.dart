@@ -79,6 +79,22 @@ class MessageCacheService {
     }
   }
 
+  /// 从私聊缓存里删掉一条消息（对方或自己其它设备删了消息、而该聊天页没打开时用），
+  /// 否则下次进聊天会先读到缓存里已被删掉的这条。按 message_id 或 message_key 匹配。
+  Future<void> removeChatMessage(int conversationId,
+      {int? messageId, String? messageKey}) async {
+    final messages = await getChatMessages(conversationId);
+    if (messages.isEmpty) return;
+    final kept = messages.where((m) {
+      final idHit = messageId != null && messageId > 0 && m['message_id'] == messageId;
+      final keyHit = messageKey != null && messageKey.isNotEmpty && m['message_key'] == messageKey;
+      return !(idHit || keyHit);
+    }).toList();
+    if (kept.length != messages.length) {
+      await saveChatMessages(conversationId, kept);
+    }
+  }
+
   /// 获取私聊最新消息 ID（用于增量拉取）
   Future<int?> getChatLatestMessageId(int conversationId) async {
     final messages = await getChatMessages(conversationId);

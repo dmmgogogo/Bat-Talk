@@ -1218,38 +1218,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _savePinnedMessage(_pinnedMessage);
   }
 
+  /// 删除单条消息（参照 Telegram）：默认只为我删除；勾选「为我和对方删除」后，
+  /// 自己发的、对方发的都能从双方的聊天里删掉。还没发到服务器的消息（id 无效）只能本机删。
   void _showDeleteDialog(BuildContext ctx, Message message, bool isMine) {
     final text = _text;
-    showModalBottomSheet(
+    final canDeleteForBoth = message.id > 0;
+    var alsoForOther = false;
+    showDialog(
       context: ctx,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(text.t('msg_delete'),
-                  style: Theme.of(ctx).textTheme.titleMedium),
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: Text(text.t('msg_delete')),
+          content: canDeleteForBoth
+              ? CheckboxListTile(
+                  value: alsoForOther,
+                  onChanged: (v) =>
+                      setDialogState(() => alsoForOther = v ?? false),
+                  title: Text(text
+                      .t('conv_delete_also_for')
+                      .replaceAll('{name}', widget.contactName)),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                )
+              : null,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: Text(text.t('cancel')),
             ),
-            ListTile(
-              leading: const Icon(Icons.person_outline),
-              title: Text(text.t('msg_delete_for_me')),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _hideMessageLocally(message);
-              },
-            ),
-            if (isMine)
-              ListTile(
-                leading: const Icon(Icons.people_outline, color: Colors.red),
-                title: Text(text.t('msg_delete_for_everyone'),
-                    style: const TextStyle(color: Colors.red)),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                if (alsoForOther) {
                   _deleteMessageForEveryone(ctx, message);
-                },
-              ),
-            const SizedBox(height: 8),
+                } else {
+                  _hideMessageLocally(message);
+                }
+              },
+              child: Text(text.t('conv_delete'),
+                  style: const TextStyle(color: Colors.red)),
+            ),
           ],
         ),
       ),
