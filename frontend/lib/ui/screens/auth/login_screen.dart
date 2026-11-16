@@ -674,7 +674,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 decoration: _sonarInput(
                                   context,
                                   icon: Icons.phone_outlined,
-                                  hint: text.t('login_phone_hint'),
                                 ),
                               ),
                             ),
