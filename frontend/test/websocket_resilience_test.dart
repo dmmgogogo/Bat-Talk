@@ -129,7 +129,7 @@ void main() {
   });
 
   for (final desktop in [false, true]) {
-    test('${desktop ? '桌面带 call=0，忽略' : '手机带 call=1，照常收发'}通话信令', () async {
+    test('${desktop ? '桌面' : '手机'}带 call=1，照常收发通话信令', () async {
       DesktopLayout.debugOverride = desktop;
       addTearDown(() => DesktopLayout.debugOverride = null);
       final ws = WebSocketService();
@@ -143,7 +143,7 @@ void main() {
       final sub = ws.messageStream.listen((m) => received.add(m.type));
       addTearDown(sub.cancel);
       await ws.connect();
-      expect(uri.queryParameters['call'], desktop ? '0' : '1');
+      expect(uri.queryParameters['call'], '1');
 
       const signals = [
         WsMessageType.callOffer,
@@ -160,10 +160,10 @@ void main() {
         ch.emit(jsonEncode({'type': type, 'from_user_id': 2}));
       }
       await Future<void>.delayed(Duration.zero);
-      expect(received, [if (!desktop) ...signals, WsMessageType.selfSync]);
+      expect(received, [...signals, WsMessageType.selfSync]);
 
       ws.sendCallSignal(type: WsMessageType.callBusy, toUserId: 2);
-      expect(ch.sent, hasLength(desktop ? 0 : 1));
+      expect(ch.sent, hasLength(1));
     });
   }
 

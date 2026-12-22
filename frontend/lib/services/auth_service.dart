@@ -510,7 +510,6 @@ class AuthService {
     try {
       final wsService = WebSocketService();
       await wsService.connect();
-      // 桌面不支持通话：不初始化就不会订阅来电信令，也不会弹出来电界面
       if (DesktopCaps.calls) {
         CallService().initialize();
         IncomingCallManager().initialize(navigatorKey);
@@ -565,6 +564,8 @@ class AuthService {
       // _refreshPushTokenLater 的重投都还活着，它们的守卫比对的是调用时捕获的
       // _pushSession，先自增才能让它们自己退出；否则一次重投就把 push_token
       // 原地写回后端，这个方法做的清理全白费。
+      // 断开之前挂断：之后挂断发不出去，通话界面也没了，麦克风还开着
+      CallService().endForDeviceRemoval();
       WebSocketService().disconnect();
       _pushSession++;
       _registeredPushToken = null;

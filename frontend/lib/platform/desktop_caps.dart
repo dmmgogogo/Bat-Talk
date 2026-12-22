@@ -22,8 +22,8 @@ class DesktopCaps {
 
   static bool get isDesktop => DesktopLayout.enabled;
 
-  /// 语音通话：为 false 时不初始化通话服务、不显示入口、连接参数带 call=0。
-  static bool get calls => !isDesktop;
+  /// 语音和视频通话：为 false 时不初始化通话服务、不显示入口、连接参数带 call=0。
+  static bool get calls => true;
 
   /// 拍照入口。摄像头扫码不看这一项。
   static bool get camera => !isDesktop;

@@ -1,5 +1,5 @@
 // 通话记录：从本机私聊缓存汇总、本机解密；未接判断、删除、清空、换账号、
-// 改名、已删除的好友、点一行的去向（手机呼叫，不支持通话的电脑打开聊天）。
+// 改名、已删除的好友、点一行的去向（呼叫）。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -479,20 +479,18 @@ void main() {
       expect((opened(tester) as CallScreen).contactId, 2);
     });
 
-    testWidgets('电脑不支持通话时：没有新通话，点行和右键菜单都是打开聊天', (tester) async {
+    testWidgets('电脑左栏：有新通话，右键菜单能打开聊天，也能打电话', (tester) async {
       DesktopLayout.debugOverride = true;
       await tester.runAsync(LocalStore.init);
       await fill();
       await show(tester, size: const Size(280, 700));
-      expect(find.byTooltip('新通话'), findsNothing);
+      expect(find.byTooltip('新通话'), findsOneWidget);
       await tester.tap(find.text('陈默'), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       expect(find.text('打开聊天'), findsOneWidget);
-      expect(find.text('语音通话'), findsNothing);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
+      expect(find.text('语音通话'), findsOneWidget);
       routes.pushed.clear();
-      await tester.tap(find.text('陈默'));
+      await tester.tap(find.text('打开聊天'));
       expect((opened(tester) as ChatScreen).contactId, 3);
     });
 

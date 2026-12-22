@@ -27,7 +27,7 @@ void main() {
     DesktopLayout.debugOverride = true;
     addTearDown(() => DesktopLayout.debugOverride = null);
     expect(DesktopCaps.isDesktop, isTrue);
-    expect(DesktopCaps.calls, isFalse);
+    expect(DesktopCaps.calls, isTrue);
     expect(DesktopCaps.remotePush, isFalse);
   });
 

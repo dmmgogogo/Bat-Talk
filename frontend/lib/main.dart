@@ -30,6 +30,7 @@ import 'services/device_identity.dart';
 import 'services/call_service.dart';
 import 'services/push_token_service.dart';
 import 'services/desktop_bridge.dart';
+import 'services/desktop_call_notifier.dart';
 import 'services/desktop_notifier.dart';
 import 'services/local_store.dart';
 import 'services/update/update_coordinator.dart';
@@ -378,6 +379,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     if (DesktopCaps.isDesktop) {
       DesktopNotifier.instance
           .start(container: ProviderScope.containerOf(context, listen: false));
+      DesktopCallNotifier.instance.start();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _pushTapRouter.flushPending();
@@ -628,7 +630,6 @@ class _AuthCheckState extends State<AuthCheck> {
       await wsService.connect();
       logger.i('WebSocket 自动连接成功');
 
-      // 桌面不支持通话：不初始化就不会订阅来电信令，也不会弹出来电界面
       if (DesktopCaps.calls) {
         // 初始化通话服务（监听来电信令）
         final callService = CallService();
