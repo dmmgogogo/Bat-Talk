@@ -9,6 +9,7 @@ import 'package:stream_channel/stream_channel.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 
 /// 假 WebSocketSink：吞掉一切写入，只记录 close 调用。
@@ -17,7 +18,7 @@ class _FakeSink implements WebSocketSink {
   _FakeSink(this.channel);
 
   @override
-  void add(dynamic event) {}
+  void add(dynamic event) => channel.sent.add(event);
 
   @override
   void addError(Object error, [StackTrace? stackTrace]) {}
@@ -44,6 +45,7 @@ class FakeWebSocketChannel extends StreamChannelMixin
   final Completer<void> _ready = Completer<void>();
   late final WebSocketSink _sink = _FakeSink(this);
   bool sinkClosed = false;
+  final sent = <dynamic>[];
 
   /// [readyError]!=null：握手立即失败，且忠实还原生产语义——同时 emit stream done。
   /// [manualReady]=true：ready 不自动完成，由测试 completeReady()/failReady() 控制时机。
@@ -125,6 +127,45 @@ void main() {
     ws.disconnect();
     ws.resetForTest();
   });
+
+  for (final desktop in [false, true]) {
+    test('${desktop ? '桌面带 call=0，忽略' : '手机带 call=1，照常收发'}通话信令', () async {
+      DesktopLayout.debugOverride = desktop;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      final ws = WebSocketService();
+      final ch = FakeWebSocketChannel();
+      late Uri uri;
+      ws.channelFactory = (u) {
+        uri = u;
+        return ch;
+      };
+      final received = <String>[];
+      final sub = ws.messageStream.listen((m) => received.add(m.type));
+      addTearDown(sub.cancel);
+      await ws.connect();
+      expect(uri.queryParameters['call'], desktop ? '0' : '1');
+
+      const signals = [
+        WsMessageType.callOffer,
+        WsMessageType.callAnswer,
+        WsMessageType.callIce,
+        WsMessageType.callSas,
+        WsMessageType.callHangup,
+        WsMessageType.callRinging,
+        WsMessageType.callBusy,
+        WsMessageType.callReject,
+        WsMessageType.callHandledElsewhere,
+      ];
+      for (final type in [...signals, WsMessageType.selfSync]) {
+        ch.emit(jsonEncode({'type': type, 'from_user_id': 2}));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(received, [if (!desktop) ...signals, WsMessageType.selfSync]);
+
+      ws.sendCallSignal(type: WsMessageType.callBusy, toUserId: 2);
+      expect(ch.sent, hasLength(desktop ? 0 : 1));
+    });
+  }
 
   test('T1: 握手(ready)失败时 isConnected 必须为 false，并调度重连', () async {
     final ws = WebSocketService();
