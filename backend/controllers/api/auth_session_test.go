@@ -487,7 +487,6 @@ func TestPlaceholdersReportNotImplemented(t *testing.T) {
 		{"/activate/challenge", "post:Challenge", &AuthActivateController{}},
 		{"/activate", "post:Activate", &AuthActivateController{}},
 		{"/devices/remove", "post:RemoveDevice", &DeviceController{}},
-		{"/sync/events", "get:GetEvents", &SyncController{}},
 		{"/record-sync", "get:GetRecordSync;put:PutRecordSync", &RecordSyncController{}},
 		{"/lookup", "post:LookupIdentityKeys", &KeyLookupController{}},
 		{"/pairing", "post:CreateSession;get:GetSession", &PairingController{}},

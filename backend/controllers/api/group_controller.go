@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1448,11 +1449,26 @@ func (c *GroupController) RecallGroupMessage() {
 	}
 
 	// 撤回消息
-	err := social.RecallGroupMessage(req.MessageID, userID)
+	groupID, err := social.RecallGroupMessage(req.MessageID, userID)
 	if err != nil {
 		logs.Error("[GroupController] 撤回群组消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "撤回消息失败")
 		return
+	}
+	if groupID > 0 {
+		deviceID := c.requestDeviceID()
+		utils.SafeGo("GroupController.recallGroupMessage.notify", func() {
+			members, err := social.GetGroupMembers(groupID)
+			if err != nil {
+				logs.Error("[GroupController] 获取群成员失败，无法通知撤回: %v", err)
+				return
+			}
+			userIDs := make([]int64, 0, len(members))
+			for _, m := range members {
+				userIDs = append(userIDs, m.UserID)
+			}
+			notifySyncEvents(userID, deviceID, userIDs...)
+		})
 	}
 
 	c.Success(map[string]interface{}{
@@ -1486,11 +1502,14 @@ func (c *GroupController) MarkGroupMessageAsRead() {
 	}
 
 	// 标记已读
-	err := social.MarkGroupMessageAsRead(req.GroupID, req.MessageID, userID)
+	marked, err := social.MarkGroupMessageAsRead(req.GroupID, req.MessageID, userID)
 	if err != nil {
 		logs.Error("[GroupController] 标记消息已读失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "标记已读失败")
 		return
+	}
+	if marked {
+		notifySyncEvents(userID, c.requestDeviceID(), userID)
 	}
 
 	c.Success(map[string]interface{}{
@@ -1533,6 +1552,9 @@ func (c *GroupController) MarkAllGroupMessagesRead() {
 		c.Error(conf.SERVER_ERROR, "标记已读失败")
 		return
 	}
+	if count > 0 {
+		notifySyncEvents(userID, c.requestDeviceID(), userID)
+	}
 
 	c.Success(map[string]interface{}{
 		"updated_count": count,
@@ -1540,7 +1562,7 @@ func (c *GroupController) MarkAllGroupMessagesRead() {
 }
 
 // DistributeGroupKey 分发群组加密密钥
-// 群成员通过 ECDH 加密群密钥后上传，供目标成员拉取
+// 群成员通过 ECDH 加密群密钥后上传，供目标成员拉取。逐条检查，不通过的只跳过那一条；全部被拒才报错
 // @router /api/v1/groups/distribute-key [post]
 func (c *GroupController) DistributeGroupKey() {
 	var req dto.DistributeGroupKeyReq
@@ -1565,21 +1587,35 @@ func (c *GroupController) DistributeGroupKey() {
 		return
 	}
 
-	successCount := 0
+	if req.KeyVersion != social.GroupKeyVersion {
+		c.Error(conf.PARAMS_ERROR, "不支持的群密钥版本")
+		return
+	}
+
+	deviceID := c.requestDeviceID()
+	resp := dto.DistributeGroupKeyResp{Saved: []int64{}, Rejected: []dto.GroupKeyRejection{}}
+	saveFailed := false
 	for _, k := range req.Keys {
 		if k.UserID == 0 || k.EncryptedKey == "" {
-			continue
-		}
-		if !social.IsGroupMember(req.GroupID, k.UserID) {
-			logs.Warn("[GroupKey] 跳过非群成员: group=%d, user=%d", req.GroupID, k.UserID)
+			resp.Rejected = append(resp.Rejected, dto.GroupKeyRejection{UserID: k.UserID, Reason: "invalid"})
 			continue
 		}
 		err := social.SaveGroupEncryptedKey(req.GroupID, k.UserID, userID, k.EncryptedKey, req.KeyVersion)
 		if err != nil {
-			logs.Error("[GroupKey] 保存密钥失败: group=%d, user=%d, err=%v", req.GroupID, k.UserID, err)
+			reason := err.Error()
+			if !errors.Is(err, social.ErrGroupKeyNotMember) && !errors.Is(err, social.ErrGroupKeyOwnerOnly) &&
+				!errors.Is(err, social.ErrGroupKeyNoOverwrite) {
+				reason, saveFailed = "save_failed", true // 数据库错误的内容不返回给客户端
+			}
+			resp.Rejected = append(resp.Rejected, dto.GroupKeyRejection{UserID: k.UserID, Reason: reason})
 			continue
 		}
-		successCount++
+		resp.Saved = append(resp.Saved, k.UserID)
+
+		// 给自己写的包裹，让自己的其他设备来取
+		if k.UserID == userID {
+			notifySelfSync(userID, deviceID, map[string]interface{}{"kind": "group_key", "group_id": req.GroupID})
+		}
 
 		// 通过 WebSocket 通知对方密钥已就绪
 		hub := websocket.GetHub()
@@ -1598,9 +1634,16 @@ func (c *GroupController) DistributeGroupKey() {
 		}
 	}
 
-	c.Success(map[string]interface{}{
-		"distributed_count": successCount,
-	})
+	if len(resp.Saved) == 0 {
+		if saveFailed {
+			c.Error(conf.SERVER_ERROR, "保存群密钥失败")
+			return
+		}
+		c.Error(conf.GROUP_KEY_FORBIDDEN)
+		return
+	}
+	resp.DistributedCount = len(resp.Saved)
+	c.Success(resp)
 }
 
 // FetchGroupKey 获取自己的加密群密钥

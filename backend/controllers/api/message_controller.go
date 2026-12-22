@@ -483,53 +483,26 @@ func (c *MessageController) UpdateMessageStatus() {
 		return
 	}
 
-	now := time.Now()
-	var updateQuery string
-	var updatedCount int64
-
-	// MySQL: 构建 IN 子句占位符
-	placeholders := make([]string, len(req.MessageIDs))
-	for i := range placeholders {
-		placeholders[i] = "?"
-	}
-	inClause := strings.Join(placeholders, ",")
-
 	switch req.Status {
 	case "delivered":
 		// messages 表没有送达时间列，送达不能写进 read_at，否则会被当成已读（对方看到双勾）。
 		c.Success(dto.UpdateMessageStatusResp{UpdatedCount: 0})
 		return
 	case "read":
-		updateQuery = fmt.Sprintf(`
-			UPDATE messages 
-			SET read_at = ?, read_at = COALESCE(read_at, ?)
-			WHERE id IN (%s) 
-			AND to_user_id = ? 
-			AND read_at IS NULL
-		`, inClause)
 	default:
 		c.Error(conf.PARAMS_ERROR, "无效的状态")
 		return
 	}
 
-	// 构建参数列表
-	args := []interface{}{now}
-	if req.Status == "read" {
-		args = append(args, now)
-	}
-	for _, id := range req.MessageIDs {
-		args = append(args, id)
-	}
-	args = append(args, userID)
-
-	result, err := dbase.Orm().Raw(updateQuery, args...).Exec()
+	updatedCount, err := msg.MarkMessagesRead(req.MessageIDs, userID, time.Now())
 	if err != nil {
 		logs.Error("[UpdateMessageStatus]Failed to update status: %v", err)
 		c.Error(conf.SERVER_ERROR, "更新状态失败")
 		return
 	}
-
-	updatedCount, _ = result.RowsAffected()
+	if updatedCount > 0 {
+		notifySyncEvents(userID, c.requestDeviceID(), userID)
+	}
 
 	c.Success(dto.UpdateMessageStatusResp{
 		UpdatedCount: int(updatedCount),
@@ -571,28 +544,19 @@ func (c *MessageController) MarkConversationRead() {
 	}
 
 	now := time.Now()
-	updateQuery := `
-		UPDATE messages 
-		SET read_at = ? 
-		WHERE conversation_id = ? 
-		AND to_user_id = ? 
-		AND read_at IS NULL
-		AND id > ?
-	`
-
-	result, err := dbase.Orm().Raw(updateQuery, now, req.ConversationID, userID, clearedUpTo).Exec()
+	updatedCount, maxReadID, err := msg.MarkConversationRead(req.ConversationID, userID, clearedUpTo, now)
 	if err != nil {
 		logs.Error("[MarkConversationRead] 标记已读失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "标记已读失败")
 		return
 	}
 
-	updatedCount, _ := result.RowsAffected()
 	logs.Info("[MarkConversationRead] user=%d, conversation=%d, marked=%d", userID, req.ConversationID, updatedCount)
 
 	// 有消息新变成已读时，通知发送方把这些消息显示为双勾。
 	// UPDATE 已按 to_user_id 限定为本人收到的消息，能更新到行就说明本人属于该会话。
 	if updatedCount > 0 {
+		notifySyncEvents(userID, c.requestDeviceID(), userID)
 		conversationID := req.ConversationID
 		readAt := now.Unix()
 		utils.SafeGo("MessageController.markConversationRead.notify", func() {
@@ -602,14 +566,6 @@ func (c *MessageController) MarkConversationRead() {
 			}
 			// 回执带「本次标为已读的最大消息 ID」，客户端按 ID 判断哪些消息已读：
 			// 按秒级时间比较会把同一秒内刚发出、实际未读的消息误标为已读。
-			var maxReadID int64
-			if err := dbase.Orm().Raw(
-				"SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = ? AND to_user_id = ? AND read_at = ?",
-				conversationID, userID, now,
-			).QueryRow(&maxReadID); err != nil || maxReadID == 0 {
-				logs.Error("[MarkConversationRead] 查询已读最大消息ID失败: %v", err)
-				return
-			}
 			type ConvRow struct {
 				User1ID int64 `orm:"column(user_1_id)"`
 				User2ID int64 `orm:"column(user_2_id)"`
@@ -898,6 +854,10 @@ func (c *MessageController) ClearConversationForMe() {
 		return
 	}
 
+	if clearedUpTo > 0 {
+		notifySyncEvents(userID, c.requestDeviceID(), userID)
+	}
+
 	// 通知我自己的其他设备清掉本机缓存并重拉；要不要进离线队列由 QueueOfflineNotification 判断
 	utils.SafeGo("MessageController.clearConversationForMe.notify", func() {
 		hub := websocket.GetHub()
@@ -977,14 +937,18 @@ func (c *MessageController) deleteConversationMessages(both bool) {
 
 	var count int64
 	if both {
-		count, err = msg.DeleteAllMessagesInConversation(req.ConversationID)
+		count, err = msg.DeleteAllMessagesInConversation(req.ConversationID, userID, otherUserID)
 	} else {
-		count, err = msg.DeleteMyMessagesInConversation(req.ConversationID, userID)
+		count, err = msg.DeleteMyMessagesInConversation(req.ConversationID, userID, otherUserID)
 	}
 	if err != nil {
 		logs.Error("[MessageController] 批量删除消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "删除消息失败")
 		return
+	}
+
+	if count > 0 {
+		notifySyncEvents(userID, c.requestDeviceID(), userID, otherUserID)
 	}
 
 	// 通知对方和自己的其他设备清掉这段对话；要不要进离线队列由 QueueOfflineNotification 判断，
@@ -1054,11 +1018,13 @@ func (c *MessageController) DeleteMessage() {
 	messageKey := message.MessageKey
 	conversationID := message.ConversationID
 
-	if err := msg.DeleteMessageByID(req.MessageID); err != nil {
+	if err := msg.DeleteMessage(message); err != nil {
 		logs.Error("[MessageController] 删除消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "删除消息失败")
 		return
 	}
+
+	notifySyncEvents(userID, c.requestDeviceID(), userID, peerID)
 
 	// 通知对方 + 发送者自己的其他设备
 	utils.SafeGo("MessageController.deleteMessage.notify", func() {

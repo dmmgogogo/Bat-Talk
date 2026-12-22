@@ -155,6 +155,20 @@ type GroupKeyDistribution struct {
 	EncryptedKey string `json:"encrypted_key" valid:"Required"`
 }
 
+// GroupKeyRejection 没有保存的包裹
+type GroupKeyRejection struct {
+	UserID int64 `json:"user_id"`
+	// Reason 取值：invalid、not_member、owner_only、overwrite_forbidden、save_failed
+	Reason string `json:"reason"`
+}
+
+// DistributeGroupKeyResp 分发群密钥响应
+type DistributeGroupKeyResp struct {
+	Saved            []int64             `json:"saved"`
+	Rejected         []GroupKeyRejection `json:"rejected"`
+	DistributedCount int                 `json:"distributed_count"` // 旧版客户端读这个字段
+}
+
 // FetchGroupKeyResp 获取群密钥响应
 type FetchGroupKeyResp struct {
 	GroupID           int64  `json:"group_id"`

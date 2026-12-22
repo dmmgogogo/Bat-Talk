@@ -1,14 +1,18 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"secure-chat/conf"
+	"secure-chat/models/social"
 	syncevent "secure-chat/models/sync"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
@@ -81,6 +85,19 @@ var syncTestTables = []string{
 	`CREATE TABLE group_message_read_status (
 		id BIGINT PRIMARY KEY AUTO_INCREMENT, group_id BIGINT NOT NULL, message_id BIGINT NOT NULL, user_id BIGINT NOT NULL,
 		read_at DATETIME NOT NULL, UNIQUE KEY uk_message_user (message_id, user_id)
+	) ENGINE=InnoDB`,
+	`DROP TABLE IF EXISTS sync_events`,
+	// 与 022 迁移一致，迁移原文在 models/sync 的测试里执行
+	`CREATE TABLE sync_events (
+		id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, type VARCHAR(32) NOT NULL, payload VARCHAR(1000) NOT NULL,
+		created_at DATETIME NOT NULL, KEY idx_sync_events_user (user_id, id), KEY idx_sync_events_created (created_at)
+	) ENGINE=InnoDB`,
+	`DROP TABLE IF EXISTS tx_test_gek_blocker`, // models/social 的事务测试留下的外键表
+	`DROP TABLE IF EXISTS group_encrypted_keys`,
+	`CREATE TABLE group_encrypted_keys (
+		id BIGINT AUTO_INCREMENT PRIMARY KEY, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, encrypted_key TEXT NOT NULL,
+		distributor_user_id BIGINT NOT NULL, key_version INT NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
+		UNIQUE KEY uk_group_user_version (group_id, user_id, key_version)
 	) ENGINE=InnoDB`,
 }
 
@@ -372,4 +389,290 @@ func TestSend_SelfSync(t *testing.T) {
 	}
 	e.expectSelfSync(t, map[int64]selfSyncCall{syncAlice: {syncAlice, syncDevice, map[string]interface{}{
 		"kind": "group", "group_id": syncGroup, "message_id": int64(r.Data["message_id"].(float64))}}})
+}
+
+func (e *syncTestEnv) call(t *testing.T, uid int64, method, path string, body map[string]interface{}) keyTestResp {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doKeyTestRequest(t, e.h, httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(string(b))), e.token(t, uid))
+}
+
+// dump 把一条查询的结果拼成字符串，用来比较前后有没有变化
+func (e *syncTestEnv) dump(t *testing.T, query string) string {
+	t.Helper()
+	var rows []string
+	if _, err := e.o.Raw(query).QueryRows(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (e *syncTestEnv) events(t *testing.T) string {
+	return e.dump(t, `SELECT CONCAT(user_id, ' ', type, ' ', payload) FROM sync_events ORDER BY user_id, id`)
+}
+
+// data 业务表的全部内容
+func (e *syncTestEnv) data(t *testing.T) string {
+	return e.dump(t, `
+		SELECT CONCAT('m', id, ' ', IFNULL(read_at, '-')) FROM messages
+		UNION ALL SELECT CONCAT('c', conversation_id, ' ', user_id, ' ', cleared_up_to_message_id) FROM conversation_user_clears
+		UNION ALL SELECT CONCAT('g', id, ' ', is_recalled) FROM group_messages
+		UNION ALL SELECT CONCAT('r', message_id, ' ', user_id) FROM group_message_read_status`)
+}
+
+func (e *syncTestEnv) seedEventData(t *testing.T) {
+	t.Helper()
+	e.insertMessage(t, 1, syncAlice, syncBob, time.Minute)
+	e.insertMessage(t, 2, syncBob, syncAlice, time.Minute)
+	e.insertMessage(t, 3, syncBob, syncAlice, time.Minute)
+	e.insertMessage(t, 4, syncBob, syncAlice, time.Minute)
+	e.insertMessage(t, 5, syncAlice, syncBob, time.Minute)
+	sessionExec(t, e.o, `UPDATE messages SET read_at = '2026-01-01 00:00:00' WHERE id = 2`)
+	// 别人的会话，id 更大，不能影响事件范围
+	sessionExec(t, e.o, `INSERT INTO messages (id, conversation_id, from_user_id, to_user_id, message_key, created_at, updated_at) VALUES (9, 2, ?, ?, 'k9', NOW(), NOW())`, syncBob, syncCarol)
+	e.insertGroupMessage(t, 1, syncAlice, 1, false, time.Minute)
+	e.insertGroupMessage(t, 2, syncBob, 1, false, time.Minute)
+	e.insertGroupMessage(t, 3, syncAlice, 1, false, time.Minute)
+}
+
+type eventOp struct {
+	name, method, path string
+	body               map[string]interface{}
+	users              []int64 // 谁收到事件
+	event              string
+	repeatNoEvent      bool // 再做一次没有改动，不能再写事件
+}
+
+func eventOps() []eventOp {
+	conv, group := map[string]interface{}{"conversation_id": syncConv}, map[string]interface{}{"group_id": syncGroup}
+	me, both := []int64{syncAlice}, []int64{syncAlice, syncBob}
+	return []eventOp{
+		{"删除一条", "POST", "/messages/delete", map[string]interface{}{"message_id": 2}, both, `message_deleted {"conversation_id":1,"message_id":2}`, true},
+		{"删除整段", "POST", "/messages/delete-conversation", conv, both, `conversation_deleted {"conversation_id":1,"from_user_id":0,"up_to_message_id":5}`, true},
+		{"旧版只删自己发的", "POST", "/messages/delete-my-messages", conv, both, `conversation_deleted {"conversation_id":1,"from_user_id":990401,"up_to_message_id":5}`, true},
+		{"只为我清空", "POST", "/messages/clear-conversation-for-me", conv, me, `conversation_cleared {"conversation_id":1,"up_to_message_id":5}`, false},
+		{"会话已读，上限是这次标记的最大 id", "PUT", "/messages/conversation-read", conv, me, `conversation_read {"conversation_id":1,"up_to_message_id":4}`, true},
+		{"按 id 已读，只含真正改动的", "PUT", "/messages/status", map[string]interface{}{"status": "read", "message_ids": []int64{1, 2, 3, 9}}, me, `messages_read {"message_ids":[3]}`, true},
+		{"撤回群消息", "POST", "/groups/messages/recall", map[string]interface{}{"message_id": 1}, []int64{syncAlice, syncBob, syncCarol}, `group_message_recalled {"group_id":1,"message_id":1}`, true},
+		{"群全部已读", "POST", "/groups/messages/mark-all-read", group, me, `group_read {"group_id":1,"up_to_message_id":3}`, true},
+		{"群单条已读", "POST", "/groups/messages/mark-read", map[string]interface{}{"group_id": syncGroup, "message_id": 2}, me, `group_message_read {"group_id":1,"message_id":2}`, true},
+	}
+}
+
+func TestSyncEvents_WrittenWithData(t *testing.T) {
+	for _, op := range eventOps() {
+		t.Run(op.name, func(t *testing.T) {
+			e := setupSyncTest(t)
+			e.seedEventData(t)
+			before := e.data(t)
+			if r := e.call(t, syncAlice, op.method, op.path, op.body); r.Code != conf.SUCCESS {
+				t.Fatalf("code=%d msg=%s", r.Code, r.Msg)
+			}
+			var want []string
+			calls := map[int64]selfSyncCall{}
+			for _, uid := range op.users {
+				want = append(want, fmt.Sprintf("%d %s", uid, op.event))
+				except := ""
+				if uid == syncAlice {
+					except = syncDevice
+				}
+				calls[uid] = selfSyncCall{uid, except, map[string]interface{}{"kind": "events"}}
+			}
+			if got := e.events(t); got != strings.Join(want, "\n") {
+				t.Fatalf("事件 got:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+			}
+			if e.data(t) == before {
+				t.Fatal("数据没有变化")
+			}
+			e.expectSelfSync(t, calls)
+			if op.repeatNoEvent {
+				e.call(t, syncAlice, op.method, op.path, op.body)
+				if got := e.events(t); got != strings.Join(want, "\n") {
+					t.Fatalf("没有改动不应再写事件:\n%s", got)
+				}
+			}
+			// 接收者能从接口拉到
+			r := e.get(t, op.users[len(op.users)-1], "/sync/events?after_id=0")
+			if items := r.Data["events"].([]interface{}); len(items) != 1 {
+				t.Fatalf("应拉到 1 条事件, got %v", items)
+			}
+		})
+	}
+}
+
+// 写事件失败时，数据修改必须一起回滚，接口返回错误
+func TestSyncEvents_RollBackTogether(t *testing.T) {
+	for _, op := range eventOps() {
+		t.Run(op.name, func(t *testing.T) {
+			e := setupSyncTest(t)
+			e.seedEventData(t)
+			before := e.data(t)
+			sessionExec(t, e.o, `DROP TABLE sync_events`)
+			if r := e.call(t, syncAlice, op.method, op.path, op.body); r.Code == conf.SUCCESS {
+				t.Error("应返回错误")
+			}
+			if after := e.data(t); after != before {
+				t.Errorf("数据没有回滚:\n%s\n原来:\n%s", after, before)
+			}
+			e.expectNoSelfSync(t)
+		})
+	}
+}
+
+func TestMarkMessagesRead_SplitsEvents(t *testing.T) {
+	e := setupSyncTest(t)
+	ids := []int64{}
+	for id := int64(1); id <= 120; id++ {
+		e.insertMessage(t, id, syncBob, syncAlice, time.Minute)
+		ids = append(ids, id)
+	}
+	r := e.call(t, syncAlice, "PUT", "/messages/status", map[string]interface{}{"status": "read", "message_ids": ids})
+	if r.Code != conf.SUCCESS || r.Data["updated_count"] != float64(120) {
+		t.Fatalf("code=%d data=%v", r.Code, r.Data)
+	}
+	var sizes []int
+	for _, it := range e.get(t, syncAlice, "/sync/events?after_id=0").Data["events"].([]interface{}) {
+		sizes = append(sizes, len(it.(map[string]interface{})["payload"].(map[string]interface{})["message_ids"].([]interface{})))
+	}
+	if !reflect.DeepEqual(sizes, []int{50, 50, 20}) {
+		t.Fatalf("每条事件最多 50 个, got %v", sizes)
+	}
+}
+
+func TestSyncEventsAPI_AfterID(t *testing.T) {
+	e := setupSyncTest(t)
+	sessionExec(t, e.o, `INSERT INTO sync_events VALUES (7, ?, 'group_read', '{"group_id":1}', ?)`, syncAlice, e.now.Add(-time.Minute))
+	r := e.get(t, syncAlice, "/sync/events")
+	if n := len(r.Data["events"].([]interface{})); n != 0 || nextAfter(r) != 7 || r.Data["min_available_id"] != float64(7) {
+		t.Fatalf("不带 after_id: %v", r.Data)
+	}
+	r = e.get(t, syncAlice, "/sync/events?after_id=0&limit=9999")
+	if n := len(r.Data["events"].([]interface{})); n != 1 || nextAfter(r) != 7 {
+		t.Fatalf("after_id=0 应返回事件: %v", r.Data)
+	}
+	for _, bad := range []string{"abc", "-1"} {
+		if r := e.call(t, syncAlice, "GET", "/sync/events?after_id="+bad, nil); r.Code != conf.PARAMS_ERROR {
+			t.Errorf("after_id=%s: code got %d", bad, r.Code)
+		}
+	}
+}
+
+func (e *syncTestEnv) distribute(t *testing.T, from int64, version int, targets ...int64) keyTestResp {
+	t.Helper()
+	keys := []map[string]interface{}{}
+	for _, uid := range targets {
+		keys = append(keys, map[string]interface{}{"user_id": uid, "encrypted_key": fmt.Sprintf("by-%d", from)})
+	}
+	return e.call(t, from, "POST", "/groups/distribute-key", map[string]interface{}{"group_id": syncGroup, "key_version": version, "keys": keys})
+}
+
+func (e *syncTestEnv) packages(t *testing.T) string {
+	return e.dump(t, `SELECT CONCAT(user_id, ' ', encrypted_key, ' ', distributor_user_id) FROM group_encrypted_keys ORDER BY user_id`)
+}
+
+func TestDistributeGroupKey_Checks(t *testing.T) {
+	const (
+		admin    = int64(990404)
+		member   = int64(990405)
+		stranger = int64(990406)
+	)
+	setup := func(t *testing.T) *syncTestEnv {
+		e := setupSyncTest(t)
+		for uid, role := range map[int64]string{admin: "admin", member: "member", stranger: ""} {
+			sessionExec(t, e.o, `INSERT INTO users (id, phone_number, username, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())`, uid, fmt.Sprint(uid), fmt.Sprint(uid))
+			sessionExec(t, e.o, `INSERT INTO devices (user_id, device_id, install_id, device_type, created_at, updated_at) VALUES (?, ?, ?, 'ios', NOW(), NOW())`, uid, syncDevice, syncDevice)
+			if role != "" {
+				sessionExec(t, e.o, `INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES (?, ?, ?, NOW())`, syncGroup, uid, role)
+			}
+		}
+		// Carol 已有 Bob 分发的包裹
+		sessionExec(t, e.o, `INSERT INTO group_encrypted_keys (group_id, user_id, encrypted_key, distributor_user_id, key_version, created_at) VALUES (?, ?, 'old', ?, 1, NOW())`, syncGroup, syncCarol, syncBob)
+		return e
+	}
+
+	t.Run("版本不是 1 整个请求拒绝", func(t *testing.T) {
+		e := setup(t)
+		before := e.packages(t)
+		for _, v := range []int{0, 2, -1} {
+			if r := e.distribute(t, syncAlice, v, syncAlice, member); r.Code != conf.PARAMS_ERROR {
+				t.Errorf("version=%d: code got %d", v, r.Code)
+			}
+		}
+		if e.packages(t) != before {
+			t.Error("不应写入任何包裹")
+		}
+	})
+
+	t.Run("逐条跳过，其余照常保存", func(t *testing.T) {
+		e := setup(t)
+		r := e.distribute(t, member, 1, syncAlice, syncCarol, stranger, admin, member)
+		want := map[string]interface{}{
+			"saved":             []interface{}{float64(admin), float64(member)},
+			"distributed_count": float64(2),
+			"rejected": []interface{}{
+				map[string]interface{}{"user_id": float64(syncAlice), "reason": "owner_only"},
+				map[string]interface{}{"user_id": float64(syncCarol), "reason": "overwrite_forbidden"},
+				map[string]interface{}{"user_id": float64(stranger), "reason": "not_member"},
+			},
+		}
+		if r.Code != conf.SUCCESS || !reflect.DeepEqual(r.Data, want) {
+			t.Fatalf("code=%d data=%v", r.Code, r.Data)
+		}
+		if got := e.packages(t); got != fmt.Sprintf("%d old %d\n%d by-%d %d\n%d by-%d %d", syncCarol, syncBob, admin, member, member, member, member, member) {
+			t.Fatalf("包裹:\n%s", got)
+		}
+		// 给自己写的，通知自己的其他设备
+		e.expectSelfSync(t, map[int64]selfSyncCall{member: {member, syncDevice, map[string]interface{}{"kind": "group_key", "group_id": syncGroup}}})
+	})
+
+	t.Run("全部被拒才报错", func(t *testing.T) {
+		e := setup(t)
+		for _, from := range []int64{admin, member} { // 管理员也不能写群主的包裹
+			if r := e.distribute(t, from, 1, syncAlice); r.Code != conf.GROUP_KEY_FORBIDDEN {
+				t.Errorf("from=%d: code got %d", from, r.Code)
+			}
+		}
+		e.expectNoSelfSync(t)
+	})
+
+	t.Run("群主自包和有权覆盖的人", func(t *testing.T) {
+		e := setup(t)
+		for i := 0; i < 2; i++ { // 重复上传是覆盖自己的
+			if r := e.distribute(t, syncAlice, 1, syncAlice); r.Code != conf.SUCCESS {
+				t.Fatalf("群主给自己写: code=%d", r.Code)
+			}
+		}
+		for _, from := range []int64{syncBob, admin, syncAlice} { // 原分发者、管理员、群主
+			if r := e.distribute(t, from, 1, syncCarol); r.Code != conf.SUCCESS {
+				t.Errorf("from=%d 应能覆盖: code=%d", from, r.Code)
+			}
+		}
+		// 覆盖之后原分发者变成群主，Bob 不能再覆盖
+		if r := e.distribute(t, syncBob, 1, syncCarol); r.Code != conf.GROUP_KEY_FORBIDDEN {
+			t.Errorf("Bob 不再是分发者: code=%d", r.Code)
+		}
+	})
+
+	t.Run("并发分发只有一个人写成", func(t *testing.T) {
+		e := setup(t)
+		for i := 0; i < 20; i++ {
+			sessionExec(t, e.o, `DELETE FROM group_encrypted_keys`)
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			for j, from := range []int64{syncBob, member} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					errs[j] = social.SaveGroupEncryptedKey(syncGroup, syncCarol, from, "x", social.GroupKeyVersion)
+				}()
+			}
+			wg.Wait()
+			if (errs[0] == nil) == (errs[1] == nil) || (errs[0] != social.ErrGroupKeyNoOverwrite && errs[1] != social.ErrGroupKeyNoOverwrite) {
+				t.Fatalf("第 %d 轮: %v", i, errs)
+			}
+		}
+	})
 }

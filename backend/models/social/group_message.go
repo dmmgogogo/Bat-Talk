@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	syncevent "secure-chat/models/sync"
+
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 )
@@ -230,67 +232,76 @@ func GetGroupMessageByKey(messageKey string) (*GroupMessage, error) {
 	return message, nil
 }
 
-// RecallGroupMessage 撤回群组消息
-func RecallGroupMessage(messageID, userID int64) error {
-	o := orm.NewOrm()
-
-	// 检查消息是否存在且是发送方
-	message := &GroupMessage{ID: messageID}
-	err := o.Read(message)
-	if err != nil {
-		logs.Error("[GroupMessage] 消息不存在: error=%v", err)
-		return err
-	}
-
-	if message.FromUserID != userID {
-		logs.Warn("[GroupMessage] 非消息发送方无法撤回: message=%d, user=%d", messageID, userID)
-		return orm.ErrNoRows // TODO: 返回自定义错误
-	}
-
-	// 更新撤回状态
-	_, err = o.QueryTable(new(GroupMessage)).
-		Filter("id", messageID).
-		Update(orm.Params{
-			"is_recalled": true,
+// RecallGroupMessage 撤回群组消息，同一事务里给全体群成员写同步事件。
+// 返回消息所在的群；消息早已撤回时没有改动，不写事件，返回 0。
+func RecallGroupMessage(messageID, userID int64) (int64, error) {
+	var recalledIn int64
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		var groupID, fromUserID int64
+		var isRecalled bool
+		if err := tx.Raw(
+			"SELECT group_id, from_user_id, is_recalled FROM group_messages WHERE id = ? FOR UPDATE", messageID,
+		).QueryRow(&groupID, &fromUserID, &isRecalled); err != nil {
+			logs.Error("[GroupMessage] 消息不存在: error=%v", err)
+			return err
+		}
+		if fromUserID != userID {
+			logs.Warn("[GroupMessage] 非消息发送方无法撤回: message=%d, user=%d", messageID, userID)
+			return orm.ErrNoRows // TODO: 返回自定义错误
+		}
+		if isRecalled {
+			return nil
+		}
+		if _, err := tx.Raw("UPDATE group_messages SET is_recalled = true WHERE id = ?", messageID).Exec(); err != nil {
+			return err
+		}
+		recalledIn = groupID
+		return tx.AppendGroupEvent(groupID, syncevent.TypeGroupMessageRecalled, syncevent.Payload{
+			"group_id":   groupID,
+			"message_id": messageID,
 		})
-
+	})
 	if err != nil {
 		logs.Error("[GroupMessage] 撤回消息失败: error=%v", err)
-		return err
+		return 0, err
 	}
 
 	logs.Info("[GroupMessage] 消息已撤回: id=%d, user=%d", messageID, userID)
-	return nil
+	return recalledIn, nil
 }
 
-// MarkGroupMessageAsRead 标记群组消息为已读
-func MarkGroupMessageAsRead(groupID, messageID, userID int64) error {
-	o := orm.NewOrm()
+// MarkGroupMessageAsRead 标记群组消息为已读，同一事务里写同步事件。早已标记过返回 false，不写事件。
+func MarkGroupMessageAsRead(groupID, messageID, userID int64) (bool, error) {
+	marked := false
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		// 检查是否已标记
+		if tx.QueryTable(new(GroupMessageReadStatus)).
+			Filter("message_id", messageID).
+			Filter("user_id", userID).
+			Exist() {
+			return nil
+		}
 
-	// 检查是否已标记
-	exists := o.QueryTable(new(GroupMessageReadStatus)).
-		Filter("message_id", messageID).
-		Filter("user_id", userID).
-		Exist()
-
-	if exists {
-		return nil
-	}
-
-	// 插入已读记录
-	status := &GroupMessageReadStatus{
-		GroupID:   groupID,
-		MessageID: messageID,
-		UserID:    userID,
-	}
-
-	_, err := o.Insert(status)
+		// 插入已读记录
+		if _, err := tx.Insert(&GroupMessageReadStatus{
+			GroupID:   groupID,
+			MessageID: messageID,
+			UserID:    userID,
+		}); err != nil {
+			return err
+		}
+		marked = true
+		return tx.AppendEvents(syncevent.Event{UserID: userID, Type: syncevent.TypeGroupMessageRead, Payload: syncevent.Payload{
+			"group_id":   groupID,
+			"message_id": messageID,
+		}})
+	})
 	if err != nil {
 		logs.Error("[GroupMessage] 标记已读失败: error=%v", err)
-		return err
+		return false, err
 	}
 
-	return nil
+	return marked, nil
 }
 
 // GetGroupMessageReadCount 获取群组消息已读人数
@@ -435,30 +446,45 @@ func GetGroupLastMessageTimes(groupIDs []int64) map[int64]time.Time {
 }
 
 // MarkAllGroupMessagesAsRead 批量标记群组所有未读消息为已读
-// 使用 INSERT ... SELECT 一次性插入所有未读消息的已读记录
+// 使用 INSERT ... SELECT 一次性插入所有未读消息的已读记录，同一事务里写同步事件；没有未读时不写
 func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {
-	o := orm.NewOrm()
-
-	result, err := o.Raw(`
-		INSERT INTO group_message_read_status (group_id, message_id, user_id, read_at)
-		SELECT ?, gm.id, ?, NOW()
-		FROM group_messages gm
-		WHERE gm.group_id = ?
-		AND gm.from_user_id != ?
-		AND gm.is_recalled = false
-		AND gm.message_type != 6
-		AND gm.id NOT IN (
-			SELECT message_id FROM group_message_read_status
-			WHERE group_id = ? AND user_id = ?
-		)
-	`, groupID, userID, groupID, userID, groupID, userID).Exec()
-
+	var affected int64
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		// 先定下上限再写，标记范围和事件里的 up_to_message_id 才一致
+		var upTo int64
+		if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM group_messages WHERE group_id = ?", groupID).QueryRow(&upTo); err != nil || upTo == 0 {
+			return err
+		}
+		result, err := tx.Raw(`
+			INSERT INTO group_message_read_status (group_id, message_id, user_id, read_at)
+			SELECT ?, gm.id, ?, NOW()
+			FROM group_messages gm
+			WHERE gm.group_id = ?
+			AND gm.id <= ?
+			AND gm.from_user_id != ?
+			AND gm.is_recalled = false
+			AND gm.message_type != 6
+			AND gm.id NOT IN (
+				SELECT message_id FROM group_message_read_status
+				WHERE group_id = ? AND user_id = ?
+			)
+		`, groupID, userID, groupID, upTo, userID, groupID, userID).Exec()
+		if err != nil {
+			return err
+		}
+		if affected, err = result.RowsAffected(); err != nil || affected == 0 {
+			return err
+		}
+		return tx.AppendEvents(syncevent.Event{UserID: userID, Type: syncevent.TypeGroupRead, Payload: syncevent.Payload{
+			"group_id":         groupID,
+			"up_to_message_id": upTo,
+		}})
+	})
 	if err != nil {
 		logs.Error("[GroupMessage] 批量标记群组消息已读失败: group=%d, user=%d, error=%v", groupID, userID, err)
 		return 0, err
 	}
 
-	affected, _ := result.RowsAffected()
 	logs.Info("[GroupMessage] 批量标记已读: group=%d, user=%d, count=%d", groupID, userID, affected)
 	return affected, nil
 }
