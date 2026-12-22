@@ -19,6 +19,7 @@ import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_authorize_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_request_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:flutter/cupertino.dart' show CupertinoAlertDialog, CupertinoDialogAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,6 +36,9 @@ class _FakeListApi extends DeviceListApi {
   _FakeListApi(this.devices);
   List<LoginDevice> devices;
   bool fail = false;
+
+  /// 下线到这一台时失败。
+  String? failAt;
   final List<String> removed = [];
 
   @override
@@ -43,7 +47,7 @@ class _FakeListApi extends DeviceListApi {
 
   @override
   Future<void> remove(String deviceId) async {
-    if (fail) throw Exception('offline');
+    if (fail || deviceId == failAt) throw Exception('offline');
     removed.add(deviceId);
     devices = [for (final d in devices) if (d.deviceId != deviceId) d];
   }
@@ -323,11 +327,11 @@ void main() {
             _device('b', name: '\u202eB\n机', authorized: false),
             _device('', name: '', legacy: true, authorized: false),
           ])));
-      expect(find.text('本机'), findsOneWidget);
+      expect(find.text('此设备'), findsOneWidget);
       expect(find.text('B机'), findsOneWidget);
       expect(find.text('待授权'), findsOneWidget, reason: '旧版设备不标待授权');
       expect(find.text('下线'), findsOneWidget, reason: '本机和旧版不能下线');
-      expect(find.text('iOS · 在线'), findsOneWidget);
+      expect(find.text('在线'), findsOneWidget);
       expect(find.textContaining('最后活跃：2026-12-22'), findsOneWidget,
           reason: '在线的不显示过时的时间');
       await tester.scrollUntilVisible(find.text('未命名设备'), 200);
@@ -348,10 +352,14 @@ void main() {
       expect(find.text('iPhone (iOS 26.1) #1a2b'), findsOneWidget);
       expect(find.text('iPhone (iOS 26.1) #3c4d'), findsOneWidget);
       expect(find.text('Mac'), findsOneWidget);
-      expect(find.text('iOS · 在线'), findsNWidgets(2));
+      expect(find.text('在线'), findsNWidgets(2));
       await tester.tap(find.text('下线').first);
       await tester.pumpAndSettle();
-      expect(find.textContaining('iPhone (iOS 26.1) #3c4d\n\n'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byType(CupertinoAlertDialog),
+              matching: find.text('iPhone (iOS 26.1) #3c4d')),
+          findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('iPhone (iOS 26.1)'), 200);
@@ -371,7 +379,7 @@ void main() {
       api.fail = true;
       await tap(tester, '下线');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '下线'));
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, '下线'));
       await tester.pumpAndSettle();
       expect(shown('下线失败，请重试'), isTrue);
       expect(shown('加载设备列表失败，请重试'), isTrue);
@@ -381,10 +389,62 @@ void main() {
 
       await tap(tester, '下线');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '下线'));
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, '下线'));
       await tester.pumpAndSettle();
       expect(api.removed, ['b']);
       expect(find.text('下线'), findsNothing);
+      expect(find.text('没有其他设备'), findsOneWidget);
+    });
+
+    testWidgets('移除所有其他设备：取消不发请求；不含本机和旧版；失败就停下，可以再来',
+        (tester) async {
+      final api = _FakeListApi([
+        _device('a', current: true),
+        _device('b', name: 'B'),
+        _device('c', name: 'C', authorized: false),
+        _device('d', name: 'D'),
+        _device('', name: '旧', legacy: true),
+      ]);
+      await show(tester, DeviceListScreen(api: api));
+      expect(find.textContaining('旧版本的设备不包括在内'), findsOneWidget);
+      Future<void> open() async {
+        await tap(tester, '移除所有其他设备');
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.textContaining('3 台设备需要重新登录'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(api.removed, isEmpty);
+
+      api.failAt = 'c';
+      await open();
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
+      await tester.pumpAndSettle();
+      expect(api.removed, ['b'], reason: 'c 失败后不再往下');
+      expect(shown('有设备没能移除，请重试'), isTrue);
+
+      api.failAt = null;
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+      await open();
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
+      await tester.pumpAndSettle();
+      expect(api.removed, ['b', 'c', 'd']);
+      expect(find.text('移除所有其他设备'), findsNothing,
+          reason: '只剩本机和旧版，没有可以移除的');
+    });
+
+    testWidgets('只有旧版、或分不清本机时，不显示移除所有', (tester) async {
+      for (final devices in [
+        [_device('a', current: true), _device('', legacy: true)],
+        [_device('a'), _device('b')],
+        [_device('a', current: true)],
+      ]) {
+        await show(tester, DeviceListScreen(api: _FakeListApi(devices)));
+        expect(find.text('移除所有其他设备'), findsNothing);
+        expect(find.text('其他设备'), findsOneWidget);
+      }
     });
   });
 
