@@ -31,6 +31,7 @@ import 'package:logger/logger.dart';
 
 import '../platform/desktop_caps.dart';
 import '../utils/debug_log_buffer.dart';
+import 'desktop_bridge.dart';
 import 'call_control.dart';
 
 /// 视频发送码率上限（bps）。
@@ -81,6 +82,10 @@ class CallMediaPlatform {
 
   Future<MediaStream> getUserMedia(Map<String, dynamic> constraints) =>
       navigator.mediaDevices.getUserMedia(constraints);
+
+  /// 麦克风权限还没决定，马上会弹系统窗口。只有电脑上查，查不到算不是。
+  Future<bool> microphoneUndetermined() async =>
+      isDesktop && await DesktopBridge.microphoneUndetermined();
 
   /// 翻转前后摄像头，返回翻转后是不是前置。
   Future<bool> switchCamera(MediaStreamTrack track) =>

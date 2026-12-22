@@ -721,3 +721,132 @@ func TestPhoneDeviceIDs(t *testing.T) {
 		t.Fatalf("got %v, want %v", ids, want)
 	}
 }
+
+// expectHangup 恰好收到一条服务器替 from 发的挂断。没有发送者的挂断客户端会丢弃（包括 1.9.0）
+func (e *callEnv) expectHangup(c *Client, from int64, callID string) {
+	e.Helper()
+	select {
+	case m := <-c.send:
+		if m.Type != MessageTypeCallHangup || m.FromUserID != from || m.ToUserID != c.userID ||
+			callMetadata(m, "call_id") != callID || m.Metadata["reason"] != callHangupRevoked {
+			e.Fatalf("%s 收到的不对: %+v", c.deviceID, m)
+		}
+	default:
+		e.Fatalf("%s 没有收到挂断", c.deviceID)
+	}
+	e.expect(c, "多余的信令")
+}
+
+// answered 主叫 a1 与被叫 b1 正在通话，信令都已取走
+func (e *callEnv) answered() (a1, a2, b1, b2 *Client) {
+	e.Helper()
+	a1, a2, b1, b2 = e.ring()
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	for _, c := range []*Client{a1, a2, b1, b2} {
+		drainTypes(c)
+	}
+	e.expectRecords("接听后", 0, 1)
+	return
+}
+
+func TestCall_RevokedDeviceHangsUp(t *testing.T) {
+	for name, kick := range map[string]func(h *Hub, userID int64, deviceID string){
+		"被移除":     func(h *Hub, u int64, d string) { h.DisconnectDevice(u, d) },
+		"别的设备改密码": func(h *Hub, u int64, _ string) { h.DisconnectUser(u, "other") },
+		"删除账号":    func(h *Hub, u int64, _ string) { h.DisconnectUser(u, "") },
+	} {
+		t.Run(name+"/被叫", func(t *testing.T) {
+			e := newCallEnv(t)
+			a1, a2, b1, _ := e.answered()
+			kick(e.h, calleeID, "b1")
+			e.expectHangup(a1, calleeID, "c1")
+			e.expect(a2, "主叫的其他设备")
+			e.expectRecords("踢下线后", 0, 0)
+			// 之后的正常注销不再触发什么
+			e.h.unregisterClient(b1)
+			e.expect(a1, "注销后")
+		})
+		t.Run(name+"/主叫", func(t *testing.T) {
+			e := newCallEnv(t)
+			_, _, b1, b2 := e.answered()
+			kick(e.h, callerID, "a1")
+			e.expectHangup(b1, callerID, "c1")
+			e.expect(b2, "没有参与通话的设备")
+			e.expectRecords("踢下线后", 0, 0)
+		})
+		t.Run(name+"/正在断线宽限期", func(t *testing.T) {
+			e := newCallEnv(t)
+			a1, _, b1, b2 := e.answered()
+			e.disconnect(b1)
+			e.disconnect(b2)
+			e.expect(a1, "普通断线不挂断")
+			e.expectRecords("普通断线", 0, 1)
+			kick(e.h, calleeID, "b1")
+			e.expectHangup(a1, calleeID, "c1")
+			e.expectRecords("踢下线后", 0, 0)
+		})
+		t.Run(name+"/主叫正在响铃", func(t *testing.T) {
+			e := newCallEnv(t)
+			_, _, b1, b2 := e.ring()
+			kick(e.h, callerID, "a1")
+			e.expectHangup(b1, callerID, "c1")
+			e.expectHangup(b2, callerID, "c1")
+			e.expectRecords("踢下线后", 0, 0)
+		})
+	}
+}
+
+// 普通断线、换网、重连，以及踢的不是通话中的那台，都不能挂断
+func TestCall_RevokeKeepsOtherCalls(t *testing.T) {
+	e := newCallEnv(t)
+	a1, _, b1, _ := e.answered()
+	e.disconnect(b1)
+	b1 = e.connect(calleeID, "b1")
+	e.expect(a1, "断线重连")
+
+	e.h.DisconnectDevice(calleeID, "b2")
+	e.h.DisconnectDevice(callerID, "a2")
+	e.h.DisconnectUser(thirdID, "")
+	e.expect(a1, "踢了别的设备")
+	e.expect(b1, "踢了别的设备")
+	e.expectRecords("踢了别的设备", 0, 1)
+
+	// b1 自己改密码：它会拿新 token 重连，通话接着打
+	e.h.DisconnectUser(calleeID, "b1")
+	e.h.unregisterClient(b1)
+	e.expect(a1, "发起操作的那台")
+	e.expectRecords("发起操作的那台", 0, 1)
+	b1 = e.connect(calleeID, "b1")
+	e.send(b1, callerID, MessageTypeCallHangup, "c1", "")
+	e.expect(a1, "重连后正常挂断", MessageTypeCallHangup)
+}
+
+func TestCall_RevokedWhileRinging(t *testing.T) {
+	e := newCallEnv(t)
+	a1, _, b1, b2 := e.ring()
+	e.phones = []string{"b2"}
+	e.h.DisconnectDevice(calleeID, "b1")
+	e.expect(a1, "还有一台在响")
+	e.expect(b2, "还有一台在响")
+	e.expectRecords("还有一台在响", 1, 0)
+	// 暂时断线的那台还可能回来接
+	e.phones = nil
+	e.disconnect(b2)
+	e.h.DisconnectDevice(calleeID, "b1")
+	e.expectRecords("另一台暂时断线", 1, 0)
+	b2 = e.connect(calleeID, "b2")
+	e.expect(b2, "补投", MessageTypeCallOffer)
+	e.h.DisconnectDevice(calleeID, "b2")
+	e.expect(a1, "一台都不剩", MessageTypeCallBusy)
+	e.expectRecords("一台都不剩", 0, 0)
+	_ = b1
+
+	e = newCallEnv(t)
+	a1, _, _, b2 = e.ring()
+	e.h.DisconnectUser(calleeID, "b2")
+	e.expect(a1, "改密码的那台还能接")
+	e.expectRecords("改密码的那台还能接", 1, 0)
+	e.h.DisconnectUser(calleeID, "")
+	e.expect(a1, "账号删了", MessageTypeCallBusy)
+	e.expectRecords("账号删了", 0, 0)
+}

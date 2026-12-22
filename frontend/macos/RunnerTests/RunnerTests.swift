@@ -144,6 +144,15 @@ final class NativeBridgeTests: XCTestCase {
       (call("revealInFinder", "/no/such/file") as? FlutterError)?.code, "FILE_NOT_FOUND")
   }
 
+  /// 只查状态和地址：不弹权限框，也不真的打开系统设置。
+  func testMicrophone() {
+    XCTAssertTrue(call("microphoneUndetermined") is Bool)
+    XCTAssertEqual(NativeBridge.microphoneSettingsURL.scheme, "x-apple.systempreferences")
+    XCTAssertEqual(NativeBridge.microphoneSettingsURL.query, "Privacy_Microphone")
+    XCTAssertNotNil(
+      NSWorkspace.shared.urlForApplication(toOpen: NativeBridge.microphoneSettingsURL))
+  }
+
   func testBadge() {
     for (count, label) in [(1, "1"), (99, "99"), (100, "99+"), (0, nil), (-1, nil)] {
       XCTAssertNil(call("setBadge", count))

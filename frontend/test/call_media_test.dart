@@ -226,6 +226,10 @@ class FakePlatform extends CallMediaPlatform {
   @override
   bool get isDesktop => desktop;
 
+  bool microphonePrompt = false;
+  @override
+  Future<bool> microphoneUndetermined() async => microphonePrompt;
+
   final List<Map<String, dynamic>> constraints = [];
   final List<FakeStream> captures = [];
   Completer<void>? cameraGate;

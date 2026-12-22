@@ -468,14 +468,21 @@ func (h *Hub) SendToUser(msg *WebSocketMessage) bool {
 // 连接表条目不在此处删除，交由各连接 ReadPump 退出后的正常注销流程处理
 // （unregisterClient 会一并维护活跃连接数与好友离线通知）；
 // 这期间 Send 会因 client.closed 直接返回 false，消息自动回落离线队列，不会丢。
-func (h *Hub) DisconnectUser(userID int64) int {
+//
+// 被踢的设备挂断发不出来，由服务器替它们结束通话。keepDeviceID 是发起操作、随后会拿到新 token
+// 重连的那台，它的通话不结束；没有这样的设备（删除账号）传空串。
+func (h *Hub) DisconnectUser(userID int64, keepDeviceID string) int {
 	clients := h.snapshotDevices(userID)
-	if len(clients) == 0 {
-		return 0
-	}
-
 	for _, client := range clients {
 		client.Close()
+	}
+	// 没有连接在线也要做：设备可能正好在断线重连的宽限期里
+	h.endRevokedCalls(userID, func(deviceID string) bool { return keepDeviceID == "" || deviceID != keepDeviceID })
+	if keepDeviceID == "" {
+		h.endRingingForDeleted(userID)
+	}
+	if len(clients) == 0 {
+		return 0
 	}
 
 	logs.Info("[WebSocket Hub] 已强制断开用户全部连接: user=%d, count=%d", userID, len(clients))

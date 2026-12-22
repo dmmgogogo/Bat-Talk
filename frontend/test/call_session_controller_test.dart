@@ -25,6 +25,11 @@ class _Service implements CallService {
   @override
   Stream<CallStateEvent> get stateStream => states.stream;
   @override
+  final ValueNotifier<CallPreparation> preparation =
+      ValueNotifier(CallPreparation.none);
+  @override
+  final ValueNotifier<bool> reconnecting = ValueNotifier(false);
+  @override
   final ValueNotifier<CallSecurity> security =
       ValueNotifier(const CallSecurity(CallSecurityPhase.none));
   @override
@@ -429,6 +434,41 @@ void main() {
         expect(c.noticeText(text), message);
       }
       c.dispose();
+    });
+  });
+
+  test('准备中不说「正在呼叫」；等麦克风时另有一句；断线只报状态，计时照走', () {
+    fakeAsync((async) {
+      final c = create();
+      const text = AppText(AppLanguage.zh);
+      var changes = 0;
+      service.preparation.value = CallPreparation.preparing;
+      c.start();
+      c.addListener(() => changes++);
+      emit(async, CallStateEvent(state: CallState.outgoing));
+      expect(c.statusText(text), '正在准备…');
+      expect(c.noticeText(text), isNull);
+      changes = 0;
+      service.preparation.value = CallPreparation.awaitingMicrophone;
+      expect(changes, 1);
+      expect(c.statusText(text), '正在准备…');
+      expect(c.noticeText(text), '请在系统弹窗里允许使用麦克风');
+      service.preparation.value = CallPreparation.none;
+      expect(c.statusText(text), '正在呼叫...');
+      expect(c.noticeText(text), isNull);
+
+      emit(async, CallStateEvent(state: CallState.connected));
+      changes = 0;
+      service.reconnecting.value = true;
+      expect(changes, 1);
+      expect(c.reconnecting, isTrue);
+      service.callDuration = 7;
+      async.elapse(const Duration(seconds: 1));
+      expect(c.statusText(text), '00:07');
+      emit(async, ended());
+      expect(c.reconnecting, isFalse);
+      c.dispose();
+      async.flushTimers();
     });
   });
 

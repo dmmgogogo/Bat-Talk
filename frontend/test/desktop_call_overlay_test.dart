@@ -43,6 +43,11 @@ class _Service implements CallService {
   @override
   Stream<CallStateEvent> get stateStream => states.stream;
   @override
+  final ValueNotifier<CallPreparation> preparation =
+      ValueNotifier(CallPreparation.none);
+  @override
+  final ValueNotifier<bool> reconnecting = ValueNotifier(false);
+  @override
   final ValueNotifier<CallSecurity> security =
       ValueNotifier(const CallSecurity(CallSecurityPhase.none));
   @override
@@ -61,9 +66,9 @@ class _Service implements CallService {
   final ValueNotifier<CallDevices> devices =
       ValueNotifier(const CallDevices());
 
-  void go(CallState s, {CallFailure? failure}) {
+  void go(CallState s, {CallFailure? failure, CallNotice? notice}) {
     state = s;
-    states.add(CallStateEvent(state: s, failure: failure));
+    states.add(CallStateEvent(state: s, failure: failure, notice: notice));
   }
 
   @override
@@ -457,6 +462,40 @@ void main() {
     await settle(tester);
     await settle(tester);
     expect(service.log.last, '结束');
+    await finish(tester);
+  });
+
+  testWidgets('断线：浮层和通话条都提示；麦克风被拒给出打开系统设置的按钮', (tester) async {
+    final opened = <String>[];
+    const channel = MethodChannel('secure_chat/push');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      opened.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await show(tester);
+    call();
+    service.go(CallState.connected);
+    service.reconnecting.value = true;
+    await settle(tester);
+    expect(find.text('正在重新连接…'), findsOneWidget);
+    DesktopCallOverlay.current.value!.collapse();
+    await settle(tester);
+    expect(
+        find.descendant(of: bar, matching: find.text('正在重新连接…')),
+        findsOneWidget);
+    service.reconnecting.value = false;
+    await settle(tester);
+    expect(find.text('正在重新连接…'), findsNothing);
+
+    service.go(CallState.ended, notice: CallNotice.microphoneDenied);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('隐私与安全性 → 麦克风'), findsOneWidget);
+    await tester.tap(find.text('打开系统设置'));
+    await settle(tester);
+    expect(opened, contains('openMicrophoneSettings'));
     await finish(tester);
   });
 

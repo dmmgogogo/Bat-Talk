@@ -741,6 +741,79 @@ void main() {
       });
     });
 
+    test('断线期间报正在重连：只有连接恢复或结束才取消，下一通不带着', () async {
+      await callThrough(video: false);
+      final seen = <bool>[];
+      alice.call.reconnecting.addListener(
+          () => seen.add(alice.call.reconnecting.value));
+      alice.pc.mediaUp();
+      expect(seen, isEmpty);
+      alice.pc.state(disconnected);
+      alice.pc.state(failed);
+      expect(seen, [true]);
+      // 只有 ICE 通了，加密通道没恢复，仍然没有声音
+      alice.pc.onIceConnectionState!(
+          RTCIceConnectionState.RTCIceConnectionStateConnected);
+      expect(seen, [true]);
+      alice.pc.mediaUp();
+      expect(seen, [true, false]);
+      alice.pc.state(disconnected);
+      alice.call.hangup();
+      expect(seen, [true, false, true, false]);
+      expect(bob.call.reconnecting.value, isFalse);
+    });
+
+    test('接通之前连接就断了：接通后马上报正在重连', () async {
+      final answer = alice.hold('setRemote');
+      await alice.call.makeCall(bobId);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      alice.pc.state(disconnected);
+      expect(alice.call.reconnecting.value, isFalse);
+      answer.complete();
+      await settle();
+      expect(alice.call.state, CallState.connected);
+      expect(alice.call.reconnecting.value, isTrue);
+    });
+
+    test('等麦克风时是准备中，发出 offer 才算拨出；接听同理', () async {
+      alice.platform.microphonePrompt = true;
+      final mic = alice.hold('mic');
+      unawaited(alice.call.makeCall(bobId));
+      expect(alice.call.preparation.value, CallPreparation.preparing);
+      await settle();
+      expect(alice.call.preparation.value, CallPreparation.awaitingMicrophone);
+      expect(bob.rang, isFalse);
+      mic.complete();
+      await settle();
+      expect(bob.rang, isTrue);
+      expect(alice.call.preparation.value, CallPreparation.none);
+
+      // 权限已经决定过：只是准备中
+      expect(bob.call.preparation.value, CallPreparation.none);
+      final answering = bob.hold('mic');
+      unawaited(bob.call.answerCall());
+      await settle();
+      expect(bob.call.preparation.value, CallPreparation.preparing);
+      answering.complete();
+      await settle();
+      expect(bob.call.state, CallState.connected);
+      expect(bob.call.preparation.value, CallPreparation.none);
+    });
+
+    test('等麦克风时挂断：准备状态清掉', () async {
+      alice.platform.microphonePrompt = true;
+      final mic = alice.hold('mic');
+      unawaited(alice.call.makeCall(bobId));
+      await settle();
+      alice.call.hangup();
+      expect(alice.call.preparation.value, CallPreparation.none);
+      mic.complete();
+      await settle();
+      expect(alice.call.preparation.value, CallPreparation.none);
+    });
+
     test('断线中挂断再拨：旧的计时不会结束新的一通', () async {
       await callThrough(video: false);
       fakeAsync((async) {

@@ -230,7 +230,7 @@ void main() {
   testWidgets('按钮和状态文字和原来一致；结束后点挂断立刻关掉', (tester) async {
     await openCall(tester, AppSkin.modernBusinessLightTheme());
     await pushCall(tester, 'Bob');
-    expect(find.text('准备中...'), findsOneWidget);
+    expect(find.text('正在准备…'), findsOneWidget);
     for (final (state, label) in [
       (CallState.outgoing, '正在呼叫...'),
       (CallState.ringing, '对方振铃中...'),

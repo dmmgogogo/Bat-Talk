@@ -586,6 +586,8 @@ void main() {
               jsonEncode({'duration': 0, 'reason': reason, 'connected': false}),
         );
     await tester.runAsync(() => MessageCacheService().saveChatMessages(_conv, [
+          record(6, uid, 'hangup').toJson(),
+          record(5, _bob, 'error').toJson(),
           record(4, _bob, 'hangup').toJson(),
           record(3, _bob, 'offline').toJson(),
           record(2, _bob, 'timeout').toJson(),
@@ -595,7 +597,7 @@ void main() {
         tester,
         const ChatScreen(
             conversationId: _conv, contactId: _bob, contactName: 'Bob'));
-    expect(find.text('语音通话 · 未接来电'), findsNWidgets(2));
+    expect(find.text('语音通话 · 未接来电'), findsNWidgets(4));
     expect(find.text('语音通话 · 未接听'), findsOneWidget);
     expect(find.text('语音通话 · 已取消'), findsOneWidget);
 

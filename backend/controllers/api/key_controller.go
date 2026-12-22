@@ -118,7 +118,7 @@ func (c *KeyController) UploadIdentityKey() {
 	if result.Reset {
 		// WebSocket 只在握手时校验 token，必须主动断开，原因见 AuthController.SetPassword
 		if hub := websocket.GetHub(); hub != nil {
-			hub.DisconnectUser(userID)
+			hub.DisconnectUser(userID, claims.DeviceID)
 		} else {
 			logs.Warn("[UploadIdentityKey] WebSocket Hub 未初始化，跳过断开旧连接: user=%d", userID)
 		}

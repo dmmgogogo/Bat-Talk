@@ -267,11 +267,11 @@ class _CallsTabState extends ConsumerState<CallsTab> {
     return h > 0 ? '$h:${two(m)}:$s' : '$m:$s';
   }
 
-  /// 第二行：「呼入 (3) · 共 5:20」「呼出 · 未接听」。
+  /// 第二行：「呼入 (3) · 共 5:20」「呼出 · 未接听」「未接来电 (2)」。
   static String _describe(_CallGroup group, AppText text) {
     final first = group.first;
     final kind = text.t(first.missed
-        ? 'calls_missed'
+        ? 'call_record_missed'
         : first.incoming
             ? 'calls_incoming'
             : 'calls_outgoing');

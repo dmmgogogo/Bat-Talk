@@ -42,6 +42,10 @@ const (
 	callElsewhereTimeout  = "timeout"
 )
 
+// callHangupRevoked 服务器替被踢下线的设备发 call_hangup 时的 metadata.reason，用户自己挂断的没有。
+// 客户端不看它，只用来区分来源
+const callHangupRevoked = "offline"
+
 // callSession 一通电话。answeredBy 为空时在 ringing 表里，否则在 answered 表里。
 type callSession struct {
 	callerID, calleeID int64
@@ -512,6 +516,76 @@ func (h *Hub) callDeviceGone(userID int64, deviceID string) {
 				h.startGraceIfGone(s, userID, deviceID)
 			}
 		}
+	}
+}
+
+// endRevokedCalls 设备因登录失效被踢下线后，替它挂断：通知对方并删除记录，否则对方要等媒体断线超时。
+// revoked 判断 userID 名下的设备是不是被踢的。普通断线走 callDeviceGone，不能调用这里，那种通话还能恢复。
+// 服务器本来就能丢弃或伪造挂断，这里没有新增它能做的事。
+func (h *Hub) endRevokedCalls(userID int64, revoked func(deviceID string) bool) {
+	r := h.calls
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	hangup := func(s *callSession, peerID int64) *WebSocketMessage {
+		msg := serverCallSignal(MessageTypeCallHangup, peerID, s.callID, callHangupRevoked)
+		// 必须有发送者：客户端会丢弃没有发送者的挂断，包括旧版
+		msg.FromUserID = userID
+		return msg
+	}
+	for _, calls := range r.answered {
+		for _, s := range slices.Clone(calls) {
+			switch {
+			case s.callerID == userID && revoked(s.callerDevice):
+				h.sendToCallDevice(s.calleeID, s.answeredBy, hangup(s, s.calleeID))
+			case s.calleeID == userID && revoked(s.answeredBy):
+				h.sendToCallDevice(s.callerID, s.callerDevice, hangup(s, s.callerID))
+			default:
+				continue
+			}
+			r.remove(s)
+		}
+	}
+	for _, s := range r.ringing {
+		if s.callerID == userID && revoked(s.callerDevice) {
+			h.sendToCallees(s, hangup(s, s.calleeID))
+			r.remove(s)
+		}
+	}
+}
+
+// declineForRevoked 正在响铃的被叫设备被移除：只算这台不接，其他设备继续响，一台都不剩才告诉主叫。
+func (h *Hub) declineForRevoked(userID int64, deviceID string) {
+	r := h.calls
+	r.mu.Lock()
+	s := r.ringing[userID]
+	if s == nil {
+		r.mu.Unlock()
+		return
+	}
+	s.declined[deviceID] = true
+	if s.lastDecline == nil {
+		s.lastDecline = serverCallSignal(MessageTypeCallBusy, s.callerID, s.callID, "offline")
+	}
+	others := false
+	for id := range s.delivered {
+		// 响过铃的其他设备即使暂时断线也可能回来接
+		others = others || !s.declined[id]
+	}
+	r.mu.Unlock()
+	if !others {
+		h.finishIfAllDeclined(s)
+	}
+}
+
+// endRingingForDeleted 被叫的账号删了，没有设备能接了
+func (h *Hub) endRingingForDeleted(userID int64) {
+	r := h.calls
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s := r.ringing[userID]; s != nil {
+		h.sendToCallDevice(s.callerID, s.callerDevice, serverCallSignal(MessageTypeCallBusy, s.callerID, s.callID, "offline"))
+		r.remove(s)
 	}
 }
 

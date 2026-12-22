@@ -27,6 +27,11 @@ class _Service implements CallService {
   @override
   Stream<CallStateEvent> get stateStream => states.stream;
   @override
+  final ValueNotifier<CallPreparation> preparation =
+      ValueNotifier(CallPreparation.none);
+  @override
+  final ValueNotifier<bool> reconnecting = ValueNotifier(false);
+  @override
   final ValueNotifier<CallSecurity> security = ValueNotifier(const CallSecurity(CallSecurityPhase.pending));
   @override
   final ValueNotifier<CallAudioState> audioState = ValueNotifier(const CallAudioState());

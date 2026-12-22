@@ -661,7 +661,7 @@ type callSession struct {
 
 **已接听记录何时删除**
 
-- 任一方发 `call_hangup`。
+- 任一方发 `call_hangup`，或通话中的设备被踢下线、由服务器代发（见 `Hub.endRevokedCalls`）。
 - `callerDevice` 或 `answeredBy` 的连接断开或被同设备号的新连接替换，60 秒内没有续上。
 - 满 4 小时。
 

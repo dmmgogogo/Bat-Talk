@@ -820,7 +820,7 @@ func (c *AuthController) SetPassword() {
 	// 因此必须主动断开，否则旧设备已经开着的连接仍能照常收发消息，"踢下线"只生效一半。
 	// 断连是尽力而为：失败只打 warn，不能让已经改好密码的请求失败。
 	if hub := websocket.GetHub(); hub != nil {
-		if closed := hub.DisconnectUser(userID); closed > 0 {
+		if closed := hub.DisconnectUser(userID, claims.DeviceID); closed > 0 {
 			logs.Info("[SetPassword] 已断开旧 WebSocket 连接: userID=%d count=%d", userID, closed)
 		}
 	} else {
@@ -1198,7 +1198,7 @@ func (c *AuthController) DeleteAccount() {
 
 	// token 已随注销作废，但已建立的 WebSocket 不会复检，必须主动断开，原因见 SetPassword
 	if hub := websocket.GetHub(); hub != nil {
-		hub.DisconnectUser(userID)
+		hub.DisconnectUser(userID, "")
 	} else {
 		logs.Warn("[DeleteAccount] WebSocket Hub 未初始化，跳过断开旧连接: userID=%d", userID)
 	}

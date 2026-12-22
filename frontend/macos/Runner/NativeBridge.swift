@@ -1,3 +1,4 @@
+import AVFoundation
 import Cocoa
 @preconcurrency import FlutterMacOS
 import ImageIO
@@ -164,6 +165,10 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     case "confirmQuit":
       quitGate.finish()
       result(nil)
+    case "microphoneUndetermined":
+      result(AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined)
+    case "openMicrophoneSettings":
+      result(NSWorkspace.shared.open(Self.microphoneSettingsURL))
     case "setBadge":
       guard let count = call.arguments as? Int else {
         result(Self.badArguments(call.method))
@@ -197,6 +202,19 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
   /// 关窗口、最小化或 ⌘H 之后的 `window_hidden`。
   func sendMenuCommand(_ name: String) {
     channel?.invokeMethod("onMenuCommand", arguments: name)
+  }
+
+  /// 系统设置的麦克风隐私页。苹果没有公开文档；13 起的写法与 Chromium 的
+  /// base/mac/mac_util.mm 相同（它在 13、14、15、26 上测过），12 用旧的偏好设置面板。
+  static var microphoneSettingsURL: URL {
+    if #available(macOS 13.0, *) {
+      return URL(
+        string:
+          "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
+      )!
+    }
+    return URL(
+      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
   }
 
   static func badgeLabel(_ count: Int) -> String? {

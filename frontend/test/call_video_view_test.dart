@@ -26,6 +26,7 @@ void main() {
     CallSecurityPhase security = CallSecurityPhase.emojiReady,
     String name = 'Bob',
     String? notice,
+    bool reconnecting = false,
   }) =>
       CallViewState(
         contactId: 9,
@@ -37,6 +38,7 @@ void main() {
         localCamera: local,
         remoteCameraOn: remote,
         notice: notice,
+        reconnecting: reconnecting,
       );
 
   Future<void> show(
@@ -97,6 +99,68 @@ void main() {
     await tester.pump(CallVideoView.hideAfter);
     await tester.pump(const Duration(milliseconds: 400));
   }
+
+  testWidgets('断线：视频压暗并说明，按钮收起后还在，不挡点击；恢复后消失', (tester) async {
+    final dim = find.byKey(const ValueKey('call_reconnecting'));
+    for (final (language, label) in [
+      (AppLanguage.zh, '正在重新连接…'),
+      (AppLanguage.en, 'Reconnecting…'),
+      (AppLanguage.ja, '再接続中…'),
+    ]) {
+      for (final size in _sizes) {
+        await show(tester, state(remote: true, reconnecting: true),
+            size: size, language: language, textScale: 1.3);
+        expect(tester.getSize(dim), size);
+        expect(find.text(label), findsOneWidget);
+        // 语音没有画面，提示在按钮上方
+        await show(tester, state(reconnecting: true),
+            size: size, language: language, textScale: 1.3);
+        expect(dim, findsNothing);
+        expect(find.text(label), findsOneWidget);
+        expect(find.text('03:27'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    }
+    await show(tester, state(remote: true, reconnecting: true));
+    await tester.pump(CallVideoView.hideAfter);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(dim, findsOneWidget);
+    expect(opacity(tester), 0);
+    await tester.tapAt(const Offset(195, 422));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(opacity(tester), 1);
+    await show(tester, state(remote: true));
+    expect(dim, findsNothing);
+    expect(find.text('正在重新连接…'), findsNothing);
+  });
+
+  testWidgets('通话条：断线时时长旁边有提示，窄的时候不溢出', (tester) async {
+    for (final language in AppLanguage.values) {
+      for (final width in [320.0, 900.0]) {
+        await tester.pumpWidget(MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: width,
+              child: CallCompactBar(
+                state: state(
+                    name: 'A very long contact name',
+                    local: CallViewCamera.on,
+                    reconnecting: true),
+                text: AppText(language),
+                onExpand: () {},
+                onToggleMute: () {},
+                onHangup: () {},
+              ),
+            ),
+          ),
+        ));
+        expect(find.text(AppText(language).t('call_reconnecting')),
+            findsOneWidget);
+        expect(find.text('03:27'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    }
+  });
 
   testWidgets('三种尺寸、三种语言、大字号、长名字都放得下，按钮全在屏幕里', (tester) async {
     for (final size in [

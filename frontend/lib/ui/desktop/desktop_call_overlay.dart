@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../main.dart' show navigatorKey;
 import '../../providers/message_provider.dart';
 import '../../services/call_service.dart';
+import '../../services/desktop_bridge.dart';
 import '../../services/ringtone_service.dart';
 import '../../utils/after_frame.dart';
 import '../i18n/app_language_provider.dart';
@@ -91,7 +92,20 @@ class DesktopCallSession extends ChangeNotifier {
 
   void _onEnded(CallStateEvent event) {
     final end = CallSessionController.endMessage(event, _text);
-    if (end != null) showMessage(end.message, duration: end.duration);
+    if (end == null) return;
+    // 一直没有响应的不算：权限框多半还开着，没有拒绝
+    final denied = event.notice == CallNotice.microphoneDenied &&
+        event.failure == null;
+    showMessage(
+      end.message,
+      duration: denied ? const Duration(seconds: 8) : end.duration,
+      action: denied
+          ? SnackBarAction(
+              label: _text.t('call_open_settings'),
+              onPressed: DesktopBridge.openMicrophoneSettings,
+            )
+          : null,
+    );
   }
 
   static void _onRecordSent() {

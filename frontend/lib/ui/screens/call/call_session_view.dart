@@ -47,6 +47,7 @@ CallViewState callViewState(
     isMuted: call.isMuted,
     isSpeakerOn: call.isSpeakerOn,
     isFullscreen: isFullscreen,
+    reconnecting: call.reconnecting,
     notice: call.noticeText(text),
   );
 }

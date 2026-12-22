@@ -58,6 +58,8 @@ class CallSessionController extends ChangeNotifier {
     _callService.localVideo,
     _callService.remoteVideo,
     _callService.videoNotice,
+    _callService.preparation,
+    _callService.reconnecting,
   ]);
 
   CallState _state = CallState.idle;
@@ -114,6 +116,11 @@ class CallSessionController extends ChangeNotifier {
       _ended ? null : _callService.localVideo.value;
   RTCVideoRenderer? get remoteVideo =>
       _ended ? null : _callService.remoteVideo.value;
+
+  /// 接通后断线，正在等恢复。计时照走。
+  bool get reconnecting => !_ended && _callService.reconnecting.value;
+  CallPreparation get _preparation =>
+      _ended ? CallPreparation.none : _callService.preparation.value;
 
   /// 接通后的秒数。
   int get duration => _duration;
@@ -278,6 +285,9 @@ class CallSessionController extends ChangeNotifier {
   /// 按钮上方的提示，没有时为 null。
   String? noticeText(AppText text) {
     if (_ended) return null;
+    if (_preparation == CallPreparation.awaitingMicrophone) {
+      return text.t('call_allow_microphone');
+    }
     final denied =
         text.t(_desktop ? 'call_camera_denied_desktop' : 'call_camera_denied');
     return switch (_cameraError) {
@@ -307,6 +317,10 @@ class CallSessionController extends ChangeNotifier {
   /// 状态一行字，接通后是时长。
   String statusText(AppText text) => switch (_state) {
         CallState.idle => text.t('call_preparing'),
+        // 还没真正拨出，或点了接听还没接起来
+        CallState.outgoing ||
+        CallState.incoming when _preparation != CallPreparation.none =>
+          text.t('call_preparing'),
         CallState.outgoing => text.t('call_calling'),
         CallState.incoming => text.t('call_incoming'),
         CallState.ringing => text.t('call_ringing'),

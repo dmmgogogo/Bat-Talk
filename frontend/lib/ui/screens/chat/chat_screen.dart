@@ -2740,7 +2740,12 @@ class _MessageBubbleState extends State<_MessageBubble>
       statusText = widget.text.t('call_record_rejected');
       icon = video ? Icons.missed_video_call : Icons.call_missed;
       iconColor = Colors.orange;
-    } else if (reason == 'timeout' || reason == 'offline') {
+    } else if (reason == 'timeout' ||
+        reason == 'offline' ||
+        // 对方提前挂断或没拨通，对我来说都是未接，与通话页一致
+        (!widget.isMine &&
+            callData?['connected'] == false &&
+            reason != 'busy')) {
       statusText = widget.text.t(
           widget.isMine ? 'call_record_no_answer' : 'call_record_missed');
       icon = video ? Icons.missed_video_call : Icons.call_missed;

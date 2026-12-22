@@ -89,6 +89,15 @@ class DesktopBridge {
     await _invoke('confirmQuit');
   }
 
+  /// 麦克风权限还没决定过，用到时系统会弹窗询问。查不到返回 false。
+  static Future<bool> microphoneUndetermined() async =>
+      await _invoke('microphoneUndetermined') == true;
+
+  /// 打开系统设置里的麦克风隐私页。
+  static Future<void> openMicrophoneSettings() async {
+    await _invoke('openMicrophoneSettings');
+  }
+
   /// Dock 角标。0 清空，超过 99 由原生显示 99+。
   static Future<void> setBadge(int count) async {
     await _invoke('setBadge', count);

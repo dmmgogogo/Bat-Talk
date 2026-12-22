@@ -388,7 +388,7 @@ void main() {
       await show(tester);
       expect(find.text('林小满'), findsNWidgets(2));
       expect(find.text('旧名字'), findsNothing);
-      expect(find.text('未接 (2)'), findsOneWidget);
+      expect(find.text('未接来电 (2)'), findsOneWidget);
       expect(find.text('呼入 · 1:20'), findsOneWidget);
       expect(find.text('呼出 · 12:34'), findsOneWidget);
       expect(find.text('呼出 · 未接听'), findsOneWidget);

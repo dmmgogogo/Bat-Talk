@@ -34,7 +34,7 @@ func (h *Hub) SendToUserExcept(userID int64, exceptDeviceID string, msg *WebSock
 }
 
 // DisconnectDevice 给 userID 名下设备号为 deviceID 的连接发 device_removed，再断开。
-// 返回被断开的连接数，设备不在线返回 0 和 nil。要在移除设备的事务提交、会话版本缓存删除之后调用，
+// 返回被断开的连接数，设备不在线返回 0 和 nil。它正在进行的通话由服务器替它结束。要在移除设备的事务提交、会话版本缓存删除之后调用，
 // 否则设备能用旧 token 立刻重连。
 func (h *Hub) DisconnectDevice(userID int64, deviceID string) (int, error) {
 	count := 0
@@ -51,6 +51,9 @@ func (h *Hub) DisconnectDevice(userID int64, deviceID string) (int, error) {
 			count++
 		}
 	}
+	// 设备当时不在线也要做，它不能再重连了
+	h.endRevokedCalls(userID, func(id string) bool { return id == deviceID })
+	h.declineForRevoked(userID, deviceID)
 	if count > 0 {
 		logs.Info("[WebSocket Hub] 已断开被移除的设备: user=%d, device=%s", userID, utils.ShortDeviceID(deviceID))
 	}

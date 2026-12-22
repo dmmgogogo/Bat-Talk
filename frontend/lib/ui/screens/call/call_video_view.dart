@@ -46,6 +46,9 @@ class CallViewState {
   final bool isSpeakerOn;
   final bool isFullscreen;
 
+  /// 接通后断线，正在等恢复。
+  final bool reconnecting;
+
   /// 临时提示，例如「对方的版本可能不支持视频通话」。
   final String? notice;
 
@@ -63,6 +66,7 @@ class CallViewState {
     this.isMuted = false,
     this.isSpeakerOn = false,
     this.isFullscreen = false,
+    this.reconnecting = false,
     this.notice,
   });
 
@@ -262,6 +266,7 @@ class _CallVideoViewState extends State<CallVideoView> {
                       ),
                     ),
                   ),
+                  if (_showsRemote && _s.reconnecting) _buildReconnecting(),
                   if (onVideo) ...[
                     _scrim(top: true, metrics: metrics),
                     _scrim(top: false, metrics: metrics),
@@ -277,6 +282,34 @@ class _CallVideoViewState extends State<CallVideoView> {
       ),
     );
   }
+
+  /// 断线时画面停在最后一帧：压暗并说明，不跟着按钮收起。
+  Widget _buildReconnecting() => IgnorePointer(
+        child: ColoredBox(
+          key: const ValueKey('call_reconnecting'),
+          color: const Color(0xA6000000),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                ),
+                const SizedBox(height: 12),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    widget.text.t('call_reconnecting'),
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 
   Widget _fading({required Widget child}) => IgnorePointer(
         ignoring: !_controlsVisible,
@@ -556,6 +589,9 @@ class _CallVideoViewState extends State<CallVideoView> {
 
   /// 按钮上方的一句话，最要紧的一条。
   String? get _hint {
+    if (_s.reconnecting && !_showsRemote) {
+      return widget.text.t('call_reconnecting');
+    }
     if (_s.notice != null) return _s.notice;
     if (!_s._connected) return null;
     if (_s.video == CallViewVideo.temporarilyUnavailable &&
@@ -982,6 +1018,18 @@ class CallCompactBar extends StatelessWidget {
                             fontSize: 13,
                             fontFeatures: _tabular),
                       ),
+                      if (s.reconnecting) ...[
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            text.t('call_reconnecting'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 13),
+                          ),
+                        ),
+                      ],
                       if (s.localCamera == CallViewCamera.on) ...[
                         const SizedBox(width: 10),
                         Icon(Icons.videocam_rounded,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
 import '../../i18n/app_text.dart';
@@ -15,7 +16,9 @@ String callNoticeText(CallNotice notice, AppText text) =>
       CallNotice.selfUpgradeRequired => 'call_notice_self_upgrade',
       CallNotice.securityCheckFailed => 'call_notice_security',
       CallNotice.answeredElsewhere => 'md_call_answered_elsewhere',
-      CallNotice.microphoneDenied => 'call_notice_microphone',
+      CallNotice.microphoneDenied => DesktopLayout.enabled
+          ? 'call_notice_microphone_desktop'
+          : 'call_notice_microphone',
     });
 
 /// 来电没有响铃就被拒绝时的提示。名字最后替换，里面有占位符也不会被展开。

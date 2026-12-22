@@ -69,6 +69,17 @@ enum CallFailure {
   networkLost,
 }
 
+/// 真正拨出、接通之前的准备，见 [CallService.preparation]。
+enum CallPreparation {
+  none,
+
+  /// 正在建立连接、打开麦克风，对方还不知道这通电话（或还不知道已经接听）。
+  preparing,
+
+  /// 电脑上麦克风权限还没决定，系统弹窗正等着用户。
+  awaitingMicrophone,
+}
+
 /// 通话中关于视频的提示，见 [CallService.videoNotice]。通话不受影响。
 enum CallVideoNotice {
   /// 拨视频时没有摄像头权限，已改拨语音。
@@ -364,6 +375,15 @@ class CallService {
   ValueListenable<CallVideoNotice?> get videoNotice => _videoNotice;
   final ValueNotifier<CallVideoNotice?> _videoNotice = ValueNotifier(null);
 
+  /// 拨出时到 offer 发出为止、接听时到接通为止。
+  ValueListenable<CallPreparation> get preparation => _preparation;
+  final ValueNotifier<CallPreparation> _preparation =
+      ValueNotifier(CallPreparation.none);
+
+  /// 接通后断线、正在等恢复。恢复或通话结束后为 false。
+  ValueListenable<bool> get reconnecting => _reconnecting;
+  final ValueNotifier<bool> _reconnecting = ValueNotifier(false);
+
   /// 通话状态流
   Stream<CallStateEvent> get stateStream => _stateController.stream;
 
@@ -567,6 +587,7 @@ class CallService {
 
       // 3. 通过 WebSocket 发送 Offer
       _sendSignal(call, WsMessageType.callOffer, content);
+      _preparation.value = CallPreparation.none;
       _releaseLocalCandidates(call);
       _recordDiag(
         event: 'offer_sent',
@@ -712,6 +733,8 @@ class CallService {
     _remoteCandidateTypeCounts.clear();
     _security.value = CallSecurity(
         call.encrypted ? CallSecurityPhase.pending : CallSecurityPhase.plain);
+    _preparation.value =
+        call.isOutgoing ? CallPreparation.preparing : CallPreparation.none;
     final media = _createMedia(call, intent);
     _setState(call.isOutgoing ? CallState.outgoing : CallState.incoming);
     return media;
@@ -815,6 +838,7 @@ class CallService {
     await _configureCallAudioSession();
     MediaStream? stream;
     if (_call == call) {
+      unawaited(_checkMicrophonePrompt(call));
       try {
         stream = await acquireMedia(
             () => _getUserMedia({'audio': true, 'video': false}));
@@ -837,6 +861,9 @@ class CallService {
     }
 
     final mic = _localStream = stream;
+    if (_preparation.value == CallPreparation.awaitingMicrophone) {
+      _preparation.value = CallPreparation.preparing;
+    }
     mic.getAudioTracks().forEach((track) {
       // 等麦克风期间可能已经按了静音
       track.enabled = !_isMuted;
@@ -845,6 +872,17 @@ class CallService {
           '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
     });
     return pc;
+  }
+
+  /// 不等它：查不到也照常打开麦克风。
+  Future<void> _checkMicrophonePrompt(CallSignaling call) async {
+    final undetermined = await _mediaPlatform.microphoneUndetermined();
+    if (undetermined &&
+        _call == call &&
+        _localStream == null &&
+        _preparation.value == CallPreparation.preparing) {
+      _preparation.value = CallPreparation.awaitingMicrophone;
+    }
   }
 
   // ============= 接听来电 =============
@@ -1158,6 +1196,7 @@ class CallService {
     final call = _call;
     if (_state != CallState.incoming || call == null || _answering) return;
     _answering = true;
+    _preparation.value = CallPreparation.preparing;
     _markRungHandled(call);
 
     try {
@@ -1784,6 +1823,7 @@ class CallService {
         media.mediaConnected();
         _disconnectTimer?.cancel();
         _disconnectTimer = null;
+        _reconnecting.value = false;
         return;
       }
 
@@ -1872,6 +1912,7 @@ class CallService {
 
   /// 接通后断线。已经在等的不重新计时：disconnected 之后通常还会变成 failed。
   void _waitForReconnect(CallSignaling call) {
+    _reconnecting.value = true;
     _disconnectTimer ??= Timer(kCallReconnectTimeout, () {
       if (_call != call) return;
       _logger.w('[Call] 断线超过 ${kCallReconnectTimeout.inSeconds} 秒，结束通话');
@@ -2016,6 +2057,7 @@ class CallService {
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 
+    _preparation.value = CallPreparation.none;
     _setState(CallState.connected);
     if (alreadyLost) _waitForReconnect(call);
     if (!_mediaConnected) {
@@ -2148,6 +2190,8 @@ class CallService {
     _call = null;
     // 先改状态：下面几个可监听的值一变，界面就会来读
     _state = CallState.idle;
+    _preparation.value = CallPreparation.none;
+    _reconnecting.value = false;
     _security.value = const CallSecurity(CallSecurityPhase.none);
     _ringTimer?.cancel();
     _sasTimer?.cancel();
