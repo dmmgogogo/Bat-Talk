@@ -72,6 +72,10 @@ enum CallVideoNotice {
   /// 拨视频时没有摄像头或打不开，已改拨语音。
   cameraFailed,
 
+  /// 拨的是视频，已响铃的设备都没有声明支持视频，可能要变成语音。
+  /// 有一台声明支持就会消失。只是提示，服务器能让它出现，不影响通话。
+  peerMayNotSupport,
+
   /// 拨的是视频，对方接听了但版本不支持，已转为语音。
   peerUnsupported,
 }
@@ -239,6 +243,9 @@ class CallService {
   /// 媒体连通过。之后断开也不变回去，重连由 WebRTC 处理。
   bool _mediaConnected = false;
   Timer? _sasTimer;
+
+  /// 有一台响铃的设备声明支持视频。
+  bool _peerRangWithVideo = false;
 
   // 通话状态
   CallState _state = CallState.idle;
@@ -583,6 +590,7 @@ class CallService {
     _remoteUserId = call.remoteUserId;
     _isOutgoing = call.isOutgoing;
     _wasConnected = false;
+    _peerRangWithVideo = false;
     _localCandidateTypeCounts.clear();
     _remoteCandidateTypeCounts.clear();
     _security.value = CallSecurity(
@@ -948,6 +956,7 @@ class CallService {
     );
   }
 
+
   String _senderKey(int from) => '${_signalService.currentUserId}|$from';
 
   /// 认证通过的才落盘。其余任何人都能随便造，只在内存里记。
@@ -975,7 +984,16 @@ class CallService {
     );
 
     // 通知对方振铃
-    _sendSignal(call, WsMessageType.callRinging);
+    _wsService.sendCallSignal(
+      type: WsMessageType.callRinging,
+      toUserId: call.remoteUserId,
+      metadata: {
+        'call_id': call.callId,
+        // 告诉主叫这台支持视频（方案 3.3）。密文来电都带，不分语音视频，
+        // 否则服务器能看出通话类型；明文来电没有视频，和原来一样
+        if (call.encrypted) 'video': 1,
+      },
+    );
     _recordDiag(
         event: 'incoming_offer_received', stage: 'signaling', important: true);
 
@@ -1191,7 +1209,13 @@ class CallService {
     _media?.peerAnswered(supportsVideo: supportsVideo);
     if (wantedVideo && !supportsVideo) {
       _videoNotice.value = CallVideoNotice.peerUnsupported;
+    } else {
+      _clearVideoNotice(const {CallVideoNotice.peerMayNotSupport});
     }
+  }
+
+  void _clearVideoNotice(Set<CallVideoNotice> which) {
+    if (which.contains(_videoNotice.value)) _videoNotice.value = null;
   }
 
   /// 因安全原因中止：通知对方挂断，本机提示原因。
@@ -1354,6 +1378,23 @@ class CallService {
       _setState(CallState.ringing);
       _recordDiag(event: 'remote_ringing', stage: 'signaling');
       _logger.i('对方振铃中...');
+    }
+    _updateVideoSupportHint(msg);
+  }
+
+  /// 对方可能有几台设备先后响铃，每一条都看。没有发送方的是服务器自己发的
+  /// （对方没有设备在线，等推送唤醒），不能说明版本。
+  void _updateVideoSupportHint(WsMessage msg) {
+    if (_state != CallState.ringing ||
+        msg.fromUserId == null ||
+        _videoState.value.intent != CallMedia.video) {
+      return;
+    }
+    if (msg.metadata?['video'] == 1) {
+      _peerRangWithVideo = true;
+      _clearVideoNotice(const {CallVideoNotice.peerMayNotSupport});
+    } else if (!_peerRangWithVideo) {
+      _videoNotice.value ??= CallVideoNotice.peerMayNotSupport;
     }
   }
 

@@ -11,6 +11,7 @@ import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
 
+import 'package:bat_talk/services/websocket_service.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -362,6 +363,96 @@ void main() {
       expect(alice.events.map((e) => e.state),
           isNot(contains(CallState.connected)));
       alice.expectReleased();
+    });
+  });
+
+  group('A5c 振铃标记与陌生人', () {
+    void ring({int? from = bobId, Object? video}) => server.deliver(WsMessage(
+          type: 'call_ringing',
+          fromUserId: from,
+          toUserId: aliceId,
+          metadata: {
+            'call_id': server.sent('call_offer').last.metadata!['call_id'],
+            if (video != null) 'video': video,
+          },
+          timestamp: 0,
+        ));
+
+    test('只看带发送方的振铃；有一台声明支持提示就消失，不再出现', () async {
+      server.intercept = (m) => m.type == 'call_ringing' ? [] : [m];
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      ring(from: null);
+      expect(alice.call.state, CallState.ringing);
+      expect(alice.call.videoNotice.value, isNull);
+      ring();
+      expect(alice.call.videoNotice.value, CallVideoNotice.peerMayNotSupport);
+      ring(video: 1);
+      expect(alice.call.videoNotice.value, isNull);
+      ring();
+      expect(alice.call.videoNotice.value, isNull);
+      await settle();
+      expect(alice.events.where((e) => e.state == CallState.ringing),
+          hasLength(1));
+    });
+
+    test('提示不影响结果：没有标记但 answer 声明支持，照常视频', () async {
+      server.intercept = (m) => m.type == 'call_ringing' ? [] : [m];
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      ring();
+      await bob.call.answerCall();
+      await settle();
+      expect(alice.call.videoNotice.value, isNull);
+      await openControl();
+      expect(alice.video.localCamera, CallCameraState.on);
+    });
+
+    test('新版之间不出现提示；拨语音、已降为语音的不提示', () async {
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      expect(server.sent('call_ringing').single.metadata!['video'], 1);
+      expect(alice.notices, isEmpty);
+      // 补投的回执不带标记，已经知道对方支持就不再提示
+      server.deliver(server.sent('call_offer').single);
+      await settle();
+      expect(server.sent('call_ringing'), hasLength(2));
+      expect(alice.notices, isEmpty);
+      alice.call.hangup();
+      await settle();
+
+      await alice.call.makeCall(bobId);
+      await settle();
+      ring();
+      expect(alice.call.videoNotice.value, isNull);
+      alice.call.hangup();
+      await settle();
+
+      alice.platform.cameraError = 'NotAllowedError';
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      ring();
+      expect(alice.call.videoNotice.value, CallVideoNotice.cameraDenied);
+    });
+
+    test('没有公钥记录、也取不到公钥的陌生人：不响铃也不回应', () async {
+      keys.onCurrent = (id) async =>
+          id == aliceId ? throw Exception('没有公钥') : keys.current[id]!;
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(server.log.where((m) => m.fromUserId == bobId), isEmpty);
+    });
+
+    // 现状：首次联系会自动取公钥并响铃，语音也是这样，否则换新手机后谁都打不进来。
+    // 与方案 9.2 的「不响铃」不同，这里钉住的是：接听之前不建连接、不碰设备
+    test('没有公钥记录但能取到：会响铃，接听之前不建连接、不碰设备', () async {
+      expect(bob.signal.contactKeys.hasRecord(aliceId), isFalse);
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      expect(bob.rang, isTrue);
+      expect(bob.pcs, isEmpty);
+      expect(bob.log, isEmpty);
     });
   });
 
