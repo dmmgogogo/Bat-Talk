@@ -439,12 +439,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final myId = _signalService.currentUserId;
     final messenger = ScaffoldMessenger.of(context);
     final text = _text;
-    // 排队期间可能换了账号，不能用新账号发出去
-    void checkAccount() {
-      if (myId == null || _signalService.currentUserId != myId) {
-        throw const IdentityAccountChangedException();
-      }
-    }
+    final checkAccount = sendingAccountGuard();
 
     setState(() => _pendingSends++);
     try {
@@ -503,6 +498,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
     if (_blockedByContactKey()) return;
+    final checkAccount = sendingAccountGuard();
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -527,6 +523,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       });
 
       // 3. 加密
+      checkAccount();
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: payload,
         recipientUserId: widget.contactId,
@@ -534,6 +531,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       // 4. 发送消息
+      checkAccount();
       final result = await _messageService.sendMessage(
         recipientUserId: widget.contactId,
         encryptedContent: encryptedContent,
@@ -576,6 +574,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
     if (_blockedByContactKey()) return;
+    final checkAccount = sendingAccountGuard();
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -600,6 +599,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       });
 
       // 3. 加密
+      checkAccount();
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: payload,
         recipientUserId: widget.contactId,
@@ -607,6 +607,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       // 4. 发送消息
+      checkAccount();
       final result = await _messageService.sendMessage(
         recipientUserId: widget.contactId,
         encryptedContent: encryptedContent,
@@ -648,6 +649,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult record) async {
     if (_blockedByContactKey()) return;
+    final checkAccount = sendingAccountGuard();
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -690,6 +692,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       });
 
       // 3. 加密
+      checkAccount();
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: payload,
         recipientUserId: widget.contactId,
@@ -697,6 +700,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       // 4. 发送消息
+      checkAccount();
       final result = await _messageService.sendMessage(
         recipientUserId: widget.contactId,
         encryptedContent: encryptedContent,
@@ -1134,20 +1138,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _savePinnedMessage(Message? msg) async {
-    final box = await _local.open();
-    if (msg == null) {
-      await box.delete(_pinnedKey);
-    } else {
-      await box.put(_pinnedKey, {
-        'id': msg.id,
-        'message_key': msg.messageKey,
-        'sender_user_id': msg.senderUserId,
-        'message_type': msg.messageType,
-        'sent_at': msg.sentAt,
-        // 来源未确认的内容不落盘
-        'text': msg.unconfirmedKey ? null : msg.decryptedContent,
-      });
-    }
+    await _local.savePinnedMessage(
+        _chatLocalKey,
+        msg == null
+            ? null
+            : {
+                'id': msg.id,
+                'message_key': msg.messageKey,
+                'sender_user_id': msg.senderUserId,
+                'message_type': msg.messageType,
+                'sent_at': msg.sentAt,
+                // 来源未确认的内容不落盘
+                'text': msg.unconfirmedKey ? null : msg.decryptedContent,
+              });
   }
 
   Future<void> _saveHiddenKeys() async {

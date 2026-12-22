@@ -573,12 +573,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final myId = _cryptoService.currentUserId;
     final messenger = ScaffoldMessenger.of(context);
     final text = _text;
-    // 排队期间可能换了账号，不能用新账号发出去
-    void checkAccount() {
-      if (myId == null || _cryptoService.currentUserId != myId) {
-        throw const IdentityAccountChangedException();
-      }
-    }
+    final checkAccount = sendingAccountGuard();
 
     setState(() => _pendingSends++);
     try {

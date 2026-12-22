@@ -254,6 +254,10 @@ class SignalProtocolService {
   /// 当前用户 ID（用于密钥隔离）
   int? _userId;
 
+  /// 存储前缀用的用户。退出后 [_userId] 清空，这个留着：到登录页打开之前，旧页面还会
+  /// 读本机记录。
+  int? _storageUserId;
+
   /// 内存缓存的密钥对，避免每次解密都从 Hive 读取
   SimpleKeyPair? _cachedKeyPair;
 
@@ -265,11 +269,11 @@ class SignalProtocolService {
   /// 开发服 userId=1 → "dev_u1_"，正式服 userId=1 → "prod_u1_"
   /// 避免不同环境相同 userId 的密钥冲突
   String get _keyPrefix {
-    assert(_userId != null, 'SignalProtocolService 未初始化，请先调用 initialize()');
+    assert(_storageUserId != null, 'SignalProtocolService 未初始化，请先调用 initialize()');
     const env = AppConfig.currentEnvironment == AppEnvironment.production
         ? 'prod'
         : 'dev';
-    return '${env}_u${_userId}_';
+    return '${env}_u${_storageUserId}_';
   }
 
   /// 联系人公钥记录和会话密钥。取会话密钥只能走这里。
@@ -284,12 +288,21 @@ class SignalProtocolService {
   factory SignalProtocolService() => _instance;
   SignalProtocolService._internal();
 
+  /// 退出登录时调用，之后 [currentUserId] 为 null，直到下次 [initialize]：
+  /// 还在排队的发送、同步、加密据此停下。当前已经不是 [userId] 时什么都不做。
+  void endSession(int userId) {
+    if (_userId != userId) return;
+    _userId = null;
+    _cachedKeyPair = null;
+    contactKeys.clearMemoryCache();
+  }
+
   /// 初始化加密服务
   Future<void> initialize({
     required int userId,
     required String deviceId,
   }) async {
-    _userId = userId;
+    _userId = _storageUserId = userId;
     _cachedKeyPair = null;
     contactKeys.clearMemoryCache();
     identityMismatchNotifier.value = identityMismatch;
@@ -1170,7 +1183,7 @@ class SignalProtocolService {
   ///
   /// 服务未初始化时抛 [StateError]：未初始化≠本机无钥，不能据此判断要不要迁移。
   bool hasIdentityKey() {
-    if (_userId == null) {
+    if (_storageUserId == null) {
       throw StateError('SignalProtocolService 未初始化');
     }
     return Hive.box(AppConfig.keysBox).get('${_keyPrefix}local_keypair') !=
@@ -1191,7 +1204,7 @@ class SignalProtocolService {
 
   /// 本机身份钥的「待上传」信息，没有时为 null。
   PendingIdentityUpload? get pendingIdentityUpload {
-    if (_userId == null) {
+    if (_storageUserId == null) {
       throw StateError('SignalProtocolService 未初始化');
     }
     return PendingIdentityUpload.decode(
@@ -1203,7 +1216,7 @@ class SignalProtocolService {
 
   /// 服务器当前的身份钥不是本机这把（在其他设备上重置过）。按账号落盘。
   bool get identityMismatch =>
-      _userId != null &&
+      _storageUserId != null &&
       Hive.box(AppConfig.keysBox).get('$_keyPrefix$_mismatchSuffix') == true;
 
   /// [identityMismatch] 的变化通知，供界面显示提示条。
@@ -1212,7 +1225,7 @@ class SignalProtocolService {
   /// 只能看本机历史，不能加密、分发和发起通话：
   /// 身份钥与服务器不一致，或重置还没完成（新钥还不是服务器当前的钥）。
   bool get identityReadOnly =>
-      _userId != null &&
+      _storageUserId != null &&
       (identityMismatch || (pendingIdentityUpload?.reset ?? false));
 
   /// 只读时抛 [IdentityReadOnlyException]。加密入口都会调；

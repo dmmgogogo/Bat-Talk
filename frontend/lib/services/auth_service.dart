@@ -493,9 +493,9 @@ class AuthService {
     int userId, {
     required bool isRegistration,
   }) async {
-    // 刚退出就登录时，等上一次的清理做完，免得删掉新写的缓存
-    await LocalContentCleaner.idle
-        .timeout(_cleanTimeout, onTimeout: () {});
+    // 上一次的清理做完（或中止）之后才能建新缓存
+    await LocalContentCleaner.beginSession(
+        MessageCacheService.accountPrefix(userId));
     await _signalService.initialize(
       userId: userId,
       deviceId: AppConfig.defaultDeviceId,
@@ -623,6 +623,7 @@ class AuthService {
       }
 
       await box.clear();
+      if (userId != null) _signalService.endSession(userId);
 
       // 登录态清掉之后再删：进行中的同步核对账号后会中止，不会把消息写回来。
       // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除

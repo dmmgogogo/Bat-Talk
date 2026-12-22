@@ -27,7 +27,10 @@ class MessageCacheService {
   /// 账号的缓存被清掉过几次。退出时还开着的聊天页手里是旧实例，不能再把明文写回来。
   static final Map<String?, int> _revisions = {};
   final int _revision;
-  bool get _revoked => _revision != (_revisions[_account] ?? 0);
+  bool get _revoked => _revision != revisionOf(_account);
+
+  /// [account] 被 [revoke] 过几次。
+  static int revisionOf(String? account) => _revisions[account] ?? 0;
 
   /// 作废 [account] 现有的全部实例，之后它们只能读不能写。
   static void revoke(String account) =>
@@ -93,7 +96,8 @@ class MessageCacheService {
 
   /// 删掉 [account] 的全部消息缓存。有删不掉的，删完其余的再抛异常。
   /// 游标要先清，见 LocalContentCleaner。
-  static Future<void> deleteAll(String account) async {
+  /// [stopped] 返回 true 时停下。
+  static Future<void> deleteAll(String account, bool Function() stopped) async {
     final path = Hive.box(AppConfig.settingsBox).path;
     if (path == null) return; // Web 没有文件
     final file = RegExp(
@@ -106,6 +110,7 @@ class MessageCacheService {
     };
     Object? error;
     for (final name in names) {
+      if (stopped()) return;
       try {
         await Hive.deleteBoxFromDisk(name);
       } catch (e) {

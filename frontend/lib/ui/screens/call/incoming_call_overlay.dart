@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
+import '../../../utils/after_frame.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../models/friend_model.dart';
 import '../../../services/call_service.dart';
@@ -131,15 +132,15 @@ class IncomingCallManager {
           _isShowing = false;
           _openingCallScreen = true;
 
-          // 用 addPostFrameCallback 确保 pop 不会在导航锁期间执行
-          WidgetsBinding.instance.addPostFrameCallback((_) {
+          // 等一帧，确保 pop 不会在导航锁期间执行
+          afterNextFrame(() {
             // 先关弹窗
             if (navigatorKey?.currentState?.canPop() == true) {
               navigatorKey!.currentState!.pop();
             }
 
             // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
-            WidgetsBinding.instance.addPostFrameCallback((_) {
+            afterNextFrame(() {
               _openingCallScreen = false;
               // 这两帧里来电已经结束（其他设备接听、对方挂断）：
               // 通话页收不到结束事件，推出来就关不掉
@@ -167,7 +168,7 @@ class IncomingCallManager {
           _ringtoneService.stopRingtone();
           _isShowing = false;
 
-          WidgetsBinding.instance.addPostFrameCallback((_) {
+          afterNextFrame(() {
             if (navigatorKey?.currentState?.canPop() == true) {
               navigatorKey!.currentState!.pop();
             }
@@ -262,8 +263,8 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
     _stateSub = CallService().stateStream.listen((event) {
       if (event.state != CallState.incoming && mounted && !_dismissed) {
         _dismissed = true;
-        // 用 addPostFrameCallback 确保不在构建期间 pop
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        // 等一帧，确保不在构建期间 pop
+        afterNextFrame(() {
           if (mounted) {
             final nav = Navigator.of(context, rootNavigator: true);
             if (nav.canPop()) nav.pop();

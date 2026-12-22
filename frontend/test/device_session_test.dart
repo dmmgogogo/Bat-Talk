@@ -20,6 +20,7 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -542,6 +543,91 @@ void main() {
     });
   });
 
+  group('续期失败', () {
+    late Object? Function() refreshReply;
+    late MessageCacheService cache;
+    var renewed = false;
+    setUp(() async {
+      await newLogin();
+      renewed = false;
+      cache = MessageCacheService(account: 'prod_u42_');
+      await cache.saveChatMessages(5, [
+        {'id': 1}
+      ]);
+      respond = (r) {
+        if (r.path == '/auth/refresh-token') return refreshReply();
+        if (r.path == '/probe' && !renewed) return {'code': 2201, 'msg': 'x'};
+        return defaults(r);
+      };
+    });
+
+    for (final (name, reply) in <(String, Object?)>[
+      ('断网', null),
+      ('服务器出错', {'code': 500, 'msg': 'x'}),
+      ('响应格式不对', {'code': 200, 'data': {}}),
+      ('响应格式不对（不是对象）', 'x'),
+    ]) {
+      test('$name：不登出、不清内容，原请求按网络错误失败，恢复后能续上', () async {
+        refreshReply = () => reply;
+        final failure = throwsA(isA<DioException>()
+            .having((e) => e.type, 'type', DioExceptionType.connectionError)
+            .having((e) => e.response, 'response', isNull));
+        await Future.wait([
+          expectLater(ApiService().get('/probe'), failure),
+          expectLater(ApiService().get('/probe'), failure),
+        ]);
+        expect(to('/auth/refresh-token'), hasLength(1), reason: '并发共用一次');
+        expect(AuthSession.token, newToken);
+        expect(user.get('user_id'), 42);
+        await LocalContentCleaner.idle;
+        expect(await cache.getChatMessages(5), hasLength(1));
+
+        refreshReply = () {
+          renewed = true;
+          return ok({'token': _jwt('renewed'), 'expires_in': 1});
+        };
+        expect((await ApiService().get('/probe')).data['code'], 200);
+        expect(AuthSession.token, _jwt('renewed'));
+      });
+    }
+
+    test('服务器明确说登录已失效：登出并清理', () async {
+      for (final code in [2201, 2202, 2203, 401]) {
+        await newLogin();
+        refreshReply = () => {'code': code, 'msg': 'x'};
+        await ApiService().get('/probe');
+        expect(AuthSession.token, '', reason: '$code');
+        expect(signal.currentUserId, isNull);
+        await signal.initialize(
+            userId: 42, deviceId: AppConfig.defaultDeviceId);
+      }
+      await LocalContentCleaner.idle;
+      expect(await cache.getChatMessages(5), isEmpty);
+    });
+
+    test('请求在路上时换了账号：不用新账号的 token 重发，也不影响新账号', () async {
+      final gate = Completer<void>();
+      refreshReply = () => ok({'token': _jwt('b2'), 'expires_in': 1});
+      final inner = respond;
+      respond = (r) async {
+        if (r.path == '/probe') await gate.future;
+        return inner(r);
+      };
+      final probe = expectLater(
+          ApiService().get('/probe'), throwsA(isA<DioException>()));
+      await until(() => to('/probe').isNotEmpty, '请求发出');
+      final tokenB = _jwt('b');
+      await user.clear();
+      await AuthSession.save(
+          token: tokenB, refreshToken: 'b', deviceId: savedId, extra: {'user_id': 43});
+      gate.complete();
+      await probe;
+      expect(to('/probe'), hasLength(1));
+      expect(to('/auth/refresh-token'), isEmpty);
+      expect(AuthSession.token, tokenB);
+    });
+  });
+
   group('服务器返回待授权', () {
     late void Function()? original;
     var returned = 0;
@@ -609,6 +695,7 @@ void main() {
   group('退出后本机没有可读内容', () {
     late Directory temp;
     late File image, voice, attachment, recording, unrelated;
+    late List<File> picked;
     const mine = 'prod_u42_', other = 'prod_u43_';
     const secret = 'SECRET-PLAINTEXT';
 
@@ -626,6 +713,13 @@ void main() {
       attachment = put('attachments/x/合同.pdf');
       recording = put('voice_123.m4a');
       unrelated = put('other.txt');
+      const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+      picked = [
+        put('scaled_1.jpg'),
+        put('${uuid}123.jpg'),
+        put('$uuid/原图.jpg'),
+        put('file_picker/1/合同.pdf'),
+      ];
 
       for (final account in [mine, other]) {
         final cache = MessageCacheService(account: account);
@@ -666,7 +760,7 @@ void main() {
           reason: '文件里也不能留下');
       expect(await Hive.openBox(MessageIdLedger.boxName(mine)), isNotEmpty);
       expect(signal.localIdentityFingerprint(), isNotNull);
-      for (final f in [image, voice, attachment, recording]) {
+      for (final f in [image, voice, attachment, recording, ...picked]) {
         expect(f.existsSync(), isFalse, reason: f.path);
       }
       expect(unrelated.existsSync(), isTrue);
@@ -715,6 +809,91 @@ void main() {
       await until(() => AuthSession.token.isEmpty, '清登录态');
       await expectWiped();
       await expectOtherKept();
+    });
+
+    test('iOS 的 tmp：选过的图片、文件原件都删，系统的和别处的不动', () async {
+      await newLogin();
+      final container = await Directory.systemTemp.createTemp('container');
+      final caches = Directory('${container.path}/Library/Caches')
+        ..createSync(recursive: true);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              (_) async => caches.path);
+      LocalContentCleaner.debugIsIOS = true;
+      addTearDown(() => LocalContentCleaner.debugIsIOS = null);
+      File put(String name) => File('${container.path}/$name')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(secret);
+      final report = put('tmp/报告.pdf'), image = put('tmp/image_picker_1.jpg');
+      final inbox = put('tmp/com.battalk.app-Inbox/a.pdf');
+      final kept = [
+        put('tmp/MediaCache/x'),
+        put('tmp/frontendAbc/main.dill'),
+        put('tmp/CFNetworkDownload_1.tmp'),
+        put('Documents/报告2.pdf'),
+      ];
+      await auth.logout();
+      expect([report, image, inbox].map((f) => f.existsSync()),
+          everyElement(isFalse));
+      expect(kept.map((f) => f.existsSync()), everyElement(isTrue));
+      expect(settings.get('content_wipe_pending'), isEmpty);
+      await container.delete(recursive: true);
+    });
+
+    test('退出后旧聊天页不能再写置顶；重新登录后能写', () async {
+      await newLogin();
+      final page = ChatLocalState(account: mine);
+      await auth.logout();
+      await page.savePinnedMessage('conv_5', {'text': secret});
+      final next = ChatLocalState(account: mine);
+      expect((await next.open()).get(next.pinnedMessage('conv_5')), isNull);
+      await next.savePinnedMessage('conv_5', {'text': 'x'});
+      expect((await next.open()).get(next.pinnedMessage('conv_5')), isNotNull);
+      await next.savePinnedMessage('conv_5', null);
+      expect((await next.open()).get(next.pinnedMessage('conv_5')), isNull);
+    });
+
+    test('没删干净又重新登录：标记去掉，下次启动不删新缓存', () async {
+      final next = MessageCacheService(account: mine);
+      await settings.put('content_wipe_pending', [mine, 'prod_u44_']);
+      await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
+      await LocalContentCleaner.beginSession(mine);
+      expect(settings.get('content_wipe_pending'), ['prod_u44_']);
+
+      // 旧版留下的标记：登录着的跳过
+      await newLogin();
+      await settings.put('content_wipe_pending', [mine]);
+      await LocalContentCleaner.resume();
+      expect(settings.get('content_wipe_pending'), isEmpty);
+      expect(await next.getChatMessages(5), hasLength(1));
+      expect(voice.existsSync(), isTrue);
+    });
+
+    test('清理卡住：登录不会一直等，旧清理也不再删新会话的内容', () async {
+      await newLogin();
+      final stuck = Completer<String>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              (_) => stuck.future);
+      LocalContentCleaner.waitLimit = const Duration(milliseconds: 300);
+      addTearDown(() =>
+          LocalContentCleaner.waitLimit = const Duration(seconds: 5));
+      final wiping = LocalContentCleaner.wipe(mine);
+      final queued = LocalContentCleaner.wipe(mine);
+      await LocalContentCleaner.beginSession(other);
+      final fresh = MessageCacheService(account: mine);
+      await fresh.saveChatMessages(5, [
+        {'id': 9}
+      ]);
+      stuck.complete(temp.path);
+      await Future.wait([wiping, queued]);
+      expect(voice.existsSync(), isTrue);
+      expect(await fresh.getChatMessages(5), hasLength(1));
+      expect(settings.get('content_wipe_pending'), [mine],
+          reason: '登录的是另一个账号，没删完的下次再删');
+      await settings.put('content_wipe_pending', <String>[]);
     });
 
     test('删除出错：照样退出，其余的照删，下次启动补删', () async {

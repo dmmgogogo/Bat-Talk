@@ -263,6 +263,7 @@ void main() {
         ..source = (FakeKeySource()..current[_bob] = bob.key.base64);
       await keys.put('${prefixOf(uid)}local_keypair', await me.storedJson());
       await signal.initialize(userId: uid, deviceId: AppConfig.defaultDeviceId);
+      await Hive.box(AppConfig.userBox).delete('user_id');
       await signal.contactKeys.refresh(_bob);
       await signal.saveGroupKey(_gid, groupKey, 1);
     });
@@ -272,6 +273,9 @@ void main() {
     ws.channelFactory = (_) => channel;
     addTearDown(ws.resetForTest);
     await tester.runAsync(ws.connect);
+    // 连接之后再写：真的单例服务看到登录态完整就会去联网，在假时钟里永远完成不了
+    await tester
+        .runAsync(() => Hive.box(AppConfig.userBox).put('user_id', uid));
     mockPlugins();
     tester.view.physicalSize = const Size(400, 1200);
     tester.view.devicePixelRatio = 1;
@@ -353,7 +357,25 @@ void main() {
     await settle(tester);
     expect(typed(tester), '正在写');
     expect(find.textContaining(t.t('send_failed')), findsOneWidget);
-    expect(find.textContaining('\n二'), findsOneWidget, reason: '没放回去的原文在提示里');
+    final unsent = find.textContaining('\n二');
+    expect(unsent, findsOneWidget, reason: '没放回去的原文在提示里');
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 1));
+    expect(unsent, findsOneWidget, reason: '不会自己消失');
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.text(t.t('copy')));
+    await settle(tester);
+    expect(copied, '二');
+    expect(unsent, findsNothing);
     messages.requests[2].done.complete(3);
     await settle(tester);
     expect(messages.requests, hasLength(3));
@@ -448,6 +470,31 @@ void main() {
     expect(list.map((c) => c.lastMessage), everyElement('旧消息'));
     await close(tester);
   });
+
+  // 登录另一个账号时，token 先换掉，加密服务稍后才切换
+  for (final (name, screen) in [('私聊', chat), ('群聊', group)]) {
+    for (final (how, change) in <(String, void Function(Box))>[
+      ('正在登录另一个账号', (user) => user.put('user_id', uid + 7000)),
+      ('已经退出', (user) => user.delete('user_id')),
+    ]) {
+      testWidgets('$name排队期间$how，加密服务还没切换：剩下的不再发', (tester) async {
+        await show(tester, screen);
+        await send(tester, '一');
+        await send(tester, '二');
+        await settle(tester);
+        expect(signal.currentUserId, uid);
+        change(Hive.box(AppConfig.userBox));
+        if (screen == chat) {
+          messages.requests[0].done.complete(1);
+        } else {
+          groups.requests[0].done.complete(1);
+        }
+        await settle(tester);
+        expect(messages.requests.length + groups.requests.length, 1);
+        await close(tester);
+      });
+    }
+  }
 
   testWidgets('群聊慢网络连发三条、中间一条失败，离开后剩下的照样发', (tester) async {
     await show(tester, group);

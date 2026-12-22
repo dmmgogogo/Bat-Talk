@@ -11,7 +11,7 @@ import '../ui/i18n/app_language_provider.dart';
 import 'device_identity.dart';
 import 'local_content_cleaner.dart';
 import 'message_cache_service.dart';
-import 'sync/sync_models.dart' show SyncEvent;
+import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 
 /// 写日志用：返回去掉 token、refresh_token 的副本，不改动 [data]。
@@ -25,6 +25,17 @@ Object? redactTokens(Object? data) => switch (data) {
       List() => [for (final e in data) redactTokens(e)],
       _ => data,
     };
+
+/// 续期 access token 的结果。
+enum _RefreshResult {
+  renewed,
+
+  /// 服务器明确说登录已失效。
+  rejected,
+
+  /// 断网、超时、服务器出错：登录态可能还有效，不能登出。
+  unavailable,
+}
 
 /// API 服务
 ///
@@ -57,7 +68,7 @@ class ApiService {
   late final Dio _dio;
   final Logger _logger = createLogger();
   static final ApiService _instance = ApiService._internal();
-  Future<bool>? _refreshingFuture;
+  Future<_RefreshResult>? _refreshingFuture;
 
   factory ApiService() => _instance;
 
@@ -79,6 +90,8 @@ class ApiService {
         // 自动添加 token
         final box = Hive.box(AppConfig.userBox);
         final token = box.get('token');
+        // 重试时留着最初的账号，见 [_accountChanged]
+        options.extra.putIfAbsent(_accountKey, () => box.get('user_id'));
         if (token != null && !_isRefreshRequest(options)) {
           options.headers['Authorization'] = 'Bearer $token';
         }
@@ -115,9 +128,8 @@ class ApiService {
           }
           if (_shouldAutoLogout(code)) {
             _logger.w('🚨 检测到需要登出的错误: code=$code');
-            if (_isRefreshRequest(response.requestOptions) ||
-                (response.requestOptions.extra['authRetry'] == true)) {
-              _handleTokenInvalid(response.requestOptions);
+            // 重试过的不再续期，也不登出：要不要登出只看续期接口怎么说
+            if (response.requestOptions.extra['authRetry'] == true) {
               return handler.next(response);
             }
             _retryAfterRefresh(response.requestOptions).then((retryResp) {
@@ -127,6 +139,8 @@ class ApiService {
                 _handleTokenInvalid(response.requestOptions);
                 handler.next(response);
               }
+            }).catchError((Object e) {
+              handler.reject(_asDioException(e, response.requestOptions));
             });
             return;
           }
@@ -145,15 +159,8 @@ class ApiService {
             (error.response?.data is Map &&
                 _shouldAutoLogout((error.response?.data as Map)['code']));
 
-        // refresh 请求自身失败或已重试过，则直接登出
         if (shouldHandleByRefresh &&
-            (_isRefreshRequest(error.requestOptions) ||
-                error.requestOptions.extra['authRetry'] == true)) {
-          _handleTokenInvalid(error.requestOptions);
-          return handler.next(error);
-        }
-
-        if (shouldHandleByRefresh) {
+            error.requestOptions.extra['authRetry'] != true) {
           _retryAfterRefresh(error.requestOptions).then((retryResp) {
             if (retryResp != null) {
               handler.resolve(retryResp);
@@ -161,17 +168,10 @@ class ApiService {
               _handleTokenInvalid(error.requestOptions);
               handler.next(error);
             }
-          });
+          }).catchError((Object e) {
+              handler.reject(_asDioException(e, error.requestOptions));
+            });
           return;
-        } else if (error.response?.data is Map) {
-          // 检查业务层错误码（非认证错误）
-          final data = error.response?.data as Map;
-          final code = data['code'];
-
-          if (_shouldAutoLogout(code)) {
-            _logger.w('🚨 检测到需要登出的错误: code=$code');
-            _handleTokenInvalid(error.requestOptions);
-          }
         }
 
         return handler.next(error);
@@ -221,6 +221,23 @@ class ApiService {
     return path.contains('/auth/refresh-token');
   }
 
+  static const String _accountKey = 'account';
+
+  /// 请求发出后已经退出或换了账号：不能用新账号的 token 重试，否则是替别人发出去。
+  bool _accountChanged(RequestOptions requestOptions) {
+    final account = requestOptions.extra[_accountKey];
+    return account != null &&
+        account != Hive.box(AppConfig.userBox).get('user_id');
+  }
+
+  DioException _asDioException(Object e, RequestOptions requestOptions) =>
+      e is DioException
+          ? e
+          : DioException.connectionError(
+              requestOptions: requestOptions, reason: '$e', error: e);
+
+  /// 续期后重试。返回 null 表示续期被服务器拒绝，要登出；这次没能续期（断网、超时、
+  /// 服务器出错）或已经换了账号时抛 [DioException]，登录态保留，下次请求再续。
   Future<Response<dynamic>?> _retryAfterRefresh(
       RequestOptions requestOptions) async {
     // token 轮换竞态：修改密码等接口会作废包括当前设备在内的所有旧 token，
@@ -229,19 +246,21 @@ class ApiService {
     final rotated = await _retryWithRotatedToken(requestOptions);
     if (rotated != null) return rotated;
 
-    final refreshed = await _refreshAccessToken();
-    if (!refreshed) {
+    DioException failed(String reason) => DioException.connectionError(
+        requestOptions: requestOptions, reason: reason);
+    if (_accountChanged(requestOptions)) throw failed('已退出或换了账号');
+
+    final result = await _refreshAccessToken();
+    if (_accountChanged(requestOptions)) throw failed('已退出或换了账号');
+    if (result != _RefreshResult.renewed) {
       // 续期这一来回期间新 token 才落盘（改密码响应晚于在途请求返回），再判一次
-      return await _retryWithRotatedToken(requestOptions);
+      final retried = await _retryWithRotatedToken(requestOptions);
+      if (retried == null && result == _RefreshResult.unavailable) {
+        throw failed('暂时无法续期');
+      }
+      return retried;
     }
-
-    final box = Hive.box(AppConfig.userBox);
-    final token = box.get('token');
-    if (token == null || token.toString().isEmpty) {
-      return null;
-    }
-
-    return _requestWithToken(requestOptions, token.toString());
+    return _requestWithToken(requestOptions, AuthSession.token);
   }
 
   /// 若本地 token 与该请求发出时用的 token 已不一致，说明请求在途期间 token 被别处换新，
@@ -250,6 +269,7 @@ class ApiService {
       RequestOptions requestOptions) async {
     final usedAuth = requestOptions.headers['Authorization']?.toString();
     if (usedAuth == null || usedAuth.isEmpty) return null;
+    if (_accountChanged(requestOptions)) return null;
 
     final token = Hive.box(AppConfig.userBox).get('token');
     if (token == null || token.toString().isEmpty) return null;
@@ -314,7 +334,7 @@ class ApiService {
     );
   }
 
-  Future<bool> _refreshAccessToken() {
+  Future<_RefreshResult> _refreshAccessToken() {
     if (_refreshingFuture != null) return _refreshingFuture!;
 
     final future = _doRefreshAccessToken();
@@ -325,13 +345,14 @@ class ApiService {
     return future;
   }
 
-  Future<bool> _doRefreshAccessToken() async {
+  Future<_RefreshResult> _doRefreshAccessToken() async {
     try {
       final box = Hive.box(AppConfig.userBox);
       final refreshToken = box.get('refresh_token');
       if (refreshToken == null || refreshToken.toString().isEmpty) {
+        // 再试多少次都不会成功，只能重新登录
         _logger.w('refresh_token 不存在，无法续期');
-        return false;
+        return _RefreshResult.rejected;
       }
 
       final refreshDio = Dio(BaseOptions(
@@ -347,13 +368,15 @@ class ApiService {
 
       if (resp.data is! Map || resp.data['code'] != 200) {
         _logger.w('续期失败: ${redactTokens(resp.data)}');
-        return false;
+        return resp.data is Map && _shouldAutoLogout(resp.data['code'])
+            ? _RefreshResult.rejected
+            : _RefreshResult.unavailable;
       }
 
       final data = resp.data['data'];
       if (data is! Map || data['token'] == null) {
         _logger.w('续期响应缺少 token: ${redactTokens(resp.data)}');
-        return false;
+        return _RefreshResult.unavailable;
       }
 
       final saved = await AuthSession.saveRefreshed(
@@ -363,13 +386,20 @@ class ApiService {
       );
       if (!saved) {
         _logger.i('续期期间登录态已更换，丢弃续期结果');
-        return AuthSession.token.isNotEmpty;
+        return AuthSession.token.isNotEmpty
+            ? _RefreshResult.renewed
+            : _RefreshResult.unavailable;
       }
       _logger.i('access token 续期成功');
-      return true;
+      return _RefreshResult.renewed;
+    } on DioException catch (e) {
+      _logger.w('access token 续期异常: ${e.type.name} ${e.response?.statusCode}');
+      return e.response?.statusCode == 401
+          ? _RefreshResult.rejected
+          : _RefreshResult.unavailable;
     } catch (e) {
       _logger.w('access token 续期异常: $e');
-      return false;
+      return _RefreshResult.unavailable;
     }
   }
 
@@ -416,10 +446,10 @@ class ApiService {
     WebSocketService().disconnect();
 
     // 只清除登录态和可读内容
-    final userId =
-        SyncEvent.asInt(Hive.box(AppConfig.userBox).get('user_id'));
+    final userId = AuthSession.userId;
     AuthSession.clear();
     if (userId != null) {
+      SignalProtocolService().endSession(userId);
       unawaited(LocalContentCleaner.wipe(
           MessageCacheService.accountPrefix(userId)));
     }

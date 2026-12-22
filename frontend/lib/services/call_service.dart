@@ -48,6 +48,7 @@ enum CallNotice {
   selfUpgradeRequired, // 本机版本太旧
   securityCheckFailed, // 承诺不符、DTLS 指纹不合规等
   answeredElsewhere, // 来电已在本账号的另一台设备上接听
+  microphoneDenied, // 没有麦克风权限
 }
 
 /// 自动回绝来电时 `call_reject` 的 metadata.reason。服务器只看有没有：
@@ -82,6 +83,9 @@ class CallStateEvent {
   final bool? isOutgoing;
   final CallNotice? notice;
 
+  /// 结束之前对方响过铃。
+  final bool peerRang;
+
   CallStateEvent({
     required this.state,
     this.remoteUserId,
@@ -90,7 +94,21 @@ class CallStateEvent {
     this.wasConnected,
     this.isOutgoing,
     this.notice,
+    this.peerRang = false,
   });
+
+  /// 结束后主叫要不要发通话记录。对方没响过铃就取消或出错的（没有麦克风权限等）不发，
+  /// 对方并不知道有这通电话；没人接、离线、忙线、拒接的照发。
+  bool get leavesRecord =>
+      isOutgoing == true &&
+      (peerRang ||
+          wasConnected == true ||
+          const {
+            CallEndReason.timeout,
+            CallEndReason.offline,
+            CallEndReason.busy,
+            CallEndReason.rejected,
+          }.contains(endReason));
 }
 
 /// WebRTC 语音通话服务
@@ -472,6 +490,9 @@ class CallService {
         E2eeUnsupportedVersionException() =>
           CallNotice.contactKeyUnreadable,
         E2eeException() => CallNotice.securityCheckFailed,
+        // flutter_webrtc 在 iOS、安卓上都把权限被拒报成这个名字，外面包的类型不一样
+        _ when '$error'.contains('NotAllowedError') =>
+          CallNotice.microphoneDenied,
         _ => null,
       };
 
@@ -492,7 +513,7 @@ class CallService {
           CallNotice.contactKeyChanged => CallRejectReason.contactKeyChanged,
           CallNotice.contactKeyUnreadable =>
             CallRejectReason.contactKeyUnreadable,
-          null => CallRejectReason.deviceError,
+          null || CallNotice.microphoneDenied => CallRejectReason.deviceError,
           _ => CallRejectReason.securityCheckFailed,
         });
       } else {
@@ -1705,6 +1726,7 @@ class CallService {
       wasConnected: hadConnected,
       isOutgoing: outgoing,
       notice: notice,
+      peerRang: prevState == CallState.ringing || hadConnected,
     ));
 
     _remoteUserId = null;
