@@ -136,7 +136,7 @@ class AppText {
     'sonar_safety_hint':
         'This waveform is generated from your account identity — a visual signature unique to this account.',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
-    'sonar_login_privacy': 'Your private key stays on your own devices. The server never has it',
+    'sonar_login_privacy': 'Private keys stay on your devices',
     'sonar_groups_e2ee': 'All groups are encrypted',
     'sonar_call_p2p': 'Only you two can hear this',
     'sonar_code_verified': 'End-to-end encrypted',
