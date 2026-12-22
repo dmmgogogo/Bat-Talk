@@ -12,6 +12,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
+import '../profile/language_screen.dart' show languageNativeName;
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -768,19 +769,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       tooltip: text.t('language'),
       onSelected: (lang) =>
           ref.read(appLanguageProvider.notifier).setLanguage(lang),
+      // 用各语言自己的名称：看不懂当前语言的人也要能找到自己的
       itemBuilder: (context) => [
-        PopupMenuItem(
-          value: AppLanguage.en,
-          child: Text(text.t('language_english')),
-        ),
-        PopupMenuItem(
-          value: AppLanguage.zh,
-          child: Text(text.t('language_chinese')),
-        ),
-        PopupMenuItem(
-          value: AppLanguage.ja,
-          child: Text(text.t('language_japanese')),
-        ),
+        for (final language in AppLanguage.values)
+          PopupMenuItem(
+            value: language,
+            child: Text(languageNativeName(language)),
+          ),
       ],
     );
   }

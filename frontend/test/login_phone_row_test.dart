@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +22,33 @@ void main() {
   tearDown(() async {
     await Hive.close();
     await dir.delete(recursive: true);
+  });
+
+  testWidgets('语言菜单在任何界面语言下都用各语言自己的名称', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+          theme: AppSkin.classicBlueTheme(), home: const LoginScreen()),
+    ));
+    await tester.pump();
+    tester.takeException();
+    final container = ProviderScope.containerOf(
+        tester.element(find.byType(LoginScreen)));
+    for (final language in AppLanguage.values) {
+      // 写设置是真的磁盘操作
+      await tester.runAsync(() => container
+          .read(appLanguageProvider.notifier)
+          .setLanguage(language));
+      await tester.pump();
+      tester.takeException();
+      await tester.tap(find.byIcon(Icons.language));
+      await tester.pumpAndSettle();
+      for (final name in ['English', '简体中文', '日本語']) {
+        expect(find.text(name), findsOneWidget, reason: '$language');
+      }
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+    }
+    await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
   });
 
   final skins = {
