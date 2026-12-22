@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../utils/exceptions.dart';
 import '../../../models/conversation_model.dart';
 import '../../../providers/message_provider.dart';
 import '../../i18n/app_language_provider.dart';
@@ -158,7 +159,7 @@ class _ArchivedConversationsScreenState
           },
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => Center(
-            child: Text('${text.t('load_failed')}: $error'),
+            child: Text('${text.t('load_failed')}: ${errorText(error)}'),
           ),
         ),
       ),

@@ -407,6 +407,112 @@ func TestSend_SelfSync(t *testing.T) {
 		"kind": "group", "group_id": syncGroup, "message_id": int64(r.Data["message_id"].(float64))}}})
 }
 
+// 响应丢失后重发：同一个 client_msg_id 只入库一条、只通知一次；别人用同样的值互不影响
+func TestSend_ClientMsgID(t *testing.T) {
+	e := setupSyncTest(t)
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name, path, table string
+		target            map[string]interface{}
+		other             int64
+	}{
+		{"私聊", "/messages/send", "messages", map[string]interface{}{"recipient_user_id": syncCarol}, syncBob},
+		{"群聊", "/groups/messages/send", "group_messages", map[string]interface{}{"group_id": syncGroup}, syncBob},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			send := func(uid int64, clientID, content string) keyTestResp {
+				body := map[string]interface{}{"encrypted_content": content, "message_type": 1}
+				for k, v := range tc.target {
+					body[k] = v
+				}
+				if clientID != "" {
+					body["client_msg_id"] = clientID
+				}
+				return e.call(t, uid, http.MethodPost, tc.path, body)
+			}
+			ok := func(r keyTestResp) keyTestResp {
+				t.Helper()
+				if r.Code != conf.SUCCESS {
+					t.Fatalf("发送失败: %d %s", r.Code, r.Msg)
+				}
+				return r
+			}
+			count := func(want int) {
+				t.Helper()
+				var n int
+				if err := e.o.Raw("SELECT COUNT(*) FROM " + tc.table).QueryRow(&n); err != nil || n != want {
+					t.Fatalf("消息数 got %d, want %d, err=%v", n, want, err)
+				}
+			}
+			drain := func(n int) {
+				t.Helper()
+				for i := 0; i < n; i++ {
+					select {
+					case <-e.calls:
+					case <-time.After(3 * time.Second):
+						t.Fatal("没有收到 self_sync")
+					}
+				}
+				e.expectNoSelfSync(t)
+			}
+
+			first := ok(send(syncAlice, id, "eA=="))
+			drain(1)
+			again := ok(send(syncAlice, id, "eQ=="))
+			drain(0)
+			for _, k := range []string{"message_id", "message_key", "conversation_id"} {
+				if first.Data[k] != again.Data[k] {
+					t.Errorf("%s 重发 got %v, want %v", k, again.Data[k], first.Data[k])
+				}
+			}
+			count(1)
+			var content string
+			if err := e.o.Raw("SELECT ciphertext FROM " + tc.table).QueryRow(&content); err != nil || content != "eA==" {
+				t.Fatalf("重发不能改动原来的内容: %q %v", content, err)
+			}
+
+			other := ok(send(tc.other, id, "eA=="))
+			drain(1)
+			if other.Data["message_id"] == first.Data["message_id"] {
+				t.Error("别人用同样的 client_msg_id 拿到了我的消息")
+			}
+			count(2)
+
+			ok(send(syncAlice, "", "eA=="))
+			ok(send(syncAlice, "", "eA=="))
+			drain(2)
+			count(4)
+
+			for _, bad := range []string{"x", strings.ToUpper(id), id + "0"} {
+				if r := send(syncAlice, bad, "eA=="); r.Code != conf.PARAMS_ERROR {
+					t.Errorf("client_msg_id %q got code %d", bad, r.Code)
+				}
+			}
+
+			// 同时到达
+			const parallel = 8
+			concurrentID := strings.Repeat("ab", 16)
+			var wg sync.WaitGroup
+			results := make([]keyTestResp, parallel)
+			for i := range results {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					results[i] = send(syncAlice, concurrentID, "eA==")
+				}()
+			}
+			wg.Wait()
+			for _, r := range results {
+				if r.Code != conf.SUCCESS || r.Data["message_id"] != results[0].Data["message_id"] {
+					t.Errorf("并发重发结果不一致: %d %s %v", r.Code, r.Msg, r.Data["message_id"])
+				}
+			}
+			drain(1)
+			count(5)
+		})
+	}
+}
+
 func (e *syncTestEnv) call(t *testing.T, uid int64, method, path string, body map[string]interface{}) keyTestResp {
 	t.Helper()
 	b, err := json.Marshal(body)

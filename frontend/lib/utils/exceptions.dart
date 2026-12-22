@@ -1,3 +1,7 @@
+/// 给用户看的错误原因，去掉 `Exception(...)` 自带的前缀。
+String errorText(Object error) =>
+    error.toString().replaceFirst(RegExp(r'^Exception: '), '');
+
 class AppException implements Exception {
   final String message;
   final int? code;

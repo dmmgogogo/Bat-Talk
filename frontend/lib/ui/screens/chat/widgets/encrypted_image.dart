@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
+import '../../../../utils/exceptions.dart';
 import '../../../../config/app_config.dart';
 import '../../../../services/attachment_service.dart';
 import '../../../../services/local_content_cleaner.dart';
@@ -164,7 +165,7 @@ class _EncryptedImageState extends State<EncryptedImage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
+          _error = errorText(e);
           _loading = false;
         });
       }

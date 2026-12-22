@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
@@ -114,7 +115,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text('${_text.t('load_failed')}: $error'),
+                Text('${_text.t('load_failed')}: ${errorText(error)}'),
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () =>

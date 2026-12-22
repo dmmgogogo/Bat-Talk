@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'dart:math' as math;
+import '../../../utils/exceptions.dart';
 import '../../../models/user_profile.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/user_provider.dart';
@@ -266,7 +267,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               children: [
                 const Icon(Icons.error_outline, size: 64, color: Colors.red),
                 const SizedBox(height: 16),
-                Text('${text.t('load_failed')}: $error'),
+                Text('${text.t('load_failed')}: ${errorText(error)}'),
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () =>
@@ -310,7 +311,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             children: [
               const Icon(Icons.error_outline, size: 64, color: Colors.red),
               const SizedBox(height: 16),
-              Text('${text.t('load_failed')}: $error'),
+              Text('${text.t('load_failed')}: ${errorText(error)}'),
               const SizedBox(height: 16),
               ElevatedButton(
                 onPressed: () =>
@@ -1594,7 +1595,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         Navigator.pop(context); // loading
         showSnackBar(
           context,
-          '${text.t('support_payment_failed')}: $e',
+          '${text.t('support_payment_failed')}: ${errorText(e)}',
         );
       }
     }

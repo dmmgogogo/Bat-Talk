@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
@@ -274,7 +275,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             Icon(Icons.error_outline,
                 size: 48, color: Theme.of(context).colorScheme.error),
             const SizedBox(height: 16),
-            Text('${text.t('load_failed')}: $error'),
+            Text('${text.t('load_failed')}: ${errorText(error)}'),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: () => ref.read(friendListProvider.notifier).refresh(),
@@ -328,7 +329,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           children: [
             const Icon(Icons.error_outline, size: 48),
             const SizedBox(height: 16),
-            Text('${text.t('load_failed')}: $error'),
+            Text('${text.t('load_failed')}: ${errorText(error)}'),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: () =>

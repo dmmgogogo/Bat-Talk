@@ -9,6 +9,7 @@ type SendMessageReq struct {
 	EncryptedContent  string `json:"encrypted_content" valid:"Required"`           // Base64 编码的密文
 	MessageType       int    `json:"message_type" valid:"Required;Min(1);Max(10)"` // 1:文本 2:图片 3:视频 等
 	IsPreKeyMessage   bool   `json:"is_prekey_message"`                            // 是否是 PreKey 消息（首次建立会话）
+	ClientMsgID       string `json:"client_msg_id"`                                // 可选，32 位小写十六进制随机值；重发同一条时不变，服务端据此去重
 }
 
 // SendMessageResp 发送消息响应

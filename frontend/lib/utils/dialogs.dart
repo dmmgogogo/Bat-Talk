@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'exceptions.dart';
+
 /// 显示 SnackBar
 void showSnackBar(BuildContext context, String message) {
   if (!context.mounted) return;
@@ -35,7 +37,7 @@ void showLoadingDialog(BuildContext context, {String message = '加载中...'}) 
   );
 }
 
-/// 显示错误对话框
+/// 显示错误对话框。[message] 可以直接传 `e.toString()`。
 void showErrorDialog(BuildContext context, String title, String message) {
   if (!context.mounted) return;
   
@@ -43,7 +45,7 @@ void showErrorDialog(BuildContext context, String title, String message) {
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),
-      content: Text(message),
+      content: Text(errorText(message)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),

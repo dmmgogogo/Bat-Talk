@@ -28,11 +28,16 @@ class MessageIdLedger {
   static String _key(String conversation, int sender, String mid) =>
       '$conversation|$sender|$mid';
 
-  /// 本机发送前登记，写盘成功才返回。
+  /// 本机发送前登记，写盘成功才返回。重发时已经登记过的不动，可能已经有服务端 ID 了。
   Future<void> registerSent(String accountPrefix, String conversation,
       int sender, String mid) async {
-    final box = await Hive.openBox(boxName(accountPrefix));
-    await box.put(_key(conversation, sender, mid), '');
+    final name = boxName(accountPrefix);
+    final box = await Hive.openBox(name);
+    final key = _key(conversation, sender, mid);
+    if (box.containsKey(key) || (_pending[name]?.containsKey(key) ?? false)) {
+      return;
+    }
+    await box.put(key, '');
   }
 
   /// 登记收到的消息，返回它能不能显示。同一个 mid 只认 ID 最小的那条。

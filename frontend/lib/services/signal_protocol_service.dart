@@ -328,6 +328,8 @@ class SignalProtocolService {
 
   static bool isV3(String content) => messageVersion(content) == 3;
 
+  /// 重发同一条时传原来的 [mid]，接收方据此去重。
+  ///
   /// 加密私聊消息。[sendV3] 关闭时是 v2：嵌入双方密钥指纹 (sfp/rfp)，解密时据此找公钥。
   ///
   /// [messageType] 会绑进 v3 密文，必须与发送时告诉服务器的一致；
@@ -337,6 +339,7 @@ class SignalProtocolService {
     required String plaintext,
     required int recipientUserId,
     int messageType = AppConfig.messageTypeCall,
+    Uint8List? mid,
   }) async {
     ensureIdentityWritable();
     try {
@@ -344,7 +347,7 @@ class SignalProtocolService {
       final prefix = _keyPrefix;
       final session = await contactKeys.sessionForSending(recipientUserId);
       if (sendV3) {
-        final mid = newMessageId();
+        mid ??= newMessageId();
         // 先登记再加密：之后拉取到同一个 mid 才能认出是这一条
         await _ledger.registerSent(
             prefix, 'c$recipientUserId', myId!, base64Encode(mid));
@@ -746,6 +749,7 @@ class SignalProtocolService {
     required String plaintext,
     required int groupId,
     required int messageType,
+    Uint8List? mid,
   }) async {
     ensureIdentityWritable();
     ensureNoGroupKeyConflict(groupId);
@@ -754,7 +758,7 @@ class SignalProtocolService {
     final groupKey = await currentGroupKey(groupId);
     if (groupKey == null) throw StateError('本机没有这个群的密钥');
     if (sendV3) {
-      final mid = newMessageId();
+      mid ??= newMessageId();
       await _ledger.registerSent(
           prefix, 'g$groupId', myId, base64Encode(mid));
       return encryptGroupV3(

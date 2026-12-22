@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../models/conversation_model.dart';
 import '../../../models/friend_model.dart';
@@ -233,7 +234,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text('${text.t('load_friends_failed')}: $error'),
+                            Text('${text.t('load_friends_failed')}: ${errorText(error)}'),
                             const SizedBox(height: 12),
                             ElevatedButton(
                               onPressed: () => ref
@@ -1224,7 +1225,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 Icon(Icons.error_outline,
                     size: 48, color: theme.colorScheme.error),
                 const SizedBox(height: 16),
-                Text('${text.t('load_failed')}: $error'),
+                Text('${text.t('load_failed')}: ${errorText(error)}'),
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () => ref

@@ -41,8 +41,9 @@ const _gid = 77, _bob = 900, _carol = 901, _conv = 55;
 
 /// 一次发送请求，测试决定什么时候返回、成功还是失败。
 class _Request {
-  _Request(this.content);
+  _Request(this.content, this.clientId);
   final String content;
+  final String? clientId;
   final done = Completer<int>();
 }
 
@@ -56,8 +57,9 @@ class _Messages implements MessageService {
     required int messageType,
     String? recipientDeviceId,
     bool isPreKeyMessage = false,
+    String? clientMsgId,
   }) async {
-    final request = _Request(encryptedContent);
+    final request = _Request(encryptedContent, clientMsgId);
     requests.add(request);
     final id = await request.done.future;
     return {
@@ -74,7 +76,8 @@ class _Messages implements MessageService {
   Future<Message> redecryptLocally(Message message, int contactUserId) =>
       MessageService().redecryptLocally(message, contactUserId);
   @override
-  Future<void> markConversationRead(int conversationId) async {}
+  Future<void> markConversationRead(int conversationId) async => reads++;
+  int reads = 0;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -120,7 +123,8 @@ class _Groups extends GroupService {
         createdAt: DateTime(2026),
       );
   @override
-  Future<Group> getGroup(int groupId) async => _group(groupId);
+  Future<Group> getGroup(int groupId) async =>
+      offline ? throw Exception('无法连接到服务器') : _group(groupId);
   @override
   Future<List<Group>> getUserGroups() async {
     listLoads++;
@@ -128,7 +132,8 @@ class _Groups extends GroupService {
   }
 
   @override
-  Future<List<GroupMember>> getGroupMembers(int groupId) async => [];
+  Future<List<GroupMember>> getGroupMembers(int groupId) async =>
+      offline ? throw Exception('无法连接到服务器') : [];
   @override
   Future<Map<String, dynamic>> getGroupKeyStatus(int groupId) async {
     statusCalls++;
@@ -155,7 +160,7 @@ class _Groups extends GroupService {
           int limit = 20,
           int offset = 0,
           int? afterMessageId}) async =>
-      [
+      offline ? throw Exception('无法连接到服务器') : [
         for (final m in messages.reversed)
           if ((m['id'] as int) > (afterMessageId ?? 0)) GroupMessage.fromJson(m)
       ];
@@ -167,18 +172,21 @@ class _Groups extends GroupService {
     required String messageKey,
     String? encryptedMetadata,
   }) {
-    final request = _Request(ciphertext);
+    final request = _Request(ciphertext, messageKey);
     requests.add(request);
     return request.done.future;
   }
 
   @override
-  Future<void> markAllGroupMessagesRead(int groupId) async {}
+  Future<void> markAllGroupMessagesRead(int groupId) async => reads++;
+  int reads = 0;
+  bool offline = false;
 }
 
-/// 私聊历史恒为空，群消息从 [_Groups] 取。
+/// 私聊历史从 [private] 取，群消息从 [_Groups] 取。
 class _SyncApi extends GroupServiceSyncApi {
-  _SyncApi(super.service);
+  _SyncApi(super.service, this.private);
+  final List<Message> private;
 
   @override
   Future<SyncPage<Message>> privateMessages({
@@ -188,7 +196,8 @@ class _SyncApi extends GroupServiceSyncApi {
     int? before,
     int? after,
   }) async =>
-      pageOf(const <Message>[], (m) => m.id, limit: limit);
+      pageOf(private, (m) => m.id,
+          limit: limit, before: before, after: after);
 }
 
 class _NoFriends extends FriendService {
@@ -225,6 +234,7 @@ void main() {
   late _Groups groups;
   late _Messages messages;
   late _Channel channel;
+  var private = <Message>[];
   late Person me, bob;
   var uid = 31000;
 
@@ -285,7 +295,7 @@ void main() {
         groupServiceProvider.overrideWithValue(groups),
         messageServiceProvider.overrideWithValue(messages),
         syncCoordinatorProvider.overrideWithValue(SyncCoordinator.test(
-            api: _SyncApi(groups),
+            api: _SyncApi(groups, private),
             currentAccount: () => (prefix: prefixOf(uid), userId: uid))),
         friendServiceProvider.overrideWithValue(_NoFriends()),
         conversationsProvider.overrideWith((ref) => _Conversations(messages)),
@@ -300,7 +310,29 @@ void main() {
     await settle(tester);
   }
 
-  setUp(() => groups = _Groups());
+  setUp(() {
+    groups = _Groups();
+    private = [];
+  });
+
+  /// 失败提示盖着发送按钮，等它消失。
+  Future<void> waitForSnackBar(WidgetTester tester) async {
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+  }
+
+  /// 断线重连。
+  Future<void> reconnect(WidgetTester tester) async {
+    // 连接前会先联网比对身份钥，测试里跳过
+    final ws = WebSocketService()
+      ..disconnect()
+      ..beforeConnect = null;
+    channel = _Channel();
+    await tester.runAsync(ws.connect);
+    await settle(tester);
+    expect(ws.isConnected, isTrue);
+  }
 
   Future<void> close(WidgetTester tester) async {
     WebSocketService().disconnect();
@@ -664,6 +696,232 @@ void main() {
           (WsMessageType.groupMemberRemoved, {'group_id': _gid}),
         ]),
         1);
+    await close(tester);
+  });
+
+  testWidgets('断网时打开没进过的群：不报错、能返回；重连后加载出群信息', (tester) async {
+    groups.offline = true;
+    await show(tester, group);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ErrorWidget), findsNothing);
+    expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsOneWidget);
+    expect(find.textContaining('Exception'), findsNothing);
+    expect(find.text('G'), findsNothing);
+    groups.offline = false;
+    await reconnect(tester);
+    expect(find.text('G'), findsWidgets);
+    await close(tester);
+  });
+
+  for (final isGroup in [false, true]) {
+    final where = isGroup ? '群聊' : '私聊';
+    testWidgets('$where重发：原文沿用同一个 id，改过的和之后的用新的；提示不带 Exception',
+        (tester) async {
+      await show(tester, isGroup ? group : chat);
+      final requests = isGroup ? groups.requests : messages.requests;
+      Future<String> attempt(String text, {int? id}) async {
+        await send(tester, text);
+        await settle(tester);
+        final request = requests.last;
+        id == null
+            ? request.done.completeError(Exception('网络连接超时'))
+            : request.done.complete(id);
+        await settle(tester);
+        expect(request.clientId, matches(RegExp(r'^[0-9a-f]{32}$')));
+        if (id == null) {
+          expect(find.textContaining('网络连接超时'), findsOneWidget);
+          expect(find.textContaining('Exception'), findsNothing);
+          await waitForSnackBar(tester);
+        }
+        return request.clientId!;
+      }
+
+      final first = await attempt('你好');
+      expect(typed(tester), '你好');
+      expect(await attempt('你好'), first, reason: '又失败一次也不变');
+      final edited = await attempt('你好！', id: 1);
+      expect(edited, isNot(first));
+      expect(await attempt('你好', id: 2), first);
+      expect(await attempt('你好', id: 3), isNot(first), reason: '发成功过就是新消息');
+      await close(tester);
+    });
+  }
+
+  testWidgets('v3 重发：mid 不变，自己不会把它当成重放', (tester) async {
+    signal.sendV3 = true;
+    addTearDown(() => signal.sendV3 = false);
+    await show(tester, chat);
+    String midOf(_Request r) =>
+        (jsonDecode(utf8.decode(base64Decode(r.content))) as Map)['mid']
+            as String;
+    await send(tester, '你好');
+    await settle(tester);
+    // 服务端其实收下了，响应丢了；重发之前先同步回来
+    private.add(Message(
+      id: 7,
+      messageKey: 'server',
+      senderUserId: uid,
+      senderDeviceId: 'd',
+      encryptedContent: messages.requests[0].content,
+      messageType: 1,
+      isPreKeyMessage: false,
+      sentAt: 1007,
+      decryptedContent: '你好',
+      mid: midOf(messages.requests[0]),
+    ));
+    await tester.runAsync(() => signal.decryptMessage(
+        encryptedContent: messages.requests[0].content,
+        contactUserId: _bob,
+        senderUserId: uid,
+        messageType: 1,
+        messageId: 7,
+        messageKey: null));
+    messages.requests[0].done.completeError(Exception('网络连接超时'));
+    await settle(tester);
+    await waitForSnackBar(tester);
+    await send(tester, '你好');
+    await settle(tester);
+    messages.requests[1].done.complete(7); // 服务端返回已有的那条
+    await settle(tester);
+    expect(midOf(messages.requests[1]), midOf(messages.requests[0]));
+    final shown =
+        container(tester).read(messagesProvider(const ChatKey(_conv, _bob)));
+    expect(shown.value!.map((m) => (m.id, m.decryptedContent)), [(7, '你好')]);
+    // 去重记录没有被重发冲掉：换个 id 的仍算重放
+    await tester.runAsync(() => expectLater(
+        signal.decryptMessage(
+            encryptedContent: messages.requests[0].content,
+            contactUserId: _bob,
+            senderUserId: uid,
+            messageType: 1,
+            messageId: 8,
+            messageKey: null),
+        throwsA(isA<DuplicateMessageException>())));
+    await close(tester);
+  });
+
+  Message received(int id, {String text = '在吗', int type = 1, int? from}) =>
+      Message(
+        id: id,
+        messageKey: 'r$id',
+        senderUserId: from ?? _bob,
+        senderDeviceId: 'd',
+        encryptedContent: 'c',
+        messageType: type,
+        isPreKeyMessage: false,
+        sentAt: 1000 + id,
+        decryptedContent: text,
+      );
+
+  testWidgets('私聊开着时补拉到对方消息：上报一次已读；在后台先不报，自己的不报', (tester) async {
+    await show(tester, chat);
+    Future<int> syncIn(List<Message> added) async {
+      messages.reads = 0;
+      for (final m in added) {
+        private.add(m);
+        unawaited(container(tester)
+            .read(syncCoordinatorProvider)
+            .syncPrivate(_conv, _bob));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 2));
+      return messages.reads;
+    }
+
+    expect(await syncIn([received(1), received(2), received(3)]), 1);
+    expect(await syncIn([received(4, from: uid)]), 0);
+    for (final s in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    expect(await syncIn([received(5)]), 0);
+    for (final s in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 2));
+    expect(messages.reads, 1);
+    // 还没到 2 秒就离开，也要报
+    messages.reads = 0;
+    private.add(received(6));
+    unawaited(container(tester)
+        .read(syncCoordinatorProvider)
+        .syncPrivate(_conv, _bob));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)));
+    await tester.pump();
+    expect(messages.reads, 0);
+    await leave(tester);
+    expect(messages.reads, 1);
+    await close(tester);
+  });
+
+  testWidgets('群聊开着时补拉到消息：上报一次已读，系统通知不报', (tester) async {
+    await show(tester, group);
+    Future<int> syncIn(int id, int from, {String? notice}) async {
+      groups.reads = 0;
+      groups.messages.add({
+        'id': id,
+        'group_id': _gid,
+        'from_user_id': from,
+        'message_type': notice == null ? 1 : 6,
+        'ciphertext': 'x',
+        'message_key': 'g$id',
+        'sent_at': 1700000000 + id,
+        if (notice != null) 'system_notice': notice,
+      });
+      unawaited(
+          container(tester).read(syncCoordinatorProvider).syncGroup(_gid));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 2));
+      return groups.reads;
+    }
+
+    expect(await syncIn(1, _bob), 1);
+    expect(await syncIn(2, 0, notice: '{"action":"left","name":"a"}'), 0);
+    await close(tester);
+  });
+
+  testWidgets('长按消息：输入框没有焦点时也先收起键盘', (tester) async {
+    private = [received(1)];
+    await show(tester, chat);
+    tester.testTextInput.log.clear();
+    await tester.longPress(find.text('在吗'));
+    await settle(tester);
+    expect(find.text(t.t('copy')), findsOneWidget);
+    expect(tester.testTextInput.log.map((c) => c.method),
+        contains('TextInput.hide'));
+    await close(tester);
+  });
+
+  testWidgets('忙线的通话记录：主叫看到对方忙，被叫看到自己忙', (tester) async {
+    const busy = '{"connected":false,"duration":0,"reason":"busy"}';
+    await show(tester, chat);
+    private.addAll([
+      received(1, text: busy, type: AppConfig.messageTypeCall),
+      received(2, text: busy, type: AppConfig.messageTypeCall, from: uid),
+    ]);
+    unawaited(container(tester)
+        .read(syncCoordinatorProvider)
+        .syncPrivate(_conv, _bob));
+    await settle(tester);
+    expect(find.text('忙线未接'), findsOneWidget);
+    expect(find.text('对方忙线'), findsOneWidget);
+    for (final language in AppLanguage.values) {
+      final text = AppText(language);
+      expect(text.t('call_record_busy_self'), isNot('call_record_busy_self'));
+      expect(text.t('call_record_busy_self'), isNot(text.t('call_record_busy')));
+    }
     await close(tester);
   });
 }

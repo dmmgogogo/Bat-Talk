@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:dio/dio.dart';
+import '../../../utils/exceptions.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../utils/attachment_name.dart';
 import '../../../utils/attachment_payload.dart';
@@ -22,6 +23,7 @@ import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/chat_local_state.dart';
+import '../../../services/message_id_ledger.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/sync/sync_coordinator.dart';
@@ -116,6 +118,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
   StreamSubscription<int>? _pinSubscription;
+  StreamSubscription<void>? _connectedSubscription;
+  late final _reads = ReadReporter(_markCurrentConversationRead);
   DateTime? _lastResumeSyncAt;
   bool _resumeSyncRunning = false;
   Message? _pinnedMessage;
@@ -159,6 +163,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 进入聊天时，清除该会话的未读数并上报已读
     Future.microtask(_markCurrentConversationRead);
 
+    // 断线后补拉到的消息也要标为已读
+    if (widget.conversationId != null) {
+      ref.listenManual(messagesProvider(_chatKey), (_, next) {
+        if (next.isLoading) return;
+        _reads.onList(next.valueOrNull == null
+            ? null
+            : [
+                for (final m in next.requireValue)
+                  if (m.senderUserId == widget.contactId)
+                    if (serverMessageId(m.id) case final id?) id
+              ]);
+      });
+      // 断网时打开的，进入时那次没报上去
+      _connectedSubscription =
+          _wsService.onConnected.listen((_) => _reads.schedule());
+    }
+
     // 监听焦点变化：键盘弹出时关闭表情面板
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
@@ -177,6 +198,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .invokeMethod('setActiveConversation', null);
     _wsSubscription?.cancel();
     _pinSubscription?.cancel();
+    _connectedSubscription?.cancel();
+    if (_reads.cancel()) {
+      // 页面还在拆除，这时改 provider 会报错
+      final myId = _signalService.currentUserId;
+      Future.microtask(() {
+        if (_signalService.currentUserId != myId) return;
+        try {
+          if (!_container.exists(conversationsProvider)) return;
+          _container
+              .read(conversationsProvider.notifier)
+              .clearUnread(widget.contactId);
+        } catch (e) {
+          _logger.w('离开聊天页时上报已读失败: $e');
+        }
+      });
+    }
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -441,21 +478,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final text = _text;
     final checkAccount = sendingAccountGuard();
 
+    final conversation = 'private_${myId}_${widget.contactId}';
+    final id = UnsentIds.take(conversation, messageType, plaintext);
+
     setState(() => _pendingSends++);
     try {
-      final (encryptedContent, result) = await SendQueue.run(
-          'private_${myId}_${widget.contactId}', () async {
+      final (encryptedContent, result) =
+          await SendQueue.run(conversation, () async {
         checkAccount();
         final encryptedContent = await _signalService.encryptMessage(
           plaintext: plaintext,
           recipientUserId: widget.contactId,
           messageType: messageType,
+          mid: id.mid,
         );
         checkAccount();
         final result = await _messageService.sendMessage(
           recipientUserId: widget.contactId,
           encryptedContent: encryptedContent,
           messageType: messageType,
+          clientMsgId: id.hex,
         );
         return (encryptedContent, result);
       });
@@ -482,6 +524,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } catch (e) {
       _logger.w('发送失败: $e');
       if (_signalService.currentUserId != myId) return false;
+      UnsentIds.keep(conversation, messageType, plaintext, id);
       final isText = messageType == AppConfig.messageTypeText;
       final restored = isText && mounted && _draft.putBack(plaintext);
       showSendFailure(messenger, text, sendErrorText(e, text),
@@ -800,6 +843,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 否则正在看的消息会显示成未读，对方也看不到双勾。
   void _markCurrentConversationRead() {
     if (!mounted) return;
+    _reads.cancel();
     final cleared =
         ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
     if (cleared || widget.conversationId == null) return;
@@ -842,6 +886,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 输入栏「+」弹出的菜单：附件（拍照 / 相册 / 文件）+ 语音通话、拉黑、举报。
   void _showMoreMenu() {
+    _dismissInputUi();
     final text = _text;
     final friends = ref.read(friendListProvider).valueOrNull ?? [];
     final isBlocked = friends.any((f) =>
@@ -1013,7 +1058,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _dismissInputUi() {
-    _focusNode.unfocus();
+    hideKeyboard(_focusNode);
     if (_showEmojiPicker) {
       setState(() => _showEmojiPicker = false);
     }
@@ -1051,7 +1096,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         showSnackBar(context, '${_text.t('file_downloaded')}: $name');
       }
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: $e');
+      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
     } finally {
       if (mounted) setState(() => _isDownloading = false);
     }
@@ -1095,7 +1140,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${text.t('block_failed')}: $e')),
+            SnackBar(content: Text('${text.t('block_failed')}: ${errorText(e)}')),
           );
         }
       }
@@ -1159,6 +1204,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _showMessageActionMenu(BuildContext ctx, Message message, bool isMine) {
+    _dismissInputUi();
     final text = _text;
     final hasText = nonTextPreviewKey(message.messageType) == null &&
         message.decryptedContent != null &&
@@ -1446,7 +1492,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${text.t('report_failed')}: $e')),
+            SnackBar(content: Text('${text.t('report_failed')}: ${errorText(e)}')),
           );
         }
       }
@@ -1791,7 +1837,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${text.t('friends_action_failed')}: $e')),
+          SnackBar(content: Text('${text.t('friends_action_failed')}: ${errorText(e)}')),
         );
       }
     }
@@ -1926,7 +1972,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   Icon(Icons.error_outline,
                       size: 64, color: theme.colorScheme.error),
                   const SizedBox(height: 16),
-                  Text('${text.t('load_failed')}: ${error.toString()}'),
+                  Text('${text.t('load_failed')}: ${errorText(error)}'),
                   const SizedBox(height: 16),
                   ElevatedButton(
                     onPressed: () => ref
@@ -2343,7 +2389,9 @@ class _MessageBubbleState extends State<_MessageBubble>
       icon = Icons.call_missed;
       iconColor = Colors.orange;
     } else if (reason == 'busy') {
-      statusText = widget.text.t('call_record_busy');
+      // 记录由主叫发出：我收到的，忙线的是我自己
+      statusText = widget.text.t(
+          widget.isMine ? 'call_record_busy' : 'call_record_busy_self');
       icon = Icons.phone_disabled;
       iconColor = Colors.orange;
     } else {

@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../models/sticker.dart';
@@ -120,6 +121,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   int _waitingQuery = 0;
   Timer? _waitingCheck;
   StreamSubscription<int>? _distributedSubscription;
+  StreamSubscription<void>? _connectedSubscription;
   Uint8List? _groupKey;
 
   /// 已解开的消息，见 [_openMissing]；群密钥变化后清空重解
@@ -170,7 +172,29 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       if (mounted) _loadGroupKey();
     });
     _listenGroupMessages();
-    // 断线重连后的补拉由首页的 SyncCoordinator.syncAll 统一做，打开着的群排在最前
+    // 正在看的当场就读了，否则退出后、以及在另一台设备上仍算未读
+    ref.listenManual(groupMessagesProvider(widget.groupId), (_, next) {
+      if (next.isLoading) return;
+      final myId = _cryptoService.currentUserId;
+      _reads.onList(next.valueOrNull == null
+          ? null
+          : [
+              for (final m in next.requireValue)
+                if (m.fromUserId != myId && !m.isSystemNotice)
+                  if (serverMessageId(m.id) case final id?) id
+            ]);
+    });
+    // 断网时打开的，连上后重新加载
+    _connectedSubscription = WebSocketService().onConnected.listen((_) {
+      if (!mounted) return;
+      ref.invalidate(groupMembersProvider(widget.groupId));
+      ref.invalidate(groupDetailProvider(widget.groupId));
+      if (_groupKey == null) {
+        _loadGroupKey().then((_) => _checkWaitingMembers());
+      }
+      _reads.schedule();
+    });
+    // 断线重连后的消息补拉由首页的 SyncCoordinator.syncAll 统一做，打开着的群排在最前
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
         setState(() => _showEmojiPicker = false);
@@ -251,7 +275,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _recheckWaitingMembers();
+    if (state != AppLifecycleState.resumed) return;
+    _recheckWaitingMembers();
+    _reads.onResumed();
   }
 
   Future<void> _openPendingMembers() async {
@@ -261,13 +287,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (mounted) _recheckWaitingMembers();
   }
 
-  /// 待上报的已读，2 秒内收到的多条合并成一次。
-  Timer? _readReport;
+  late final _reads = ReadReporter(_reportRead);
 
   /// 不能同步（只读、已登出）时不上报。
   Future<void> _reportRead() async {
-    _readReport?.cancel();
-    _readReport = null;
+    _reads.cancel();
     if (_sync.canSync) {
       await _groupService.markAllGroupMessagesRead(widget.groupId);
     }
@@ -275,10 +299,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   /// 离开时先发出待上报的已读，再刷新群列表，未读数才会归零。
   Future<void> _refreshListOnLeave() async {
+    final unreported = _reads.cancel();
     // 页面还在拆除，这时改 provider 会报错
     await Future<void>.value();
     try {
-      if (_readReport != null) await _reportRead();
+      if (unreported) await _reportRead();
       if (_groupList.mounted) await _groupList.refreshQuietly();
     } catch (e) {
       debugPrint('离开群聊后刷新群列表失败: $e');
@@ -454,12 +479,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               _recheckWaitingMembers();
             }
             MessageSoundService().playReceiveSound();
-            // 正在看的当场就读了，否则退出后、以及在另一台设备上仍算未读
-            final lifecycle = WidgetsBinding.instance.lifecycleState;
-            if (!_cryptoService.identityReadOnly &&
-                (lifecycle == null || lifecycle == AppLifecycleState.resumed)) {
-              _readReport ??= Timer(const Duration(seconds: 2), _reportRead);
-            }
           }
         }
       }
@@ -529,6 +548,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     WidgetsBinding.instance.removeObserver(this);
     _waitingCheck?.cancel();
     _distributedSubscription?.cancel();
+    _connectedSubscription?.cancel();
     unawaited(_refreshListOnLeave());
     WebSocketService().activeGroupId = null;
     const MethodChannel('secure_chat/push')
@@ -575,32 +595,34 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final text = _text;
     final checkAccount = sendingAccountGuard();
 
+    final conversation = 'group_${myId}_${widget.groupId}';
+    final id = UnsentIds.take(conversation, messageType, plaintext);
+
     setState(() => _pendingSends++);
     try {
-      await SendQueue.run('group_${myId}_${widget.groupId}', () async {
+      await SendQueue.run(conversation, () async {
         checkAccount();
         final encoded = await _cryptoService.encryptGroupMessage(
           plaintext: plaintext,
           groupId: widget.groupId,
           messageType: messageType,
+          mid: id.mid,
         );
         checkAccount();
-        final messageKey =
-            'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
         if (mounted) {
           await ref
               .read(groupMessagesProvider(widget.groupId).notifier)
               .sendMessage(
                 messageType: messageType,
                 ciphertext: encoded,
-                messageKey: messageKey,
+                messageKey: id.hex,
               );
         } else {
           await _groupService.sendGroupMessage(
             groupId: widget.groupId,
             messageType: messageType,
             ciphertext: encoded,
-            messageKey: messageKey,
+            messageKey: id.hex,
           );
           _container
               .read(groupActivityProvider.notifier)
@@ -620,9 +642,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     } catch (e) {
       debugPrint('发送群消息失败: $e');
       if (_cryptoService.currentUserId != myId) return false;
+      UnsentIds.keep(conversation, messageType, plaintext, id);
       final isText = messageType == AppConfig.messageTypeText;
       final restored = isText && mounted && _draft.putBack(plaintext);
-      showSendFailure(messenger, text, '$e',
+      showSendFailure(messenger, text, sendErrorText(e, text),
           unsent: isText && !restored ? plaintext : null);
       return false;
     } finally {
@@ -672,8 +695,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeImage);
-      final messageKey =
-          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+      final messageKey = OutgoingId().hex;
 
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
@@ -684,7 +706,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           );
       _scrollToBottom();
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: $e');
+      if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: ${errorText(e)}');
     } finally {
       if (mounted)
         setState(() {
@@ -718,8 +740,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeFile);
-      final messageKey =
-          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+      final messageKey = OutgoingId().hex;
 
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
@@ -730,7 +751,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           );
       _scrollToBottom();
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: $e');
+      if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: ${errorText(e)}');
     } finally {
       if (mounted)
         setState(() {
@@ -783,8 +804,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeAudio);
-      final messageKey =
-          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+      final messageKey = OutgoingId().hex;
 
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
@@ -795,7 +815,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           );
       _scrollToBottom();
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');
+      if (mounted) showSnackBar(context, '${_text.t('send_failed')}: ${errorText(e)}');
     } finally {
       if (mounted)
         setState(() {
@@ -821,6 +841,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   void _showAttachmentMenu() {
     if (_blockedFromSending()) return;
+    _dismissInputUi();
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -938,7 +959,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   void _dismissInputUi() {
-    _focusNode.unfocus();
+    hideKeyboard(_focusNode);
     if (_showEmojiPicker) {
       setState(() => _showEmojiPicker = false);
     }
@@ -1106,7 +1127,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         showSnackBar(context, '${_text.t('file_downloaded')}: $name');
       }
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: $e');
+      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
     } finally {
       if (mounted) setState(() => _isDownloading = false);
     }
@@ -1120,12 +1141,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final messagesAsync = ref.watch(groupMessagesProvider(widget.groupId));
     final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
     final memberAvatarMap = <int, String?>{};
-    if (membersAsync.value != null) {
-      for (final m in membersAsync.value!) {
-        memberAvatarMap[m.userId] = (m.avatar != null && m.avatar!.isNotEmpty)
-            ? AppConfig.resolveFileUrl(m.avatar!)
-            : null;
-      }
+    // 出错时 .value 会抛异常
+    for (final m in membersAsync.valueOrNull ?? const <GroupMember>[]) {
+      memberAvatarMap[m.userId] = (m.avatar != null && m.avatar!.isNotEmpty)
+          ? AppConfig.resolveFileUrl(m.avatar!)
+          : null;
     }
     final theme = Theme.of(context);
     final language = ref.watch(appLanguageProvider);
@@ -1171,6 +1191,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                         children: [
                           Text(
                             groupAsync.when(
+                              skipError: true,
                               data: (group) => group.groupName,
                               loading: () => text.t('loading'),
                               error: (_, __) => text.t('tab_groups'),
@@ -1313,7 +1334,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                               children: [
                                 const Icon(Icons.error_outline, size: 48),
                                 const SizedBox(height: 16),
-                                Text('${text.t('load_failed')}: $error'),
+                                Text('${text.t('load_failed')}: ${errorText(error)}'),
                                 const SizedBox(height: 16),
                                 ElevatedButton(
                                   onPressed: () => ref
@@ -1982,6 +2003,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     return GestureDetector(
       onLongPress: () async {
         if (content.trim().isEmpty && isMe) return;
+        _dismissInputUi();
         final action = await showModalBottomSheet<String>(
           context: context,
           builder: (ctx) => SafeArea(
@@ -2433,7 +2455,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${_text.t('report_failed')}: $e')),
+            SnackBar(content: Text('${_text.t('report_failed')}: ${errorText(e)}')),
           );
         }
       }
@@ -2751,6 +2773,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   void _showGroupMenu(BuildContext screenContext) {
+    _dismissInputUi();
     showModalBottomSheet(
       context: screenContext,
       builder: (sheetContext) => ListView(
@@ -3030,7 +3053,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 ),
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (error, _) =>
-                    Center(child: Text('${_text.t('load_failed')}: $error')),
+                    Center(child: Text('${_text.t('load_failed')}: ${errorText(error)}')),
               );
             },
           );

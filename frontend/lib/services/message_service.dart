@@ -30,13 +30,15 @@ class MessageService {
   factory MessageService() => _instance;
   MessageService._internal();
 
-  /// 发送消息。成功后记为本机主动联系过对方；通话记录是通话结束后自动发的，不算。
+  /// 发送消息。[clientMsgId] 每条消息一个，重发同一条时不变，服务端据此去重。
+  /// 成功后记为本机主动联系过对方；通话记录是通话结束后自动发的，不算。
   Future<Map<String, dynamic>> sendMessage({
     required int recipientUserId,
     required String encryptedContent,
     required int messageType,
     String? recipientDeviceId,
     bool isPreKeyMessage = false,
+    String? clientMsgId,
   }) async {
     final myId = _signalService.currentUserId;
     try {
@@ -48,6 +50,7 @@ class MessageService {
           'encrypted_content': encryptedContent,
           'message_type': messageType,
           'is_prekey_message': isPreKeyMessage,
+          if (clientMsgId != null) 'client_msg_id': clientMsgId,
         },
       );
 

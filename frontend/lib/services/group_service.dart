@@ -414,7 +414,8 @@ class GroupService {
     }
   }
 
-  /// 发送群组消息
+  /// 发送群组消息。[messageKey] 是每条消息一个的随机值（32 位十六进制），
+  /// 重发同一条时不变，服务端据此去重。
   Future<int> sendGroupMessage({
     required int groupId,
     required int messageType,
@@ -429,7 +430,7 @@ class GroupService {
           'group_id': groupId,
           'message_type': messageType,
           'ciphertext': ciphertext,
-          'message_key': messageKey,
+          'client_msg_id': messageKey,
           if (encryptedMetadata != null) 'encrypted_metadata': encryptedMetadata,
         },
       );

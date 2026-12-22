@@ -239,6 +239,7 @@ ALTER TABLE devices ADD UNIQUE KEY uk_user_device_type (user_id, device_type);
 发送：`POST /messages/send` 落库后，
 
 - 发给接收方的 `message` 通知在 `metadata` 里加 `message_id`。
+- 请求可带 `client_msg_id`（32 位小写十六进制）：重发同一条时返回已入库的那条，不再通知；群聊发送相同。
 - 给发送者的其他设备发 `self_sync`（Hub 的 `SendToUserExcept(userID, exceptDeviceID, msg)`），不入离线队列，不发推送。
 
 ### 3.3 群聊增量

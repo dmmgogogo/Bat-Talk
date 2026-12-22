@@ -3,10 +3,12 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,6 +33,30 @@ type MessageController struct {
 	BaseController
 }
 
+// clientMsgIDPattern 客户端给每条消息生成的随机值。只收小写：message_key 的唯一键不分大小写
+var clientMsgIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// sentPrivateMessage 已经入库的一条私聊消息
+type sentPrivateMessage struct {
+	ID             int64     `orm:"column(id)"`
+	ConversationID int64     `orm:"column(conversation_id)"`
+	CreatedAt      time.Time `orm:"column(created_at)"`
+}
+
+// findSentMessage 按 message_key 找 senderUserID 自己发过的消息，没有返回 nil
+func findSentMessage(messageKey string, senderUserID int64) (*sentPrivateMessage, error) {
+	var row sentPrivateMessage
+	err := dbase.Orm().Raw(`SELECT id, conversation_id, created_at FROM messages WHERE message_key = ? AND from_user_id = ? LIMIT 1`,
+		messageKey, senderUserID).QueryRow(&row)
+	if errors.Is(err, orm.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
 // SendMessage 发送消息
 // @Title 发送消息
 // @Description 发送加密消息给指定用户
@@ -52,6 +78,11 @@ func (c *MessageController) SendMessage() {
 		return
 	}
 
+	if req.ClientMsgID != "" && !clientMsgIDPattern.MatchString(req.ClientMsgID) {
+		c.Error(conf.PARAMS_ERROR, "client_msg_id 格式错误")
+		return
+	}
+
 	// 接收方已屏蔽发送方：拒绝发送，不入库、不推送
 	if social.IsBlocked(req.RecipientUserID, senderUserID) {
 		c.Error(conf.MESSAGE_SEND_FAILED, "对方已屏蔽你的消息")
@@ -70,6 +101,35 @@ func (c *MessageController) SendMessage() {
 	// 生成消息 key（用于去重和追踪）
 	messageKey := fmt.Sprintf("%d-%d-%d", senderUserID, req.RecipientUserID, time.Now().UnixNano())
 
+	// 客户端没收到响应、重发同一条：返回已经入库的那条，不再通知任何人。
+	// key 里带发送者和接收者，别人用同样的 client_msg_id 碰不到这一条
+	replyExisting := func() bool {
+		if req.ClientMsgID == "" {
+			return false
+		}
+		sent, err := findSentMessage(messageKey, senderUserID)
+		if err != nil {
+			logs.Error("[SendMessage]Failed to find sent message: %v", err)
+		}
+		if sent == nil {
+			return false
+		}
+		c.Success(dto.SendMessageResp{
+			MessageID:      sent.ID,
+			MessageKey:     messageKey,
+			SentAt:         sent.CreatedAt.Unix(),
+			Status:         "sent",
+			ConversationID: sent.ConversationID,
+		})
+		return true
+	}
+	if req.ClientMsgID != "" {
+		messageKey = fmt.Sprintf("%d-%d-c-%s", senderUserID, req.RecipientUserID, req.ClientMsgID)
+	}
+	if replyExisting() {
+		return
+	}
+
 	// 插入消息
 	now := time.Now()
 	result, err := dbase.Orm().Raw(
@@ -83,6 +143,10 @@ func (c *MessageController) SendMessage() {
 		now, now,
 	).Exec()
 	if err != nil {
+		// 两次请求同时到，后一次撞唯一键
+		if replyExisting() {
+			return
+		}
 		logs.Error("[SendMessage]Failed to insert message: %v", err)
 		c.Error(conf.MESSAGE_SEND_FAILED)
 		return

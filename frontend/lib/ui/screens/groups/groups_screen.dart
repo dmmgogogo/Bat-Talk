@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../utils/exceptions.dart';
 import '../../../models/group_model.dart';
 import '../../../providers/group_provider.dart';
 import '../../../utils/dialogs.dart';
@@ -165,7 +166,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 Icon(Icons.error_outline,
                     size: 48, color: Theme.of(context).colorScheme.error),
                 const SizedBox(height: 16),
-                Text('${text.t('load_failed')}: $error'),
+                Text('${text.t('load_failed')}: ${errorText(error)}'),
                 const SizedBox(height: 16),
                 ElevatedButton(
                   onPressed: () =>

@@ -1216,10 +1216,15 @@ func (c *GroupController) SendGroupMessage() {
 		EncryptedContent  string `json:"encrypted_content"`
 		Ciphertext        string `json:"ciphertext"`
 		EncryptedMetadata string `json:"encrypted_metadata"`
+		ClientMsgID       string `json:"client_msg_id"` // 可选，同私聊的 dto.SendMessageReq
 	}
 
 	if err := c.ParseJson(&req); err != nil {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+	if req.ClientMsgID != "" && !clientMsgIDPattern.MatchString(req.ClientMsgID) {
+		c.Error(conf.PARAMS_ERROR, "client_msg_id 格式错误")
 		return
 	}
 
@@ -1276,9 +1281,36 @@ func (c *GroupController) SendGroupMessage() {
 	// 生成消息 key
 	messageKey := fmt.Sprintf("group-%d-%d-%d", req.GroupID, userID, time.Now().UnixNano())
 
+	// 重发同一条：返回已经入库的那条，不再广播，规则同私聊 SendMessage
+	replyExisting := func() bool {
+		if req.ClientMsgID == "" {
+			return false
+		}
+		sent, err := social.GetGroupMessageByKey(messageKey)
+		if err != nil || sent == nil {
+			return false
+		}
+		c.Success(map[string]interface{}{
+			"message_id":  sent.ID,
+			"message_key": sent.MessageKey,
+			"sent_at":     sent.SentAt,
+		})
+		return true
+	}
+	if req.ClientMsgID != "" {
+		messageKey = fmt.Sprintf("group-%d-%d-c-%s", req.GroupID, userID, req.ClientMsgID)
+	}
+	if replyExisting() {
+		return
+	}
+
 	// 创建群组消息
 	message, err := social.CreateGroupMessage(req.GroupID, userID, req.MessageType, ciphertext, messageKey, metadata)
 	if err != nil {
+		// 两次请求同时到，后一次撞唯一键
+		if replyExisting() {
+			return
+		}
 		logs.Error("[GroupController] 发送群组消息失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "发送消息失败")
 		return
