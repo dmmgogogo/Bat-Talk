@@ -799,6 +799,9 @@ class AppText {
     'upgrade_open_failed':
         'The installer could not be opened. Please download in your browser.',
     'upgrade_use_browser': 'Download in Browser',
+    'upgrade_keep_app':
+        'Install over the current app. Do not uninstall it first, or the keys and messages on this device will be lost. If the system says the signatures do not match, stop installing.',
+    'upgrade_recheck_failed': 'Cannot verify the new version right now. Please try again later.',
     // 「我的」页：检查更新行和关于里的版本号（4.6）
     'update_check': 'Check for Updates',
     'update_checking': 'Checking…',
@@ -1499,6 +1502,9 @@ class AppText {
     'upgrade_verify_failed': 'ダウンロードしたパッケージの検証に失敗しました',
     'upgrade_open_failed': 'インストーラーを開けませんでした。ブラウザでダウンロードしてください',
     'upgrade_use_browser': 'ブラウザでダウンロード',
+    'upgrade_keep_app':
+        '先にアンインストールせず、そのまま上書きインストールしてください。アンインストールすると、この端末の鍵とメッセージが失われます。署名が一致しないと表示された場合は、インストールを中止してください。',
+    'upgrade_recheck_failed': '現在、新しいバージョンを確認できません。しばらくしてから再試行してください',
     // 「我的」页：检查更新行和关于里的版本号（4.6）
     'update_check': 'アップデートを確認',
     'update_checking': '確認中…',
@@ -2227,6 +2233,9 @@ class AppText {
     'upgrade_verify_failed': '下载的安装包校验失败',
     'upgrade_open_failed': '无法打开安装程序，请用浏览器下载',
     'upgrade_use_browser': '用浏览器下载',
+    'upgrade_keep_app':
+        '请直接覆盖安装，不要先卸载，否则本机的密钥和消息会丢失。如果系统提示签名不一致，请停止安装。',
+    'upgrade_recheck_failed': '暂时无法核对新版本，请稍后再试',
     // 「我的」页：检查更新行和关于里的版本号（4.6）
     'update_check': '检查更新',
     'update_checking': '正在检查…',

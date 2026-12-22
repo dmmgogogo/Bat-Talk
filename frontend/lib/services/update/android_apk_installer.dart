@@ -57,6 +57,27 @@ class AndroidApkInstaller {
   /// 上一次还没清理完时先等它，两次下载共用一个目录。
   static Future<void> _previous = Future.value();
 
+  /// 删掉下载过的安装包，只留 [keep] 这个文件名（正要装的那一版，可以接着用）。
+  /// 不抛异常。
+  static Future<void> cleanUp({String? keep}) =>
+      _previous = _previous.then((_) async {
+        try {
+          final dir = await _directory();
+          if (!await dir.exists()) return;
+          await for (final entity in dir.list(followLinks: false)) {
+            if (keep == null || entity.path != '${dir.path}/$keep') {
+              await entity.delete(recursive: true);
+            }
+          }
+        } catch (e) {
+          _logger.w('[Upgrade] 清理旧安装包失败: $e');
+        }
+      });
+
+  static Future<Directory> _directory() async =>
+      Directory('${(await cacheDirectory()).path}/update');
+
+  /// 已有同一个文件且哈希正确就直接用，不重新下载。
   /// [release] 必须来自 verifyReleaseManifest。[onProgress] 是 0 到 1 的下载进度。
   /// 除 [ApkInstallResult.installerOpened]、[ApkInstallResult.openFailed] 外，
   /// 返回前都要删掉已下载的内容。不抛异常。
@@ -86,12 +107,16 @@ class AndroidApkInstaller {
     Directory? dir;
     var result = ApkInstallResult.downloadFailed;
     try {
-      dir = Directory('${(await cacheDirectory()).path}/update');
-      await _clear(dir);
-      await dir.create(recursive: true);
+      dir = await _directory();
       final file = File('${dir.path}/${release.file}');
-      if (!await _download(uri, file, size, onProgress, cancel) ||
-          !await _isIntact(file, size, sha256) ||
+      var intact = await file.exists() && await _isIntact(file, size, sha256);
+      if (!intact) {
+        await _clear(dir);
+        await dir.create(recursive: true);
+        intact = await _download(uri, file, size, onProgress, cancel) &&
+            await _isIntact(file, size, sha256);
+      }
+      if (!intact ||
           !await matchesInstalledApp(file.path)) {
         _logger.w('[Upgrade] 安装包校验失败: ${release.file}');
         result = ApkInstallResult.verifyFailed;

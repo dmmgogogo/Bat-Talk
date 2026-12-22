@@ -4,6 +4,7 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/local_store.dart';
+import 'package:bat_talk/services/update/release_manifest.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
 import 'package:bat_talk/ui/screens/local_store_error_screen.dart';
@@ -23,6 +24,10 @@ Future<void> waitForApp(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(() => UpdateCoordinator.instance.runCheck =
+      (_) async => const UpdateStatus()); // 不联网
+  tearDown(UpdateCoordinator.instance.debugReset);
+
   testWidgets('桌面分支在后续任务填写之前也能启动', (tester) async {
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('launch_desktop')))!;
@@ -39,6 +44,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
+    UpdateCoordinator.instance.debugReset(); // 停掉定时检查
   });
 
   testWidgets('取不到主钥：显示错误页，不打开任何 box；重试成功后进入应用', (tester) async {
@@ -79,6 +85,7 @@ void main() {
     expect(find.byType(LocalStoreErrorScreen), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
+    UpdateCoordinator.instance.debugReset(); // 停掉定时检查
   });
 
   testWidgets('清除本机数据：确认后才清除，清除失败时不重试', (tester) async {
@@ -120,15 +127,24 @@ void main() {
     });
     await tester.pumpWidget(const MaterialApp(home: Scaffold()));
     final context = tester.element(find.byType(Scaffold));
+    UpdateCoordinator.instance.debugReset();
+    addTearDown(UpdateCoordinator.instance.debugReset);
 
     UpdateCoordinator.instance.promptIfNeeded(context, const UpdateStatus());
     await tester.pumpAndSettle();
     expect(find.byType(UpgradeDialog), findsNothing);
 
-    UpdateCoordinator.instance.promptIfNeeded(context,
-        const UpdateStatus(force: true, belowMinimum: true, message: '说明'));
+    UpdateCoordinator.instance.debugReset();
+    UpdateCoordinator.instance.promptIfNeeded(
+        context,
+        const UpdateStatus(
+            force: true,
+            latest: ReleaseInfo(
+                platform: ReleasePlatform.android,
+                version: '1.10.0+20',
+                buildNumber: 20)));
     await tester.pumpAndSettle();
-    expect(find.text('说明'), findsOneWidget);
+    expect(find.text('Important Update Required'), findsOneWidget);
     expect(find.text('Later'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();

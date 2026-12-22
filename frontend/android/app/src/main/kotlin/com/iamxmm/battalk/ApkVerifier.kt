@@ -1,6 +1,7 @@
 package com.iamxmm.battalk
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
@@ -17,18 +18,32 @@ object ApkVerifier {
             PackageManager.GET_SIGNATURES
         }
 
-    /** 包名相同，且签名证书完全相同。读不出来一律返回 false。 */
+    /** 包名相同、签名证书完全相同，且不是可调试的包。读不出来一律返回 false。 */
     fun matchesInstalledApp(context: Context, path: String): Boolean {
         return try {
             val manager = context.packageManager
             val archive = manager.getPackageArchiveInfo(path, signatureFlags) ?: return false
-            if (archive.packageName != context.packageName) return false
-            val own = signersOf(manager.getPackageInfo(context.packageName, signatureFlags))
-            own.isNotEmpty() && own == signersOf(archive)
+            val own = manager.getPackageInfo(context.packageName, signatureFlags)
+            accepts(
+                samePackage = archive.packageName == context.packageName,
+                ownSigners = signersOf(own),
+                signers = signersOf(archive),
+                flags = archive.applicationInfo?.flags,
+            )
         } catch (_: Exception) {
             false
         }
     }
+
+    /** 可调试的包能被电脑读出全部数据，签名对也不装。[flags] 为 null 表示读不出来。 */
+    internal fun accepts(
+        samePackage: Boolean,
+        ownSigners: Set<Any>,
+        signers: Set<Any>,
+        flags: Int?,
+    ): Boolean = samePackage &&
+        ownSigners.isNotEmpty() && ownSigners == signers &&
+        flags != null && flags and ApplicationInfo.FLAG_DEBUGGABLE == 0
 
     @Suppress("DEPRECATION")
     private fun signersOf(info: PackageInfo): Set<Signature> {

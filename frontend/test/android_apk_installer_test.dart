@@ -197,6 +197,38 @@ void main() {
     expect(updateDir().existsSync(), isFalse);
   });
 
+  test('已下好的包核对哈希后直接用；坏的重新下载', () async {
+    await installer.downloadAndInstall(release());
+    expect(await installer.downloadAndInstall(release()),
+        ApkInstallResult.installerOpened);
+    expect(requests, hasLength(1));
+
+    final bad = Uint8List.fromList(apk)..[100] ^= 1;
+    await File(opened.first).writeAsBytes(bad);
+    expect(await installer.downloadAndInstall(release()),
+        ApkInstallResult.installerOpened);
+    expect(requests, hasLength(2));
+
+    // 复用的包一样要核对包名和签名
+    sameApp = false;
+    expect(await installer.downloadAndInstall(release()),
+        ApkInstallResult.verifyFailed);
+    expect(updateDir().existsSync(), isFalse);
+  });
+
+  test('启动清理：只留正要装的那一版', () async {
+    await AndroidApkInstaller.cleanUp(); // 目录不存在也不报错
+    await updateDir().create();
+    for (final name in ['a.apk', 'b.apk']) {
+      await File('${updateDir().path}/$name').writeAsString(name);
+    }
+    await AndroidApkInstaller.cleanUp(keep: 'b.apk');
+    expect(updateDir().listSync().map((e) => e.path),
+        ['${updateDir().path}/b.apk']);
+    await AndroidApkInstaller.cleanUp();
+    expect(updateDir().listSync(), isEmpty);
+  });
+
   test('打不开安装器：保留文件，报 openFailed', () async {
     opens = false;
     expect(await installer.downloadAndInstall(release()),

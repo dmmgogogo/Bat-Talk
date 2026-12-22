@@ -46,7 +46,7 @@ void main() {
     }
 
     bool isNew(String k) => RegExp(
-            r'^(desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use))')
+            r'^(desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use|keep|recheck))')
         .hasMatch(k);
     final zh = table('_zh')..removeWhere((k, _) => !isNew(k));
     expect(zh.length, greaterThanOrEqualTo(38));
