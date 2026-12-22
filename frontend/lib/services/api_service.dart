@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
@@ -41,6 +42,14 @@ class ApiService {
   /// 本机以为 token 是正式的、服务器却说待授权时调用，由 AuthService 设置，用来回登录闸门。
   static void Function()? onDeviceNotAuthorized;
 
+  static bool _isPairing(Uri uri) => uri.path.contains('/pairing/');
+
+  /// 写日志用的地址。扫码授权的会话号是二维码内容的一部分，不能进日志。
+  @visibleForTesting
+  static String loggableUri(Uri uri) => _isPairing(uri)
+      ? uri.path.replaceFirst(RegExp(r'/pairing/.*'), '/pairing/…')
+      : uri.toString();
+
   late final Dio _dio;
   final Logger _logger = createLogger();
   static final ApiService _instance = ApiService._internal();
@@ -72,7 +81,7 @@ class ApiService {
         // 声明客户端语言，后端据此返回对应语言的错误消息
         options.headers['Accept-Language'] = _acceptLanguage();
         // 调试日志
-        _logger.d('🔵 请求: ${options.method} ${options.uri}');
+        _logger.d('🔵 请求: ${options.method} ${loggableUri(options.uri)}');
         if (token != null) {
           _logger.d('   Token: ${token.toString().substring(0, 20)}...');
         }
@@ -81,8 +90,10 @@ class ApiService {
       onResponse: (response, handler) {
         // 调试日志
         _logger
-            .d('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
-        _logger.d('   数据: ${redactTokens(response.data)}');
+            .d('✅ 响应: ${response.statusCode} ${loggableUri(response.requestOptions.uri)}');
+        if (!_isPairing(response.requestOptions.uri)) {
+          _logger.d('   数据: ${redactTokens(response.data)}');
+        }
 
         // 检查业务层错误（后端统一返回格式：HTTP 200 + code 字段）
         // code == 200 表示成功，code != 200 表示失败
@@ -122,7 +133,7 @@ class ApiService {
       onError: (error, handler) {
         // 调试日志
         _logger.e(
-            '❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
+            '❌ 错误: ${error.response?.statusCode} ${loggableUri(error.requestOptions.uri)}');
         _logger.e('   信息: ${redactTokens(error.response?.data)}');
 
         final statusCode = error.response?.statusCode;
