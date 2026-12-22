@@ -26,6 +26,7 @@ import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
+import '../../../utils/attachment_name.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
 import '../../i18n/app_language_provider.dart';
@@ -721,6 +722,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       } else {
         uploadResult = await _messageService.uploadEncryptedFile(
           XFile(result.path, name: '$filename.m4a'),
+          isVoice: true,
           onSendProgress: onProgress,
         );
       }
@@ -1081,7 +1083,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     setState(() => _isDownloading = true);
     try {
       final dir = await getTemporaryDirectory();
-      final filePath = '${dir.path}/$fileName';
+      final filePath =
+          await prepareAttachmentPath(dir, url: url, rawName: fileName);
 
       if (isEncrypted) {
         final response = await Dio().get<List<int>>(
@@ -1709,6 +1712,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       isMine: isMe,
       fileKey: payload?['file_key'] as String?,
       fileIv: payload?['file_iv'] as String?,
+      fileName: payload?['name']?.toString(),
     );
   }
 
@@ -1979,7 +1983,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     final payload = _parseMediaPayload(message.ciphertext);
     // 解不开（换设备后的历史消息）时和图片、语音一样退回文本气泡显示「[加密消息]」，而不是「未知文件 0 B」
     if (payload?['url'] == null) return _buildTextBubble(message, isMe, theme);
-    final name = payload?['name'] as String? ?? _text.t('unknown_file');
+    final name = displayFileName(payload?['name'] as String?,
+        fallback: _text.t('unknown_file'));
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
     final fileKey = payload?['file_key'] as String?;

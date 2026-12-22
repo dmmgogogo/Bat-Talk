@@ -87,7 +87,7 @@ class UpdateService {
         updateAvailable: updateAvailable,
         forceUpgrade: forceUpgrade,
         message: (upgrade['message'] as String?)?.trim(),
-        storeUrl: _storeUrl(upgrade),
+        storeUrl: _storeUrl(),
         minRequiredVersion: minVersion.isEmpty ? null : minVersion,
       );
     } catch (e) {
@@ -108,14 +108,10 @@ class UpdateService {
     return (upgrade['min_android_version'] as String? ?? '').trim();
   }
 
-  String? _storeUrl(Map upgrade) {
+  /// 商店地址只用内置常量，不采用服务器下发的地址，避免被引到假的下载页
+  String? _storeUrl() {
     if (!Platform.isAndroid && !Platform.isIOS) return null;
-    if (Platform.isIOS) {
-      final url = (upgrade['app_store_url'] as String?)?.trim();
-      return (url == null || url.isEmpty) ? AppConfig.appStoreUrl : url;
-    }
-    final url = (upgrade['play_store_url'] as String?)?.trim();
-    return (url == null || url.isEmpty) ? AppConfig.playStoreUrl : url;
+    return Platform.isIOS ? AppConfig.appStoreUrl : AppConfig.playStoreUrl;
   }
 
   int _compareVersion(String current, String target) {

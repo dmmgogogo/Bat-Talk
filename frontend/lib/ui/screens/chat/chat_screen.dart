@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:open_filex/open_filex.dart';
 import '../../../utils/debug_log_buffer.dart';
+import '../../../utils/attachment_name.dart';
 import '../../../utils/last_seen.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
@@ -581,6 +582,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       } else {
         uploadResult = await _messageService.uploadEncryptedFile(
           XFile(record.path, name: '$filename.m4a'),
+          isVoice: true,
           onSendProgress: onProgress,
         );
       }
@@ -986,7 +988,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     setState(() => _isDownloading = true);
     try {
       final dir = await getTemporaryDirectory();
-      final filePath = '${dir.path}/$fileName';
+      final filePath =
+          await prepareAttachmentPath(dir, url: url, rawName: fileName);
 
       if (isEncrypted) {
         // 下载密文 → 解密 → 写入文件
@@ -2395,6 +2398,7 @@ class _MessageBubbleState extends State<_MessageBubble>
       isMine: widget.isMine,
       fileKey: payload?['file_key'] as String?,
       fileIv: payload?['file_iv'] as String?,
+      fileName: payload?['name']?.toString(),
       decoration: _bubbleTheme(theme).decoration,
       foregroundColor: _bubbleTheme(theme).iconTint,
       secondaryColor: _bubbleTheme(theme).secondaryTextColor,
@@ -2481,7 +2485,8 @@ class _MessageBubbleState extends State<_MessageBubble>
   Widget _buildFileContent(BuildContext context, ThemeData theme) {
     final payload = _parseMediaPayload();
     final bubbleTheme = _bubbleTheme(theme);
-    final name = payload?['name'] as String? ?? widget.text.t('unknown_file');
+    final name = displayFileName(payload?['name'] as String?,
+        fallback: widget.text.t('unknown_file'));
     final size = payload?['size'] as int? ?? 0;
     final rawUrl = payload?['url'] as String?;
     final fileKey = payload?['file_key'] as String?;

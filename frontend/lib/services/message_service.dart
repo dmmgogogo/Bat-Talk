@@ -1,12 +1,16 @@
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show compute, kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
+import '../utils/attachment_name.dart';
 import '../utils/debug_log_buffer.dart';
+import '../utils/exceptions.dart';
 import '../config/app_config.dart';
 import '../models/message_model.dart';
 import '../models/conversation_model.dart';
+import '../ui/i18n/app_language_provider.dart';
+import '../ui/i18n/app_text.dart';
 import 'api_service.dart';
 import 'file_crypto_service.dart';
 import 'signal_protocol_service.dart';
@@ -54,84 +58,19 @@ class MessageService {
     }
   }
 
-  /// 上传消息附件（图片/文件）
-  ///
-  /// 返回 {"url": "...", "name": "...", "size": 12345}
-  Future<Map<String, dynamic>> uploadMessageFile(XFile file) async {
-    try {
-      final MultipartFile multipartFile;
-      if (kIsWeb) {
-        // Web 平台只能用 bytes
-        final bytes = await file.readAsBytes();
-        multipartFile = MultipartFile.fromBytes(
-          bytes,
-          filename: file.name,
-        );
-      } else {
-        // iOS/Android 使用文件路径，更可靠
-        multipartFile = await MultipartFile.fromFile(
-          file.path,
-          filename: file.name,
-        );
-      }
-      final formData = FormData.fromMap({
-        'file': multipartFile,
-      });
-
-      final response = await _apiService.upload('/messages/upload', formData);
-
-      if (response.data['code'] == 200) {
-        final data = response.data['data'] as Map<String, dynamic>;
-        _logger.i('文件上传成功: ${data['name']}');
-        return data;
-      } else {
-        throw Exception(response.data['msg'] ?? '上传失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('上传文件失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
-  /// 上传原始字节数据（Web 端语音消息专用）
-  ///
-  /// Web 端的 record 包返回 blob URL，无法可靠地通过 XFile 传递文件名，
-  /// 因此直接传 bytes + filename 绕过 XFile。
-  Future<Map<String, dynamic>> uploadBytes({
-    required List<int> bytes,
-    required String filename,
-  }) async {
-    try {
-      final multipartFile = MultipartFile.fromBytes(
-        bytes,
-        filename: filename,
-      );
-      final formData = FormData.fromMap({'file': multipartFile});
-
-      final response = await _apiService.upload('/messages/upload', formData);
-
-      if (response.data['code'] == 200) {
-        final data = response.data['data'] as Map<String, dynamic>;
-        _logger.i('字节上传成功: ${data['name']}');
-        return data;
-      } else {
-        throw Exception(response.data['msg'] ?? '上传失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('字节上传失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
   /// 加密上传文件（E2EE）
   ///
   /// 先用 AES-256-GCM 加密文件内容，再上传密文。
+  /// 上传时用随机文件名，真实文件名只在返回值里，由调用方放进加密 payload。
+  /// 语音消息传 [isVoice]。类型或大小不允许时，加密前就抛 [AppException]。
   /// 返回 {"url": "...", "name": "...", "size": 12345, "file_key": "...", "file_iv": "..."}
   Future<Map<String, dynamic>> uploadEncryptedFile(
     XFile file, {
+    bool isVoice = false,
     void Function(int sent, int total)? onSendProgress,
   }) async {
     try {
+      _checkAttachment(file.name, await file.length());
       final bytes = await file.readAsBytes();
       final result = await compute(
         encryptBytesInIsolate,
@@ -140,7 +79,7 @@ class MessageService {
 
       final multipartFile = MultipartFile.fromBytes(
         result.encryptedBytes.toList(),
-        filename: file.name,
+        filename: randomUploadFileName(extension: isVoice ? '.m4a' : '.bin'),
       );
       final formData = FormData.fromMap({'file': multipartFile});
       final response = await _apiService.upload(
@@ -177,6 +116,7 @@ class MessageService {
     void Function(int sent, int total)? onSendProgress,
   }) async {
     try {
+      _checkAttachment(filename, bytes.length);
       final result = await compute(
         encryptBytesInIsolate,
         Uint8List.fromList(bytes),
@@ -184,7 +124,7 @@ class MessageService {
 
       final multipartFile = MultipartFile.fromBytes(
         result.encryptedBytes.toList(),
-        filename: filename,
+        filename: randomUploadFileName(extension: '.wav'),
       );
       final formData = FormData.fromMap({'file': multipartFile});
       final response = await _apiService.upload(
@@ -209,6 +149,15 @@ class MessageService {
     } on DioException catch (e) {
       _logger.e('加密字节上传失败', error: e);
       throw Exception(_handleError(e));
+    }
+  }
+
+  /// 类型或大小不允许发送时抛出当前语言的提示
+  void _checkAttachment(String name, int size) {
+    final reason = attachmentRejectReason(name, size);
+    if (reason != null) {
+      throw AppException(
+          AppText(AppLanguageNotifier.currentLanguage()).t(reason));
     }
   }
 

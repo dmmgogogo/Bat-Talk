@@ -14,6 +14,7 @@ class VoiceMessageBubble extends StatefulWidget {
   final bool isMine;
   final String? fileKey; // AES 密钥 (base64)，null 表示未加密
   final String? fileIv; // AES IV (base64)
+  final String? fileName; // payload 里的原文件名，用来判断音频格式
   final BoxDecoration? decoration;
   final Color? foregroundColor;
   final Color? secondaryColor;
@@ -26,6 +27,7 @@ class VoiceMessageBubble extends StatefulWidget {
     required this.isMine,
     this.fileKey,
     this.fileIv,
+    this.fileName,
     this.decoration,
     this.foregroundColor,
     this.secondaryColor,
@@ -82,6 +84,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
         widget.fileKey!,
         widget.fileIv!,
         resolvedUrl, // 用 resolvedUrl 作为播放状态 key
+        name: widget.fileName,
       );
     } else {
       // 兼容旧消息：直接 URL 播放

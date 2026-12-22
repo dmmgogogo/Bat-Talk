@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
+import '../utils/attachment_name.dart';
 import '../utils/debug_log_buffer.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -216,7 +217,8 @@ class AudioService {
   /// [fileKey] AES 密钥 (base64)
   /// [fileIv] AES IV (base64)
   /// [originalUrl] 用于识别播放状态的原始 URL key
-  Future<void> playEncryptedVoice(String url, String fileKey, String fileIv, String originalUrl) async {
+  /// [name] payload 里的原文件名，用来判断音频格式
+  Future<void> playEncryptedVoice(String url, String fileKey, String fileIv, String originalUrl, {String? name}) async {
     try {
       // 如果正在播放同一个，则暂停
       if (_currentPlayingUrl == originalUrl && _player.playing) {
@@ -243,9 +245,8 @@ class AudioService {
       if (!kIsWeb) {
         final dir = await getTemporaryDirectory();
         final cacheKey = originalUrl.hashCode.toRadixString(16);
-        // 从 URL 提取扩展名（iOS AVPlayer 需要正确扩展名才能识别格式）
-        final urlPath = Uri.tryParse(url)?.path ?? url;
-        final ext = urlPath.contains('.') ? urlPath.substring(urlPath.lastIndexOf('.')) : '.m4a';
+        // iOS AVPlayer 需要正确扩展名才能识别格式
+        final ext = voiceFileExtension(name: name, url: url);
         final cacheFile = File('${dir.path}/dec_voice_$cacheKey$ext');
         if (await cacheFile.exists()) {
           playPath = cacheFile.path;
