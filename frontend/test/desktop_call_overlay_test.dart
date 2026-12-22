@@ -18,7 +18,9 @@ import 'package:bat_talk/ui/desktop/desktop_call_overlay.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/call_video_view.dart';
+import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -59,9 +61,10 @@ class _Service implements CallService {
   final ValueNotifier<CallDevices> devices =
       ValueNotifier(const CallDevices());
 
-  void go(CallState s, {CallFailure? failure}) {
+  void go(CallState s, {CallEndReason? reason, bool? connected}) {
     state = s;
-    states.add(CallStateEvent(state: s, failure: failure));
+    states.add(CallStateEvent(
+        state: s, endReason: reason, wasConnected: connected));
   }
 
   @override
@@ -421,14 +424,21 @@ void main() {
     expect(call(outgoing: false), isNull);
     await show(tester);
     var ready = 0;
-    call(outgoing: false, onReady: () {
+    // 和 main.dart 接到来电框、startCall 的是同一个方法
+    unawaited(DesktopCallOverlay.present(
+        navigatorKey.currentState!,
+        const CallTarget(contactId: 9, contactName: '林小满', isOutgoing: false),
+        onReady: () {
       expect(panel, findsOneWidget);
       ready++;
-    });
+    }));
     expect(ready, 0);
     await settle(tester);
     expect(ready, 1);
     expect(service.log, isEmpty, reason: '接听由调用方做');
+    expect(find.byType(CallScreen), findsNothing);
+    expect(File('lib/main.dart').readAsStringSync(),
+        contains('presentCall = DesktopCallOverlay.present;'));
     await finish(tester);
   });
 
@@ -469,7 +479,6 @@ void main() {
     await settle(tester);
     expect(service.log.last, '摄像头 true');
     expect(find.textContaining('隐私与安全性'), findsOneWidget);
-    expect(find.text('打开系统设置'), findsOneWidget);
 
     service.devices.value = CallDevices(
         speakers: [MediaDeviceInfo(kind: 'audiooutput', deviceId: 'h', label: '耳机'),
@@ -480,7 +489,8 @@ void main() {
     await settle(tester);
     expect(find.textContaining('“耳机”已断开'), findsOneWidget);
 
-    service.go(CallState.ended, failure: CallFailure.networkLost);
+    service.go(CallState.ended,
+        reason: CallEndReason.error, connected: true);
     await settle(tester);
     expect(find.text('网络中断，通话已结束'), findsOneWidget);
     expect(find.byType(CallVideoView), findsOneWidget);

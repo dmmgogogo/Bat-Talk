@@ -2,24 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_webrtc/flutter_webrtc.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../main.dart' show navigatorKey;
-import '../../providers/contact_avatar_seed.dart';
 import '../../providers/message_provider.dart';
-import '../../services/call_control.dart';
-import '../../services/call_media.dart';
 import '../../services/call_service.dart';
 import '../../services/ringtone_service.dart';
 import '../../utils/after_frame.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
-import '../screens/call/call_camera.dart';
 import '../screens/call/call_device_menu.dart';
 import '../screens/call/call_session_controller.dart';
+import '../screens/call/call_session_view.dart';
 import '../screens/call/call_video_view.dart';
-import '../screens/call/call_voice_wave.dart';
+import '../screens/call/start_call.dart';
 import 'desktop_nav.dart';
 
 /// 主窗口里正在显示的一通电话。浮层和通话条共用同一个 [controller]，收起、展开、
@@ -95,9 +90,6 @@ class DesktopCallSession extends ChangeNotifier {
   }
 
   void _onEnded(CallStateEvent event) {
-    if (event.failure == CallFailure.networkLost) {
-      return showMessage(_text.t('call_network_lost'));
-    }
     final end = CallSessionController.endMessage(event, _text);
     if (end != null) showMessage(end.message, duration: end.duration);
   }
@@ -124,34 +116,6 @@ class DesktopCallSession extends ChangeNotifier {
       ));
   }
 
-  Future<void> toggleCamera(BuildContext context) async {
-    final text = _text;
-    if (service.videoState.value.localCamera != CallCameraState.off) {
-      await service.setCameraEnabled(false);
-      return;
-    }
-    if (!await confirmCameraIntro(context, text)) return;
-    if (controller.ended) return;
-    switch (await service.setCameraEnabled(true)) {
-      case CallCameraResult.ok || CallCameraResult.cancelled:
-        break;
-      case CallCameraResult.unavailable:
-        showMessage(text.t('call_video_unavailable'));
-      case CallCameraResult.failed:
-        showMessage(text.t('call_camera_failed'));
-      case CallCameraResult.permissionDenied:
-        showMessage(
-          text.t('call_camera_denied_desktop'),
-          duration: const Duration(seconds: 8),
-          action: SnackBarAction(
-            label: text.t('call_open_settings'),
-            onPressed: () => launchUrl(Uri.parse(
-                'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera')),
-          ),
-        );
-    }
-  }
-
   void _close() {
     if (DesktopCallOverlay.current.value == this) {
       DesktopCallOverlay._current.value = null;
@@ -163,58 +127,6 @@ class DesktopCallSession extends ChangeNotifier {
     dispose();
   }
 
-  CallViewState viewState(BuildContext context, AppText text) {
-    final video = service.videoState.value;
-    final notice = switch (service.videoNotice.value) {
-      null => null,
-      CallVideoNotice.cameraDenied ||
-      CallVideoNotice.cameraFailed =>
-        'call_video_to_voice_no_camera',
-      CallVideoNotice.peerMayNotSupport => 'call_video_maybe_unsupported',
-      CallVideoNotice.peerUnsupported => 'call_video_unsupported_to_voice',
-      CallVideoNotice.cameraClosedOnHide => 'call_camera_turned_off',
-    };
-    return CallViewState(
-      contactId: contactId,
-      contactName: contactName,
-      contactAvatar: contactAvatar,
-      avatarSeed: contactAvatarSeedOf(context, contactId),
-      callState: controller.state,
-      statusText: controller.statusText(text),
-      security: service.security.value,
-      video: switch (video.availability) {
-        CallVideoAvailability.unknown => CallViewVideo.unknown,
-        CallVideoAvailability.available => CallViewVideo.available,
-        CallVideoAvailability.temporarilyUnavailable =>
-          CallViewVideo.temporarilyUnavailable,
-        CallVideoAvailability.unavailable => CallViewVideo.unavailable,
-      },
-      localCamera: switch (video.localCamera) {
-        CallCameraState.off => CallViewCamera.off,
-        CallCameraState.on => CallViewCamera.on,
-        // 拨出等待时已经有预览
-        CallCameraState.starting => service.localVideo.value == null
-            ? CallViewCamera.starting
-            : CallViewCamera.on,
-      },
-      remoteCameraOn: video.remoteCamera,
-      isMuted: service.audioState.value.muted,
-      isFullscreen: fullscreen,
-      notice: notice == null ? null : text.t(notice),
-    );
-  }
-
-  /// 画面要跟着变的全部状态。
-  late final Listenable changes = Listenable.merge([
-    this,
-    controller,
-    service.security,
-    service.videoState,
-    service.videoNotice,
-    service.audioState,
-    service.localVideo,
-    service.remoteVideo,
-  ]);
 }
 
 /// Mac 主窗口里的通话浮层（方案 5.1）。会话放在这里，由 DesktopShell 显示。
@@ -225,10 +137,6 @@ class DesktopCallOverlay {
   static CallService Function() serviceFactory = CallService.new;
   @visibleForTesting
   static RingtoneService? debugRingtone;
-  @visibleForTesting
-  static Widget Function(RTCVideoRenderer renderer, {required bool mirror})
-      videoBuilder = _video;
-
   static ValueNotifier<DesktopCallSession?> get current => _current;
   static final _current = ValueNotifier<DesktopCallSession?>(null);
 
@@ -260,6 +168,19 @@ class DesktopCallOverlay {
     return session._closed.future;
   }
 
+  /// 电脑上的 [presentCall]，由 main.dart 接上。没有首页时退回整页。
+  static Future<void> present(NavigatorState navigator, CallTarget call,
+          {VoidCallback? onReady}) =>
+      open(
+        contactId: call.contactId,
+        contactName: call.contactName,
+        contactAvatar: call.contactAvatar,
+        isOutgoing: call.isOutgoing,
+        video: call.video,
+        onReady: onReady,
+      ) ??
+      pushCallScreen(navigator, call, onReady: onReady);
+
   /// 首页没了（登出、登录失效）：通话已经没有地方显示，挂断并收掉。
   static void shutdown() {
     final session = _current.value;
@@ -267,11 +188,6 @@ class DesktopCallOverlay {
     if (!session.controller.ended) session.service.endForDeviceRemoval();
     session._close();
   }
-
-  static Widget _video(RTCVideoRenderer renderer, {required bool mirror}) =>
-      RTCVideoView(renderer,
-          mirror: mirror,
-          objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover);
 }
 
 /// 展开的浮层。
@@ -289,44 +205,33 @@ class DesktopCallPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = AppText(ref.watch(appLanguageProvider));
-    final controller = session.controller, service = session.service;
+    final call = session.controller;
     return ExcludeFocus(
       child: ListenableBuilder(
-        listenable: session.changes,
+        listenable: Listenable.merge([session, call]),
         builder: (context, _) {
-          final live = !controller.ended;
-          final remote = service.remoteVideo.value;
-          final local = service.localVideo.value;
-          return CallVideoView(
-            state: session.viewState(context, text),
+          final live = !call.ended;
+          return CallSessionView(
+            call: call,
             text: text,
-            remoteVideo: remote == null
-                ? null
-                : DesktopCallOverlay.videoBuilder(remote, mirror: false),
-            localVideo: local == null
-                ? null
-                : DesktopCallOverlay.videoBuilder(local, mirror: true),
-            voiceWave: CallVoiceWave(
-                readLevel: controller.readAudioLevel, color: Colors.white),
-            actions: CallViewActions(
-              onHangup: controller.hangup,
-              onToggleMute: live ? controller.toggleMute : null,
-              onToggleCamera:
-                  live ? () => session.toggleCamera(context) : null,
-              onDevices: live
-                  ? (button) => showCallDeviceMenu(
-                        context,
-                        service: service,
-                        text: text,
-                        onMessage: session.showMessage,
-                        anchor: (button.findRenderObject()! as RenderBox)
-                            .localToGlobal(const Offset(0, -8)),
-                      )
-                  : null,
-              onToggleFullscreen:
-                  live && canFullscreen ? session.toggleFullscreen : null,
-              onCollapse: live ? () => _collapse(session) : null,
-            ),
+            contactName: session.contactName,
+            contactAvatar: session.contactAvatar,
+            showsSpeaker: false,
+            showsFlip: false,
+            isFullscreen: session.fullscreen,
+            onDevices: live
+                ? (button) => showCallDeviceMenu(
+                      context,
+                      service: session.service,
+                      text: text,
+                      onMessage: session.showMessage,
+                      anchor: (button.findRenderObject()! as RenderBox)
+                          .localToGlobal(const Offset(0, -8)),
+                    )
+                : null,
+            onToggleFullscreen:
+                live && canFullscreen ? session.toggleFullscreen : null,
+            onCollapse: live ? () => _collapse(session) : null,
           );
         },
       ),
@@ -353,9 +258,11 @@ class DesktopCallBar extends ConsumerWidget {
     final text = AppText(ref.watch(appLanguageProvider));
     return ExcludeFocus(
       child: ListenableBuilder(
-        listenable: session.changes,
+        listenable: session.controller,
         builder: (context, _) => CallCompactBar(
-          state: session.viewState(context, text),
+          state: callViewState(context, session.controller, text,
+              contactName: session.contactName,
+              contactAvatar: session.contactAvatar),
           text: text,
           onExpand: session.expand,
           onToggleMute: session.controller.toggleMute,

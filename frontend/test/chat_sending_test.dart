@@ -30,7 +30,6 @@ import 'package:bat_talk/services/unsent_messages.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
-import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -1519,7 +1518,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('桌面没有拍照和通话入口，点通话记录没有反应；手机都在', (tester) async {
+  testWidgets('桌面没有拍照，通话在「…」菜单里；手机都在', (tester) async {
     final call = received(3,
         text: '{"connected":false,"duration":0,"reason":"busy"}',
         type: AppConfig.messageTypeCall);
@@ -1562,12 +1561,6 @@ void main() {
     await showDesktop(tester);
     await tester.tap(inList('U$_bob'));
     await settle(tester);
-    if (!DesktopCaps.calls) {
-      await tester.tap(find.text('语音通话 · 忙线未接'));
-      await settle(tester);
-      expect(find.byType(SnackBar), findsNothing);
-      expect(find.byType(CallScreen), findsNothing);
-    }
     await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsNothing);
@@ -1590,7 +1583,8 @@ void main() {
       await tester.tap(more);
       await settle(tester);
       expect(find.byType(BottomSheet), findsNothing);
-      expect(find.text(t.t('voice_call')), findsNothing);
+      expect(find.text(t.t('voice_call')), findsOneWidget);
+      expect(find.text(t.t('call_video')), findsOneWidget);
       expect(tester.getTopLeft(find.text(t.t('safety_title'))).dy,
           greaterThan(tester.getBottomLeft(more).dy));
       await tester.tap(find.text(t.t(key)));

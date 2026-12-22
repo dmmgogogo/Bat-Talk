@@ -35,10 +35,12 @@ import 'services/desktop_notifier.dart';
 import 'services/local_store.dart';
 import 'services/update/update_coordinator.dart';
 import 'services/update_service.dart' show UpdateStatus;
+import 'ui/desktop/desktop_call_overlay.dart';
 import 'ui/desktop/desktop_nav.dart';
 import 'ui/screens/local_store_error_screen.dart';
 import 'ui/screens/unfinished_logout_screen.dart';
 import 'ui/screens/call/incoming_call_overlay.dart';
+import 'ui/screens/call/start_call.dart';
 import 'utils/debug_log_buffer.dart';
 
 /// 全局导航键，用于在任何地方访问导航
@@ -380,6 +382,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
       DesktopNotifier.instance
           .start(container: ProviderScope.containerOf(context, listen: false));
       DesktopCallNotifier.instance.start();
+      presentCall = DesktopCallOverlay.present;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _pushTapRouter.flushPending();
