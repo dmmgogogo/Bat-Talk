@@ -146,6 +146,15 @@ void main() {
     }
   }
 
+  void expectStale() {
+    expect(find.text(t.t('safety_changed_again')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d{5}$')), findsNothing);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text(t.t('safety_confirm_change')), findsNothing);
+    expect(find.text(t.t('safety_mark_verified')), findsNothing);
+    expect(find.text(t.t('safety_scan')), findsNothing);
+  }
+
   const security = ContactSecurityScreen(contactId: bobId, contactName: 'Bob');
   const chat =
       ChatScreen(conversationId: convId, contactId: bobId, contactName: 'Bob');
@@ -173,7 +182,7 @@ void main() {
     });
   }
 
-  testWidgets('三种语言都放得下，变更页不显示标记已核对和二维码', (tester) async {
+  testWidgets('三种语言都放得下，变更页不显示标记已验证和二维码', (tester) async {
     await prepare(tester);
     await tester.runAsync(() async {
       await contacts.refresh(bobId);
@@ -194,7 +203,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('确认时公钥又变了：不生效，提示并换成新的数字', (tester) async {
+  testWidgets('查看期间待确认的公钥又变了：收起数字和按钮，点了重新核对才换', (tester) async {
     await prepare(tester);
     final third = (await tester.runAsync(Person.create))!;
     await tester.runAsync(() => contacts.refresh(bobId));
@@ -202,12 +211,8 @@ void main() {
     await show(tester, security);
     expectDigits(mallory);
     await changeKey(tester, third);
-    await settle(tester);
-    // 屏幕上的数字不悄悄换掉
-    expectDigits(mallory);
-    await tester.tap(find.text(t.t('safety_confirm_change')));
-    await settle(tester);
-    await tester.tap(confirm);
+    expectStale();
+    await tester.tap(find.text(t.t('safety_recheck')));
     await settle(tester);
     expect(contacts.stateOf(bobId).record!.current, bob.key);
     expect(contacts.stateOf(bobId).record!.pending, third.key);
@@ -220,6 +225,160 @@ void main() {
     expect(contacts.stateOf(bobId).record!.current, third.key);
     expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
     await close(tester);
+  });
+
+  testWidgets('查看期间从待确认换回当前钥：不自动换数字，也不冒出标记按钮', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() => contacts.refresh(bobId));
+    await changeKey(tester, mallory);
+    await show(tester, security);
+    expectDigits(mallory);
+    server.current[bobId] = bob.key.base64;
+    unawaited(contacts.refresh(bobId));
+    await settle(tester);
+    expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+    expectStale();
+    await tester.tap(find.text(t.t('safety_recheck')));
+    await settle(tester);
+    expectDigits(bob);
+    expect(find.text(t.t('safety_change_seen')), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('查看当前钥期间出现变更：同样要重新核对', (tester) async {
+    await prepare(tester);
+    await show(tester, security);
+    expectDigits(bob);
+    await changeKey(tester, mallory);
+    expectStale();
+    await tester.tap(find.text(t.t('safety_recheck')));
+    await settle(tester);
+    expectDigits(mallory);
+    expect(find.text(t.t('safety_confirm_change')), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('打开页面时向服务器核对出变更：也不自动换数字', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() => contacts.refresh(bobId));
+    final reply = Completer<String>();
+    server.onCurrent = (_) => reply.future;
+    await show(tester, security);
+    expectDigits(bob);
+    reply.complete(mallory.key.base64);
+    await settle(tester);
+    expect(contacts.stateOf(bobId).record!.pending, mallory.key);
+    expectStale();
+    await close(tester);
+  });
+
+  testWidgets('询问弹窗开着时公钥变了又换回来：点确认也不生效', (tester) async {
+    await prepare(tester);
+    await show(tester, security);
+    await tester.tap(find.text(t.t('safety_mark_verified')));
+    await settle(tester);
+    await changeKey(tester, mallory);
+    server.current[bobId] = bob.key.base64;
+    unawaited(contacts.refresh(bobId));
+    await settle(tester);
+    expect(contacts.stateOf(bobId).record!.pending, isNull);
+    await tester.tap(confirm);
+    await settle(tester);
+    expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+    expectStale();
+    await close(tester);
+  });
+
+  testWidgets('记录变了但页面还没收到通知：确认时用的仍是屏幕上那把，不生效', (tester) async {
+    await prepare(tester);
+    final third = (await tester.runAsync(Person.create))!;
+    await tester.runAsync(() => contacts.refresh(bobId));
+    await changeKey(tester, mallory);
+    await show(tester, security);
+    await tester.tap(find.text(t.t('safety_confirm_change')));
+    await settle(tester);
+    final record = jsonDecode(keys.get(recordKey(uid, bobId)) as String) as Map;
+    record['pending'] = third.key.base64;
+    unawaited(keys.put(recordKey(uid, bobId), jsonEncode(record)));
+    await tester.tap(confirm);
+    await settle(tester);
+    expect(contacts.stateOf(bobId).record!.current, bob.key);
+    expect(contacts.stateOf(bobId).record!.pending, third.key);
+    expectStale();
+    await close(tester);
+  });
+
+  testWidgets('已验证的联系人有过变更：也提示', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() async {
+      await contacts.refresh(bobId);
+      await contacts.markVerified(bobId, verifiedKey: bob.key);
+    });
+    await show(tester, security);
+    expect(find.text(t.t('safety_change_seen')), findsNothing);
+    await changeKey(tester, mallory);
+    server.current[bobId] = bob.key.base64;
+    await show(tester, security);
+    expect(contacts.stateOf(bobId).status, ContactKeyStatus.verified);
+    // 打开时从待确认换回了当前钥，先要重新核对
+    await tester.tap(find.text(t.t('safety_recheck')));
+    await settle(tester);
+    expect(find.text(t.t('contact_verified')), findsOneWidget);
+    expect(find.text(t.t('safety_change_seen')), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('身份只读：不显示数字、二维码和按钮，说明原因；查看期间变成只读也一样',
+      (tester) async {
+    void expectReadOnly() {
+      expect(find.text(t.t('safety_read_only')), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^\d{5}$')), findsNothing);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
+    }
+
+    await prepare(tester);
+    await tester.runAsync(() => contacts.refresh(bobId));
+    await tester.runAsync(() => makeReadOnly(uid));
+    await show(tester, security);
+    expectReadOnly();
+    await close(tester);
+
+    await prepare(tester);
+    await show(tester, security);
+    expectDigits(bob);
+    await tester.runAsync(() => makeReadOnly(uid));
+    await settle(tester);
+    expectReadOnly();
+    await close(tester);
+  });
+
+  test('核对相关的文案三种语言都有，用词统一', () {
+    for (final lang in AppLanguage.values) {
+      final l = AppText(lang);
+      final word = switch (lang) {
+        AppLanguage.zh => '验证',
+        AppLanguage.ja => '検証',
+        AppLanguage.en => 'verified',
+      };
+      for (final key in [
+        'contact_unverified',
+        'contact_verified',
+        'safety_verified_body',
+        'safety_mark_verified',
+        'safety_mark_done',
+        'safety_scan_match',
+        'group_pending_hint_member',
+        'group_pending_unverified_title',
+        'group_pending_unverified_body',
+        'safety_read_only',
+      ]) {
+        expect(l.t(key).toLowerCase(), contains(word), reason: '$lang $key');
+      }
+      expect(l.t('safety_recheck'), isNot('safety_recheck'));
+      // 聊天栏对未验证的联系人也显示这句，不能说「只有你们读得到」
+      expect(l.t('sonar_chat_e2ee'), isNot(contains('{name}')));
+    }
   });
 
   testWidgets('离线：用本机记录显示安全码', (tester) async {

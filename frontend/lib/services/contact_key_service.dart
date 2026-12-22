@@ -149,6 +149,16 @@ class ContactKeyService {
   /// 正在进行的首次记录，避免同一联系人并发取多个密钥包。
   final Map<String, Future<IdentityKeyRecord>> _firstFetches = {};
 
+  /// 首次记录最近一次失败，键同 [_firstFetches]。只用来限制自动重试。
+  final Map<String, ({DateTime at, Object error, StackTrace stack})>
+      _fetchFailures = {};
+
+  /// 首次记录失败后，这段时间内不再自动联网。发送和 [refresh] 不受限。
+  static const firstFetchRetryInterval = Duration(seconds: 30);
+
+  @visibleForTesting
+  DateTime Function() now = DateTime.now;
+
   /// 记录的读改写都排在这条链上。
   Future<void> _writeTail = Future.value();
 
@@ -159,6 +169,7 @@ class ContactKeyService {
   void clearMemoryCache() {
     _sessionKeys.clear();
     _firstFetches.clear();
+    _fetchFailures.clear();
   }
 
   /// 界面测试每条用例一个假时钟，上一条留下的队尾不会再执行，要重新开始。
@@ -182,7 +193,8 @@ class ContactKeyService {
     return _session(local, key, verified: record.verified);
   }
 
-  /// 已确认的当前钥的会话。有记录就不联网，没有记录时做首次记录。
+  /// 已确认的当前钥的会话。有记录就不联网，没有记录时做首次记录
+  /// （刚失败过就直接抛上次的错误，见 [firstFetchRetryInterval]）。
   /// 有未确认的变更抛 [IdentityKeyChangedException]。
   Future<ContactSession> currentSession(int contactUserId) async {
     final local = await _local();
@@ -347,6 +359,15 @@ class ContactKeyService {
       Hive.box(AppConfig.sessionsBox)
           .get('$prefix${contactUserId}_${AppConfig.defaultDeviceId}');
 
+  List<dynamic> _legacyFingerprintRaws(String prefix, int contactUserId) {
+    final box = Hive.box(AppConfig.sessionsBox);
+    final start = '${prefix}fp_${contactUserId}_${AppConfig.defaultDeviceId}_';
+    return [
+      for (final key in box.keys)
+        if (key is String && key.startsWith(start)) box.get(key),
+    ];
+  }
+
   static Uint8List? _parseLegacySession(dynamic raw) {
     try {
       final key = base64Decode(
@@ -385,11 +406,33 @@ class ContactKeyService {
     final record = _read(local.prefix, contactUserId);
     if (record != null) return Future.value(record);
     final key = '${local.prefix}$contactUserId';
+    final failure = _fetchFailures[key];
+    if (failure != null) {
+      final age = now().difference(failure.at);
+      // 系统时间被调回去时不能一直拦着
+      if (!age.isNegative && age < firstFetchRetryInterval) {
+        return Future.error(failure.error, failure.stack);
+      }
+      _fetchFailures.remove(key);
+    }
     return _firstFetches[key] ??=
-        _refresh(local, contactUserId).whenComplete(() {
+        _firstFetch(local, contactUserId, key).whenComplete(() {
       // 不能写成箭头函数：remove 返回的就是这个 Future，会变成自己等自己
       _firstFetches.remove(key);
     });
+  }
+
+  Future<IdentityKeyRecord> _firstFetch(
+      _Local local, int contactUserId, String key) async {
+    try {
+      return await _refresh(local, contactUserId);
+    } catch (e, stack) {
+      if (_currentUserId() == local.userId &&
+          _box.get(_recordKey(local.prefix, contactUserId)) == null) {
+        _fetchFailures[key] = (at: now(), error: e, stack: stack);
+      }
+      rethrow;
+    }
   }
 
   /// 取服务器当前的公钥，更新记录。变更已落盘后才返回。
@@ -419,12 +462,22 @@ class ContactKeyService {
   }
 
   /// 升级后第一次记录：旧缓存存在、但与服务器给的公钥算出的不一致（读不出来也算）。
+  ///
+  /// 没有指纹的缓存是最后一次使用的钥，有它就只认它：退回更早的钥也算变更。
+  /// 旧版每次登录都会清掉它，这时改看按指纹的缓存。里面可能有对方的历史公钥，
+  /// 旧数据分不出哪把是最新的，所以对上任意一把就算以前见过，全对不上才算变更。
   bool _conflictsWithLegacyCache(
       String prefix, int contactUserId, Uint8List sessionKey) {
-    final raw = _legacyRaw(prefix, contactUserId);
-    if (raw == null) return false;
-    final cached = _parseLegacySession(raw);
-    return cached == null || base64Encode(cached) != base64Encode(sessionKey);
+    final latest = _legacyRaw(prefix, contactUserId);
+    final cached = latest != null
+        ? [latest]
+        : _legacyFingerprintRaws(prefix, contactUserId);
+    if (cached.isEmpty) return false;
+    final expected = base64Encode(sessionKey);
+    return !cached.any((raw) {
+      final key = _parseLegacySession(raw);
+      return key != null && base64Encode(key) == expected;
+    });
   }
 
   Future<void> _update(int contactUserId,

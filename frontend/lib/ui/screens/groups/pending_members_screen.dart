@@ -67,16 +67,42 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
     }
   }
 
+  /// 选中的人里有未验证的，就再问一次。
+  Future<bool> _confirmUnverified(Set<int> memberIds) async {
+    final keys = SignalProtocolService().contactKeys;
+    final count = memberIds
+        .where((id) => keys.stateOf(id).status != ContactKeyStatus.verified)
+        .length;
+    if (count == 0) return true;
+    return await showConfirmDialog(
+          context,
+          _text.t('group_pending_unverified_title'),
+          _text
+              .t('group_pending_unverified_body')
+              .replaceAll('{count}', '$count'),
+          confirmText: _text.t('confirm'),
+          cancelText: _text.t('cancel'),
+        ) ==
+        true;
+  }
+
   Future<void> _send() async {
     if (_sending || _selected.isEmpty) return;
     setState(() => _sending = true);
+    final memberIds = {..._selected};
+    final requireVerified = _grant != GroupKeyGrant.anyMember;
+    if (!requireVerified && !await _confirmUnverified(memberIds)) {
+      if (mounted) setState(() => _sending = false);
+      return;
+    }
+    if (!mounted) return;
     String message;
     try {
       SignalProtocolService().ensureIdentityWritable();
       final failures = await _distributor.distribute(
         groupId: widget.groupId,
-        memberIds: {..._selected},
-        requireVerified: _grant != GroupKeyGrant.anyMember,
+        memberIds: memberIds,
+        requireVerified: requireVerified,
       );
       message = failures.isEmpty
           ? _text.t('group_pending_sent')

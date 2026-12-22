@@ -32,7 +32,7 @@ class _Shown {
   const _Shown(this.state, {this.key, this.me, this.contact, this.digits});
 }
 
-/// 联系人的安全码：60 位数字、二维码、扫码比对、标记已核对，以及公钥变更的确认。
+/// 联系人的安全码：60 位数字、二维码、扫码比对、标记已验证，以及公钥变更的确认。
 ///
 /// 从聊天页顶栏和好友列表的菜单进入。
 class ContactSecurityScreen extends ConsumerStatefulWidget {
@@ -57,6 +57,9 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
   _Shown? _shown;
   bool _busy = false;
   bool _offline = false;
+
+  /// 要显示的公钥和屏幕上的已经不是同一把：数字和按钮都收起来，等用户点「重新核对」。
+  bool _stale = false;
   int _generation = 0;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
@@ -66,7 +69,14 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
   @override
   void initState() {
     super.initState();
+    _signal.identityMismatchNotifier.addListener(_show);
     _refresh();
+  }
+
+  @override
+  void dispose() {
+    _signal.identityMismatchNotifier.removeListener(_show);
+    super.dispose();
   }
 
   /// 先显示本机记录，再向服务器核对一次。
@@ -86,10 +96,27 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
   }
 
   /// 按本机记录重新算出要显示的内容。只用记录里的公钥和本机公钥，不用服务器现取的。
+  ///
+  /// 屏幕上已有一把公钥、现在要显示的不是同一把时，不换内容，只标记 [_stale]。
   Future<void> _show() async {
+    if (!mounted) return;
     final generation = ++_generation;
     final state = _keys.stateOf(widget.contactId);
+    if (_signal.identityReadOnly) {
+      // 本机的钥不是账号当前的钥，算出来的安全码和对方手机上的对不上
+      setState(() {
+        _shown = _Shown(state);
+        _stale = false;
+      });
+      return;
+    }
+    if (_stale) return;
     final key = state.record?.pending ?? state.record?.current;
+    final onScreen = _shown?.key;
+    if (onScreen != null && key != onScreen) {
+      setState(() => _stale = true);
+      return;
+    }
     var shown = _Shown(state);
     if (key != null) {
       try {
@@ -113,21 +140,18 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
     setState(() => _shown = shown);
   }
 
-  /// 记录在显示期间变了。
-  void _onRecordChanged(ContactKeyState next) {
-    final shownPending = _shown?.state.record?.pending;
-    final nextPending = next.record?.pending;
-    // 正在核对的新公钥又被换掉：不悄悄换掉屏幕上的数字，点确认时会报错并重新显示
-    if (shownPending != null &&
-        nextPending != null &&
-        shownPending != nextPending) {
-      return;
-    }
+  /// 用户看到提示后，主动换成现在的公钥。
+  void _recheck() {
+    setState(() {
+      _stale = false;
+      _shown = null;
+    });
     _show();
   }
 
   Future<void> _run(Future<void> Function() action, String doneText) async {
-    if (_busy) return;
+    // 询问或扫码期间公钥可能变了
+    if (_busy || _stale) return;
     setState(() => _busy = true);
     String message;
     try {
@@ -135,7 +159,8 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
       await action();
       message = doneText;
     } on IdentityKeyMismatchException {
-      message = _text.t('safety_changed_again');
+      _stale = true;
+      message = '';
     } on IdentityReadOnlyException catch (e) {
       message = e.toString();
     } catch (_) {
@@ -181,7 +206,7 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
     final raw = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const SafetyScanScreen()),
     );
-    if (raw == null || !mounted) return;
+    if (raw == null || !mounted || _stale) return;
     final SafetyQrResult result;
     try {
       result = compareSafetyQr(raw, shown.me!, shown.contact!);
@@ -205,7 +230,7 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(contactKeyStateProvider(widget.contactId),
-        (_, next) => _onRecordChanged(next));
+        (_, __) => _show());
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
     final shown = _shown;
@@ -225,7 +250,16 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
                       decoration: AppSkin.panelDecoration(context),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: _buildContent(theme, text, shown),
+                        children: _signal.identityReadOnly
+                            ? _buildNotice(theme, text, 'safety_read_only')
+                            : _stale
+                                ? _buildNotice(
+                                    theme, text, 'safety_changed_again',
+                                    action: FilledButton(
+                                      onPressed: _recheck,
+                                      child: Text(text.t('safety_recheck')),
+                                    ))
+                                : _buildContent(theme, text, shown),
                       ),
                     ),
                   ),
@@ -234,6 +268,20 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
       ),
     );
   }
+
+  /// 不能显示安全码时的整页说明。
+  List<Widget> _buildNotice(ThemeData theme, AppText text, String body,
+          {Widget? action}) =>
+      [
+        Icon(Icons.gpp_maybe_outlined,
+            size: 40, color: theme.colorScheme.error),
+        const SizedBox(height: 10),
+        Text(widget.contactName,
+            textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+        const SizedBox(height: 14),
+        Text(text.t(body), style: theme.textTheme.bodyMedium),
+        if (action != null) ...[const SizedBox(height: 18), action],
+      ];
 
   List<Widget> _buildContent(ThemeData theme, AppText text, _Shown shown) {
     final status = shown.state.status;
@@ -281,7 +329,8 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
           style: theme.textTheme.bodySmall?.copyWith(color: color)),
       const SizedBox(height: 14),
       Text(text.t(body).replaceAll('{name}', widget.contactName), style: hint),
-      if (status == ContactKeyStatus.unverified &&
+      if ((status == ContactKeyStatus.unverified ||
+              status == ContactKeyStatus.verified) &&
           shown.state.record!.changeSeen) ...[
         const SizedBox(height: 10),
         Text(text.t('safety_change_seen'),
