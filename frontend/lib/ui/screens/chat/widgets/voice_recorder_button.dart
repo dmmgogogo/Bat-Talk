@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../../../platform/desktop_caps.dart';
 import '../../../../services/audio_service.dart';
 import 'chat_composer.dart';
 
@@ -42,6 +44,9 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
   late AnimationController _pulseController;
   bool _started = false;
 
+  /// 桌面用：录音时 Esc 取消、回车发送
+  final FocusNode _keysFocus = FocusNode();
+
   @override
   void initState() {
     super.initState();
@@ -50,12 +55,19 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
       duration: const Duration(milliseconds: 800),
     )..repeat(reverse: true);
     _startRecording();
+    if (DesktopLayout.enabled) {
+      // 换下来的输入框这一帧之后才放开焦点
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _keysFocus.requestFocus();
+      });
+    }
   }
 
   @override
   void dispose() {
     _durationSub?.cancel();
     _pulseController.dispose();
+    _keysFocus.dispose();
     // 如果组件销毁时还在录音，取消录音
     if (_started && _audioService.isRecording) {
       _audioService.cancelRecording();
@@ -65,6 +77,11 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
 
   Future<void> _startRecording() async {
     final ok = await _audioService.startRecording();
+    if (!mounted) {
+      // 等系统授权时已经取消或离开了，不能在后台一直录
+      if (ok) await _audioService.cancelRecording();
+      return;
+    }
     if (!ok) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -110,7 +127,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Container(
+    final panel = Container(
       decoration: BoxDecoration(
         color: theme.colorScheme.surface.withValues(alpha: 0.92),
         border: Border(
@@ -126,13 +143,14 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
           ),
         ],
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      padding: EdgeInsets.symmetric(
+          horizontal: 12 + ChatComposerStyle.sideInset(context), vertical: 12),
       child: SafeArea(
         top: false,
         child: Row(
           children: [
             // 取消按钮
-            GestureDetector(
+            ChatComposerStyle.clickable(GestureDetector(
               onTap: _cancel,
               child: Container(
                 width: 44,
@@ -147,7 +165,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
                   size: 22,
                 ),
               ),
-            ),
+            )),
 
             // 中间录音状态
             Expanded(
@@ -186,7 +204,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
             ),
 
             // 发送按钮
-            GestureDetector(
+            ChatComposerStyle.clickable(GestureDetector(
               onTap: _duration >= 1 ? _send : null,
               child: Container(
                 width: 44,
@@ -213,10 +231,22 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
                   size: 22,
                 ),
               ),
-            ),
+            )),
           ],
         ),
       ),
+    );
+    if (!DesktopLayout.enabled) return panel;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            _cancel,
+        const SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false):
+            () {
+          if (_duration >= 1) _send();
+        },
+      },
+      child: Focus(focusNode: _keysFocus, child: panel),
     );
   }
 }
