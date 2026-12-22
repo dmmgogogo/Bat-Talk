@@ -28,7 +28,7 @@ class CallSessionController extends ChangeNotifier {
   /// 直接在计时器里调用：这时不一定有下一帧，不能等。
   final VoidCallback? onClose;
 
-  /// 通话记录发出去之后。
+  /// 通话记录发出去之后。可能在 [dispose] 之后才调用；抛出的错误会被忽略。
   final VoidCallback? onRecordSent;
 
   final CallService _callService;
@@ -207,7 +207,7 @@ class CallSessionController extends ChangeNotifier {
           'connected': event.wasConnected ?? false,
         }),
       );
-      if (!_disposed) onRecordSent?.call();
+      onRecordSent?.call();
     } catch (e) {
       // 通话记录消息发送失败不影响用户体验
     }

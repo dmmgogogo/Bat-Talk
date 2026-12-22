@@ -59,12 +59,14 @@ void main() {
   late _Service service;
   late List<(int, String)> records;
   Object? recordError;
+  Completer<void>? sending;
 
   setUp(() {
     log = [];
     service = _Service(log);
     records = [];
     recordError = null;
+    sending = null;
   });
 
   CallSessionController create({bool outgoing = true, bool ringback = true}) =>
@@ -75,6 +77,7 @@ void main() {
         ringtoneService: _Ringtone(log),
         playsRingback: ringback,
         sendRecord: (id, content) async {
+          await sending?.future;
           if (recordError != null) throw recordError!;
           records.add((id, content));
         },
@@ -195,6 +198,19 @@ void main() {
       expect(log, isNot(contains('记录已发')));
       expect(log.last, '收起');
       c.dispose();
+    });
+  });
+
+  test('记录发得慢：界面先关掉，发完仍然通知', () {
+    fakeAsync((async) {
+      sending = Completer();
+      final c = create()..start();
+      emit(async, ended());
+      c.dispose();
+      expect(log, isNot(contains('记录已发')));
+      sending!.complete();
+      async.flushMicrotasks();
+      expect(log.last, '记录已发');
     });
   });
 

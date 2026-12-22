@@ -524,19 +524,19 @@ class _CallVideoViewState extends State<CallVideoView> {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: _s.localCamera == CallViewCamera.on &&
-                    widget.localVideo != null
-                ? widget.localVideo
-                : const ColoredBox(
-                    color: Color(0xFF2A3140),
-                    child: Center(
-                      child: SizedBox.square(
-                        dimension: 22,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white70),
+            child:
+                _s.localCamera == CallViewCamera.on && widget.localVideo != null
+                    ? widget.localVideo
+                    : const ColoredBox(
+                        color: Color(0xFF2A3140),
+                        child: Center(
+                          child: SizedBox.square(
+                            dimension: 22,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white70),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
           ),
         ),
       ),
@@ -559,6 +559,10 @@ class _CallVideoViewState extends State<CallVideoView> {
 
   Widget _buildBottom(_Metrics m, bool onVideo) {
     final hint = _hint;
+    // 不压在小窗上：宽的时候两边都让开，保持居中；窄的时候只让一边，挨着小窗
+    final beside =
+        _localOn && !_localFull && _corner.y > 0 ? m.local.width + 12 : 0.0;
+    final narrow = beside > 0 && !m.short && !m._wide;
     return Positioned(
       left: m.padding.left + 12,
       right: m.padding.right + 12,
@@ -567,23 +571,26 @@ class _CallVideoViewState extends State<CallVideoView> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (hint != null)
-            IgnorePointer(
-              child: Container(
-                margin: EdgeInsets.only(
-                    bottom: m.short ? 10 : 18,
-                    // 不压在小窗上
-                    left: _localOn && !_localFull ? m.local.width + 12 : 0,
-                    right: _localOn && !_localFull ? m.local.width + 12 : 0),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                decoration: BoxDecoration(
-                  color: const Color(0x59000000),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  hint,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+            Align(
+              alignment: narrow ? Alignment(_corner.x, 0) : Alignment.center,
+              heightFactor: 1,
+              child: IgnorePointer(
+                child: Container(
+                  margin: EdgeInsets.only(
+                      bottom: m.short ? 10 : 18,
+                      left: narrow && _corner.x > 0 ? 0 : beside,
+                      right: narrow && _corner.x < 0 ? 0 : beside),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0x59000000),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    hint,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
                 ),
               ),
             ),
@@ -664,8 +671,8 @@ class _CallVideoViewState extends State<CallVideoView> {
             active: s.isSpeakerOn),
       if (a.onDevices != null)
         Builder(
-          builder: (context) => button(Icons.tune_rounded, 'call_devices',
-              () => a.onDevices!(context)),
+          builder: (context) => button(
+              Icons.tune_rounded, 'call_devices', () => a.onDevices!(context)),
         ),
       if (a.onToggleFullscreen != null)
         button(

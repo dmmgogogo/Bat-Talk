@@ -47,6 +47,7 @@ void main() {
     AppLanguage language = AppLanguage.zh,
     double textScale = 1,
     bool accessible = false,
+    bool settle = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -80,7 +81,8 @@ void main() {
         ),
       ),
     ));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester
+        .pump(settle ? const Duration(milliseconds: 400) : Duration.zero);
   }
 
   double opacity(WidgetTester tester) => tester
@@ -97,7 +99,11 @@ void main() {
   }
 
   testWidgets('三种尺寸、三种语言、大字号、长名字都放得下，按钮全在屏幕里', (tester) async {
-    for (final size in [..._sizes, const Size(320, 568), const Size(480, 400)]) {
+    for (final size in [
+      ..._sizes,
+      const Size(320, 568),
+      const Size(480, 400)
+    ]) {
       for (final language in AppLanguage.values) {
         for (final s in [
           state(local: CallViewCamera.on, remote: true),
@@ -130,10 +136,11 @@ void main() {
     final on = state(local: CallViewCamera.on, remote: true);
     await show(tester, on);
     for (final label in ['摄像头', '翻转', '静音', '扬声器', '挂断']) {
-      final button = find.ancestor(
-          of: find.text(label), matching: find.byType(Column)).first;
-      await tester.tap(
-          find.descendant(of: button, matching: find.byType(InkWell)));
+      final button = find
+          .ancestor(of: find.text(label), matching: find.byType(Column))
+          .first;
+      await tester
+          .tap(find.descendant(of: button, matching: find.byType(InkWell)));
     }
     expect(log, ['摄像头', '翻转', '静音', '扬声器', '挂断']);
 
@@ -196,8 +203,16 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('对方关摄像头的下一帧就没有画面，不带着最后一帧淡出', (tester) async {
+    await show(tester, state(remote: true));
+    await show(tester, state(), settle: false);
+    expect(find.byKey(const ValueKey('remote')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('自己的画面：等待时铺满，接通后是小窗，关掉就没有', (tester) async {
-    await show(tester, state(call: CallState.ringing, local: CallViewCamera.on));
+    await show(
+        tester, state(call: CallState.ringing, local: CallViewCamera.on));
     expect(_window, findsNothing);
     expect(tester.getSize(find.byKey(const ValueKey('local'))),
         const Size(390, 844));
@@ -247,8 +262,7 @@ void main() {
     await hide(tester);
     expect(opacity(tester), 0);
     final warning = find.text('校验码未收到，无法核对');
-    expect(
-        find.ancestor(of: warning, matching: find.byType(AnimatedOpacity)),
+    expect(find.ancestor(of: warning, matching: find.byType(AnimatedOpacity)),
         findsNothing);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(300, 300));
