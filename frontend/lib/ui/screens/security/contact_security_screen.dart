@@ -13,7 +13,8 @@ import '../../../utils/dialogs.dart';
 import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import 'safety_scan_screen.dart';
 
@@ -272,203 +273,198 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
     final shown = _shown;
 
     return Scaffold(
-      appBar: AppBar(title: Text(text.t('safety_title'))),
-      body: AppSkin.background(
-        child: SafeArea(
-          child: shown == null
-              ? const Center(child: CircularProgressIndicator())
-              : Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: Container(
-                      constraints: const BoxConstraints(maxWidth: 460),
-                      padding: const EdgeInsets.all(20),
-                      decoration: AppSkin.panelDecoration(context),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: _signal.identityReadOnly
-                            ? _buildNotice(theme, text, 'safety_read_only')
-                            : _stale
-                                ? _buildNotice(
-                                    theme, text, 'safety_changed_again',
-                                    action: FilledButton(
-                                      onPressed: _recheck,
-                                      child: Text(text.t('safety_recheck')),
-                                    ))
-                                : _buildContent(theme, text, shown),
-                      ),
-                    ),
-                  ),
-                ),
-        ),
-      ),
+      backgroundColor: SettingsColors.background(context),
+      appBar: SettingsAppBar(title: text.t('safety_title')),
+      body: shown == null
+          ? const Center(child: CircularProgressIndicator())
+          : SettingsPanel(
+              children: _signal.identityReadOnly
+                  ? _buildNotice(text, 'safety_read_only')
+                  : _stale
+                      ? _buildNotice(text, 'safety_changed_again',
+                          action: SettingsPrimaryButton(
+                            label: text.t('safety_recheck'),
+                            onPressed: _recheck,
+                          ))
+                      : _buildContent(theme, text, shown),
+            ),
     );
   }
 
   /// 不能显示安全码时的整页说明。
-  List<Widget> _buildNotice(ThemeData theme, AppText text, String body,
-          {Widget? action}) =>
-      [
-        Icon(Icons.gpp_maybe_outlined,
-            size: 40, color: theme.colorScheme.error),
-        const SizedBox(height: 10),
-        Text(widget.contactName,
-            textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
-        const SizedBox(height: 14),
-        Text(text.t(body), style: theme.textTheme.bodyMedium),
-        if (action != null) ...[const SizedBox(height: 18), action],
+  List<Widget> _buildNotice(AppText text, String body, {Widget? action}) => [
+        SettingsHero(
+          icon: Icons.gpp_maybe_rounded,
+          color: SettingsIconColors.danger,
+          title: widget.contactName,
+        ),
+        SettingsTextCard(text.t(body)),
+        if (action != null) ...[const SizedBox(height: 22), action],
       ];
 
   List<Widget> _buildContent(ThemeData theme, AppText text, _Shown shown) {
     final status = shown.state.status;
     final colors = theme.colorScheme;
-    final (icon, color, body) = switch (status) {
+    // 图标和颜色只看记录的状态
+    final (icon, color, statusColor, body) = switch (status) {
       ContactKeyStatus.verified => (
-          Icons.verified_user_outlined,
+          Icons.verified_user_rounded,
+          SettingsIconColors.green,
           colors.primary,
           'safety_verified_body'
         ),
       ContactKeyStatus.changed => (
-          Icons.gpp_maybe_outlined,
+          Icons.gpp_maybe_rounded,
+          SettingsIconColors.danger,
           colors.error,
           shown.state.conflictsWithOtherDevice
               ? 'md_record_conflict'
               : 'safety_changed_body'
         ),
       ContactKeyStatus.unreadable => (
-          Icons.gpp_bad_outlined,
+          Icons.gpp_bad_rounded,
+          SettingsIconColors.danger,
           colors.error,
           'safety_unreadable_body'
         ),
       ContactKeyStatus.unverified => (
-          Icons.shield_outlined,
+          Icons.shield_rounded,
+          SettingsIconColors.grey,
           colors.onSurfaceVariant,
           'safety_unverified_body'
         ),
       ContactKeyStatus.unknown => (
-          Icons.shield_outlined,
+          Icons.shield_rounded,
+          SettingsIconColors.grey,
           colors.onSurfaceVariant,
           'safety_unknown_body'
         ),
     };
-    final hint = theme.textTheme.bodyMedium
-        ?.copyWith(color: colors.onSurfaceVariant);
+    final hint =
+        TextStyle(fontSize: 15, height: 1.5, color: colors.onSurface);
     final key = shown.key;
     final digits = shown.digits;
 
     return [
-      Icon(icon, size: 40, color: color),
-      const SizedBox(height: 10),
-      Text(widget.contactName,
-          textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
-      const SizedBox(height: 2),
-      Text(contactKeyStatusText(status, text),
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(color: color)),
-      const SizedBox(height: 14),
-      Text(text.t(body).replaceAll('{name}', widget.contactName), style: hint),
-      if ((status == ContactKeyStatus.unverified ||
-              status == ContactKeyStatus.verified) &&
-          shown.state.record!.changeSeen) ...[
-        const SizedBox(height: 10),
-        Text(text.t('safety_change_seen'),
-            style: hint?.copyWith(color: colors.error)),
-        // 未验证的要核对安全码才能清除
-        if (status == ContactKeyStatus.verified && key != null)
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
-              onPressed: _busy ? null : () => _dismissChangeSeen(key),
-              child: Text(text.t('safety_change_dismiss')),
-            ),
-          ),
-      ],
-      if (shown.localKey != null) ...[
-        const SizedBox(height: 10),
-        Text(_named('md_record_conflict_choose'), style: hint),
-      ],
-      if (_offline && key != null) ...[
-        const SizedBox(height: 10),
-        Text(text.t('safety_offline'), style: hint),
-      ],
+      SettingsHero(
+        icon: icon,
+        color: color,
+        title: widget.contactName,
+        subtitle: contactKeyStatusText(status, text),
+        subtitleColor: statusColor,
+      ),
+      SettingsCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(text.t(body).replaceAll('{name}', widget.contactName),
+                style: hint),
+            if ((status == ContactKeyStatus.unverified ||
+                    status == ContactKeyStatus.verified) &&
+                shown.state.record!.changeSeen) ...[
+              const SizedBox(height: 10),
+              Text(text.t('safety_change_seen'),
+                  style: hint.copyWith(color: colors.error)),
+              // 未验证的要核对安全码才能清除
+              if (status == ContactKeyStatus.verified && key != null)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    onPressed: _busy ? null : () => _dismissChangeSeen(key),
+                    child: Text(text.t('safety_change_dismiss')),
+                  ),
+                ),
+            ],
+            if (shown.localKey != null) ...[
+              const SizedBox(height: 10),
+              Text(_named('md_record_conflict_choose'), style: hint),
+            ],
+            if (_offline && key != null) ...[
+              const SizedBox(height: 10),
+              Text(text.t('safety_offline'),
+                  style: hint.copyWith(color: colors.onSurfaceVariant)),
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 22),
       if (digits != null) ...[
-        const SizedBox(height: 18),
-        if (shown.localKey != null)
-          Text(text.t('md_record_other_key'),
-              textAlign: TextAlign.center, style: theme.textTheme.titleSmall),
-        _SafetyDigits(digits),
+        if (shown.localKey != null) _cardLabel(text.t('md_record_other_key')),
+        SettingsCard(child: _SafetyDigits(digits)),
+        const SizedBox(height: 14),
       ],
-      const SizedBox(height: 18),
       if (_busy)
-        const Center(
-          child: SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 14),
+          child: Center(
+            child: SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
           ),
         ),
       ...switch (status) {
         ContactKeyStatus.changed => [
             if (digits != null)
-              FilledButton(
-                onPressed: _busy ? null : () => _confirmChange(key!),
-                child: Text(text.t(shown.localKey != null
+              SettingsPrimaryButton(
+                label: text.t(shown.localKey != null
                     ? 'md_record_use_other'
-                    : 'safety_confirm_change')),
+                    : 'safety_confirm_change'),
+                onPressed: _busy ? null : () => _confirmChange(key!),
               ),
             if (shown.localDigits != null) ...[
               const SizedBox(height: 28),
-              Text(text.t('md_record_local_key'),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleSmall),
-              _SafetyDigits(shown.localDigits!),
-              const SizedBox(height: 18),
-              FilledButton(
-                onPressed: _busy
-                    ? null
-                    : () => _keepLocal(shown.localKey!, key!),
-                child: Text(text.t('md_record_keep_local')),
+              _cardLabel(text.t('md_record_local_key')),
+              SettingsCard(child: _SafetyDigits(shown.localDigits!)),
+              const SizedBox(height: 14),
+              SettingsPrimaryButton(
+                label: text.t('md_record_keep_local'),
+                onPressed:
+                    _busy ? null : () => _keepLocal(shown.localKey!, key!),
               ),
             ],
           ],
         ContactKeyStatus.unreadable => [
-            FilledButton(
+            SettingsPrimaryButton(
+              label: text.t('safety_rebuild'),
               onPressed: _busy
                   ? null
                   : () => _run(
                       () => _keys.rebuildUnreadableRecord(widget.contactId),
                       ''),
-              child: Text(text.t('safety_rebuild')),
             ),
           ],
         ContactKeyStatus.unknown => [
-            OutlinedButton(
+            SettingsSecondaryButton(
+              label: text.t('retry'),
               onPressed: _busy ? null : _refresh,
-              child: Text(text.t('retry')),
             ),
           ],
         ContactKeyStatus.verified || ContactKeyStatus.unverified => [
             if (digits != null) ...[
               if (status == ContactKeyStatus.unverified) ...[
-                FilledButton(
+                SettingsPrimaryButton(
+                  label: text.t('safety_mark_verified'),
                   onPressed: _busy ? null : () => _markVerified(key!),
-                  child: Text(text.t('safety_mark_verified')),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
               ],
               if (DesktopCaps.scan)
-                OutlinedButton.icon(
+                SettingsSecondaryButton(
+                  icon: Icons.qr_code_scanner_rounded,
+                  label: text.t('safety_scan'),
                   onPressed: _busy ? null : () => _scan(shown),
-                  icon: const Icon(Icons.qr_code_scanner, size: 18),
-                  label: Text(text.t('safety_scan')),
                 ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 22),
               // 二维码固定白底黑码，任何皮肤下都能被扫
               Center(
                 child: Container(
-                  width: 200,
-                  color: Colors.white,
-                  padding: const EdgeInsets.all(12),
+                  width: 220,
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
                   child: QrImageView(
                     data: encodeSafetyQr(shown.me!, shown.contact!),
                     backgroundColor: Colors.white,
@@ -476,20 +472,31 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
                 text
                     .t('safety_qr_hint')
                     .replaceAll('{name}', widget.contactName),
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: colors.onSurfaceVariant),
+                style: TextStyle(
+                    fontSize: 13,
+                    height: 1.35,
+                    color: colors.onSurfaceVariant),
               ),
             ],
           ],
       },
     ];
   }
+
+  /// 卡片上方的小标题，与 [SettingsGroup] 的一致。
+  Widget _cardLabel(String label) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+      );
 }
 
 /// 60 位数字，每 5 位一组，3 列 4 行，方便逐组对照。

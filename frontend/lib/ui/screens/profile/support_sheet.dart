@@ -8,6 +8,8 @@ import '../../../utils/debug_log_buffer.dart';
 import '../../../utils/dialogs.dart';
 import '../../../utils/exceptions.dart';
 import '../../i18n/app_text.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 
 /// 设置页的「支持一下」：选金额、付款。
@@ -69,62 +71,62 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
             const Color(0xFF0D4FD8),
             sliderT,
           )!;
-          final amountBadgeColor = Color.lerp(
-            const Color(0xFF2A8DFF),
-            const Color(0xFFFF3B30),
-            sliderT,
-          )!;
           final moodIcon = _supportMoodIcon(amount);
           final moodColor = _supportMoodColor(amount);
 
-          return SafeArea(
-            child: Container(
-              margin: const EdgeInsets.all(12),
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
+          final cs = Theme.of(context).colorScheme;
+          final muted = TextStyle(
+              fontSize: 13, height: 1.35, color: cs.onSurfaceVariant);
+
+          return Container(
+            decoration: BoxDecoration(
+              color: SettingsColors.background(context),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      const SizedBox(width: 40),
                       Expanded(
                         child: Text(
                           text.t('support_title'),
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
-                              ?.copyWith(fontWeight: FontWeight.w700),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurface),
                         ),
                       ),
                       IconButton(
                         onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    text.t('support_subtitle'),
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        tooltip: MaterialLocalizations.of(context)
+                            .closeButtonTooltip,
+                        style: IconButton.styleFrom(
+                          backgroundColor: SettingsColors.card(context),
+                          foregroundColor: cs.onSurfaceVariant,
+                          fixedSize: const Size.square(40),
                         ),
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      color: Theme.of(context)
-                          .colorScheme
-                          .primary
-                          .withValues(alpha: 0.08),
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Text(
+                      text.t('support_subtitle'),
+                      textAlign: TextAlign.center,
+                      style: muted.copyWith(fontSize: 15),
                     ),
-                    child: Row(
-                      children: [
+                    const SizedBox(height: 18),
+                    SettingsCard(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
+                      child: Row(children: [
                         // 与资料页头像同一组件：相对路径要补成完整地址，裸 NetworkImage 加载不出来
                         SkinAvatar(
                           seed: profile.username,
@@ -135,7 +137,7 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
                           avatarUrl: profile.avatarUrl,
                           circle: true,
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 14),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,38 +146,17 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
                                 '@${profile.username}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                    color: cs.onSurface),
                               ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  AnimatedContainer(
-                                    duration: const Duration(milliseconds: 180),
-                                    curve: Curves.easeOut,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: amountBadgeColor,
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      '\$${amount.toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      '$levelText · $levelName',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(height: 2),
+                              Text(
+                                '$levelText · $levelName',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: muted,
                               ),
                             ],
                           ),
@@ -183,70 +164,77 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
                         const SizedBox(width: 8),
                         AnimatedSwitcher(
                           duration: const Duration(milliseconds: 220),
-                          transitionBuilder: (child, animation) {
-                            return ScaleTransition(
-                                scale: animation, child: child);
-                          },
+                          transitionBuilder: (child, animation) =>
+                              ScaleTransition(scale: animation, child: child),
                           child: Icon(
                             moodIcon,
                             key: ValueKey<IconData>(moodIcon),
-                            size: 21,
+                            size: 28,
                             color: moodColor,
                           ),
                         ),
-                      ],
+                      ]),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(text.t('support_drag_amount')),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: sliderColor,
-                      inactiveTrackColor: sliderColor.withValues(alpha: 0.2),
-                      thumbColor: sliderColor,
-                      overlayColor: sliderColor.withValues(alpha: 0.2),
-                      activeTickMarkColor: sliderColor,
-                      inactiveTickMarkColor:
-                          sliderColor.withValues(alpha: 0.35),
-                    ),
-                    child: Slider(
-                      value: amountIndex.toDouble(),
-                      min: 0,
-                      max: (_supportAmounts.length - 1).toDouble(),
-                      divisions: _supportAmounts.length - 1,
-                      label: amount.toStringAsFixed(0),
-                      onChanged: (value) {
-                        final nextAmount = _supportAmounts[value.round()];
-                        setSheetState(() => amount = nextAmount);
-                      },
-                    ),
-                  ),
-                  Text(
-                    isIos
-                        ? text.t('support_payment_ios')
-                        : text.t('support_payment_android'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    const SizedBox(height: 14),
+                    SettingsCard(
+                      padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+                      child: Column(children: [
+                        Text(
+                          '\$${amount.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            fontSize: 36,
+                            fontWeight: FontWeight.w700,
+                            color: sliderColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                  ),
-                  const SizedBox(height: 14),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: sliderColor,
-                        foregroundColor: Colors.white,
+                        const SizedBox(height: 2),
+                        Text(text.t('support_drag_amount'), style: muted),
+                        SliderTheme(
+                          data: SliderTheme.of(context).copyWith(
+                            activeTrackColor: sliderColor,
+                            inactiveTrackColor:
+                                sliderColor.withValues(alpha: 0.2),
+                            thumbColor: sliderColor,
+                            overlayColor: sliderColor.withValues(alpha: 0.2),
+                            activeTickMarkColor: sliderColor,
+                            inactiveTickMarkColor:
+                                sliderColor.withValues(alpha: 0.35),
+                          ),
+                          child: Slider(
+                            value: amountIndex.toDouble(),
+                            min: 0,
+                            max: (_supportAmounts.length - 1).toDouble(),
+                            divisions: _supportAmounts.length - 1,
+                            label: amount.toStringAsFixed(0),
+                            onChanged: (value) {
+                              final nextAmount = _supportAmounts[value.round()];
+                              setSheetState(() => amount = nextAmount);
+                            },
+                          ),
+                        ),
+                      ]),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 7, 16, 18),
+                      child: Text(
+                        isIos
+                            ? text.t('support_payment_ios')
+                            : text.t('support_payment_android'),
+                        style: muted,
                       ),
+                    ),
+                    SettingsPrimaryButton(
+                      label: text.t('support_pay_now'),
                       onPressed: () => _onSupportPay(
                         amount,
                         isIos,
                         text,
                         sheetContext: context,
                       ),
-                      child: Text(text.t('support_pay_now')),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );

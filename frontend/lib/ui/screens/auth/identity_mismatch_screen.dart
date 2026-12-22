@@ -6,7 +6,8 @@ import '../../../services/websocket_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import 'key_gate_screen.dart';
 
 /// 说明页：账号的身份已在其他设备上重置，本机的钥不再是服务器当前的钥。
@@ -71,85 +72,40 @@ class _IdentityMismatchScreenState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
     return PopScope(
       canPop: !_isLoading,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(text.t('migration_prompt_title')),
-          automaticallyImplyLeading: false,
-          actions: [
-            TextButton(
-              onPressed:
-                  _isLoading ? null : () => logoutFromKeyGate(context, ref),
-              child: Text(text.t('logout')),
-            ),
-          ],
+        backgroundColor: SettingsColors.background(context),
+        appBar: SettingsGateAppBar(
+          title: text.t('migration_prompt_title'),
+          actionLabel: text.t('logout'),
+          onAction: _isLoading ? null : () => logoutFromKeyGate(context, ref),
         ),
-        body: AppSkin.background(
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppSkin.panelDecoration(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(Icons.gpp_maybe_outlined,
-                          size: 44, color: theme.colorScheme.error),
-                      const SizedBox(height: 14),
-                      Text(
-                        text.t('identity_mismatch_heading'),
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        text.t('identity_mismatch_body'),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (_errorMessage != null) ...[
-                        const SizedBox(height: 16),
-                        KeyGateErrorBox(_errorMessage!),
-                      ],
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: _isLoading ? null : _continue,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(text.t('identity_mismatch_continue')),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: _isLoading ? null : _viewHistory,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: Text(text.t('identity_mismatch_view_history')),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+        body: SettingsPanel(children: [
+          SettingsHero(
+            icon: Icons.gpp_maybe_rounded,
+            color: SettingsIconColors.danger,
+            title: text.t('identity_mismatch_heading'),
           ),
-        ),
+          SettingsTextCard(text.t('identity_mismatch_body')),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 14),
+            KeyGateErrorBox(_errorMessage!),
+          ],
+          const SizedBox(height: 22),
+          SettingsPrimaryButton(
+            label: text.t('identity_mismatch_continue'),
+            loading: _isLoading,
+            onPressed: _continue,
+          ),
+          const SizedBox(height: 10),
+          SettingsSecondaryButton(
+            label: text.t('identity_mismatch_view_history'),
+            onPressed: _isLoading ? null : _viewHistory,
+          ),
+        ]),
       ),
     );
   }

@@ -7,8 +7,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../services/pairing/pairing_sender.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
-import 'pairing_request_screen.dart';
 
 /// 旧设备一侧：警告 → 扫码 → 确认 → 显示配对码（规格 6.5 的 O）。
 ///
@@ -80,8 +81,9 @@ class _PairingAuthorizeScreenState
   Widget build(BuildContext context) {
     final text = AppText(ref.watch(appLanguageProvider));
     return Scaffold(
-      appBar: AppBar(title: Text(text.t('md_auth_entry'))),
-      body: PairingPanel(children: _content(text)),
+      backgroundColor: SettingsColors.background(context),
+      appBar: SettingsAppBar(title: text.t('md_auth_entry')),
+      body: SettingsPanel(children: _content(text)),
     );
   }
 
@@ -100,16 +102,19 @@ class _PairingAuthorizeScreenState
       PairingSenderStage.waiting => [
           const Center(child: CircularProgressIndicator()),
           const SizedBox(height: 16),
-          Text(text.t('md_auth_waiting'), textAlign: TextAlign.center),
+          _hint(text.t('md_auth_waiting')),
         ],
       PairingSenderStage.showingCode => _buildCode(text),
       PairingSenderStage.done => [
-          Icon(Icons.check_circle_outline,
-              size: 44, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 14),
-          Text(text.t('md_auth_done'), textAlign: TextAlign.center),
-          const SizedBox(height: 20),
-          _button(text.t('confirm'), () => Navigator.of(context).pop()),
+          SettingsHero(
+            icon: Icons.check_rounded,
+            color: SettingsIconColors.green,
+            title: text.t('md_auth_done'),
+          ),
+          SettingsPrimaryButton(
+            label: text.t('confirm'),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
         ],
       PairingSenderStage.unconfirmed => _buildFailed(text, 'md_auth_unconfirmed'),
       PairingSenderStage.failed =>
@@ -118,25 +123,26 @@ class _PairingAuthorizeScreenState
   }
 
   List<Widget> _buildWarning(AppText text) => [
-        Icon(Icons.warning_amber_rounded,
-            size: 44, color: Theme.of(context).colorScheme.error),
-        const SizedBox(height: 14),
-        Text(text.t('md_auth_warning_title'),
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 12),
-        Text(text.t('md_auth_warning_body')),
-        const SizedBox(height: 20),
-        _button(text.t('md_auth_warning_continue'), _acceptWarning),
+        SettingsHero(
+          icon: Icons.priority_high_rounded,
+          color: SettingsIconColors.orange,
+          title: text.t('md_auth_warning_title'),
+        ),
+        SettingsTextCard(text.t('md_auth_warning_body')),
+        const SizedBox(height: 22),
+        SettingsPrimaryButton(
+          label: text.t('md_auth_warning_continue'),
+          onPressed: _acceptWarning,
+        ),
       ];
 
   List<Widget> _buildScan(AppText text) => [
-        Text(text.t('md_auth_scan_hint'), textAlign: TextAlign.center),
+        _hint(text.t('md_auth_scan_hint')),
         const SizedBox(height: 16),
         AspectRatio(
           aspectRatio: 1,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(24),
             child: widget.scanner ??
                 MobileScanner(
                   controller: _scanner ??= MobileScannerController(
@@ -175,33 +181,49 @@ class _PairingAuthorizeScreenState
         .replaceAll('{type}', type.isEmpty ? '?' : type)
         .replaceAll('{name}', name.isEmpty ? text.t('md_list_unnamed') : name);
     return [
-      Text(peer,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 12),
-      Text(text.t('md_auth_warning_body')),
-      const SizedBox(height: 20),
-      _button(text.t('md_auth_confirm'), _sender.authorize),
-      const SizedBox(height: 8),
-      TextButton(
+      SettingsHero(
+        icon: switch (type) {
+          'iOS' => Icons.phone_iphone_rounded,
+          'Android' => Icons.phone_android_rounded,
+          'macOS' => Icons.laptop_mac_rounded,
+          'Windows' => Icons.desktop_windows_rounded,
+          _ => Icons.devices_other_rounded,
+        },
+        color: SettingsIconColors.blue,
+        title: peer,
+      ),
+      SettingsTextCard(text.t('md_auth_warning_body')),
+      const SizedBox(height: 22),
+      SettingsPrimaryButton(
+          label: text.t('md_auth_confirm'), onPressed: _sender.authorize),
+      const SizedBox(height: 10),
+      SettingsSecondaryButton(
+        label: text.t('cancel'),
         onPressed: () => Navigator.of(context).pop(),
-        child: Text(text.t('cancel')),
       ),
     ];
   }
 
   List<Widget> _buildCode(AppText text) => [
-        Text(text.t('md_auth_code_hint'), textAlign: TextAlign.center),
-        const SizedBox(height: 16),
-        // 不能选中复制：只该由用户看着输到另一台设备上
-        SelectionContainer.disabled(
-          child: Text(
-            _sender.shortCode ?? '',
-            textAlign: TextAlign.center,
-            style: Theme.of(context)
-                .textTheme
-                .displaySmall
-                ?.copyWith(letterSpacing: 8),
+        _hint(text.t('md_auth_code_hint')),
+        const SizedBox(height: 18),
+        SettingsCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 26),
+          // 不能选中复制：只该由用户看着输到另一台设备上
+          child: SelectionContainer.disabled(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _sender.shortCode ?? '',
+                style: TextStyle(
+                  fontSize: 44,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 10,
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
           ),
         ),
       ];
@@ -209,13 +231,16 @@ class _PairingAuthorizeScreenState
   List<Widget> _buildFailed(AppText text, String key) => [
         KeyGateErrorBox(text.t(key)),
         const SizedBox(height: 20),
-        _button(text.t('md_pair_restart'), _sender.restart),
+        SettingsPrimaryButton(
+            label: text.t('md_pair_restart'), onPressed: _sender.restart),
       ];
 
-  Widget _button(String label, VoidCallback onPressed) => ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 16)),
-        child: Text(label),
+  Widget _hint(String message) => Text(
+        message,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+            fontSize: 16,
+            height: 1.45,
+            color: Theme.of(context).colorScheme.onSurface),
       );
 }
