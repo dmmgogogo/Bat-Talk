@@ -521,7 +521,7 @@ void main() {
       await show(tester, chat);
       for (final entry in ['take_photo', 'pick_from_gallery', 'attach_file',
           'voice_call']) {
-        await tester.tap(find.byIcon(Icons.add_rounded));
+        await tester.tap(find.byIcon(Icons.attach_file_rounded));
         await settle(tester);
         await tester.tap(find.text(t.t(entry)));
         await settle(tester);
@@ -554,7 +554,7 @@ void main() {
         });
         DebugLogBuffer.instance.clear();
         await show(tester, chat);
-        await tester.tap(find.byIcon(Icons.add_rounded));
+        await tester.tap(find.byIcon(Icons.attach_file_rounded));
         await settle(tester);
         await tester.tap(find.text(t.t('attach_file')));
         await settle(tester);

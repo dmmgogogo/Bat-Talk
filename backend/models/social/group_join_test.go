@@ -8,10 +8,10 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
-// 集成测试：验证私有群加入校验（需真实 MySQL，TEST_MYSQL_DSN，未设置则跳过）。
+// 集成测试：建群和成员上限（需真实 MySQL，TEST_MYSQL_DSN，未设置则跳过）。
 //
 //	TEST_MYSQL_DSN='root@tcp(127.0.0.1:3307)/secure_chat_test?charset=utf8mb4&parseTime=true&loc=Local' \
-//	  go test ./models/social/ -run TestGroupJoin
+//	  go test ./models/social/ -run 'TestGroupJoin|TestCreateGroup'
 
 func setupGroupJoinTestDB(t *testing.T) {
 	t.Helper()
@@ -62,58 +62,17 @@ func setupGroupJoinTestDB(t *testing.T) {
 	}
 }
 
-// TestGroupJoin_PrivateRequiresInvite 覆盖控制器 JoinGroup 依赖的模型决策：
-// ① 私有群通过 group_id 直接加入被拒（IsGroupPubliclyJoinable=false）；
-// ② 私有群通过正确邀请码可解析并加入；
-// ③ 公开群通过 group_id 直接加入允许（IsGroupPubliclyJoinable=true）。
-func TestGroupJoin_PrivateRequiresInvite(t *testing.T) {
+// TestCreateGroup_InviteCodeStaysNull 已停用的 invite_code 列有唯一索引，新群必须存 NULL，存空字符串第二个群就建不出来
+func TestCreateGroup_InviteCodeStaysNull(t *testing.T) {
 	setupGroupJoinTestDB(t)
-
-	const owner, joiner = int64(1), int64(2)
-
-	priv, err := CreateGroup(owner, "私有群", "", "", true)
-	if err != nil {
-		t.Fatalf("创建私有群失败: %v", err)
+	for _, private := range []bool{false, false, true} {
+		if _, err := CreateGroup(1, "群", "", "", private); err != nil {
+			t.Fatalf("连续建群失败: %v", err)
+		}
 	}
-	pub, err := CreateGroup(owner, "公开群", "", "", false)
-	if err != nil {
-		t.Fatalf("创建公开群失败: %v", err)
-	}
-
-	// ① 私有群：无邀请码直接加入被拒
-	joinable, err := IsGroupPubliclyJoinable(priv.ID)
-	if err != nil {
-		t.Fatalf("IsGroupPubliclyJoinable(私有群) 出错: %v", err)
-	}
-	if joinable {
-		t.Fatal("私有群不应允许无邀请码通过 group_id 直接加入")
-	}
-
-	// ② 私有群：正确邀请码可解析到群组（授权路径），随后可加入
-	g, err := GetGroupByInviteCode(priv.InviteCode)
-	if err != nil || g == nil || g.ID != priv.ID {
-		t.Fatalf("私有群邀请码应解析到该群: g=%v err=%v", g, err)
-	}
-	if err := AddGroupMember(priv.ID, joiner, RoleMember, ""); err != nil {
-		t.Fatalf("私有群凭邀请码加入应成功: %v", err)
-	}
-	if !IsGroupMember(priv.ID, joiner) {
-		t.Fatal("凭邀请码加入后应为群成员")
-	}
-
-	// ③ 公开群：无邀请码直接加入允许
-	joinable, err = IsGroupPubliclyJoinable(pub.ID)
-	if err != nil {
-		t.Fatalf("IsGroupPubliclyJoinable(公开群) 出错: %v", err)
-	}
-	if !joinable {
-		t.Fatal("公开群应允许无邀请码通过 group_id 直接加入")
-	}
-	if err := AddGroupMember(pub.ID, joiner, RoleMember, ""); err != nil {
-		t.Fatalf("公开群加入应成功: %v", err)
-	}
-	if !IsGroupMember(pub.ID, joiner) {
-		t.Fatal("公开群加入后应为群成员")
+	var n int
+	if err := orm.NewOrm().Raw("SELECT COUNT(*) FROM `groups` WHERE invite_code IS NULL").QueryRow(&n); err != nil || n != 3 {
+		t.Fatalf("invite_code 为 NULL 的群 %d 个，应为 3，err=%v", n, err)
 	}
 }
 

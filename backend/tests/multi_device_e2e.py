@@ -195,7 +195,12 @@ class Suite:
         """群聊、群密钥自包和拒收、群主不能降级"""
         owner, member = self.da[0], self.db[0]
         self.gid = (await call("POST", "/groups/create", owner["token"], {"group_name": "md"}))["group_id"]
-        await call("POST", "/groups/invite", owner["token"], {"group_id": self.gid, "user_ids": [self.b.id]})
+        invite = {"group_id": self.gid, "user_ids": [self.b.id]}
+        await call("POST", "/groups/invite", owner["token"], invite, want=2502)
+        await call("POST", "/groups/join", member["token"], {"group_id": self.gid}, want=2502)
+        await call("POST", "/friends/request", owner["token"], {"friend_id": self.b.id})
+        await call("POST", "/friends/accept", member["token"], {"friend_id": self.a.id})
+        await call("POST", "/groups/invite", owner["token"], invite)
         await asyncio.sleep(0.5)  # 入群通知在后台写入
         r = await call("POST", "/groups/distribute-key", owner["token"], {
             "group_id": self.gid, "key_version": 1,

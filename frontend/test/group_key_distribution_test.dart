@@ -25,6 +25,7 @@ import 'package:bat_talk/ui/screens/auth/identity_mismatch_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
+import 'package:bat_talk/ui/screens/groups/groups_screen.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -929,10 +930,39 @@ void main() {
       await tester.tap(find.byType(SkinAvatar).first);
       await tester.pumpAndSettle();
       expect(find.text(t.t('group_pending_title')), findsOneWidget);
+      expect(find.text(t.t('group_invite')), findsOneWidget);
+      expect(find.textContaining('邀请码'), findsNothing);
       await tester.tap(find.text(t.t('group_security_title')));
       await tester.pumpAndSettle();
+      expect(find.textContaining('成员名单由服务器提供'), findsOneWidget);
+      expect(find.textContaining('自行加入'), findsNothing);
       expect(find.textContaining('旧版本会按服务器名单'), findsOneWidget);
       await close(tester);
+    });
+
+    testWidgets('群列表顶栏只有建群按钮，靠右对齐：两套皮肤，手机和桌面', (tester) async {
+      await tester.runAsync(prepare);
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      for (final theme in [
+        AppSkin.classicBlueTheme(),
+        AppSkin.sonarDarkTheme()
+      ]) {
+        for (final desktop in [false, true]) {
+          DesktopLayout.debugOverride = desktop;
+          await show(tester, const GroupsScreen(), theme: theme, width: 320);
+          expect(tester.takeException(), isNull);
+          expect(find.text('G'), findsWidgets);
+          expect(find.byIcon(Icons.add_link_rounded), findsNothing);
+          final create = find.widgetWithIcon(IconButton, Icons.group_add);
+          expect(create, findsOneWidget);
+          final title = tester.getRect(find.text(t.t('groups_title')));
+          final button = tester.getRect(create);
+          expect(button.right, inInclusiveRange(290, 320));
+          expect(button.left, greaterThanOrEqualTo(title.right));
+          expect((button.center.dy - title.center.dy).abs(), lessThan(2));
+          await close(tester);
+        }
+      }
     });
 
     testWidgets('首页：推来新成员不自动分发', (tester) async {
@@ -1062,7 +1092,7 @@ void main() {
       expect(find.text(t.t('group_key_unavailable')), findsNothing);
 
       DebugLogBuffer.instance.clear();
-      await tester.tap(find.byIcon(Icons.add_rounded));
+      await tester.tap(find.byIcon(Icons.attach_file_rounded));
       await settle(tester);
       expect(find.text(t.t('attach_file')), findsNothing);
 
@@ -1129,7 +1159,7 @@ void main() {
           await show(tester, const GroupChatScreen(groupId: _gid));
           expect(requestCount('/groups/messages/mark-all-read'), readOnly ? 0 : 1);
           if (readOnly) {
-            await tester.tap(find.byIcon(Icons.add_rounded));
+            await tester.tap(find.byIcon(Icons.attach_file_rounded));
             await tester.pump(const Duration(milliseconds: 500));
             expect(find.text(t.t('attach_file')), findsNothing);
             expect(find.text(t.t('identity_read_only')), findsOneWidget);
@@ -1159,7 +1189,7 @@ void main() {
           });
           DebugLogBuffer.instance.clear();
           await show(tester, const GroupChatScreen(groupId: _gid));
-          await tester.tap(find.byIcon(Icons.add_rounded));
+          await tester.tap(find.byIcon(Icons.attach_file_rounded));
           await settle(tester);
           await tester.tap(find.text(t.t('attach_file')));
           await settle(tester);
