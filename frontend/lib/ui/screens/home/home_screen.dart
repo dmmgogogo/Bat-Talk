@@ -11,10 +11,12 @@ import '../auth/identity_mismatch_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../../config/app_config.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/user_provider.dart';
+import '../../../services/desktop_bridge.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/group_key_selfwrap_service.dart';
 import '../../../services/identity_record_sync_service.dart';
@@ -28,6 +30,8 @@ import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
 import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
+import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_shell.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -578,6 +582,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return total;
   }
 
+  /// Dock 角标：私聊加群聊的未读，不含静音的群。手机上是空操作。
+  void _updateDockBadge() =>
+      unawaited(DesktopBridge.setBadge(_totalUnread + _groupTotalUnread));
+
   /// 统计群组总未读数：群列表里的，加上之后推来的，与列表上显示的一致
   void _updateGroupUnread() {
     final unread = {...ref.read(groupUnreadProvider)};
@@ -591,6 +599,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       setState(() {
         _groupTotalUnread = total;
       });
+      _updateDockBadge();
     }
   }
 
@@ -619,6 +628,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         setState(() {
           _totalUnread = total;
         });
+        _updateDockBadge();
       }
     });
   }
@@ -669,6 +679,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           setState(() {
             _totalUnread = total;
           });
+          _updateDockBadge();
         }
       });
     });
@@ -737,7 +748,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ),
           );
 
-    return Scaffold(
+    final home = Scaffold(
       extendBody: true,
       body: ValueListenableBuilder<bool>(
         valueListenable: _signalService.identityMismatchNotifier,
@@ -893,6 +904,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           ),
         ),
       ),
+    );
+    if (!DesktopLayout.enabled) return home;
+    return DesktopShell(
+      master: home,
+      currentTab: DesktopTab.values[_currentIndex],
+      onSelectTab: (tab) => _selectTab(tab.index),
     );
   }
 }

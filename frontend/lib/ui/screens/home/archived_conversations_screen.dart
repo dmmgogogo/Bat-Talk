@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/exceptions.dart';
 import '../../../models/conversation_model.dart';
 import '../../../providers/message_provider.dart';
+import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -50,15 +52,14 @@ class _ArchivedConversationsScreenState
   }
 
   void _openChat(Conversation conversation) {
-    Navigator.push(
+    openChatRoute(
       context,
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
-          conversationId: conversation.id,
-          contactId: conversation.contactUserId,
-          contactName: conversation.contactDisplayName,
-          contactAvatar: conversation.contactAvatar,
-        ),
+      target: DetailTarget.chat(conversation.contactUserId),
+      builder: (_) => ChatScreen(
+        conversationId: conversation.id,
+        contactId: conversation.contactUserId,
+        contactName: conversation.contactDisplayName,
+        contactAvatar: conversation.contactAvatar,
       ),
     );
   }
@@ -99,7 +100,7 @@ class _ArchivedConversationsScreenState
               itemBuilder: (context, index) {
                 final conversation = archived[index];
                 final name = conversation.contactDisplayName;
-                return ListTile(
+                final row = ListTile(
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                   leading: SkinAvatar(
@@ -153,6 +154,10 @@ class _ArchivedConversationsScreenState
                     ],
                   ),
                   onTap: () => _openChat(conversation),
+                );
+                return desktopRow(
+                  target: DetailTarget.chat(conversation.contactUserId),
+                  child: row,
                 );
               },
             );

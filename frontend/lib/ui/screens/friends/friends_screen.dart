@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
@@ -9,6 +10,9 @@ import '../../../utils/dialogs.dart';
 import '../../../utils/last_seen.dart';
 import '../security/contact_security_screen.dart';
 import '../chat/chat_screen.dart';
+import '../../desktop/adaptive_sheet.dart';
+import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -232,10 +236,15 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                           blockedFriends.isEmpty) ||
                       entry.key != acceptedFriends.length - 1 ||
                       blockedFriends.isNotEmpty;
-                  return sonar
-                      ? _sonarFriendTile(entry.value, text,
-                          showDivider: showDivider)
-                      : _buildFriendTile(entry.value, showDivider: showDivider);
+                  return desktopRow(
+                    onMenu: (anchor) => _sonarFriendActionsSheet(
+                        entry.value, text, anchor: anchor),
+                    child: sonar
+                        ? _sonarFriendTile(entry.value, text,
+                            showDivider: showDivider)
+                        : _buildFriendTile(entry.value,
+                            showDivider: showDivider),
+                  );
                 },
               ),
               if (blockedFriends.isNotEmpty) ...[
@@ -430,18 +439,17 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               }
             });
 
-            Navigator.push(
+            openChatRoute(
               context,
-              MaterialPageRoute(
-                builder: (context) => ChatScreen(
-                  conversationId: conversationId,
-                  contactId: friend.userId,
-                  contactName: friend.displayName,
-                  contactAvatar:
-                      (friend.avatar != null && friend.avatar!.isNotEmpty)
-                          ? friend.avatar
-                          : null,
-                ),
+              target: DetailTarget.chat(friend.userId),
+              builder: (context) => ChatScreen(
+                conversationId: conversationId,
+                contactId: friend.userId,
+                contactName: friend.displayName,
+                contactAvatar:
+                    (friend.avatar != null && friend.avatar!.isNotEmpty)
+                        ? friend.avatar
+                        : null,
               ),
             );
           },
@@ -762,9 +770,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         0;
     final requestCount =
         ref.watch(pendingRequestsProvider).valueOrNull?.length ?? 0;
+    final side = DesktopLayout.enabled ? 16.0 : 24.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-          24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+          side, MediaQuery.paddingOf(context).top + 10, side, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -774,9 +783,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                 child: Text(
                   text.t('friends_title'),
                   style: TextStyle(
-                    fontSize: 32,
+                    fontSize: DesktopLayout.enabled ? 22 : 32,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: -0.9,
+                    letterSpacing: DesktopLayout.enabled ? -0.3 : -0.9,
                     color: cs.onSurface,
                   ),
                 ),
@@ -871,7 +880,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
   Widget _sonarDivider() => Divider(
         height: 1,
-        thickness: 1,
+        thickness: DesktopLayout.enabled ? 0.5 : 1,
+        indent: DesktopLayout.enabled ? 66 : null,
         color: Theme.of(context).dividerColor,
       );
 
@@ -891,25 +901,27 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       }
     });
 
-    Navigator.push(
+    openChatRoute(
       context,
-      MaterialPageRoute(
-        builder: (context) => ChatScreen(
-          conversationId: conversationId,
-          contactId: friend.userId,
-          contactName: friend.displayName,
-          contactAvatar: (friend.avatar != null && friend.avatar!.isNotEmpty)
-              ? friend.avatar
-              : null,
-        ),
+      target: DetailTarget.chat(friend.userId),
+      builder: (context) => ChatScreen(
+        conversationId: conversationId,
+        contactId: friend.userId,
+        contactName: friend.displayName,
+        contactAvatar: (friend.avatar != null && friend.avatar!.isNotEmpty)
+            ? friend.avatar
+            : null,
       ),
     );
   }
 
   /// sonar 好友行动作表：安全码 / 删除 / 屏蔽（复用 _handleFriendAction）。
-  void _sonarFriendActionsSheet(Friend friend, AppText text) {
-    showModalBottomSheet(
+  /// 长按、「更多」按钮和桌面右键共用，[anchor] 是右键位置。
+  void _sonarFriendActionsSheet(Friend friend, AppText text,
+      {Offset? anchor}) {
+    showAdaptiveSheet(
       context: context,
+      anchor: anchor,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -965,7 +977,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           onTap: () => _openChatWithFriend(friend),
           onLongPress: () => _sonarFriendActionsSheet(friend, text),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            padding: DesktopLayout.enabled
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                : const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: Row(
               children: [
                 SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: friend.avatar),
@@ -1069,7 +1083,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         Opacity(
           opacity: 0.5,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            padding: DesktopLayout.enabled
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                : const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
             child: Row(
               children: [
                 SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: friend.avatar),
@@ -1354,6 +1370,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     );
   }
 
+  /// 关掉 showLoadingDialog 的等待框。它在根导航上，桌面的 context 在左栏导航里。
+  void _closeLoading() => Navigator.of(context, rootNavigator: true).pop();
+
   /// 重新发送好友请求（被拒绝后）
   Future<void> _resendFriendRequest(Friend friend) async {
     try {
@@ -1365,12 +1384,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       await ref.read(pendingRequestsProvider.notifier).refresh();
 
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showSnackBar(context, '已重新发送好友请求');
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showErrorDialog(context, '发送失败', e.toString());
       }
     }
@@ -1386,13 +1405,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       await ref.read(pendingRequestsProvider.notifier).refresh();
 
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showSnackBar(context, text.t('friends_accept_success'));
         _tabController.animateTo(0); // 切换到好友列表
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showErrorDialog(context, text.t('friends_action_failed'), e.toString());
       }
     }
@@ -1408,12 +1427,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       await ref.read(pendingRequestsProvider.notifier).refresh();
 
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showSnackBar(context, text.t('friends_reject_success'));
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showErrorDialog(context, text.t('friends_action_failed'), e.toString());
       }
     }
@@ -1459,12 +1478,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               .read(friendListProvider.notifier)
               .deleteFriend(friend.userId);
           if (mounted) {
-            Navigator.pop(context);
+            _closeLoading();
             showSnackBar(context, text.t('friends_delete_success'));
           }
         } catch (e) {
           if (mounted) {
-            Navigator.pop(context);
+            _closeLoading();
             showErrorDialog(
                 context, text.t('friends_delete_failed'), e.toString());
           }
@@ -1500,12 +1519,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               .read(friendListProvider.notifier)
               .blockFriend(friend.userId);
           if (mounted) {
-            Navigator.pop(context);
+            _closeLoading();
             showSnackBar(context, text.t('friends_block_success'));
           }
         } catch (e) {
           if (mounted) {
-            Navigator.pop(context);
+            _closeLoading();
             showErrorDialog(
                 context, text.t('friends_block_failed'), e.toString());
           }
