@@ -10,6 +10,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/auth/key_gate_screen.dart';
+import 'ui/screens/auth/set_password_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/theme/app_skin.dart';
@@ -137,6 +138,8 @@ class _PushTapRouter {
     if (token == null || token.toString().isEmpty) return false;
     // 本机身份钥未就绪（停在迁移询问页）：不进聊天页、不连 WS
     if (!SignalProtocolService().isIdentityKeyReady) return false;
+    // 没有密码的老账号要先设密码
+    if (AuthService().passwordSetupPending) return false;
 
     final type = payload['type']?.toString();
 
@@ -492,6 +495,7 @@ class AuthCheck extends StatefulWidget {
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
   KeyGateResult _keyGate = KeyGateResult.ready;
+  bool _mustSetPassword = false;
   UpdateStatus _update = const UpdateStatus();
 
   @override
@@ -539,8 +543,15 @@ class _AuthCheckState extends State<AuthCheck> {
       }
       logger.i('加密服务初始化完成: user=$userId, gate=${_keyGate.name}');
     }
-    final bool keyReady = isLoggedIn &&
+    // 没有密码的老账号先设密码再进首页。停在闸门页时由 leaveKeyGate 处理
+    if (isLoggedIn &&
         _keyGate == KeyGateResult.ready &&
+        AuthService().isLoggedIn()) {
+      _mustSetPassword = await AuthService().mustSetPassword();
+    }
+    final bool canEnterHome = isLoggedIn &&
+        _keyGate == KeyGateResult.ready &&
+        !_mustSetPassword &&
         AuthService().isLoggedIn();
 
     // 保证启动动画有最短展示时长（但首次密钥生成已经很慢，只在快速路径时补齐）
@@ -566,7 +577,7 @@ class _AuthCheckState extends State<AuthCheck> {
     }
     UpdateCoordinator.instance.start();
 
-    if (keyReady) {
+    if (canEnterHome) {
       // 冷启动场景：用户点击通知启动 App
       _pushTapRouter.consumeInitialTap();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -575,17 +586,11 @@ class _AuthCheckState extends State<AuthCheck> {
     }
 
     // ── 阶段2：延迟初始化（UI 已显示，后台完成网络连接） ──
-    // 停在询问页、说明页、重置页时不连 WS，处理完由对应页面启动
-    if (keyReady) {
+    // 停在询问页、说明页、重置页、设置密码页时不连 WS，处理完由对应页面启动
+    if (canEnterHome) {
       // 使用 addPostFrameCallback 确保首帧已渲染
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _initializeNetworkServices(logger);
-        // 只刷新本地「是否已设密码」缓存，不强制跳转（老账号可继续只凭手机号登录）；
-        // 「我的 → 密码」靠这个缓存决定要不要填旧密码。失败静默，下次启动再刷。
-        AuthService().refreshHasPassword().catchError((Object e) {
-          logger.w('刷新密码设置状态失败: $e');
-          return true;
-        });
       });
     }
 
@@ -644,7 +649,10 @@ class _AuthCheckState extends State<AuthCheck> {
 
     // 如果有 token，进入主页（身份钥要先处理时进对应页面），否则进入登录页
     if (token != null && token.isNotEmpty) {
-      return keyGateScreen(_keyGate) ?? const HomeScreen();
+      return keyGateScreen(_keyGate) ??
+          (_mustSetPassword
+              ? const SetPasswordScreen(isForced: true)
+              : const HomeScreen());
     } else {
       return const LoginScreen();
     }

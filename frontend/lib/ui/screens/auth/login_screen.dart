@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../services/auth_service.dart';
 import 'key_gate_screen.dart';
+import 'set_password_screen.dart';
 import '../../../models/user_model.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/auth_provider.dart';
@@ -22,7 +23,6 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   static const AssetImage _batLogo = AssetImage('assets/icon/bat-talk.png');
   final _phoneController = TextEditingController();
-  final _answerController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _passwordConfirmController = TextEditingController();
@@ -97,9 +97,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String _selectedDialCode = '+1';
 
   bool _isLoading = false;
-  bool _challengeShown = false;
-  String _mathProblem = '';
-  String _mathToken = '';
   bool _isRegister = false;
   bool _eulaAccepted = false;
   bool _obscurePassword = true;
@@ -117,72 +114,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void dispose() {
     _phoneController.dispose();
-    _answerController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
     _passwordConfirmController.dispose();
     super.dispose();
   }
 
-  void _resetChallenge() {
-    if (!_challengeShown) return;
+  void _toggleMode() {
     setState(() {
-      _challengeShown = false;
-      _mathProblem = '';
-      _mathToken = '';
+      _isRegister = !_isRegister;
       _errorMessage = null;
+      _eulaAccepted = false;
     });
-    _answerController.clear();
+    _usernameController.clear();
+    _passwordController.clear();
+    _passwordConfirmController.clear();
   }
 
-  Future<void> _getMathChallenge() async {
-    final phoneError = _validatePhone();
-    if (phoneError != null) {
-      setState(() => _errorMessage = phoneError);
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final scene = _isRegister ? 'register' : 'login';
-      final data = await _authService.getMathChallenge(
-        _buildFullPhoneNumber(),
-        scene: scene,
+  /// 显示、隐藏密码的按钮。不参与 Tab 和键盘「下一项」，否则会停在它上面而不是下一个输入框。
+  Widget _buildObscureToggle({double? size}) => ExcludeFocus(
+        child: IconButton(
+          icon: Icon(
+            _obscurePassword ? Icons.visibility_off : Icons.visibility,
+            size: size,
+          ),
+          onPressed: () =>
+              setState(() => _obscurePassword = !_obscurePassword),
+        ),
       );
-      if (mounted) {
-        setState(() {
-          _mathProblem = data['problem'] as String? ?? '';
-          _mathToken = data['math_token'] as String? ?? '';
-          _challengeShown = true;
-        });
-      }
-    } catch (e) {
-      setState(
-          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
 
   Future<void> _submit() async {
+    if (_isLoading) return; // 回车也会走到这里
     final phoneError = _validatePhone();
     if (phoneError != null) {
       setState(() => _errorMessage = phoneError);
-      return;
-    }
-
-    final answerStr = _answerController.text.trim();
-    if (answerStr.isEmpty) {
-      setState(() => _errorMessage = _text.t('login_answer_required'));
-      return;
-    }
-    final answer = int.tryParse(answerStr);
-    if (answer == null) {
-      setState(() => _errorMessage = _text.t('login_answer_invalid'));
       return;
     }
 
@@ -201,15 +166,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
-    if (_isRegister && !_eulaAccepted) {
-      setState(() => _errorMessage = _text.t('eula_must_accept'));
-      return;
-    }
-
     final password = _passwordController.text;
-    // 登录允许不填密码：老账号（未设置过密码）只凭手机号登录；
-    // 设过密码的账号留空会被后端按密码错误拒绝。注册仍必须设密码。
-    if (_isRegister && password.isEmpty) {
+    // 登录也必须填。没有密码的老账号随便填什么后端都会放行，登录后去强制设置密码页
+    if (password.isEmpty) {
       setState(() => _errorMessage = _text.t('login_password_required'));
       return;
     }
@@ -229,6 +188,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
     }
 
+    if (_isRegister && !_eulaAccepted) {
+      setState(() => _errorMessage = _text.t('eula_must_accept'));
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -240,13 +204,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       if (_isRegister) {
         user = await _authService.verifySMS(
           phone,
-          answer,
-          _mathToken,
           _usernameController.text.trim(),
           password,
         );
       } else {
-        user = await _authService.login(phone, answer, _mathToken, password);
+        user = await _authService.login(phone, password);
       }
       ref.read(currentUserProvider.notifier).state = user;
 
@@ -265,12 +227,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         return;
       }
 
+      // 没有密码的老账号先设密码再进首页，设完由那一页启动网络服务。
+      // 缓存是刚才登录响应里带回来的，不用再查
+      if (_authService.hasPassword() == false) {
+        Navigator.of(context, rootNavigator: true).pushReplacement(
+          MaterialPageRoute(
+              builder: (_) => const SetPasswordScreen(isForced: true)),
+        );
+        return;
+      }
+
       // WS / 通话 / 设备注册在后台启动（不 await）
       _authService.startPostLoginNetworkServices();
-      // 老账号保持只凭手机号登录，不再强制补设密码；想设密码可在「我的 → 密码」里自行设置。
       Navigator.of(context, rootNavigator: true)
           .pushReplacementNamed('/home');
     } catch (e) {
+      if (!mounted) return;
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
     } finally {
@@ -359,6 +331,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         Expanded(
                           child: TextField(
                             controller: _phoneController,
+                            textInputAction: TextInputAction.next,
                             keyboardType: TextInputType.phone,
                             decoration: InputDecoration(
                               labelText: text.t('login_phone_label'),
@@ -366,50 +339,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               prefixIcon: const Icon(Icons.phone),
                               border: const OutlineInputBorder(),
                             ),
-                            onChanged: (_) => _resetChallenge(),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 16),
 
-                    // 口算题与答案输入。提示语与题面排在同一行省一行高度，
-                    // 用 Text.rich 而非 Row：英文提示较长时能自动换行，不会溢出。
-                    if (_challengeShown) ...[
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: '${text.t('login_math_question')} ',
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            TextSpan(
-                              text: _mathProblem,
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _answerController,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: text.t('login_math_answer_label'),
-                          hintText: text.t('login_math_answer_hint'),
-                          prefixIcon: const Icon(Icons.calculate),
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
                     // 用户名输入（注册时显示）
-                    if (_challengeShown && _isRegister) ...[
+                    if (_isRegister) ...[
                       TextField(
                         controller: _usernameController,
+                        textInputAction: TextInputAction.next,
                         decoration: InputDecoration(
                           labelText: text.t('login_username_label'),
                           prefixIcon: const Icon(Icons.person),
@@ -420,33 +360,31 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ],
 
                     // 密码输入（登录与注册都需要）
-                    if (_challengeShown) ...[
-                      TextField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        decoration: InputDecoration(
-                          labelText: text.t('login_password_label'),
-                          hintText: _isRegister
-                              ? text.t('login_password_hint')
-                              : text.t('login_password_optional_hint'),
-                          prefixIcon: const Icon(Icons.lock),
-                          suffixIcon: IconButton(
-                            icon: Icon(_obscurePassword
-                                ? Icons.visibility_off
-                                : Icons.visibility),
-                            onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword),
-                          ),
-                          border: const OutlineInputBorder(),
-                        ),
+                    TextField(
+                      controller: _passwordController,
+                      textInputAction: _isRegister
+                          ? TextInputAction.next
+                          : TextInputAction.done,
+                      onSubmitted: _isRegister ? null : (_) => _submit(),
+                      obscureText: _obscurePassword,
+                      decoration: InputDecoration(
+                        labelText: text.t('login_password_label'),
+                        hintText: _isRegister
+                            ? text.t('login_password_hint')
+                            : null,
+                        prefixIcon: const Icon(Icons.lock),
+                        suffixIcon: _buildObscureToggle(),
+                        border: const OutlineInputBorder(),
                       ),
-                      const SizedBox(height: 12),
-                    ],
+                    ),
+                    const SizedBox(height: 12),
 
                     // 确认密码（仅注册）
-                    if (_challengeShown && _isRegister) ...[
+                    if (_isRegister) ...[
                       TextField(
                         controller: _passwordConfirmController,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _submit(),
                         obscureText: _obscurePassword,
                         decoration: InputDecoration(
                           labelText: text.t('login_password_confirm_label'),
@@ -481,56 +419,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ],
 
                     // 主按钮
-                    if (!_challengeShown)
-                      ElevatedButton(
-                        onPressed: _isLoading ? null : _getMathChallenge,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(text.t('login_math_get_problem')),
-                      )
-                    else
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ElevatedButton(
-                            onPressed: _isLoading ? null : _submit,
-                            style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                            ),
-                            child: _isLoading
-                                ? const SizedBox(
-                                    height: 20,
-                                    width: 20,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : Text(_isRegister
-                                    ? text.t('login_register')
-                                    : text.t('login_login')),
-                          ),
-                          const SizedBox(height: 12),
-                          TextButton(
-                            onPressed: _isLoading
-                                ? null
-                                : () async {
-                                    setState(() {
-                                      _answerController.clear();
-                                      _errorMessage = null;
-                                    });
-                                    await _getMathChallenge();
-                                  },
-                            child: Text(text.t('login_math_refresh')),
-                          ),
-                        ],
+                    ElevatedButton(
+                      onPressed: _isLoading ? null : _submit,
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
                       ),
+                      child: _isLoading
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(_isRegister
+                              ? text.t('login_register')
+                              : text.t('login_login')),
+                    ),
 
                     const SizedBox(height: 24),
 
@@ -542,20 +445,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ? text.t('login_has_account')
                             : text.t('login_no_account')),
                         TextButton(
-                          onPressed: () {
-                            setState(() {
-                              _isRegister = !_isRegister;
-                              _challengeShown = false;
-                              _mathProblem = '';
-                              _mathToken = '';
-                              _errorMessage = null;
-                              _eulaAccepted = false;
-                            });
-                            _answerController.clear();
-                            _usernameController.clear();
-                            _passwordController.clear();
-                            _passwordConfirmController.clear();
-                          },
+                          onPressed: _isLoading ? null : _toggleMode,
                           child: Text(_isRegister
                               ? text.t('login_switch_to_login')
                               : text.t('login_switch_to_register')),
@@ -576,9 +466,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Widget _buildSonarLogin(BuildContext context, ThemeData theme, AppText text) {
     final cs = theme.colorScheme;
-    final primaryLabel = !_challengeShown
-        ? text.t('login_math_get_problem')
-        : (_isRegister ? text.t('login_register') : text.t('login_login'));
+    final primaryLabel =
+        _isRegister ? text.t('login_register') : text.t('login_login');
 
     // 语言按钮固定在安全区右上角，不放进居中的滚动内容里：
     // 否则它跟着内容一起居中，注册模式内容变长时位置还会上下跳。
@@ -621,7 +510,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       const SizedBox(height: 36),
 
                       // 区号 + 手机号一行
-                      // （复用 _selectedDialCode / _phoneController / _resetChallenge）
+                      // （复用 _selectedDialCode / _phoneController）
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
@@ -669,8 +558,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               height: 52,
                               child: TextField(
                                 controller: _phoneController,
+                                textInputAction: TextInputAction.next,
                                 keyboardType: TextInputType.phone,
-                                onChanged: (_) => _resetChallenge(),
                                 decoration: _sonarInput(
                                   context,
                                   icon: Icons.phone_outlined,
@@ -682,53 +571,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ],
                       ),
 
-                      // 口算题与答案（复用 _mathProblem / _answerController）
-                      if (_challengeShown) ...[
-                        const SizedBox(height: 12),
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: '${text.t('login_math_question')} ',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                              TextSpan(
-                                text: _mathProblem,
-                                style: sonarMono(
-                                  context,
-                                  fontSize: 15,
-                                  color: cs.onSurface,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          height: 52,
-                          child: TextField(
-                            controller: _answerController,
-                            keyboardType: TextInputType.number,
-                            decoration: _sonarInput(
-                              context,
-                              icon: Icons.calculate_outlined,
-                              hint: text.t('login_math_answer_hint'),
-                            ),
-                          ),
-                        ),
-                      ],
-
                       // 用户名（仅注册，复用 _usernameController）
-                      if (_challengeShown && _isRegister) ...[
+                      if (_isRegister) ...[
                         const SizedBox(height: 12),
                         SizedBox(
                           height: 52,
                           child: TextField(
                             controller: _usernameController,
+                            textInputAction: TextInputAction.next,
                             decoration: _sonarInput(
                               context,
                               icon: Icons.person_outline,
@@ -739,41 +589,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ],
 
                       // 密码（复用 _passwordController / _obscurePassword）
-                      if (_challengeShown) ...[
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          height: 52,
-                          child: TextField(
-                            controller: _passwordController,
-                            obscureText: _obscurePassword,
-                            decoration: _sonarInput(
-                              context,
-                              icon: Icons.lock_outline,
-                              hint: _isRegister
-                                  ? text.t('login_password_hint')
-                                  : text.t('login_password_optional_hint'),
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscurePassword
-                                      ? Icons.visibility_off
-                                      : Icons.visibility,
-                                  size: 20,
-                                ),
-                                onPressed: () => setState(
-                                    () => _obscurePassword = !_obscurePassword),
-                              ),
-                            ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 52,
+                        child: TextField(
+                          controller: _passwordController,
+                          textInputAction: _isRegister
+                              ? TextInputAction.next
+                              : TextInputAction.done,
+                          onSubmitted: _isRegister ? null : (_) => _submit(),
+                          obscureText: _obscurePassword,
+                          decoration: _sonarInput(
+                            context,
+                            icon: Icons.lock_outline,
+                            hint: _isRegister
+                                ? text.t('login_password_hint')
+                                : text.t('login_password_label'),
+                            suffixIcon: _buildObscureToggle(size: 20),
                           ),
                         ),
-                      ],
+                      ),
 
                       // 确认密码（仅注册，复用 _passwordConfirmController）
-                      if (_challengeShown && _isRegister) ...[
+                      if (_isRegister) ...[
                         const SizedBox(height: 12),
                         SizedBox(
                           height: 52,
                           child: TextField(
                             controller: _passwordConfirmController,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => _submit(),
                             obscureText: _obscurePassword,
                             decoration: _sonarInput(
                               context,
@@ -811,15 +656,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                       const SizedBox(height: 20),
 
-                      // 主按钮（复用 _getMathChallenge / _submit）
+                      // 主按钮（复用 _submit）
                       SizedBox(
                         height: 52,
                         child: ElevatedButton(
-                          onPressed: _isLoading
-                              ? null
-                              : (!_challengeShown
-                                  ? _getMathChallenge
-                                  : _submit),
+                          onPressed: _isLoading ? null : _submit,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: cs.primary,
                             foregroundColor: cs.onPrimary,
@@ -848,23 +689,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
 
-                      // 换一道题（复用 _getMathChallenge）
-                      if (_challengeShown) ...[
-                        const SizedBox(height: 4),
-                        TextButton(
-                          onPressed: _isLoading
-                              ? null
-                              : () async {
-                                  setState(() {
-                                    _answerController.clear();
-                                    _errorMessage = null;
-                                  });
-                                  await _getMathChallenge();
-                                },
-                          child: Text(text.t('login_math_refresh')),
-                        ),
-                      ],
-
                       const SizedBox(height: 8),
 
                       // 注册/登录切换（复用现有切换逻辑）
@@ -881,20 +705,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                           ),
                           TextButton(
-                            onPressed: () {
-                              setState(() {
-                                _isRegister = !_isRegister;
-                                _challengeShown = false;
-                                _mathProblem = '';
-                                _mathToken = '';
-                                _errorMessage = null;
-                                _eulaAccepted = false;
-                              });
-                              _answerController.clear();
-                              _usernameController.clear();
-                              _passwordController.clear();
-                              _passwordConfirmController.clear();
-                            },
+                            onPressed: _isLoading ? null : _toggleMode,
                             child: Text(
                               _isRegister
                                   ? text.t('login_switch_to_login')
@@ -1091,7 +902,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (selected == null || !mounted || selected == _selectedDialCode) return;
     setState(() => _selectedDialCode = selected);
-    _resetChallenge();
   }
 
   Future<void> _openUrl(String url) async {

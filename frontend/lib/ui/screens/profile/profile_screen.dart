@@ -1260,8 +1260,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  /// 老账号可能没设过密码（只凭手机号登录），密码行要显示「未设置」而不是一串圆点。
-  /// 缓存未知（null）时按已设置处理。
+  /// 没有密码的老账号进首页前会被要求先设，断网查不到时才会放进来；
+  /// 这时密码行显示「未设置」。缓存未知（null）时按已设置处理。
   bool get _accountHasPassword => _authService.hasPassword() != false;
 
   /// 打开「迁移到新手机」（出迁移码）

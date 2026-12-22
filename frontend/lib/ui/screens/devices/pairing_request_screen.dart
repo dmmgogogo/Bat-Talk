@@ -94,7 +94,7 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
             content: Text(
                 AppText(ref.read(appLanguageProvider)).t('md_pair_success'))));
       }
-      leaveKeyGate(context, result);
+      await leaveKeyGate(context, result);
     } catch (_) {
       if (mounted) setState(() => _finishFailed = true);
     }

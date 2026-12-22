@@ -47,7 +47,7 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
           MaterialPageRoute(builder: (_) => const ResetIdentityScreen()),
         );
       } else {
-        leaveKeyGate(context, result);
+        await leaveKeyGate(context, result);
       }
     } catch (e) {
       if (mounted) {
@@ -72,7 +72,7 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
     });
     try {
       final result = await IdentityKeyGate().completeMigration();
-      if (mounted) leaveKeyGate(context, result);
+      if (mounted) await leaveKeyGate(context, result);
     } catch (_) {
       if (mounted) setState(() => _errorMessage = text.t('md_pair_failed'));
     } finally {

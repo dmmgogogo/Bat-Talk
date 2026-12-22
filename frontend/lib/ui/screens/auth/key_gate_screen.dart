@@ -12,6 +12,7 @@ import '../../theme/app_skin.dart';
 import 'identity_mismatch_screen.dart';
 import 'migration_prompt_screen.dart';
 import 'reset_identity_screen.dart';
+import 'set_password_screen.dart';
 
 /// 登录闸门的结果对应的页面，放行时返回 null（进首页）。
 Widget? keyGateScreen(KeyGateResult result) => switch (result) {
@@ -23,7 +24,11 @@ Widget? keyGateScreen(KeyGateResult result) => switch (result) {
     };
 
 /// 在询问页或重置页处理完之后：放行就启动网络服务进首页，否则换到对应页面。
-void leaveKeyGate(BuildContext context, KeyGateResult result) {
+/// 没有密码的老账号放行后先去设密码。要等到返回再恢复按钮，期间会查一次服务器。
+///
+/// 先过闸门再设密码：设密码会让这个账号的其他设备全部下线，放在前面会把正要用来
+/// 授权的旧手机踢下线；重置和扫码授权需要密码时，那两页自己会引导去设。
+Future<void> leaveKeyGate(BuildContext context, KeyGateResult result) async {
   final next = keyGateScreen(result);
   if (next != null) {
     Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
@@ -32,12 +37,22 @@ void leaveKeyGate(BuildContext context, KeyGateResult result) {
     );
     return;
   }
-  // 钥已在本机：现在才启动 WS、通话、设备注册；冷启动停在闸门页时跳过的
-  // 「是否已设密码」缓存刷新也补上（失败静默）
-  AuthService().startPostLoginNetworkServices();
-  AuthService().refreshHasPassword().catchError((Object _) => true);
-  Navigator.of(context, rootNavigator: true)
-      .pushNamedAndRemoveUntil('/home', (route) => false);
+  final auth = AuthService();
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final wasLoggedIn = auth.isLoggedIn();
+  final mustSetPassword = await auth.mustSetPassword();
+  // 查的时候发现登录态已失效：拦截器已打开登录页
+  if (!navigator.mounted || (wasLoggedIn && !auth.isLoggedIn())) return;
+  if (mustSetPassword) {
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const SetPasswordScreen(isForced: true)),
+      (route) => false,
+    );
+    return;
+  }
+  // 钥已在本机：现在才启动 WS、通话、设备注册
+  auth.startPostLoginNetworkServices();
+  navigator.pushNamedAndRemoveUntil('/home', (route) => false);
 }
 
 /// 在闸门页面上退出登录。
@@ -100,7 +115,7 @@ class _VerifyDeviceScreenState extends ConsumerState<VerifyDeviceScreen> {
     try {
       final result = await IdentityKeyGate().onColdStart();
       if (!mounted || result == KeyGateResult.needsActivation) return;
-      leaveKeyGate(context, result);
+      await leaveKeyGate(context, result);
     } catch (_) {
       // 留在这一页，仍显示失败。登录态已失效的，拦截器会打开登录页
     } finally {

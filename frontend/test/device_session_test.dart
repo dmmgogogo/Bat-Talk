@@ -270,10 +270,10 @@ void main() {
             })
           : defaults(r);
       for (final (path, call) in [
-        ('/auth/login', () => auth.login('+6512345678', 1, 'm', 'p')),
+        ('/auth/login', () => auth.login('+6512345678', 'p')),
         (
           '/auth/verify-sms',
-          () => auth.verifySMS('+6512345678', 1, 'm', 'u', 'p')
+          () => auth.verifySMS('+6512345678', 'u', 'p')
         ),
       ]) {
         await legacyLogin();
