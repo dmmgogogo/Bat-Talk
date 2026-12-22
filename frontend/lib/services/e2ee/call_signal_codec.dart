@@ -20,15 +20,15 @@
 ///   `sha-256 AA:BB:…`（算法名小写，十六进制大写）
 ///
 /// 校验码先承诺后揭示。双方公钥都被换掉时，中间人要在看到对方的随机数之前定下
-/// 自己的，所以不能在本机反复试算凑出相同的 emoji。**顺序不能乱**：
-/// 1. 主叫 [newCallSasRandom] 得 rA，用它加密 offer（里面只有承诺）。
-/// 2. 被叫生成 rB，放进 answer。
-/// 3. 主叫接受**第一个**有效 answer 之后，才用 [encryptCallSas] 发出 rA，再显示
-///    emoji。之后的 answer 一律忽略，否则对方能看着 rA 重选 rB。
-/// 4. 被叫 [decryptCallSas] 核对承诺通过后才显示 emoji，不符就挂断。
+/// 自己的，所以不能在本机反复试算凑出相同的 emoji。
 ///
-/// 需要保存状态的检查由调用方负责：同一通话、同一方向的 ICE `seq` 去重，已处理的
-/// `call_id`，只接受第一个有效 answer 和第一个 call_sas。
+/// 顺序由两个状态对象保证，业务代码只用它们和 ICE 的两个函数，其余加解密函数标了
+/// [visibleForTesting]：
+/// - 主叫 [CallerCallSession]：rA 只在对象内部，接受第一个有效 answer 之后才能取出
+///   call_sas 和 emoji，之后的 answer 一律拒绝，对方没有机会看着 rA 重选 rB。
+/// - 被叫 [CalleeCallSession]：核对承诺通过后才能取出 emoji。
+///
+/// 仍由调用方负责的状态：同一通话、同一方向的 ICE `seq` 去重，已处理的 `call_id`。
 library;
 
 import 'dart:convert';
@@ -108,14 +108,250 @@ class DecryptedCallIce {
 }
 
 /// 主叫生成 `call_id`：16 字节随机数的小写十六进制，32 位。
+@visibleForTesting
 String newCallId() => hexLower(randomBytes(16));
 
 /// 生成 rA 或 rB。每通电话重新生成。
+@visibleForTesting
 Uint8List newCallSasRandom() => randomBytes(kCallSasRandomLength);
+
+// ============= 状态对象 =============
+
+/// 主叫一侧的一通加密电话。
+///
+/// 每次拨打（包括重拨）都新建一个，rA 和 [callId] 都不复用。顺序：
+/// [createOffer] → [acceptAnswer] → [createSasReveal] 发出后显示 [emoji]。
+class CallerCallSession {
+  final String callId = newCallId();
+  final int callerUserId;
+  final int calleeUserId;
+  final Uint8List _sessionKey;
+  final Uint8List _callerRandom = newCallSasRandom();
+
+  String? _callerSdp;
+  String? _offerCiphertext;
+  List<String>? _emoji;
+
+  CallerCallSession({
+    required Uint8List sessionKey,
+    required this.callerUserId,
+    required this.calleeUserId,
+  }) : _sessionKey = Uint8List.fromList(sessionKey) {
+    requireLength(sessionKey, kE2eeKeyLength, '会话密钥');
+  }
+
+  /// 生成 `call_offer` 的密文，只能调用一次。
+  ///
+  /// [sdp] 必须是实际交给 setLocalDescription 的那一份。
+  Future<String> createOffer(String sdp, {DateTime? now}) async {
+    if (_callerSdp != null) {
+      throw const E2eeCallStateException('offer 已经生成过');
+    }
+    parseDtlsFingerprint(sdp);
+    // 在 await 之前占住，并发的第二次调用不会再用同一个 rA 生成 offer
+    _callerSdp = sdp;
+    return _offerCiphertext = await encryptCallOffer(
+      sdp: sdp,
+      callerRandom: _callerRandom,
+      sessionKey: _sessionKey,
+      callId: callId,
+      fromUserId: callerUserId,
+      toUserId: calleeUserId,
+      now: now,
+    );
+  }
+
+  /// 接受 `call_answer`，返回要交给 setRemoteDescription 的 SDP。
+  ///
+  /// 只成功一次，之后抛 [E2eeCallStateException]。无效的 answer 抛对应异常，
+  /// 不占用这次机会，否则服务器塞一条垃圾就能让真的 answer 进不来。
+  Future<String> acceptAnswer(String ciphertext) async {
+    _requireNotAccepted();
+    final offer = _offerCiphertext;
+    if (offer == null) {
+      throw const E2eeCallStateException('还没有生成 offer');
+    }
+    final answer = await decryptCallAnswer(
+      ciphertext: ciphertext,
+      sentOfferCiphertext: offer,
+      sessionKey: _sessionKey,
+      expectedCallId: callId,
+      expectedFromUserId: calleeUserId,
+      expectedToUserId: callerUserId,
+    );
+    // 解密期间可能已经接受了另一条。从这里到赋值之间不能有 await
+    _requireNotAccepted();
+    _emoji = List.unmodifiable(callSasEmoji(
+      sessionKey: _sessionKey,
+      callId: callId,
+      callerSdp: _callerSdp!,
+      calleeSdp: answer.sdp,
+      callerRandom: _callerRandom,
+      calleeRandom: answer.calleeRandom,
+    ));
+    return answer.sdp;
+  }
+
+  /// 生成揭示 rA 的 `call_sas` 密文。还没接受 answer 时抛 [E2eeCallStateException]。
+  Future<String> createSasReveal({DateTime? now}) async {
+    if (_emoji == null) {
+      throw const E2eeCallStateException('还没有接受 answer，不能揭示');
+    }
+    return encryptCallSas(
+      callerRandom: _callerRandom,
+      sessionKey: _sessionKey,
+      callId: callId,
+      fromUserId: callerUserId,
+      toUserId: calleeUserId,
+      now: now,
+    );
+  }
+
+  /// 校验 emoji，发出 [createSasReveal] 之后显示。
+  /// 还没接受 answer 时抛 [E2eeCallStateException]。
+  List<String> get emoji =>
+      _emoji ?? (throw const E2eeCallStateException('还没有接受 answer'));
+
+  void _requireNotAccepted() {
+    if (_emoji != null) {
+      throw const E2eeCallStateException('已经接受过 answer');
+    }
+  }
+}
+
+/// 被叫一侧的一通加密电话。
+///
+/// 顺序：[receiveOffer] → [createAnswer] → [acceptSas] 通过后显示 [emoji]。
+class CalleeCallSession {
+  final String callId;
+  final int callerUserId;
+  final int calleeUserId;
+
+  /// 要交给 setRemoteDescription 的 SDP。
+  final String callerSdp;
+
+  final Uint8List _sessionKey;
+  final String _offerCiphertext;
+  final Uint8List _sasCommitment;
+  final Uint8List _calleeRandom = newCallSasRandom();
+
+  String? _calleeSdp;
+  bool _answered = false;
+  List<String>? _emoji;
+
+  CalleeCallSession._({
+    required this.callId,
+    required this.callerUserId,
+    required this.calleeUserId,
+    required this.callerSdp,
+    required Uint8List sessionKey,
+    required String offerCiphertext,
+    required Uint8List sasCommitment,
+  })  : _sessionKey = sessionKey,
+        _offerCiphertext = offerCiphertext,
+        _sasCommitment = sasCommitment;
+
+  /// 解密并检查 `call_offer`。
+  ///
+  /// [callId] 取自信令的 metadata，[callerUserId] 是服务器标明的发送者。
+  /// 时间与本机相差超过 [kMaxCallClockSkew] 时，晚于本机抛
+  /// [E2eeOfferFromFutureException]，早于本机抛 [E2eeOfferExpiredException]。
+  static Future<CalleeCallSession> receiveOffer({
+    required String ciphertext,
+    required Uint8List sessionKey,
+    required String callId,
+    required int callerUserId,
+    required int calleeUserId,
+    DateTime? now,
+  }) async {
+    final key = Uint8List.fromList(sessionKey);
+    final offer = await decryptCallOffer(
+      ciphertext: ciphertext,
+      sessionKey: key,
+      expectedCallId: callId,
+      expectedFromUserId: callerUserId,
+      expectedToUserId: calleeUserId,
+      now: now,
+    );
+    parseDtlsFingerprint(offer.sdp);
+    return CalleeCallSession._(
+      callId: callId,
+      callerUserId: callerUserId,
+      calleeUserId: calleeUserId,
+      callerSdp: offer.sdp,
+      sessionKey: key,
+      offerCiphertext: ciphertext,
+      sasCommitment: offer.sasCommitment,
+    );
+  }
+
+  /// 生成 `call_answer` 的密文，只能调用一次。
+  ///
+  /// [sdp] 必须是实际交给 setLocalDescription 的那一份。
+  Future<String> createAnswer(String sdp, {DateTime? now}) async {
+    if (_calleeSdp != null) {
+      throw const E2eeCallStateException('answer 已经生成过');
+    }
+    parseDtlsFingerprint(sdp);
+    _calleeSdp = sdp;
+    final ciphertext = await encryptCallAnswer(
+      sdp: sdp,
+      offerCiphertext: _offerCiphertext,
+      calleeRandom: _calleeRandom,
+      sessionKey: _sessionKey,
+      callId: callId,
+      fromUserId: calleeUserId,
+      toUserId: callerUserId,
+      now: now,
+    );
+    _answered = true;
+    return ciphertext;
+  }
+
+  /// 接受 `call_sas` 并核对承诺，通过后才能取 [emoji]。
+  ///
+  /// 只成功一次，之后抛 [E2eeCallStateException]。承诺不符抛
+  /// [E2eeContextMismatchException]（field 为 `sas_commit`），调用方必须挂断。
+  Future<void> acceptSas(String ciphertext) async {
+    _requireNotAccepted();
+    if (!_answered) {
+      throw const E2eeCallStateException('还没有生成 answer');
+    }
+    final callerRandom = await decryptCallSas(
+      ciphertext: ciphertext,
+      sasCommitment: _sasCommitment,
+      sessionKey: _sessionKey,
+      expectedCallId: callId,
+      expectedFromUserId: callerUserId,
+      expectedToUserId: calleeUserId,
+    );
+    // 解密期间可能已经接受了另一条。从这里到赋值之间不能有 await
+    _requireNotAccepted();
+    _emoji = List.unmodifiable(callSasEmoji(
+      sessionKey: _sessionKey,
+      callId: callId,
+      callerSdp: callerSdp,
+      calleeSdp: _calleeSdp!,
+      callerRandom: callerRandom,
+      calleeRandom: _calleeRandom,
+    ));
+  }
+
+  /// 校验 emoji。[acceptSas] 通过之前抛 [E2eeCallStateException]。
+  List<String> get emoji =>
+      _emoji ?? (throw const E2eeCallStateException('还没有核对 call_sas'));
+
+  void _requireNotAccepted() {
+    if (_emoji != null) {
+      throw const E2eeCallStateException('已经接受过 call_sas');
+    }
+  }
+}
 
 // ============= offer =============
 
 /// 加密 offer。[callerRandom] 是 rA，密文里只放它的承诺。[now] 默认取本机当前时间。
+@visibleForTesting
 Future<String> encryptCallOffer({
   required String sdp,
   required Uint8List callerRandom,
@@ -146,6 +382,7 @@ Future<String> encryptCallOffer({
 ///
 /// 认证通过后再查时间，与本机相差超过 [kMaxCallClockSkew] 时：晚于本机抛
 /// [E2eeOfferFromFutureException]，早于本机抛 [E2eeOfferExpiredException]。
+@visibleForTesting
 Future<DecryptedCallOffer> decryptCallOffer({
   required String ciphertext,
   required Uint8List sessionKey,
@@ -178,6 +415,7 @@ Future<DecryptedCallOffer> decryptCallOffer({
 }
 
 /// answer 绑定的 offer 哈希：`SHA-256(lp(iv) | ts(8) | lp(ct))`，三项都取自 offer。
+@visibleForTesting
 Uint8List callOfferHash(String offerCiphertext) {
   final offer = _SignalEnvelope.parse(offerCiphertext);
   return _sha256((CanonicalEncoder()
@@ -191,6 +429,7 @@ Uint8List callOfferHash(String offerCiphertext) {
 
 /// 加密 answer。[offerCiphertext] 是收到的 offer 信令的 `ciphertext` 原文，
 /// [calleeRandom] 是 rB。
+@visibleForTesting
 Future<String> encryptCallAnswer({
   required String sdp,
   required String offerCiphertext,
@@ -224,6 +463,7 @@ Future<String> encryptCallAnswer({
 ///
 /// [sentOfferCiphertext] 是主叫自己发出的 offer 信令的 `ciphertext`。answer 不是
 /// 针对它的，抛 [E2eeContextMismatchException]。
+@visibleForTesting
 Future<DecryptedCallAnswer> decryptCallAnswer({
   required String ciphertext,
   required String sentOfferCiphertext,
@@ -310,6 +550,7 @@ Future<DecryptedCallIce> decryptCallIce({
 // ============= call_sas =============
 
 /// 主叫揭示 rA。**只能在接受 answer 之后发出**，早发会让承诺失去作用。
+@visibleForTesting
 Future<String> encryptCallSas({
   required Uint8List callerRandom,
   required Uint8List sessionKey,
@@ -337,6 +578,7 @@ Future<String> encryptCallSas({
 ///
 /// [sasCommitment] 取自 [decryptCallOffer] 的结果。不符抛
 /// [E2eeContextMismatchException]（field 为 `sas_commit`），调用方必须挂断。
+@visibleForTesting
 Future<Uint8List> decryptCallSas({
   required String ciphertext,
   required Uint8List sasCommitment,
@@ -562,6 +804,7 @@ String parseDtlsFingerprint(String sdp) {
 ///
 /// 主叫、被叫分开传，两端都按角色填，不按「本端、对端」填。
 /// 主叫发出 call_sas 后、被叫 [decryptCallSas] 通过后，才能计算并显示。
+@visibleForTesting
 Uint8List callSasDigest({
   required Uint8List sessionKey,
   required String callId,
@@ -586,6 +829,7 @@ Uint8List callSasDigest({
 }
 
 /// 通话页显示的校验 emoji。参数同 [callSasDigest]。
+@visibleForTesting
 List<String> callSasEmoji({
   required Uint8List sessionKey,
   required String callId,

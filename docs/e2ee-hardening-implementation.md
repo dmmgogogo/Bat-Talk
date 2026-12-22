@@ -141,7 +141,7 @@
 
 ## 1.5 通话信令
 
-- **分两个版本切换**：第一个版本能收密文信令，仍发明文、也接受明文，通话页标注「信令未加密」；第二个版本只发密文，拒绝明文。常量 `kSendEncryptedCall` 与 `kSendV3` 同步切换。下面「拒绝明文」的规则只对第二个版本生效。
+- **分两个版本切换**：第一个版本能收密文信令，仍发明文、也接受明文，通话页标注「信令未加密」；第二个版本只发密文，拒绝明文。常量 `kSendEncryptedCall` 与 `kSendV3` 同步切换。**回应方式跟随 offer**：收到密文 offer 就回密文 answer 和 ICE，`kSendEncryptedCall` 只决定主动拨打时用哪种；同一通电话里不混用。下面「拒绝明文」的规则只对第二个版本生效。
 - 加密 `call_offer`、`call_answer`、`call_ice`、`call_sas`。`ciphertext` 改为 Base64 的 `{"v":1,"iv","ct","ts","seq"}`。
 - 密钥：`HKDF-SHA256(会话密钥, info = "BT-CALL-v1" | from(8) | to(8))`。
 - 附加认证数据：`"BT-CALL-v1" | call_id | from(8) | to(8) | 信令类型 | seq(4) | ts(8)`。

@@ -51,6 +51,12 @@ class E2eeOfferExpiredException extends E2eeException {
   const E2eeOfferExpiredException() : super('来电已过期');
 }
 
+/// 通话状态对象的调用顺序不对：重复接受 answer 或 call_sas、还没接受就取揭示或
+/// emoji、重复生成 offer 或 answer。收到重复信令时忽略即可，不必挂断。
+class E2eeCallStateException extends E2eeException {
+  const E2eeCallStateException(super.message);
+}
+
 /// SDP 里的 DTLS 指纹不可用：去重后不是恰好一条、写法不对，或含 sha-256 以外的算法。
 class E2eeDtlsFingerprintException extends E2eeException {
   const E2eeDtlsFingerprintException(super.message);
