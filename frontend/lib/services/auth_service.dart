@@ -680,7 +680,8 @@ class AuthService {
       if (response.data['code'] == 200) {
         // 删除成功，清除本地数据。
         // 服务端注销时已停用全部设备，不要再发停用请求（token 已失效，会触发 401 跳转）。
-        await logout(notifyServer: false, wipeKeys: true);
+        // 不清密钥：全部清除是整台电脑的，会连带删掉本机其他账号的
+        await logout(notifyServer: false);
         _logger.i('账号已删除');
       } else {
         throw Exception(response.data['msg'] ?? '删除账号失败');

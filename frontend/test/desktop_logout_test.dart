@@ -376,6 +376,13 @@ void main() {
     }
   });
 
+  test('注销账号：清内容，不动本机其他账号的密钥', () async {
+    await auth.deleteAccount();
+    expect(AuthSession.token, isEmpty);
+    expect(image.existsSync(), isFalse);
+    expect(hasKey(other), isTrue);
+  });
+
   test('没有传 wipeKeys 的登出只清内容，密钥保留', () async {
     await auth.logout();
     expect(AuthSession.token, isEmpty);
