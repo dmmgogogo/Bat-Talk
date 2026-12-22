@@ -4,6 +4,7 @@ import 'package:hive/hive.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config/app_config.dart';
+import 'chat_local_state.dart';
 import 'signal_protocol_service.dart';
 
 /// 消息本地缓存服务（基于 Hive）
@@ -17,11 +18,12 @@ import 'signal_protocol_service.dart';
 /// 账号在创建时取定，之后切换账号，手里的实例也不会写到新账号里。
 class MessageCacheService {
   /// [account] 是环境加账号的前缀（如 `prod_u1_`，与游标、密钥相同），默认当前账号。
-  MessageCacheService({String? account}) : _account = account ?? _current();
+  MessageCacheService({String? account}) : _account = account ?? currentAccount;
 
   final String? _account;
 
-  static String? _current() {
+  /// 当前账号的前缀，没有登录时为 null。
+  static String? get currentAccount {
     final signal = SignalProtocolService();
     return signal.currentUserId == null
         ? debugAccount
@@ -183,8 +185,9 @@ class MessageCacheService {
     // 逐条「仅为我删除」的隐藏记录（hidden_msgs_conv_*）不在这里清：它按 messageKey 过滤，
     // 对方之后发来的新消息 key 都不同，留着不会误藏；删除对话本身也不需要动它。
     try {
-      final box = await _openBox('chat_local_state');
-      await box.delete('pinned_msg_conv_$conversationId');
+      final local = ChatLocalState(account: _prefix);
+      await (await local.open())
+          .delete(local.pinnedMessage('conv_$conversationId'));
     } catch (e) {
       debugPrint('清理会话本机状态失败: $e');
     }

@@ -13,6 +13,7 @@ import 'package:hive/hive.dart';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
@@ -91,6 +92,8 @@ void main() {
   setUp(() async {
     hiveDir = await Directory.systemTemp.createTemp('bat_talk_test');
     Hive.init(hiveDir.path);
+    MessageCacheService.debugAccount = 'dev_u42_';
+    addTearDown(() => MessageCacheService.debugAccount = null);
     // 语言 provider 直接读 settings box，测试里固定成中文
     final settings = await Hive.openBox(AppConfig.settingsBox);
     await settings.put('app_language', 'zh');
@@ -98,7 +101,6 @@ void main() {
     // 发起的 openBox 永远完成不了，删除、归档时的落盘也会跟着卡住。
     await Hive.openBox('chat_local_state');
     server = FakeSyncServer();
-    await Hive.openBox('sync_state');
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),
       _conversation(id: 2, name: 'Bob'),
@@ -117,6 +119,7 @@ void main() {
           conversationsProvider.overrideWith((ref) => notifier),
           syncCoordinatorProvider.overrideWithValue(SyncCoordinator.test(
               api: server,
+              openState: (_) async => MemorySyncState(),
               currentAccount: () => (prefix: 'dev_u42_', userId: 42))),
         ],
         child: const MaterialApp(home: ConversationsTab()),
@@ -186,7 +189,12 @@ void main() {
 
     expect(notifier.serverClearCalls, 1);
     // 在途的同步可能把删掉的消息写回来，要按事件再删一次
-    await tester.pump(SyncCoordinator.mergeWindow);
+    for (var i = 0; i < 50 && server.calls.isEmpty; i++) {
+      // 清缓存是真实磁盘 IO，之后的合并窗口按测试时钟走
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(SyncCoordinator.mergeWindow);
+    }
     expect(server.calls, contains(startsWith('events')));
     // 不勾选不能删到对方那边
     expect(notifier.serverDeleteCalls, 0);
@@ -227,7 +235,7 @@ void main() {
   testWidgets('只为我删除失败：提示删除失败，会话和本机状态都保留', (tester) async {
     notifier.onServerClear = () => throw Exception('网络错误');
     final box = Hive.box('chat_local_state');
-    await tester.runAsync(() => box.put('pinned_msg_conv_1', {'id': 9}));
+    await tester.runAsync(() => box.put('dev_u42_pinned_msg_conv_1', {'id': 9}));
 
     await pumpTab(tester);
     await deleteForMeOnly(tester);
@@ -236,16 +244,16 @@ void main() {
     expect(find.text('删除消息失败'), findsOneWidget);
     expect(find.text('Alice'), findsOneWidget);
     // 服务端没删成，本机的置顶消息不能先清掉
-    expect(box.get('pinned_msg_conv_1'), isNotNull);
+    expect(box.get('dev_u42_pinned_msg_conv_1'), isNotNull);
   });
 
   testWidgets('只为我删除成功：清掉会话置顶和置顶消息，保留逐条「仅为我删除」的记录', (tester) async {
     notifier.onServerClear = () => notifier.items.removeAt(0);
     final box = Hive.box('chat_local_state');
     await tester.runAsync(() => box.putAll({
-          'pinned_conversations': [1, 2],
-          'pinned_msg_conv_1': {'id': 9},
-          'hidden_msgs_conv_1': ['k-hidden'],
+          'dev_u42_pinned_conversations': [1, 2],
+          'dev_u42_pinned_msg_conv_1': {'id': 9},
+          'dev_u42_hidden_msgs_conv_1': ['k-hidden'],
         }));
 
     await pumpTab(tester);
@@ -253,9 +261,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(notifier.serverClearCalls, 1);
-    expect(box.get('pinned_conversations'), [2]);
-    expect(box.get('pinned_msg_conv_1'), isNull);
-    expect(box.get('hidden_msgs_conv_1'), ['k-hidden']);
+    expect(box.get('dev_u42_pinned_conversations'), [2]);
+    expect(box.get('dev_u42_pinned_msg_conv_1'), isNull);
+    expect(box.get('dev_u42_hidden_msgs_conv_1'), ['k-hidden']);
   });
 
   /// 走一遍：长按会话 → 「删除对话」→ 勾上「为我和 xx 删除」→ 删除。
