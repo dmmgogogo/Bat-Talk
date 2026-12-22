@@ -92,7 +92,7 @@ class ChatListRow extends ConsumerWidget {
                           child: Icon(Icons.group,
                               size: 16,
                               color: cs.onSurfaceVariant,
-                              semanticLabel: text.t('chat_filter_groups')),
+                              semanticLabel: text.t('sonar_filter_groups')),
                         ),
                       Expanded(
                         child: Row(

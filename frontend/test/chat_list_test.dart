@@ -139,8 +139,6 @@ void main() {
   }
 
   Future<void> close(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 3)); // 等提示条自己收起
-    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));
   }
@@ -156,6 +154,8 @@ void main() {
       await tester.tap(finder);
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3)); // 等提示条自己收起
     await tester.pumpAndSettle();
   }
 

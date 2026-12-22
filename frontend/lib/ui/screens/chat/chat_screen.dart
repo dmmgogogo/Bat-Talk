@@ -508,7 +508,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// 身份钥只读时提示并返回 true。附件要在选择和上传之前就拦下。
-  bool _blockedByReadOnly() => blockedByReadOnly(context, _text);
+  /// 离开页面后排着的文件还在发，这时不能读 context。
+  bool _blockedByReadOnly() {
+    if (!_signalService.identityReadOnly) return false;
+    if (mounted) showSnackBar(context, _text.t('identity_read_only'));
+    return true;
+  }
 
   void _openContactSecurity() {
     Navigator.of(context).push(MaterialPageRoute(

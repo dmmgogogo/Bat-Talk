@@ -1920,6 +1920,9 @@ void main() {
 
   testWidgets('首页：默认停在聊天，四个标签；聊天角标是私聊加群聊，不含静音的群；好友申请角标在联系人上',
       (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.ryanheise.just_audio.methods'),
+        (_) => Completer<Object?>().future);
     for (final desktop in [false, true]) {
       DesktopLayout.debugOverride = desktop;
       addTearDown(() => DesktopLayout.debugOverride = null);

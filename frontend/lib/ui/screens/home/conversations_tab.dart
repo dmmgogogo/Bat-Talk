@@ -789,9 +789,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
               ref.watch(visibleChatsProvider(ChatFilter.unread)).items.length;
           return Row(children: [
             for (final (filter, label) in [
-              (ChatFilter.all, text.t('chat_filter_all')),
-              (ChatFilter.unread, '${text.t('chat_filter_unread')}  $unread'),
-              (ChatFilter.groups, text.t('chat_filter_groups')),
+              (ChatFilter.all, text.t('sonar_filter_all')),
+              (ChatFilter.unread, '${text.t('sonar_filter_unread')}  $unread'),
+              (ChatFilter.groups, text.t('sonar_filter_groups')),
             ]) ...[
               _filterChip(label, _filter == filter,
                   () => setState(() => _filter = filter)),
