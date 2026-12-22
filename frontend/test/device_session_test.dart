@@ -8,9 +8,14 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart' show navigatorKey;
 import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
+import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/device_identity.dart';
+import 'package:bat_talk/services/local_content_cleaner.dart';
+import 'package:bat_talk/services/message_cache_service.dart';
+import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/push_token_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/sync/sync_state_store.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -601,6 +606,133 @@ void main() {
     }
   });
 
+  group('退出后本机没有可读内容', () {
+    late Directory temp;
+    late File image, voice, attachment, recording, unrelated;
+    const mine = 'prod_u42_', other = 'prod_u43_';
+    const secret = 'SECRET-PLAINTEXT';
+
+    setUp(() async {
+      temp = await Directory.systemTemp.createTemp('bat_talk_tmp');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              (_) async => temp.path);
+      File put(String name) => File('${temp.path}/$name')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(secret);
+      image = put('encrypted_images/a.dec');
+      voice = put('dec_voice_1.m4a');
+      attachment = put('attachments/x/合同.pdf');
+      recording = put('voice_123.m4a');
+      unrelated = put('other.txt');
+
+      for (final account in [mine, other]) {
+        final cache = MessageCacheService(account: account);
+        await cache.saveChatMessages(5, [
+          {'id': 1, 'text': secret}
+        ]);
+        await cache.saveGroupMessages(7, [
+          {'id': 1, 'text': secret}
+        ]);
+        final keys = ChatLocalState(account: account);
+        final local = await keys.open();
+        await local.put(keys.pinnedMessage('conv_5'), {'text': '$account$secret'});
+        await local.put(keys.hiddenMessages('conv_5'), ['k1']);
+        final state = await HiveSyncState.open((prefix: account, userId: 1));
+        await state.initialize('ev', 3);
+        await state.initialize('pc_5', 9);
+        await state.initialize('gc_7', 9);
+        await const MessageIdLedger().registerSent(account, 'c1', 2, 'mid');
+      }
+    });
+    tearDown(() async {
+      await temp.delete(recursive: true);
+    });
+
+    Future<void> expectWiped() async {
+      await LocalContentCleaner.idle;
+      final dir = File(user.path!).parent;
+      final names = [for (final f in dir.listSync()) f.uri.pathSegments.last];
+      expect(names.where((n) => n.contains('_msg_$mine')), isEmpty);
+      final state = await HiveSyncState.open((prefix: mine, userId: 42));
+      expect(state.initializedKeys, isEmpty, reason: '游标要和缓存一起清');
+      final keys = ChatLocalState(account: mine);
+      final local = await keys.open();
+      expect(local.get(keys.pinnedMessage('conv_5')), isNull);
+      expect(local.get(keys.hiddenMessages('conv_5')), ['k1']);
+      expect(utf8.decode(File(local.path!).readAsBytesSync(), allowMalformed: true),
+          isNot(contains('$mine$secret')),
+          reason: '文件里也不能留下');
+      expect(await Hive.openBox(MessageIdLedger.boxName(mine)), isNotEmpty);
+      expect(signal.localIdentityFingerprint(), isNotNull);
+      for (final f in [image, voice, attachment, recording]) {
+        expect(f.existsSync(), isFalse, reason: f.path);
+      }
+      expect(unrelated.existsSync(), isTrue);
+    }
+
+    Future<void> expectOtherKept() async {
+      final cache = MessageCacheService(account: other);
+      expect(await cache.getChatMessages(5), hasLength(1));
+      expect(await cache.getGroupMessages(7), hasLength(1));
+      final state = await HiveSyncState.open((prefix: other, userId: 43));
+      expect(state.cursorOf('pc_5'), 9);
+      final keys = ChatLocalState(account: other);
+      expect((await keys.open()).get(keys.pinnedMessage('conv_5')), isNotNull);
+    }
+
+    test('退出登录：删掉本账号的，其他账号不动；旧页面不能再写回来', () async {
+      await newLogin();
+      final open = MessageCacheService(account: mine);
+      await auth.logout();
+      expect(user.isEmpty, isTrue);
+      await open.saveChatMessages(5, [
+        {'id': 2, 'text': secret}
+      ]);
+      await expectLater(open.updateGroupMessages(7, (m) => [
+            {'id': 2}
+          ]), throwsStateError);
+      expect(await open.getChatMessages(5), isEmpty);
+      await Hive.deleteBoxFromDisk('chat_msg_${mine}5'); // 读取会建空文件
+      await Hive.deleteBoxFromDisk('group_msg_${mine}7');
+      await expectWiped();
+      await expectOtherKept();
+      // 重新登录后照常能写
+      final next = MessageCacheService(account: mine);
+      await next.saveChatMessages(5, [
+        {'id': 3}
+      ]);
+      expect(await next.getChatMessages(5), hasLength(1));
+    });
+
+    test('离线期间被移除，下一次请求发现 token 失效：同样删掉', () async {
+      await newLogin();
+      respond = (r) => {'code': 2201, 'msg': 'x'};
+      try {
+        await ApiService().get('/probe');
+      } catch (_) {}
+      await until(() => AuthSession.token.isEmpty, '清登录态');
+      await expectWiped();
+      await expectOtherKept();
+    });
+
+    test('删除出错：照样退出，其余的照删，下次启动补删', () async {
+      await newLogin();
+      // 没有写权限的目录，里面的附件删不掉
+      final locked = Directory('${temp.path}/attachments');
+      Process.runSync('chmod', ['500', '${locked.path}/x']);
+      await auth.logout();
+      expect(user.isEmpty, isTrue);
+      expect(settings.get('content_wipe_pending'), [mine]);
+      expect(voice.existsSync(), isFalse);
+      Process.runSync('chmod', ['700', '${locked.path}/x']);
+      await LocalContentCleaner.resume();
+      expect(settings.get('content_wipe_pending'), isEmpty);
+      await expectWiped();
+    });
+  });
+
   test('日志里没有 token：连接地址、握手失败的异常、续期响应', () async {
     await newLogin();
     final leaked = _jwt('leaked');
@@ -632,6 +764,9 @@ void main() {
     final fp = signal.localIdentityFingerprint();
     await tester.runAsync(() async {
       await newLogin();
+      await MessageCacheService(account: 'prod_u42_').saveChatMessages(5, [
+        {'id': 1}
+      ]);
       await ws.connect();
       await settle();
       requests.clear();
@@ -644,6 +779,9 @@ void main() {
     expect(find.text('home'), findsNothing);
     final text = AppText(AppLanguageNotifier.currentLanguage());
     expect(find.text(text.t('md_removed_notice')), findsOneWidget);
+    expect(Hive.isBoxOpen('chat_msg_prod_u42_5'), isFalse);
+    expect(File('${File(user.path!).parent.path}/chat_msg_prod_u42_5.hive').existsSync(),
+        isFalse);
     expect(ws.isConnected, isFalse);
     expect(signal.localIdentityFingerprint(), fp);
     expect(to('/auth/logout'), isEmpty);

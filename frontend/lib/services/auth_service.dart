@@ -21,6 +21,8 @@ import 'call_service.dart';
 import 'device_identity.dart';
 import 'device_service.dart';
 import 'key_migration/identity_key_gate.dart';
+import 'local_content_cleaner.dart';
+import 'message_cache_service.dart';
 import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
@@ -491,6 +493,9 @@ class AuthService {
     int userId, {
     required bool isRegistration,
   }) async {
+    // 刚退出就登录时，等上一次的清理做完，免得删掉新写的缓存
+    await LocalContentCleaner.idle
+        .timeout(_cleanTimeout, onTimeout: () {});
     await _signalService.initialize(
       userId: userId,
       deviceId: AppConfig.defaultDeviceId,
@@ -519,8 +524,11 @@ class AuthService {
     await _registerCurrentDevice();
   }
 
+  static const Duration _cleanTimeout = Duration(seconds: 5);
+
   /// 登出
   ///
+  /// 本机的消息、图片、语音、附件等可读内容一并删掉，见 [LocalContentCleaner]。
   /// 密钥按 userId 隔离存储（keysBox / sessionsBox），永不删除。
   /// 切换账号后重新登录会自动读取对应用户的密钥。
   ///
@@ -542,6 +550,8 @@ class AuthService {
     bool deactivateDevice = true,
   }) async {
     _loggingOut = true;
+    // 下面的请求可能触发 token 失效处理，把 user_id 清掉，要先取出来
+    final userId = getCurrentUserId();
     try {
       // 先作废本地推送状态，再发网络请求——顺序是这段的要害。
       // deactivate 要等网络，这期间 _schedulePushTokenRetry（10/20/30 秒）和
@@ -614,13 +624,12 @@ class AuthService {
 
       await box.clear();
 
-      // 只清除消息/会话列表缓存（UI 数据，非加密密钥）
+      // 登录态清掉之后再删：进行中的同步核对账号后会中止，不会把消息写回来。
       // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
-      try {
-        await Hive.box(AppConfig.messagesBox).clear();
-        await Hive.box(AppConfig.conversationsBox).clear();
-      } catch (e) {
-        _logger.w('清理本地缓存失败: $e');
+      if (userId != null) {
+        await LocalContentCleaner.wipe(
+                MessageCacheService.accountPrefix(userId))
+            .timeout(_cleanTimeout, onTimeout: () {});
       }
 
       _logger.i('用户已登出（密钥按用户隔离保留）');

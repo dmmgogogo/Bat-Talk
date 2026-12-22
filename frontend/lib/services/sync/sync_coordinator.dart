@@ -6,6 +6,7 @@ import 'package:hive/hive.dart';
 import '../../config/app_config.dart';
 import '../../models/group_model.dart';
 import '../../models/message_model.dart';
+import '../../utils/attachment_payload.dart' show tryDecodeJsonObject;
 import '../../utils/debug_log_buffer.dart';
 import '../chat_local_state.dart';
 import '../device_identity.dart';
@@ -123,10 +124,10 @@ class SyncCoordinator {
       if (userId == null || !signal.isIdentityKeyReady) return null;
       final saved = Hive.box(AppConfig.userBox).get('user_id');
       if (SyncEvent.asInt(saved) != userId) return null;
-      const env = AppConfig.currentEnvironment == AppEnvironment.production
-          ? 'prod'
-          : 'dev';
-      return (prefix: '${env}_u${userId}_', userId: userId);
+      return (
+        prefix: MessageCacheService.accountPrefix(userId),
+        userId: userId
+      );
     } on HiveError {
       return null;
     }
@@ -146,6 +147,7 @@ class SyncCoordinator {
     }
     _timers.clear();
     _queued.clear();
+    _answeredCalls.clear();
     _syncAllAgain = false;
   }
 
@@ -333,12 +335,38 @@ class SyncCoordinator {
         (account, state, isActive) => MessageSyncer<Message>(
           cursorKey: privateCursorKey(conversationId),
           state: state,
-          fetcher: _PrivateFetcher(_api, conversationId, contactUserId),
+          fetcher: _PrivateFetcher(_api, conversationId, contactUserId,
+              onMessages: (messages) {
+            if (isActive()) _readAnsweredCalls(contactUserId, messages);
+          }),
           store: _privateStore(account, conversationId),
           rules: const PrivateMessageRules(),
           isActive: isActive,
         ),
       );
+
+  final _answeredCalls = <int>{};
+
+  /// 接通过的通话，记录不算未读。服务器看不到记录的内容，只能由收到的一方标为已读；
+  /// 自己的其他设备靠同步事件更新。没标成的，下次对账（重连、进入会话）再标。
+  void _readAnsweredCalls(int contactUserId, List<Message> messages) {
+    final ids = [
+      for (final m in messages)
+        if (m.messageType == AppConfig.messageTypeCall &&
+            m.senderUserId == contactUserId &&
+            m.readAt == null &&
+            serverMessageId(m.id) != null &&
+            tryDecodeJsonObject(m.decryptedContent)?['connected'] == true)
+          m.id
+    ];
+    if (ids.isEmpty) return;
+    _answeredCalls.addAll(ids);
+    _schedule('answered_calls', () async {
+      final ids = _answeredCalls.toList();
+      _answeredCalls.clear();
+      if (await _api.markRead(ids) > 0) await _host?.refreshConversations();
+    });
+  }
 
   /// 拉一个群，参数同 [syncPrivate]。
   Future<void> syncGroup(int groupId, {bool reconcile = false}) => _enqueue(
@@ -653,26 +681,31 @@ class _CacheStore<T> {
 }
 
 class _PrivateFetcher implements MessageFetcher<Message> {
-  _PrivateFetcher(this._api, this._conversationId, this._contactUserId);
+  _PrivateFetcher(this._api, this._conversationId, this._contactUserId,
+      {required this.onMessages});
   final SyncApi _api;
   final int _conversationId;
   final int _contactUserId;
+  final void Function(List<Message> messages) onMessages;
 
   @override
   Future<SyncPage<Message>> latest(int limit, {int? before}) =>
-      _api.privateMessages(
-          conversationId: _conversationId,
-          contactUserId: _contactUserId,
-          limit: limit,
-          before: before);
+      _fetch(limit, before: before);
 
   @override
   Future<SyncPage<Message>> after(int afterId, int limit) =>
-      _api.privateMessages(
-          conversationId: _conversationId,
-          contactUserId: _contactUserId,
-          limit: limit,
-          after: afterId);
+      _fetch(limit, after: afterId);
+
+  Future<SyncPage<Message>> _fetch(int limit, {int? before, int? after}) async {
+    final page = await _api.privateMessages(
+        conversationId: _conversationId,
+        contactUserId: _contactUserId,
+        limit: limit,
+        before: before,
+        after: after);
+    onMessages(page.messages);
+    return page;
+  }
 }
 
 class _GroupFetcher implements MessageFetcher<GroupMessage> {

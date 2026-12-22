@@ -1037,6 +1037,80 @@ void main() {
       });
     });
 
+    /// 主叫拨出；[ringing] 为 true 时对方已回振铃。被叫不在线，由用例自己发信令。
+    void dialing(FakeAsync async, {required bool ringing}) {
+      connect(a: false, b: false);
+      server.online.remove(bobId);
+      alice.call.makeCall(bobId);
+      async.flushMicrotasks();
+      async.elapse(const Duration(milliseconds: 100));
+      expect(server.sent('call_offer'), hasLength(1));
+      if (!ringing) return;
+      server.deliver(WsMessage(
+          type: 'call_ringing',
+          fromUserId: bobId,
+          toUserId: aliceId,
+          metadata: server.sent('call_offer').single.metadata,
+          timestamp: 0));
+      async.flushMicrotasks();
+      expect(alice.call.state, CallState.ringing);
+    }
+
+    CallEndReason? endReasonOf(Phone phone) => phone.events
+        .where((e) => e.state == CallState.ended)
+        .single
+        .endReason;
+
+    test('主叫响铃超时：记为无人接听，只结束一次，仍通知对方停止响铃', () {
+      for (final ringing in [false, true]) {
+        fakeAsync((async) {
+          server.log.clear();
+          dialing(async, ringing: ringing);
+          async.elapse(const Duration(seconds: AppConfig.callRingTimeout));
+          expect(alice.call.state, CallState.idle);
+          expect(endReasonOf(alice), CallEndReason.timeout);
+          expect(alice.events.last.isOutgoing, isTrue);
+          expect(server.sent('call_hangup', from: aliceId).single.metadata,
+              server.sent('call_offer').single.metadata);
+        });
+      }
+    });
+
+    test('主叫自己挂断仍是挂断', () {
+      fakeAsync((async) {
+        dialing(async, ringing: true);
+        alice.call.hangup();
+        async.elapse(const Duration(minutes: 1));
+        expect(endReasonOf(alice), CallEndReason.hangup);
+      });
+    });
+
+    test('对方或服务器先超时：主叫也记为无人接听；真的拒接、离线不受影响', () {
+      for (final (type, reason, ringing, expected) in [
+        ('call_reject', 'timeout', true, CallEndReason.timeout),
+        ('call_reject', null, true, CallEndReason.rejected),
+        ('call_busy', 'offline', true, CallEndReason.timeout),
+        ('call_busy', 'offline', false, CallEndReason.offline),
+        ('call_busy', null, true, CallEndReason.busy),
+      ]) {
+        fakeAsync((async) {
+          server.log.clear();
+          dialing(async, ringing: ringing);
+          server.deliver(WsMessage(
+              type: type,
+              fromUserId: bobId,
+              toUserId: aliceId,
+              metadata: {
+                ...server.sent('call_offer').single.metadata!,
+                if (reason != null) 'reason': reason,
+              },
+              timestamp: 0));
+          async.flushMicrotasks();
+          expect(endReasonOf(alice), expected, reason: '$type $reason');
+        });
+      }
+    });
+
     test('主叫接通后，其他设备迟到的 answer、忙线、拒接都无效', () async {
       connect();
       await callThrough();

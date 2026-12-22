@@ -2334,8 +2334,9 @@ class _MessageBubbleState extends State<_MessageBubble>
       statusText = widget.text.t('call_record_rejected');
       icon = Icons.call_missed;
       iconColor = Colors.orange;
-    } else if (reason == 'timeout') {
-      statusText = widget.text.t('call_record_no_answer');
+    } else if (reason == 'timeout' || reason == 'offline') {
+      statusText = widget.text.t(
+          widget.isMine ? 'call_record_no_answer' : 'call_record_missed');
       icon = Icons.call_missed;
       iconColor = Colors.orange;
     } else if (reason == 'busy') {

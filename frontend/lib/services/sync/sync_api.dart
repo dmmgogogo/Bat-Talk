@@ -44,6 +44,10 @@ class SyncApi {
     );
   }
 
+  /// 把收到的这些消息标为已读，返回真正改动的条数。
+  Future<int> markRead(List<int> messageIds) => MessageService()
+      .updateMessageStatus(messageIds: messageIds, status: 'read');
+
   Future<SyncEventPage> events(int? afterId) async {
     final data = await _get('/sync/events', {
       'limit': eventPageSize,

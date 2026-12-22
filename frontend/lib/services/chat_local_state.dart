@@ -28,6 +28,17 @@ class ChatLocalState {
   String pinnedMessage(String chat) => key('pinned_msg_$chat');
   String hiddenMessages(String chat) => key('$_hidden$chat');
 
+  /// 删掉全部置顶消息，并压缩文件：Hive 的删除只追加一条记录，明文还留在文件里。
+  Future<void> clearPinned() async {
+    final box = await open();
+    final prefix = key('pinned_msg_');
+    await box.deleteAll([
+      for (final k in box.keys)
+        if (k is String && k.startsWith(prefix)) k
+    ]);
+    await box.compact();
+  }
+
   /// 打开 box，并处理升级前不分账号的旧数据：「仅为我删除」的记录、会话置顶和归档
   /// 归当前账号；置顶消息里有明文，直接删。
   Future<Box> open() async {

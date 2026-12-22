@@ -564,6 +564,49 @@ void main() {
         decryptedContent: text,
       );
 
+  testWidgets('聊天页静止后不再有帧和重建；未接来电的文案分双方', (tester) async {
+    await prepare(tester);
+    Message record(int id, int sender, String reason) => Message(
+          id: id,
+          messageKey: 'c$id',
+          senderUserId: sender,
+          senderDeviceId: 'd',
+          encryptedContent: 'x',
+          messageType: AppConfig.messageTypeCall,
+          isPreKeyMessage: false,
+          sentAt: 1000 + id,
+          decryptedContent:
+              jsonEncode({'duration': 0, 'reason': reason, 'connected': false}),
+        );
+    await tester.runAsync(() => MessageCacheService().saveChatMessages(_conv, [
+          record(4, _bob, 'hangup').toJson(),
+          record(3, _bob, 'offline').toJson(),
+          record(2, _bob, 'timeout').toJson(),
+          record(1, uid, 'timeout').toJson(),
+        ]));
+    await show(
+        tester,
+        const ChatScreen(
+            conversationId: _conv, contactId: _bob, contactName: 'Bob'));
+    expect(find.text('未接来电'), findsNWidgets(2));
+    expect(find.text('未接听'), findsOneWidget);
+    expect(find.text('已取消'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    var frames = 0, rebuilds = 0;
+    debugOnRebuildDirtyWidget = (_, __) => rebuilds++;
+    for (var i = 0; i < 60; i++) {
+      if (tester.binding.hasScheduledFrame) frames++;
+      await tester.pump(const Duration(microseconds: 16667));
+    }
+    debugOnRebuildDirtyWidget = null;
+    debugPrint('聊天页静止 1 秒：$frames 帧，重建 $rebuilds 次');
+    expect(frames, 0);
+    expect(rebuilds, 0);
+    await close(tester);
+  });
+
   testWidgets('聊天页：推送被判为重放、列表里却没有这条时，补拉出来', (tester) async {
     await prepare(tester);
     final ws = WebSocketService()..resetForTest();

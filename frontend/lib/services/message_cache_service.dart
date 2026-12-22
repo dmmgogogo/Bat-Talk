@@ -18,9 +18,24 @@ import 'signal_protocol_service.dart';
 /// 账号在创建时取定，之后切换账号，手里的实例也不会写到新账号里。
 class MessageCacheService {
   /// [account] 是环境加账号的前缀（如 `prod_u1_`，与游标、密钥相同），默认当前账号。
-  MessageCacheService({String? account}) : _account = account ?? currentAccount;
+  MessageCacheService({String? account})
+      : this._(account ?? currentAccount);
+  MessageCacheService._(this._account) : _revision = _revisions[_account] ?? 0;
 
   final String? _account;
+
+  /// 账号的缓存被清掉过几次。退出时还开着的聊天页手里是旧实例，不能再把明文写回来。
+  static final Map<String?, int> _revisions = {};
+  final int _revision;
+  bool get _revoked => _revision != (_revisions[_account] ?? 0);
+
+  /// 作废 [account] 现有的全部实例，之后它们只能读不能写。
+  static void revoke(String account) =>
+      _revisions[account] = (_revisions[account] ?? 0) + 1;
+
+  /// 用户 [userId] 的前缀，与 [SignalProtocolService.keyStoragePrefix] 相同。
+  static String accountPrefix(int userId) =>
+      '${AppConfig.isProduction ? 'prod' : 'dev'}_u${userId}_';
 
   /// 当前账号的前缀，没有登录时为 null。
   static String? get currentAccount {
@@ -76,6 +91,30 @@ class MessageCacheService {
     }
   }
 
+  /// 删掉 [account] 的全部消息缓存。有删不掉的，删完其余的再抛异常。
+  /// 游标要先清，见 LocalContentCleaner。
+  static Future<void> deleteAll(String account) async {
+    final path = Hive.box(AppConfig.settingsBox).path;
+    if (path == null) return; // Web 没有文件
+    final file = RegExp(
+        '^((?:chat|group)_msg_${RegExp.escape(account)}\\d+)\\.(?:hive|hivec|lock)\$');
+    final names = {
+      await for (final entity in File(path).parent.list())
+        if (file.firstMatch(entity.uri.pathSegments.last)?.group(1)
+            case final name?)
+          name
+    };
+    Object? error;
+    for (final name in names) {
+      try {
+        await Hive.deleteBoxFromDisk(name);
+      } catch (e) {
+        error = e;
+      }
+    }
+    if (error != null) throw error;
+  }
+
   /// 打开或获取 box（懒加载）
   Future<Box> _openBox(String name) async {
     if (Hive.isBoxOpen(name)) {
@@ -127,6 +166,7 @@ class MessageCacheService {
       List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
           change) async {
     final box = await _openBox(name);
+    if (_revoked) throw StateError('已退出登录，不能写消息缓存');
     final current = _decode(box);
     final messages = change(current);
     if (messages == null || (messages.isEmpty && current.isEmpty)) return;
@@ -160,6 +200,7 @@ class MessageCacheService {
   Future<void> saveChatMessages(int conversationId, List<Map<String, dynamic>> messages) async {
     try {
       final box = await _openBox(_chatBox(conversationId));
+      if (_revoked) return;
       final trimmed = messages.length > _maxCachedMessages
           ? messages.sublist(0, _maxCachedMessages)
           : messages;
@@ -212,6 +253,7 @@ class MessageCacheService {
   Future<void> saveGroupMessages(int groupId, List<Map<String, dynamic>> messages) async {
     try {
       final box = await _openBox(_groupBox(groupId));
+      if (_revoked) return;
       final trimmed = messages.length > _maxCachedMessages
           ? messages.sublist(0, _maxCachedMessages)
           : messages;
