@@ -61,10 +61,9 @@ class _Service implements CallService {
   final ValueNotifier<CallDevices> devices =
       ValueNotifier(const CallDevices());
 
-  void go(CallState s, {CallEndReason? reason, bool? connected}) {
+  void go(CallState s, {CallFailure? failure}) {
     state = s;
-    states.add(CallStateEvent(
-        state: s, endReason: reason, wasConnected: connected));
+    states.add(CallStateEvent(state: s, failure: failure));
   }
 
   @override
@@ -489,8 +488,7 @@ void main() {
     await settle(tester);
     expect(find.textContaining('“耳机”已断开'), findsOneWidget);
 
-    service.go(CallState.ended,
-        reason: CallEndReason.error, connected: true);
+    service.go(CallState.ended, failure: CallFailure.networkLost);
     await settle(tester);
     expect(find.text('网络中断，通话已结束'), findsOneWidget);
     expect(find.byType(CallVideoView), findsOneWidget);
