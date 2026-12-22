@@ -9,6 +9,7 @@ import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
 import '../platform/desktop_caps.dart';
 import '../ui/i18n/app_language_provider.dart';
+import 'call_service.dart';
 import 'device_identity.dart';
 import 'local_content_cleaner.dart';
 import 'message_cache_service.dart';
@@ -320,6 +321,8 @@ class ApiService {
     }
     _logger.w('服务器返回设备待授权，回登录闸门');
     final saved = AuthSession.markPending();
+    // 马上要断开连接、换掉所有页面，通话不能留着
+    CallService().endForDeviceRemoval();
     WebSocketService().disconnect();
     onDeviceNotAuthorized?.call();
     await saved;
@@ -464,8 +467,9 @@ class ApiService {
   /// [requestOptions] 用的已经不是当前 token 时什么都不做：失效的是换下来的那个。
   void _handleTokenInvalid(RequestOptions requestOptions) {
     final used = requestOptions.headers['Authorization'];
-    if (used != null &&
-        AuthSession.token.isNotEmpty &&
+    // 没带 token 的是退出之后才发出的（如通话结束时的诊断上报），这时可能已经重新登录
+    if (used == null) return;
+    if (AuthSession.token.isNotEmpty &&
         used != 'Bearer ${AuthSession.token}') {
       return;
     }
@@ -480,6 +484,8 @@ class ApiService {
     }
     _logger.w('🚨 Token 失效，自动退出登录');
 
+    // 断开之前挂断：之后挂断发不出去，通话界面也没了，麦克风和摄像头还开着
+    CallService().endForDeviceRemoval();
     // 断开 WebSocket
     WebSocketService().disconnect();
 
