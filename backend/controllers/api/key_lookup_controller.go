@@ -16,7 +16,7 @@ import (
 
 const (
 	keyLookupMaxUsers      = 100
-	keyLookupUserMaxPerMin = 60
+	keyLookupUserMaxPerMin = 300
 )
 
 var keyLookupLimiter = ratelimit.New(keyLookupUserMaxPerMin, rateLimitWindow)

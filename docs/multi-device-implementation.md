@@ -467,7 +467,7 @@ CREATE TABLE IF NOT EXISTS identity_record_sync (
 
 - 不消耗 PreKey，不写任何数据。返回完整公钥，取值与 `/keys/status` 的「当前钥」一致。
 - 只返回与调用者是好友、同在一个群、或者有过会话的用户；其余的和没有公钥的用户直接不出现在结果里，不报错。
-- 限流：每个用户每分钟 60 次。
+- 限流：每个用户每分钟 300 次（每次发消息都会查一次）。
 - 客户端 `ServerContactKeySource.currentIdentityKey` 改用它。结果仍然不可信，照常走公钥固定的比对。取密钥包的调用不再用于查公钥。
 
 ## 6. 扫码授权（方案 C）

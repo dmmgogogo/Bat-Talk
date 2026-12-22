@@ -787,13 +787,13 @@ func TestKeyLookup_Limits(t *testing.T) {
 	if keys, ok := r.Data["keys"].([]interface{}); r.Code != conf.SUCCESS || !ok || len(keys) != 0 {
 		t.Errorf("100 个: %+v", r)
 	}
-	for i := 4; i <= 60; i++ {
+	for i := 4; i <= keyLookupUserMaxPerMin; i++ {
 		if r := call(token, 1); r.Code != conf.SUCCESS {
 			t.Fatalf("第 %d 次: code got %d", i, r.Code)
 		}
 	}
 	if r := call(token, 1); r.Code != conf.SMS_SEND_TOO_FREQUENT {
-		t.Errorf("第 61 次: code got %d", r.Code)
+		t.Errorf("超出上限: code got %d", r.Code)
 	}
 }
 
