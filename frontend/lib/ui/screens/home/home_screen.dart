@@ -24,6 +24,8 @@ import '../../../services/group_key_distributor.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
+import '../../../utils/json_utils.dart';
+import '../../../utils/truncate_preview.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -326,7 +328,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ciphertext: wsMsg.ciphertext ?? '',
             messageKey: wsMsg.messageKey ?? '',
             isRecalled: false,
-            sentAt: DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
+            sentAt: JsonUtils.dateFromSeconds(wsMsg.timestamp),
           );
 
           // 群列表按最近活跃排序；系统通知（入群/退群等）不算活跃，与服务端口径一致
@@ -510,10 +512,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         } else if (msgType == AppConfig.messageTypeSticker) {
           preview = text.t('preview_sticker');
         } else {
-          final content = checked ?? '';
-          preview = content.length > 30
-              ? '${content.substring(0, 30)}...'
-              : content;
+          preview = truncatePreview(checked ?? '', 30);
         }
 
         // 更新会话列表未读数和最后消息

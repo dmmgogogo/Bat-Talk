@@ -21,6 +21,11 @@ class JsonUtils {
     return null;
   }
 
+  /// 秒级时间戳转本地时间。超出范围的截到公元 1 年或 9999 年，不抛异常。
+  static DateTime dateFromSeconds(int seconds) =>
+      DateTime.fromMillisecondsSinceEpoch(
+          seconds.clamp(-62135596800, 253402300799) * 1000);
+
   /// 安全获取 String 值
   static String getString(Map<String, dynamic> json, String key, {String defaultValue = ''}) {
     final value = json[key];

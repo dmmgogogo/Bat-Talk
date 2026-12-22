@@ -129,11 +129,8 @@ class DecryptedMessage {
   /// v3 消息的 mid（Base64），去重用；旧格式为 null。
   final String? mid;
 
-  /// 收到过这个发送者的 v3 消息之后，又收到旧格式：来源未受完整保护，要标注。
-  final bool legacyFormat;
-
   const DecryptedMessage(this.text,
-      {this.unconfirmedKey = false, this.mid, this.legacyFormat = false});
+      {this.unconfirmedKey = false, this.mid});
 }
 
 /// 同一个 mid 已经有 ID 更小的一条：是服务器重放的，不显示。
@@ -165,9 +162,6 @@ class GroupMessageContent {
 
   final String? mid;
 
-  /// 见 [DecryptedMessage.legacyFormat]。
-  final bool legacyFormat;
-
   /// 本机已有更高版本的群密钥，之后发的消息还在用旧版本。
   final bool oldKey;
 
@@ -176,7 +170,6 @@ class GroupMessageContent {
     this.unencrypted = false,
     this.duplicate = false,
     this.mid,
-    this.legacyFormat = false,
     this.oldKey = false,
   });
 }
@@ -339,22 +332,19 @@ class SignalProtocolService {
       final session = await contactKeys.sessionForSending(recipientUserId);
       if (sendV3) {
         final mid = newMessageId();
-        final conversation = 'c$recipientUserId';
         // 先登记再加密：之后拉取到同一个 mid 才能认出是这一条
         await _ledger.registerSent(
-            MessageIdLedger.boxName(prefix, conversation), base64Encode(mid));
-        final content = await encryptPrivateV3(
+            prefix, 'c$recipientUserId', myId!, base64Encode(mid));
+        return await encryptPrivateV3(
           plaintext: plaintext,
           sessionKey: session.sessionKey,
-          senderId: myId!,
+          senderId: myId,
           recipientId: recipientUserId,
           messageType: messageType,
           mid: mid,
           senderFingerprint: session.myKey.fingerprint,
           recipientFingerprint: session.contactKey.fingerprint,
         );
-        await _markV3Seen(prefix, conversation, myId);
-        return content;
       }
 
       final key = encrypt_lib.Key(session.sessionKey);
@@ -383,7 +373,7 @@ class SignalProtocolService {
   ///
   /// [contactUserId] 必须是聊天对方的 userId（不是消息的发送者）。
   /// [senderUserId]、[messageType] 取服务器标明的值，v3 会核对。只有会话列表预览的
-  /// [senderUserId] 可以是 null：接口不返回发送者，这时只要求是会话双方之一。
+  /// [senderUserId] 可以是 null：旧后端不返回发送者，这时只要求是会话双方之一。
   ///
   /// v3 解开后按 mid 去重：[messageId] 是服务端 ID，没有时（WebSocket 推送）靠
   /// [messageKey] 认出同一条，不是该显示的那条时抛 [DuplicateMessageException]。
@@ -406,17 +396,11 @@ class SignalProtocolService {
     bool localOnly = false,
   }) async {
     final prefix = _keyPrefix;
-    final conversation = 'c$contactUserId';
     if (!isV3(encryptedContent)) {
-      final result = await _decryptLegacy(
+      return _decryptLegacy(
           encryptedContent: encryptedContent,
           contactUserId: contactUserId,
           localOnly: localOnly);
-      return DecryptedMessage(
-        result.text,
-        unconfirmedKey: result.unconfirmedKey,
-        legacyFormat: _v3Seen(prefix, conversation, senderUserId),
-      );
     }
 
     final envelope = parsePrivateV3(encryptedContent);
@@ -432,11 +416,10 @@ class SignalProtocolService {
     final mid = base64Encode(opened.mid);
     if (messageId != null || messageKey != null) {
       final visible = await _ledger.claim(
-          MessageIdLedger.boxName(prefix, conversation), mid,
+          prefix, 'c$contactUserId', sender, mid,
           id: messageId, messageKey: messageKey ?? '');
       if (!visible) throw const DuplicateMessageException();
     }
-    await _markV3Seen(prefix, conversation, sender);
     return DecryptedMessage(opened.plaintext, mid: mid);
   }
 
@@ -465,24 +448,6 @@ class SignalProtocolService {
       expectedSenderFingerprint: mine ? myFingerprint : contactFingerprint,
       expectedRecipientFingerprint: mine ? contactFingerprint : myFingerprint,
     );
-  }
-
-  static String _v3SeenKey(String prefix, String conversation, int sender) =>
-      '${prefix}v3_seen_${conversation}_$sender';
-
-  /// 这个会话里解开过 [sender] 的有效 v3 消息（自己发出过也算）。
-  /// 之后他的旧格式消息要标注。
-  bool _v3Seen(String prefix, String conversation, int? sender) =>
-      sender != null &&
-      Hive.box(AppConfig.keysBox)
-              .get(_v3SeenKey(prefix, conversation, sender)) ==
-          true;
-
-  Future<void> _markV3Seen(
-      String prefix, String conversation, int sender) async {
-    if (_v3Seen(prefix, conversation, sender)) return;
-    await Hive.box(AppConfig.keysBox)
-        .put(_v3SeenKey(prefix, conversation, sender), true);
   }
 
   /// 解密旧格式（v1、v2），规则见 [decryptMessage]。
@@ -736,10 +701,9 @@ class SignalProtocolService {
     if (groupKey == null) throw StateError('本机没有这个群的密钥');
     if (sendV3) {
       final mid = newMessageId();
-      final conversation = 'g$groupId';
       await _ledger.registerSent(
-          MessageIdLedger.boxName(prefix, conversation), base64Encode(mid));
-      final content = await encryptGroupV3(
+          prefix, 'g$groupId', myId, base64Encode(mid));
+      return encryptGroupV3(
         plaintext: plaintext,
         groupKey: groupKey.key,
         groupId: groupId,
@@ -748,8 +712,6 @@ class SignalProtocolService {
         mid: mid,
         keyVersion: groupKey.version,
       );
-      await _markV3Seen(prefix, conversation, myId);
-      return content;
     }
     final key = encrypt_lib.Key(groupKey.key);
     final iv = encrypt_lib.IV.fromSecureRandom(16);
@@ -772,7 +734,6 @@ class SignalProtocolService {
       final outer = _groupOuter(message.ciphertext);
       if (outer == null) return const GroupMessageContent(unencrypted: true);
       final prefix = _keyPrefix;
-      final conversation = 'g${message.groupId}';
       final keys = _storedGroupKeys(message.groupId);
       final v = outer['v'] ?? 1;
 
@@ -794,10 +755,9 @@ class SignalProtocolService {
           }
           final mid = base64Encode(opened.mid);
           final visible = await _ledger.claim(
-              MessageIdLedger.boxName(prefix, conversation), mid,
+              prefix, 'g${message.groupId}', message.fromUserId, mid,
               id: serverMessageId(message.id), messageKey: message.messageKey);
           if (!visible) return const GroupMessageContent(duplicate: true);
-          await _markV3Seen(prefix, conversation, message.fromUserId);
           return GroupMessageContent(
             text: opened.plaintext,
             mid: mid,
@@ -814,7 +774,6 @@ class SignalProtocolService {
           return GroupMessageContent(
             text: _doDecrypt(base64Decode(k.key), outer['iv'] as String,
                 outer['ciphertext'] as String),
-            legacyFormat: _v3Seen(prefix, conversation, message.fromUserId),
             oldKey: _sentAfterNewerKey(keys, k.version, message.sentAt),
           );
         } catch (_) {

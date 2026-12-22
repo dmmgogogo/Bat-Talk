@@ -2,9 +2,13 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/attachment_service.dart';
+import 'package:bat_talk/services/audio_service.dart';
 import 'package:bat_talk/utils/attachment_name.dart';
 import 'package:bat_talk/utils/attachment_payload.dart';
+import 'package:bat_talk/utils/truncate_preview.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -37,9 +41,53 @@ void main() {
       '$prod/uploads/messages/..%5capi',
       '$prod/uploads/messages/%ff',
       'http://[bad/uploads/messages/a',
+      // 以下几条会进 resolveFileUrl 的旧地址改写
+      'http://[192.168./uploads/messages/a.jpg',
+      'http://localhost:8080:x/uploads/messages/a.jpg',
+      // 只收恰好一段文件名
+      '/uploads/messages/',
+      '/uploads/messages/.',
+      '/uploads/messages/..',
+      '/uploads/messages/%2e',
+      '/uploads/messages/%2e%2e',
+      '/uploads/messages/%2E%2E',
+      '/uploads/messages/a/b.jpg',
+      '/uploads/messages//a.jpg',
+      '/uploads/messages/a%20b.jpg',
+      '/uploads/messages/a b.jpg',
+      '/uploads/messages/图.jpg',
+      '/uploads/messages/a;b',
     ]) {
       expect(trustedAttachmentUri(bad), isNull, reason: bad);
     }
+  });
+
+  test('后端生成的文件名都收', () {
+    for (final name in ['12_1766400000_0a1b2c3d4e5f6071.bin', 'a-b_c.d.m4a']) {
+      expect(trustedAttachmentUri('/uploads/messages/$name')?.path,
+          '/uploads/messages/$name');
+    }
+  });
+
+  test('畸形地址：两层都不抛异常', () {
+    const bad = 'http://[192.168./uploads/messages/a.jpg';
+    expect(AppConfig.resolveFileUrl(bad), bad);
+    expect(attachmentUriOn(prod, bad), isNull);
+  });
+
+  test('缓存名随地址、密钥、iv 变化，语音是 sha256', () {
+    String voice(String url, String? key, String? iv) =>
+        AudioService.voiceCacheFileName(url, fileKey: key, fileIv: iv);
+    final names = {
+      voice('u', 'k', 'i'),
+      voice('v', 'k', 'i'),
+      voice('u', 'l', 'i'),
+      voice('u', 'k', 'j'),
+      voice('u', null, null),
+    };
+    expect(names, hasLength(5));
+    expect(voice('u', 'k', 'i'),
+        'dec_voice_${sha256.convert('u|k|i'.codeUnits)}.m4a');
   });
 
   test('开发环境：http 加端口，相对和完整地址都行', () {
@@ -49,6 +97,8 @@ void main() {
   });
 
   test('协议和端口取自本服务，不取自对方', () {
+    expect('${trustedAttachmentUri('http://192.168.1.1:99999999/uploads/messages/a')}',
+        '$prod/uploads/messages/a');
     expect(
         '${attachmentUriOn(prod, 'http://bat-talk.example.com:81/uploads/messages/a')}',
         '$prod/uploads/messages/a');
@@ -108,6 +158,7 @@ void main() {
             .having((p) => p.duration, 'duration', 2));
     expect(nonNegativeInt(double.infinity), 0);
     expect(nonNegativeInt(double.nan), 0);
+    expect(nonNegativeInt(1e300, max: 9), 9);
     for (final bad in [null, '', 'x', '[]', '1', '{}', '{"url":1}']) {
       expect(AttachmentPayload.parse(bad), isNull, reason: '$bad');
     }
@@ -127,6 +178,8 @@ void main() {
     expect(long, endsWith('.exe'));
     expect(long.length, 28);
     expect(show('😀' * 50).runes, isNot(contains(0xFFFD)));
+    expect(show('a\ud800.exe'), 'a.exe');
+    expect(truncatePreview('${'a' * 29}😀b', 30), '${'a' * 29}😀...');
   });
 
   test('html、xml 只走分享，其他先打开，打不开再分享', () async {

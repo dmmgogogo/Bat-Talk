@@ -23,6 +23,7 @@ import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../utils/attachment_name.dart';
 import '../../../utils/attachment_payload.dart';
+import '../../../utils/json_utils.dart';
 import '../../contact_key_text.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
@@ -395,7 +396,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               messageKey: wsMsg.messageKey ?? '',
               isRecalled: false,
               sentAt:
-                  DateTime.fromMillisecondsSinceEpoch(wsMsg.timestamp * 1000),
+                  JsonUtils.dateFromSeconds(wsMsg.timestamp),
             );
 
             ref
@@ -459,7 +460,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       ciphertext: '',
       messageKey: 'system_${DateTime.now().millisecondsSinceEpoch}',
       isRecalled: false,
-      sentAt: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
+      sentAt: JsonUtils.dateFromSeconds(timestamp),
       systemNotice: text,
     );
     ref.read(groupMessagesProvider(widget.groupId).notifier).addMessage(notice);
@@ -906,9 +907,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     _isOpening = true;
     final generation = _openGeneration;
     final results = <Object, GroupMessageContent>{};
-    for (final m in todo) {
-      results[_openKey(m)] = await _cryptoService.openGroupMessage(m);
-    }
+    await const MessageIdLedger().batch(() async {
+      for (final m in todo) {
+        results[_openKey(m)] = await _cryptoService.openGroupMessage(m);
+      }
+    });
     _isOpening = false;
     if (!mounted) return;
     setState(() {
@@ -926,6 +929,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           if (_opened[_openKey(m)]?.duplicate != true) m,
       ],
       midOf: (m) => _opened[_openKey(m)]?.mid,
+      senderOf: (m) => m.fromUserId,
       idOf: (m) => m.id,
     );
   }
@@ -944,7 +948,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       AppConfig.messageTypeAudio,
     }.contains(message.messageType);
     return [
-      if (content.legacyFormat) 'msg_legacy_format',
       if (content.oldKey) 'msg_old_group_key',
       if (isAttachment &&
           AttachmentPayload.parse(content.text)?.isEncrypted == false)

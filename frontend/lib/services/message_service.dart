@@ -6,6 +6,8 @@ import 'package:logger/logger.dart';
 import '../utils/attachment_name.dart';
 import '../utils/debug_log_buffer.dart';
 import '../utils/exceptions.dart';
+import '../utils/json_utils.dart';
+import '../utils/truncate_preview.dart';
 import '../config/app_config.dart';
 import '../models/message_model.dart';
 import '../models/conversation_model.dart';
@@ -21,6 +23,7 @@ class MessageService {
   final ApiService _apiService = ApiService();
   final SignalProtocolService _signalService = SignalProtocolService();
   final Logger _logger = createLogger();
+  static const _ledger = MessageIdLedger();
   static final MessageService _instance = MessageService._internal();
 
   factory MessageService() => _instance;
@@ -187,9 +190,7 @@ class MessageService {
       case AppConfig.messageTypeSticker:
         return '[贴纸]';
       default:
-        return decryptedContent.length > 30
-            ? '${decryptedContent.substring(0, 30)}...'
-            : decryptedContent;
+        return truncatePreview(decryptedContent, 30);
     }
   }
 
@@ -217,48 +218,11 @@ class MessageService {
           return [];
         }
 
-        final conversations = conversationsList
-            .map((json) => Conversation.fromJson(json))
-            .toList();
-
         // 解密每个会话的最后一条消息预览
-        final decrypted = <Conversation>[];
-        for (final conv in conversations) {
-          if (conv.lastMessage.isNotEmpty) {
-            // 旧格式的非文本消息直接显示类型占位符，无需解密；v3 要先核对类型和发送者
-            if (conv.lastMessageType != AppConfig.messageTypeText &&
-                !SignalProtocolService.isV3(conv.lastMessage)) {
-              decrypted.add(conv.copyWith(
-                lastMessage: messagePreview('', conv.lastMessageType),
-              ));
-              continue;
-            }
-            try {
-              final result = await _signalService.decryptMessage(
-                encryptedContent: conv.lastMessage,
-                contactUserId: conv.contactUserId,
-                // 接口不返回最后一条消息的发送者和 ID，核对不了是不是重放
-                senderUserId: null,
-                messageType: conv.lastMessageType,
-                messageId: null,
-                messageKey: null,
-              );
-              // 预览里放不下「未经确认」的标注，所以不显示内容
-              if (result.unconfirmedKey) throw const UnconfirmedKeyException();
-              final preview = messagePreview(result.text, conv.lastMessageType);
-              decrypted.add(conv.copyWith(lastMessage: preview));
-            } on UnconfirmedKeyException {
-              decrypted.add(conv.copyWith(
-                  lastMessage: AppText(AppLanguageNotifier.currentLanguage())
-                      .t('msg_unconfirmed_key')));
-            } catch (e) {
-              // 解密失败，显示占位符而非密文
-              decrypted.add(conv.copyWith(lastMessage: '[加密消息]'));
-            }
-          } else {
-            decrypted.add(conv);
-          }
-        }
+        final decrypted = await _ledger.batch(() async => [
+              for (final json in conversationsList)
+                await _withPreview(json as Map<String, dynamic>),
+            ]);
 
         _logger.i('获取会话列表成功: ${decrypted.length} 个');
         return decrypted;
@@ -271,7 +235,50 @@ class MessageService {
     }
   }
 
-  /// 获取消息历史（使用 Signal Protocol 解密）
+  /// 会话列表的一行，最后一条消息换成预览。
+  ///
+  /// 旧后端不返回最后一条消息的 ID 和发送者，这时核对不了是不是重放。
+  Future<Conversation> _withPreview(Map<String, dynamic> json) async {
+    final conv = Conversation.fromJson(json);
+    if (conv.lastMessage.isEmpty) return conv;
+    // 旧格式的非文本消息直接显示类型占位符，无需解密；v3 要先核对类型和发送者
+    if (conv.lastMessageType != AppConfig.messageTypeText &&
+        !SignalProtocolService.isV3(conv.lastMessage)) {
+      return conv.copyWith(
+          lastMessage: messagePreview('', conv.lastMessageType));
+    }
+    final senderId = JsonUtils.getInt(json, 'last_message_sender_id');
+    try {
+      final result = await _signalService.decryptMessage(
+        encryptedContent: conv.lastMessage,
+        contactUserId: conv.contactUserId,
+        senderUserId: senderId > 0 ? senderId : null,
+        messageType: conv.lastMessageType,
+        messageId: serverMessageId(JsonUtils.getInt(json, 'last_message_id')),
+        messageKey: null,
+      );
+      // 预览里放不下「未经确认」的标注，所以不显示内容
+      if (result.unconfirmedKey) throw const UnconfirmedKeyException();
+      return conv.copyWith(
+          lastMessage: messagePreview(result.text, conv.lastMessageType));
+    } on UnconfirmedKeyException {
+      return conv.copyWith(
+          lastMessage: AppText(AppLanguageNotifier.currentLanguage())
+              .t('msg_unconfirmed_key'));
+    } catch (e) {
+      // 解密失败或是重放的，显示占位符而非内容
+      return conv.copyWith(lastMessage: '[加密消息]');
+    }
+  }
+
+  /// 同一个 mid 只留服务端 ID 最小的那条。
+  static List<Message> dedupe(List<Message> messages) => keepSmallestId(
+      messages,
+      midOf: (m) => m.mid,
+      senderOf: (m) => m.senderUserId,
+      idOf: (m) => m.id);
+
+  /// 获取消息历史（使用 Signal Protocol 解密），重放的已去掉。
   ///
   /// [contactUserId] 聊天对方的 userId，用于正确选择 ECDH 会话密钥。
   /// 重要：解密时必须使用联系人 ID（对方），而不是消息的 senderUserId。
@@ -311,24 +318,27 @@ class MessageService {
         }
 
         // 解密消息
-        final messages = <Message>[];
-        for (var json in messagesList) {
-          // 明文只能来自本机解密，不采用响应里的
-          final message = Message.fromServer(json);
+        final opened = <Message>[];
+        await _ledger.batch(() async {
+          for (var json in messagesList) {
+            // 明文只能来自本机解密，不采用响应里的
+            final message = Message.fromServer(json);
 
-          // 解密时使用 contactUserId（对方的 ID），而非 senderUserId
-          // ECDH: X25519(我的私钥, 对方公钥) → 会话密钥
-          // 无论消息是我发的还是对方发的，会话密钥都是同一个
-          try {
-            messages.add(await open(message, contactUserId));
-          } on DuplicateMessageException {
-            _logger.w('丢弃重放的消息 ${message.id} (contact=$contactUserId)');
-          } catch (e) {
-            _logger.e('解密消息 ${message.id} 失败 (contact=$contactUserId, sender=${message.senderUserId}): $e');
-            // 解密失败的消息仍加入列表，UI 层会显示加密原文
-            messages.add(message);
+            // 解密时使用 contactUserId（对方的 ID），而非 senderUserId
+            // ECDH: X25519(我的私钥, 对方公钥) → 会话密钥
+            // 无论消息是我发的还是对方发的，会话密钥都是同一个
+            try {
+              opened.add(await open(message, contactUserId));
+            } on DuplicateMessageException {
+              _logger.w('丢弃重放的消息 ${message.id} (contact=$contactUserId)');
+            } catch (e) {
+              _logger.e('解密消息 ${message.id} 失败 (contact=$contactUserId, sender=${message.senderUserId}): $e');
+              // 解密失败的消息仍加入列表，UI 层会显示加密原文
+              opened.add(message);
+            }
           }
-        }
+        });
+        final messages = dedupe(opened);
 
         _logger.i('获取消息历史成功: ${messages.length} 条 (contact=$contactUserId)');
         return messages;
@@ -359,7 +369,6 @@ class MessageService {
         decryptedContent: result.text,
         unconfirmedKey: result.unconfirmedKey,
         mid: result.mid,
-        legacyFormat: result.legacyFormat,
       );
     } on UnconfirmedKeyException {
       return message.copyWith(unconfirmedKey: true);
@@ -370,10 +379,12 @@ class MessageService {
   Stream<int> get contactKeyChanges => _signalService.contactKeys.changes;
 
   /// 只用本机的钥重试解密（从缓存读出、或公钥记录变化之后），不联网。
-  /// 仍解不开时返回原消息。
+  /// 仍解不开时返回原消息；是重放的抛 [DuplicateMessageException]。
   Future<Message> redecryptLocally(Message message, int contactUserId) async {
     try {
       return await open(message, contactUserId, localOnly: true);
+    } on DuplicateMessageException {
+      rethrow;
     } catch (_) {
       return message;
     }
@@ -498,22 +509,25 @@ class MessageService {
         }
 
         // 解密消息
-        final messages = <Message>[];
-        for (var json in messagesList) {
-          // 明文只能来自本机解密，不采用响应里的
-          final message = Message.fromServer(json);
+        final opened = <Message>[];
+        await _ledger.batch(() async {
+          for (var json in messagesList) {
+            // 明文只能来自本机解密，不采用响应里的
+            final message = Message.fromServer(json);
 
-          // 拉取的消息发送者就是联系人
-          try {
-            messages.add(await open(message, message.senderUserId));
-          } on DuplicateMessageException {
-            _logger.w('丢弃重放的消息 ${message.id}');
-          } catch (e) {
-            _logger.e('解密消息 ${message.id} 失败: $e');
-            // 解密失败的消息仍加入列表，UI 层会显示加密原文
-            messages.add(message);
+            // 拉取的消息发送者就是联系人
+            try {
+              opened.add(await open(message, message.senderUserId));
+            } on DuplicateMessageException {
+              _logger.w('丢弃重放的消息 ${message.id}');
+            } catch (e) {
+              _logger.e('解密消息 ${message.id} 失败: $e');
+              // 解密失败的消息仍加入列表，UI 层会显示加密原文
+              opened.add(message);
+            }
           }
-        }
+        });
+        final messages = dedupe(opened);
 
         _logger.i('拉取新消息成功: ${messages.length} 条');
         return messages;

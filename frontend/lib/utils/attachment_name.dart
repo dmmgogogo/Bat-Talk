@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 
 import '../config/app_config.dart';
+import 'truncate_preview.dart';
 
 /// 附件文件名、类型和保存路径。
 ///
@@ -74,7 +75,7 @@ const int _maxDisplayName = 28;
 /// 界面上显示的文件名：去掉控制字符和双向文字控制符，连续空白压成一个，
 /// 过长时省略中间，防止伪装后缀或把真实后缀挤到看不见的地方。
 String displayFileName(String? raw, {required String fallback}) {
-  final name = (raw ?? '')
+  final name = removeLoneSurrogates(raw ?? '')
       .replaceAll(_invisibleChars, '')
       .replaceAll(RegExp(r'[\s\u200b\u2800\ufeff]+'), ' ')
       .trim();

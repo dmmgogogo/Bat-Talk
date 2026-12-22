@@ -12,6 +12,8 @@ import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/message_cache_service.dart';
 import '../../../services/message_service.dart';
+import '../../../utils/truncate_preview.dart';
+import '../../../utils/json_utils.dart';
 import '../chat/chat_screen.dart';
 import 'archived_conversations_screen.dart';
 import '../../i18n/app_language_provider.dart';
@@ -123,7 +125,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   }
 
   String _formatTimestamp(int timestamp, AppLanguage language, AppText text) {
-    final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+    final date = JsonUtils.dateFromSeconds(timestamp);
     final now = DateTime.now();
     final diff = now.difference(date);
     final locale = switch (language) {
@@ -615,7 +617,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     const around = 20;
     final start = math.max(0, index - around);
     final end = math.min(content.length, index + keyword.length + around);
-    var snippet = content.substring(start, end).replaceAll('\n', ' ');
+    // 按码元截取可能切开 emoji，半个 emoji 会让 Text 渲染报错
+    var snippet = removeLoneSurrogates(content.substring(start, end))
+        .replaceAll('\n', ' ');
     if (start > 0) snippet = '...$snippet';
     if (end < content.length) snippet = '$snippet...';
     return snippet;

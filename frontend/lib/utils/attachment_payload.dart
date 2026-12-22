@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import '../config/app_config.dart';
 
 /// 图片、文件、语音消息的明文 JSON。全部由发送者填写：类型不对的字段按缺省处理。
@@ -25,7 +27,7 @@ class AttachmentPayload {
       url,
       _string(json['name']),
       nonNegativeInt(json['size']),
-      nonNegativeInt(json['duration']),
+      nonNegativeInt(json['duration'], max: maxDurationSeconds),
       _string(json['file_key']),
       _string(json['file_iv']),
     );
@@ -51,13 +53,21 @@ Map<String, dynamic>? tryDecodeJsonObject(String? text) {
   }
 }
 
-/// 不是有限的非负数时返回 0。
-int nonNegativeInt(Object? value) =>
-    value is num && value.isFinite && value > 0 ? value.toInt() : 0;
+/// 显示的时长上限（秒）：再大就是乱写的，会把气泡撑破。
+const int maxDurationSeconds = 99 * 3600;
 
-/// 附件的下载地址；不是本服务主机上 `/uploads/messages/` 下的文件时返回 null。
+/// 不是有限的非负数时返回 0，超过 [max] 时返回 [max]。
+int nonNegativeInt(Object? value, {int? max}) {
+  if (value is! num || !value.isFinite || value <= 0) return 0;
+  return max != null && value > max ? max : value.toInt();
+}
+
+/// 附件的下载地址；畸形，或不是本服务主机上 `/uploads/messages/` 下的文件时返回 null。
 Uri? trustedAttachmentUri(String url) =>
     attachmentUriOn(AppConfig.baseUrl, AppConfig.resolveFileUrl(url));
+
+/// 附件目录下恰好一段文件名，不含编码字符。
+final RegExp _attachmentPath = RegExp(r'^/uploads/messages/[A-Za-z0-9._-]+$');
 
 /// [resolved] 是完整地址。返回值的协议、主机、端口一律取自 [baseUrl]。
 Uri? attachmentUriOn(String baseUrl, String resolved) {
@@ -66,18 +76,11 @@ Uri? attachmentUriOn(String baseUrl, String resolved) {
   if (uri == null || uri.host != base.host || uri.userInfo.isNotEmpty) {
     return null;
   }
-  if (!uri.path.startsWith('/uploads/messages/')) return null;
-  final List<String> segments;
-  try {
-    segments = uri.pathSegments;
-  } on ArgumentError {
-    return null;
-  } on FormatException {
-    return null;
-  }
-  // 编码过的分隔符和上级目录，服务器解码后可能跳出目录
-  if (segments.any((s) => s == '..' || s.contains(RegExp(r'[/\\%]')))) {
-    return null;
-  }
+  // Uri 解析时已经消去 `.`、`..`，剩下的路径里不会再有
+  if (!_attachmentPath.hasMatch(uri.path)) return null;
   return base.replace(path: uri.path);
 }
+
+/// 解密后的附件在本机缓存里的名字（不含后缀）。
+String attachmentCacheKey(String url, String? fileKey, String? fileIv) =>
+    sha256.convert(utf8.encode('$url|$fileKey|$fileIv')).toString();

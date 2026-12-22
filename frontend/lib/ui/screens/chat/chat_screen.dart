@@ -12,6 +12,8 @@ import 'package:dio/dio.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../utils/attachment_name.dart';
 import '../../../utils/attachment_payload.dart';
+import '../../../utils/json_utils.dart';
+import '../../../utils/truncate_preview.dart';
 import '../../../utils/last_seen.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
@@ -1001,7 +1003,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   String _formatTime(int timestamp) {
-    final date = DateTime.fromMillisecondsSinceEpoch(timestamp * 1000);
+    final date = JsonUtils.dateFromSeconds(timestamp);
     return DateFormat('HH:mm').format(date);
   }
 
@@ -1311,9 +1313,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                preview.length > 50
-                    ? '${preview.substring(0, 50)}...'
-                    : preview,
+                truncatePreview(preview, 50),
                 style: theme.textTheme.bodySmall,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1846,11 +1846,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       : message.senderUserId != widget.contactId;
 
                   // reverse 列表：index + 1 是更早的一条；跨天时在这条上方插日期条
-                  final sentDate = DateTime.fromMillisecondsSinceEpoch(
-                      message.sentAt * 1000);
+                  final sentDate = JsonUtils.dateFromSeconds(message.sentAt);
                   final olderDate = index + 1 < messages.length
-                      ? DateTime.fromMillisecondsSinceEpoch(
-                          messages[index + 1].sentAt * 1000)
+                      ? JsonUtils.dateFromSeconds(messages[index + 1].sentAt)
                       : null;
                   final bubble = _MessageBubble(
                     key: ValueKey('${message.messageKey}_${message.id}'),
@@ -2219,9 +2217,6 @@ class _MessageBubbleState extends State<_MessageBubble>
                           widget.message.decryptedContent != null)
                         _buildNote('msg_unconfirmed_label',
                             Theme.of(context).colorScheme.error),
-                      if (widget.message.legacyFormat)
-                        _buildNote('msg_legacy_format',
-                            Theme.of(context).colorScheme.onSurfaceVariant),
                       if (_isUnencryptedAttachment)
                         _buildNote('attachment_unencrypted',
                             Theme.of(context).colorScheme.onSurfaceVariant),
@@ -2295,7 +2290,8 @@ class _MessageBubbleState extends State<_MessageBubble>
     final callData = tryDecodeJsonObject(widget.message.decryptedContent);
 
     final connected = callData?['connected'] == true;
-    final duration = nonNegativeInt(callData?['duration']);
+    final duration = nonNegativeInt(callData?['duration'],
+        max: maxDurationSeconds);
     final reason = callData?['reason'];
 
     String statusText;

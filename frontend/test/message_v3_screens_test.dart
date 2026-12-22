@@ -164,9 +164,7 @@ void main() {
       await Hive.box('chat_msg_$_conv').clear();
       await Hive.box('group_msg_$_gid').clear();
       uid++;
-      for (final c in ['c$_bob', 'g$_gid']) {
-        await openMemoryBox(MessageIdLedger.boxName(prefixOf(uid), c));
-      }
+      await openMemoryBox(MessageIdLedger.boxName(prefixOf(uid)));
       me = await Person.create();
       bob = await Person.create();
       signal.contactKeys
@@ -196,9 +194,9 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester, Widget screen,
-      {List<Override> overrides = const []}) async {
+      {List<Override> overrides = const [], double height = 1600}) async {
     mockPlugins();
-    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.physicalSize = Size(400, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -304,7 +302,6 @@ void main() {
               isPreKeyMessage: false,
               sentAt: 1000 + i,
               decryptedContent: jsonEncode(p.$2),
-              legacyFormat: i == 6,
             ).toJson(),
         ]));
     await show(
@@ -314,7 +311,6 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text(t.t('attachment_untrusted')), findsNWidgets(3));
     expect(find.text(t.t('attachment_unencrypted')), findsNWidgets(2));
-    expect(find.text(t.t('msg_legacy_format')), findsOneWidget);
     expect(find.byType(EncryptedImage), findsOneWidget);
     expect(fetched, isEmpty);
 
@@ -335,6 +331,122 @@ void main() {
     await tester.tap(find.byType(EncryptedImage));
     await settle(tester);
     expect(fetched.map((u) => u.path).toSet(), {good});
+    await close(tester);
+  });
+
+  // 对方能写的任意内容。首尾两条是正常文字，用来确认整个列表都构建了。
+  const urls = [
+    'http://[192.168./uploads/messages/a.jpg',
+    'http://192.168.1.1:99999999/uploads/messages/a.jpg',
+    'http://localhost:8080:x/uploads/messages/a.jpg',
+    'https://bat-talk.example.com:x/uploads/messages/a.jpg',
+    'http://192.168.%/%',
+    '/uploads/messages/%',
+    '/uploads/messages/%ff',
+    '/uploads/messages/..',
+    '::::',
+    '\u0000',
+  ];
+  const good = '/uploads/messages/a.bin';
+  final hostile = <String>[
+    for (final u in urls) jsonEncode({'url': u}),
+    '',
+    'null',
+    '[]',
+    '{',
+    '1e400',
+    '{"url":{}}',
+    '{"url":"\\ud800"}',
+    '[' * 3000,
+    '{"url":"$good","name":"\\ud800.pdf\\udfff","size":1e400,"duration":1e400}',
+    '{"url":"$good","name":"${'\\ud83d' * 60}","size":1e300,"duration":1e300}',
+    '{"url":"$good","name":[],"size":-1,"duration":{},"file_key":"%","file_iv":"%"}',
+    '{"url":"$good","size":9223372036854775807,"duration":9223372036854775807,'
+        '"file_key":"","file_iv":1}',
+    '{"connected":true,"duration":1e300,"reason":[]}',
+    '{"connected":"x","duration":"x","reason":{}}',
+    '[贴纸] ../../x',
+    '[贴纸] bat/none',
+  ];
+  final hostileRows = [
+    (1, '最早一条'),
+    for (final type in const [0, 1, 2, 3, 4, 5, 7, 10, 99])
+      for (final p in hostile) (type, p.length > 200 && type != 2 ? '{' : p),
+    (1, '最新一条'),
+  ];
+
+  Future<void> expectAllBuilt(WidgetTester tester) async {
+    for (var i = 0; i < 20 && find.text('最早一条').evaluate().isEmpty; i++) {
+      await settle(tester);
+    }
+    expect(tester.takeException(), isNull);
+    expect(find.text('最早一条'), findsOneWidget);
+    expect(find.text('最新一条'), findsOneWidget);
+    expect(find.byType(ErrorWidget), findsNothing);
+  }
+
+  testWidgets('私聊：任意内容都不会让气泡构建报错', (tester) async {
+    await prepare(tester);
+    // 缓存最多 200 条，分两批
+    for (final half in [0, 1]) {
+      final rows = [
+        hostileRows.first,
+        for (final (i, r) in hostileRows.indexed)
+          if (i > 0 && i < hostileRows.length - 1 && i % 2 == half) r,
+        hostileRows.last,
+      ];
+      await tester.runAsync(() => MessageCacheService().saveChatMessages(_conv, [
+            for (final (i, r) in rows.indexed)
+              Message(
+                id: i + 1,
+                messageKey: 'h$half-$i',
+                senderUserId: i.isEven ? _bob : uid,
+                senderDeviceId: 'd',
+                encryptedContent: 'x',
+                messageType: r.$1,
+                isPreKeyMessage: false,
+                // 时间由服务器给，也可能乱写
+                sentAt: i == 0
+                    ? -(1 << 50)
+                    : i == rows.length - 1
+                        ? 1 << 50
+                        : 1000 + i,
+                decryptedContent: r.$2,
+              ).toJson(),
+          ].reversed.toList()));
+      await show(
+          tester,
+          ChatScreen(
+              key: ValueKey(half),
+              conversationId: _conv,
+              contactId: _bob,
+              contactName: 'Bob'),
+          height: 60000);
+      await expectAllBuilt(tester);
+      await close(tester);
+    }
+  });
+
+  testWidgets('群聊：任意内容都不会让气泡构建报错', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() async {
+      groups.messages = [
+        for (final (i, r) in hostileRows.indexed)
+          groupMsg(
+              i + 1,
+              await encryptGroupV3(
+                  plaintext: r.$2,
+                  groupKey: groupKey,
+                  groupId: _gid,
+                  senderId: _bob,
+                  messageType: r.$1,
+                  mid: newMessageId(),
+                  keyVersion: 1),
+              type: r.$1),
+      ];
+    });
+    await show(tester, const GroupChatScreen(groupId: _gid), height: 60000);
+    await expectAllBuilt(tester);
     await close(tester);
   });
 
@@ -378,6 +490,9 @@ void main() {
     var c = await push(second, 'b');
     expect(c.lastMessage, '第二条');
     c = await push(first, 'c');
+    expect(c.lastMessage, '第二条');
+    // 沿用原来的 message_key 重放
+    c = await push(first, 'a');
     expect(c.lastMessage, '第二条');
     final third = (await tester.runAsync(() => seal('第三条')))!;
     c = await push(third, 'd', type: 2);

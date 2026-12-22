@@ -395,4 +395,86 @@ void main() {
       expect(channels.length, before, reason: 'disconnect 后不应再发起任何连接');
     });
   });
+
+  group('推送去重', () {
+    late List<FakeWebSocketChannel> channels;
+    late List<String> home, chat;
+
+    setUp(() async {
+      final ws = WebSocketService();
+      channels = [];
+      ws.channelFactory = (_) {
+        channels.add(FakeWebSocketChannel());
+        return channels.last;
+      };
+      home = [];
+      chat = [];
+      for (final log in [home, chat]) {
+        final sub = ws.messageStream.listen((m) => log.add('${m.ciphertext}'));
+        addTearDown(sub.cancel);
+      }
+      await ws.connect();
+    });
+
+    Future<void> push(String text, {String? key = 'k', int from = 1,
+        Object? group, String? type}) async {
+      channels.last.emit(jsonEncode({
+        'type': type ??
+            (group == null ? WsMessageType.message : WsMessageType.groupMessage),
+        'from_user_id': from,
+        'ciphertext': text,
+        if (key != null) 'message_key': key,
+        if (group != null) 'metadata': {'group_id': group},
+      }));
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('首页和聊天页各收到一次，沿用 message_key 的重放都收不到', () async {
+      await push('a');
+      await push('b', key: 'k2');
+      await push('a');
+      expect(home, ['a', 'b']);
+      expect(chat, ['a', 'b']);
+    });
+
+    test('发送者、群、私聊各算各的；没有 key 的和其他类型不去重', () async {
+      await push('1');
+      await push('2', from: 2);
+      await push('3', group: 7);
+      await push('4', group: 8);
+      await push('重放', group: '7');
+      await push('5', key: '');
+      await push('6', key: '');
+      await push('7', key: null);
+      await push('8', key: null);
+      await push('9', type: WsMessageType.read);
+      await push('10', type: WsMessageType.read);
+      expect(home, [for (var i = 1; i <= 10; i++) '$i']);
+    });
+
+    test('有上限，淘汰最旧的', () async {
+      for (var i = 0; i <= WebSocketService.maxSeenPushes; i++) {
+        await push('$i', key: 'k$i');
+      }
+      home.clear();
+      await push('new', key: 'k${WebSocketService.maxSeenPushes}');
+      expect(home, isEmpty);
+      await push('old', key: 'k0');
+      expect(home, ['old']);
+    });
+
+    test('断开（切换账号）再连、断线重连后都清空', () async {
+      final ws = WebSocketService();
+      await push('a');
+      ws.disconnect();
+      await ws.connect();
+      await push('b');
+      channels.last.emitDone();
+      await Future<void>.delayed(Duration.zero);
+      expect(ws.isConnected, isFalse);
+      await ws.connect();
+      await push('c');
+      expect(home, ['a', 'b', 'c']);
+    });
+  });
 }

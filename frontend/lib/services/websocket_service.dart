@@ -144,6 +144,13 @@ class WebSocketService {
   WebSocketChannel Function(Uri uri) channelFactory =
       (uri) => WebSocketChannel.connect(uri);
 
+  /// 最近分发过的消息推送，按插入顺序淘汰最旧的。只在一次连接内有效：
+  /// 重连和切换账号都会经过 [connect]，在那里清空。
+  final _seenPushes = <Object>{};
+
+  @visibleForTesting
+  static const int maxSeenPushes = 1000;
+
   // 消息流
   final _messageController = StreamController<WsMessage>.broadcast();
   Stream<WsMessage> get messageStream => _messageController.stream;
@@ -232,6 +239,7 @@ class WebSocketService {
 
       // 监听消息（保存订阅；先取消上一次连接遗留的订阅，避免重连时监听器叠加）
       _streamSub?.cancel();
+      _seenPushes.clear();
       final sub = channel.stream.listen(
         _onMessage,
         onError: _onError,
@@ -298,6 +306,7 @@ class WebSocketService {
     _connectGen++;
     // 显式断开视为一次干净的会话结束：下次 connect 当作首次连接，不误触发补拉。
     _hasConnectedBefore = false;
+    _seenPushes.clear();
     _cleanup();
     _logger.i('WebSocket: 已断开');
   }
@@ -393,12 +402,38 @@ class WebSocketService {
           _logger.e('WebSocket: 服务器错误 ${msg.error}');
           break;
         default:
+          // 重放的在这里丢弃，不能等到各页面：每个页面都要收到第一条
+          if (_isRepeatedPush(msg)) {
+            _logger.w('WebSocket: 丢弃重复的推送 ${msg.messageKey}');
+            break;
+          }
           // 其他消息推送到流
           _messageController.add(msg);
       }
     } catch (e) {
       _logger.e('WebSocket: 解析消息失败', error: e);
     }
+  }
+
+  /// 同一个（发送者，群或私聊，message_key）已经分发过。没有 message_key 的不判断。
+  bool _isRepeatedPush(WsMessage msg) {
+    final key = msg.messageKey;
+    if (key == null || key.isEmpty) return false;
+    final Object? groupId;
+    switch (msg.type) {
+      case WsMessageType.message:
+        groupId = null;
+      case WsMessageType.groupMessage:
+        // 与页面的解析方式一致：数字和字符串都可能
+        groupId = int.tryParse('${msg.metadata?['group_id']}');
+      default:
+        return false;
+    }
+    if (!_seenPushes.add((msg.type, msg.fromUserId, groupId, key))) return true;
+    if (_seenPushes.length > maxSeenPushes) {
+      _seenPushes.remove(_seenPushes.first);
+    }
+    return false;
   }
 
   void _onError(dynamic error) {
@@ -500,6 +535,7 @@ class WebSocketService {
     _reconnectAttempts = 0;
     _lastPongAt = null;
     _lastReconnectDelay = null;
+    _seenPushes.clear();
     pingInterval = const Duration(seconds: 30);
     maxReconnectDelay = const Duration(seconds: 60);
     nowProvider = DateTime.now;

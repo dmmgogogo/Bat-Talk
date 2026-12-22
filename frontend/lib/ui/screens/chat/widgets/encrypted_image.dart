@@ -1,7 +1,5 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:crypto/crypto.dart' as crypto;
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
@@ -77,11 +75,6 @@ class _EncryptedImageState extends State<EncryptedImage> {
     }
   }
 
-  static String _cacheKeyHash(String url, String? fileKey, String? fileIv) {
-    final raw = '$url|$fileKey|$fileIv';
-    return crypto.sha256.convert(utf8.encode(raw)).toString();
-  }
-
   static Future<String> _getDiskCacheDir() async {
     if (_diskCacheDir != null) return _diskCacheDir!;
     final dir = await getTemporaryDirectory();
@@ -120,7 +113,7 @@ class _EncryptedImageState extends State<EncryptedImage> {
     if (!kIsWeb) {
       try {
         final dirPath = await _getDiskCacheDir();
-        final hash = _cacheKeyHash(resolvedUrl, widget.fileKey, widget.fileIv);
+        final hash = attachmentCacheKey(resolvedUrl, widget.fileKey, widget.fileIv);
         final file = File('$dirPath/$hash.dec');
         if (file.existsSync()) {
           final bytes = await file.readAsBytes();
@@ -174,7 +167,7 @@ class _EncryptedImageState extends State<EncryptedImage> {
       String url, String? fileKey, String? fileIv, Uint8List bytes) async {
     try {
       final dirPath = await _getDiskCacheDir();
-      final hash = _cacheKeyHash(url, fileKey, fileIv);
+      final hash = attachmentCacheKey(url, fileKey, fileIv);
       await File('$dirPath/$hash.dec').writeAsBytes(bytes);
     } catch (_) {
       // 写入失败不影响功能

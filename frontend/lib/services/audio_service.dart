@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../utils/attachment_name.dart';
+import '../utils/attachment_payload.dart';
 import '../utils/debug_log_buffer.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -176,6 +177,14 @@ class AudioService {
     }
   }
 
+  /// 解密后的语音在临时目录里的文件名。[url] 是完整地址。
+  /// iOS AVPlayer 需要正确扩展名才能识别格式。
+  @visibleForTesting
+  static String voiceCacheFileName(String url,
+          {String? fileKey, String? fileIv, String? name}) =>
+      'dec_voice_${attachmentCacheKey(url, fileKey, fileIv)}'
+      '${voiceFileExtension(name: name, url: url)}';
+
   /// 播放语音消息（下载 → 解密 → 播放），没有密钥时不解密
   ///
   /// [url] payload 里的地址，不可信时不下载
@@ -213,10 +222,12 @@ class AudioService {
       String playPath;
       if (!kIsWeb) {
         final dir = await getTemporaryDirectory();
-        final cacheKey = playKey.hashCode.toRadixString(16);
-        // iOS AVPlayer 需要正确扩展名才能识别格式
-        final ext = voiceFileExtension(name: name, url: url);
-        final cacheFile = File('${dir.path}/dec_voice_$cacheKey$ext');
+        final cacheFile = File('${dir.path}/${voiceCacheFileName(
+          playKey,
+          fileKey: fileKey,
+          fileIv: fileIv,
+          name: name,
+        )}');
         if (await cacheFile.exists()) {
           playPath = cacheFile.path;
         } else {

@@ -56,7 +56,7 @@ class AppConfig {
   /// 支持处理:
   /// - 相对路径: "/uploads/messages/xxx.jpg" → "http://host:port/uploads/messages/xxx.jpg"
   /// - 旧的完整 URL (localhost): 自动替换为当前平台的 baseUrl
-  /// - 已经是正确完整 URL: 原样返回
+  /// - 已经是正确完整 URL、或地址畸形解析不了: 原样返回，不抛异常
   static String resolveFileUrl(String url) {
     if (url.isEmpty) return url;
 
@@ -66,8 +66,8 @@ class AppConfig {
       if (url.contains('localhost:8080') ||
           url.contains('127.0.0.1:8080') ||
           url.contains('192.168.')) {
-        final path = Uri.parse(url).path;
-        return '$baseUrl$path';
+        final uri = Uri.tryParse(url);
+        return uri == null ? url : '$baseUrl${uri.path}';
       }
       return url;
     }

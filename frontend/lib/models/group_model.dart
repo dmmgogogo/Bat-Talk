@@ -297,7 +297,7 @@ class GroupMessage {
 
   static DateTime _parseDateTime(dynamic value) {
     if (value == null) return DateTime.now();
-    if (value is int) return DateTime.fromMillisecondsSinceEpoch(value * 1000);
+    if (value is int) return JsonUtils.dateFromSeconds(value);
     if (value is String && value.isNotEmpty) {
       return DateTime.tryParse(value)?.toLocal() ?? DateTime.now();
     }

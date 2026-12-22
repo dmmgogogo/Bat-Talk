@@ -44,6 +44,7 @@ void main() {
   Matcher mismatch(String field) => throwsA(isA<E2eeContextMismatchException>()
       .having((e) => e.field, 'field', field));
 
+  late Directory hiveDir;
   late HttpServer http;
   late Box keys;
   late FakeKeySource source;
@@ -54,7 +55,8 @@ void main() {
   var conversations = <Map<String, dynamic>>[];
 
   setUpAll(() async {
-    Hive.init((await Directory.systemTemp.createTemp('message_v3')).path);
+    hiveDir = await Directory.systemTemp.createTemp('message_v3');
+    Hive.init(hiveDir.path);
     keys = await Hive.openBox(AppConfig.keysBox);
     await Hive.openBox(AppConfig.sessionsBox);
     await Hive.openBox(AppConfig.userBox);
@@ -261,18 +263,6 @@ void main() {
       expect(source.calls, 0);
     });
 
-    test('收到过有效 v3 之后，对方的旧格式照常解开但带标注；自己的不带', () async {
-      final v2 = await bob.sealTo(me.key, 'v2');
-      expect((await open(v2)).legacyFormat, isFalse);
-      // 解不开的 v3 不算
-      await expectLater(open(await seal('x'), type: 2), throwsA(anything));
-      expect((await open(v2)).legacyFormat, isFalse);
-      await open(await seal('x'));
-      final after = await open(v2);
-      expect((after.text, after.legacyFormat), ('v2', true));
-      expect((await open(await me.sealTo(bob.key, 'mine'), sender: uid))
-          .legacyFormat, isFalse);
-    });
   });
 
   group('去重', () {
@@ -312,17 +302,68 @@ void main() {
       await contacts.refresh(bobId);
       // 另一个账号的会话里同一个 mid 不受影响
       const ledger = MessageIdLedger();
-      String box(int user) =>
-          MessageIdLedger.boxName(prefixOf(user), 'c$bobId');
       final mid = base64Encode(parsePrivateV3(content).mid);
-      expect(await ledger.claim(box(other), mid, id: 9, messageKey: ''), isTrue);
+      expect(
+          await ledger.claim(prefixOf(other), 'c$bobId', bobId, mid,
+              id: 9, messageKey: ''),
+          isTrue);
       await login(uid, me);
       await expectLater(open(content, id: 6), duplicate);
     });
 
+    test('别的群成员照抄 mid，压不掉原来那条', () async {
+      const ledger = MessageIdLedger();
+      Future<bool> claim(int sender, int id) =>
+          ledger.claim(prefixOf(uid), 'g$gid', sender, 'm',
+              id: id, messageKey: '');
+      expect(await claim(carolId, 4), isTrue);
+      expect(await claim(bobId, 5), isTrue);
+      expect(await claim(bobId, 6), isFalse);
+      final rows = [(5, bobId), (4, carolId)];
+      expect(
+          keepSmallestId(rows,
+              midOf: (_) => 'm', senderOf: (r) => r.$2, idOf: (r) => r.$1),
+          rows);
+    });
+
+    test('每个账号只有一个 box，不随会话增加', () async {
+      const ledger = MessageIdLedger();
+      for (var c = 0; c < 30; c++) {
+        await ledger.claim(prefixOf(uid), 'c$c', c, 'm', id: 1, messageKey: '');
+      }
+      final name = MessageIdLedger.boxName(prefixOf(uid));
+      expect(Hive.box(name).length, 30);
+      final files = hiveDir.listSync().map((f) => f.path.split('/').last);
+      expect(files.where((f) => f.startsWith(name) && f.endsWith('.hive')),
+          ['$name.hive']);
+    });
+
+    test('批量：结束时才一起写，期间就能认出重放；中途出错也写', () async {
+      const ledger = MessageIdLedger();
+      Future<bool> claim(String mid, int id) => ledger
+          .claim(prefixOf(uid), 'c1', bobId, mid, id: id, messageKey: '');
+      await claim('first', 1);
+      final box = Hive.box(MessageIdLedger.boxName(prefixOf(uid)));
+      await expectLater(
+          ledger.batch(() async {
+            expect(await claim('a', 5), isTrue);
+            expect(await claim('a', 6), isFalse);
+            expect(await claim('b', 7), isTrue);
+            expect(box.length, 1);
+            throw StateError('x');
+          }),
+          throwsStateError);
+      expect(box.length, 3);
+      expect(await claim('a', 6), isFalse);
+    });
+
     test('列表里同 mid 留最小 ID，临时 ID 让位给服务端 ID', () {
       List<int> kept(List<(int, String?)> rows) =>
-          [for (final r in keepSmallestId(rows, midOf: (r) => r.$2, idOf: (r) => r.$1)) r.$1];
+          [
+            for (final r in keepSmallestId(rows,
+                midOf: (r) => r.$2, senderOf: (r) => 1, idOf: (r) => r.$1))
+              r.$1
+          ];
       expect(kept([(9, 'a'), (8, null), (5, 'a'), (5, 'b')]), [8, 5, 5]);
       expect(kept([(1766400000000, 'a'), (5, 'a')]), [5]);
       expect(kept([(-1, 'a'), (0, 'a')]), [-1]);
@@ -407,17 +448,16 @@ void main() {
       expect((await settled(notifier)).map((m) => m.id), [4, 1]);
     });
 
-    test('响应里自带的明文、mid、标注一律不采用', () async {
+    test('响应里自带的明文、mid 一律不采用', () async {
       history = [
         {
           ...row(1, 'garbage'),
           'decrypted_content': 'forged',
           'mid': 'forged',
-          'legacy_format': true,
         }
       ];
       final m = (await settled(openChat())).single;
-      expect((m.decryptedContent, m.mid, m.legacyFormat), (null, null, false));
+      expect((m.decryptedContent, m.mid), (null, null));
     });
 
     test('getMessages、pullNewMessages 都丢弃响应里的 decrypted_content', () async {
@@ -475,11 +515,65 @@ void main() {
       expect(contacts.hasContacted(bobId), isFalse);
     });
 
-    test('mid 和标注随缓存保存', () {
-      final m = Message.fromJson(row(1, 'c')).copyWith(
-          decryptedContent: 'x', mid: 'm', legacyFormat: true);
-      final back = Message.fromJson(m.toJson());
-      expect((back.mid, back.legacyFormat), ('m', true));
+    test('mid 随缓存保存', () {
+      final m = Message.fromJson(row(1, 'c'))
+          .copyWith(decryptedContent: 'x', mid: 'm');
+      expect(Message.fromJson(m.toJson()).mid, 'm');
+    });
+
+    test('getMessages、pullNewMessages 返回的就已去重（搜索直接用它）', () async {
+      final content = await seal('x');
+      // 按 ID 倒序返回：8 先登记，之后 3 更小也能登记，两条都解得开
+      history = [row(3, content), row(8, content)];
+      final loaded = await MessageService()
+          .getMessages(conversationId: convId, contactUserId: bobId);
+      expect(loaded.map((m) => m.id), [3]);
+      final other = await seal('y');
+      history = [row(13, other), row(18, other)];
+      expect((await MessageService().pullNewMessages()).map((m) => m.id), [13]);
+    });
+
+    test('缓存里没解开的，重试时发现是重放：移除，不留占位', () async {
+      final content = await seal('x');
+      await open(content, id: 3);
+      await expectLater(
+          MessageService()
+              .redecryptLocally(Message.fromJson(row(8, content)), bobId),
+          duplicate);
+      final other = await seal('y');
+      await MessageCacheService().saveChatMessages(
+          convId, [row(9, other), row(8, content)]);
+      expect((await settled(openChat())).map((m) => (m.id, m.decryptedContent)),
+          [(9, 'y')]);
+      expect(await MessageCacheService().getChatMessages(convId), hasLength(1));
+    });
+
+    test('会话列表预览：核对发送者和重放；旧后端没有这两个字段时照旧', () async {
+      Future<String> preview(String content, {int? id, int? sender}) async {
+        conversations = [
+          {
+            'conversation_id': 1,
+            'contact_user_id': bobId,
+            'last_message': content,
+            'last_message_type': 1,
+            if (id != null) 'last_message_id': id,
+            if (sender != null) 'last_message_sender_id': sender,
+          }
+        ];
+        return (await MessageService().getConversations()).single.lastMessage;
+      }
+
+      final content = await seal('hello');
+      await open(content, id: 5);
+      expect(await preview(content, id: 5, sender: bobId), 'hello');
+      expect(await preview(content, id: 9, sender: bobId), '[加密消息]');
+      expect(await preview(content, id: 5, sender: uid), '[加密消息]');
+      expect(await preview(content), 'hello');
+      expect(await preview(content, id: 0, sender: 0), 'hello');
+      // 只在预览里见过的也登记：之后换个更大的 ID 就是重放
+      final fresh = await seal('fresh');
+      expect(await preview(fresh, id: 20, sender: bobId), 'fresh');
+      await expectLater(open(fresh, id: 21), duplicate);
     });
 
     test('会话列表预览：v3 先核对类型和双方', () async {
@@ -603,16 +697,6 @@ void main() {
       ]) {
         expectClosed(await read(base64Encode(utf8.encode(jsonEncode(outer)))));
       }
-    });
-
-    test('发送者发过 v3 之后，他的旧格式带标注，别人的不带', () async {
-      final old = await signal.encryptGroupMessage(
-          plaintext: 'old', groupId: gid, messageType: 1);
-      expect((await read(old)).legacyFormat, isFalse);
-      await read(await sealGroup('x'));
-      final after = await read(old);
-      expect((after.text, after.legacyFormat), ('old', true));
-      expect((await read(old, sender: carolId)).legacyFormat, isFalse);
     });
 
     test('有了更高版本之后还用旧版本发的带标注，之前的历史不带', () async {
