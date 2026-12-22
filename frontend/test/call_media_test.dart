@@ -50,25 +50,48 @@ class FakeStream extends _Fake implements MediaStream {
   Future<void> dispose() async => log.add('dispose $id');
 }
 
-class FakeSender extends _Fake implements RTCRtpSender {
-  FakeSender(this.log);
+/// 原生端的发送端。Dart 侧每次取到的是新的 [FakeSender]，旧的随即失效。
+class SenderState {
+  SenderState(this.log, this.id);
   final List<String> log;
+  final String id;
   Object? replaceError;
   Completer<void>? replaceGate;
   bool parametersFail = false;
   int? maxBitrate;
+  int generation = 0;
+}
+
+class FakeSender extends _Fake implements RTCRtpSender {
+  FakeSender(this.native) : generation = ++native.generation;
+  final SenderState native;
+  final int generation;
+
+  void _check() {
+    if (generation != native.generation) throw 'RtpSender has been disposed';
+  }
+
+  @override
+  String get senderId => native.id;
+  @override
+  RTCRtpParameters get parameters =>
+      RTCRtpParameters(encodings: [RTCRtpEncoding()]);
 
   @override
   Future<void> replaceTrack(MediaStreamTrack? track) async {
-    log.add('replace ${track?.id}');
-    await replaceGate?.future;
-    if (track != null && replaceError != null) throw replaceError!;
+    _check();
+    native.log.add('replace ${track?.id}');
+    await native.replaceGate?.future;
+    if (track != null && native.replaceError != null) {
+      throw native.replaceError!;
+    }
   }
 
   @override
   Future<bool> setParameters(RTCRtpParameters parameters) async {
-    if (parametersFail) throw 'setParameters 失败';
-    maxBitrate = parameters.encodings!.single.maxBitrate;
+    _check();
+    if (native.parametersFail) throw 'setParameters 失败';
+    native.maxBitrate = parameters.encodings!.single.maxBitrate;
     return true;
   }
 }
@@ -81,11 +104,12 @@ class FakeReceiver extends _Fake implements RTCRtpReceiver {
 
 class FakeTransceiver extends _Fake implements RTCRtpTransceiver {
   FakeTransceiver(this.log, String kind)
-      : sender = FakeSender(log),
+      : native = SenderState(log, 'sender-$kind'),
         receiver = FakeReceiver(FakeTrack(log, 'remote-$kind', kind: kind));
   final List<String> log;
+  final SenderState native;
   @override
-  final FakeSender sender;
+  FakeSender get sender => FakeSender(native);
   @override
   final FakeReceiver receiver;
   TransceiverDirection direction = TransceiverDirection.RecvOnly;
@@ -155,6 +179,13 @@ class FakePc extends _Fake implements RTCPeerConnection {
     log.add('createDataChannel $label');
     channelInit = init;
     return created = FakeChannel(log, label: label);
+  }
+
+  Completer<void>? sendersGate;
+  @override
+  Future<List<RTCRtpSender>> getSenders() async {
+    await sendersGate?.future;
+    return [for (final t in all) t.sender];
   }
 
   @override
@@ -280,7 +311,7 @@ class Side {
   late final CallMediaController media;
 
   CallVideoState get state => media.state.value;
-  FakeSender get sender => pc.all.last.sender;
+  SenderState get sender => pc.all.last.native;
 
   /// 主叫，协商完、控制通道已打开。
   static Future<Side> readyCaller({CallMedia intent = CallMedia.video}) async {
@@ -713,6 +744,50 @@ void main() {
       expect(side.state.localCamera, CallCameraState.on);
     });
 
+    test('取发送端途中关掉：不再挂轨', () async {
+      final side = await Side.readyCaller();
+      side.pc.sendersGate = Completer();
+      final opening = side.media.setCameraEnabled(true);
+      await settle();
+      await side.media.setCameraEnabled(false);
+      side.pc.sendersGate!.complete();
+      expect(await opening, CallCameraResult.cancelled);
+      expect(side.log.where((l) => l.startsWith('replace')), isEmpty);
+      expect(side.platform.running, 0);
+    });
+
+    test('权限框一直没人点：30 秒后失败，之后才到的摄像头当场停掉，还能再开', () {
+      fakeAsync((async) {
+        late Side side;
+        Side.readyCaller().then((s) => side = s);
+        async.flushMicrotasks();
+        final gate = side.platform.cameraGate = Completer();
+        CallCameraResult? result;
+        side.media.setCameraEnabled(true).then((r) => result = r);
+        async.elapse(const Duration(milliseconds: 29999));
+        expect(result, isNull);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(result, CallCameraResult.failed);
+        expect(side.state.localCamera, CallCameraState.off);
+        gate.complete();
+        async.flushMicrotasks();
+        expect(side.log, ['open cam1', 'stop cam1-track', 'dispose cam1']);
+        side.media.setCameraEnabled(true).then((r) => result = r);
+        async.flushMicrotasks();
+        expect(result, CallCameraResult.ok);
+        expect(side.platform.running, 1);
+      });
+    });
+
+    test('acquireMedia：按时到的原样返回，出错原样抛出', () async {
+      final log = <String>[];
+      final stream = FakeStream(log, 'mic', [FakeTrack(log, 'a')]);
+      expect(await acquireMedia(() async => stream), stream);
+      expect(log, isEmpty);
+      await expectLater(acquireMedia(() async => throw 'NotAllowedError'),
+          throwsA('NotAllowedError'));
+    });
+
     test('连点两次打开只采集一次', () async {
       final side = await Side.readyCaller();
       final results = await Future.wait([
@@ -772,19 +847,19 @@ void main() {
     });
 
     test('采集参数：手机按前后，电脑不写前后', () async {
-      const size = {'minWidth': 640, 'minHeight': 480, 'minFrameRate': 24};
+      const size = {'width': 640, 'height': 480, 'frameRate': 24};
       final side = await Side.readyCaller();
       await side.media.setCameraEnabled(true);
       expect(side.platform.constraints.single, {
         'audio': false,
-        'video': {'facingMode': 'user', 'mandatory': size},
+        'video': {'facingMode': 'user', ...size},
       });
       final mac = await Side.readyCaller();
       mac.platform.desktop = true;
       await mac.media.setCameraEnabled(true);
       expect(mac.platform.constraints.single, {
         'audio': false,
-        'video': {'mandatory': size},
+        'video': size,
       });
     });
 
@@ -869,7 +944,7 @@ void main() {
       expect(devices(side).microphoneId, 'mic2');
     });
 
-    test('拔掉选中的音频设备：换到剩下的第一个；没选过的不动', () async {
+    test('拔掉选中的音频设备：只清掉选择，不自动切换', () async {
       final side = await mac();
       await side.media.selectMicrophone('mic2');
       side.log.clear();
@@ -878,8 +953,8 @@ void main() {
           .toList();
       side.platform.deviceChanged!();
       await settle();
-      expect(side.log, ['mic mic1']);
-      expect(devices(side).microphoneId, 'mic1');
+      expect(side.log, isEmpty);
+      expect(devices(side).microphoneId, isNull);
       expect(devices(side).speakerId, isNull);
     });
 

@@ -4,6 +4,9 @@
 /// 语音仍由 `CallService` 负责。每通电话新建一个 [CallMediaController]，明文通话也建，
 /// 这时所有方法都不碰连接，SDP 与没有视频的版本相同。`CallService` 的接法：
 ///
+/// 0. 先拿到麦克风再协商。Mac 上麦克风权限未决定时就设置 offer、answer，原生调用会卡
+///    90 秒以上（方案 9.1.1 第 4 条）。取麦克风用 [acquireMedia]，超时后才到的流它会
+///    停掉；失败或超时就结束这通，不能带着空麦克风往下走。
 /// 1. 建连接时把 [CallMediaController.connectionOptions] 并进配置。
 /// 2. 主叫：挂上麦克风 → [CallMediaController.prepareOffer] → `createOffer`。
 ///    被叫：`setRemoteDescription` → [CallMediaController.prepareAnswer] →
@@ -34,6 +37,30 @@ const int kMaxVideoBitrate = 800000;
 
 /// 清理时单个原生调用最多等多久。插件有的调用在出错时不返回，不能因此停不掉摄像头。
 const Duration kCallMediaCleanupTimeout = Duration(seconds: 2);
+
+/// 取麦克风、摄像头最多等多久，包括用户在权限框上犹豫的时间。
+const Duration kMediaAcquireTimeout = Duration(seconds: 30);
+
+/// 取麦克风或摄像头，超过 [timeout] 抛 [TimeoutException]。
+///
+/// 原生端取消不了，超时之后可能仍会打开设备，这时到的流当场停止并释放。
+Future<MediaStream> acquireMedia(Future<MediaStream> Function() open,
+    {Duration timeout = kMediaAcquireTimeout}) {
+  final opening = open();
+  return opening.timeout(timeout, onTimeout: () {
+    unawaited(opening.then((late) async {
+      for (final track in [...late.getTracks()]) {
+        try {
+          await track.stop();
+        } catch (_) {
+          // 其余的照样停
+        }
+      }
+      await late.dispose();
+    }).catchError((Object _) {}));
+    throw TimeoutException('打开麦克风或摄像头超时', timeout);
+  });
+}
 
 /// 翻转摄像头最多等多久。iOS 上插件找不到采集器时不返回。
 const Duration kSwitchCameraTimeout = Duration(seconds: 5);
@@ -126,7 +153,7 @@ class CallDevices {
 
 /// 采集参数：640×480、24 帧。指定了设备就按设备，否则按前后摄像头。
 ///
-/// 0.12.11 的安卓不认 `ideal`，两端都认 `mandatory` 的旧写法。
+/// 必须写成纯数字：0.12.11 的安卓不认 `ideal`，会变成 1280×720、30 帧（方案 6.2）。
 @visibleForTesting
 Map<String, dynamic> cameraConstraints(
         {CallCameraFacing? facing, String? deviceId}) =>
@@ -138,7 +165,9 @@ Map<String, dynamic> cameraConstraints(
         else if (facing != null)
           'facingMode':
               facing == CallCameraFacing.front ? 'user' : 'environment',
-        'mandatory': {'minWidth': 640, 'minHeight': 480, 'minFrameRate': 24},
+        'width': 640,
+        'height': 480,
+        'frameRate': 24,
       },
     };
 
@@ -185,9 +214,10 @@ class CallMediaController {
   void Function()? _stopWatchingDevices;
   int _deviceRefresh = 0;
 
-  /// 只留发送端，不留收发器：安卓插件会在下一次 `getTransceivers` 时释放旧的收发器，
-  /// 发送端每次按标识重新查找，不受影响。
-  RTCRtpSender? _videoSender;
+  /// 只留发送端的标识，用时经 [_currentSender] 重新取：安卓插件会在下一次取列表时
+  /// 释放旧的收发器对象，再用就报已释放。
+  RTCPeerConnection? _pc;
+  String? _videoSenderId;
   RTCDataChannel? _channel;
   Timer? _openTimer;
   bool _mediaConnected = false;
@@ -238,7 +268,7 @@ class CallMediaController {
       init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
     );
     if (_disposed) return;
-    _videoSender = transceiver.sender;
+    _setSender(pc, transceiver.sender);
     final channel = await pc.createDataChannel(
         kCallControlLabel, RTCDataChannelInit()..ordered = true);
     if (_disposed) return _refuseChannel(channel);
@@ -253,7 +283,7 @@ class CallMediaController {
     if (!encrypted || _disposed) return;
     pc.onDataChannel = (channel) {
       if (_disposed ||
-          _videoSender == null ||
+          !canSendVideo ||
           _channel != null ||
           channel.label != kCallControlLabel) {
         _refuseChannel(channel);
@@ -264,13 +294,25 @@ class CallMediaController {
     for (final transceiver in await pc.getTransceivers()) {
       if (transceiver.receiver.track?.kind != 'video') continue;
       await transceiver.setDirection(TransceiverDirection.SendRecv);
-      if (!_disposed) _videoSender = transceiver.sender;
+      if (!_disposed) _setSender(pc, transceiver.sender);
       return;
     }
   }
 
   /// 本机这通电话能不能发视频。被叫用它填 answer 的 `video`。
-  bool get canSendVideo => _videoSender != null;
+  bool get canSendVideo => _videoSenderId != null;
+
+  void _setSender(RTCPeerConnection pc, RTCRtpSender sender) {
+    _pc = pc;
+    _videoSenderId = sender.senderId;
+  }
+
+  Future<RTCRtpSender> _currentSender() async {
+    final id = _videoSenderId;
+    final senders = await _pc?.getSenders() ?? const <RTCRtpSender>[];
+    return senders.firstWhere((s) => s.senderId == id,
+        orElse: () => throw StateError('找不到视频发送端'));
+  }
 
   // ============= 通话进展 =============
 
@@ -375,17 +417,20 @@ class CallMediaController {
   @visibleForTesting
   Future<bool> attachTrack(MediaStreamTrack track,
       {bool Function()? isCurrent}) async {
-    final sender = _videoSender;
-    if (_disposed ||
-        sender == null ||
-        _state.value.availability != CallVideoAvailability.available) {
-      return false;
-    }
+    bool allowed() =>
+        !_disposed &&
+        canSendVideo &&
+        _state.value.availability == CallVideoAvailability.available &&
+        (isCurrent?.call() ?? true);
+    if (!allowed()) return false;
+    final sender = await _currentSender();
+    // 取发送端期间可能已经关掉或断开。从这里到 replaceTrack 之间不能有 await
+    if (!allowed()) return false;
     // 先记下：换轨途中失败或被取消，也要去卸
     _trackAttached = true;
     await sender.replaceTrack(track);
-    await _quietly('设置视频码率', () => _limitBitrate(sender));
-    if (_disposed || !(isCurrent?.call() ?? true)) return false;
+    await _quietly('设置视频码率', _limitBitrate);
+    if (!allowed()) return false;
     await _sendCamera(on: true);
     return true;
   }
@@ -396,14 +441,21 @@ class CallMediaController {
     if (!_trackAttached) return;
     _trackAttached = false;
     await _quietly('通知摄像头关闭', () => _sendCamera(on: false));
-    await _quietly('卸下摄像头', () async => _videoSender?.replaceTrack(null));
+    await _quietly(
+        '卸下摄像头', () async => (await _currentSender()).replaceTrack(null));
   }
 
-  /// 原生端把这里的编码参数按序号并进当前参数，不用先取。
-  Future<void> _limitBitrate(RTCRtpSender sender) async {
-    final applied = await sender.setParameters(RTCRtpParameters(
-        encodings: [RTCRtpEncoding(maxBitrate: kMaxVideoBitrate)]));
-    if (!applied) _logger.w('[Call] 视频码率上限没有生效');
+  /// 参数要接通后重新取，协商前拿到的那份是旧的。
+  Future<void> _limitBitrate() async {
+    final sender = await _currentSender();
+    final parameters = sender.parameters;
+    final encodings = parameters.encodings ?? const <RTCRtpEncoding>[];
+    for (final encoding in encodings) {
+      encoding.maxBitrate = kMaxVideoBitrate;
+    }
+    if (encodings.isEmpty || !await sender.setParameters(parameters)) {
+      _logger.w('[Call] 视频码率上限没有生效');
+    }
   }
 
   // ============= 摄像头 =============
@@ -439,7 +491,7 @@ class CallMediaController {
     if (!_isCurrent(request)) return CallCameraResult.cancelled;
     final MediaStream stream;
     try {
-      stream = await _platform.getUserMedia(_constraints());
+      stream = await acquireMedia(() => _platform.getUserMedia(_constraints()));
     } catch (e) {
       _logger.w('[Call] 打开摄像头失败: $e');
       if (!_isCurrent(request)) return CallCameraResult.cancelled;
@@ -598,14 +650,15 @@ class CallMediaController {
     final microphones = of('audioinput');
     final speakers = of('audiooutput');
     final cameras = of('videoinput');
-    final microphoneLost = lost(old.microphoneId, microphones);
-    final speakerLost = lost(old.speakerId, speakers);
+    // 选中的声音设备被拔掉时只清掉选择，不自动换：切换在 Mac 主线程上同步等设备，
+    // 自动挑中虚拟设备可能卡住界面（方案 9.1.1 第 5 条，待授权后复测）
     _devices.value = CallDevices(
       microphones: microphones,
       speakers: speakers,
       cameras: cameras,
-      microphoneId: microphoneLost ? null : old.microphoneId,
-      speakerId: speakerLost ? null : old.speakerId,
+      microphoneId:
+          lost(old.microphoneId, microphones) ? null : old.microphoneId,
+      speakerId: lost(old.speakerId, speakers) ? null : old.speakerId,
       cameraId: lost(old.cameraId, cameras) ? null : old.cameraId,
     );
 
@@ -613,13 +666,6 @@ class CallMediaController {
     final inUse =
         _capture?.getVideoTracks().firstOrNull?.getSettings()['deviceId'];
     if (inUse is String && lost(inUse, cameras)) await _closeCamera();
-    // 选中的音频设备被拔掉：换到剩下的第一个，不然可能没有声音
-    if (microphoneLost && microphones.isNotEmpty) {
-      await selectMicrophone(microphones.first.deviceId);
-    }
-    if (speakerLost && speakers.isNotEmpty) {
-      await selectSpeaker(speakers.first.deviceId);
-    }
   }
 
   /// 换麦克风，返回是否成功。
@@ -662,8 +708,8 @@ class CallMediaController {
       }
       final MediaStream next;
       try {
-        next =
-            await _platform.getUserMedia(cameraConstraints(deviceId: deviceId));
+        next = await acquireMedia(() =>
+            _platform.getUserMedia(cameraConstraints(deviceId: deviceId)));
       } catch (e) {
         _logger.w('[Call] 换摄像头失败: $e');
         return CallCameraResult.failed;
@@ -680,7 +726,11 @@ class CallMediaController {
       _devices.value = _devices.value._select(cameraId: () => deviceId);
       var result = CallCameraResult.ok;
       try {
-        if (_trackAttached) await _videoSender?.replaceTrack(track);
+        if (_trackAttached) {
+          final sender = await _currentSender();
+          // 期间关掉了就不能再挂上去
+          if (_isCurrent(request)) await sender.replaceTrack(track);
+        }
         await _quietly('显示本机画面', () => _showLocal(next));
       } catch (e) {
         _logger.w('[Call] 换摄像头失败: $e');
@@ -706,7 +756,8 @@ class CallMediaController {
     final capture = _takeCapture();
     final channel = _channel;
     _channel = null;
-    _videoSender = null;
+    _pc = null;
+    _videoSenderId = null;
     _state.value = CallVideoState.none;
     // 先让界面放手再释放
     final remote = _remoteView.value;
