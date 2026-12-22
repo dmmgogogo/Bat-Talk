@@ -260,7 +260,9 @@ void main() {
 
     // 返回手势不能丢下还在进行的通话
     await nav.currentState!.maybePop();
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(find.byType(CallScreen), findsOneWidget);
 
     emit(CallState.ended, CallEndReason.hangup);
