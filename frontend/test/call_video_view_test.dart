@@ -404,6 +404,11 @@ void main() {
         return 1.05 / (behind.computeLuminance() + 0.05);
       }
 
+      expect(tester.getRect(find.byKey(const ValueKey('call_scrim_top'))).bottom,
+          lessThanOrEqualTo(tester
+              .getRect(find.byKey(const ValueKey('call_scrim_bottom')))
+              .top),
+          reason: '上下暗角不重叠');
       for (final s in ['Bob', '03:27', text.t('sonar_sas_hint')]) {
         expect(contrast('call_scrim_top', find.text(s), top: true),
             greaterThanOrEqualTo(4.5),

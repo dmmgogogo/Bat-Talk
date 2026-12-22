@@ -295,7 +295,8 @@ class _CallVideoViewState extends State<CallVideoView> {
 
   /// 画面再亮，白字也要看得清：文字和按钮后面一直够深，过了才淡出。
   Widget _scrim({required bool top, required _Metrics metrics}) {
-    const fade = 120.0;
+    // 矮窗口里上下两段不能叠在一起，否则整个画面发灰
+    final fade = metrics.short ? 40.0 : 120.0;
     final solid = top
         ? metrics.padding.top + (metrics.short ? 104 : 142)
         : metrics.bottomSpace;

@@ -97,7 +97,8 @@ class SettingsPersonRow extends StatelessWidget {
     );
     final check = this.check;
     return ListTile(
-      contentPadding: EdgeInsets.fromLTRB(16, 0, trailing == null ? 16 : 6, 0),
+      contentPadding: EdgeInsets.fromLTRB(
+          check == null ? 16 : 8, 0, trailing == null ? 16 : 6, 0),
       horizontalTitleGap: 12,
       minVerticalPadding: 8,
       minTileHeight: 58,
@@ -107,8 +108,9 @@ class SettingsPersonRow extends StatelessWidget {
         child: check == null
             ? avatar
             : Row(mainAxisSize: MainAxisSize.min, children: [
-                SizedBox.square(dimension: 24, child: check),
-                const SizedBox(width: 12),
+                // 圆圈 24，可点范围 40
+                SizedBox.square(dimension: 40, child: check),
+                const SizedBox(width: 4),
                 avatar,
               ]),
       ),
