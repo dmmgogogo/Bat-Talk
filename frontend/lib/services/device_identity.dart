@@ -2,9 +2,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive/hive.dart';
 
 import '../config/app_config.dart';
+import '../utils/debug_log_buffer.dart';
 
 /// 本机的设备号和上报给服务器的设备信息（docs/multi-device-implementation.md 1.1、1.2）。
 class DeviceIdentity {
@@ -15,6 +17,26 @@ class DeviceIdentity {
 
   static final RegExp _installIdPattern = RegExp(r'^[0-9a-f]{32}$');
 
+  /// 已经和钥匙串标记绑定过的设备号。和 [installIdKey] 相同才算绑定过：
+  /// 之后标记不见了或不同，说明这份数据是系统备份从另一台手机带来的。
+  static const String _boundIdKey = 'install_device_id_bound';
+
+  /// iOS 钥匙串里的标记，值是设备号。「仅限本机」的条目不会随备份到另一台手机。
+  static const String _markerKey = 'install_device_marker';
+  static const FlutterSecureStorage _keychain = FlutterSecureStorage(
+    iOptions: IOSOptions(
+        accessibility: KeychainAccessibility.first_unlock_this_device),
+  );
+  static const Duration _keychainTimeout = Duration(seconds: 2);
+
+  static Future<String>? _pending;
+
+  /// 本次启动已经和标记核对过的设备号。
+  static String? _verifiedId;
+
+  @visibleForTesting
+  static void debugResetVerified() => _verifiedId = null;
+
   /// 测试缝：测试机不是手机。
   @visibleForTesting
   static String? debugDeviceType;
@@ -23,16 +45,63 @@ class DeviceIdentity {
   ///
   /// 要知道当前 token 属于哪个设备号，用 [AuthSession.deviceId]：升级上来还没换证的
   /// token 仍是 default-device，和这里的值不同。
-  static Future<String> installId() async {
-    final box = Hive.box(AppConfig.settingsBox);
-    final saved = box.get(installIdKey);
-    if (saved is String && _installIdPattern.hasMatch(saved)) return saved;
+  ///
+  /// iOS 上发现数据是从另一台手机的备份恢复来的，就换新号，并清掉一起带过来的登录态：
+  /// 那对 token 属于原来的手机，继续用会互相顶替。只清本地，不能通知服务器作废。
+  static Future<String> installId() =>
+      _pending ??= _loadInstallId().whenComplete(() => _pending = null);
 
-    final random = Random.secure();
-    final id = List.generate(
-        16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  static Future<String> _loadInstallId() async {
+    final box = Hive.box(AppConfig.settingsBox);
+    final raw = box.get(installIdKey);
+    final saved = raw is String && _installIdPattern.hasMatch(raw) ? raw : null;
+    if (deviceType == 'ios') {
+      if (saved != null && saved == _verifiedId) return saved;
+      try {
+        return _verifiedId = await _checkMarker(box, saved);
+      } catch (e) {
+        // 钥匙串不可用不等于标记缺失：沿用原号，下次再核对，不能挡住登录
+        createLogger().w('钥匙串不可用，跳过设备号核对: $e');
+      }
+    }
+    if (saved != null) return saved;
+    final id = _newId();
     await box.put(installIdKey, id);
     return id;
+  }
+
+  static Future<String> _checkMarker(Box box, String? saved) async {
+    final marker =
+        await _keychain.read(key: _markerKey).timeout(_keychainTimeout);
+    if (saved != null) {
+      final bound = box.get(_boundIdKey) == saved;
+      if (bound && marker == saved) return saved;
+      if (!bound) {
+        // 升级上来第一次运行，或之前钥匙串一直不可用
+        if (marker != saved) await _writeMarker(saved);
+        await box.put(_boundIdKey, saved);
+        return saved;
+      }
+    }
+    // 先写标记再换号：插件在钥匙串锁定时可能把读取失败报成「没有」，
+    // 写不进去就说明是这种情况，会抛异常，沿用原号
+    final id = _newId();
+    await _writeMarker(id);
+    if (saved != null) {
+      createLogger().w('设备号来自另一台手机的备份，重新生成');
+      if (AuthSession.deviceId == saved) await AuthSession.clear();
+    }
+    await box.putAll({installIdKey: id, _boundIdKey: id});
+    return id;
+  }
+
+  static Future<void> _writeMarker(String id) =>
+      _keychain.write(key: _markerKey, value: id).timeout(_keychainTimeout);
+
+  static String _newId() {
+    final random = Random.secure();
+    return List.generate(
+        16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
   }
 
   /// 服务器认得的设备类型。网页等不支持多端的平台为 null，沿用旧版行为。

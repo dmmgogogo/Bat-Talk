@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/call_service.dart';
+import 'package:bat_talk/services/device_activation.dart';
 import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/key_service.dart';
 import 'package:bat_talk/models/group_model.dart';
@@ -60,6 +61,30 @@ class _FakeServer extends IdentityGateNetwork {
   Future<void> Function()? duringStatus;
   Future<void> Function()? duringUpload;
   IdentityUploadTokens? saved;
+
+  /// 当前会话待授权；转正结果由 [activation] 决定
+  bool pending = false;
+  DeviceActivationResult activation = DeviceActivationResult.activated;
+  int activations = 0;
+  int servicesStarted = 0;
+  Future<void> Function()? duringActivation;
+
+  @override
+  bool get sessionPending => pending;
+
+  @override
+  Future<DeviceActivationResult> activateDevice() async {
+    activations++;
+    await duringActivation?.call();
+    if (activation == DeviceActivationResult.activated) pending = false;
+    return activation;
+  }
+
+  @override
+  Future<void> verifyInstall() async {}
+
+  @override
+  Future<void> startNetworkServices() async => servicesStarted++;
 
   @override
   int? get sessionUserId => session;
@@ -128,6 +153,7 @@ class _FakeServer extends IdentityGateNetwork {
     if (dieBeforeSavingTokens) throw StateError('killed');
     events.add('saveTokens');
     saved = tokens;
+    pending = false;
   }
 }
 
@@ -678,6 +704,142 @@ void main() {
       expect(await gate.archiveMismatchedKey(), KeyGateResult.ready);
       expect(signal.localIdentityFingerprint(), oldFp);
       expect(signal.hasArchivedIdentityKey, isFalse);
+    });
+  });
+
+  group('会话待授权', () {
+    setUp(() => server.pending = true);
+
+    test('有钥且指纹相同：登录、冷启动、收到 2204 都先走挑战，通过才放行', () async {
+      server.fingerprints[uid] = await seedKey();
+      for (final enter in [
+        () => gate.afterAuth(isRegistration: false),
+        () => gate.onColdStart(),
+        () => gate.onConnected(),
+      ]) {
+        server
+          ..pending = true
+          ..activations = 0;
+        expect(await enter(), KeyGateResult.ready);
+        expect(server.activations, 1);
+      }
+      expect(server.servicesStarted, 1,
+          reason: '只有 2204 那条路径由闸门启动，其他由调用方启动');
+    });
+
+    test('正式会话不走挑战，连上 WS 时也不重复启动网络服务', () async {
+      server
+        ..pending = false
+        ..fingerprints[uid] = await seedKey();
+      expect(await gate.onConnected(), KeyGateResult.ready);
+      expect([server.activations, server.servicesStarted], [0, 0]);
+    });
+
+    test('被拒：进说明页，结论落盘，不启动网络服务', () async {
+      server
+        ..fingerprints[uid] = await seedKey()
+        ..activation = DeviceActivationResult.rejected;
+      expect(await gate.onConnected(), KeyGateResult.identityMismatch);
+      expect(signal.identityMismatch, isTrue);
+      expect(server.servicesStarted, 0);
+      expect(gate.localResult(), KeyGateResult.identityMismatch);
+    });
+
+    test('没有结论：停在验证页，不记不一致；重启后再试，通过后放行', () async {
+      server
+        ..fingerprints[uid] = await seedKey()
+        ..activation = DeviceActivationResult.unavailable;
+      expect(await gate.onColdStart(), KeyGateResult.needsActivation);
+      expect(signal.identityMismatch, isFalse);
+      expect(gate.localResult(), KeyGateResult.needsActivation,
+          reason: '冷启动异常时用它兜底，不能放行');
+      expect(await restart(), KeyGateResult.needsActivation);
+      server.activation = DeviceActivationResult.activated;
+      expect(await restart(), KeyGateResult.ready);
+      expect(gate.localResult(), KeyGateResult.ready);
+    });
+
+    test('查不到指纹：不因此放行，仍要通过挑战', () async {
+      await seedKey();
+      server
+        ..statusDown = true
+        ..activation = DeviceActivationResult.unavailable;
+      expect(await gate.onColdStart(), KeyGateResult.needsActivation);
+    });
+
+    test('本机无钥、指纹不同：不走挑战', () async {
+      server.fingerprints[uid] = (await newKey()).fp;
+      expect(await gate.onColdStart(), KeyGateResult.needsMigrationPrompt);
+      await seedKey();
+      expect(await gate.onColdStart(), KeyGateResult.identityMismatch);
+      expect(server.activations, 0);
+    });
+
+    test('待授权时不补 PreKey，转正后连上 WS 再补', () async {
+      server
+        ..fingerprints[uid] = await seedKey()
+        ..needsPreKeys = true;
+      expect(await gate.onColdStart(), KeyGateResult.ready);
+      await settle();
+      expect(server.preKeyUploads, 0);
+      await gate.onConnected();
+      await settle();
+      expect(server.preKeyUploads, 1);
+    });
+
+    test('出口：迁移或授权导入后走挑战；写入后被杀，重启自动接着走', () async {
+      await gate.onColdStart();
+      expect(server.activations, 0);
+      server
+        ..fingerprints[uid] = await seedKey()
+        ..activation = DeviceActivationResult.unavailable;
+      expect(await gate.completeMigration(), KeyGateResult.needsActivation);
+      expect(gate.migrationPending, isFalse);
+      server.activation = DeviceActivationResult.rejected;
+      expect(await gate.completeMigration(), KeyGateResult.identityMismatch);
+      server.activation = DeviceActivationResult.activated;
+      expect(await restart(), KeyGateResult.ready);
+      expect(server.pending, isFalse);
+    });
+
+    test('出口：重置身份直接得到正式会话，不走挑战，用新会话补 PreKey', () async {
+      await atPromptWithServerKey();
+      expect(await gate.beginReset(), KeyGateResult.needsResetPassword);
+      expect(await gate.resetIdentity(_password), KeyGateResult.ready);
+      expect(server.events, ['upload', 'saveTokens', 'preKeys']);
+      expect([server.activations, server.pending], [0, false]);
+    });
+
+    test('重置生效但响应丢失，重新登录仍是待授权：用新钥走挑战', () async {
+      await atPromptWithServerKey();
+      server.loseUploadResponse = true;
+      await expectLater(gate.resetIdentity(_password),
+          throwsA(isA<IdentityKeyUploadException>()));
+      expect(await restart(), KeyGateResult.ready);
+      expect(server.activations, 1);
+      expect(signal.identityKeyUploadPending, isFalse);
+    });
+
+    test('点重置时恢复了归档钥：走挑战，不直接放行', () async {
+      final fp = await seedKey();
+      await signal.archiveIdentityKey(userId: uid);
+      server
+        ..fingerprints[uid] = fp
+        ..activation = DeviceActivationResult.unavailable;
+      expect(await gate.beginReset(), KeyGateResult.needsActivation);
+      expect(signal.localIdentityFingerprint(), fp);
+    });
+
+    test('挑战期间换了账号：中止，不给新账号记不一致', () async {
+      server
+        ..fingerprints[uid] = await seedKey()
+        ..activation = DeviceActivationResult.rejected
+        ..duringActivation = () => loginAs(uid + 500);
+      await expectLater(gate.onColdStart(),
+          throwsA(isA<IdentityAccountChangedException>()));
+      expect(signal.identityMismatch, isFalse);
+      await loginAs(uid);
+      expect(signal.identityMismatch, isFalse);
     });
   });
 

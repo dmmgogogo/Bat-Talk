@@ -12,6 +12,7 @@ import 'package:bat_talk/ui/screens/auth/identity_mismatch_screen.dart';
 import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
 import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/auth/reset_identity_screen.dart';
+import 'package:bat_talk/ui/screens/devices/pairing_request_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,6 +60,8 @@ void main() {
         isA<IdentityMismatchScreen>());
     expect(keyGateScreen(KeyGateResult.needsResetPassword),
         isA<ResetIdentityScreen>());
+    expect(keyGateScreen(KeyGateResult.needsActivation),
+        isA<VerifyDeviceScreen>());
   });
 
   final themes = {
@@ -84,7 +87,23 @@ void main() {
         expect(find.byType(TextField), findsOneWidget);
 
         await show(tester, const MigrationPromptScreen(), theme.value);
+        expect(
+            find.widgetWithText(ElevatedButton, t('md_prompt_authorize')),
+            findsOneWidget,
+            reason: '默认项');
+        expect(
+            find.text(t('md_prompt_authorize_version')
+                .replaceAll('{version}', kPairingMinVersion)),
+            findsOneWidget);
+        expect(find.text(t('md_prompt_scan_migration')), findsOneWidget);
         expect(find.text(t('migration_prompt_reset')), findsOneWidget);
+        expect(find.text(t('logout')), findsOneWidget);
+
+        await show(tester, const VerifyDeviceScreen(), theme.value);
+        expect(find.text(t('md_verify_body')), findsOneWidget);
+        expect(find.text(t('md_verify_network_failed')), findsOneWidget);
+        expect(find.text(t('md_verify_retry')), findsOneWidget);
+        expect(find.text(t('logout')), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
       await drain(tester);
@@ -119,6 +138,14 @@ void main() {
     await signal.initialize(
         userId: 8001, deviceId: AppConfig.defaultDeviceId);
     await drain(tester);
+  });
+
+  testWidgets('询问页：默认项打开授权页', (tester) async {
+    await tester.runAsync(() => settings.put('app_language', 'zh'));
+    await show(tester, const MigrationPromptScreen(), themes['经典蓝']!);
+    await tester.tap(find.text('用已登录的设备授权'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PairingRequestScreen), findsOneWidget);
   });
 
   testWidgets('没有登录密码：不显示密码框，引导先设密码', (tester) async {
