@@ -19,6 +19,7 @@
 /// 6. 开关摄像头都走 [CallMediaController.setCameraEnabled]。主叫拨视频时在建连接之前
 ///    调一次，只在本机预览，控制通道打开后自动发给对方；失败就调
 ///    [CallMediaController.downgradeToVoice] 再照常拨打。进后台、关窗口时关掉即可。
+///    等控制通道超时会自动关掉预览，之后要用户重新点；按钮置灰时「关闭」仍要可用。
 /// 7. 通话结束调 [CallMediaController.dispose]，要在关闭连接之前。
 library;
 
@@ -64,6 +65,10 @@ Future<MediaStream> acquireMedia(Future<MediaStream> Function() open,
 
 /// 翻转摄像头最多等多久。iOS 上插件找不到采集器时不返回。
 const Duration kSwitchCameraTimeout = Duration(seconds: 5);
+
+/// 对方画面准备失败后隔多久再试、一共试几次。
+const Duration kRemoteViewRetryDelay = Duration(seconds: 1);
+const int kMaxRemoteViewAttempts = 3;
 
 /// 用到的 flutter_webrtc 全局函数，测试里换掉。
 class CallMediaPlatform {
@@ -178,6 +183,7 @@ class CallMediaController {
     CallMedia intent = CallMedia.voice,
     CallMediaPlatform platform = const CallMediaPlatform(),
     CallControlReceiver? receiver,
+    this.onDiagnostic,
   })  : _platform = platform,
         _receiver = receiver ?? CallControlReceiver(),
         _state = ValueNotifier(CallVideoState.start(
@@ -189,6 +195,9 @@ class CallMediaController {
   /// 密文信令的通话才有视频。
   final bool encrypted;
   final bool isOutgoing;
+
+  /// 写诊断：事件名和附加内容。`CallService` 接到 `CallDiagnosticsService`。
+  final void Function(String event, Map<String, dynamic> payload)? onDiagnostic;
 
   final CallMediaPlatform _platform;
   final Logger _logger = createLogger();
@@ -226,7 +235,14 @@ class CallMediaController {
 
   /// 收到的视频轨不带流时自己包的那个。
   MediaStream? _wrappedRemoteStream;
-  bool _remoteTrackSeen = false;
+  RTCTrackEvent? _remoteEvent;
+  MediaStream? _remoteStream;
+  bool _preparingRemote = false;
+  int _remoteAttempts = 0;
+  Timer? _remoteRetryTimer;
+
+  /// 没能确认停下的摄像头轨，[dispose] 时再停一次。
+  final List<MediaStreamTrack> _unstopped = [];
 
   /// 视频状态。[dispose] 之后变成 [CallVideoState.none]，要写通话记录的先取。
   ValueListenable<CallVideoState> get state => _state;
@@ -297,6 +313,7 @@ class CallMediaController {
       if (!_disposed) _setSender(pc, transceiver.sender);
       return;
     }
+    if (!_disposed) _update(_state.value.videoNotOffered());
   }
 
   /// 本机这通电话能不能发视频。被叫用它填 answer 的 `video`。
@@ -319,14 +336,18 @@ class CallMediaController {
   /// 主叫收到 answer。[supportsVideo] 为假时本通电话不会再有视频。
   void peerAnswered({required bool supportsVideo}) {
     if (_disposed) return;
-    _state.value = _state.value.peerAnswered(supportsVideo: supportsVideo);
-    if (!supportsVideo) unawaited(_closeCamera());
+    _update(_state.value.peerAnswered(supportsVideo: supportsVideo));
+    if (supportsVideo) {
+      _sendPreview();
+    } else {
+      unawaited(_closeCamera());
+    }
   }
 
   /// 摄像头被拒或没有摄像头时，这通改拨语音。要在 `createOffer` 之前。
   void downgradeToVoice() {
     if (_disposed) return;
-    _state.value = _state.value.downgradedToVoice();
+    _update(_state.value.downgradedToVoice());
     unawaited(_closeCamera());
   }
 
@@ -334,35 +355,107 @@ class CallMediaController {
   void mediaConnected() {
     if (!encrypted || _disposed || _mediaConnected) return;
     _mediaConnected = true;
-    _openTimer = Timer(kCallControlOpenTimeout,
-        () => _state.value = _state.value.channelOpenTimedOut());
+    _openTimer = Timer(kCallControlOpenTimeout, _onOpenTimeout);
+  }
+
+  /// 等不到控制通道。预览也关掉：通道之后打开时，没有用户新的操作不能自动开始发送。
+  void _onOpenTimeout() {
+    _update(_state.value.channelOpenTimedOut());
+    if (_state.value.availability != CallVideoAvailability.available &&
+        _state.value.localCamera == CallCameraState.starting) {
+      unawaited(_closeCamera());
+    }
+  }
+
+  /// 主叫接通前只在本机预览，可用了才发给对方。用户已经关掉、或等控制通道超时而
+  /// 关掉的，这里什么都不做。
+  void _sendPreview() {
+    if (_state.value.availability != CallVideoAvailability.available ||
+        _state.value.localCamera != CallCameraState.starting) {
+      return;
+    }
+    final request = _cameraRequest;
+    unawaited(_serial(() => _sendCapture(request)));
   }
 
   /// 收到对方的轨。视频轨由这里处理并返回 true，音频返回 false。
   bool handleTrack(RTCTrackEvent event) {
     if (event.track.kind != 'video') return false;
-    if (!encrypted || _disposed || _remoteTrackSeen) return true;
-    _remoteTrackSeen = true;
-    unawaited(_quietly('显示对方画面', () => _showRemote(event)));
+    if (!encrypted || _disposed || _remoteEvent != null) return true;
+    _remoteEvent = event;
+    unawaited(_prepareRemote());
     return true;
   }
 
-  Future<void> _showRemote(RTCTrackEvent event) async {
-    MediaStream stream;
-    if (event.streams.isNotEmpty) {
-      stream = event.streams.first;
-    } else {
-      // 对方的收发器没有关联流时事件里不带流，渲染器又只收流，要自己包一个
-      stream = await _platform.createStream('call-remote-video');
-      if (_disposed) return _quietly('释放远端流', stream.dispose);
-      _wrappedRemoteStream = stream;
-      await stream.addTrack(event.track);
+  /// 准备对方画面的渲染器。失败就隔一会儿再试，次数用完后等对方下次开摄像头。
+  Future<void> _prepareRemote() async {
+    final event = _remoteEvent;
+    if (event == null || _disposed || _preparingRemote) return;
+    if (_remoteView.value != null) return;
+    _preparingRemote = true;
+    _remoteRetryTimer?.cancel();
+    try {
+      await _createRemoteView(event);
+      _remoteAttempts = 0;
+    } catch (e) {
+      _logger.w('[Call] 显示对方画面失败: $e');
+      if (!_disposed && ++_remoteAttempts < kMaxRemoteViewAttempts) {
+        _remoteRetryTimer =
+            Timer(kRemoteViewRetryDelay, () => unawaited(_prepareRemote()));
+      }
+    } finally {
+      _preparingRemote = false;
+    }
+  }
+
+  Future<void> _createRemoteView(RTCTrackEvent event) async {
+    var stream = _remoteStream;
+    if (stream == null) {
+      if (event.streams.isNotEmpty) {
+        stream = event.streams.first;
+      } else {
+        // 对方的收发器没有关联流时事件里不带流，渲染器又只收流，要自己包一个
+        final wrapped = await _platform.createStream('call-remote-video');
+        try {
+          if (!_disposed) await wrapped.addTrack(event.track);
+        } catch (_) {
+          await _quietly('释放远端流', wrapped.dispose);
+          rethrow;
+        }
+        if (_disposed) {
+          await _quietly('释放远端流', wrapped.dispose);
+          return;
+        }
+        _wrappedRemoteStream = wrapped;
+        stream = wrapped;
+      }
+      _remoteStream = stream;
     }
     final renderer = _platform.createRenderer();
-    await renderer.initialize();
+    try {
+      await renderer.initialize();
+    } catch (_) {
+      await _quietly('释放对方画面', renderer.dispose);
+      rethrow;
+    }
     if (_disposed) return renderer.dispose();
-    renderer.srcObject = stream;
+    if (_state.value.remoteCamera) renderer.srcObject = stream;
     _remoteView.value = renderer;
+  }
+
+  /// 状态只从这里改。对方摄像头关着时清掉渲染源，再开时不会先闪出旧画面。
+  void _update(CallVideoState next) {
+    final before = _state.value.remoteCamera;
+    if (next.remoteCamera != before) {
+      final renderer = _remoteView.value;
+      if (renderer != null) {
+        renderer.srcObject = next.remoteCamera ? _remoteStream : null;
+      } else if (next.remoteCamera) {
+        _remoteAttempts = 0;
+        unawaited(_prepareRemote());
+      }
+    }
+    _state.value = next;
   }
 
   // ============= 控制通道 =============
@@ -379,7 +472,7 @@ class CallMediaController {
     channel.onMessage = (message) {
       if (_disposed || _channel != channel || message.isBinary) return;
       final on = _receiver.receive(message.text);
-      if (on != null) _state.value = _state.value.remoteCameraChanged(on);
+      if (on != null) _update(_state.value.remoteCameraChanged(on));
     };
     // 被叫拿到的通道一开始就是打开的，不会再有状态事件
     final state = channel.state;
@@ -390,15 +483,11 @@ class CallMediaController {
     if (_disposed || _channel != channel) return;
     switch (state) {
       case RTCDataChannelState.RTCDataChannelOpen:
-        _state.value = _state.value.channelOpened();
-        // 主叫接通前只在本机预览，这时才发给对方
-        if (_state.value.localCamera == CallCameraState.starting) {
-          final request = _cameraRequest;
-          unawaited(_serial(() => _sendCapture(request)));
-        }
+        _update(_state.value.channelOpened());
+        _sendPreview();
       case RTCDataChannelState.RTCDataChannelClosing ||
             RTCDataChannelState.RTCDataChannelClosed:
-        _state.value = _state.value.channelClosed();
+        _update(_state.value.channelClosed());
         // 没法告诉对方摄像头关了，就不能再继续发
         unawaited(_closeCamera());
       case RTCDataChannelState.RTCDataChannelConnecting:
@@ -481,7 +570,7 @@ class CallMediaController {
       return await _opening ?? CallCameraResult.ok;
     }
     final request = ++_cameraRequest;
-    _state.value = now.localCameraChanged(CallCameraState.starting);
+    _update(now.localCameraChanged(CallCameraState.starting));
     return _opening = _serial(() => _openCamera(request));
   }
 
@@ -529,7 +618,7 @@ class CallMediaController {
       final sent = await attachTrack(stream.getVideoTracks().first,
           isCurrent: () => _isCurrent(request));
       if (!sent || !_isCurrent(request)) return CallCameraResult.cancelled;
-      _state.value = _state.value.localCameraChanged(CallCameraState.on);
+      _update(_state.value.localCameraChanged(CallCameraState.on));
       return CallCameraResult.ok;
     } catch (e) {
       _logger.w('[Call] 发送摄像头画面失败: $e');
@@ -543,7 +632,7 @@ class CallMediaController {
   Future<void> _closeCamera() {
     _cameraRequest++;
     _opening = null;
-    _state.value = _state.value.localCameraChanged(CallCameraState.off);
+    _update(_state.value.localCameraChanged(CallCameraState.off));
     final stream = _takeCapture();
     final closing = () async {
       await detachTrack();
@@ -565,9 +654,21 @@ class CallMediaController {
   /// `streamDispose` 会等一个已经不在的采集器，永远不返回。
   Future<void> _releaseStream(MediaStream stream) async {
     for (final track in [...stream.getTracks()]) {
-      await _quietly('停止摄像头', track.stop);
+      if (await _quietly('停止摄像头', track.stop)) continue;
+      onDiagnostic?.call('camera_stop_failed', {'track_id': track.id});
+      if (_disposed) {
+        await _stopAgain(track);
+      } else {
+        _unstopped.add(track);
+      }
     }
     await _quietly('释放摄像头', stream.dispose);
+  }
+
+  Future<void> _stopAgain(MediaStreamTrack track) async {
+    final stopped = await _quietly('再次停止摄像头', track.stop);
+    onDiagnostic?.call(
+        'camera_stop_retried', {'track_id': track.id, 'stopped': stopped});
   }
 
   Future<void> _showLocal(MediaStream stream) async {
@@ -602,8 +703,8 @@ class CallMediaController {
         }
         if (_disposed) return CallCameraResult.cancelled;
       }
-      _state.value = _state.value.facingChanged(
-          front ? CallCameraFacing.front : CallCameraFacing.back);
+      _update(_state.value.facingChanged(
+          front ? CallCameraFacing.front : CallCameraFacing.back));
       return CallCameraResult.ok;
     });
   }
@@ -749,6 +850,7 @@ class CallMediaController {
     if (_disposed) return;
     _disposed = true;
     _openTimer?.cancel();
+    _remoteRetryTimer?.cancel();
     _cameraRequest++;
     _opening = null;
     _stopWatchingDevices?.call();
@@ -764,6 +866,10 @@ class CallMediaController {
     _remoteView.value = null;
     // 最先停摄像头，后面哪一步出错都不影响
     if (capture != null) await _releaseStream(capture);
+    for (final track in [..._unstopped]) {
+      await _stopAgain(track);
+    }
+    _unstopped.clear();
     if (channel != null) {
       channel.onDataChannelState = null;
       channel.onMessage = null;
@@ -778,12 +884,14 @@ class CallMediaController {
     if (wrapped != null) await _quietly('释放远端流', wrapped.dispose);
   }
 
-  /// 执行一步不影响通话的操作，失败或超时只记日志。
-  Future<void> _quietly(String what, FutureOr<void> Function() action) async {
+  /// 执行一步不影响通话的操作，失败或超时只记日志并返回 false。
+  Future<bool> _quietly(String what, FutureOr<void> Function() action) async {
     try {
       await Future.sync(action).timeout(kCallMediaCleanupTimeout);
+      return true;
     } catch (e) {
       _logger.w('[Call] $what失败: $e');
+      return false;
     }
   }
 }
