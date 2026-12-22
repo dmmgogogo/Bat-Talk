@@ -26,7 +26,7 @@ class IncomingCallManager {
   final RingtoneService _ringtoneService = RingtoneService();
   final Logger _logger = createLogger();
   StreamSubscription<CallStateEvent>? _sub;
-  StreamSubscription<CallNotice>? _noticeSub;
+  StreamSubscription<RefusedCall>? _noticeSub;
   bool _isShowing = false;
 
   static GlobalKey<NavigatorState>? navigatorKey;
@@ -74,18 +74,19 @@ class IncomingCallManager {
   }
 
   /// 来电没有响铃就被拒绝，用提示条说明原因。
-  void _showNotice(CallNotice notice) {
+  void _showNotice(RefusedCall call) {
     final context = navigatorKey?.currentContext;
     if (context == null) return;
     final text = AppText(AppLanguageNotifier.currentLanguage());
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(text
-            .t('call_notice_missed')
-            .replaceAll('{reason}', callNoticeText(notice, text))),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(refusedCallText(
+              call, getFriendName(call.fromUserId), text)),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   void _onCallState(CallStateEvent event) {

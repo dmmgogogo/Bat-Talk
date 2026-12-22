@@ -49,6 +49,14 @@ enum CallNotice {
   securityCheckFailed, // 承诺不符、DTLS 指纹不合规等
 }
 
+/// 没有响铃就被拒绝的来电。
+class RefusedCall {
+  final int fromUserId;
+  final CallNotice notice;
+
+  const RefusedCall(this.fromUserId, this.notice);
+}
+
 /// 通话状态变化事件
 class CallStateEvent {
   final CallState state;
@@ -130,6 +138,14 @@ class CallService {
     box: () => Hive.box(AppConfig.keysBox),
     storagePrefix: () => _signalService.keyStoragePrefix,
   );
+  final RecentOfferMemory _recentOffers = RecentOfferMemory();
+
+  /// 来电解不开、正在联网核对公钥的发送者。每人同时只查一次，总数也有上限。
+  final Set<int> _checkingKeys = {};
+
+  /// 上次提示某个发送者来电被拒的时间。
+  final Map<String, DateTime> _refusalNoticedAt = {};
+  static const Duration _refusalNoticeInterval = Duration(minutes: 1);
 
   /// 本端 offer / answer 发出之前收集到的 ICE 先攒着，否则会比它先到，被对端丢掉。
   final List<CallIceCandidate> _heldLocalCandidates = [];
@@ -160,15 +176,15 @@ class CallService {
   final _stateController = StreamController<CallStateEvent>.broadcast();
   final _remoteStreamController = StreamController<MediaStream?>.broadcast();
 
-  final _noticeController = StreamController<CallNotice>.broadcast();
+  final _noticeController = StreamController<RefusedCall>.broadcast();
 
-  /// 来电没有响铃就被拒绝的原因，这时没有通话页可以显示。
-  Stream<CallNotice> get noticeStream => _noticeController.stream;
+  /// 来电没有响铃就被拒绝，这时没有通话页可以显示原因。同一发送者一分钟最多一次。
+  Stream<RefusedCall> get noticeStream => _noticeController.stream;
 
-  /// 当前（或刚结束的）通话的信令安全状态和校验 emoji。
+  /// 当前通话的信令安全状态和校验 emoji，结束时清空。
   ValueListenable<CallSecurity> get security => _security;
   final ValueNotifier<CallSecurity> _security =
-      ValueNotifier(const CallSecurity(CallSecurityPhase.pending));
+      ValueNotifier(const CallSecurity(CallSecurityPhase.none));
 
   /// 通话状态流
   Stream<CallStateEvent> get stateStream => _stateController.stream;
@@ -200,6 +216,9 @@ class CallService {
   void initialize() {
     _wsSub?.cancel();
     _wsSub = _wsService.messageStream.listen(_handleWsMessage);
+    unawaited(Future.sync(_handledCalls.purgeExpired).catchError((Object e) {
+      _logger.w('[Call] 清理过期的来电记录失败: $e');
+    }));
     _logger.i('CallService 已初始化');
   }
 
@@ -439,13 +458,14 @@ class CallService {
     }
     _logger.e(call.isOutgoing ? '发起通话失败' : '接听通话失败', error: error);
     final notice = _noticeFor(error);
-    // 因安全原因不接听，要告诉对方。身份只读时不回：账号已在另一台设备上使用，
-    // 那台可能正在响铃
-    if (!call.isOutgoing &&
-        !_localSdpSent &&
-        notice != null &&
-        notice != CallNotice.identityReadOnly) {
-      _sendSignal(call, WsMessageType.callReject);
+    // 接不了要告诉对方，免得一直响：安全原因是拒接，麦克风等故障是挂断。
+    // 身份只读时不回：账号已在另一台设备上使用，那台可能正在响铃
+    if (!call.isOutgoing && notice != CallNotice.identityReadOnly) {
+      _sendSignal(
+          call,
+          notice == null
+              ? WsMessageType.callHangup
+              : WsMessageType.callReject);
     }
     _endCall(CallEndReason.error, notice: notice);
   }
@@ -489,19 +509,28 @@ class CallService {
     final content = msg.ciphertext ?? '';
     final callId = (msg.metadata?['call_id'] ?? '').toString().trim();
 
+    if (callId.length > kMaxCallIdLength) {
+      _logger.w('[Call] call_id 过长，丢弃来电: from=$from');
+      return;
+    }
+
     // 要在忙线之前：重放当前这通的 offer 时回忙线，会把对方那边的通话结束掉
     if (callId.isNotEmpty &&
-        (_openingOffers.containsKey('$from|$callId') ||
+        ((from == _remoteUserId && callId == _callId) ||
+            _openingOffers.containsKey('$from|$callId') ||
+            _recentOffers.contains(_senderKey(from), callId) ||
             _handledCalls.contains(from, callId))) {
       _logger.w('[Call] 忽略重复的来电: from=$from');
       return;
     }
 
     if (_state != CallState.idle) {
-      // 忙线
+      // 忙线。记下来，免得挂断后又被重放出来响铃
+      _markHandled(from, callId, authenticated: false);
       _wsService.sendCallSignal(
         type: WsMessageType.callBusy,
         toUserId: from,
+        metadata: callId.isEmpty ? null : {'call_id': callId},
       );
       return;
     }
@@ -554,6 +583,8 @@ class CallService {
     CallSignaling? call;
     CallNotice? refusal;
     String? reason;
+    var authenticated = true;
+    var undecryptable = false;
     try {
       // 解得开就说明对方持有已记录的那把钥，不必先联网核对，响铃不受影响
       final session = await keys.currentSession(from);
@@ -575,18 +606,12 @@ class CallService {
       _logger.w('[Call] 来电已过期，丢弃: from=$from');
     } on IdentityKeyChangedException {
       refusal = CallNotice.contactKeyChanged;
+      authenticated = false; // 还没有解密
     } on E2eeDtlsFingerprintException {
       refusal = CallNotice.securityCheckFailed;
     } on E2eeAuthenticationException {
-      // 可能是对方换了钥。核对后确有变更就提示，否则当作伪造的丢弃
       _logger.w('[Call] 来电解不开: from=$from');
-      try {
-        if ((await keys.refresh(from)).blocked) {
-          refusal = CallNotice.contactKeyChanged;
-        }
-      } catch (e) {
-        _logger.w('[Call] 核对对方公钥失败: $e');
-      }
+      undecryptable = true;
     } catch (e) {
       _logger.w('[Call] 来电无效，丢弃: from=$from, $e');
     } finally {
@@ -597,18 +622,47 @@ class CallService {
     if (opening.cancelled || _signalService.currentUserId != localUserId) {
       return;
     }
+    if (undecryptable) {
+      // 解密名额已经放出，联网慢也不耽误别人的来电
+      unawaited(_checkKeyOfUndecryptable(from, callId, localUserId));
+      return;
+    }
     if (refusal != null) {
-      _refuseOffer(from, callId, refusal, reason: reason);
+      _refuseOffer(from, callId, refusal,
+          reason: reason, authenticated: authenticated);
       return;
     }
     if (call == null || _signalService.identityReadOnly) return;
     if (_state != CallState.idle) {
+      _markHandled(from, callId, authenticated: true);
       _sendSignal(call, WsMessageType.callBusy);
       return;
     }
     _ring(call);
     for (final ice in opening.pendingIce) {
       unawaited(_receiveIce(call, ice));
+    }
+  }
+
+  /// 来电解不开，可能是对方换了钥。核对后确有变更就提示，否则当作伪造的丢弃。
+  Future<void> _checkKeyOfUndecryptable(
+      int from, String callId, int localUserId) async {
+    _markHandled(from, callId, authenticated: false);
+    if (_checkingKeys.length >= _maxOpeningOffers || !_checkingKeys.add(from)) {
+      return;
+    }
+    try {
+      final state = await _signalService.contactKeys.refresh(from);
+      if (!state.blocked ||
+          _signalService.currentUserId != localUserId ||
+          _signalService.identityReadOnly) {
+        return;
+      }
+      _refuseOffer(from, callId, CallNotice.contactKeyChanged);
+    } catch (e) {
+      _logger.w('[Call] 核对对方公钥失败: $e');
+    } finally {
+      _checkingKeys.remove(from);
     }
   }
 
@@ -630,11 +684,11 @@ class CallService {
     return false;
   }
 
-  /// 不响铃，直接拒绝并提示本机用户。
+  /// 不响铃，直接拒绝并提示本机用户。[authenticated] 表示 offer 已通过解密认证。
   void _refuseOffer(int from, String callId, CallNotice notice,
-      {String? reason}) {
+      {String? reason, bool authenticated = false}) {
     _logger.w('[Call] 拒绝来电: from=$from, ${notice.name}');
-    if (callId.isNotEmpty) _markHandled(from, callId);
+    _markHandled(from, callId, authenticated: authenticated);
     _wsService.sendCallSignal(
       type: WsMessageType.callReject,
       toUserId: from,
@@ -643,17 +697,32 @@ class CallService {
         if (reason != null) 'reason': reason,
       },
     );
-    _noticeController.add(notice);
+
+    final now = DateTime.now();
+    _refusalNoticedAt.removeWhere(
+        (_, at) => now.difference(at) >= _refusalNoticeInterval);
+    if (_refusalNoticedAt.containsKey(_senderKey(from))) return;
+    _refusalNoticedAt[_senderKey(from)] = now;
+    _noticeController.add(RefusedCall(from, notice));
   }
 
-  void _markHandled(int from, String callId) {
+  String _senderKey(int from) => '${_signalService.currentUserId}|$from';
+
+  /// 认证通过的才落盘。其余任何人都能随便造，只在内存里记。
+  void _markHandled(int from, String callId, {required bool authenticated}) {
+    if (callId.isEmpty) return;
+    if (!authenticated) {
+      _recentOffers.add(_senderKey(from), callId);
+      return;
+    }
     unawaited(_handledCalls.add(from, callId).catchError((Object e) {
       _logger.w('[Call] 保存已处理的来电失败: $e');
     }));
   }
 
   void _ring(CallSignaling call) {
-    _markHandled(call.remoteUserId, call.callId);
+    _markHandled(call.remoteUserId, call.callId,
+        authenticated: call.encrypted);
     _beginCall(call);
     _diagService.startCallSession(
       callId: call.callId,
@@ -1427,6 +1496,7 @@ class CallService {
     }
 
     _call = null;
+    _security.value = const CallSecurity(CallSecurityPhase.none);
     _ringTimer?.cancel();
     _sasTimer?.cancel();
     _disconnectTimer?.cancel();

@@ -16,6 +16,68 @@ String callNoticeText(CallNotice notice, AppText text) =>
       CallNotice.securityCheckFailed => 'call_notice_security',
     });
 
+/// 来电没有响铃就被拒绝时的提示。名字最后替换，里面有占位符也不会被展开。
+String refusedCallText(RefusedCall call, String name, AppText text) => text
+    .t('call_notice_missed')
+    .replaceAll('{reason}', callNoticeText(call.notice, text))
+    .replaceAll('{name}', name);
+
+/// 通话页顶部的安全徽标，与 [CallSasView] 用同一个状态，不会互相矛盾。
+class CallSecurityBadge extends StatelessWidget {
+  final CallSecurityPhase phase;
+  final AppText text;
+  final TextStyle style;
+
+  /// 校验码已得出时的文案和颜色。
+  final String readyKey;
+  final Color readyColor;
+
+  /// 还没得出校验码时的颜色。
+  final Color neutralColor;
+
+  const CallSecurityBadge({
+    super.key,
+    required this.phase,
+    required this.text,
+    required this.style,
+    required this.readyKey,
+    required this.readyColor,
+    required this.neutralColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, key, color) = switch (phase) {
+      CallSecurityPhase.pending ||
+      CallSecurityPhase.none =>
+        (Icons.lock_outline, 'call_e2e_encrypted', neutralColor),
+      CallSecurityPhase.plain =>
+        (Icons.lock_open, 'call_signal_plain', Colors.orange),
+      CallSecurityPhase.emojiReady => (Icons.lock, readyKey, readyColor),
+      CallSecurityPhase.sasMissing =>
+        (Icons.gpp_maybe_outlined, 'call_unverified', Colors.orange),
+    };
+    // 没有通话时不知道是不是加密的，只占位置
+    if (phase == CallSecurityPhase.none) {
+      return Text('', style: style);
+    }
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            text.t(key),
+            textAlign: TextAlign.center,
+            style: style.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 通话页的校验 emoji，或「校验码未收到」。其余状态不占位置，所有皮肤共用。
 class CallSasView extends StatelessWidget {
   final CallSecurity security;
@@ -41,6 +103,7 @@ class CallSasView extends StatelessWidget {
         );
 
     return switch (security.phase) {
+      CallSecurityPhase.none ||
       CallSecurityPhase.pending ||
       CallSecurityPhase.plain =>
         const SizedBox.shrink(),

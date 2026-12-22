@@ -23,11 +23,17 @@ const int kMaxPendingCallIce = 128;
 /// 已处理的来电记多久。
 const Duration kHandledCallIdTtl = Duration(minutes: 15);
 
+/// call_id 的最大长度，超出的来电直接丢弃。
+const int kMaxCallIdLength = 64;
+
 /// 被叫接通后等 `call_sas` 多久，还没收到就提示无法核对。
 const Duration kCallSasTimeout = Duration(seconds: 5);
 
 /// 通话页显示的安全状态。
 enum CallSecurityPhase {
+  /// 没有通话，或通话已结束。
+  none,
+
   /// 密文信令，校验码还没有得出。
   pending,
 
@@ -247,6 +253,7 @@ class OpeningOffer {
 }
 
 /// 已处理的来电，落盘保存 [kHandledCallIdTtl]，重放的 offer 不再响铃。
+/// 只记认证通过的，其余用 [RecentOfferMemory]。
 /// 按发送者区分，别人猜到 call_id 也占不掉。
 class HandledCallLog {
   /// 条数上限，防止有人用大量来电把记录撑大。满了去掉最旧的。
@@ -278,6 +285,18 @@ class HandledCallLog {
     return _box().put(_key, jsonEncode(entries));
   }
 
+  /// 登录或启动时清一次过期的，之后没有来电也不会一直留着。
+  Future<void> purgeExpired() async {
+    final raw = _box().get(_key);
+    if (raw == null) return;
+    final entries = _read();
+    if (entries.isEmpty) {
+      await _box().delete(_key);
+    } else if (jsonEncode(entries) != raw) {
+      await _box().put(_key, jsonEncode(entries));
+    }
+  }
+
   /// 去掉过期的。读不出来按空记录处理。
   Map<String, int> _read() {
     final raw = _box().get(_key);
@@ -290,5 +309,29 @@ class HandledCallLog {
     } catch (_) {
       return {};
     }
+  }
+}
+
+/// 没有认证过的来电（明文、忙线时没解密的、解不开的）只在内存里去重。
+/// 每个发送者单独限额，谁也挤不掉别人的记录，也不会写进存储。
+class RecentOfferMemory {
+  static const int maxPerSender = 16;
+  static const int maxSenders = 64;
+
+  final Map<String, Map<String, DateTime>> _bySender = {};
+
+  /// [sender] 要带上本机账号，切换账号后互不影响。
+  bool contains(String sender, String callId) {
+    final at = _bySender[sender]?[callId];
+    return at != null && DateTime.now().difference(at) < kHandledCallIdTtl;
+  }
+
+  void add(String sender, String callId) {
+    // 重新放到末尾，满了先去掉最久没来电的发送者
+    final calls = _bySender.remove(sender) ?? {};
+    _bySender[sender] = calls;
+    calls[callId] = DateTime.now();
+    if (calls.length > maxPerSender) calls.remove(calls.keys.first);
+    if (_bySender.length > maxSenders) _bySender.remove(_bySender.keys.first);
   }
 }

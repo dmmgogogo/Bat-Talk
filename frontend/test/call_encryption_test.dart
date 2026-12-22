@@ -144,6 +144,7 @@ class FakePc extends _Fake implements RTCPeerConnection {
   RTCSessionDescription? local, remote;
   final List<String> candidates = [];
   bool closed = false;
+  int remoteCalls = 0;
 
   @override
   Function(RTCIceCandidate candidate)? onIceCandidate;
@@ -172,6 +173,7 @@ class FakePc extends _Fake implements RTCPeerConnection {
 
   @override
   Future<void> setRemoteDescription(RTCSessionDescription description) async {
+    remoteCalls++;
     await phone.gate('setRemote');
     remote = description;
   }
@@ -201,6 +203,7 @@ class Phone {
   final List<FakeStream> streams = [];
   final List<CallStateEvent> events = [];
   final List<CallNotice> notices = [];
+  final List<CallSecurityPhase> phases = [];
   late CallService call;
 
   /// 停在哪一步，放行前一直等。
@@ -235,7 +238,8 @@ class Phone {
       sendEncryptedCall: encrypted,
     )..initialize();
     call.stateStream.listen(events.add);
-    call.noticeStream.listen(notices.add);
+    call.security.addListener(() => phases.add(phase));
+    call.noticeStream.listen((r) => notices.add(r.notice));
   }
 
   String candidate(int i) => 'candidate:$userId-$i typ host';
@@ -453,7 +457,7 @@ void main() {
       await callThrough();
       expect(alice.pcs.single.remote, isNull);
       expect(alice.endNotice, CallNotice.peerUpgradeRequired);
-      expect(bob.phase, CallSecurityPhase.plain);
+      expect(bob.phases, [CallSecurityPhase.plain, CallSecurityPhase.none]);
     });
 
     test('改过的 answer 被忽略，真的到了照样接通', () async {
@@ -604,6 +608,152 @@ void main() {
       expect(alice.call.state, CallState.ringing);
       expect(alice.pcs.single.remote, isNull);
     });
+  });
+
+  group('已处理的来电', () {
+    WsMessage plainOffer(String callId, {int from = aliceId}) => WsMessage(
+        type: 'call_offer',
+        fromUserId: from,
+        toUserId: bobId,
+        ciphertext: jsonEncode({'sdp': sdpA, 'type': 'offer'}),
+        metadata: {'call_id': callId},
+        timestamp: 0);
+    String? stored() =>
+        box.get('${prefixOf(bobId)}handled_call_ids') as String?;
+
+    test('明文来电只记在内存，不落盘，重放不再响铃；密文的才落盘', () async {
+      connect(a: false, b: false);
+      server.deliver(plainOffer('p1'));
+      await settle();
+      expect(bob.rang, isTrue);
+      bob.call.rejectCall();
+      await settle();
+      bob.events.clear();
+      server.deliver(plainOffer('p1'));
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(stored(), isNull);
+
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      expect(stored(), contains(session.callId));
+    });
+
+    test('解不开的来电不落盘', () async {
+      connect();
+      final (_, bad) = await craftOffer(key: Uint8List(32));
+      server.deliver(bad);
+      await settle();
+      expect(stored(), isNull);
+    });
+
+    test('忙线时到的来电：回忙线带 call_id，挂断后重放不响铃', () async {
+      connect();
+      await callThrough();
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      expect(server.sent('call_busy').single.metadata,
+          {'call_id': session.callId});
+      expectConnected();
+      bob.call.hangup();
+      await settle();
+      bob.events.clear();
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+    });
+
+    test('call_id 过长直接丢弃', () async {
+      connect(a: false, b: false);
+      server.deliver(plainOffer('x' * (kMaxCallIdLength + 1)));
+      await settle();
+      expect(bob.rang, isFalse);
+      server.deliver(plainOffer('x' * kMaxCallIdLength));
+      await settle();
+      expect(bob.rang, isTrue);
+    });
+
+    test('内存记录按发送者限额，刷不掉别人的', () {
+      final memory = RecentOfferMemory()..add('a', 'keep');
+      for (var i = 0; i <= RecentOfferMemory.maxPerSender; i++) {
+        memory.add('b', '$i');
+      }
+      expect(memory.contains('a', 'keep'), isTrue);
+      expect(memory.contains('b', '0'), isFalse);
+      expect(memory.contains('b', '1'), isTrue);
+      for (var i = 0; i < RecentOfferMemory.maxSenders; i++) {
+        memory.add('s$i', 'x');
+      }
+      expect(memory.contains('a', 'keep'), isFalse);
+    });
+
+    test('启动时清掉过期的', () async {
+      connect();
+      final key = '${prefixOf(bobId)}handled_call_ids';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await box.put(key, jsonEncode({'9|old': 0, '9|new': now}));
+      bob.start(true);
+      await settle();
+      expect(jsonDecode(stored()!), {'9|new': now});
+      await box.put(key, jsonEncode({'9|old': 0}));
+      bob.start(true);
+      await settle();
+      expect(box.containsKey(key), isFalse);
+    });
+
+    test('被拒的来电：同一发送者限频提示，每次仍回拒绝；不同发送者各自提示', () async {
+      connect(a: false, b: true);
+      for (final id in ['a', 'b', 'c']) {
+        server.deliver(plainOffer(id));
+      }
+      server.deliver(plainOffer('d', from: 55));
+      await settle();
+      expect(bob.notices, hasLength(2));
+      expect(server.sent('call_reject'), hasLength(4));
+    });
+  });
+
+  test('明文通话只接受第一个 answer', () async {
+    connect(a: false, b: false);
+    final gate = alice.hold('setRemote');
+    server.intercept = (m) => [
+          m,
+          if (m.type == 'call_answer')
+            edited(m, ciphertext: jsonEncode({'sdp': 'evil', 'type': 'answer'}))
+        ];
+    await callThrough();
+    gate.complete();
+    await settle();
+    expect(alice.pcs.single.remoteCalls, 1);
+    expectConnected();
+  });
+
+  test('通话结束后清空校验状态', () async {
+    connect();
+    await callThrough();
+    expect(alice.call.security.value.emoji, isNotEmpty);
+    alice.call.hangup();
+    await settle();
+    for (final p in [alice, bob]) {
+      expect(p.phase, CallSecurityPhase.none);
+      expect(p.call.security.value.emoji, isEmpty);
+    }
+  });
+
+  test('被叫麦克风打不开：主叫也结束，不会一直响', () async {
+    connect();
+    await alice.call.makeCall(bobId);
+    await settle();
+    final gate = bob.hold('mic');
+    unawaited(bob.call.answerCall());
+    await settle();
+    gate.completeError(StateError('没有麦克风权限'));
+    await settle();
+    expect(bob.call.state, CallState.idle);
+    expect(server.sent('call_hangup', from: bobId), hasLength(1));
+    expect(alice.call.state, CallState.idle);
   });
 
   group('时间', () {
@@ -821,6 +971,56 @@ void main() {
       expect(bob.call.state, CallState.idle);
     });
 
+    test('响铃期间用户把变更确认成另一把钥：不能接听', () async {
+      connect();
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.call.state, CallState.incoming);
+      keys.current[aliceId] = mallory.key.base64;
+      await bob.signal.contactKeys.refresh(aliceId);
+      await bob.signal.contactKeys
+          .confirmChange(aliceId, shownKey: mallory.key);
+      expect(bob.signal.contactKeys.stateOf(aliceId).blocked, isFalse);
+      await bob.call.answerCall();
+      await settle();
+      expect(server.sent('call_answer'), isEmpty);
+      expect(bob.streams, isEmpty);
+      expect(bob.endNotice, CallNotice.contactKeyChanged);
+    });
+
+    test('来电解密期间变成只读：不响也不回', () async {
+      connect();
+      final gate = Completer<String>();
+      keys.onCurrent = (_) => gate.future;
+      final (_, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      bob.signal.readOnly = true;
+      gate.complete(alicePerson.key.base64);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(server.log, isEmpty);
+    });
+
+    test('解不开的来电在联网核对时不占解密名额，同一人只查一次', () async {
+      connect();
+      await bob.signal.contactKeys.currentSession(aliceId);
+      keys.currentCalls.clear();
+      final never = Completer<String>();
+      keys.onCurrent = (_) => never.future;
+      for (var i = 0; i < 10; i++) {
+        final (_, bad) = await craftOffer(key: Uint8List(32));
+        server.deliver(bad);
+      }
+      await settle();
+      expect(keys.currentCalls, [aliceId]);
+      final (_, good) = await craftOffer();
+      server.deliver(good);
+      await settle();
+      expect(bob.call.state, CallState.incoming);
+      never.complete(alicePerson.key.base64);
+    });
+
     test('对方换了钥来电：解不开后核对，提示变更', () async {
       connect();
       await bob.signal.contactKeys.currentSession(aliceId);
@@ -858,6 +1058,7 @@ void main() {
       expect(server.sent('call_answer'), isEmpty);
       expect(bob.endNotice, CallNotice.identityReadOnly);
       expect(bob.streams, isEmpty, reason: '不能先开麦克风');
+      expect(server.sent('call_reject'), isEmpty, reason: '不能替另一台设备拒接');
     });
 
     test('身份只读时明文来电也不响不回', () async {

@@ -220,9 +220,6 @@ class _CallScreenState extends ConsumerState<CallScreen>
 
   Widget _buildDefaultScreen(
       ThemeData theme, AppText text, CallSecurity security) {
-    final plain = security.phase == CallSecurityPhase.plain;
-    final badgeColor = plain ? Colors.orange : Colors.greenAccent;
-
     return Scaffold(
       backgroundColor: const Color(0xFF0A1328),
       body: SafeArea(
@@ -232,23 +229,13 @@ class _CallScreenState extends ConsumerState<CallScreen>
             const SizedBox(height: 60),
 
             // 加密标识
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  plain ? Icons.lock_open : Icons.lock_outline,
-                  size: 14,
-                  color: badgeColor.withValues(alpha: 0.7),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  text.t(plain ? 'call_signal_plain' : 'call_e2e_encrypted'),
-                  style: TextStyle(
-                    color: badgeColor.withValues(alpha: 0.7),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
+            CallSecurityBadge(
+              phase: security.phase,
+              text: text,
+              style: const TextStyle(fontSize: 12),
+              readyKey: 'call_e2e_encrypted',
+              readyColor: Colors.greenAccent.withValues(alpha: 0.7),
+              neutralColor: Colors.white70,
             ),
 
             const SizedBox(height: 40),
@@ -476,8 +463,6 @@ class _CallScreenState extends ConsumerState<CallScreen>
   Widget _buildSonarScreen(
       ThemeData theme, AppText text, CallSecurity security) {
     final cs = theme.colorScheme;
-    final plain = security.phase == CallSecurityPhase.plain;
-    final badgeColor = plain ? Colors.orange : cs.primary;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -488,24 +473,14 @@ class _CallScreenState extends ConsumerState<CallScreen>
             // 端到端直连提示
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(plain ? Icons.lock_open : Icons.lock,
-                      size: 14, color: badgeColor),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      text.t(plain ? 'call_signal_plain' : 'sonar_call_p2p'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: badgeColor,
-                      ),
-                    ),
-                  ),
-                ],
+              child: CallSecurityBadge(
+                phase: security.phase,
+                text: text,
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                readyKey: 'sonar_call_p2p',
+                readyColor: cs.primary,
+                neutralColor: cs.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 28),
@@ -539,20 +514,13 @@ class _CallScreenState extends ConsumerState<CallScreen>
               ),
             ),
             const SizedBox(height: 12),
-            // 校验 emoji：双方一致 = 没有中间人。还没得出时显示端到端加密文案。
-            if (security.phase == CallSecurityPhase.pending)
-              Text(
-                text.t('sonar_code_verified'),
-                style: sonarMono(context,
-                    fontSize: 12.5, fontWeight: FontWeight.w500),
-              )
-            else
-              CallSasView(
-                security: security,
-                text: text,
-                hintStyle: sonarMono(context,
-                    fontSize: 11, fontWeight: FontWeight.w500),
-              ),
+            // 校验 emoji：双方一致 = 没有中间人
+            CallSasView(
+              security: security,
+              text: text,
+              hintStyle: sonarMono(context,
+                  fontSize: 11, fontWeight: FontWeight.w500),
+            ),
             const SizedBox(height: 18),
             // 身份波形，随心跳轻微 sweep（复用 _pulseController）
             Padding(
