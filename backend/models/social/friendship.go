@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -451,6 +452,36 @@ func IsFriend(userID, friendID int64) bool {
 	}
 
 	return count > 0
+}
+
+// GetInvitableFriends 返回 userIDs 中可以被 inviterID 邀请进群的人：双方的行都是 accepted
+// （屏蔽、删除都会改掉这个状态），且对方没有注销（注销不清理好友关系）。查询出错由调用方拒绝，不放行。
+func GetInvitableFriends(inviterID int64, userIDs []int64) (map[int64]bool, error) {
+	result := make(map[int64]bool, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(userIDs)), ",")
+	args := []interface{}{inviterID, FriendshipAccepted, FriendshipAccepted}
+	for _, id := range userIDs {
+		args = append(args, id)
+	}
+	var ids []int64
+	_, err := orm.NewOrm().Raw(
+		"SELECT f.friend_id FROM friendships f "+
+			"JOIN friendships r ON r.user_id = f.friend_id AND r.friend_id = f.user_id "+
+			"JOIN users u ON u.id = f.friend_id AND u.deleted_at IS NULL "+
+			"WHERE f.user_id = ? AND f.status = ? AND r.status = ? AND f.friend_id IN ("+placeholders+")", args...,
+	).QueryRows(&ids)
+	if err != nil {
+		logs.Error("[Friendship] 查询可邀请的好友失败: user=%d error=%v", inviterID, err)
+		return nil, err
+	}
+	for _, id := range ids {
+		result[id] = true
+	}
+	return result, nil
 }
 
 // GetUserIDsAcceptingFriend 返回 userIDs 中「自己那一侧与 friendID 的关系为 accepted」的用户集合。
