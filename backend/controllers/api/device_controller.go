@@ -230,7 +230,7 @@ func (c *DeviceController) GetUserDevices() {
 
 // DeactivateDevice 停用设备
 // @Title 停用设备
-// @Description 旧版客户端停用指定平台的设备；新版客户端停用 token 里的设备号那一台，device_type 只校验取值
+// @Description 旧版客户端停用指定平台的设备；新版客户端只清掉本机的推送 token，设备仍在登录设备列表里，device_type 只校验取值
 // @Param	Authorization	header	string	true	"Bearer {token}"
 // @Param	device_type	path	string	true	"设备类型 (ios / android / macos / windows)"
 // @Success 200 {object} dto.ApiResponse
@@ -248,7 +248,7 @@ func (c *DeviceController) DeactivateDevice() {
 	if c.isLegacyDevice() {
 		err = auth.DeactivateDevice(userID, deviceType)
 	} else {
-		err = auth.DeactivateInstallDevice(userID, c.TokenDeviceID)
+		err = auth.ClearInstallPushToken(userID, c.TokenDeviceID)
 	}
 	if err != nil {
 		logs.Error("[DeactivateDevice] 停用设备失败: user=%d, type=%s, err=%v", userID, deviceType, err)

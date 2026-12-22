@@ -8,6 +8,21 @@ import (
 	"github.com/beego/beego/v2/client/orm"
 )
 
+// clearPushTokenParams 只停止推送、不停用设备要写的字段
+func clearPushTokenParams(now time.Time) orm.Params {
+	return orm.Params{"push_token": "", "updated_at": now}
+}
+
+// ClearInstallPushToken 新版设备自己调停用接口时用：停止推送，但设备仍在登录设备列表里。
+// 不能把 is_active 置 0：它的 token 还有效，从列表里消失就等于隐身。
+func ClearInstallPushToken(userID int64, installID string) error {
+	_, err := orm.NewOrm().QueryTable(new(Device).TableName()).
+		Filter("user_id", userID).
+		Filter("install_id", installID).
+		Update(clearPushTokenParams(time.Now()))
+	return err
+}
+
 // RemoveInstallDeviceParams 单独下线一台设备的参数
 type RemoveInstallDeviceParams struct {
 	UserID int64

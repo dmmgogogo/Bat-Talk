@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +13,10 @@ import (
 	"secure-chat/conf"
 	"secure-chat/models/auth"
 	"secure-chat/utils"
+
+	"std-library-slim/redis"
+
+	"github.com/beego/beego/v2/client/orm"
 )
 
 // 登录设备列表和单独下线的接口级测试
@@ -196,5 +202,98 @@ func TestRemoveDevice_Rejected(t *testing.T) {
 	}
 	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE install_id IN (?, ?) AND session_version = 2 AND is_active = 1`, b2DeviceB, b2OtherDev); n != 2 || len(*calls) != 0 {
 		t.Errorf("被拒绝时不应有改动, got %d 行, 断开 %v", n, *calls)
+	}
+}
+
+// 不变式：设备从列表里消失，它的 token 就必须全部失效。下面三条是设备能主动触发的途径。
+
+func pushTokenOf(t *testing.T, o orm.Ormer, device string) string {
+	t.Helper()
+	var s string
+	if err := o.Raw(`SELECT COALESCE(push_token, '') FROM devices WHERE install_id = ?`, device).QueryRow(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDeactivateAPI_InstallDeviceStaysListed(t *testing.T) {
+	o, h := setupB2Test(t)
+	stubHub(t, nil, nil, nil)
+	tokenB := b2Formal(t, b2DeviceB)
+	if r := post(t, h, "/devices/ios/deactivate", tokenB, nil); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if got := pushTokenOf(t, o, b2DeviceB); got != "" {
+		t.Error("推送 token 应清掉")
+	}
+	if _, items, _ := listDevices(t, h, b2Formal(t, b2DeviceA)); items[b2DeviceB] == nil {
+		t.Error("token 仍有效的设备不能从列表里消失")
+	}
+	if _, err := ValidateTokenFully(tokenB); err != nil {
+		t.Errorf("只清推送，不应作废登录: %v", err)
+	}
+}
+
+func TestPushTokenTakenOver_InstallDeviceStaysListed(t *testing.T) {
+	o, h := setupB2Test(t)
+	stubHub(t, nil, nil, nil)
+	other := b2Token(t, utils.TokenParams{UserID: b2OtherUser, DeviceID: b2OtherDev})
+	body := map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "push-" + b2DeviceB}
+	if r := post(t, h, "/devices/register", other, body); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if pushTokenOf(t, o, b2DeviceB) != "" || pushTokenOf(t, o, b2OtherDev) != "push-"+b2DeviceB {
+		t.Error("推送 token 应只留在最后写入的行")
+	}
+	if _, items, _ := listDevices(t, h, b2Formal(t, b2DeviceA)); items[b2DeviceB] == nil {
+		t.Error("别的账号上报同一个推送 token 不能让设备隐身")
+	}
+}
+
+func TestLogout_InvalidatesEveryTokenOfDevice(t *testing.T) {
+	o, h := setupB2Test(t)
+	stubHub(t, nil, nil, nil)
+	tokenA, tokenB := b2Formal(t, b2DeviceA), b2Formal(t, b2DeviceB)
+	// 同一台设备的另一个 token，登出时不带上来
+	spare, err := utils.GenerateRefreshToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 同一秒内参数相同的 token 串也相同，黑名单会影响其他用例
+	t.Cleanup(func() {
+		sum := sha256.Sum256([]byte(tokenB))
+		_, _ = redis.RDB().Del("jwt:blacklist:" + hex.EncodeToString(sum[:]))
+	})
+	if _, err := ValidateTokenFully(spare); err != nil { // 顺带把缓存写热
+		t.Fatal(err)
+	}
+	if r := post(t, h, "/auth/logout", tokenB, nil); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if _, items, _ := listDevices(t, h, tokenA); items[b2DeviceB] != nil || items[b2DeviceA] == nil {
+		t.Error("登出后列表应只剩 A")
+	}
+	if _, err := ValidateTokenFully(spare); !errors.Is(err, ErrDeviceSessionInvalid) {
+		t.Errorf("从列表消失后，没带上来的 token 也应失效: %v", err)
+	}
+	if b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE install_id = ? AND session_version = 3 AND is_active = 0 AND push_token = ''`, b2DeviceB) != 1 {
+		t.Error("B 的设备行不符预期")
+	}
+
+	// 重新登录取新版本；迟到的重复登出不能影响它
+	d, err := auth.UpsertInstallDevice(b2User, b2DeviceB, "", "ios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := utils.GenerateToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: d.SessionVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, h, "/auth/logout", tokenB, map[string]interface{}{"refresh_token": spare})
+	if _, err := ValidateTokenFully(fresh); err != nil {
+		t.Errorf("重新登录后的 token 应有效: %v", err)
+	}
+	if _, items, _ := listDevices(t, h, tokenA); items[b2DeviceB] == nil {
+		t.Error("重新登录后应回到列表里")
 	}
 }

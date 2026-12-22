@@ -442,8 +442,8 @@ func TestDeviceAPI_LegacyAndInstall(t *testing.T) {
 	if !isDeviceActive(t, o, keyTestDeviceID) {
 		t.Fatal("旧版停用不应影响新版行")
 	}
-	if r := post(t, h, "/devices/ios/deactivate", install, nil); r.Code != conf.SUCCESS || isDeviceActive(t, o, keyTestDeviceID) {
-		t.Fatalf("新版应停用自己那一行, got %d", r.Code)
+	if r := post(t, h, "/devices/ios/deactivate", install, nil); r.Code != conf.SUCCESS || !isDeviceActive(t, o, keyTestDeviceID) {
+		t.Fatalf("新版只清推送 token，不应停用, got %d", r.Code)
 	}
 }
 

@@ -54,6 +54,8 @@ func setupUploadTestDB(t *testing.T) orm.Ormer {
 			user_id BIGINT NOT NULL PRIMARY KEY, version BIGINT NOT NULL, identity_fp VARCHAR(16) NOT NULL,
 			` + "`blob`" + ` MEDIUMTEXT NOT NULL, updated_at DATETIME NOT NULL
 		) ENGINE=InnoDB`,
+		// models/social 的用例会留下这张表，它的外键会挡住下一句
+		`DROP TABLE IF EXISTS tx_test_gek_blocker`,
 		`DROP TABLE IF EXISTS group_encrypted_keys`,
 		`CREATE TABLE group_encrypted_keys (
 			id BIGINT PRIMARY KEY AUTO_INCREMENT, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, encrypted_key TEXT NOT NULL,

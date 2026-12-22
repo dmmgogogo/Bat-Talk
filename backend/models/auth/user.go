@@ -1095,9 +1095,18 @@ func releasePushTokenFromOtherDevices(tx orm.TxOrmer, owner *Device, pushToken s
 	for _, d := range previous {
 		ids = append(ids, d.ID)
 	}
+	now := time.Now()
 	if _, err := tx.QueryTable(new(Device).TableName()).
 		Filter("id__in", ids).
-		Update(deactivateDeviceParams(time.Now())); err != nil {
+		Update(clearPushTokenParams(now)); err != nil {
+		return err
+	}
+	// 只有旧版行跟着停用。新版行停用就会从登录设备列表里消失，而它的 token 仍然有效：
+	// 用另一个账号上报同一个推送 token，就能让一台设备隐身。
+	if _, err := tx.QueryTable(new(Device).TableName()).
+		Filter("id__in", ids).
+		Filter("install_id__isnull", true).
+		Update(deactivateDeviceParams(now)); err != nil {
 		return err
 	}
 
@@ -1118,14 +1127,21 @@ func DeactivateDevice(userID int64, deviceType string) error {
 }
 
 // DeactivateInstallDevice 停用新版设备（按 user_id + install_id 定位），并清掉 push_token。
-// 不动 session_version：这是登出，不是移除设备。
+// 同一条更新里 session_version 加一：停用的行不出现在登录设备列表里，它的 token 必须同时全部失效，
+// 否则设备能从列表里隐身却继续登录。重新登录时会按新的 session_version 签发 token。
 func DeactivateInstallDevice(userID int64, installID string) error {
+	params := deactivateDeviceParams(time.Now())
+	params["session_version"] = orm.ColValue(orm.ColAdd, 1)
 	_, err := orm.NewOrm().QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
 		Filter("install_id", installID).
-		Update(deactivateDeviceParams(time.Now()))
-
-	return err
+		Update(params)
+	if err != nil {
+		return err
+	}
+	// 删除失败时函数内已告警，不算停用失败：库里已经改好，旧 token 最多再有效一个缓存 TTL
+	_ = InvalidateDeviceSessionCache(userID, installID)
+	return nil
 }
 
 // UpdateUserLastActiveAt 更新用户最后活跃时间（写入 last_login_at 字段）

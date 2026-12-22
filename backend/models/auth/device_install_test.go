@@ -191,14 +191,16 @@ func TestLegacyAndInstallRowsDoNotInterfere(t *testing.T) {
 		}
 	}
 
-	// 停用一台新版设备，另一台和会话版本不受影响
+	// 停用一台新版设备并作废它的会话，另一台不受影响
+	// Redis 连不上时缓存删不掉，不能算停用失败
+	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{"127.0.0.1:1"}, PoolSize: 1})
 	if err := DeactivateInstallDevice(100, installA); err != nil {
 		t.Fatal(err)
 	}
-	if d := readInstall(t, o, 100, installA); d.IsActive || d.PushToken != "" || d.SessionVersion != 0 {
+	if d := readInstall(t, o, 100, installA); d.IsActive || d.PushToken != "" || d.SessionVersion != 1 {
 		t.Fatalf("got %+v", d)
 	}
-	if d := readInstall(t, o, 100, installB); !d.IsActive || d.PushToken != "tk-b" {
+	if d := readInstall(t, o, 100, installB); !d.IsActive || d.PushToken != "tk-b" || d.SessionVersion != 0 {
 		t.Fatalf("另一台不应受影响, got %+v", d)
 	}
 }
@@ -235,6 +237,16 @@ func TestPushToken_OnlyLastWriterKeepsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertOwner("换账号", 200, installA)
+
+	// 被摘掉 token 的新版行仍在用，否则会从登录设备列表里消失；旧版行照旧停用
+	for _, id := range []string{installA, installB} {
+		if d := readInstall(t, o, 100, id); !d.IsActive || d.PushToken != "" || d.SessionVersion != 0 {
+			t.Fatalf("新版行只应清掉 token, got %+v", d)
+		}
+	}
+	if n := queryIntForTest(t, o, `SELECT COUNT(*) FROM devices WHERE install_id IS NULL AND is_active = 0 AND push_token = ''`); n != 1 {
+		t.Fatal("旧版行应停用")
+	}
 }
 
 // 两个账号同时写同一个 token：行锁各锁各的用户，唯一归属靠写入后加锁清理
