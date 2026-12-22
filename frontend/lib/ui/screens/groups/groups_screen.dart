@@ -69,11 +69,6 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             onPressed: () => _navigateToCreateGroup(context),
             tooltip: text.t('groups_create'),
           ),
-          IconButton(
-            icon: const Icon(Icons.add_link_rounded),
-            onPressed: () => _showSearchDialog(context, ref),
-            tooltip: text.t('groups_join_title'),
-          ),
         ],
       ),
       body: AppSkin.background(
@@ -308,7 +303,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
 
   // ===== 声呐皮肤：群组列表头部与群组行 =====
 
-  /// 声呐皮肤头部：32px 大标题 +（加入群 / 新建群）图标 + 加密常驻行。
+  /// 声呐皮肤头部：32px 大标题 + 新建群图标 + 加密常驻行。
   Widget _sonarGroupsHeader(
       BuildContext context, WidgetRef ref, AppText text) {
     final cs = Theme.of(context).colorScheme;
@@ -331,11 +326,6 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                     color: cs.onSurface,
                   ),
                 ),
-              ),
-              IconButton(
-                icon: Icon(Icons.add_link_rounded, color: cs.onSurfaceVariant),
-                onPressed: () => _showSearchDialog(context, ref),
-                tooltip: text.t('groups_join_title'),
               ),
               IconButton(
                 icon: Icon(Icons.group_add, color: cs.primary),
@@ -688,88 +678,6 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const CreateGroupScreen()),
-    );
-  }
-
-  /// 显示加入群组对话框（通过邀请码）
-  void _showSearchDialog(BuildContext context, WidgetRef ref) {
-    final text = AppText(ref.read(appLanguageProvider));
-    final inviteCodeController = TextEditingController();
-    // 保存外层（页面级）context，dialog builder 内部的 context 会在 pop 后 unmounted
-    final parentContext = context;
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(text.t('groups_join_title')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: inviteCodeController,
-              decoration: InputDecoration(
-                labelText: text.t('groups_invite_code'),
-                hintText: text.t('groups_invite_code_hint'),
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.vpn_key),
-              ),
-              textCapitalization: TextCapitalization.none,
-              autocorrect: false,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              text.t('groups_invite_code_help'),
-              style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(text.t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final inviteCode = inviteCodeController.text.trim();
-              if (inviteCode.isEmpty) {
-                showSnackBar(dialogContext, text.t('groups_enter_invite_code'));
-                return;
-              }
-
-              // 先关闭表单对话框
-              Navigator.pop(dialogContext);
-
-              try {
-                // 用外层 context 显示 loading（此 context 属于页面，不会因 dialog 关闭而 unmounted）
-                showLoadingDialog(parentContext,
-                    message: text.t('groups_join_loading'));
-
-                await ref
-                    .read(groupListProvider.notifier)
-                    .joinGroupByInviteCode(
-                      inviteCode,
-                    );
-
-                if (parentContext.mounted) {
-                  Navigator.of(parentContext, rootNavigator: true)
-                      .pop(); // 关闭 loading
-                  showSnackBar(parentContext, text.t('groups_join_success'));
-                }
-              } catch (e) {
-                if (parentContext.mounted) {
-                  Navigator.of(parentContext, rootNavigator: true)
-                      .pop(); // 关闭 loading
-                  showErrorDialog(parentContext, text.t('groups_join_failed'),
-                      e.toString());
-                }
-              }
-            },
-            child: Text(text.t('groups_join_button')),
-          ),
-        ],
-      ),
     );
   }
 }

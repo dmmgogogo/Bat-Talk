@@ -15,8 +15,10 @@ import 'message_provider.dart' show syncCoordinatorProvider;
 // GroupService 实例
 final groupServiceProvider = Provider((ref) => GroupService());
 
-/// 群组未读消息数 Provider（group_id -> unread_count）
-final groupUnreadProvider = StateNotifierProvider<GroupUnreadNotifier, Map<int, int>>((ref) {
+/// 群组未读消息数 Provider（group_id -> unread_count）。首页一直监听着；
+/// autoDispose 让换账号后清空，不把上一个账号的未读算进角标。
+final groupUnreadProvider =
+    StateNotifierProvider.autoDispose<GroupUnreadNotifier, Map<int, int>>((ref) {
   return GroupUnreadNotifier();
 });
 
@@ -252,29 +254,6 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
       );
       await loadGroups();
       return groupId;
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// 加入群组（通过 groupId）
-  Future<void> joinGroup(int groupId, {String? inviteCode}) async {
-    try {
-      await _groupService.joinGroup(
-        groupId: groupId,
-        inviteCode: inviteCode,
-      );
-      await loadGroups();
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// 通过邀请码加入群组
-  Future<void> joinGroupByInviteCode(String inviteCode) async {
-    try {
-      await _groupService.joinGroupByInviteCode(inviteCode: inviteCode);
-      await loadGroups();
     } catch (e) {
       rethrow;
     }

@@ -389,6 +389,9 @@ class ChatDesktopHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.subtitleColor,
+    this.detail,
+    this.status,
+    this.statusColor,
     this.onTap,
     this.actions = const [],
   });
@@ -401,6 +404,13 @@ class ChatDesktopHeader extends StatelessWidget {
 
   /// 默认 onSurfaceVariant（在线时传主色）。
   final Color? subtitleColor;
+
+  /// 接在 [subtitle] 后面的说明，放不下时先省略。
+  final String? detail;
+
+  /// 副标题末尾带小锁的状态（单聊放验证状态），始终完整显示，不会被省略。
+  final String? status;
+  final Color? statusColor;
   final VoidCallback? onTap;
 
   /// 靠右的按钮。
@@ -446,15 +456,7 @@ class ChatDesktopHeader extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              Text(
-                                subtitle,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: subtitleColor ?? cs.onSurfaceVariant,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                              _buildSubtitle(cs),
                             ],
                           ),
                         ),
@@ -469,6 +471,38 @@ class ChatDesktopHeader extends StatelessWidget {
           for (final action in actions) ...[const SizedBox(width: 8), action],
         ],
       ),
+    );
+  }
+
+  Widget _buildSubtitle(ColorScheme cs) {
+    final muted = TextStyle(fontSize: 12, color: cs.onSurfaceVariant);
+    final line = Text.rich(
+      TextSpan(
+        text: subtitle,
+        style: muted.copyWith(color: subtitleColor),
+        children: [
+          if (detail != null) TextSpan(text: ' · $detail', style: muted),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    if (status == null) return line;
+    final color = statusColor ?? cs.onSurfaceVariant;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: line),
+        Text(' · ', style: muted),
+        Icon(Icons.lock_outline_rounded, size: 12, color: color),
+        const SizedBox(width: 3),
+        Text(
+          status!,
+          style: TextStyle(
+              fontSize: 12, fontWeight: FontWeight.w500, color: color),
+          maxLines: 1,
+        ),
+      ],
     );
   }
 }

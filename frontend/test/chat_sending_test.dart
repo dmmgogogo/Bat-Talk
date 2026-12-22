@@ -30,6 +30,7 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/chat/image_viewer_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
@@ -1491,7 +1492,21 @@ void main() {
     await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsOneWidget);
-    expect(find.text(t.t('voice_call')), findsOneWidget);
+    for (final k in ['voice_call', 'block_user', 'report_user']) {
+      expect(find.text(t.t(k)), findsNothing, reason: '回形针只放附件');
+    }
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    // 其余操作点头像进
+    await tester.tap(find
+        .descendant(
+            of: find.byType(ChatScreen), matching: find.byType(SkinAvatar))
+        .last);
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    for (final k in ['safety_title', 'voice_call', 'block_user', 'report_user']) {
+      expect(find.text(t.t(k)), findsOneWidget, reason: k);
+    }
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
     await tester.longPress(find.text('合同.pdf'));
@@ -1513,19 +1528,41 @@ void main() {
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsNothing);
     expect(find.text(t.t('voice_call')), findsNothing);
-    // 剩下的四个排成一行
+    expect(find.text(t.t('block_user')), findsNothing);
+    expect(find.text(t.t('report_user')), findsNothing);
+    // 剩下的两个排成一行
     expect(
         {
-          for (final k in [
-            'pick_from_gallery',
-            'attach_file',
-            'block_user',
-            'report_user'
-          ])
+          for (final k in ['pick_from_gallery', 'attach_file'])
             tester.getTopLeft(find.text(t.t(k))).dy
         },
         hasLength(1));
-    await tester.tap(find.text(t.t('report_user')));
+    await tester.tapAt(const Offset(700, 200));
+    await settle(tester);
+
+    // 其余操作在右上角的「…」，菜单贴着按钮弹出
+    final more = find.byIcon(Icons.more_horiz_rounded);
+    Future<void> choose(String key) async {
+      await tester.tap(more);
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text(t.t('voice_call')), findsNothing);
+      expect(tester.getTopLeft(find.text(t.t('safety_title'))).dy,
+          greaterThan(tester.getBottomLeft(more).dy));
+      await tester.tap(find.text(t.t(key)));
+      await settle(tester);
+    }
+
+    expect(tester.getCenter(more).dx, greaterThan(1000));
+    await choose('safety_title');
+    expect(find.byType(ContactSecurityScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ContactSecurityScreen))).pop();
+    await settle(tester);
+    await choose('block_user');
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text(t.t('cancel')));
+    await settle(tester);
+    await choose('report_user');
     await settle(tester);
     expect(find.text(t.t('report_reason_label')), findsOneWidget);
     await tester.tap(find.text(t.t('cancel')));

@@ -7,6 +7,7 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/friend_model.dart';
 import 'package:bat_talk/models/message_model.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/auth_provider.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
@@ -22,12 +23,17 @@ import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/empty_state.dart';
+import 'package:bat_talk/ui/widgets/sonar/encryption_hairline.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -466,6 +472,122 @@ void main() {
     await close(tester);
   });
 
+  group('桌面聊天页顶栏', () {
+    final e2ee = t.t('sonar_chat_e2ee');
+    final header = find.byType(ChatDesktopHeader);
+    final hairline = find.byType(EncryptionHairline);
+    Finder inHeader(String s) =>
+        find.descendant(of: header, matching: find.textContaining(s));
+
+    Future<void> showDesktop(WidgetTester tester, Widget screen,
+        {double width = 1000}) async {
+      DesktopLayout.debugOverride = true;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      await show(tester, screen);
+      tester.view.physicalSize = Size(width, 700);
+      await settle(tester);
+    }
+
+    // 消息列表给顶部浮层留的空白
+    double topGap(WidgetTester tester) => tester
+        .widget<Padding>(find
+            .ancestor(of: find.byType(EmptyState), matching: find.byType(Padding))
+            .first)
+        .padding
+        .resolve(TextDirection.ltr)
+        .top;
+
+    testWidgets('没有整行条，状态在胶囊里，点击进安全码页', (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() => contacts.refresh(bobId));
+      await showDesktop(tester, chat);
+      expect(hairline, findsNothing);
+      expect(inHeader(e2ee), findsOneWidget);
+      expect(inHeader(t.t('contact_unverified')), findsOneWidget);
+      expect(topGap(tester), 52);
+
+      unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
+      await settle(tester);
+      expect(inHeader(t.t('contact_unverified')), findsNothing);
+      final verified = inHeader(t.t('contact_verified'));
+      expect(tester.widget<Text>(verified).style!.color,
+          Theme.of(tester.element(header)).colorScheme.primary);
+
+      await tester.tap(verified);
+      await settle(tester);
+      expect(find.byType(ContactSecurityScreen), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('公钥变了：阻断横幅还在，限宽居中，列表跟着让位', (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() => contacts.refresh(bobId));
+      await showDesktop(tester, chat, width: 1400);
+      await changeKey(tester, mallory);
+      final banner = find.ancestor(
+          of: find.text(t
+              .t('contact_key_changed_banner')
+              .replaceAll('{name}', 'Bob')),
+          matching: find.byType(InkWell));
+      final rect = tester.getRect(banner);
+      expect(rect.width, lessThanOrEqualTo(480));
+      expect(rect.center.dx, moreOrLessEquals(700, epsilon: 1));
+      expect(topGap(tester), greaterThanOrEqualTo(rect.bottom));
+      expect(inHeader(e2ee), findsNothing);
+      expect(inHeader(t.t('contact_key_changed_chip')), findsOneWidget);
+
+      await tester.tap(banner);
+      await settle(tester);
+      expect(find.byType(ContactSecurityScreen), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('窄栏、长名字、三种语言：未验证都完整显示', (tester) async {
+      for (final language in AppLanguage.values) {
+        await prepare(tester);
+        await tester.runAsync(() async {
+          await settings.put('app_language', language.name);
+          await contacts.refresh(bobId);
+        });
+        await showDesktop(
+            tester,
+            ChatScreen(
+                conversationId: convId,
+                contactId: bobId,
+                contactName: 'Bartholomew ' * 6),
+            width: 400);
+        final status = inHeader(AppText(language).t('contact_unverified'));
+        expect(status, findsOneWidget, reason: language.name);
+        final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: status, matching: find.byType(RichText)));
+        expect(paragraph.didExceedMaxLines, isFalse, reason: language.name);
+        expect(tester.getRect(status).right,
+            lessThan(tester.getRect(header).right - 10));
+        expect(tester.takeException(), isNull);
+        await close(tester);
+      }
+    });
+
+    testWidgets('手机不变：仍是单独一条', (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() => contacts.refresh(bobId));
+      await show(tester, chat);
+      expect(header, findsNothing);
+      expect(hairline, findsOneWidget);
+      expect(tester.getSize(hairline).width, 380);
+      expect(topGap(tester), greaterThan(80));
+      await changeKey(tester, mallory);
+      final banner = find.text(
+          t.t('contact_key_changed_banner').replaceAll('{name}', 'Bob'));
+      expect(
+          tester
+              .getSize(find.ancestor(of: banner, matching: find.byType(InkWell)))
+              .width,
+          380);
+      await close(tester);
+    });
+  });
+
   group('只读', () {
     const readPath = '/messages/conversation-read';
 
@@ -521,7 +643,9 @@ void main() {
       await show(tester, chat);
       for (final entry in ['take_photo', 'pick_from_gallery', 'attach_file',
           'voice_call']) {
-        await tester.tap(find.byIcon(Icons.attach_file_rounded));
+        await tester.tap(entry == 'voice_call'
+            ? find.byType(SkinAvatar)
+            : find.byIcon(Icons.attach_file_rounded));
         await settle(tester);
         await tester.tap(find.text(t.t(entry)));
         await settle(tester);
