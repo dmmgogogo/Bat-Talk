@@ -751,6 +751,63 @@ class AppText {
         'The verification data returned by the server is abnormal',
     // 来电（7.4）
     'md_call_answered_elsewhere': 'Answered on another device',
+    // 桌面版外壳：右栏还没打开会话时居中显示（1.5）
+    'desktop_empty_detail': 'Select a chat to start messaging',
+    // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
+    'desktop_drop_hint': 'Release to send',
+    'desktop_send_files_title': 'Send Files',
+    'desktop_send_images_title': 'Send Images',
+    'desktop_send_total': '{count} item(s), {size}',
+    'desktop_send_too_large': 'Over 50 MB, will not be sent',
+    'desktop_send_confirm': 'Send',
+    // 桌面版本地通知的正文，不带消息内容（2.2）
+    'desktop_notify_body': 'Sent you a new message',
+    // 桌面版不支持的功能：通话、重置身份、摄像头扫码不可用时（2.3、2.4）
+    'desktop_call_unsupported':
+        'Calls are not supported on desktop yet. Please use your phone.',
+    'desktop_reset_identity_on_phone':
+        'To reset your identity, please use your phone',
+    'desktop_use_phone': 'Please use your phone',
+    // 桌面版打开附件：解密后存到「下载/Bat Talk」，菜单里可在访达中显示（2.6）
+    'desktop_file_saved': 'Saved to Downloads/Bat Talk',
+    'desktop_reveal_in_finder': 'Show in Finder',
+    // 桌面版主动登出的确认框，note 是下方小字（3.3）
+    'desktop_logout_confirm':
+        'Signing out erases the keys and chat history on this computer. To sign in again you will need to scan a code with your phone. Make sure the app still works on your phone first, or you will lose the last copy of your keys.',
+    'desktop_logout_confirm_action': 'Erase and Sign Out',
+    'desktop_logout_disk_note':
+        'Deleted data may remain on a solid-state drive. We recommend turning on FileVault in macOS.',
+    // 桌面版启动时取不到本地数据的主钥，独立错误页（3.1）。重试按钮用 retry，取消用 cancel
+    'local_store_error_title': 'Cannot Read the Local Key Store',
+    'local_store_error_body':
+        'The key that opens your local data could not be read from the system keychain, so nothing was opened. Your chat history and keys are still on this computer and have not been changed. Make sure your Mac is unlocked, then try again.',
+    'local_store_retry_failed': 'Still cannot be read. Please try again later.',
+    'local_store_wipe': 'Erase Local Data and Sign In Again',
+    'local_store_wipe_confirm':
+        'The keys, chat history and settings on this computer will be deleted and cannot be recovered. You will then need to sign in again and scan a code with your phone. Make sure the app still works on your phone first, or you will lose the last copy of your keys.',
+    'local_store_wipe_action': 'Erase',
+    'local_store_wipe_failed':
+        'The data was not fully erased. Please try again.',
+    // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
+    'upgrade_version': 'Version {version}',
+    'upgrade_notes_title': 'What’s New',
+    'upgrade_downloading': 'Downloading {percent}%',
+    'upgrade_cancel_download': 'Cancel Download',
+    'upgrade_download_failed':
+        'Download failed. Try again or download in your browser.',
+    'upgrade_verify_failed': 'The downloaded package failed verification',
+    'upgrade_open_failed':
+        'The installer could not be opened. Please download in your browser.',
+    'upgrade_use_browser': 'Download in Browser',
+    // 「我的」页：检查更新行和关于里的版本号（4.6）
+    'update_check': 'Check for Updates',
+    'update_checking': 'Checking…',
+    'update_latest': 'You are on the latest version',
+    'update_check_failed':
+        'Could not check for updates. Please try again later.',
+    'about_title': 'About',
+    'about_version': 'Version',
+    'about_patch': 'Patch',
   };
 
   static const Map<String, String> _ja = {
@@ -1403,6 +1460,53 @@ class AppText {
     'md_record_server_invalid': 'サーバーから返された検証データに異常があります',
     // 来电（7.4）
     'md_call_answered_elsewhere': '別の端末で応答しました',
+    // 桌面版外壳：右栏还没打开会话时居中显示（1.5）
+    'desktop_empty_detail': 'チャットを選んで会話を始めましょう',
+    // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
+    'desktop_drop_hint': 'ドロップして送信',
+    'desktop_send_files_title': 'ファイルを送信',
+    'desktop_send_images_title': '画像を送信',
+    'desktop_send_total': '{count} 件、{size}',
+    'desktop_send_too_large': '50MB を超えているため送信されません',
+    'desktop_send_confirm': '送信',
+    // 桌面版本地通知的正文，不带消息内容（2.2）
+    'desktop_notify_body': '新しいメッセージが届きました',
+    // 桌面版不支持的功能：通话、重置身份、摄像头扫码不可用时（2.3、2.4）
+    'desktop_call_unsupported': 'パソコン版は通話に対応していません。スマートフォンをご利用ください',
+    'desktop_reset_identity_on_phone': 'ID のリセットはスマートフォンで行ってください',
+    'desktop_use_phone': 'スマートフォンで操作してください',
+    // 桌面版打开附件：解密后存到「下载/Bat Talk」，菜单里可在访达中显示（2.6）
+    'desktop_file_saved': '「ダウンロード/Bat Talk」に保存しました',
+    'desktop_reveal_in_finder': 'Finder で表示',
+    // 桌面版主动登出的确认框，note 是下方小字（3.3）
+    'desktop_logout_confirm': 'ログアウトすると、このパソコンの鍵とチャット履歴は消去されます。再度ログインするにはスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失います。',
+    'desktop_logout_confirm_action': '消去してログアウト',
+    'desktop_logout_disk_note': 'SSD では削除したデータが残ることがあります。macOS の FileVault を有効にすることをおすすめします。',
+    // 桌面版启动时取不到本地数据的主钥，独立错误页（3.1）。重试按钮用 retry，取消用 cancel
+    'local_store_error_title': 'このパソコンの鍵を読み込めません',
+    'local_store_error_body': 'ローカルデータを開く鍵をシステムのキーチェーンから取得できなかったため、データは開いていません。チャット履歴と鍵はこのパソコンに残っており、変更されていません。Mac のロックが解除されていることを確認して、再試行してください。',
+    'local_store_retry_failed': 'まだ読み込めません。しばらくしてから再試行してください',
+    'local_store_wipe': 'ローカルデータを消去して再ログイン',
+    'local_store_wipe_confirm': 'このパソコンの鍵、チャット履歴、設定は削除され、復元できません。その後、再ログインとスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失います。',
+    'local_store_wipe_action': '消去',
+    'local_store_wipe_failed': '消去が完了しませんでした。再試行してください',
+    // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
+    'upgrade_version': 'バージョン {version}',
+    'upgrade_notes_title': '更新内容',
+    'upgrade_downloading': 'ダウンロード中 {percent}%',
+    'upgrade_cancel_download': 'ダウンロードを中止',
+    'upgrade_download_failed': 'ダウンロードに失敗しました。再試行するか、ブラウザでダウンロードしてください',
+    'upgrade_verify_failed': 'ダウンロードしたパッケージの検証に失敗しました',
+    'upgrade_open_failed': 'インストーラーを開けませんでした。ブラウザでダウンロードしてください',
+    'upgrade_use_browser': 'ブラウザでダウンロード',
+    // 「我的」页：检查更新行和关于里的版本号（4.6）
+    'update_check': 'アップデートを確認',
+    'update_checking': '確認中…',
+    'update_latest': '最新バージョンです',
+    'update_check_failed': 'アップデートを確認できませんでした。しばらくしてから再試行してください',
+    'about_title': 'このアプリについて',
+    'about_version': 'バージョン',
+    'about_patch': 'パッチ番号',
   };
 
   static const Map<String, String> _zh = {
@@ -2084,5 +2188,52 @@ class AppText {
     'md_record_server_invalid': '服务器返回的验证数据异常',
     // 来电（7.4）
     'md_call_answered_elsewhere': '已在其他设备接听',
+    // 桌面版外壳：右栏还没打开会话时居中显示（1.5）
+    'desktop_empty_detail': '选择一个会话开始聊天',
+    // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
+    'desktop_drop_hint': '松开发送',
+    'desktop_send_files_title': '发送文件',
+    'desktop_send_images_title': '发送图片',
+    'desktop_send_total': '共 {count} 个，{size}',
+    'desktop_send_too_large': '超过 50MB，不会发送',
+    'desktop_send_confirm': '发送',
+    // 桌面版本地通知的正文，不带消息内容（2.2）
+    'desktop_notify_body': '发来一条新消息',
+    // 桌面版不支持的功能：通话、重置身份、摄像头扫码不可用时（2.3、2.4）
+    'desktop_call_unsupported': '电脑版暂不支持通话，请在手机上接打',
+    'desktop_reset_identity_on_phone': '重置身份请在手机上操作',
+    'desktop_use_phone': '请用手机操作',
+    // 桌面版打开附件：解密后存到「下载/Bat Talk」，菜单里可在访达中显示（2.6）
+    'desktop_file_saved': '已保存到「下载/Bat Talk」',
+    'desktop_reveal_in_finder': '在访达中显示',
+    // 桌面版主动登出的确认框，note 是下方小字（3.3）
+    'desktop_logout_confirm': '退出后，这台电脑上的密钥和聊天记录会被清除，再次登录需要用手机扫码授权。请先确认手机上仍能正常使用，否则会失去最后一份密钥。',
+    'desktop_logout_confirm_action': '清除并退出',
+    'desktop_logout_disk_note': '固态硬盘上已删除的数据可能有残留，建议开启系统的「文件保险箱」。',
+    // 桌面版启动时取不到本地数据的主钥，独立错误页（3.1）。重试按钮用 retry，取消用 cancel
+    'local_store_error_title': '无法读取本机密钥库',
+    'local_store_error_body': '没能从系统钥匙串取得打开本地数据的密钥，所以没有打开任何数据。聊天记录和密钥仍在这台电脑上，没有改动。请确认 Mac 已解锁，然后重试。',
+    'local_store_retry_failed': '仍然无法读取，请稍后再试',
+    'local_store_wipe': '清除本机数据并重新登录',
+    'local_store_wipe_confirm': '这台电脑上的密钥、聊天记录和设置会被删除，无法恢复。之后需要重新登录，并用手机扫码授权。请先确认手机上仍能正常使用，否则会失去最后一份密钥。',
+    'local_store_wipe_action': '清除',
+    'local_store_wipe_failed': '清除没有完成，请重试',
+    // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
+    'upgrade_version': '新版本 {version}',
+    'upgrade_notes_title': '更新内容',
+    'upgrade_downloading': '正在下载 {percent}%',
+    'upgrade_cancel_download': '取消下载',
+    'upgrade_download_failed': '下载失败，请重试或用浏览器下载',
+    'upgrade_verify_failed': '下载的安装包校验失败',
+    'upgrade_open_failed': '无法打开安装程序，请用浏览器下载',
+    'upgrade_use_browser': '用浏览器下载',
+    // 「我的」页：检查更新行和关于里的版本号（4.6）
+    'update_check': '检查更新',
+    'update_checking': '正在检查…',
+    'update_latest': '已是最新版本',
+    'update_check_failed': '检查更新失败，请稍后再试',
+    'about_title': '关于',
+    'about_version': '当前版本',
+    'about_patch': '补丁号',
   };
 }

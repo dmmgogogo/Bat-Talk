@@ -27,6 +27,7 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
+import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/exceptions.dart';
@@ -684,6 +685,7 @@ void main() {
 
   testWidgets('首页：另一台设备建的群、成员变化都刷新群列表，短时间内合并成一次', (tester) async {
     await show(tester, const HomeScreen());
+    expect(find.byType(DesktopShell), findsNothing, reason: '手机没有桌面外壳');
     Future<int> loads(List<(String, Map<String, Object?>)> pushes) async {
       groups.listLoads = 0;
       for (final (type, metadata) in pushes) {
