@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../utils/json_utils.dart';
 import '../../../utils/exceptions.dart';
 import '../../../models/conversation_model.dart';
 import '../../../providers/message_provider.dart';
@@ -7,7 +8,9 @@ import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
+import '../../widgets/unread_badge.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/chat_screen.dart';
 
@@ -67,7 +70,8 @@ class _ArchivedConversationsScreenState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final text = AppText(ref.watch(appLanguageProvider));
+    final language = ref.watch(appLanguageProvider);
+    final text = AppText(language);
     final conversationsAsync = ref.watch(conversationsProvider);
 
     return Scaffold(
@@ -110,48 +114,47 @@ class _ArchivedConversationsScreenState
                     size: 46,
                     avatarUrl: conversation.contactAvatar,
                   ),
-                  title: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    conversation.lastMessage,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  title: Row(
                     children: [
-                      if (conversation.unreadCount > 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.error,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            conversation.unreadCount > 99
-                                ? '99+'
-                                : '${conversation.unreadCount}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onError,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                      Expanded(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
-                      IconButton(
-                        icon: const Icon(Icons.unarchive_outlined),
-                        tooltip: text.t('conv_unarchive'),
-                        onPressed: () => _unarchive(conversation, text),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formatListTime(
+                            JsonUtils.dateFromSeconds(conversation.lastActiveAt),
+                            language),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
+                  ),
+                  subtitle: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          conversation.lastMessage,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      UnreadBadge(count: conversation.unreadCount),
+                    ],
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.unarchive_outlined),
+                    tooltip: text.t('conv_unarchive'),
+                    onPressed: () => _unarchive(conversation, text),
                   ),
                   onTap: () => _openChat(conversation),
                 );

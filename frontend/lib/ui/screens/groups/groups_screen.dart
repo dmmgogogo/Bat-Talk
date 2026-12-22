@@ -23,6 +23,9 @@ import '../../../providers/auth_provider.dart';
 import '../../../services/group_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../config/app_config.dart';
+import '../../../providers/group_preview_provider.dart';
+import '../../i18n/list_time.dart';
+import '../../widgets/unread_badge.dart';
 
 class GroupsScreen extends ConsumerStatefulWidget {
   const GroupsScreen({super.key});
@@ -202,6 +205,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final apiUnread = group.unreadCount ?? 0;
     final totalUnread = apiUnread + wsUnread;
     final muted = ref.watch(groupMuteProvider).contains(group.id);
+    final preview = ref.watch(groupPreviewProvider)[group.id];
 
     return ListTile(
       onLongPress: () => _showGroupMenu(group, text),
@@ -253,33 +257,30 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             Icon(Icons.volume_off,
                 size: 16, color: theme.colorScheme.onSurfaceVariant),
           ],
+          if (preview != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              formatListTime(preview.sentAt, ref.watch(appLanguageProvider)),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
         ],
       ),
-      subtitle: Text(
-        '${text.t('groups_people_count').replaceAll('{count}', group.memberCount.toString())} ${group.myRole != null ? "• ${group.myRole!.displayName}" : ""}',
+      subtitle: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _groupSubtitle(group, text),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
+          UnreadBadge(count: totalUnread, muted: muted),
+        ],
       ),
-      trailing: totalUnread > 0
-          ? Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                // 静音的群未读显示成灰色（参照 Telegram）
-                color: muted
-                    ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)
-                    : theme.colorScheme.error,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                totalUnread > 99 ? '99+' : '$totalUnread',
-                style: TextStyle(
-                  color: muted
-                      ? theme.colorScheme.surface
-                      : theme.colorScheme.onError,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            )
-          : null,
       onTap: () {
         // 清除该群组的本地未读数
         ref.read(groupUnreadProvider.notifier).clear(group.id);
@@ -290,6 +291,19 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         );
       },
     );
+  }
+
+  /// 第二行：最后一条消息；没有消息时是人数和我的角色，还没读出来时留空。
+  String _groupSubtitle(Group group, AppText text) {
+    final previews = ref.watch(groupPreviewProvider);
+    final preview = previews[group.id];
+    if (preview != null) return preview.format(ref.watch(appLanguageProvider));
+    if (!previews.containsKey(group.id)) return '';
+    final count = text
+        .t('groups_people_count')
+        .replaceAll('{count}', '${group.memberCount}');
+    final role = group.myRole;
+    return role == null ? count : '$count • ${role.displayName}';
   }
 
   // ===== 声呐皮肤：群组列表头部与群组行 =====
@@ -351,7 +365,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     );
   }
 
-  /// 声呐皮肤群组行：方形 hub 图标块 + 群名/未读 + 成员数副行。
+  /// 声呐皮肤群组行：头像 + 群名/时间 + 最后一条消息/未读数。
   Widget _sonarGroupTile(
       BuildContext context, WidgetRef ref, Group group, AppText text) {
     final cs = Theme.of(context).colorScheme;
@@ -360,16 +374,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final apiUnread = group.unreadCount ?? 0;
     final totalUnread = apiUnread + wsUnread;
     final muted = ref.watch(groupMuteProvider).contains(group.id);
-    // 静音的群未读用灰色
-    final unreadColor = muted ? cs.onSurfaceVariant : cs.primary;
-
-    // 副行「N 位成员」：仅成员数字用等宽族，其余普通。
-    final countParts = text.t('groups_people_count').split('{count}');
-    final subtitleStyle = TextStyle(
-      fontSize: 13,
-      height: 1.5,
-      color: cs.onSurfaceVariant,
-    );
+    final preview = ref.watch(groupPreviewProvider)[group.id];
 
     return InkWell(
       onLongPress: () => _showGroupMenu(group, text),
@@ -450,42 +455,34 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         Icon(Icons.volume_off,
                             size: 14, color: cs.onSurfaceVariant),
                       ],
-                      if (totalUnread > 0) ...[
+                      if (preview != null) ...[
                         const SizedBox(width: 8),
-                        Container(
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: unreadColor,
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
                         Text(
-                          totalUnread > 99 ? '99+' : '$totalUnread',
+                          formatListTime(
+                              preview.sentAt, ref.watch(appLanguageProvider)),
                           style: sonarMono(context,
-                              fontSize: 11, color: unreadColor),
+                              fontSize: 11, color: cs.onSurfaceVariant),
                         ),
                       ],
                     ],
                   ),
                   SizedBox(height: DesktopLayout.enabled ? 3 : 7),
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        if (countParts.isNotEmpty && countParts.first.isNotEmpty)
-                          TextSpan(text: countParts.first),
-                        TextSpan(
-                          text: '${group.memberCount}',
-                          style: sonarMono(context,
-                              fontSize: 13, color: cs.onSurfaceVariant),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _groupSubtitle(group, text),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.5,
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
-                        if (countParts.length > 1) TextSpan(text: countParts[1]),
-                        if (group.myRole != null)
-                          TextSpan(text: ' • ${group.myRole!.displayName}'),
-                      ],
-                    ),
-                    style: subtitleStyle,
+                      ),
+                      UnreadBadge(count: totalUnread, muted: muted),
+                    ],
                   ),
                 ],
               ),

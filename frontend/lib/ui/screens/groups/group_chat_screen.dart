@@ -40,6 +40,7 @@ import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../i18n/group_notice.dart';
 import '../../theme/app_skin.dart';
 import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
@@ -504,46 +505,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         }
       }
     });
-  }
-
-  /// 解析系统通知文本：支持 JSON 结构化格式（后端持久化）和纯文本（WS 实时）
-  String _formatSystemNotice(String raw) {
-    if (!raw.startsWith('{')) return raw;
-    try {
-      final Map<String, dynamic> data = jsonDecode(raw);
-      final action = data['action']?.toString() ?? '';
-      switch (action) {
-        case 'joined':
-          final name = data['name']?.toString() ?? '?';
-          return _text.t('group_notice_joined').replaceAll('{name}', name);
-        case 'invited':
-          final names = data['names'];
-          final lang = ref.read(appLanguageProvider);
-          final separator = lang == AppLanguage.zh ? '、' : ', ';
-          final nameStr = names is List
-              ? names.map((e) => e.toString()).join(separator)
-              : names?.toString() ?? '?';
-          final inviter = data['inviter']?.toString() ?? '?';
-          return _text
-              .t('group_notice_invited')
-              .replaceAll('{name}', nameStr)
-              .replaceAll('{inviter}', inviter);
-        case 'left':
-          final name = data['name']?.toString() ?? '?';
-          return _text.t('group_notice_left').replaceAll('{name}', name);
-        case 'kicked':
-          final name = data['name']?.toString() ?? '?';
-          final op = data['operator']?.toString() ?? _text.t('group_admin');
-          return _text
-              .t('group_notice_kicked')
-              .replaceAll('{name}', name)
-              .replaceAll('{operator}', op);
-        default:
-          return raw;
-      }
-    } catch (_) {
-      return raw;
-    }
   }
 
   /// 向消息列表插入一条系统通知（如成员加入/离开）
@@ -1977,7 +1938,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
-              _formatSystemNotice(message.systemNotice!),
+              formatGroupNotice(message.systemNotice!, language),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

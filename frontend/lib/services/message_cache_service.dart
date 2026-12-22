@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:hive/hive.dart';
@@ -57,6 +58,16 @@ class MessageCacheService {
       _account ?? (throw StateError('没有登录，不能读写消息缓存'));
 
   static const int _maxCachedMessages = 200;
+
+  static final _groupChanges =
+      StreamController<({String account, int groupId})>.broadcast();
+
+  /// 某个群的缓存写过了，群列表据此更新最后一条消息。
+  static Stream<({String account, int groupId})> get groupChanges =>
+      _groupChanges.stream;
+
+  void _groupChanged(int groupId) =>
+      _groupChanges.add((account: _prefix, groupId: groupId));
 
   /// 私聊 box name
   String _chatBox(int conversationId) => 'chat_msg_$_prefix$conversationId';
@@ -164,10 +175,12 @@ class MessageCacheService {
   Future<void> updateGroupMessages(
           int groupId,
           List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
-              change) =>
-      _update(_groupBox(groupId), change);
+              change) async {
+    if (await _update(_groupBox(groupId), change)) _groupChanged(groupId);
+  }
 
-  Future<void> _update(
+  /// 返回有没有写。
+  Future<bool> _update(
       String name,
       List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
           change) async {
@@ -175,8 +188,9 @@ class MessageCacheService {
     if (_revoked) throw StateError('已退出登录，不能写消息缓存');
     final current = _decode(box);
     final messages = change(current);
-    if (messages == null || (messages.isEmpty && current.isEmpty)) return;
+    if (messages == null || (messages.isEmpty && current.isEmpty)) return false;
     await box.put('messages', messages.take(_maxCachedMessages).toList());
+    return true;
   }
 
   /// 清空群聊本地缓存，只留下本机插入的系统通知（负数 id）：服务器没有，清了拉不回来
@@ -267,6 +281,8 @@ class MessageCacheService {
     } catch (e) {
       debugPrint('写入群聊缓存失败: $e');
     }
+    // 没写成也要通知：清除历史的锚点可能已经变了
+    _groupChanged(groupId);
   }
 
   /// 获取群聊最新消息 ID（导出密钥时按活跃程度排序用，不能当同步游标）

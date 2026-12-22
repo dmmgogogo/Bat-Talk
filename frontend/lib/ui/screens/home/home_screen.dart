@@ -429,6 +429,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           _logger.i('收到入群通知，已刷新群组列表: $groupName');
         } else {
           _sync.requestGroupList();
+          _syncGroupNotice(wsMsg);
         }
         // 别人加入：只更新列表上的人数。
         // 不自动分发群密钥：成员名单由服务器给，要用户确认（见 GroupKeyDistributor）
@@ -438,6 +439,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       if (wsMsg.type == WsMessageType.groupMemberRemoved) {
         if (mounted) {
           _sync.requestGroupList();
+          if (wsMsg.metadata?['removed_user_id'] != _signalService.currentUserId) {
+            _syncGroupNotice(wsMsg);
+          }
           _logger.i('收到群组成员变动通知，刷新群组列表');
         }
         return;
@@ -561,6 +565,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         _updateTotalUnread();
       }
     });
+  }
+
+  /// 成员变动的推送里没有系统通知那条消息，拉一次，群列表才显示得出来。
+  void _syncGroupNotice(WsMessage message) {
+    final groupId = int.tryParse('${message.metadata?['group_id']}');
+    if (groupId != null) _sync.onGroupPush(groupId);
   }
 
   /// 从服务端拉取群密钥并保存到本地（本地已有时跳过）。

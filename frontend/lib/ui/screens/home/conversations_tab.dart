@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../platform/desktop_caps.dart';
@@ -23,12 +22,14 @@ import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/swipe_action_row.dart';
+import '../../widgets/unread_badge.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 
 class ConversationsTab extends ConsumerStatefulWidget {
@@ -134,27 +135,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       }
     }
     return [...pinned, ...normal];
-  }
-
-  String _formatTimestamp(int timestamp, AppLanguage language, AppText text) {
-    final date = JsonUtils.dateFromSeconds(timestamp);
-    final now = DateTime.now();
-    final diff = now.difference(date);
-    final locale = switch (language) {
-      AppLanguage.zh => 'zh_CN',
-      AppLanguage.ja => 'ja_JP',
-      AppLanguage.en => 'en_US',
-    };
-
-    if (diff.inDays == 0) {
-      return DateFormat('HH:mm').format(date);
-    } else if (diff.inDays == 1) {
-      return text.t('yesterday');
-    } else if (diff.inDays < 7) {
-      return DateFormat('EEEE', locale).format(date);
-    } else {
-      return DateFormat('MM-dd').format(date);
-    }
   }
 
   void _showNewChatSheet(AppText text) {
@@ -722,17 +702,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 ),
               ),
             ),
-            if (unread > 0) ...[
-              Text(
-                unread > 99 ? '99+' : '$unread',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: cs.primary,
-                ),
-              ),
-              const SizedBox(width: 8),
-            ],
+            UnreadBadge(count: unread),
+            if (unread > 0) const SizedBox(width: 8),
             Text(
               '${archived.length}',
               style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
@@ -862,7 +833,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final cs = theme.colorScheme;
     final seed =
         '${conversation.contactUserId}-${conversation.contactUsername}';
-    final unread = conversation.unreadCount;
     return InkWell(
       onTap: () => _openConversation(conversation),
       onLongPress: () => _showConversationMenu(context, conversation, text),
@@ -907,8 +877,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        _formatTimestamp(
-                            conversation.lastActiveAt, language, text),
+                        formatListTime(
+                            JsonUtils.dateFromSeconds(conversation.lastActiveAt),
+                            language),
                         style: sonarMono(context,
                             fontSize: 11, color: cs.onSurfaceVariant),
                       ),
@@ -929,23 +900,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                           ),
                         ),
                       ),
-                      if (unread > 0) ...[
-                        const SizedBox(width: 10),
-                        Container(
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: cs.primary,
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          unread > 99 ? '99+' : '$unread',
-                          style: sonarMono(context,
-                              fontSize: 11, color: cs.primary),
-                        ),
-                      ],
+                      UnreadBadge(count: conversation.unreadCount),
                     ],
                   ),
                 ],
@@ -1153,8 +1108,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                   ),
                                 ),
                                 Text(
-                                  _formatTimestamp(
-                                      conversation.lastActiveAt, language, text),
+                                  formatListTime(
+                            JsonUtils.dateFromSeconds(conversation.lastActiveAt),
+                            language),
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -1173,27 +1129,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                                     ),
                                   ),
                                 ),
-                                if (conversation.unreadCount > 0)
-                                  Container(
-                                    margin: const EdgeInsets.only(left: 8),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: theme.colorScheme.error,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      conversation.unreadCount > 99
-                                          ? '99+'
-                                          : conversation.unreadCount.toString(),
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: theme.colorScheme.onError,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
+                                UnreadBadge(count: conversation.unreadCount),
                               ],
                             ),
                             onLongPress: () => _showConversationMenu(context, conversation, text),
