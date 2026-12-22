@@ -32,6 +32,7 @@ import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import '../ui/screens/auth/identity_mismatch_screen.dart';
 import '../ui/screens/auth/key_gate_screen.dart';
+import '../ui/screens/auth/set_password_screen.dart';
 import '../ui/screens/call/incoming_call_overlay.dart';
 
 class AuthService {
@@ -48,7 +49,11 @@ class AuthService {
     // 用 onConnected 而不是 onReconnected：离线冷启动时没比对就放行了，
     // 之后第一次连上不算重连，但必须补查
     final ws = WebSocketService();
-    ws.onConnected.listen((_) => _recheckIdentityKey());
+    // 先过身份钥闸门再查密码，顺序的原因见 leaveKeyGate
+    ws.onConnected.listen((_) async {
+      await _recheckIdentityKey();
+      await recheckPassword();
+    });
     ws.messageStream.listen((msg) {
       if (msg.type == WsMessageType.deviceRemoved) _onDeviceRemoved();
     });
@@ -730,8 +735,9 @@ class AuthService {
 
   /// 已登录、身份钥就绪之后，进首页之前调用：没有密码的老账号要先设密码。
   ///
-  /// 缓存是「有密码」时不等网络，只在后台刷新，下次启动生效。其他情况以服务器这次的回答为准，
-  /// 查不到（断网、超时）就放行，不能把人拦在一个断网时提交不了的页面上。
+  /// 缓存是「有密码」时不等网络，只在后台刷新。其他情况以服务器这次的回答为准，
+  /// 查不到（断网、超时）就放行，不能把人拦在一个断网时提交不了的页面上，
+  /// 连上 WebSocket 后由 [recheckPassword] 补查。
   Future<bool> mustSetPassword() async {
     if (hasPassword() == true) {
       unawaited(refreshHasPassword().catchError((Object _) => true));
@@ -746,6 +752,59 @@ class AuthService {
       passwordSetupPending = false;
     }
     return passwordSetupPending;
+  }
+
+  bool _recheckingPassword = false;
+
+  /// 测试缝：当前通话状态。
+  @visibleForTesting
+  CallState Function() debugCallState = () => CallService().state;
+
+  /// 通话页结束后还会停 1.5 秒显示结果，并在这期间发通话记录，等它自己关掉。
+  static const Duration _afterCallDelay = Duration(seconds: 3);
+
+  /// 进首页时没查到有没有密码、WebSocket 连上之后再查一次，没有就换到强制设置密码页。
+  /// 正在通话时等结束再换。桌面常驻不重启，也靠这里拦。
+  @visibleForTesting
+  Future<void> recheckPassword() async {
+    final userId = getCurrentUserId();
+    bool stillNeeded() =>
+        isLoggedIn() &&
+        !_loggingOut &&
+        getCurrentUserId() == userId &&
+        hasPassword() != true &&
+        !passwordSetupPending;
+    if (_recheckingPassword || !stillNeeded()) return;
+    _recheckingPassword = true;
+    try {
+      if (await refreshHasPassword()) return;
+      while (debugCallState() != CallState.idle) {
+        await Future<void>.delayed(_afterCallDelay);
+        // 刚结束的话再等一轮，让通话页关掉
+        if (debugCallState() == CallState.idle) {
+          await Future<void>.delayed(_afterCallDelay);
+        }
+      }
+      // 等的时候可能已经登出、换了账号，或在资料页设好了密码；身份钥要先处理时由闸门页接着查
+      final navigator = navigatorKey.currentState;
+      if (!stillNeeded() ||
+          navigator == null ||
+          IdentityKeyGate().localResult() != KeyGateResult.ready) {
+        return;
+      }
+      passwordSetupPending = true;
+      // 设好之后由那一页重新连接
+      WebSocketService().disconnect();
+      unawaited(navigator.pushAndRemoveUntil(
+        MaterialPageRoute(
+            builder: (_) => const SetPasswordScreen(isForced: true)),
+        (route) => false,
+      ));
+    } catch (e) {
+      _logger.w('查不到是否已设密码，下次连上再查: $e');
+    } finally {
+      _recheckingPassword = false;
+    }
   }
 
   /// 设置或修改密码。
