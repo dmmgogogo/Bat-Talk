@@ -139,3 +139,75 @@ final class NativeBridgeTests: XCTestCase {
     XCTAssertEqual((readClipboard() as? FlutterError)?.code, "FILE_ACCESS_DENIED")
   }
 }
+
+/// 窗口、Dock、菜单（方案 1.8），直接用应用里真的主窗口。
+@MainActor
+final class WindowAndMenuTests: XCTestCase {
+  private var app: AppDelegate { NSApp.delegate as! AppDelegate }
+  private var window: MainFlutterWindow { app.mainFlutterWindow as! MainFlutterWindow }
+
+  override func tearDown() async throws {
+    window.reveal()
+  }
+
+  private func waitUntil(_ what: String, _ condition: @escaping () -> Bool) {
+    wait(
+      for: [expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)], timeout: 10)
+    XCTAssertTrue(condition(), what)
+  }
+
+  func testCloseHidesAndDockReopens() {
+    window.reveal()
+    XCTAssertTrue(window.isVisible)
+    window.performClose(nil)
+    waitUntil("关闭后隐藏") { !self.window.isVisible }
+    XCTAssertFalse(app.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+
+    _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+    waitUntil("Dock 唤回") { self.window.isVisible }
+
+    window.miniaturize(nil)
+    waitUntil("最小化") { self.window.isMiniaturized }
+    _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+    waitUntil("从最小化唤回") { !self.window.isMiniaturized && self.window.isVisible }
+  }
+
+  func testFrameIsRemembered() throws {
+    XCTAssertEqual(window.frameAutosaveName, MainFlutterWindow.autosaveName)
+    XCTAssertEqual(window.contentMinSize, NSSize(width: 400, height: 560))
+    let original = window.frame
+    defer { window.setFrame(original, display: true) }
+    let area = try XCTUnwrap(NSScreen.main).visibleFrame
+    let moved = NSRect(x: area.minX + 40, y: area.minY + 30, width: 820, height: 640)
+    window.setFrame(moved, display: true)
+    let saved = UserDefaults.standard.string(
+      forKey: "NSWindow Frame \(MainFlutterWindow.autosaveName)")
+    XCTAssertEqual(
+      saved?.split(separator: " ").prefix(4).compactMap { Double($0) },
+      [moved.minX, moved.minY, moved.width, moved.height].map(Double.init))
+  }
+
+  func testMenu() throws {
+    let menu = try XCTUnwrap(app.applicationMenu)
+    XCTAssertFalse(menu.items.contains { $0.title.contains("APP_NAME") })
+    let update = menu.items.filter { $0.title == AppDelegate.menuTitle("update") }
+    XCTAssertEqual(update.count, 1, "\(menu.items.map(\.title))")
+    XCTAssertTrue(update[0].isEnabled)
+    let settings = menu.items.filter { $0.keyEquivalent == "," }
+    XCTAssertEqual(settings.map(\.title), [AppDelegate.menuTitle("settings")])
+    let close = NSApp.windowsMenu?.items.filter { $0.keyEquivalent == "w" } ?? []
+    XCTAssertEqual(close.map(\.action), [#selector(NSWindow.performClose(_:))])
+
+    window.performClose(nil)
+    waitUntil("隐藏") { !self.window.isVisible }
+    menu.performActionForItem(at: menu.index(of: settings[0]))
+    waitUntil("点设置时窗口回来") { self.window.isVisible }
+  }
+
+  func testMenuLanguage() {
+    XCTAssertEqual(AppDelegate.menuTitle("settings", languages: ["zh-Hans-SG", "en"]), "设置…")
+    XCTAssertEqual(AppDelegate.menuTitle("settings", languages: ["en-SG", "zh-Hans"]), "Settings…")
+    XCTAssertEqual(AppDelegate.menuTitle("update", languages: ["ja-JP"]), "Check for Updates…")
+    XCTAssertEqual(AppDelegate.menuTitle("update", languages: []), "Check for Updates…")
+  }
+}
