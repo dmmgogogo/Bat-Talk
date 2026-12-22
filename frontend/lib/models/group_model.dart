@@ -54,7 +54,6 @@ class Group {
   final int memberCount;
   final int maxMembers;
   final bool isPrivate;
-  final String? inviteCode;
   final GroupRole? myRole; // 当前用户的角色
   final bool? isMuted; // 当前用户是否被禁言
   final int? unreadCount; // 未读消息数
@@ -70,7 +69,6 @@ class Group {
     required this.memberCount,
     required this.maxMembers,
     required this.isPrivate,
-    this.inviteCode,
     this.myRole,
     this.isMuted,
     this.unreadCount,
@@ -88,7 +86,6 @@ class Group {
       memberCount: memberCount,
       maxMembers: maxMembers,
       isPrivate: isPrivate,
-      inviteCode: inviteCode,
       myRole: myRole,
       isMuted: isMuted,
       unreadCount: unreadCount ?? this.unreadCount,
@@ -110,7 +107,6 @@ class Group {
       memberCount: JsonUtils.getInt(json, 'member_count', defaultValue: 1),
       maxMembers: JsonUtils.getInt(json, 'max_members', defaultValue: 500),
       isPrivate: JsonUtils.getBool(json, 'is_private'),
-      inviteCode: JsonUtils.getStringOrNull(json, 'invite_code'),
       myRole: json['my_role'] != null
           ? GroupRoleExtension.fromString(json['my_role'] as String)
           : null,
@@ -147,7 +143,6 @@ class Group {
       'member_count': memberCount,
       'max_members': maxMembers,
       'is_private': isPrivate,
-      'invite_code': inviteCode,
       'my_role': myRole?.name,
       'is_muted': isMuted,
       'unread_count': unreadCount,

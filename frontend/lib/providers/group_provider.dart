@@ -257,29 +257,6 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
     }
   }
 
-  /// 加入群组（通过 groupId）
-  Future<void> joinGroup(int groupId, {String? inviteCode}) async {
-    try {
-      await _groupService.joinGroup(
-        groupId: groupId,
-        inviteCode: inviteCode,
-      );
-      await loadGroups();
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// 通过邀请码加入群组
-  Future<void> joinGroupByInviteCode(String inviteCode) async {
-    try {
-      await _groupService.joinGroupByInviteCode(inviteCode: inviteCode);
-      await loadGroups();
-    } catch (e) {
-      rethrow;
-    }
-  }
-
   /// 退出群组
   Future<void> leaveGroup(int groupId) async {
     try {

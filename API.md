@@ -85,10 +85,10 @@
 | POST | `/groups/avatar` | 上传群头像（管理员） |
 | DELETE | `/groups/delete` | 解散群（群主） |
 | GET | `/groups/list` | 我的群列表 |
-| POST | `/groups/join` | 加群（邀请码；私有群必须邀请码） |
+| POST | `/groups/join` | 已停用，固定返回 2502；保留给旧版客户端看提示 |
 | POST | `/groups/leave` | 退群 |
 | GET | `/groups/members` | 成员列表 |
-| POST | `/groups/invite` | 邀请好友入群 |
+| POST | `/groups/invite` | 群成员邀请自己的好友入群（须互为好友，有一人不符合则整单拒绝） |
 | POST | `/groups/remove-member` | 踢人（管理员） |
 | POST | `/groups/update-role` | 设管理员/转让群主 |
 | POST | `/groups/mute-member` `/groups/unmute-member` | 禁言 / 解禁 |
