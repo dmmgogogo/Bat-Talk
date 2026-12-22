@@ -45,6 +45,9 @@ class DesktopCommands {
 
   /// 再次点了已经打开的会话：右栏的聊天页把焦点给输入框。
   static final focusComposer = DesktopCommand();
+
+  /// 再次点了右栏已经打开的设置子页面：外壳收起盖在上面的通话浮层。
+  static final revealDetail = DesktopCommand();
 }
 
 /// 桌面分栏的导航（方案 1.3）。手机上没有外壳，取值恒为默认值。
@@ -200,6 +203,7 @@ Future<T?> openSettingsRoute<T>(
   final name = 'settings/$page';
   if (page == DesktopNav.settingsPage.value) {
     detail.popUntil((route) => route.isFirst || route.settings.name == name);
+    DesktopCommands.revealDetail.fire();
     return Future<T?>.value();
   }
   detail.popUntil((route) => route.isFirst);

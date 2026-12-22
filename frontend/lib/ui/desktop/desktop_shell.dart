@@ -10,8 +10,10 @@ import '../../config/app_config.dart';
 import '../../services/desktop_bridge.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import '../screens/call/call_video_view.dart' show CallCompactBar;
 import '../screens/home/chat_list_row.dart';
 import '../theme/app_skin.dart';
+import 'desktop_call_overlay.dart';
 import 'desktop_nav.dart';
 
 /// 桌面的双栏外壳（方案 1.1、1.2、1.7）。HomeScreen 只在 DesktopLayout.enabled
@@ -57,6 +59,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   late double _leftWidth = _savedLeftWidth();
   ModalRoute<dynamic>? _route;
   bool _wide = true;
+  DesktopCallSession? _call;
 
   late final Map<SingleActivator, VoidCallback> _shortcuts = {
     for (final key in [LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK])
@@ -81,6 +84,12 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         () => _openAdjacent(-1),
   };
 
+  /// 通话中静音。只用带 ⌘ 的组合键，不和打字冲突。
+  static const _muteShortcut = SingleActivator(LogicalKeyboardKey.keyM,
+      meta: true, shift: true, includeRepeats: false);
+  static const _exitFullscreen =
+      SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false);
+
   @override
   void initState() {
     super.initState();
@@ -88,6 +97,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _masterKey = DesktopNav.masterKey;
     _detailKey = DesktopNav.detailKey;
     DesktopNav.current.addListener(_onCurrentChanged);
+    DesktopNav.settingsPage.addListener(_onSettingsPage);
+    DesktopCommands.focusComposer.addListener(_revealDetail);
+    DesktopCommands.revealDetail.addListener(_revealDetail);
+    DesktopCallOverlay.current.addListener(_onCallChanged);
+    _call = DesktopCallOverlay.current.value?..addListener(_onCallLayout);
     // 不用 CallbackShortcuts：它要求焦点在外壳里面，而关掉聊天页、隐藏一栏之后焦点会落到外面
     FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
     _menuCommands = DesktopBridge.menuCommands.listen((name) {
@@ -106,11 +120,36 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     _menuCommands.cancel();
     FocusManager.instance.removeEarlyKeyEventHandler(_onKeyEvent);
     DesktopNav.current.removeListener(_onCurrentChanged);
+    DesktopNav.settingsPage.removeListener(_onSettingsPage);
+    DesktopCommands.focusComposer.removeListener(_revealDetail);
+    DesktopCommands.revealDetail.removeListener(_revealDetail);
+    DesktopCallOverlay.current.removeListener(_onCallChanged);
+    _call?.removeListener(_onCallLayout);
+    // 换成新的首页时通话接着显示；没有首页了才结束
+    if (DesktopNav.detailKey == _detailKey) DesktopCallOverlay.shutdown();
     DesktopNav.detachShell(this);
     super.dispose();
   }
 
   void _onCurrentChanged() {
+    if (DesktopNav.current.value != null) _revealDetail();
+    if (mounted) setState(() {});
+  }
+
+  void _onSettingsPage() {
+    if (DesktopNav.settingsPage.value != null) _revealDetail();
+  }
+
+  /// 右栏打开了别的内容：通话收成通话条。
+  void _revealDetail() => _call?.collapse();
+
+  void _onCallChanged() {
+    _call?.removeListener(_onCallLayout);
+    _call = DesktopCallOverlay.current.value?..addListener(_onCallLayout);
+    _onCallLayout();
+  }
+
+  void _onCallLayout() {
     if (mounted) setState(() {});
   }
 
@@ -120,6 +159,19 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   KeyEventResult _onKeyEvent(KeyEvent event) {
     if (!_isActive) return KeyEventResult.ignored;
+    final call = _call;
+    if (call != null) {
+      final keyboard = HardwareKeyboard.instance;
+      if (_muteShortcut.accepts(event, keyboard)) {
+        call.controller.toggleMute();
+        return KeyEventResult.handled;
+      }
+      // 全屏时没有别的东西要用 Esc
+      if (call.fullscreen && _exitFullscreen.accepts(event, keyboard)) {
+        call.toggleFullscreen();
+        return KeyEventResult.handled;
+      }
+    }
     for (final MapEntry(key: shortcut, value: action) in _shortcuts.entries) {
       if (shortcut.accepts(event, HardwareKeyboard.instance)) {
         action();
@@ -132,6 +184,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   /// 切标签并让它露出来：收起左栏里盖着的页面，单栏时关掉聊天页。
   void _selectTab(DesktopTab tab) {
     if (!_wide) DesktopNav.closeDetail();
+    if (!_wide || (_call?.fullscreen ?? false)) _revealDetail();
     _masterKey.currentState?.popUntil((route) => route.isFirst);
     widget.onSelectTab(tab);
   }
@@ -179,17 +232,24 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final left = wide ? _fitLeft(_leftWidth, total) : total;
         final detailLeft = wide ? left + _dividerWidth : 0.0;
         final showDetail = wide || DesktopNav.current.value != null;
+        final call = _call;
+        final expanded = call != null && call.expanded;
+        // 单栏时浮层和通话条都占整个窗口宽
+        final covered = expanded && (!wide || call.fullscreen);
+        final bar = call != null && !expanded ? CallCompactBar.height : 0.0;
+        final masterTop = wide ? 0.0 : bar;
         return DesktopPaneScope(
           isWide: wide,
           child: Stack(children: [
             Positioned(
               left: 0,
-              top: 0,
+              top: masterTop,
               bottom: 0,
               width: left,
               child: _Pane(
                 visible: wide || !showDetail,
-                size: Size(left, height),
+                covered: covered,
+                size: Size(left, height - masterTop),
                 child: _MasterSlot(
                   master: widget.master,
                   child: Navigator(
@@ -202,12 +262,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
             ),
             Positioned(
               left: detailLeft,
-              top: 0,
+              top: bar,
               bottom: 0,
               width: total - detailLeft,
               child: _Pane(
                 visible: showDetail,
-                size: Size(total - detailLeft, height),
+                covered: expanded,
+                size: Size(total - detailLeft, height - bar),
                 child: Navigator(
                   key: _detailKey,
                   observers: [_detailObserver],
@@ -217,7 +278,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 ),
               ),
             ),
-            if (wide) ...[
+            if (call != null)
+              Positioned(
+                key: ValueKey(expanded),
+                left: covered ? 0 : detailLeft,
+                top: 0,
+                right: 0,
+                bottom: expanded ? 0 : null,
+                child: expanded
+                    ? DesktopCallPanel(session: call, canFullscreen: wide)
+                    : DesktopCallBar(session: call),
+              ),
+            if (wide && !covered) ...[
               Positioned(
                 left: left,
                 top: 0,
@@ -253,9 +325,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
 /// 一栏。隐藏时保持挂载，但不参与点击、焦点和动画。
 class _Pane extends StatelessWidget {
-  const _Pane({required this.visible, required this.size, required this.child});
+  const _Pane({
+    required this.visible,
+    required this.covered,
+    required this.size,
+    required this.child,
+  });
 
   final bool visible;
+
+  /// 被通话浮层整个盖住：按键不能落到看不见的输入框里。
+  final bool covered;
   final Size size;
   final Widget child;
 
@@ -265,11 +345,14 @@ class _Pane extends StatelessWidget {
         child: TickerMode(
           enabled: visible,
           child: ExcludeFocus(
-            excluding: !visible,
-            // 页面按屏宽算的布局拿到的是栏宽
-            child: MediaQuery(
-              data: MediaQuery.of(context).copyWith(size: size),
-              child: ScaffoldMessenger(child: child),
+            excluding: !visible || covered,
+            child: ExcludeSemantics(
+              excluding: covered,
+              // 页面按屏宽算的布局拿到的是栏宽
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(size: size),
+                child: ScaffoldMessenger(child: child),
+              ),
             ),
           ),
         ),

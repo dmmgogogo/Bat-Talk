@@ -21,6 +21,9 @@ class CallSessionController extends ChangeNotifier {
   final int contactId;
   final bool isOutgoing;
 
+  /// 拨出时要不要开视频，来电不看这个。
+  final bool video;
+
   /// 刚结束时调用一次，用来显示提示，文字见 [endMessage]。
   final void Function(CallStateEvent event)? onEnded;
 
@@ -51,6 +54,7 @@ class CallSessionController extends ChangeNotifier {
   CallSessionController({
     required this.contactId,
     required this.isOutgoing,
+    this.video = false,
     this.onEnded,
     this.onClose,
     this.onRecordSent,
@@ -81,7 +85,7 @@ class CallSessionController extends ChangeNotifier {
     assert(_stateSub == null && !_ended);
     _stateSub = _callService.stateStream.listen(_onStateChanged);
     if (isOutgoing) {
-      _callService.makeCall(contactId);
+      _callService.makeCall(contactId, video: video);
       if (_playsRingback) _ringtoneService.playRingback();
     }
   }
