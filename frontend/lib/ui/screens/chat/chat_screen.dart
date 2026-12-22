@@ -720,11 +720,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 处理发送成功后的消息（共用逻辑）
   void _handleSentMessage(Message message, Map<String, dynamic> result) {
-    if (message.messageType == AppConfig.messageTypeAudio) {
-      MessageSoundService().playSendVoiceSound();
-    } else {
-      MessageSoundService().playSendSound();
-    }
     if (widget.conversationId != null) {
       final notifier = ref.read(messagesProvider(_chatKey).notifier);
       notifier.addMessage(message);

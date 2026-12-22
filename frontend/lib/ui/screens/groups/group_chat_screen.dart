@@ -534,7 +534,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
-      MessageSoundService().playSendSound();
       _scrollToBottom();
       if (mounted) _focusNode.requestFocus();
     } catch (e) {
@@ -571,7 +570,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
-      MessageSoundService().playSendSound();
       _scrollToBottom();
       return true;
     } catch (e) {
@@ -634,7 +632,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
-      MessageSoundService().playSendSound();
       _scrollToBottom();
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: $e');
@@ -681,7 +678,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
-      MessageSoundService().playSendSound();
       _scrollToBottom();
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: $e');
@@ -747,7 +743,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ciphertext: encoded,
             messageKey: messageKey,
           );
-      MessageSoundService().playSendSound();
       _scrollToBottom();
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');

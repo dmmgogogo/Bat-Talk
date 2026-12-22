@@ -7,7 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 
-/// 消息音效：发送/接收时的短提示音
+/// 消息音效：收到新消息时的短提示音（发送时不响）
 class MessageSoundService {
   static final MessageSoundService _instance = MessageSoundService._internal();
   factory MessageSoundService() => _instance;
@@ -15,48 +15,6 @@ class MessageSoundService {
 
   final Logger _logger = createLogger();
   AudioPlayer? _player;
-
-  static const String _sendSoundAsset =
-      'assets/sounds/dragon-studio-clean-whoosh-382726.mp3';
-
-  /// 发送消息成功时播放（whoosh 音效，文本/图片/语音等统一使用）
-  void playSendSound() {
-    _playAsset(_sendSoundAsset);
-  }
-
-  /// 发送语音消息成功时播放（与 playSendSound 相同音效）
-  void playSendVoiceSound() {
-    _playAsset(_sendSoundAsset);
-  }
-
-  /// 播放资源文件中的音频
-  void _playAsset(String assetPath) {
-    try {
-      _player?.stop();
-      _player?.dispose();
-      _player = null;
-
-      final player = AudioPlayer();
-      _player = player;
-
-      player.setAudioSource(AudioSource.asset(assetPath)).then((_) async {
-        await player.setVolume(0.8);
-        await player.play();
-      }).catchError((e) {
-        _logger.w('消息音效播放失败: $e');
-        if (_player == player) _player = null;
-      });
-
-      player.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          player.dispose();
-          if (_player == player) _player = null;
-        }
-      });
-    } catch (e) {
-      _logger.w('消息音效播放失败: $e');
-    }
-  }
 
   /// 收到新消息时播放
   void playReceiveSound() {

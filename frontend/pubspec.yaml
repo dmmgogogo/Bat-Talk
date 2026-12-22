@@ -89,7 +89,6 @@ flutter:
   # 资源文件
   assets:
     - assets/icon/
-    - assets/sounds/
     - assets/stickers/bat/
     - assets/stickers/emoji/
     - shorebird.yaml
