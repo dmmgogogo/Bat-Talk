@@ -35,6 +35,22 @@ class LinkedChannel extends fake.FakeChannel {
   }
 }
 
+class FakeDiag extends enc.FakeDiag {
+  final List<(String callId, String event, bool important, Map? payload)>
+      records = [];
+  @override
+  void record({
+    required String callId,
+    required String event,
+    required String stage,
+    bool important = false,
+    String? networkType,
+    String? publicIpHint,
+    Map<String, dynamic>? payload,
+  }) =>
+      records.add((callId, event, important, payload));
+}
+
 /// 停不下来的轨。
 class StuckTrack extends fake.FakeTrack {
   StuckTrack(List<String> log) : super(log, 'stuck');
@@ -142,7 +158,7 @@ class VideoPhone {
     call = CallService.withDependencies(
       wsService: server.online[userId] = enc.FakeWs(server, userId),
       apiService: enc.FakeApi(),
-      diagService: enc.FakeDiag(),
+      diagService: diag,
       signalService: signal,
       peerConnection: (config) async {
         final pc = FakePc(this, config);
@@ -167,6 +183,7 @@ class VideoPhone {
   final enc.FakeSignal signal;
   final String sdp;
   final List<String> log = [];
+  final diag = FakeDiag();
   late final fake.FakePlatform platform;
   late final CallService call;
   final List<FakePc> pcs = [];
@@ -328,9 +345,12 @@ void main() {
           expect(p.attached, isEmpty);
         }
       });
-      // 预览要不要接着发出去由控制器决定，这里只看能不能用
+      // 超时时预览已经关掉，之后通道打开也不会自动发出去，要用户重新点
+      expect(alice.platform.running, 0);
       await openControl();
       expect(alice.video.availability, CallVideoAvailability.available);
+      expect(alice.video.localCamera, CallCameraState.off);
+      expect(alice.attached, isEmpty);
       expect(bob.video.availability, CallVideoAvailability.available);
     });
 
@@ -938,7 +958,7 @@ void main() {
       });
     }
 
-    test('停摄像头卡住：麦克风和连接照样马上关掉', () async {
+    test('停摄像头卡住：麦克风和连接照样马上关掉，诊断记在这一通名下', () async {
       await alice.call.makeCall(bobId, video: true);
       await settle();
       alice.platform.captures.single.tracks.add(StuckTrack(alice.log));
@@ -949,12 +969,23 @@ void main() {
       await settle();
       expect(alice.log, contains('stop stuck'));
       expect(alice.call.state, CallState.idle);
+      // 迟到的诊断不能记到下一通
+      final first = server.sent('call_offer').single.metadata!['call_id'];
+      await alice.call.makeCall(bobId);
       // 卡住的步骤逐个超时之后，渲染器才会释放
       for (var i = 0;
           i < 50 && alice.platform.renderers.any((r) => !r.disposed);
           i++) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
+      expect(
+          alice.diag.records
+              .where((r) => r.$2.startsWith('camera_stop'))
+              .toString(),
+          [
+            (first, 'camera_stop_failed', true, {}),
+            (first, 'camera_stop_retried', true, {'stopped': false}),
+          ].toString().replaceAll('[', '(').replaceAll(']', ')'));
     });
 
     for (final how in ['拒接', '忙线', '离线', '振铃超时']) {
