@@ -29,6 +29,7 @@ import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/empty_state.dart';
 import 'package:bat_talk/ui/widgets/sonar/encryption_hairline.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -642,7 +643,9 @@ void main() {
       await show(tester, chat);
       for (final entry in ['take_photo', 'pick_from_gallery', 'attach_file',
           'voice_call']) {
-        await tester.tap(find.byIcon(Icons.attach_file_rounded));
+        await tester.tap(entry == 'voice_call'
+            ? find.byType(SkinAvatar)
+            : find.byIcon(Icons.attach_file_rounded));
         await settle(tester);
         await tester.tap(find.text(t.t(entry)));
         await settle(tester);

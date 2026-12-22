@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File, FileSystemException;
-import 'dart:math' show min;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1089,13 +1088,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // ============= 附件选择 =============
 
-  /// 输入栏「+」弹出的菜单：附件（拍照 / 相册 / 文件）+ 语音通话、拉黑、举报。
+  /// 输入栏回形针弹出的附件菜单：拍照 / 相册 / 文件。
   void _showMoreMenu() {
     _dismissInputUi();
     final text = _text;
-    final friends = ref.read(friendListProvider).valueOrNull ?? [];
-    final isBlocked = friends.any((f) =>
-        f.userId == widget.contactId && f.status == FriendStatus.blocked);
 
     // 上传中不能再选附件（与原附件按钮上传时禁用一致）
     VoidCallback attach(BuildContext sheet, VoidCallback pick) => () {
@@ -1124,20 +1120,64 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             color: Colors.orange,
             onTap: attach(sheet, _pickFile),
           ),
+        ];
+
+    showModalBottomSheet(
+      context: context,
+      constraints:
+          DesktopLayout.enabled ? const BoxConstraints(maxWidth: 420) : null,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheet) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [for (final w in options(sheet)) Expanded(child: w)],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 联系人菜单：手机点头像，桌面点顶栏右侧的「…」。
+  void _showContactMenu({Offset? anchor}) {
+    _dismissInputUi();
+    final text = _text;
+    final friends = ref.read(friendListProvider).valueOrNull ?? [];
+    final isBlocked = friends.any((f) =>
+        f.userId == widget.contactId && f.status == FriendStatus.blocked);
+    showAdaptiveSheet(
+      context: context,
+      anchor: anchor,
+      builder: (sheet) => ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.shield_outlined),
+            title: Text(text.t('safety_title')),
+            onTap: () {
+              Navigator.pop(sheet);
+              _openContactSecurity();
+            },
+          ),
           if (DesktopCaps.calls)
-            _AttachmentOption(
-              icon: Icons.call,
-              label: text.t('voice_call'),
-              color: Colors.teal,
+            ListTile(
+              leading: const Icon(Icons.call),
+              title: Text(text.t('voice_call')),
               onTap: () {
                 Navigator.pop(sheet);
                 _startVoiceCall();
               },
             ),
-          _AttachmentOption(
-            icon: isBlocked ? Icons.block_outlined : Icons.block,
-            label: isBlocked ? text.t('friends_unblock') : text.t('block_user'),
-            color: Colors.grey,
+          const Divider(),
+          ListTile(
+            leading: Icon(isBlocked ? Icons.block_outlined : Icons.block),
+            title:
+                Text(text.t(isBlocked ? 'friends_unblock' : 'block_user')),
             onTap: () {
               Navigator.pop(sheet);
               if (isBlocked) {
@@ -1147,10 +1187,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               }
             },
           ),
-          _AttachmentOption(
-            icon: Icons.flag,
-            label: text.t('report_user'),
-            color: Colors.red,
+          ListTile(
+            leading: const Icon(Icons.flag, color: Colors.red),
+            title: Text(text.t('report_user'),
+                style: const TextStyle(color: Colors.red)),
             onTap: () {
               Navigator.pop(sheet);
               _showReportDialog(
@@ -1161,38 +1201,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               );
             },
           ),
-        ];
-
-    Widget row(List<Widget> items) => Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [for (final w in items) Expanded(child: w)],
-        );
-    final perRow = DesktopLayout.enabled ? 4 : 3;
-
-    showModalBottomSheet(
-      context: context,
-      constraints:
-          DesktopLayout.enabled ? const BoxConstraints(maxWidth: 420) : null,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ],
       ),
-      builder: (sheet) {
-        final items = options(sheet);
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < items.length; i += perRow) ...[
-                  if (i > 0) const SizedBox(height: 20),
-                  row(items.sublist(i, min(i + perRow, items.length))),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 
@@ -2013,7 +2023,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Widget _buildAppBar(ThemeData theme, AppText text) {
     // 参照 Telegram：名字 + 在线状态放在居中的玻璃胶囊里，头像放右侧；
-    // 语音通话和拉黑/举报都收进点头像弹出的菜单。
+    // 安全码、语音通话、拉黑、举报都在联系人菜单里（_showContactMenu）。
     // 只订阅当前联系人的在线状态：好友列表会随任何一个好友的上下线事件更新，
     // 整个 watch 的话每条事件都会让整个聊天页（含消息列表）重建
     final (isOnline, lastSeenAt) = ref.watch(
@@ -2063,6 +2073,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     ? const Color(0xFFFFB74D)
                     : const Color(0xFF9A5B00),
         onTap: _openContactSecurity,
+        actions: [
+          Builder(
+            builder: (button) => ComposerCircleButton(
+              icon: Icons.more_horiz_rounded,
+              iconColor: colors.onSurface,
+              tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+              onPressed: () {
+                final box = button.findRenderObject()! as RenderBox;
+                _showContactMenu(
+                    anchor: box.localToGlobal(
+                        box.size.bottomRight(const Offset(0, 6))));
+              },
+            ),
+          ),
+        ],
       );
     }
     return Padding(
@@ -2115,9 +2140,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
           ),
           const SizedBox(width: 10),
-          // 语音通话、拉黑、举报在输入栏「+」菜单，点头像看联系人的安全码
           GestureDetector(
-            onTap: _openContactSecurity,
+            onTap: _showContactMenu,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
