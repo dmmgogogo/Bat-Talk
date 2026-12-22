@@ -36,6 +36,7 @@ import '../../../services/report_service.dart';
 import '../../desktop/adaptive_sheet.dart';
 import '../../desktop/chat_drop_region.dart';
 import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -598,23 +599,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   void _focusComposer() {
     _popToThisPage();
     _focusNode.requestFocus();
-  }
-
-  /// 显示等待框，返回关掉它的函数。等待框在根导航上，桌面用页面的 context 去关会关掉
-  /// 页面本身；等待期间页面也可能已经换掉，所以认准这一层，不看页面还在不在。
-  VoidCallback _showLoading(BuildContext screenContext, String message) {
-    final navigator = Navigator.of(screenContext, rootNavigator: true);
-    showLoadingDialog(screenContext, message: message);
-    Route<dynamic>? loading;
-    navigator.popUntil((route) {
-      loading = route;
-      return true;
-    });
-    return () {
-      final route = loading;
-      if (route == null || !navigator.mounted || !route.isActive) return;
-      route.isCurrent ? navigator.pop() : navigator.removeRoute(route);
-    };
   }
 
   // ============= 发送逻辑 =============
@@ -2767,7 +2751,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     // 要等服务端返回最新一条消息（最多 8 秒），期间挡住界面，避免用户以为没点上又点一次或中途离开
     final closeLoading =
-        _showLoading(screenContext, _text.t('group_clear_history'));
+        showLoadingDialog(screenContext, message: _text.t('group_clear_history'));
     try {
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
@@ -2807,9 +2791,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     _isDissolving = true;
     final closeLoading =
-        _showLoading(screenContext, _text.t('group_dissolving'));
+        showLoadingDialog(screenContext, message: _text.t('group_dissolving'));
     try {
-      await GroupService().dissolveGroup(widget.groupId);
+      await _groupService.dissolveGroup(widget.groupId);
       closeLoading();
       _container.invalidate(groupListProvider);
       if (mounted) {
@@ -2836,11 +2820,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (picked == null || !mounted) return;
 
     final closeLoading =
-        _showLoading(screenContext, _text.t('uploading_avatar'));
+        showLoadingDialog(screenContext, message: _text.t('uploading_avatar'));
     try {
       final avatarUrl =
-          await GroupService().uploadGroupAvatar(widget.groupId, picked);
-      await GroupService()
+          await _groupService.uploadGroupAvatar(widget.groupId, picked);
+      await _groupService
           .updateGroup(groupId: widget.groupId, avatar: avatarUrl);
       closeLoading();
       if (mounted) {
@@ -2857,6 +2841,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     }
   }
 
+  /// 群信息、成员弹层：桌面右栏很宽时限宽居中。手机用默认的。
+  BoxConstraints? get _sheetConstraints => DesktopLayout.enabled
+      ? const BoxConstraints(maxWidth: kDesktopContentWidth)
+      : null;
+
   void _showGroupInfoDialog(BuildContext screenContext) {
     final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
     if (group == null) return;
@@ -2869,6 +2858,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     showModalBottomSheet(
       context: screenContext,
       isScrollControlled: true,
+      constraints: _sheetConstraints,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -3015,9 +3005,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               }
               Navigator.pop(ctx);
               final closeLoading =
-                  _showLoading(screenContext, _text.t('saving'));
+                  showLoadingDialog(screenContext, message: _text.t('saving'));
               try {
-                await GroupService().updateGroup(
+                await _groupService.updateGroup(
                   groupId: widget.groupId,
                   groupName: name,
                   description: desc.isEmpty ? null : desc,
@@ -3145,7 +3135,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
                 if (confirmed == true && mounted) {
                   final closeLoading =
-                      _showLoading(screenContext, _text.t('group_leaving'));
+                      showLoadingDialog(screenContext, message: _text.t('group_leaving'));
                   try {
                     await ref
                         .read(groupListProvider.notifier)
@@ -3245,6 +3235,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     showModalBottomSheet(
       context: screenContext,
       isScrollControlled: true,
+      constraints: _sheetConstraints,
       builder: (sheetContext) => Consumer(
         builder: (consumerContext, ref, _) {
           final membersAsync = ref.watch(groupMembersProvider(widget.groupId));

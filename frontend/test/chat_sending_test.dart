@@ -49,7 +49,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
-import 'package:image_picker/image_picker.dart' show XFile;
+// 只用来替换系统选择框，随 image_picker 一起装
+// ignore: depend_on_referenced_packages
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
@@ -158,9 +160,10 @@ class _Groups extends GroupService {
         memberCount: 2,
         maxMembers: 500,
         isPrivate: false,
-        myRole: GroupRole.admin,
+        myRole: role,
         createdAt: DateTime(2026),
       );
+  GroupRole role = GroupRole.admin;
   @override
   Future<Group> getGroup(int groupId) async =>
       offline ? throw Exception('无法连接到服务器') : _group(groupId);
@@ -176,6 +179,23 @@ class _Groups extends GroupService {
   /// 设置后，退群、邀请等它完成才返回
   Completer<void>? slow;
   final invited = <int>[];
+
+  @override
+  Future<void> dissolveGroup(int groupId) => slow!.future;
+  @override
+  Future<String> uploadGroupAvatar(int groupId, XFile file) async {
+    await slow!.future;
+    return '/uploads/a.png';
+  }
+
+  @override
+  Future<void> updateGroup(
+      {required int groupId,
+      String? groupName,
+      String? description,
+      String? avatar}) async {
+    if (avatar == null) await slow!.future;
+  }
 
   @override
   Future<void> leaveGroup(int groupId) =>
@@ -215,11 +235,15 @@ class _Groups extends GroupService {
           {required int groupId,
           int limit = 20,
           int offset = 0,
-          int? afterMessageId}) async =>
-      offline ? throw Exception('无法连接到服务器') : [
+          int? afterMessageId}) async {
+    // 清除历史先取最新一条
+    if (limit == 1) await slow?.future;
+    return offline ? throw Exception('无法连接到服务器') : [
         for (final m in messages.reversed)
           if ((m['id'] as int) > (afterMessageId ?? 0)) GroupMessage.fromJson(m)
       ];
+  }
+
   @override
   Future<int> sendGroupMessage({
     required int groupId,
@@ -273,6 +297,15 @@ class _NoFriends extends FriendService {
   static List<Friend> friends = [];
   @override
   Future<List<Friend>> getFriendList() async => friends;
+}
+
+class _Picker extends ImagePickerPlatform {
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async =>
+      XFile('/tmp/a.png');
 }
 
 class _Channel implements WebSocketChannel {
@@ -1798,6 +1831,16 @@ void main() {
     await settle(tester);
     inRightPane(find.byType(BottomSheet));
     expect(find.text(t.t('group_edit_info')), findsOneWidget);
+    tester.view.physicalSize = const Size(1700, 900);
+    await settle(tester);
+    expect(
+        tester
+            .getSize(find.widgetWithText(FilledButton, t.t('group_edit_info')))
+            .width,
+        lessThanOrEqualTo(560),
+        reason: '右栏很宽时不拉满');
+    tester.view.physicalSize = const Size(1080, 900);
+    await settle(tester);
     await tester.tapAt(const Offset(700, 30));
     await settle(tester);
     await choose('group_members');
@@ -1854,49 +1897,122 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('桌面退群：失败只关等待框；等待时换了会话，等待框照样关掉、不动新会话', (tester) async {
-    await showDesktop(tester);
-    await openGroup(tester);
-    Future<void> leaveNow() async {
-      groups.slow = Completer();
-      await tester.tap(menuButton);
-      await settle(tester);
-      await tester.tap(find.text(t.t('group_leave')));
-      await settle(tester);
-      await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
-      await settle(tester);
-      expect(find.text(t.t('group_leaving')), findsOneWidget);
-    }
+  // 五处等待框：打开它的步骤、等待时的文字、失败的提示、成功后群聊页关不关
+  final waits = <String,
+      (Future<void> Function(WidgetTester), String, String, bool)>{
+    '清除历史': (
+      (tester) async {
+        await tester.tap(menuButton);
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_clear_history')));
+        await settle(tester);
+        await tester.tap(find.widgetWithText(
+            FilledButton, t.t('group_clear_history_action')));
+      },
+      'group_clear_history',
+      'operation_failed',
+      false
+    ),
+    '解散群': (
+      (tester) async {
+        await tester.tap(menuButton);
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_dissolve')));
+        await settle(tester);
+        await tester
+            .tap(find.widgetWithText(FilledButton, t.t('group_dissolve')));
+      },
+      'group_dissolving',
+      'group_dissolve_failed',
+      true
+    ),
+    '换群头像': (
+      (tester) async {
+        final picker = ImagePickerPlatform.instance;
+        ImagePickerPlatform.instance = _Picker();
+        addTearDown(() => ImagePickerPlatform.instance = picker);
+        await tester
+            .tap(find.descendant(of: groupPage, matching: find.text('2 人')));
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_set_avatar')));
+      },
+      'uploading_avatar',
+      'group_avatar_upload_failed',
+      false
+    ),
+    '改群资料': (
+      (tester) async {
+        await tester
+            .tap(find.descendant(of: groupPage, matching: find.text('2 人')));
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_edit_info')));
+        await settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, t.t('save')));
+      },
+      'saving',
+      'group_info_update_failed',
+      false
+    ),
+    '退群': (
+      (tester) async {
+        await tester.tap(menuButton);
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_leave')));
+        await settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+      },
+      'group_leaving',
+      'group_leave_failed',
+      true
+    ),
+  };
+  for (final MapEntry(key: name, value: (start, waiting, failed, closes))
+      in waits.entries) {
+    testWidgets('桌面$name的等待框：失败、途中换了会话、成功都只关它自己', (tester) async {
+      if (name == '解散群') groups.role = GroupRole.owner;
+      await showDesktop(tester);
+      await openGroup(tester);
+      final box = find.byType(CircularProgressIndicator);
+      Future<void> begin() async {
+        groups.slow = Completer();
+        await start(tester);
+        await settle(tester);
+        expect(find.text(t.t(waiting)), findsOneWidget);
+        expect(box, findsOneWidget);
+      }
 
-    await leaveNow();
-    groups.slow!.completeError(Exception('断网'));
-    await settle(tester);
-    expect(find.text(t.t('group_leaving')), findsNothing);
-    expect(find.text(t.t('group_leave_failed')), findsOneWidget);
-    expect(groupPage, findsOneWidget);
-    await tester.tap(find.text('确定'));
-    await settle(tester);
+      await begin();
+      groups.slow!.completeError(Exception('断网'));
+      await settle(tester);
+      expect(box, findsNothing);
+      expect(find.text(t.t(failed)), findsOneWidget);
+      expect(groupPage, findsOneWidget);
+      if (find.text('确定').evaluate().isNotEmpty) {
+        await tester.tap(find.text('确定'));
+      }
+      await waitForSnackBar(tester);
 
-    await leaveNow();
-    // 点了通知
-    unawaited(openChatRoute<void>(null,
-        target: const DetailTarget.chat(_bob), builder: (_) => chat));
-    await settle(tester);
-    groups.slow!.complete();
-    await settle(tester);
-    expect(find.text(t.t('group_leaving')), findsNothing);
-    expect(find.byType(ChatScreen), findsOneWidget);
-    expect(find.byType(DesktopShell), findsOneWidget);
+      // 等待时点了通知
+      await begin();
+      unawaited(openChatRoute<void>(null,
+          target: const DetailTarget.chat(_bob), builder: (_) => chat));
+      await settle(tester);
+      groups.slow!.complete();
+      await settle(tester);
+      expect(box, findsNothing);
+      expect(find.byType(ChatScreen), findsOneWidget, reason: '新会话不受影响');
 
-    await openGroup(tester);
-    await leaveNow();
-    groups.slow!.complete();
-    await settle(tester);
-    expect(find.text(t.t('group_leaving')), findsNothing);
-    expect(groupPage, findsNothing);
-    expect(find.byType(DesktopShell), findsOneWidget);
-    await close(tester);
-  });
+      await openGroup(tester);
+      await begin();
+      groups.slow!.complete();
+      await settle(tester);
+      expect(box, findsNothing);
+      expect(groupPage, closes ? findsNothing : findsOneWidget);
+      expect(find.byType(DesktopShell), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+  }
 
   testWidgets('桌面群聊右键：文字能复制和举报；附件只能在访达中显示和举报，不给复制', (tester) async {
     groups.messages = [
