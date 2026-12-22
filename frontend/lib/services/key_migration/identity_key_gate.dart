@@ -279,14 +279,14 @@ class IdentityKeyGate {
     return KeyGateResult.identityMismatch;
   }
 
-  /// 说明页选「继续」：归档本机旧钥，回到询问页。
-  Future<void> archiveMismatchedKey() {
+  /// 说明页选「继续」：归档本机旧钥，返回询问页。
+  /// 停留期间不一致已被清除（重连时服务器又换回本机这把）就不归档，按本机记录返回。
+  Future<KeyGateResult> archiveMismatchedKey() {
     final userId = _requireInitialized();
     return _serialized(() async {
-      if (!_signal.identityMismatch) {
-        throw StateError('本机身份钥与服务器一致，不需要归档');
-      }
+      if (!_signal.identityMismatch) return localResult();
       await _archiveToPrompt(userId);
+      return KeyGateResult.needsMigrationPrompt;
     });
   }
 

@@ -615,7 +615,8 @@ void main() {
 
     test('旧钥原样归档，本机不再有当前钥，内存缓存也清掉', () async {
       await signal.loadKeyPair();
-      await gate.archiveMismatchedKey();
+      expect(await gate.archiveMismatchedKey(),
+          KeyGateResult.needsMigrationPrompt);
       expect(keys.get(_archivedKey(uid, oldFp)), oldJson);
       expect(signal.hasIdentityKey(), isFalse);
       await expectLater(
@@ -670,11 +671,12 @@ void main() {
       expect(signal.hasIdentityKey(), isFalse);
     });
 
-    test('指纹一致时不能归档', () async {
+    test('停留期间不一致已清除：不归档、不报错，直接放行', () async {
       server.fingerprints[uid] = oldFp;
       await gate.onConnected();
-      await expectLater(gate.archiveMismatchedKey(), throwsStateError);
-      expect(signal.hasIdentityKey(), isTrue);
+      expect(await gate.archiveMismatchedKey(), KeyGateResult.ready);
+      expect(signal.localIdentityFingerprint(), oldFp);
+      expect(signal.hasArchivedIdentityKey, isFalse);
     });
   });
 

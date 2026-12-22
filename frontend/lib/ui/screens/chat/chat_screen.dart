@@ -180,7 +180,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _resumeSyncRunning = true;
     _lastResumeSyncAt = now;
     try {
-      await _wsService.connect();
+      // 只读时保持离线，与首页一致
+      if (!_signalService.identityMismatch) await _wsService.connect();
       await ref.read(messagesProvider(_chatKey).notifier).loadMessages();
       await ref.read(conversationsProvider.notifier).refresh();
       _markCurrentConversationRead();
@@ -335,6 +336,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 联系人公钥有未确认的变更时提示并返回 true：不必先上传附件再失败。
   /// 真正的拦截在加密入口，这里只看本机记录。
   bool _blockedByContactKey() {
+    if (_blockedByReadOnly()) return true;
     final status = _signalService.contactKeys.stateOf(widget.contactId).status;
     final key = switch (status) {
       ContactKeyStatus.changed => 'contact_key_changed_error',
@@ -343,6 +345,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     };
     if (key == null) return false;
     showSnackBar(context, _text.t(key));
+    return true;
+  }
+
+  /// 身份钥只读时提示并返回 true。附件要在选择和上传之前就拦下。
+  bool _blockedByReadOnly() {
+    if (!_signalService.identityReadOnly) return false;
+    showSnackBar(context, _text.t('identity_read_only'));
     return true;
   }
 
@@ -749,6 +758,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final cleared =
         ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);
     if (cleared || widget.conversationId == null) return;
+    // 只读时不上报，免得清掉另一台设备的未读
+    if (_signalService.identityReadOnly) return;
     _messageService.markConversationRead(widget.conversationId!).then((_) {
       if (mounted) ref.read(conversationsProvider.notifier).refresh();
     });
@@ -806,7 +817,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 上传中不能再选附件（与原附件按钮上传时禁用一致）
     VoidCallback attach(VoidCallback pick) => () {
           Navigator.pop(context);
-          if (_isUploading) return;
+          if (_isUploading || _blockedByReadOnly()) return;
           pick();
         };
 
@@ -1540,7 +1551,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               children: [
                 // 语音录制按钮（最左侧）
                 VoiceRecorderButton(
-                  onTap: () => setState(() => _isRecording = true),
+                  onTap: () {
+                    if (_blockedByReadOnly()) return;
+                    setState(() => _isRecording = true);
+                  },
                 ),
                 const SizedBox(width: 8),
                 // 输入框
@@ -1714,13 +1728,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _startVoiceCall() async {
-    try {
-      _signalService.ensureIdentityWritable();
-    } on IdentityReadOnlyException catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
-      return;
-    }
+    if (_blockedByReadOnly()) return;
     await Navigator.push(
       context,
       MaterialPageRoute(

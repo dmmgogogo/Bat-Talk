@@ -21,7 +21,6 @@ import '../../../services/message_sound_service.dart';
 import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/group_key_distributor.dart';
-import '../../../services/group_service.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
@@ -515,10 +514,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
-  /// 从服务端拉取群密钥并保存到本地（本地已有时跳过）
+  /// 从服务端拉取群密钥并保存到本地（本地已有时跳过）。
+  /// 分发者还没有公钥记录时只在群列表标记，要用户进群后确认，这里不接受。
   Future<void> _tryFetchGroupKey(int groupId) async {
     try {
-      await GroupKeyDistributor(GroupService()).receive(groupId);
+      await GroupKeyDistributor(ref.read(groupServiceProvider)).receive(groupId);
+    } on GroupKeyNeedsTrustException {
+      if (mounted) markGroupKeyNeedsTrust(ref, groupId, true);
     } catch (e) {
       _logger.w('拉取群密钥失败: group=$groupId, err=$e');
     }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
@@ -27,25 +28,28 @@ class _IdentityMismatchScreenState
 
   Future<void> _continue() async {
     final text = AppText(ref.read(appLanguageProvider));
-    final confirmed = await showConfirmDialog(
-      context,
-      text.t('identity_mismatch_continue_title'),
-      text.t('identity_mismatch_continue_body'),
-      confirmText: text.t('confirm'),
-      cancelText: text.t('cancel'),
-    );
-    if (confirmed != true || !mounted) return;
+    // 停留期间不一致可能已被清除，那就不用确认，直接放行
+    if (SignalProtocolService().identityMismatch) {
+      final confirmed = await showConfirmDialog(
+        context,
+        text.t('identity_mismatch_continue_title'),
+        text.t('identity_mismatch_continue_body'),
+        confirmText: text.t('confirm'),
+        cancelText: text.t('cancel'),
+      );
+      if (confirmed != true || !mounted) return;
+    }
 
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
     try {
-      await IdentityKeyGate().archiveMismatchedKey();
-      // 之后本机没有当前钥，询问页期间不连 WS
-      WebSocketService().disconnect();
+      final result = await IdentityKeyGate().archiveMismatchedKey();
+      // 归档后本机没有当前钥，询问页期间不连 WS
+      if (result != KeyGateResult.ready) WebSocketService().disconnect();
       if (!mounted) return;
-      leaveKeyGate(context, KeyGateResult.needsMigrationPrompt);
+      leaveKeyGate(context, result);
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = text.t('identity_mismatch_failed'));

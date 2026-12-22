@@ -6,6 +6,7 @@ import '../models/conversation_model.dart';
 import '../models/message_model.dart';
 import '../services/message_cache_service.dart';
 import '../services/message_service.dart';
+import '../services/signal_protocol_service.dart';
 
 /// 消息服务 Provider
 final messageServiceProvider = Provider((ref) => MessageService());
@@ -91,6 +92,7 @@ class ConversationsNotifier
   }
 
   /// 清除指定会话的未读数（本地 + 通知后端标记已读）。
+  /// 身份钥只读时只清本地：账号在另一台设备上使用，不能把那台的未读清掉。
   /// 返回 false 表示当前列表还没就绪、什么都没做，调用方别报「已标记为已读」。
   bool clearUnread(int contactUserId) {
     final currentState = state;
@@ -108,7 +110,7 @@ class ConversationsNotifier
     state = AsyncValue.data(conversations);
 
     // 通知后端标记该会话所有消息为已读
-    if (conversationId != null) {
+    if (conversationId != null && !SignalProtocolService().identityReadOnly) {
       _messageService.markConversationRead(conversationId!);
     }
     return conversationId != null;

@@ -4,9 +4,13 @@ import 'dart:convert';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/identity_key_record.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
@@ -96,6 +100,60 @@ void mockPlugins() {
   messenger.setMockMessageHandler(
       'dev.flutter.pigeon.in_app_purchase_android.InAppPurchaseApi.startConnection',
       (_) => Completer<ByteData?>().future);
+}
+
+/// 选文件的替身：返回 [path]；[beforeReturn] 模拟选文件期间状态变化。
+class FakeFilePicker extends FilePicker {
+  FakeFilePicker(this.path, {this.beforeReturn});
+  final String path;
+  final Future<void> Function()? beforeReturn;
+  int calls = 0;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = true,
+    int compressionQuality = 30,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    calls++;
+    await beforeReturn?.call();
+    return FilePickerResult([PlatformFile(name: 'a.txt', size: 1, path: path)]);
+  }
+}
+
+/// 切到后台再回来。
+void backgroundAndResume(WidgetTester tester) {
+  for (final state in const [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+}
+
+/// 日志里发往 [path] 的请求数（ApiService 每个请求都记日志）。
+int requestCount(String path) => DebugLogBuffer.instance.entries
+    .where((e) => e.message.contains('请求: ') && e.message.contains(path))
+    .length;
+
+/// 把本机标成「服务器当前的钥不是这把」。
+Future<void> makeReadOnly(int userId) {
+  final signal = SignalProtocolService();
+  return signal.markIdentityMismatch(
+      userId: userId, localFingerprint: signal.localIdentityFingerprint()!);
 }
 
 String legacyCache(Uint8List sessionKey) =>

@@ -19,11 +19,16 @@ import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/auth/identity_mismatch_screen.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
+import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/utils/debug_log_buffer.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +46,17 @@ class _FakeGroups extends GroupService {
   final List<Map<String, dynamic>> uploads = [];
   int version = 0;
   final List<List<int>> invites = [];
+  final List<String> created = [];
+
+  @override
+  Future<int> createGroup(
+      {required String groupName,
+      String? description,
+      String? avatar,
+      bool isPrivate = false}) async {
+    created.add(groupName);
+    return 79;
+  }
 
   Iterable<Object?> get recipients => uploads.map((k) => k['user_id']);
 
@@ -252,6 +268,7 @@ void main() {
     setUp(prepare);
 
     test('还没有包裹：等待；有了就保存', () async {
+      await contacts.refresh(_bob);
       expect(await distributor.receive(_gid), GroupKeyReceipt.waiting);
       groups.myKey = await wrappedBy(bob);
       expect(await distributor.receive(_gid), GroupKeyReceipt.ready);
@@ -272,6 +289,7 @@ void main() {
     });
 
     test('公钥没变但解不开：单独的异常，不保存', () async {
+      await contacts.refresh(_bob);
       groups.myKey = await wrappedBy(mallory);
       await expectLater(distributor.receive(_gid),
           throwsA(isA<GroupKeyUnwrapFailedException>()));
@@ -288,11 +306,108 @@ void main() {
     });
 
     test('把甲群的包裹重放到乙群：拒绝', () async {
+      await contacts.refresh(_bob);
       groups.myKey = await wrappedBy(bob);
       await distributor.receive(_gid);
       await expectLater(distributor.receive(_gid + 1),
           throwsA(isA<GroupKeyReusedException>()));
       expect(await signal.getGroupKey(_gid + 1), isNull);
+    });
+  });
+
+  group('分发者没有公钥记录', () {
+    setUp(prepare);
+
+    Future<GroupKeyOffer> offer() async {
+      try {
+        await distributor.receive(_gid);
+      } on GroupKeyNeedsTrustException catch (e) {
+        return e.offer;
+      }
+      fail('没有要求确认');
+    }
+
+    test('不自动记录、不保存，重复领取也一样；同意后才记录、解开并保存', () async {
+      groups.myKey = await wrappedBy(mallory, from: _fake);
+      final before = keys.toMap();
+      await offer();
+      final o = await offer();
+      expect(keys.toMap(), before);
+      expect((o.distributorUserId, o.distributorKey, o.groupId),
+          (_fake, mallory.key, _gid));
+
+      await distributor.acceptOffer(o);
+      expect(await signal.getGroupKey(_gid), groupKey);
+      expect(contacts.stateOf(_fake).record!.current, mallory.key);
+      expect(contacts.stateOf(_fake).status, ContactKeyStatus.unverified);
+      expect(await distributor.receive(_gid), GroupKeyReceipt.ready);
+    });
+
+    test('底层解包入口同样不做首次记录', () async {
+      final wrapped = await wrappedBy(mallory, from: _fake);
+      await expectLater(
+          signal.decryptGroupKey(
+              encryptedGroupKey: wrapped['encrypted_key'] as String,
+              distributorUserId: _fake),
+          throwsA(isA<GroupKeyDistributorUnknownException>()));
+      expect(contacts.hasRecord(_fake), isFalse);
+      expect(server.calls, 0);
+    });
+
+    test('询问之后服务器换了分发者、包裹和公钥：只认询问时的那一份', () async {
+      groups.myKey = await wrappedBy(bob);
+      final o = await offer();
+      server.current[_bob] = mallory.key.base64;
+      groups.myKey = await wrappedBy(mallory, from: _fake);
+      server.currentCalls.clear();
+      await distributor.acceptOffer(o);
+      expect(contacts.stateOf(_bob).record!.current, bob.key);
+      expect(contacts.hasRecord(_fake), isFalse);
+      expect(await signal.getGroupKey(_gid), groupKey);
+      expect(server.calls, 0);
+    });
+
+    test('询问期间这个人已记下另一把公钥：不接受，记录不变', () async {
+      groups.myKey = await wrappedBy(mallory);
+      server.current[_bob] = mallory.key.base64;
+      final o = await offer();
+      server.current[_bob] = bob.key.base64;
+      await contacts.refresh(_bob);
+      await expectLater(distributor.acceptOffer(o),
+          throwsA(isA<IdentityKeyMismatchException>()));
+      expect(contacts.stateOf(_bob).record!.current, bob.key);
+      expect(await signal.getGroupKey(_gid), isNull);
+    });
+
+    test('与升级前的缓存不一致：进待确认，不接受', () async {
+      groups.myKey = await wrappedBy(mallory, from: _fake);
+      final o = await offer();
+      await sessions.put(legacyKey(uid, _fake),
+          legacyCache(await me.sessionWith(bob.key)));
+      await expectLater(distributor.acceptOffer(o),
+          throwsA(isA<IdentityKeyChangedException>()));
+      expect(contacts.stateOf(_fake).status, ContactKeyStatus.changed);
+      expect(await signal.getGroupKey(_gid), isNull);
+    });
+
+    test('服务器给的公钥解不开包裹：不询问', () async {
+      groups.myKey = await wrappedBy(bob, from: _fake);
+      await expectLater(distributor.receive(_gid),
+          throwsA(isA<GroupKeyUnwrapFailedException>()));
+      expect(contacts.hasRecord(_fake), isFalse);
+    });
+
+    test('询问期间切了账号：不接受，两个账号都不写', () async {
+      groups.myKey = await wrappedBy(mallory, from: _fake);
+      final o = await offer();
+      final other = ++uid;
+      await keys.put('${prefixOf(other)}local_keypair', await bob.storedJson());
+      await signal.initialize(
+          userId: other, deviceId: AppConfig.defaultDeviceId);
+      final before = keys.toMap();
+      await expectLater(distributor.acceptOffer(o),
+          throwsA(isA<IdentityAccountChangedException>()));
+      expect(keys.toMap(), before);
     });
   });
 
@@ -413,6 +528,175 @@ void main() {
       await settle(tester);
       expect(server.calls, 0);
       await close(tester);
+    });
+
+    final untrusted =
+        t.t('group_key_untrusted').replaceAll('{name}', 'User$_fake');
+
+    testWidgets('群聊页：陌生人给的群密钥先询问；暂不就保持没有，信任后才能用',
+        (tester) async {
+      await tester.runAsync(prepare);
+      groups.myKey =
+          await tester.runAsync(() => wrappedBy(mallory, from: _fake));
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      expect(find.text(untrusted), findsOneWidget);
+
+      await tester.tap(find.text(untrusted));
+      await settle(tester);
+      await tester.tap(find.text(t.t('group_key_trust_later')));
+      await settle(tester);
+      expect(contacts.hasRecord(_fake), isFalse);
+      expect(await signal.getGroupKey(_gid), isNull);
+
+      await tester.tap(find.text(untrusted));
+      await settle(tester);
+      // 弹窗打开后服务器换人、换钥，页面也重新领取了一次：仍按弹窗里的那份
+      groups.myKey = await tester.runAsync(() => wrappedBy(bob));
+      server.current[_fake] = bob.key.base64;
+      channel.incoming.add(jsonEncode({
+        'type': WsMessageType.groupKeyDistributed,
+        'timestamp': 1,
+        'metadata': {'group_id': _gid},
+      }));
+      await settle(tester);
+      await tester.tap(find.text(t.t('group_key_trust')));
+      await settle(tester);
+      expect(contacts.stateOf(_fake).record!.current, mallory.key);
+      expect(contacts.hasRecord(_bob), isFalse);
+      expect(await signal.getGroupKey(_gid), groupKey);
+      expect(find.text(untrusted), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('首页：陌生人给的群密钥只在群列表标记，不接受', (tester) async {
+      await tester.runAsync(prepare);
+      groups.myKey =
+          await tester.runAsync(() => wrappedBy(mallory, from: _fake));
+      await connect(tester);
+      await show(tester, const HomeScreen());
+      expect(find.byIcon(Icons.key_off, skipOffstage: false), findsNothing);
+      channel.incoming.add(jsonEncode({
+        'type': WsMessageType.groupKeyDistributed,
+        'timestamp': 1,
+        'metadata': {'group_id': _gid},
+      }));
+      await settle(tester);
+      expect(find.byIcon(Icons.key_off, skipOffstage: false), findsOneWidget);
+      expect(contacts.hasRecord(_fake), isFalse);
+      expect(await signal.getGroupKey(_gid), isNull);
+      await close(tester);
+    });
+
+    group('只读', () {
+      testWidgets('群聊页：不上报已读，附件、语音在入口拦下；平时会上报',
+          (tester) async {
+        for (final readOnly in [false, true]) {
+          await tester.runAsync(prepare);
+          await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
+          if (readOnly) await tester.runAsync(() => makeReadOnly(uid));
+          DebugLogBuffer.instance.clear();
+          await show(tester, const GroupChatScreen(groupId: _gid));
+          expect(requestCount('/groups/messages/mark-all-read'), readOnly ? 0 : 1);
+          if (readOnly) {
+            await tester.tap(find.byIcon(Icons.add_rounded));
+            await tester.pump(const Duration(milliseconds: 500));
+            expect(find.text(t.t('attach_file')), findsNothing);
+            expect(find.text(t.t('identity_read_only')), findsOneWidget);
+            await tester.tap(find.byType(VoiceRecorderButton));
+            await tester.pump();
+            expect(find.byType(VoiceRecordingPanel), findsNothing);
+          }
+          await close(tester);
+        }
+      });
+
+      testWidgets('群聊页：选文件期间变成只读，不上传；平时会上传',
+          (tester) async {
+        final file = (await tester.runAsync(() async {
+          final dir = await Directory.systemTemp.createTemp('pick');
+          return File('${dir.path}/a.txt').writeAsString('x');
+        }))!;
+        for (final readOnly in [false, true]) {
+          await tester.runAsync(prepare);
+          await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
+          FilePicker.platform =
+              FakeFilePicker(file.path, beforeReturn: () async {
+            // 不走写入锁：在假时钟里排过队，之后的用例会一直等它
+            if (readOnly) {
+              await keys.put('${prefixOf(uid)}identity_mismatch', true);
+            }
+          });
+          DebugLogBuffer.instance.clear();
+          await show(tester, const GroupChatScreen(groupId: _gid));
+          await tester.tap(find.byIcon(Icons.add_rounded));
+          await settle(tester);
+          await tester.tap(find.text(t.t('attach_file')));
+          await settle(tester);
+          expect(requestCount('/messages/upload'), readOnly ? 0 : 1);
+          await close(tester);
+        }
+      });
+
+      for (final readOnly in [true, false]) {
+        testWidgets(readOnly ? '建群：请求发出之前就拦下' : '建群：平时能建', (tester) async {
+          await tester.runAsync(prepare);
+          if (readOnly) await tester.runAsync(() => makeReadOnly(uid));
+          await show(
+              tester,
+              Builder(
+                  builder: (context) => TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                                builder: (_) => const CreateGroupScreen())),
+                        child: const Text('open'),
+                      )));
+          await tester.tap(find.text('open'));
+          await settle(tester);
+          await tester.enterText(find.byType(TextFormField).first, 'G');
+          await tester.tap(find.byIcon(Icons.check));
+          await settle(tester);
+          expect(groups.created, readOnly ? isEmpty : ['G']);
+          expect(find.text(t.t('identity_read_only')),
+              readOnly ? findsOneWidget : findsNothing);
+          await close(tester);
+        });
+      }
+
+      testWidgets('邀请：请求发出之前就拦下', (tester) async {
+        await tester.runAsync(prepare);
+        await tester.runAsync(
+            () => signal.saveGroupKey(78, Uint8List(32)..[0] = 9, 1));
+        await tester.runAsync(() => makeReadOnly(uid));
+        await show(tester, const InviteFriendsScreen(groupId: 78));
+        await tester.tap(find.text('Carol'));
+        await tester.pump();
+        await tester.tap(find.byIcon(Icons.check));
+        await settle(tester);
+        expect(groups.invites, isEmpty);
+        expect(find.text(t.t('identity_read_only')), findsOneWidget);
+        await close(tester);
+      });
+
+      testWidgets('首页：显示提示条，回前台不连 WebSocket，点提示条进说明页',
+          (tester) async {
+        await tester.runAsync(prepare);
+        await tester.runAsync(() => makeReadOnly(uid));
+        var connects = 0;
+        final ws = WebSocketService()..resetForTest();
+        ws.channelFactory = (_) {
+          connects++;
+          return _Channel();
+        };
+        await show(tester, const HomeScreen());
+        backgroundAndResume(tester);
+        await settle(tester);
+        expect(connects, 0);
+        await tester.tap(find.text(t.t('identity_mismatch_banner')));
+        await settle(tester);
+        expect(find.byType(IdentityMismatchScreen), findsOneWidget);
+        await close(tester);
+      });
     });
 
     testWidgets('新成员没有密钥时显示等待提示', (tester) async {

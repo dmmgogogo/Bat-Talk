@@ -249,6 +249,37 @@ void main() {
     expect(signal.localIdentityFingerprint(), fp);
   });
 
+  group('真实登出', () {
+    late AuthService auth;
+    setUp(() async {
+      respond = (_, __, ___) => {'code': 200, 'data': {'success': true}};
+      auth = AuthService()..debugIsMobile = true;
+      await signal.generateIdentityKey(
+          userId: 42, expectedFingerprint: '', reset: false);
+      await signal.confirmIdentityKeyOnServer(
+          userId: 42, localFingerprint: signal.localIdentityFingerprint()!);
+    });
+    tearDown(() => auth.debugIsMobile = null);
+    bool deactivated() => requests.any((r) => r.path.contains('/deactivate'));
+    bool loggedOut() => requests.any((r) => r.path == '/auth/logout');
+
+    test('平时停用设备', () async {
+      await auth.logout();
+      expect((deactivated(), loggedOut()), (true, true));
+    });
+
+    test('只读时不停用设备（会停掉另一台的推送），凭据照样作废，密钥和标记保留',
+        () async {
+      final fp = signal.localIdentityFingerprint()!;
+      await signal.markIdentityMismatch(userId: 42, localFingerprint: fp);
+      await auth.logout();
+      expect((deactivated(), loggedOut()), (false, true));
+      expect(user.get('token'), isNull);
+      expect(signal.localIdentityFingerprint(), fp);
+      expect(signal.identityMismatch, isTrue);
+    });
+  });
+
   test('离线冷启动放行后，第一次连上 WebSocket 就会比对出不一致', () async {
     var online = false;
     respond = (path, _, __) {

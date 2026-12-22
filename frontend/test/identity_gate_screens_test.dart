@@ -91,6 +91,36 @@ void main() {
     });
   }
 
+  testWidgets('说明页停留期间不一致已清除：点继续不再确认、不报错，直接进首页',
+      (tester) async {
+    final signal = SignalProtocolService();
+    await tester.runAsync(() async {
+      await settings.put('app_language', 'zh');
+      await signal.generateIdentityKey(
+          userId: 8001, expectedFingerprint: '', reset: false);
+      await signal.confirmIdentityKeyOnServer(
+          userId: 8001, localFingerprint: signal.localIdentityFingerprint()!);
+    });
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        home: const IdentityMismatchScreen(),
+        routes: {'/home': (_) => const Text('HOME')},
+      ),
+    ));
+    await tester.tap(find.widgetWithText(ElevatedButton, '继续'));
+    for (var i = 0; i < 20 && find.text('HOME').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('HOME'), findsOneWidget);
+    expect(signal.hasIdentityKey(), isTrue);
+    await tester.runAsync(() => Hive.box(AppConfig.keysBox).clear());
+    await signal.initialize(
+        userId: 8001, deviceId: AppConfig.defaultDeviceId);
+    await drain(tester);
+  });
+
   testWidgets('没有登录密码：不显示密码框，引导先设密码', (tester) async {
     await tester.runAsync(() => settings.put('app_language', 'zh'));
     await tester.runAsync(() => user.put('has_password', false));

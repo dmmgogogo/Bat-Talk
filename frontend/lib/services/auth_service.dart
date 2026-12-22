@@ -86,6 +86,10 @@ class AuthService {
   /// （它拿不到登出前的 session），所以用一个显式标志。
   bool _loggingOut = false;
 
+  /// 测试缝：测试机不是手机，停用设备的分支平时走不到。
+  @visibleForTesting
+  bool? debugIsMobile;
+
   /// 订阅原生侧 token 刷新事件，自动上报后端
   /// 直接使用事件中的 token 注册，不重新请求权限（避免 iOS 死循环）
   void _subscribeTokenRefresh() {
@@ -392,8 +396,8 @@ class AuthService {
         // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
         if (deactivateDevice &&
             !_signalService.identityReadOnly &&
-            !kIsWeb &&
-            (Platform.isIOS || Platform.isAndroid)) {
+            (debugIsMobile ??
+                (!kIsWeb && (Platform.isIOS || Platform.isAndroid)))) {
           try {
             // 登出不能为了停用设备把人卡住：Dio 默认 connect/receive 各 30 秒，
             // 碰上 401 续期重试链路最坏要两三分钟，而两个调用点都没有 loading 遮罩。

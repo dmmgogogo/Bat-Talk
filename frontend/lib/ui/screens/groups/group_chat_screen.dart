@@ -21,6 +21,7 @@ import '../../../models/sticker.dart';
 import '../../../providers/group_provider.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import '../../../services/auth_service.dart';
+import '../../../services/e2ee/e2ee_exceptions.dart';
 import '../../../services/group_key_distributor.dart';
 import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
@@ -28,6 +29,7 @@ import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../utils/attachment_name.dart';
+import '../../contact_key_text.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
 import '../../i18n/app_language_provider.dart';
@@ -61,6 +63,9 @@ enum _GroupKeyIssue {
 
   /// 分发者的公钥有未确认的变更，核对后可以重试
   distributorChanged,
+
+  /// 分发者还没有公钥记录，要用户决定是否信任
+  distributorUntrusted,
 }
 
 class GroupChatScreen extends ConsumerStatefulWidget {
@@ -95,6 +100,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isLoadingGroupKeys = true;
   _GroupKeyIssue? _groupKeyIssue;
   int? _changedDistributorId;
+  GroupKeyOffer? _groupKeyOffer;
   StreamSubscription<int>? _contactKeySubscription;
 
   /// 在等群密钥、而且本机可以分发给他们的成员（见待确认成员页）
@@ -117,7 +123,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
       ref.read(groupListProvider.notifier).clearUnreadCount(widget.groupId);
     });
-    GroupService().markAllGroupMessagesRead(widget.groupId);
+    // 只读时不上报，免得清掉另一台设备的未读
+    if (!_cryptoService.identityReadOnly) {
+      GroupService().markAllGroupMessagesRead(widget.groupId);
+    }
     _loadGroupKey().then((_) => _checkWaitingMembers());
     // 用户核对了分发者的新公钥后，重新领取群密钥
     _contactKeySubscription =
@@ -144,6 +153,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     if (mounted) setState(() => _isLoadingGroupKeys = true);
     _GroupKeyIssue? issue;
     int? changedDistributorId;
+    GroupKeyOffer? offer;
     try {
       final receipt = await GroupKeyDistributor(ref.read(groupServiceProvider))
           .receive(widget.groupId);
@@ -156,13 +166,18 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     } on GroupKeyDistributorChangedException catch (e) {
       issue = _GroupKeyIssue.distributorChanged;
       changedDistributorId = e.distributorUserId;
+    } on GroupKeyNeedsTrustException catch (e) {
+      issue = _GroupKeyIssue.distributorUntrusted;
+      offer = e.offer;
     } catch (e) {
       debugPrint('加载群密钥失败: $e');
       issue = _GroupKeyIssue.unavailable;
     } finally {
       // 无论成功失败都结束加载状态，避免永久 loading
       _changedDistributorId = changedDistributorId;
+      _groupKeyOffer = offer;
       if (mounted) {
+        markGroupKeyNeedsTrust(ref, widget.groupId, offer != null);
         setState(() {
           _isLoadingGroupKeys = false;
           _groupKeyIssue = issue;
@@ -546,6 +561,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
+    if (_blockedByReadOnly()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -591,6 +607,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
+    if (_blockedByReadOnly()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -636,6 +653,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult result) async {
+    if (_blockedByReadOnly()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -700,7 +718,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   // ============= 附件选择 =============
 
+  /// 身份钥只读时提示并返回 true。附件要在选择和上传之前就拦下。
+  bool _blockedByReadOnly() {
+    if (!_cryptoService.identityReadOnly) return false;
+    showSnackBar(context, _text.t('identity_read_only'));
+    return true;
+  }
+
   void _showAttachmentMenu() {
+    if (_blockedByReadOnly()) return;
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -1417,6 +1443,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           // 解不开别人发给我的包裹时重试无用，不给点
           _GroupKeyIssue.wrongIdentity => null,
           _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
+          _GroupKeyIssue.distributorUntrusted => _askTrustDistributor,
           _ => _loadGroupKey,
         },
         child: Row(
@@ -1437,7 +1464,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
                   _GroupKeyIssue.distributorChanged =>
                     'group_key_distributor_changed',
-                }),
+                  _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
+                }).replaceAll('{name}',
+                    _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
                 style: TextStyle(color: color, fontSize: 13),
               ),
             ),
@@ -1450,14 +1479,47 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   void _openDistributorSecurity() {
     final id = _changedDistributorId;
     if (id == null) return;
-    var name = '$id';
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) =>
+          ContactSecurityScreen(contactId: id, contactName: _memberName(id)),
+    ));
+  }
+
+  /// 成员的显示名，不在名单里时用编号。
+  String _memberName(int userId) {
     for (final m in ref.read(groupMembersProvider(widget.groupId)).valueOrNull ??
         const <GroupMember>[]) {
-      if (m.userId == id) name = m.displayName;
+      if (m.userId == userId) return m.displayName;
     }
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ContactSecurityScreen(contactId: id, contactName: name),
-    ));
+    return '$userId';
+  }
+
+  /// 没有公钥记录的人给了群密钥：问用户是否信任。同意时只用弹窗打开那一刻的 [offer]，
+  /// 期间服务器换人、换钥都不影响；不同意就保持没有密钥，提示仍在，可以再点。
+  Future<void> _askTrustDistributor() async {
+    final offer = _groupKeyOffer;
+    if (offer == null) return;
+    final text = _text;
+    final confirmed = await showConfirmDialog(
+      context,
+      text.t('group_key_trust_title'),
+      text
+          .t('group_key_trust_body')
+          .replaceAll('{name}', _memberName(offer.distributorUserId))
+          .replaceAll('{id}', '${offer.distributorUserId}'),
+      confirmText: text.t('group_key_trust'),
+      cancelText: text.t('group_key_trust_later'),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await GroupKeyDistributor(ref.read(groupServiceProvider))
+          .acceptOffer(offer);
+    } on IdentityKeyMismatchException {
+      if (mounted) showSnackBar(context, text.t('group_key_trust_stale'));
+    } catch (e) {
+      if (mounted) showSnackBar(context, sendErrorText(e, text));
+    }
+    if (mounted) await _loadGroupKey();
   }
 
   /// 输入区域（与私聊同款）
@@ -1500,7 +1562,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               children: [
                 // 语音录制按钮（最左侧）
                 VoiceRecorderButton(
-                  onTap: () => setState(() => _isRecording = true),
+                  onTap: () {
+                    if (_blockedByReadOnly()) return;
+                    setState(() => _isRecording = true);
+                  },
                 ),
                 const SizedBox(width: 8),
                 Expanded(

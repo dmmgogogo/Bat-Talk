@@ -70,6 +70,16 @@ class GroupKeyDistributorChangedException implements Exception {
   String toString() => 'Distributor identity key changed';
 }
 
+/// 群密钥的分发者还没有公钥记录：不能自动记录和接受，要用户先确认。
+class GroupKeyDistributorUnknownException implements Exception {
+  final int distributorUserId;
+
+  const GroupKeyDistributorUnknownException(this.distributorUserId);
+
+  @override
+  String toString() => 'Distributor has no recorded identity key';
+}
+
 /// 收到的群密钥与本机另一个群的相同：多半是把甲群的包裹重放到了乙群，拒绝保存。
 class GroupKeyReusedException implements Exception {
   const GroupKeyReusedException();
@@ -402,26 +412,37 @@ class SignalProtocolService {
   /// 只接受分发者已记录的公钥（当前或历史）能解开的包裹。解不开时核对一次分发者的公钥：
   /// 有变更抛 [GroupKeyDistributorChangedException]，等用户确认，不会用新公钥去解；
   /// 没有变更抛 [GroupKeyUnwrapFailedException]。
+  /// 分发者还没有公钥记录时抛 [GroupKeyDistributorUnknownException]，不做首次记录。
   Future<Uint8List> decryptGroupKey({
     required String encryptedGroupKey,
     required int distributorUserId,
   }) async {
-    final wrapped = _LegacyMessage.parse(encryptedGroupKey);
+    await loadKeyPair(); // 本机无钥时先报无钥
+    if (!contactKeys.hasRecord(distributorUserId)) {
+      throw GroupKeyDistributorUnknownException(distributorUserId);
+    }
     final sessions = await contactKeys.recordedSessions(distributorUserId);
     for (final session in sessions) {
-      final text = _tryDecrypt(session.sessionKey, wrapped);
-      if (text == null) continue;
-      final groupKey = base64Decode(text);
-      if (groupKey.length != 32) {
-        throw const E2eeMalformedException('群密钥长度不对');
-      }
-      return groupKey;
+      final groupKey = unwrapGroupKey(encryptedGroupKey, session);
+      if (groupKey != null) return groupKey;
     }
     _logger.w('群密钥包裹解不开: distributor=$distributorUserId');
     final state = await contactKeys.refresh(distributorUserId);
     throw state.blocked
         ? GroupKeyDistributorChangedException(distributorUserId)
         : const GroupKeyUnwrapFailedException();
+  }
+
+  /// 用指定的会话解群密钥包裹，解不开返回 null。
+  Uint8List? unwrapGroupKey(String encryptedGroupKey, ContactSession session) {
+    final text = _tryDecrypt(
+        session.sessionKey, _LegacyMessage.parse(encryptedGroupKey));
+    if (text == null) return null;
+    final groupKey = base64Decode(text);
+    if (groupKey.length != 32) {
+      throw const E2eeMalformedException('群密钥长度不对');
+    }
+    return groupKey;
   }
 
   /// 使用群密钥加密消息（AES-256-GCM）

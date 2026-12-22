@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import '../models/group_model.dart';
 import '../utils/debug_log_buffer.dart';
 import 'contact_key_service.dart';
+import 'e2ee/identity_key_record.dart';
 import 'group_service.dart';
 import 'signal_protocol_service.dart';
 
@@ -39,6 +42,39 @@ enum GroupKeyReceipt {
 
   /// 服务器上还没有给我的包裹：等群主、管理员或认识我的成员确认。
   waiting,
+}
+
+/// 没有公钥记录的人给的群密钥，等用户决定是否信任。
+///
+/// 内容在询问时就定下来：同意时只用这里的分发者、公钥和包裹，不再向服务器取，
+/// 服务器在询问期间换人或换钥都不起作用。
+class GroupKeyOffer {
+  /// 询问时登录的账号。
+  final int userId;
+  final int groupId;
+  final int distributorUserId;
+  final IdentityPublicKey distributorKey;
+  final String encryptedGroupKey;
+  final int keyVersion;
+
+  const GroupKeyOffer({
+    required this.userId,
+    required this.groupId,
+    required this.distributorUserId,
+    required this.distributorKey,
+    required this.encryptedGroupKey,
+    required this.keyVersion,
+  });
+}
+
+/// 领取到的群密钥要用户先确认是否信任分发者。
+class GroupKeyNeedsTrustException implements Exception {
+  final GroupKeyOffer offer;
+
+  const GroupKeyNeedsTrustException(this.offer);
+
+  @override
+  String toString() => 'Group key distributor is not trusted yet';
 }
 
 /// 群密钥的分发和领取。所有分发都经过这里，而且只在用户主动选择后调用，
@@ -96,19 +132,61 @@ class GroupKeyDistributor {
   ///
   /// 解不开抛 [GroupKeyUnwrapFailedException] 或 [GroupKeyDistributorChangedException]，
   /// 与其他群的密钥相同抛 [GroupKeyReusedException]。
+  /// 分发者还没有公钥记录时抛 [GroupKeyNeedsTrustException]，什么都不记录、不保存。
   Future<GroupKeyReceipt> receive(int groupId) async {
     if (await _signal.currentGroupKey(groupId) != null) {
       return GroupKeyReceipt.ready;
     }
     final data = await _groups.fetchGroupKey(groupId);
     if (data == null) return GroupKeyReceipt.waiting;
-    final groupKey = await _signal.decryptGroupKey(
-      encryptedGroupKey: data['encrypted_key'] as String,
-      distributorUserId: (data['distributor_user_id'] as num).toInt(),
-    );
-    await _signal.saveGroupKey(
-        groupId, groupKey, (data['key_version'] as num).toInt());
+    final encryptedGroupKey = data['encrypted_key'] as String;
+    final distributorUserId = (data['distributor_user_id'] as num).toInt();
+    final keyVersion = (data['key_version'] as num).toInt();
+    final Uint8List groupKey;
+    try {
+      groupKey = await _signal.decryptGroupKey(
+        encryptedGroupKey: encryptedGroupKey,
+        distributorUserId: distributorUserId,
+      );
+    } on GroupKeyDistributorUnknownException {
+      final userId = _signal.currentUserId!;
+      final session =
+          await _signal.contactKeys.previewFirstKey(distributorUserId);
+      // 用这把公钥解不开就不用问了
+      if (_signal.unwrapGroupKey(encryptedGroupKey, session) == null) {
+        throw const GroupKeyUnwrapFailedException();
+      }
+      throw GroupKeyNeedsTrustException(GroupKeyOffer(
+        userId: userId,
+        groupId: groupId,
+        distributorUserId: distributorUserId,
+        distributorKey: session.contactKey,
+        encryptedGroupKey: encryptedGroupKey,
+        keyVersion: keyVersion,
+      ));
+    }
+    await _signal.saveGroupKey(groupId, groupKey, keyVersion);
     return GroupKeyReceipt.ready;
+  }
+
+  /// 用户同意信任 [offer] 的分发者：记录询问时的那把公钥，解开询问时的那份包裹并保存。
+  ///
+  /// 期间切换了账号抛 [IdentityAccountChangedException]；分发者有了不同的公钥记录时
+  /// 抛 [IdentityKeyMismatchException] 或 [IdentityKeyChangedException]，都不保存群密钥。
+  Future<void> acceptOffer(GroupKeyOffer offer) async {
+    if (_signal.currentUserId != offer.userId) {
+      throw const IdentityAccountChangedException();
+    }
+    await _signal.contactKeys.trustFirstKey(offer.distributorUserId,
+        shownKey: offer.distributorKey);
+    final groupKey = await _signal.decryptGroupKey(
+      encryptedGroupKey: offer.encryptedGroupKey,
+      distributorUserId: offer.distributorUserId,
+    );
+    if (_signal.currentUserId != offer.userId) {
+      throw const IdentityAccountChangedException();
+    }
+    await _signal.saveGroupKey(offer.groupId, groupKey, offer.keyVersion);
   }
 
   /// 还没有群密钥的成员 ID。名单来自服务器，只用来显示，不能据此直接分发。

@@ -1,22 +1,31 @@
 // 安全码页和聊天页的界面：人工核对、变更确认、阻断横幅、未确认密钥的消息。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/friend_model.dart';
 import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/providers/auth_provider.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/safety_number.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
+import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/utils/debug_log_buffer.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +37,25 @@ import 'contact_key_test_helpers.dart';
 class _NoFriends extends FriendService {
   @override
   Future<List<Friend>> getFriendList() async => [];
+}
+
+class _Conversations extends ConversationsNotifier {
+  _Conversations() : super(MessageService());
+
+  @override
+  Future<List<Conversation>> fetchConversations() async => [
+        Conversation(
+          id: 55,
+          contactUserId: 900,
+          contactUsername: 'bob',
+          contactDisplayName: 'Bob',
+          contactAvatar: null,
+          lastMessage: '',
+          lastMessageType: 1,
+          lastActiveAt: 1,
+          unreadCount: 3,
+        ),
+      ];
 }
 
 void main() {
@@ -232,6 +260,104 @@ void main() {
     await settle(tester);
     expect(find.byType(ContactSecurityScreen), findsOneWidget);
     await close(tester);
+  });
+
+  group('只读', () {
+    const readPath = '/messages/conversation-read';
+
+    testWidgets('进聊天页和回前台：不上报已读、不连 WebSocket；平时会',
+        (tester) async {
+      var connects = 0;
+      final ws = WebSocketService()..resetForTest();
+      ws.channelFactory = (_) {
+        connects++;
+        throw Exception('no network');
+      };
+      addTearDown(ws.resetForTest);
+      String seg(Object m) => base64Url.encode(utf8.encode(jsonEncode(m)));
+      await tester.runAsync(() => Hive.box(AppConfig.userBox).put(
+          'token', '${seg({'a': 1})}.${seg({'exp': 9999999999})}.signature'));
+      addTearDown(() => Hive.box(AppConfig.userBox).delete('token'));
+      for (final readOnly in [false, true]) {
+        await prepare(tester);
+        if (readOnly) await tester.runAsync(() => makeReadOnly(uid));
+        DebugLogBuffer.instance.clear();
+        connects = 0;
+        await show(tester, chat);
+        backgroundAndResume(tester);
+        await settle(tester);
+        expect(requestCount(readPath), readOnly ? 0 : greaterThan(0));
+        expect(connects, readOnly ? 0 : greaterThan(0));
+        ws.disconnect();
+        await close(tester);
+      }
+    });
+
+    testWidgets('清未读：只清本地，不上报', (tester) async {
+      for (final readOnly in [false, true]) {
+        await prepare(tester);
+        if (readOnly) await tester.runAsync(() => makeReadOnly(uid));
+        DebugLogBuffer.instance.clear();
+        final list = _Conversations();
+        await settle(tester);
+        expect(list.clearUnread(bobId), isTrue);
+        expect(list.state.value!.single.unreadCount, 0);
+        await settle(tester);
+        expect(requestCount(readPath), readOnly ? 0 : 1);
+        list.dispose();
+      }
+      await close(tester);
+    });
+
+    testWidgets('附件、语音、拨号都在入口拦下', (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() => makeReadOnly(uid));
+      final picker = FakeFilePicker('/nonexistent');
+      FilePicker.platform = picker;
+      await show(tester, chat);
+      for (final entry in ['take_photo', 'pick_from_gallery', 'attach_file',
+          'voice_call']) {
+        await tester.tap(find.byIcon(Icons.add_rounded));
+        await settle(tester);
+        await tester.tap(find.text(t.t(entry)));
+        await settle(tester);
+        expect(find.text(t.t('identity_read_only')), findsOneWidget,
+            reason: entry);
+        await tester.pump(const Duration(seconds: 3));
+        await settle(tester);
+      }
+      expect(find.byType(CallScreen), findsNothing);
+      expect(picker.calls, 0);
+      await tester.tap(find.byType(VoiceRecorderButton));
+      await tester.pump();
+      expect(find.byType(VoiceRecordingPanel), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('选文件期间变成只读：不上传；平时会上传', (tester) async {
+      final file = (await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('pick');
+        return File('${dir.path}/a.txt').writeAsString('x');
+      }))!;
+      for (final readOnly in [false, true]) {
+        await prepare(tester);
+        FilePicker.platform = FakeFilePicker(file.path,
+            beforeReturn: () async {
+          // 不走写入锁：在假时钟里排过队，之后的用例会一直等它
+            if (readOnly) {
+              await keys.put('${prefixOf(uid)}identity_mismatch', true);
+            }
+        });
+        DebugLogBuffer.instance.clear();
+        await show(tester, chat);
+        await tester.tap(find.byIcon(Icons.add_rounded));
+        await settle(tester);
+        await tester.tap(find.text(t.t('attach_file')));
+        await settle(tester);
+        expect(requestCount('/messages/upload'), readOnly ? 0 : 1);
+        await close(tester);
+      }
+    });
   });
 
   testWidgets('未确认密钥的消息：先占位，主动查看后一直标注，不落盘；确认后标注消失',

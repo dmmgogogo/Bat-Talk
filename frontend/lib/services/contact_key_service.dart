@@ -233,7 +233,39 @@ class ContactKeyService {
     return _session(local, key);
   }
 
+  /// 对方还没有记录时，取服务器给的公钥供界面显示。不写入记录，用户确认后再调
+  /// [trustFirstKey]。
+  Future<ContactSession> previewFirstKey(int contactUserId) async {
+    final local = await _local();
+    final key = IdentityPublicKey.fromBase64(
+        await source.currentIdentityKey(contactUserId));
+    return _session(local, key);
+  }
+
   // ============= 记录 =============
+
+  /// 用户同意信任一个还没有记录的人。[shownKey] 是询问时用的那把公钥，不再联网取，
+  /// 服务器在询问期间换钥不起作用。
+  ///
+  /// 期间已经有了记录、且当前钥不是 [shownKey]，抛 [IdentityKeyMismatchException]；
+  /// 与升级前的缓存不一致时记为待确认，抛 [IdentityKeyChangedException]。
+  Future<void> trustFirstKey(int contactUserId,
+      {required IdentityPublicKey shownKey}) async {
+    final local = await _local();
+    final session = await _session(local, shownKey);
+    await _serialized(local, () async {
+      final existing = _read(local.prefix, contactUserId);
+      if (existing != null) {
+        if (existing.requireUsableKey() == shownKey) return;
+        throw const IdentityKeyMismatchException('公钥记录已经变化');
+      }
+      final (record, _) = observeIdentityKey(null, shownKey,
+          conflictsWithLegacyCache: _conflictsWithLegacyCache(
+              local.prefix, contactUserId, session.sessionKey));
+      await _write(local, contactUserId, record);
+      record.requireUsableKey();
+    });
+  }
 
   /// 是否已有记录（损坏的也算有）。
   bool hasRecord(int contactUserId) =>

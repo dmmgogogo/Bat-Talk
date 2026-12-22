@@ -16,6 +16,7 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/swipe_action_row.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/group_service.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../config/app_config.dart';
 
 class GroupsScreen extends ConsumerStatefulWidget {
@@ -221,6 +222,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             const SizedBox(width: 4),
             Icon(Icons.push_pin, size: 15, color: theme.colorScheme.primary),
           ],
+          if (ref.watch(groupKeyNeedsTrustProvider).contains(group.id)) ...[
+            const SizedBox(width: 4),
+            Tooltip(
+              message: text.t('group_key_needs_trust'),
+              child: Icon(Icons.key_off,
+                  size: 16, color: theme.colorScheme.error),
+            ),
+          ],
           if (muted) ...[
             const SizedBox(width: 4),
             Icon(Icons.volume_off,
@@ -397,6 +406,16 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         const SizedBox(width: 6),
                         Icon(Icons.push_pin, size: 13, color: cs.primary),
                       ],
+                      if (ref
+                          .watch(groupKeyNeedsTrustProvider)
+                          .contains(group.id)) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: text.t('group_key_needs_trust'),
+                          child:
+                              Icon(Icons.key_off, size: 14, color: cs.error),
+                        ),
+                      ],
                       if (muted) ...[
                         const SizedBox(width: 6),
                         Icon(Icons.volume_off,
@@ -536,9 +555,12 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       ref.read(groupUnreadProvider.notifier).clear(group.id);
       ref.read(groupListProvider.notifier).clearUnreadCount(group.id);
       // 服务端未读也清掉，否则下次刷新列表未读又回来
-      GroupService().markAllGroupMessagesRead(group.id).catchError((e) {
-        debugPrint('清除记录后标记群消息已读失败: $e');
-      });
+      // （只读时不上报，免得清掉另一台设备的未读）
+      if (!SignalProtocolService().identityReadOnly) {
+        GroupService().markAllGroupMessagesRead(group.id).catchError((e) {
+          debugPrint('清除记录后标记群消息已读失败: $e');
+        });
+      }
       if (!mounted) return;
       Navigator.pop(context); // 关掉 loading
       showSnackBar(context, text.t('group_history_cleared'));

@@ -60,6 +60,22 @@ final groupMuteProvider =
   return LocalGroupSetNotifier('muted_groups');
 });
 
+/// 收到了群密钥、但还要用户决定是否信任分发者的群。只在内存里，用来在群列表上标记；
+/// autoDispose 让换账号后清空。
+final groupKeyNeedsTrustProvider =
+    StateProvider.autoDispose<Set<int>>((ref) => const {});
+
+/// 更新 [groupKeyNeedsTrustProvider]。
+void markGroupKeyNeedsTrust(WidgetRef ref, int groupId, bool needsTrust) {
+  final notifier = ref.read(groupKeyNeedsTrustProvider.notifier);
+  if (notifier.state.contains(groupId) == needsTrust) return;
+  notifier.state = {
+    for (final id in notifier.state)
+      if (id != groupId) id,
+    if (needsTrust) groupId,
+  };
+}
+
 /// 本机置顶的群（只在这台手机生效），群列表里排在最上面。
 final groupPinProvider =
     StateNotifierProvider.autoDispose<LocalGroupSetNotifier, Set<int>>((ref) {
