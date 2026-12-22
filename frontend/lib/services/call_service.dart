@@ -1405,6 +1405,36 @@ class CallService {
     return pc;
   }
 
+  /// 通话中当前的音量 0～1，取自己和对方里较大的那个；没接通或取不到返回 null。
+  /// 只给通话页画波形用。
+  Future<double?> readAudioLevel() async {
+    final pc = _peerConnection;
+    if (pc == null || _state != CallState.connected) return null;
+    try {
+      return audioLevelFromStats(await pc.getStats(), muted: _isMuted);
+    } catch (_) {
+      return null; // 正在挂断时连接可能已关闭
+    }
+  }
+
+  /// 从 WebRTC 统计里取音量。media-source 是麦克风采到的（静音时不算），
+  /// inbound-rtp 是对方的声音。
+  @visibleForTesting
+  static double? audioLevelFromStats(List<StatsReport> stats,
+      {required bool muted}) {
+    double? level;
+    for (final report in stats) {
+      if (report.type != 'inbound-rtp' &&
+          (report.type != 'media-source' || muted)) {
+        continue;
+      }
+      final raw = report.values['audioLevel'];
+      final value = raw is num ? raw.toDouble() : double.tryParse('$raw');
+      if (value != null && (level == null || value > level)) level = value;
+    }
+    return level;
+  }
+
   Future<void> _logSelectedCandidatePair() async {
     try {
       final pc = _peerConnection;

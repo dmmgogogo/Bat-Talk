@@ -11,7 +11,6 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
-import '../../widgets/sonar/safety_waveform.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import 'call_screen.dart';
 import 'call_security_view.dart';
@@ -503,15 +502,6 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
               Text(
                 text.t('call_incoming'),
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-              ),
-              const SizedBox(height: 18),
-              // 身份波形
-              SafetyWaveform(
-                seed: seed,
-                color: cs.primary.withValues(alpha: 0.7),
-                height: 30,
-                strokeWidth: 1.4,
-                samples: 40,
               ),
               const SizedBox(height: 22),
               // 拒绝 / 接听

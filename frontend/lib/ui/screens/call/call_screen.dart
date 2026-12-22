@@ -15,8 +15,8 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
-import '../../widgets/sonar/safety_waveform.dart';
 import 'call_security_view.dart';
+import 'call_voice_wave.dart';
 
 /// 语音通话界面
 class CallScreen extends ConsumerStatefulWidget {
@@ -458,7 +458,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
 
   // ==================== 声呐皮肤 ====================
 
-  /// 声呐皮肤下的通话页：端到端直连提示 + 声呐环头像 + 计时 + 身份波形 + 控制。
+  /// 声呐皮肤下的通话页：端到端直连提示 + 声呐环头像 + 计时 + 音量波形 + 控制。
   /// 通话状态/计时/接听挂断等逻辑全部复用现有实现，这里只是视觉呈现。
   Widget _buildSonarScreen(
       ThemeData theme, AppText text, CallSecurity security) {
@@ -522,24 +522,15 @@ class _CallScreenState extends ConsumerState<CallScreen>
                   fontSize: 11, fontWeight: FontWeight.w500),
             ),
             const SizedBox(height: 18),
-            // 身份波形，随心跳轻微 sweep（复用 _pulseController）
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 40),
-              child: AnimatedBuilder(
-                animation: _pulseController,
-                builder: (context, child) => Opacity(
-                  opacity: 0.65 + 0.35 * _pulseController.value,
-                  child: child,
-                ),
-                child: SafetyWaveform(
-                  seed: '${widget.contactId}-${widget.contactName}',
-                  color: cs.primary.withValues(alpha: 0.6),
-                  height: 46,
-                  strokeWidth: 1.6,
-                  samples: 64,
+            // 接通后随双方说话的音量起伏
+            if (_callState == CallState.connected)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40),
+                child: CallVoiceWave(
+                  readLevel: _callService.readAudioLevel,
+                  color: cs.primary.withValues(alpha: 0.7),
                 ),
               ),
-            ),
             const Spacer(),
             // 底部控制（回调复用现有 CallService）
             if (_callState == CallState.incoming)
