@@ -1,3 +1,4 @@
+import '../../platform/desktop_caps.dart';
 import 'app_language_provider.dart';
 
 class AppText {
@@ -5,12 +6,17 @@ class AppText {
 
   const AppText(this.language);
 
+  /// 有「[key]_desktop」这一项时，电脑上显示它，手机上不变。
   String t(String key) {
     final table = switch (language) {
       AppLanguage.en => _en,
       AppLanguage.zh => _zh,
       AppLanguage.ja => _ja,
     };
+    if (DesktopCaps.isDesktop) {
+      final desktop = table['${key}_desktop'];
+      if (desktop != null) return desktop;
+    }
     return table[key] ?? _en[key] ?? key;
   }
 
@@ -808,6 +814,45 @@ class AppText {
     'about_title': 'About',
     'about_version': 'Version',
     'about_patch': 'Patch',
+    // 电脑上用的说法：键名是原键加 _desktop，t() 在桌面优先取它
+    'migration_prompt_heading_desktop':
+        'This computer does not have your key yet',
+    'migration_prompt_body_desktop':
+        'Authorize this computer with a device that is already logged in. Your old chats and groups can then be decrypted on this computer.',
+    'identity_read_only_desktop':
+        'Your identity was reset on another device. This computer is read-only.',
+    'identity_mismatch_body_desktop':
+        'According to the server, the key on this computer is no longer the current key of your account. You can still read earlier chats, but you cannot send messages or share group keys.\n\nTo keep using this account here, continue and authorize this computer with the other device.\n\nIf you did not do this, change your password.',
+    'identity_mismatch_continue_body_desktop':
+        'If you continue, private messages from before the reset can no longer be viewed on this computer. Group chats are not affected.',
+    'migration_reason_skipped_owner_desktop':
+        'data on this computer is damaged, you are the owner, the new phone may not be able to read it',
+    'migration_reason_skipped_desktop':
+        'data on this computer is damaged',
+    'migration_export_two_phones_notice_desktop':
+        'This computer and the new phone can both stay signed in to this account.',
+    'migration_export_after_notice_desktop':
+        'This computer keeps its key after migrating. If you stop using this computer, sign out here first, then delete the app.',
+    'migration_err_no_local_key_desktop':
+        'This computer has no encryption key to move.',
+    'group_key_wrong_identity_desktop':
+        'This computer cannot read this group\'s key. It was sent to a key this computer doesn\'t have, possibly because the person who shared it has since changed phones. You can request it again and wait for the group owner or an admin to approve.',
+    'msg_unconfirmed_body_desktop':
+        'This message was encrypted with a key that doesn\'t match the one on record on this computer for {name}. They may have changed phones, or someone may be impersonating them. Check the safety number first.',
+    'safety_read_only_desktop':
+        'The key on this computer is not your account\'s current key, so the safety number is not shown and contacts can\'t be verified here.',
+    'safety_unreadable_body_desktop':
+        'The key record for {name} on this computer is damaged, so messages are blocked. You can fetch the key again, then check and confirm it.',
+    'safety_offline_desktop':
+        'Couldn\'t reach the server. Showing the key saved on this computer.',
+    'safety_scan_mismatch_desktop':
+        'The keys on the two devices are different. One of you may have an outdated key, or someone may be intercepting the chat. Don\'t send anything sensitive.',
+    'group_key_trust_body_desktop':
+        '{name} (ID {id}) gave you the key for this group. You haven\'t verified them or messaged them from this computer, and the name comes from the server.\n\nWhoever provides the key can read this group\'s messages. Trust it only if you know this person is in the group.',
+    'group_key_reused_desktop':
+        'This group\'s key is the same as another group\'s on this computer. The two keys may have been swapped, so sending is paused.',
+    'group_key_reused_banner_desktop':
+        'This group\'s key is the same as another group\'s on this computer. The two keys may have been swapped, so sending is paused. Tap for details.',
   };
 
   static const Map<String, String> _ja = {
@@ -1507,6 +1552,45 @@ class AppText {
     'about_title': 'このアプリについて',
     'about_version': 'バージョン',
     'about_patch': 'パッチ番号',
+    // 电脑上用的说法：键名是原键加 _desktop，t() 在桌面优先取它
+    'migration_prompt_heading_desktop':
+        'このパソコンにはまだあなたの鍵がありません',
+    'migration_prompt_body_desktop':
+        'ログイン済みの端末でこのパソコンを承認してください。完了すると、以前のチャットやグループをこのパソコンで復号できます。',
+    'identity_read_only_desktop':
+        '暗号化IDが別の端末でリセットされました。このパソコンは閲覧のみです。',
+    'identity_mismatch_body_desktop':
+        'サーバーによると、このパソコンの鍵はアカウントの現在の鍵ではありません。以前のチャットは閲覧できますが、メッセージの送信とグループ鍵の配布はできません。\n\nこのパソコンで使い続けるには、続行して別の端末でこのパソコンを承認してください。\n\n心当たりがない場合は、パスワードを変更してください。',
+    'identity_mismatch_continue_body_desktop':
+        '続けると、リセット前の個人チャットのメッセージはこのパソコンで表示できなくなります。グループチャットには影響しません。',
+    'migration_reason_skipped_owner_desktop':
+        'このパソコンのデータが壊れています。あなたがオーナーです。新しい端末では読めない可能性があります',
+    'migration_reason_skipped_desktop':
+        'このパソコンのデータが壊れています',
+    'migration_export_two_phones_notice_desktop':
+        'このパソコンと新しい端末は、どちらもこのアカウントにログインしたままで使えます。',
+    'migration_export_after_notice_desktop':
+        '移行後もこのパソコンの鍵は残ります。このパソコンを使わなくなったら、先にログアウトしてからアプリを削除してください。',
+    'migration_err_no_local_key_desktop':
+        'このパソコンには移行できる暗号鍵がありません。',
+    'group_key_wrong_identity_desktop':
+        'このパソコンではこのグループの鍵を読めません。このパソコンにない鍵宛てに送られています（鍵を配った人がその後端末を替えた可能性があります）。もう一度申請して、グループのオーナーまたは管理者の承認を待つことができます。',
+    'msg_unconfirmed_body_desktop':
+        'このメッセージの鍵は、このパソコンに記録された{name}さんの鍵と一致しません。相手が端末を替えたか、なりすましの可能性があります。先に安全コードを確認してください。',
+    'safety_read_only_desktop':
+        'このパソコンの鍵はアカウントの現在の鍵ではないため、安全コードを表示できず、連絡先の検証もできません。',
+    'safety_unreadable_body_desktop':
+        'このパソコンに保存された{name}さんの鍵の記録が破損しているため、送信を停止しています。鍵を取得し直し、照合してから確認してください。',
+    'safety_offline_desktop':
+        'サーバーに接続できません。このパソコンに記録された鍵を表示しています。',
+    'safety_scan_mismatch_desktop':
+        '2台の端末の鍵が異なります。どちらかの記録が古いか、通信が傍受されている可能性があります。重要な内容は送信しないでください。',
+    'group_key_trust_body_desktop':
+        '{name}さん（ID {id}）からこのグループの鍵が届きました。このパソコンでは相手を検証しておらず、こちらからメッセージを送ったこともありません。名前はサーバーから取得したものです。\n\n鍵を渡した人はこのグループのメッセージを読めます。グループのメンバーだと確認できる場合だけ信頼してください。',
+    'group_key_reused_desktop':
+        'このグループの鍵は、このパソコンにある別のグループの鍵と同じです。2つの鍵が入れ替えられた可能性があるため、送信を停止しています。',
+    'group_key_reused_banner_desktop':
+        'このグループの鍵は、このパソコンにある別のグループの鍵と同じです。2つの鍵が入れ替えられた可能性があるため、送信を停止しています。タップして対処',
   };
 
   static const Map<String, String> _zh = {
@@ -2235,5 +2319,44 @@ class AppText {
     'about_title': '关于',
     'about_version': '当前版本',
     'about_patch': '补丁号',
+    // 电脑上用的说法：键名是原键加 _desktop，t() 在桌面优先取它
+    'migration_prompt_heading_desktop':
+        '这台电脑还没有你的密钥',
+    'migration_prompt_body_desktop':
+        '请用已登录的设备授权这台电脑。完成后，旧的聊天记录和群就能在这台电脑上解开。',
+    'identity_read_only_desktop':
+        '你的身份已在其他设备上重置，这台电脑只能查看',
+    'identity_mismatch_body_desktop':
+        '服务器显示，这台电脑上的密钥已经不是账号当前的密钥。你仍可以查看以前的聊天记录，但不能发送消息或分发群密钥。\n\n要在这台电脑上继续使用，请点「继续」，然后用另一台设备授权这台电脑。\n\n如果不是你本人操作，请尽快修改密码。',
+    'identity_mismatch_continue_body_desktop':
+        '继续后，这台电脑上重置之前的私聊消息将无法再查看，群聊不受影响。',
+    'migration_reason_skipped_owner_desktop':
+        '这台电脑上的数据异常，你是群主，新手机可能读不了',
+    'migration_reason_skipped_desktop':
+        '这台电脑上的数据异常',
+    'migration_export_two_phones_notice_desktop':
+        '这台电脑和新手机可以同时登录这个账号。',
+    'migration_export_after_notice_desktop':
+        '迁移后这台电脑上的密钥仍然保留。以后不再用这台电脑时，请先退出登录，再删除 App。',
+    'migration_err_no_local_key_desktop':
+        '这台电脑上没有可以迁移的密钥。',
+    'group_key_wrong_identity_desktop':
+        '这台电脑解不开这个群的密钥：它是发给这台电脑上没有的那把密钥的（可能是分发密钥的人后来换过手机）。可以重新申请，等群主或管理员确认。',
+    'msg_unconfirmed_body_desktop':
+        '这条消息使用的密钥，和这台电脑上记录的 {name} 的密钥不一致。可能是对方换了手机，也可能有人在冒充。建议先核对安全码。',
+    'safety_read_only_desktop':
+        '这台电脑上的密钥不是你账号当前使用的密钥，所以不显示安全码，也不能在这里验证联系人。',
+    'safety_unreadable_body_desktop':
+        '这台电脑上保存的 {name} 的密钥记录已损坏，所以暂停发送。可以重新获取密钥，核对后再确认。',
+    'safety_offline_desktop':
+        '连不上服务器，显示的是这台电脑上记录的密钥。',
+    'safety_scan_mismatch_desktop':
+        '两台设备上的密钥不同。可能是其中一方记录的密钥过期了，也可能有人在截取聊天。请先不要发送敏感内容。',
+    'group_key_trust_body_desktop':
+        '{name}（ID {id}）给了你这个群的密钥。你没有验证过对方，也没有在这台电脑上主动联系过对方，名字由服务器提供。\n\n提供密钥的人能读到这个群的消息。请确认对方确实是群里你认识的人，再选择信任。',
+    'group_key_reused_desktop':
+        '这个群的密钥和这台电脑上另一个群的相同，两个群的密钥可能被调换过，已暂停发送。',
+    'group_key_reused_banner_desktop':
+        '这个群的密钥和这台电脑上另一个群的相同，两个群的密钥可能被调换过，已暂停发送。点此处理',
   };
 }

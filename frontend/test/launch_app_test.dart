@@ -6,19 +6,26 @@ import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
+import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/local_store_error_screen.dart';
 import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
-/// 打开 box 是真实的文件读写，轮询到应用显示出来为止。
-Future<void> waitForApp(WidgetTester tester) async {
+/// 打开 box 是真实的文件读写，轮询到启动流程走完、显示登录页为止。
+///
+/// 不能只等 SecureChatApp 出现：那时启动页还在等升级检查的网络应答，应答回来后要读
+/// userBox。用例先结束并关掉 Hive，它就会报 Box not found。
+Future<void> waitForLogin(WidgetTester tester) async {
+  // 测试字体每个字都是方块，登录页的英文按原字号会排不下
+  tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   for (var i = 0; i < 1500; i++) {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)));
-    await tester.pump();
-    if (find.byType(SecureChatApp).evaluate().isNotEmpty) return;
+    await tester.pump(const Duration(milliseconds: 20));
+    if (find.byType(LoginScreen).evaluate().isNotEmpty) return;
   }
 }
 
@@ -34,8 +41,9 @@ void main() {
       await dir.delete(recursive: true);
     });
     await tester.runAsync(launchApp);
-    await waitForApp(tester);
+    await waitForLogin(tester);
     expect(find.byType(SecureChatApp), findsOneWidget);
+    expect(find.byType(LoginScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
@@ -74,8 +82,9 @@ void main() {
     ready = true;
     // 在 runAsync 里点，后续的文件读写才不会落进假时钟
     await tester.runAsync(() => tester.tap(find.byType(FilledButton)));
-    await waitForApp(tester);
+    await waitForLogin(tester);
     expect(find.byType(SecureChatApp), findsOneWidget);
+    expect(find.byType(LoginScreen), findsOneWidget);
     expect(find.byType(LocalStoreErrorScreen), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../services/device_service.dart';
 import '../../../services/pairing/pairing_codec.dart';
 import '../../../utils/dialogs.dart';
@@ -119,14 +120,16 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
               children: [
-                ElevatedButton.icon(
-                  onPressed: _authorize,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: Text(text.t('md_auth_entry')),
-                  style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16)),
-                ),
-                const SizedBox(height: 16),
+                if (DesktopCaps.scan) ...[
+                  ElevatedButton.icon(
+                    onPressed: _authorize,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: Text(text.t('md_auth_entry')),
+                    style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16)),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 if (_loadFailed) ...[
                   KeyGateErrorBox(text.t('md_list_load_failed')),
                   TextButton(

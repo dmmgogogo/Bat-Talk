@@ -10,6 +10,7 @@ import '../../../services/group_key_distributor.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../contact_key_text.dart';
+import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -154,10 +155,11 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
     // 勾选之后公钥可能变了：不能分发的不算在内
     _selected.removeWhere((id) =>
         !_grant.allows(ref.watch(contactKeyStateProvider(id)).status));
+    final side = desktopSidePadding(context);
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8) + side,
           child: Text(
             text.t(_grant == GroupKeyGrant.anyMember
                 ? 'group_pending_hint_admin'
@@ -168,7 +170,7 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
         ),
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(12) + side,
             itemCount: members.length,
             itemBuilder: (context, index) => _buildTile(
                 theme, text, members[index],
@@ -176,7 +178,7 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16) + side,
           child: SizedBox(
             width: double.infinity,
             child: FilledButton(

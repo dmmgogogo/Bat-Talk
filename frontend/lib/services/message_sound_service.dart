@@ -1,6 +1,7 @@
 // just_audio 的 StreamAudioSource 自 0.6.6 起一直标 @experimental（0.10.6 仍是），
 // 但签名多年未变，内存合成 WAV 正是其官方用例；刻意保留，依赖版本由 pubspec.lock 锁定。
 // ignore_for_file: experimental_member_use
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:just_audio/just_audio.dart';
@@ -14,7 +15,9 @@ class MessageSoundService {
   MessageSoundService._internal();
 
   final Logger _logger = createLogger();
-  AudioPlayer? _player;
+
+  /// 正在加载或播放。这期间再来消息不重新响，提示音只有 0.1 秒。
+  bool _busy = false;
 
   /// 收到新消息时播放
   void playReceiveSound() {
@@ -25,42 +28,49 @@ class MessageSoundService {
     );
   }
 
-  void _playTone({
+  /// 一声响完、播放器释放之后才接下一声。
+  ///
+  /// 不能「stop() 不等就 dispose()」来打断上一声：just_audio 的 stop 还在切换平台时
+  /// 被 dispose，它内部的 Future 会等待自己，抛出接不住的
+  /// 「Cannot complete a future with itself」。
+  Future<void> _playTone({
     required double freq,
     required double durationSeconds,
     double amplitude = 0.25,
-  }) {
+  }) async {
+    if (_busy) return;
+    _busy = true;
+    AudioPlayer? player;
     try {
-      _player?.stop();
-      _player?.dispose();
-      _player = null;
-
-      final wavBytes = _generateBeepWav(
-        freq: freq,
-        durationSeconds: durationSeconds,
-        amplitude: amplitude,
-      );
-
-      final player = AudioPlayer();
-      _player = player;
-
-      player.setAudioSource(_WavAudioSource(wavBytes)).then((_) async {
-        await player.setVolume(0.8);
-        await player.play();
-      }).catchError((e) {
-        _logger.w('消息音效播放失败: $e');
-        if (_player == player) _player = null;
-      });
-
-      player.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed) {
-          player.dispose();
-          if (_player == player) _player = null;
-        }
-      });
+      player = AudioPlayer();
+      await _playOnce(
+        player,
+        _generateBeepWav(
+          freq: freq,
+          durationSeconds: durationSeconds,
+          amplitude: amplitude,
+        ),
+        // 来电等打断播放时可能一直等不到结束
+      ).timeout(const Duration(seconds: 3));
     } catch (e) {
       _logger.w('消息音效播放失败: $e');
     }
+    try {
+      await player?.dispose().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      _logger.w('释放消息音效播放器失败: $e');
+    }
+    _busy = false;
+  }
+
+  static Future<void> _playOnce(AudioPlayer player, Uint8List wavBytes) async {
+    await player.setAudioSource(_WavAudioSource(wavBytes));
+    await player.setVolume(0.8);
+    await Future.any([
+      player.play(),
+      player.playerStateStream.firstWhere(
+          (state) => state.processingState == ProcessingState.completed),
+    ]);
   }
 
   static Uint8List _generateBeepWav({
