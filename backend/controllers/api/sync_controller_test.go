@@ -92,7 +92,7 @@ var syncTestTables = []string{
 	// 与 022 迁移一致，迁移原文在 models/sync 的测试里执行
 	`CREATE TABLE sync_events (
 		id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, type VARCHAR(32) NOT NULL, payload VARCHAR(1000) NOT NULL,
-		created_at DATETIME NOT NULL, KEY idx_sync_events_user (user_id, id), KEY idx_sync_events_created (created_at)
+		created_at DATETIME(3) NOT NULL, KEY idx_sync_events_user (user_id, id), KEY idx_sync_events_created (created_at)
 	) ENGINE=InnoDB`,
 	`DROP TABLE IF EXISTS tx_test_gek_blocker`, // models/social 的事务测试留下的外键表
 	`DROP TABLE IF EXISTS group_encrypted_keys`,
@@ -295,6 +295,17 @@ func TestPrivateHistory_OrderAndCursor(t *testing.T) {
 	})
 }
 
+// 消息的时间只存到秒，最多比实际早 1 秒。存成 6 秒前的消息实际可能刚过 5 秒，游标不能越过它
+func TestHistory_SecondPrecisionMargin(t *testing.T) {
+	e := setupSyncTest(t)
+	for id, age := range map[int64]time.Duration{1: 7 * time.Second, 2: 6 * time.Second} {
+		e.insertMessage(t, id, syncBob, syncAlice, age)
+		e.insertGroupMessage(t, id, syncBob, 1, false, age)
+	}
+	e.checkPages(t, "/messages/history?conversation_id=1", "message_id", []syncPageCase{{"私聊", "&after_message_id=0", []int64{1, 2}, 1, false}})
+	e.checkPages(t, "/groups/messages/list?group_id=1", "id", []syncPageCase{{"群聊", "&after_message_id=0", []int64{1, 2}, 1, false}})
+}
+
 func TestGroupMessages_OrderAndCursor(t *testing.T) {
 	e := setupSyncTest(t)
 	e.insertGroupMessage(t, 1, syncBob, 1, false, 10*time.Second)
@@ -357,7 +368,7 @@ func TestPrivateHistory_OutOfOrderCommit(t *testing.T) {
 	if err := slow.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	e.now = e.now.Add(6 * time.Second)
+	e.now = e.now.Add(7 * time.Second)
 	pull()
 	if !seen[1] || cursor != 2 {
 		t.Fatalf("后提交的 id 1 被漏掉, seen=%v cursor=%d", seen, cursor)

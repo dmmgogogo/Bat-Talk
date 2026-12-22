@@ -9,6 +9,8 @@ import (
 
 	"std-library-slim/redis"
 
+	"secure-chat/utils/testenv"
+
 	"github.com/beego/beego/v2/client/orm"
 )
 
@@ -76,7 +78,7 @@ func setupUploadTestDB(t *testing.T) orm.Ormer {
 	}
 	mustExec(t, o, `INSERT INTO users (id, password_hash, token_version) VALUES (?, ?, 5)`, uploadTestUserID, uploadTestPassHash)
 
-	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: 15, PoolSize: 5})
+	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: testenv.RedisDB(), PoolSize: 5})
 	if err := redis.RDB().Set(uploadTestCacheKey(), "5", time.Minute); err != nil {
 		t.Fatalf("预埋 token 版本缓存失败: %v", err)
 	}

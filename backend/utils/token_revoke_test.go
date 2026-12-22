@@ -10,6 +10,8 @@ import (
 
 	"std-library-slim/redis"
 
+	"secure-chat/utils/testenv"
+
 	"github.com/golang-jwt/jwt/v4"
 )
 
@@ -26,7 +28,7 @@ import (
 // testRedisDB 测试专用的 Redis 逻辑库号。
 // 线上 / 本地 app.conf 用的是 DB 0，这里刻意换一个库，避免测试写的 key
 // 和本机正在跑的服务撞上。即便如此也只写/删本用例自己生成的 key，绝不 FLUSH。
-const testRedisDB = 15
+var testRedisDB = testenv.RedisDB()
 
 var errRedisDownInTest = errors.New("test: redis 不可用")
 

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -171,6 +172,50 @@ func TestRemoveDevice(t *testing.T) {
 	}
 	if _, err := ValidateTokenFully(tokenB); err == nil {
 		t.Error("旧 token 不应复活")
+	}
+}
+
+// 会话已失效但缓存还是旧值时，请求能过入口校验，锁内必须再拦一次：
+// 否则被移除的设备能把自己写回在用，继续收推送。
+func TestRevokedSession_StaleCacheCannotWriteDevice(t *testing.T) {
+	for _, tc := range []struct{ name, change string }{
+		{"设备被移除", `UPDATE devices SET session_version = session_version + 1, is_active = 0, push_token = '' WHERE install_id = '` + b2DeviceB + `'`},
+		{"改过密码", `UPDATE users SET token_version = token_version + 1 WHERE id = ` + fmt.Sprint(b2User)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, h := setupB2Test(t)
+			calls := stubHub(t, nil, nil, nil)
+			token := b2Formal(t, b2DeviceB)
+			if _, err := ValidateTokenFully(token); err != nil { // 写入缓存
+				t.Fatal(err)
+			}
+			sessionExec(t, o, tc.change)
+			dump := func() string {
+				var s string
+				if err := o.Raw(`SELECT GROUP_CONCAT(install_id, is_active, COALESCE(push_token, ''), session_version ORDER BY id) FROM devices`).QueryRow(&s); err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			before := dump()
+			if _, err := ValidateTokenFully(token); err != nil {
+				t.Fatalf("前提不成立，入口已经拦下: %v", err)
+			}
+			body := `{"device_id":"x","device_type":"ios","push_token":"stolen"}`
+			for method, path := range map[string]string{http.MethodPost: "/devices/register", http.MethodPut: "/devices/push-token"} {
+				r := doKeyTestRequest(t, h, httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body)), token)
+				if r.Code != conf.TOKEN_INVALID {
+					t.Errorf("%s: code got %d", path, r.Code)
+				}
+			}
+			// 移除另一台同样要拦
+			if got := remove(t, h, token, b2DeviceA); got != conf.TOKEN_INVALID || len(*calls) != 0 {
+				t.Errorf("移除: code got %d, 断开 %v", got, *calls)
+			}
+			if after := dump(); after != before {
+				t.Errorf("设备表不应有改动:\n%s\n%s", before, after)
+			}
+		})
 	}
 }
 

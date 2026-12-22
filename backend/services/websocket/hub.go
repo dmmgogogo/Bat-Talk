@@ -180,7 +180,7 @@ func (h *Hub) registerClient(client *Client) {
 	}
 
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
-		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
+		client.userID, utils.ShortDeviceID(client.deviceID), atomic.LoadInt64(&h.stats.ActiveConnections))
 
 	// 更新这台设备的最后活跃时间
 	utils.SafeGo("Hub.registerClient.touchDeviceLastSeen", func() { auth.TouchDeviceLastSeen(client.userID, client.deviceID) })
@@ -218,7 +218,7 @@ func (h *Hub) unregisterClient(client *Client) {
 	}
 
 	logs.Info("[WebSocket Hub] 客户端已注销: user=%d, device=%s, active=%d",
-		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
+		client.userID, utils.ShortDeviceID(client.deviceID), atomic.LoadInt64(&h.stats.ActiveConnections))
 }
 
 // snapshotDevices 持读锁复制指定用户的在线设备为切片，调用方在锁外遍历该切片。
@@ -486,17 +486,30 @@ func (h *Hub) DisconnectUser(userID int64) int {
 // 要不要入队只在这里判断，调用方不用先看对方是否在线：用户 30 天内用过旧版客户端，
 // 且现在没有旧版连接在线，才入队。没用过旧版的账号没人来取，入队只会一直增长。
 func (h *Hub) QueueOfflineNotification(userID int64, msg *WebSocketMessage) {
-	if h.offlineQueue == nil {
+	if h.LegacyOffline(userID) {
+		h.QueueOfflineBatch(map[int64]*WebSocketMessage{userID: msg})
+	}
+}
+
+// LegacyOffline 用户现在没有能收消息的旧版连接。群发时在给每个人发送之后立即判断，再交给 QueueOfflineBatch。
+func (h *Hub) LegacyOffline(userID int64) bool {
+	c := h.legacyClient(userID)
+	return c == nil || !c.canAccept()
+}
+
+// QueueOfflineBatch 群发用：给 LegacyOffline 的用户入队，一次查出哪些人用过旧版客户端。键是用户 ID。
+func (h *Hub) QueueOfflineBatch(msgs map[int64]*WebSocketMessage) {
+	if h.offlineQueue == nil || len(msgs) == 0 {
 		return
 	}
-	if c := h.legacyClient(userID); c != nil && c.canAccept() {
-		return
+	userIDs := make([]int64, 0, len(msgs))
+	for id := range msgs {
+		userIDs = append(userIDs, id)
 	}
-	if !h.offlineQueue.LegacySeen(userID) {
-		return
-	}
-	if err := h.offlineQueue.Push(userID, msg); err == nil {
-		atomic.AddInt64(&h.stats.MessagesQueued, 1)
+	for id := range h.offlineQueue.LegacySeenUsers(userIDs) {
+		if err := h.offlineQueue.Push(id, msgs[id]); err == nil {
+			atomic.AddInt64(&h.stats.MessagesQueued, 1)
+		}
 	}
 }
 
@@ -588,7 +601,7 @@ func (h *Hub) cleanupStaleConnections() {
 	h.clientsMu.RUnlock()
 
 	for _, client := range stale {
-		logs.Warn("[WebSocket Hub] 清理超时连接: user=%d, device=%s", client.userID, client.deviceID)
+		logs.Warn("[WebSocket Hub] 清理超时连接: user=%d, device=%s", client.userID, utils.ShortDeviceID(client.deviceID))
 		client.Close()
 		select {
 		case h.Unregister <- client:

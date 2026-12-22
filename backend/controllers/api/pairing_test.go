@@ -634,6 +634,27 @@ func TestRecordSync_Rejects(t *testing.T) {
 	}
 }
 
+// 设备已被移除但会话缓存还是旧值：能过入口校验，锁内要拦下
+func TestRecordSync_RemovedDeviceStaleCache(t *testing.T) {
+	o, h, fp := setupRecordSyncTest(t)
+	token := b5Token(t, b5User, b5OldDevice, false)
+	if _, err := ValidateTokenFully(token); err != nil {
+		t.Fatal(err)
+	}
+	sessionExec(t, o, `UPDATE devices SET session_version = 1 WHERE user_id = ? AND install_id = ?`, b5User, b5OldDevice)
+	if _, err := ValidateTokenFully(token); err != nil {
+		t.Fatalf("前提不成立，入口已经拦下: %v", err)
+	}
+	if r := b5Call(h, "PUT", "/keys/record-sync", token, recordBody(0, 1, fp, b64(1, 50))); r.Code != conf.TOKEN_INVALID {
+		t.Errorf("code got %d", r.Code)
+	}
+	// 旧版没有自己的设备行，照常可写
+	legacy := b5Token(t, b5User, utils.DefaultDeviceID, false)
+	if r := b5Call(h, "PUT", "/keys/record-sync", legacy, recordBody(0, 1, fp, b64(1, 50))); r.Code != conf.SUCCESS {
+		t.Errorf("旧版: code got %d", r.Code)
+	}
+}
+
 // 重置身份的事务持有 users 行锁时，上传必须等它提交，再按新指纹判断。
 func TestRecordSync_WaitsForIdentityReset(t *testing.T) {
 	o, h, fp := setupRecordSyncTest(t)

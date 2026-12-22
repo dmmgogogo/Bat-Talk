@@ -64,7 +64,7 @@ func (c *WebSocketController) Connect() {
 
 	// 待授权的设备不能连：握手之后就能收到消息密文
 	if claims.IsPending() {
-		logs.Warn("[WebSocket] 拒绝待授权设备: user=%d, device=%s", claims.UserID, claims.DeviceID)
+		logs.Warn("[WebSocket] 拒绝待授权设备: user=%d, device=%s", claims.UserID, utils.ShortDeviceID(claims.DeviceID))
 		c.writeHTTPError(http.StatusForbidden, "device not authorized")
 		return
 	}
@@ -98,7 +98,7 @@ func (c *WebSocketController) Connect() {
 	hub.Register <- client
 
 	logs.Info("[WebSocket] 新连接: user=%d, device=%s, ip=%s",
-		claims.UserID, claims.DeviceID, c.Ctx.Request.RemoteAddr)
+		claims.UserID, utils.ShortDeviceID(claims.DeviceID), c.Ctx.Request.RemoteAddr)
 
 	// 7. 启动读写协程
 	utils.SafeGo("Client.WritePump", client.WritePump)

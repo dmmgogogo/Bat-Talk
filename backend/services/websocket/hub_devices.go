@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
+
+	"secure-chat/utils"
 )
 
 // 按设备收发的三个 Hub 方法，规格见 docs/multi-device-implementation.md 2.3、3.2、3.4。
@@ -50,7 +52,7 @@ func (h *Hub) DisconnectDevice(userID int64, deviceID string) (int, error) {
 		}
 	}
 	if count > 0 {
-		logs.Info("[WebSocket Hub] 已断开被移除的设备: user=%d, device=%s", userID, deviceID)
+		logs.Info("[WebSocket Hub] 已断开被移除的设备: user=%d, device=%s", userID, utils.ShortDeviceID(deviceID))
 	}
 	return count, nil
 }

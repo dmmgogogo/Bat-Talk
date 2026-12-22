@@ -699,9 +699,30 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 	return result, nil
 }
 
+// InstallSession 新版客户端请求所用 token 里的会话信息
+type InstallSession struct {
+	TokenVersion  int
+	InstallID     string
+	DeviceVersion int
+}
+
+// getSessionDevice 持有 users 行锁后取 token 对应的设备行，并复核会话。
+// 入口的校验有缓存，等锁期间设备也可能刚被移除，不复核的话被移除的设备能把自己写回在用、继续收推送。
+// 会话已变或设备行不存在返回 ErrTokenVersionChanged。
+func getSessionDevice(tx orm.TxOrmer, userID int64, tokenVersion int, s InstallSession) (*Device, error) {
+	if tokenVersion != s.TokenVersion {
+		return nil, ErrTokenVersionChanged
+	}
+	device, err := getInstallDevice(tx, userID, s.InstallID)
+	if err == ErrDeviceNotFound || (err == nil && device.SessionVersion != s.DeviceVersion) {
+		return nil, ErrTokenVersionChanged
+	}
+	return device, err
+}
+
 // RegisterInstallDevice 新版客户端注册或更新设备，按 (user_id, install_id) 定位。
-// installID 取自 token。行在登录时已经写好，不存在返回 ErrDeviceNotFound。
-func RegisterInstallDevice(userID int64, installID, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
+// 行在登录时已经写好。token 的会话已失效返回 ErrTokenVersionChanged。
+func RegisterInstallDevice(userID int64, session InstallSession, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
 	pushToken = strings.TrimSpace(pushToken)
 	if !supportsPush(deviceType) {
 		pushToken, pushProvider = "", ""
@@ -709,8 +730,8 @@ func RegisterInstallDevice(userID int64, installID, deviceName, deviceType, push
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
 
 	var result *Device
-	err := withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
-		device, err := getInstallDevice(tx, userID, installID)
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, tokenVersion int) error {
+		device, err := getSessionDevice(tx, userID, tokenVersion, session)
 		if err != nil {
 			return err
 		}
@@ -945,7 +966,7 @@ func GetUserDevices(userID int64) ([]*Device, error) {
 
 // UpdateDevicePushToken 旧版客户端更新推送 token（按 user_id + device_type 定位旧版行）
 func UpdateDevicePushToken(userID int64, deviceType, pushProvider, pushToken string) error {
-	return updatePushToken(userID, deviceType, pushProvider, pushToken, func(tx orm.TxOrmer) (*Device, error) {
+	return updatePushToken(userID, deviceType, pushProvider, pushToken, func(tx orm.TxOrmer, _ int) (*Device, error) {
 		device := &Device{}
 		err := legacyDeviceQuery(tx, userID, deviceType).One(device)
 		if err == orm.ErrNoRows {
@@ -955,14 +976,15 @@ func UpdateDevicePushToken(userID int64, deviceType, pushProvider, pushToken str
 	})
 }
 
-// UpdateInstallPushToken 新版客户端更新推送 token（按 user_id + install_id 定位）
-func UpdateInstallPushToken(userID int64, installID, deviceType, pushProvider, pushToken string) error {
-	return updatePushToken(userID, deviceType, pushProvider, pushToken, func(tx orm.TxOrmer) (*Device, error) {
-		return getInstallDevice(tx, userID, installID)
+// UpdateInstallPushToken 新版客户端更新推送 token（按 user_id + install_id 定位）。
+// token 的会话已失效返回 ErrTokenVersionChanged。
+func UpdateInstallPushToken(userID int64, session InstallSession, deviceType, pushProvider, pushToken string) error {
+	return updatePushToken(userID, deviceType, pushProvider, pushToken, func(tx orm.TxOrmer, tokenVersion int) (*Device, error) {
+		return getSessionDevice(tx, userID, tokenVersion, session)
 	})
 }
 
-func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, find func(tx orm.TxOrmer) (*Device, error)) error {
+func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, find func(tx orm.TxOrmer, tokenVersion int) (*Device, error)) error {
 	// 空 token 一律拒绝：这个接口的唯一用途就是写入有效 token，
 	// 允许空值只会把库里已有的 token 抹掉。
 	pushToken = strings.TrimSpace(pushToken)
@@ -973,9 +995,9 @@ func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, f
 
 	// iOS 的链路是"先空注册、拿到 APNs token 后再补传"，补传走的就是这个接口，
 	// 所以它和注册一样是 token 入口，同样要清掉其他行上的同一个 token。
-	return withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
+	return withUserRowLock(userID, func(tx orm.TxOrmer, tokenVersion int) error {
 		// 设备行不存在必须报错：否则接口回 200，客户端据此认为 token 已落库、不再重试。
-		device, err := find(tx)
+		device, err := find(tx, tokenVersion)
 		if err != nil {
 			return fmt.Errorf("查设备行失败: user_id=%d device_type=%s: %w", userID, deviceType, err)
 		}

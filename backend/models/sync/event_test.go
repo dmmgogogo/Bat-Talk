@@ -31,7 +31,7 @@ func TestNextAfterID(t *testing.T) {
 		{"倒序传入结果一样", []Row{row(3, 20*time.Second), row(2, time.Second), row(1, 20*time.Second)}, 1},
 		{"正好 5 秒不算", []Row{row(1, 6*time.Second), row(2, 5*time.Second)}, 1},
 	} {
-		got := NextAfterID(tc.rows, now)
+		got := NextAfterID(tc.rows, now, SafeDelay)
 		if (got == nil) != (tc.want == 0) || (got != nil && *got != tc.want) {
 			t.Errorf("%s: got %v, want %d", tc.name, got, tc.want)
 		}
@@ -74,6 +74,10 @@ func setupDB(t *testing.T) (orm.Ormer, time.Time) {
 	exec(t, o, `CREATE TABLE group_encrypted_keys (
 		id BIGINT AUTO_INCREMENT PRIMARY KEY, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, encrypted_key TEXT NOT NULL,
 		distributor_user_id BIGINT NOT NULL, key_version INT NOT NULL DEFAULT 1, created_at DATETIME NOT NULL
+	) ENGINE=InnoDB`)
+	exec(t, o, `DROP TABLE IF EXISTS group_members`)
+	exec(t, o, `CREATE TABLE group_members (
+		id BIGINT AUTO_INCREMENT PRIMARY KEY, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, KEY (group_id), KEY (user_id)
 	) ENGINE=InnoDB`)
 	for _, stmt := range migration022(t) {
 		exec(t, o, stmt)
@@ -277,6 +281,63 @@ func TestList_OutOfOrderCommit(t *testing.T) {
 	pull()
 	if !seen[2] || cursor != 3 {
 		t.Fatalf("后提交的 id 2 被漏掉, seen=%v cursor=%d", seen, cursor)
+	}
+}
+
+// 创建时间必须精确到毫秒：只存到秒的话，实际才过 4 秒多的事件会被当成满 5 秒，游标越过还没提交的小 id
+func TestEventTime_MillisecondPrecision(t *testing.T) {
+	o, base := setupDB(t)
+	at := func(d time.Duration) { Now = func() time.Time { return base.Add(d) } }
+	event := Event{UserID: testUserA, Type: TypeMessageDeleted, Payload: Payload{"message_id": 1}}
+	exec(t, o, `INSERT INTO group_members (group_id, user_id) VALUES (1, ?)`, testUserA)
+
+	at(950*time.Millisecond + 789*time.Microsecond)
+	if err := WithTx(func(tx *Tx) error { return tx.AppendEvents(event) }); err != nil { // id 1
+		t.Fatal(err)
+	}
+	if err := WithTx(func(tx *Tx) error { return tx.AppendGroupEvent(1, TypeGroupMessageRecalled, event.Payload) }); err != nil { // id 2
+		t.Fatal(err)
+	}
+	var stored []string
+	if _, err := o.Raw(`SELECT DATE_FORMAT(created_at, '%f') FROM sync_events ORDER BY id`).QueryRows(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored, []string{"950000", "950000"}) {
+		t.Fatalf("两种写入都应存到毫秒, got %v", stored)
+	}
+
+	zero := int64(0)
+	next := func(after *int64, limit int) int64 {
+		t.Helper()
+		page, err := List(testUserA, after, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.NextAfterID == nil {
+			return -1
+		}
+		return *page.NextAfterID
+	}
+	at(5900 * time.Millisecond) // 实际过了 4.95 秒
+	if a, b := next(nil, 10), next(&zero, 1); a != 0 || b != -1 {
+		t.Errorf("不满 5 秒：全表水位 got %d want 0，本页 got %d want -1", a, b)
+	}
+	at(6 * time.Second) // 5.05 秒
+	if a, b := next(nil, 10), next(&zero, 1); a != 2 || b != 1 {
+		t.Errorf("满 5 秒：全表水位 got %d want 2，本页 got %d want 1", a, b)
+	}
+}
+
+// 按 (group_id, user_id) 锁成员行时不能锁住同群的其他成员
+func TestMigration022_MemberIndex(t *testing.T) {
+	o, _ := setupDB(t)
+	var cols []string
+	if _, err := o.Raw(`SELECT column_name FROM information_schema.statistics WHERE table_schema = DATABASE()
+		AND table_name = 'group_members' AND index_name = 'idx_group_members_group_user' ORDER BY seq_in_index`).QueryRows(&cols); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cols, []string{"group_id", "user_id"}) {
+		t.Fatalf("got %v", cols)
 	}
 }
 

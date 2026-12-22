@@ -19,7 +19,7 @@ func setupDeleteConvTestDB(t *testing.T) orm.Ormer {
 		// 与 022 迁移一致
 		`CREATE TABLE sync_events (
 			id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, type VARCHAR(32) NOT NULL,
-			payload VARCHAR(1000) NOT NULL, created_at DATETIME NOT NULL
+			payload VARCHAR(1000) NOT NULL, created_at DATETIME(3) NOT NULL
 		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS messages`,
 		`CREATE TABLE messages (

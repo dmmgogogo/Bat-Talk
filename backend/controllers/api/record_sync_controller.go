@@ -84,12 +84,14 @@ func (c *RecordSyncController) PutRecordSync() {
 	}
 
 	err := key.PutRecordSync(key.PutRecordSyncParams{
-		UserID:       claims.UserID,
-		TokenVersion: claims.TokenVersion,
-		BaseVersion:  req.BaseVersion,
-		Version:      req.Version,
-		IdentityFP:   req.IdentityFP,
-		Blob:         req.Blob,
+		UserID:        claims.UserID,
+		TokenVersion:  claims.TokenVersion,
+		InstallID:     claims.DeviceID,
+		DeviceVersion: claims.DeviceVersion,
+		BaseVersion:   req.BaseVersion,
+		Version:       req.Version,
+		IdentityFP:    req.IdentityFP,
+		Blob:          req.Blob,
 	})
 	var conflict *key.RecordSyncConflictError
 	switch {

@@ -54,6 +54,12 @@ func (c *DeviceController) RegisterDevice() {
 	// 获取当前登录用户 ID
 	userID := c.GetCurrentUserID()
 
+	claims := c.currentClaims()
+	if claims == nil {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+
 	// 注册或更新设备
 	var device *auth.Device
 	var err error
@@ -70,12 +76,16 @@ func (c *DeviceController) RegisterDevice() {
 		// 新版客户端按 token 里的设备号定位，忽略请求体的 device_id
 		device, err = auth.RegisterInstallDevice(
 			userID,
-			c.TokenDeviceID,
+			installSession(claims),
 			req.DeviceName,
 			req.DeviceType,
 			req.PushProvider,
 			req.PushToken,
 		)
+	}
+	if errors.Is(err, auth.ErrTokenVersionChanged) {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
 	}
 	if err != nil {
 		logs.Error("[RegisterDevice] 注册设备失败: %v", err)
@@ -129,11 +139,20 @@ func (c *DeviceController) UpdatePushToken() {
 
 	// 更新推送 token（旧版按 user_id + device_type 定位，新版按 token 里的设备号）
 	userID := c.GetCurrentUserID()
+	claims := c.currentClaims()
+	if claims == nil {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
 	var err error
 	if c.isLegacyDevice() {
 		err = auth.UpdateDevicePushToken(userID, req.DeviceType, req.PushProvider, req.PushToken)
 	} else {
-		err = auth.UpdateInstallPushToken(userID, c.TokenDeviceID, req.DeviceType, req.PushProvider, req.PushToken)
+		err = auth.UpdateInstallPushToken(userID, installSession(claims), req.DeviceType, req.PushProvider, req.PushToken)
+	}
+	if errors.Is(err, auth.ErrTokenVersionChanged) {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
 	}
 	if err != nil {
 		logs.Error("[UpdatePushToken] 更新推送 token 失败: %v", err)
@@ -314,6 +333,11 @@ func (c *DeviceController) RemoveDevice() {
 	}
 	logs.Info("[RemoveDevice] 用户 %d 下线了一台设备", claims.UserID)
 	c.Success(nil)
+}
+
+// installSession 取 token 里的会话信息，写设备行时在锁内复核
+func installSession(claims *utils.Claims) auth.InstallSession {
+	return auth.InstallSession{TokenVersion: claims.TokenVersion, InstallID: claims.DeviceID, DeviceVersion: claims.DeviceVersion}
 }
 
 // isLegacyDevice 请求来自旧版客户端（token 里没有自己的设备号）

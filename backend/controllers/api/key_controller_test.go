@@ -21,6 +21,8 @@ import (
 
 	"std-library-slim/redis"
 
+	"secure-chat/utils/testenv"
+
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/server/web"
 	"github.com/beego/i18n"
@@ -58,7 +60,7 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 		}
 	})
 	initTokenValidatorDeps(t)
-	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: 15, PoolSize: 5})
+	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: testenv.RedisDB(), PoolSize: 5})
 	t.Cleanup(func() {
 		_, _ = redis.RDB().Del("user:tv:990101")
 		_, _ = redis.RDB().Del("device_sv:990101:" + keyTestDeviceID)

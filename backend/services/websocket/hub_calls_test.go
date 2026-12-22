@@ -12,6 +12,7 @@ import (
 	"github.com/beego/beego/v2/client/orm"
 	_ "github.com/go-sql-driver/mysql"
 
+	"secure-chat/services/ratelimit"
 	"secure-chat/utils"
 )
 
@@ -26,7 +27,10 @@ const (
 func callCounts(h *Hub) (ringing, answered int) {
 	h.calls.mu.Lock()
 	defer h.calls.mu.Unlock()
-	return len(h.calls.ringing), len(h.calls.answered)
+	for _, calls := range h.calls.answered {
+		answered += len(calls)
+	}
+	return len(h.calls.ringing), answered
 }
 
 type callEnv struct {
@@ -39,6 +43,9 @@ type callEnv struct {
 func newCallEnv(t *testing.T) *callEnv {
 	t.Helper()
 	e := &callEnv{T: t, h: NewHub(DefaultConfig(), nil, nil)}
+	// 有的用例会连续呼叫几百次；限流单独测
+	e.h.calls.offersPerCallee = ratelimit.New(1<<20, time.Minute)
+	e.h.calls.offersPerCaller = ratelimit.New(1<<20, time.Minute)
 	stubIsBlocked(t, func(int64, int64) bool { return false })
 	origPhones, origPush := phoneDeviceIDs, sendCallPush
 	phoneDeviceIDs = func(int64) ([]string, error) { return e.phones, nil }
@@ -344,6 +351,89 @@ func TestCall_SameCallerRedials(t *testing.T) {
 	e.expectRecords("重拨", 1, 0)
 	e.send(b1, callerID, MessageTypeCallAnswer, "c2", "")
 	e.expect(a2, "接听转给重拨的那台", MessageTypeCallAnswer)
+}
+
+// 双方用另外的设备接通第二通，第一通的记录和信令不受影响
+func TestCall_SecondCallKeepsFirst(t *testing.T) {
+	e := newCallEnv(t)
+	a1, a2, b1, b2 := e.ring()
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	e.send(a2, calleeID, MessageTypeCallOffer, "c2", "")
+	e.send(b2, callerID, MessageTypeCallAnswer, "c2", "")
+	e.expectRecords("两通都在", 0, 2)
+	for _, c := range []*Client{a1, a2, b1, b2} {
+		drainTypes(c)
+	}
+
+	e.send(a1, calleeID, MessageTypeCallICE, "c1", "")
+	e.expect(b1, "第一通", MessageTypeCallICE)
+	e.send(b2, callerID, MessageTypeCallSAS, "c2", "")
+	e.expect(a2, "第二通", MessageTypeCallSAS)
+	e.send(b1, callerID, MessageTypeCallICE, "", "") // 没有 call_id 时按设备区分
+	e.expect(a1, "没有 call_id", MessageTypeCallICE)
+	e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+	e.expect(b1, "只挂第一通", MessageTypeCallHangup)
+	e.expect(b2, "只挂第一通")
+	e.expect(a2, "只挂第一通")
+	e.expectRecords("只挂第一通", 0, 1)
+
+	// 同一台设备重新接通：它只能通一个话，没挂断的旧记录要换掉
+	e.send(a2, calleeID, MessageTypeCallOffer, "c3", "")
+	e.send(b1, callerID, MessageTypeCallAnswer, "c3", "")
+	e.expectRecords("旧记录换掉", 0, 1)
+}
+
+// 发起太频繁按忙线回，不响铃也不推送；上限以内的重拨不受影响
+func TestCall_OfferRateLimit(t *testing.T) {
+	setup := func(t *testing.T) (*callEnv, *Client) {
+		e := newCallEnv(t)
+		real := newCallRegistry()
+		e.h.calls.offersPerCallee, e.h.calls.offersPerCaller = real.offersPerCallee, real.offersPerCaller
+		return e, e.connect(callerID, "a1")
+	}
+	dial := func(e *callEnv, c *Client, to int64) MessageType {
+		e.Helper()
+		e.send(c, to, MessageTypeCallOffer, "c", "")
+		got := drainTypes(c)
+		if len(got) != 1 {
+			e.Fatalf("应恰好回一条, got %v", got)
+		}
+		return got[0] // 被叫不在线，放行时回振铃
+	}
+
+	t.Run("同一被叫", func(t *testing.T) {
+		e, a := setup(t)
+		for i := 1; i <= 8; i++ {
+			want := MessageTypeCallRinging
+			if i > 6 {
+				want = MessageTypeCallBusy
+			}
+			if got := dial(e, a, calleeID); got != want {
+				t.Fatalf("第 %d 次 got %s, want %s", i, got, want)
+			}
+		}
+		if e.pushes != 6 {
+			t.Fatalf("超过上限不应推送, got %d", e.pushes)
+		}
+		if got := dial(e, a, thirdID); got != MessageTypeCallRinging {
+			t.Fatalf("打给别人不受影响, got %s", got)
+		}
+		if got := dial(e, e.connect(int64(9), "x"), int64(10)); got != MessageTypeCallRinging {
+			t.Fatalf("别的主叫不受影响, got %s", got)
+		}
+	})
+	t.Run("合计", func(t *testing.T) {
+		e, a := setup(t)
+		for i := int64(1); i <= 22; i++ {
+			want := MessageTypeCallRinging
+			if i > 20 {
+				want = MessageTypeCallBusy
+			}
+			if got := dial(e, a, 100+i); got != want {
+				t.Fatalf("第 %d 次 got %s, want %s", i, got, want)
+			}
+		}
+	})
 }
 
 // TestCall_Glare 双方同时互相呼叫，各自的信令不能串到另一通。

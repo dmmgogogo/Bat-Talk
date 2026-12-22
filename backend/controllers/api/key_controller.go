@@ -371,7 +371,7 @@ func (c *KeyController) GetPreKeyBundle() {
 		err = orm.NewOrm().Raw(fallbackQuery, contactUserID).QueryRow(&identityKey)
 		if err == nil {
 			deviceID = identityKey.DeviceID // 用实际找到的 device_id 继续后续查询
-			logs.Info("[GetPreKeyBundle] 兜底匹配 identity key: user=%d, device=%s", contactUserID, deviceID)
+			logs.Info("[GetPreKeyBundle] 兜底匹配 identity key: user=%d, device=%s", contactUserID, utils.ShortDeviceID(deviceID))
 		}
 	}
 
@@ -553,7 +553,7 @@ func (c *KeyController) GetKeyStatus() {
 	// 查询出错必须报错，不能返回空串，否则客户端会当成「服务器没有钥」
 	identityKeyFingerprint, err := key.GetActiveIdentityKeyFingerprint(userID, deviceID)
 	if err != nil {
-		logs.Error("[GetKeyStatus] 查询身份公钥指纹失败: user=%d, device=%s, err=%v", userID, deviceID, err)
+		logs.Error("[GetKeyStatus] 查询身份公钥指纹失败: user=%d, device=%s, err=%v", userID, utils.ShortDeviceID(deviceID), err)
 		c.Error(conf.SERVER_ERROR, "查询密钥状态失败")
 		return
 	}

@@ -453,7 +453,7 @@ func (c *MessageController) GetMessages() {
 	c.Success(dto.MessageHistoryResp{
 		Messages:    messages,
 		HasMore:     hasMore,
-		NextAfterID: syncevent.NextAfterID(cursorRows, queriedAt),
+		NextAfterID: syncevent.NextAfterID(cursorRows, queriedAt, syncevent.SafeDelaySeconds),
 	})
 }
 

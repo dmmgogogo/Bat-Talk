@@ -80,6 +80,7 @@ func setupB2Test(t *testing.T) (orm.Ormer, http.Handler) {
 		{"/keys/prekeys", "post:UploadPreKeys", &KeyController{}},
 		{"/auth/logout", "post:Logout", &AuthController{}},
 		{"/devices/register", "post:RegisterDevice", &DeviceController{}},
+		{"/devices/push-token", "put:UpdatePushToken", &DeviceController{}},
 		{"/devices/:device_type/deactivate", "post:DeactivateDevice", &DeviceController{}},
 		{"/devices/list", "get:GetUserDevices", &DeviceController{}},
 		{"/devices/remove", "post:RemoveDevice", &DeviceController{}},

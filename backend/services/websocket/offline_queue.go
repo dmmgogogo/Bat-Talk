@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"std-library-slim/redis"
@@ -39,12 +40,53 @@ func (q *OfflineQueue) MarkLegacySeen(userID int64) {
 
 // LegacySeen 该用户 30 天内是否用旧版客户端连接过。查询出错按用过处理，宁可多排一条也不丢。
 func (q *OfflineQueue) LegacySeen(userID int64) bool {
-	seen, err := q.rdb.Exists(legacySeenKey(userID))
+	return q.LegacySeenUsers([]int64{userID})[userID]
+}
+
+// LegacySeenUsers 一次往返查多个用户，含义同 LegacySeen，返回值里只有用过旧版的用户
+func (q *OfflineQueue) LegacySeenUsers(userIDs []int64) map[int64]bool {
+	seen, err := q.legacySeenUsers(userIDs)
 	if err != nil {
-		logs.Warn("[OfflineQueue] 查旧版客户端标记失败: user=%d, error=%v", userID, err)
-		return true
+		logs.Warn("[OfflineQueue] 查旧版客户端标记失败: users=%d, error=%v", len(userIDs), err)
+		for _, id := range userIDs {
+			seen[id] = true
+		}
 	}
 	return seen
+}
+
+func (q *OfflineQueue) legacySeenUsers(userIDs []int64) (map[int64]bool, error) {
+	seen := make(map[int64]bool, len(userIDs))
+	if len(userIDs) == 0 {
+		return seen, nil
+	}
+	ctx := context.Background()
+	pipe := q.rdb.Cli().Pipeline()
+	cmds := make([]interface{ Val() int64 }, len(userIDs))
+	for i, id := range userIDs {
+		cmds[i] = pipe.Exists(ctx, legacySeenKey(id))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return seen, err
+	}
+	for i, id := range userIDs {
+		if cmds[i].Val() > 0 {
+			seen[id] = true
+		}
+	}
+	return seen, nil
+}
+
+// CountLegacySeen 这些用户里有多少已有标记。只给 scripts/mark_legacy_seen 用。
+func (q *OfflineQueue) CountLegacySeen(userIDs []int64) (int, error) {
+	seen, err := q.legacySeenUsers(userIDs)
+	return len(seen), err
+}
+
+// SeedLegacySeen 上线前给用旧版客户端的用户预写标记，返回是否写入。已有标记时不动它，不缩短有效期。
+// 不预写的话，换成新二进制后到用户重连之前，发给他的通知都不会入队。只给 scripts/mark_legacy_seen 用。
+func (q *OfflineQueue) SeedLegacySeen(userID int64) (bool, error) {
+	return q.rdb.Cli().SetNX(context.Background(), legacySeenKey(userID), 1, legacySeenTTL).Result()
 }
 
 // Push 推送离线消息

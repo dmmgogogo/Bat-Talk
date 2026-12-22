@@ -1,6 +1,9 @@
 package websocket
 
 import (
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -10,6 +13,7 @@ import (
 	"secure-chat/models/auth"
 	"secure-chat/models/social"
 	"secure-chat/services/push"
+	"secure-chat/services/ratelimit"
 	"secure-chat/utils"
 )
 
@@ -25,6 +29,10 @@ const (
 	callRingTimeout   = 30 * time.Second // 响铃多久没人接算超时
 	callResumeTimeout = 60 * time.Second // 通话中的设备断线后，等它重连多久
 	callMaxDuration   = 4 * time.Hour    // 已接听记录最多保留多久
+
+	// 主叫每分钟最多发起多少次，超过按忙线回。每次来电都会给被叫的全部手机发推送
+	callOffersPerCallee = 6
+	callOffersPerCaller = 20
 )
 
 // call_handled_elsewhere 的 metadata.reason
@@ -79,8 +87,10 @@ func newCallPair(a, b int64) callPair {
 
 type callRegistry struct {
 	mu       sync.Mutex
-	ringing  map[int64]*callSession    // 被叫 → 响铃中的来电，每个被叫最多一条
-	answered map[callPair]*callSession // 已接听的通话
+	ringing  map[int64]*callSession      // 被叫 → 响铃中的来电，每个被叫最多一条
+	answered map[callPair][]*callSession // 已接听的通话。同一对账号可以用不同的设备同时有几通
+
+	offersPerCallee, offersPerCaller *ratelimit.Limiter
 
 	// 时限只在测试里改短
 	ringTimeout, resumeTimeout, maxDuration time.Duration
@@ -88,23 +98,37 @@ type callRegistry struct {
 
 func newCallRegistry() *callRegistry {
 	return &callRegistry{
-		ringing:       make(map[int64]*callSession),
-		answered:      make(map[callPair]*callSession),
-		ringTimeout:   callRingTimeout,
-		resumeTimeout: callResumeTimeout,
-		maxDuration:   callMaxDuration,
+		ringing:         make(map[int64]*callSession),
+		answered:        make(map[callPair][]*callSession),
+		offersPerCallee: ratelimit.New(callOffersPerCallee, time.Minute),
+		offersPerCaller: ratelimit.New(callOffersPerCaller, time.Minute),
+		ringTimeout:     callRingTimeout,
+		resumeTimeout:   callResumeTimeout,
+		maxDuration:     callMaxDuration,
 	}
+}
+
+// allowOffer 发起频率是否在上限内
+func (r *callRegistry) allowOffer(callerID, calleeID int64) bool {
+	return r.offersPerCallee.Allow(fmt.Sprintf("%d:%d", callerID, calleeID)) &&
+		r.offersPerCaller.Allow(strconv.FormatInt(callerID, 10))
 }
 
 // remove 删除记录并停掉它的全部定时器，返回记录此前是否还在。调用方持有 mu。
 func (r *callRegistry) remove(s *callSession) bool {
-	switch {
-	case r.ringing[s.calleeID] == s:
+	if r.ringing[s.calleeID] == s {
 		delete(r.ringing, s.calleeID)
-	case r.answered[s.pair()] == s:
-		delete(r.answered, s.pair())
-	default:
-		return false
+	} else {
+		calls := r.answered[s.pair()]
+		i := slices.Index(calls, s)
+		if i < 0 {
+			return false
+		}
+		if len(calls) == 1 {
+			delete(r.answered, s.pair())
+		} else {
+			r.answered[s.pair()] = slices.Delete(calls, i, i+1)
+		}
 	}
 	s.stopTimers()
 	return true
@@ -125,13 +149,15 @@ func (r *callRegistry) find(c *Client, msg *WebSocketMessage) *callSession {
 	answered := r.answered[newCallPair(c.userID, msg.ToUserID)]
 
 	// 分数相同时取排在前面的
-	candidates := []*callSession{answered, outgoing, incoming}
+	candidates := append(slices.Clone(answered), outgoing, incoming)
 	switch msg.Type {
 	case MessageTypeCallRinging, MessageTypeCallBusy, MessageTypeCallReject, MessageTypeCallAnswer:
 		// 只有被叫会发这几种
 		candidates = []*callSession{incoming}
-		if answered != nil && answered.calleeID == c.userID {
-			candidates = append(candidates, answered)
+		for _, s := range answered {
+			if s.calleeID == c.userID {
+				candidates = append(candidates, s)
+			}
 		}
 	}
 
@@ -224,8 +250,8 @@ func (h *Hub) handleCallOffer(client *Client, msg *WebSocketMessage) {
 	// 接收方已屏蔽发起方：来电不转发、不建记录、不推送，按忙线回给发起方（与消息通道的屏蔽口径一致）。
 	// 只拦 call_offer：通话由它发起。其余信令属于一通已经建立的通话——
 	// 屏蔽方主动打给被屏蔽方时，对方回来的 answer / ICE 不能在这里被拦掉。
-	// 回的内容与下面真的忙线相同，发起方分辨不出自己被屏蔽。
-	if isBlocked(msg.ToUserID, client.userID) || !h.startRinging(client, msg) {
+	// 回的内容与下面真的忙线相同，发起方分辨不出自己被屏蔽。发起太频繁也按忙线回。
+	if !h.calls.allowOffer(client.userID, msg.ToUserID) || isBlocked(msg.ToUserID, client.userID) || !h.startRinging(client, msg) {
 		client.Send(serverCallSignal(MessageTypeCallBusy, client.userID, callMetadata(msg, "call_id"), ""))
 		return
 	}
@@ -347,11 +373,15 @@ func (h *Hub) routeFromRingingCallee(s *callSession, client *Client, msg *WebSoc
 func (h *Hub) answerCall(s *callSession, client *Client, msg *WebSocketMessage) {
 	r := h.calls
 	r.remove(s)
-	if old := r.answered[s.pair()]; old != nil {
-		r.remove(old)
-	}
 	s.answeredBy = client.deviceID
-	r.answered[s.pair()] = s
+	// 一台设备同时只能通一个话：这两台之间或其中一台的旧记录是没正常挂断留下的，换掉。
+	// 双方用别的设备进行中的通话不受影响
+	for _, old := range slices.Clone(r.answered[s.pair()]) {
+		if old.involves(s.callerID, s.callerDevice) || old.involves(s.calleeID, s.answeredBy) {
+			r.remove(old)
+		}
+	}
+	r.answered[s.pair()] = append(r.answered[s.pair()], s)
 	s.timer = callTimer("Hub.dropAnsweredCall", r.maxDuration, func() { h.dropAnsweredCall(s) })
 
 	h.sendToCallDevice(s.callerID, s.callerDevice, msg)
@@ -459,13 +489,15 @@ func (h *Hub) callDeviceConnected(client *Client) {
 	if s := r.ringing[client.userID]; s != nil && !s.confirmed[client.deviceID] && s.delivered[client.deviceID] != client {
 		s.deliverOffer(client)
 	}
-	for _, s := range r.answered {
-		if !s.involves(client.userID, client.deviceID) {
-			continue
-		}
-		if grace := s.graceOf(client.userID); *grace != nil {
-			(*grace).Stop()
-			*grace = nil
+	for _, calls := range r.answered {
+		for _, s := range calls {
+			if !s.involves(client.userID, client.deviceID) {
+				continue
+			}
+			if grace := s.graceOf(client.userID); *grace != nil {
+				(*grace).Stop()
+				*grace = nil
+			}
 		}
 	}
 }
@@ -474,9 +506,11 @@ func (h *Hub) callDeviceConnected(client *Client) {
 func (h *Hub) callDeviceGone(userID int64, deviceID string) {
 	h.calls.mu.Lock()
 	defer h.calls.mu.Unlock()
-	for _, s := range h.calls.answered {
-		if s.involves(userID, deviceID) {
-			h.startGraceIfGone(s, userID, deviceID)
+	for _, calls := range h.calls.answered {
+		for _, s := range calls {
+			if s.involves(userID, deviceID) {
+				h.startGraceIfGone(s, userID, deviceID)
+			}
 		}
 	}
 }
@@ -513,8 +547,10 @@ func (h *Hub) stopAllCalls() {
 	for _, s := range r.ringing {
 		r.remove(s)
 	}
-	for _, s := range r.answered {
-		r.remove(s)
+	for _, calls := range r.answered {
+		for _, s := range slices.Clone(calls) {
+			r.remove(s)
+		}
 	}
 }
 

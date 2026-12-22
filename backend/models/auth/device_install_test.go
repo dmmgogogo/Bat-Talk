@@ -10,6 +10,8 @@ import (
 
 	"std-library-slim/redis"
 
+	"secure-chat/utils/testenv"
+
 	"github.com/beego/beego/v2/client/orm"
 )
 
@@ -162,10 +164,10 @@ func TestLegacyAndInstallRowsDoNotInterfere(t *testing.T) {
 	o := setupDeviceTestDB(t)
 	mustUpsert(t, 100, installA, "新版", "ios")
 	mustUpsert(t, 100, installB, "新版二", "ios")
-	if err := UpdateInstallPushToken(100, installA, "ios", "", "tk-a"); err != nil {
+	if err := UpdateInstallPushToken(100, InstallSession{InstallID: installA}, "ios", "", "tk-a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateInstallPushToken(100, installB, "ios", "", "tk-b"); err != nil {
+	if err := UpdateInstallPushToken(100, InstallSession{InstallID: installB}, "ios", "", "tk-b"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -236,15 +238,15 @@ func TestPushToken_OnlyLastWriterKeepsIt(t *testing.T) {
 			t.Fatalf("%s: 最后写入的行应持有 token, got %+v", step, d)
 		}
 	}
-	if _, err := RegisterInstallDevice(100, installA, "", "ios", "", token); err != nil {
+	if _, err := RegisterInstallDevice(100, InstallSession{InstallID: installA}, "", "ios", "", token); err != nil {
 		t.Fatal(err)
 	}
 	assertOwner("旧版行到新版行", 100, installA)
-	if err := UpdateInstallPushToken(100, installB, "ios", "", token); err != nil {
+	if err := UpdateInstallPushToken(100, InstallSession{InstallID: installB}, "ios", "", token); err != nil {
 		t.Fatal(err)
 	}
 	assertOwner("同账号两台", 100, installB)
-	if err := UpdateInstallPushToken(200, installA, "ios", "", token); err != nil {
+	if err := UpdateInstallPushToken(200, InstallSession{InstallID: installA}, "ios", "", token); err != nil {
 		t.Fatal(err)
 	}
 	assertOwner("换账号", 200, installA)
@@ -271,7 +273,7 @@ func TestPushToken_ConcurrentAcrossUsers(t *testing.T) {
 		for _, uid := range []int64{100, 200} {
 			go func() {
 				<-start
-				ch <- UpdateInstallPushToken(uid, installA, "ios", "", "tk-race")
+				ch <- UpdateInstallPushToken(uid, InstallSession{InstallID: installA}, "ios", "", "tk-race")
 			}()
 		}
 		close(start)
@@ -288,11 +290,11 @@ func TestPushToken_ConcurrentAcrossUsers(t *testing.T) {
 
 func TestRegisterInstallDevice(t *testing.T) {
 	o := setupDeviceTestDB(t)
-	if _, err := RegisterInstallDevice(100, installA, "", "ios", "", "tk"); !errors.Is(err, ErrDeviceNotFound) {
-		t.Fatalf("没有设备行时 err got %v, want ErrDeviceNotFound", err)
+	if _, err := RegisterInstallDevice(100, InstallSession{InstallID: installA}, "", "ios", "", "tk"); !errors.Is(err, ErrTokenVersionChanged) {
+		t.Fatalf("没有设备行时 err got %v, want ErrTokenVersionChanged", err)
 	}
 	mustUpsert(t, 100, installA, "", "macos")
-	if _, err := RegisterInstallDevice(100, installA, "Mac", "macos", "apns", "tk"); err != nil {
+	if _, err := RegisterInstallDevice(100, InstallSession{InstallID: installA}, "Mac", "macos", "apns", "tk"); err != nil {
 		t.Fatal(err)
 	}
 	if d := readInstall(t, o, 100, installA); d.PushToken != "" || d.DeviceName != "Mac" {
@@ -347,7 +349,7 @@ func TestDeviceSessionVersion_CacheAndInvalidate(t *testing.T) {
 	if addr == "" {
 		t.Skip("未设置 TEST_REDIS_ADDR")
 	}
-	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: 15, PoolSize: 5})
+	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: testenv.RedisDB(), PoolSize: 5})
 	_ = InvalidateDeviceSessionCache(100, installA)
 	t.Cleanup(func() { _ = InvalidateDeviceSessionCache(100, installA) })
 

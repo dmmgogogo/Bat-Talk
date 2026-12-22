@@ -70,7 +70,7 @@ func (c *Client) recheckSession() {
 	if c.sessionValid() {
 		return
 	}
-	logs.Warn("[WebSocket] 登记后发现会话已失效，断开: user=%d, device=%s", c.userID, c.deviceID)
+	logs.Warn("[WebSocket] 登记后发现会话已失效，断开: user=%d, device=%s", c.userID, utils.ShortDeviceID(c.deviceID))
 	c.Close()
 }
 
@@ -112,7 +112,7 @@ func (c *Client) ReadPump() {
 		_, message, err := c.conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				logs.Error("[WebSocket] 连接异常关闭: user=%d, device=%s, error=%v", c.userID, c.deviceID, err)
+				logs.Error("[WebSocket] 连接异常关闭: user=%d, device=%s, error=%v", c.userID, utils.ShortDeviceID(c.deviceID), err)
 			}
 			break
 		}
@@ -269,7 +269,7 @@ func (c *Client) Send(msg *WebSocketMessage) bool {
 		return true
 	default:
 		// 发送队列已满，丢弃消息
-		logs.Warn("[WebSocket] 发送队列已满: user=%d, device=%s", c.userID, c.deviceID)
+		logs.Warn("[WebSocket] 发送队列已满: user=%d, device=%s", c.userID, utils.ShortDeviceID(c.deviceID))
 		return false
 	}
 }
@@ -311,7 +311,7 @@ func (c *Client) Close() {
 		close(c.send)
 		c.conn.Close()
 		logs.Info("[WebSocket] 连接已关闭: user=%d, device=%s, duration=%v",
-			c.userID, c.deviceID, time.Since(c.connectedAt))
+			c.userID, utils.ShortDeviceID(c.deviceID), time.Since(c.connectedAt))
 	}
 }
 

@@ -176,6 +176,7 @@ ALTER TABLE devices ADD UNIQUE KEY uk_user_device_type (user_id, device_type);
 | 新版客户端调设备接口 | `(user_id, token 里的设备号)` | 忽略请求体的 `device_id`；`device_type` 只用于展示 |
 | 旧版客户端（token 是 `default-device`）调设备接口 | `user_id`、请求里的 `device_type`、`install_id IS NULL` | 注册、更新推送 token、停用，行为与现在一致 |
 
+- 新版设备写设备行时（注册、更新推送 token），在用户行锁内复核 `token_version` 和设备行的 `session_version`，不一致按 token 失效返回。入口的校验有缓存，不复核的话被移除的设备能把自己写回在用。`PUT /keys/record-sync` 同样复核。
 - 旧唯一键删掉后，旧版行的「先查后插」没有约束兜底。注册时先 `SELECT ... FROM users WHERE id = ? FOR UPDATE` 锁住用户行，在同一事务里查和插。
 - `/devices/register` 接受的类型扩为 `ios`、`android`、`macos`、`windows`。后两种不接推送，请求里的 `push_token` 忽略（批三用）。
 - `/devices/:device_type/deactivate` 路径不变，新版客户端调用时停用的是 token 设备号那一行。
@@ -220,11 +221,11 @@ ALTER TABLE devices ADD UNIQUE KEY uk_user_device_type (user_id, device_type);
 
 自增 id 在插入时分配、提交时才可见。id 小的事务后提交，读的一方已经把游标推过去，这条就永久漏掉。私聊增量、群聊增量、同步事件三个接口用同一个防法：
 
-- 响应新增 `next_after_id`：本次返回的行按 id 升序看，从头起连续满足「创建时间早于当前时间 5 秒」的最后一行的 id。第一行就不满足时**不返回这个字段**（同步事件不带 `after_id` 的查询除外，见 3.6）。当前时间取应用进程的时钟，与写 `created_at` 用的是同一个。
+- 响应新增 `next_after_id`：本次返回的行按 id 升序看，从头起连续满足「创建时间早于当前时间 5 秒」的最后一行的 id。第一行就不满足时**不返回这个字段**（同步事件不带 `after_id` 的查询除外，见 3.6）。当前时间取应用进程的时钟，与写 `created_at` 用的是同一个。同步事件的 `created_at` 存到毫秒，用 5 秒；`messages.created_at` 和 `group_messages.sent_at` 只存到秒，最多比实际早 1 秒，这两个接口按 6 秒算。
 - 客户端**保存的游标只用 `next_after_id` 推进**，没有这个字段就不动。`has_more` 为真时，循环里下一次请求用本次返回的最大 id，但不保存它。
 - 一轮循环里，只要某一页没有 `next_after_id`，或者它小于该页最大 id，这一轮后面各页都不再推进保存的游标。
 - 最近 5 秒的行会被重复拉到，客户端按服务端 id 去重。
-- 写入一方：从取 `created_at` 到事务提交不得超过 4 秒，事务里不做网络调用。消息是单条插入，自然满足。同步事件的 `INSERT` 放在事务的最后一条语句，`created_at` 在执行它时才取。
+- 写入一方：从取 `created_at` 到事务提交不得超过 4 秒，事务里不做网络调用。消息是单条插入，自然满足。同步事件的 `INSERT` 放在事务的最后一条语句，`created_at` 在执行它时才取。注意 ORM 把 `time.Time` 参数格式化到秒，写入和比较都要另外补上毫秒。
 
 ### 3.2 私聊增量
 
@@ -285,7 +286,7 @@ CREATE TABLE IF NOT EXISTS sync_events (
     user_id    BIGINT        NOT NULL COMMENT '这条事件给谁',
     type       VARCHAR(32)   NOT NULL,
     payload    VARCHAR(1000) NOT NULL COMMENT 'JSON',
-    created_at DATETIME      NOT NULL,
+    created_at DATETIME(3)   NOT NULL,
     KEY idx_sync_events_user (user_id, id),
     KEY idx_sync_events_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -335,6 +336,8 @@ CREATE TABLE IF NOT EXISTS sync_events (
 - `default-device` 的连接连上时写 Redis 标记 `legacy_seen:<uid>`，30 天过期。
 - 入队条件由「该用户没有任何设备在线」改为「有这个标记，且没有 `default-device` 连接在线」。队列每次入队都会续期，没有这个标记的话，只用新版的账号没人取，会一直增长。
 - 这个判断只写在 `QueueOfflineNotification` 里。`hub.go` 和 `client.go` 里直接调 `offlineQueue.Push` 的三处都改成调它，控制器不再自己判断在线。
+- 群发（群消息）一次查出哪些成员有标记，不逐个查。
+- 标记要等旧版客户端重连才写，上线那一刻还没有，所以换二进制之前要用 `backend/scripts/mark_legacy_seen` 给有旧版在用设备行的用户预写一次（见 8.4）。
 - 只有 `default-device` 的连接在连上时取队列；新版客户端的连接不取、不删。
 - 新版客户端不依赖队列：连上后依次拉同步事件、会话列表和群列表、各会话增量。
 
@@ -365,6 +368,9 @@ SELECT key_version, COUNT(*) FROM group_encrypted_keys GROUP BY key_version;
 SHOW INDEX FROM group_encrypted_keys;
 
 ALTER TABLE group_encrypted_keys ADD UNIQUE KEY uk_group_user_version (group_id, user_id, key_version);
+
+-- 分发时按 (group_id, user_id) 锁成员行。已有以这两列开头的索引就跳过；可能有重复成员行，不用唯一键
+ALTER TABLE group_members ADD INDEX idx_group_members_group_user (group_id, user_id);
 ```
 
 ### 4.2 包裹格式
@@ -615,6 +621,7 @@ type callSession struct {
 
 **offer**
 
+- 发起频率：每个主叫对同一被叫每分钟最多 6 次，合计每分钟最多 20 次，超过回 `call_busy`，不响铃不推送。
 - 被叫正在响铃、主叫是另一个人：给新主叫回 `call_busy`，不覆盖原来的记录。同一个主叫再发 offer 就替换记录。
 - 否则建响铃记录，然后：
   - 给被叫全部在线连接投递，记入 `delivered`。
@@ -637,6 +644,7 @@ type callSession struct {
 **接听**
 
 - 第一个 `call_answer`：记 `answeredBy`，记录从响铃表移到已接听表，转给 `callerDevice`，给被叫其他已投递的设备发 `call_handled_elsewhere`（`reason = "answered"`）。
+- 同一对账号可以用不同的设备同时有几通已接听的电话，按 `call_id` 和设备区分。新接通的两台设备里任何一台还留着旧记录，就把旧记录删掉（一台设备同时只能通一个话）。
 - 之后别的设备再发 `call_answer`：丢弃，并给它回 `call_handled_elsewhere`。
 
 **ICE、校验、挂断**
@@ -660,7 +668,15 @@ type callSession struct {
 ### 7.4 客户端
 
 - 收到 `call_handled_elsewhere`：停止响铃、关掉来电界面，不回任何信令。`answered` 提示「已在其他设备接听」且不记未接来电；`rejected` 不记未接；`timeout` 记未接来电。
-- 自动回的 `call_reject` 一律带 `metadata.reason`（现有代码已经带）。
+- 自动回的 `call_reject` 一律带 `metadata.reason`，服务器只看有没有，不看内容；用户手动拒接不带。取值：
+  - `clock_skew`：来电时间晚于本机超过 5 分钟
+  - `upgrade_required`：对方发来明文来电，本机只接受密文
+  - `contact_key_changed`：对方公钥有未确认的变更
+  - `contact_key_unreadable`：本机保存的对方公钥记录损坏或不可用
+  - `security_check_failed`：DTLS 指纹不合规等安全检查未通过
+  - `timeout`：本机响铃超时，没人接
+  - `device_error`：点了接听，但麦克风等本机故障接不起来
+- 身份只读的设备不响铃，也不回任何信令。
 - 推送唤醒后连上 WebSocket，会收到补投的 offer，按 `call_id` 去重。
 - 通话信令的加密（批一规格 1.5）绑定的是双方账号，不绑定设备，任何一台都能解，不用改。已处理的 `call_id` 各设备各自保存。
 
@@ -720,7 +736,7 @@ F1 先做，并把后面要互相引用的类和页面放空实现。之后 F2�
 
 ### 8.4 上线顺序
 
-1. 后端先上线：按 2.1 的三步做 021，022、023 在换二进制之前执行。两个开关保持关闭，旧版客户端行为不变。
+1. 后端先上线：按 2.1 的三步做 021，022、023 在换二进制之前执行。换二进制之前（021 第一步之后）再执行一次 `backend/scripts/mark_legacy_seen`：默认只统计，核对数量后加 `-write` 写入，可以重复执行。漏掉这一步，旧版用户从换二进制到下次重连之间的好友请求、删除等通知会丢。两个开关保持关闭，旧版客户端行为不变。
 2. 发新版客户端。此时新旧手机混用：旧版看不到另一台设备发的消息，属于预期。
 3. 抬高最低版本之后，再打开 `require_device_id`。
 4. `kSendV3` 的切换按批一规格的节奏，与本批无关。

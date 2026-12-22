@@ -7,6 +7,7 @@ import (
 	"github.com/beego/beego/v2/core/logs"
 
 	"secure-chat/models/auth"
+	"secure-chat/utils"
 )
 
 // Manager 推送管理器（统一推送接口）
@@ -88,7 +89,7 @@ func (m *Manager) SendToDevice(deviceID, title, body string, data map[string]int
 	}
 
 	if device.PushToken == "" {
-		logs.Warn("[Push] 设备 %s (user=%d, type=%s) 没有推送 token，跳过推送", deviceID, device.UserID, device.DeviceType)
+		logs.Warn("[Push] 设备 %s (user=%d, type=%s) 没有推送 token，跳过推送", utils.ShortDeviceID(deviceID), device.UserID, device.DeviceType)
 		return nil
 	}
 
@@ -120,7 +121,7 @@ func (m *Manager) SendToUser(userID int64, title, body string, data map[string]i
 		// 这里是每条消息都会走的热路径，明细只打 Debug，汇总计数走下面的 Info。
 		if device.PushToken == "" {
 			skipped++
-			logs.Debug("[Push] 用户 %d 的 %s 设备(%s) 没有推送 token，跳过推送", userID, device.DeviceType, device.DeviceID)
+			logs.Debug("[Push] 用户 %d 的 %s 设备(%s) 没有推送 token，跳过推送", userID, device.DeviceType, utils.ShortDeviceID(device.DeviceID))
 			continue
 		}
 		if err := m.sendToDeviceRecord(device, title, body, data); err != nil {

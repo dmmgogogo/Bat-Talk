@@ -15,6 +15,7 @@ import (
 	"github.com/sideshow/apns2/token"
 
 	"secure-chat/models/auth"
+	"secure-chat/utils"
 )
 
 // APNsService iOS APNs 推送服务
@@ -138,7 +139,7 @@ func (s *APNsService) SendToUser(userID int64, title, body string, data map[stri
 		}
 
 		if device.PushToken == "" {
-			logs.Warn("[APNs] 设备 %s 没有推送 token，跳过", device.DeviceID)
+			logs.Warn("[APNs] 设备 %s 没有推送 token，跳过", utils.ShortDeviceID(device.DeviceID))
 			continue
 		}
 

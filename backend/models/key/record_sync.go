@@ -33,10 +33,13 @@ type PutRecordSyncParams struct {
 	UserID int64
 	// TokenVersion 请求所用 token 的版本，持锁后与库里的比对
 	TokenVersion int
-	BaseVersion  int64
-	Version      int64 // 必须大于 BaseVersion
-	IdentityFP   string
-	Blob         string
+	// InstallID、DeviceVersion 请求所用 token 的设备号和 dv，持锁后复核。旧版客户端没有自己的设备行，忽略
+	InstallID     string
+	DeviceVersion int
+	BaseVersion   int64
+	Version       int64 // 必须大于 BaseVersion
+	IdentityFP    string
+	Blob          string
 }
 
 // GetRecordSync 查公钥记录，没有时返回零值（Version 为 0）
@@ -74,6 +77,9 @@ func PutRecordSync(p PutRecordSyncParams) error {
 	}
 	if p.TokenVersion != tokenVersion {
 		return ErrTokenVersionStale
+	}
+	if err = checkDeviceSession(tx, p.UserID, p.InstallID, p.DeviceVersion); err != nil {
+		return err
 	}
 
 	current, err := getActiveIdentityKey(tx, p.UserID, DefaultDeviceID)

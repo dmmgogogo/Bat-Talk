@@ -1321,6 +1321,7 @@ func (c *GroupController) SendGroupMessage() {
 		hub := websocket.GetHub()
 		pushManager := push.GetManager()
 		pushEnabled := pushManager != nil && pushManager.IsEnabled()
+		offline := map[int64]*websocket.WebSocketMessage{}
 		for _, member := range members {
 			if member.UserID == userID {
 				continue // 发送者的其他设备走上面的 self_sync
@@ -1349,14 +1350,26 @@ func (c *GroupController) SendGroupMessage() {
 				} else {
 					logs.Info("[GroupMessage] 接收方 WebSocket 不在线: group=%d, to=%d", req.GroupID, member.UserID)
 				}
-				hub.QueueOfflineNotification(member.UserID, wsMsg)
-			}
-
-			// 永远发 Push（Telegram 模式：由客户端决定是否展示通知）
-			if pushEnabled {
-				if err := pushManager.SendGroupMessageNotification(member.UserID, userID, req.GroupID, fromDisplayName); err != nil {
-					logs.Error("[GroupController] 群消息推送失败: group=%d to=%d err=%v", req.GroupID, member.UserID, err)
+				if hub.LegacyOffline(member.UserID) {
+					offline[member.UserID] = wsMsg
 				}
+			}
+		}
+		// 入队放在推送之前：推送是网络调用，会拖很久
+		if hub != nil {
+			hub.QueueOfflineBatch(offline)
+		}
+
+		// 永远发 Push（Telegram 模式：由客户端决定是否展示通知）
+		if !pushEnabled {
+			return
+		}
+		for _, member := range members {
+			if member.UserID == userID {
+				continue
+			}
+			if err := pushManager.SendGroupMessageNotification(member.UserID, userID, req.GroupID, fromDisplayName); err != nil {
+				logs.Error("[GroupController] 群消息推送失败: group=%d to=%d err=%v", req.GroupID, member.UserID, err)
 			}
 		}
 	})
@@ -1437,7 +1450,7 @@ func (c *GroupController) GetGroupMessages() {
 		"total":    len(messages),
 		"has_more": hasMore,
 	}
-	if next := syncevent.NextAfterID(cursorRows, queriedAt); next != nil {
+	if next := syncevent.NextAfterID(cursorRows, queriedAt, syncevent.SafeDelaySeconds); next != nil {
 		resp["next_after_id"] = *next
 	}
 	c.Success(resp)

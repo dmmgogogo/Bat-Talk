@@ -20,6 +20,10 @@ import (
 // SafeDelay 自增 id 在插入时分配、提交时才可见，创建不满这个时长的行之前可能还有没提交的小 id，游标不能越过它。
 const SafeDelay = 5 * time.Second
 
+// SafeDelaySeconds 用于只存到秒的列（messages.created_at、group_messages.sent_at）：
+// 存进去的值最多比实际早 1 秒，要多等 1 秒。sync_events.created_at 存到毫秒，用 SafeDelay。
+const SafeDelaySeconds = SafeDelay + time.Second
+
 // Now 当前时间，测试时替换。
 // 必须在查询之前取：查询之后再取，查询耗时会被算进 SafeDelay，等于缩短了等待。
 var Now = time.Now
@@ -30,12 +34,12 @@ type Row struct {
 	CreatedAt time.Time
 }
 
-// NextAfterID 按 id 升序，从头起连续满足「创建时间早于 now 5 秒」的最后一行的 id。
+// NextAfterID 按 id 升序，从头起连续满足「创建时间早于 now 减 delay」的最后一行的 id。
 // 第一行就不满足（或没有行）时返回 nil，响应里不带这个字段。rows 的顺序不限。
-func NextAfterID(rows []Row, now time.Time) *int64 {
+func NextAfterID(rows []Row, now time.Time, delay time.Duration) *int64 {
 	sorted := append([]Row(nil), rows...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	cutoff := now.Add(-SafeDelay)
+	cutoff := now.Add(-delay)
 	var next *int64
 	for i := range sorted {
 		if !sorted[i].CreatedAt.Before(cutoff) {
@@ -116,7 +120,7 @@ func (tx *Tx) AppendEvents(events ...Event) error {
 	if len(events) == 0 {
 		return nil
 	}
-	args := make([]interface{}, 0, len(events)*4)
+	args := make([]interface{}, 0, len(events)*5)
 	payloads := make([]string, len(events))
 	for i, e := range events {
 		payload, err := encodePayload(e.Payload)
@@ -127,11 +131,11 @@ func (tx *Tx) AppendEvents(events ...Event) error {
 	}
 	createdAt := tx.stamp()
 	for i, e := range events {
-		args = append(args, e.UserID, e.Type, payloads[i], createdAt)
+		args = append(args, e.UserID, e.Type, payloads[i], createdAt, subMicros(createdAt))
 	}
 	_, err := tx.Raw(
 		"INSERT INTO sync_events (user_id, type, payload, created_at) VALUES "+
-			strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?),", len(events)), ","),
+			strings.TrimSuffix(strings.Repeat("(?, ?, ?, "+preciseTime+"),", len(events)), ","),
 		args...,
 	).Exec()
 	return err
@@ -143,13 +147,21 @@ func (tx *Tx) AppendGroupEvent(groupID int64, eventType string, p Payload) error
 	if err != nil {
 		return err
 	}
+	createdAt := tx.stamp()
 	_, err = tx.Raw(
 		`INSERT INTO sync_events (user_id, type, payload, created_at)
-		 SELECT user_id, ?, ?, ? FROM group_members WHERE group_id = ?`,
-		eventType, payload, tx.stamp(), groupID,
+		 SELECT user_id, ?, ?, `+preciseTime+` FROM group_members WHERE group_id = ?`,
+		eventType, payload, createdAt, subMicros(createdAt), groupID,
 	).Exec()
 	return err
 }
+
+// preciseTime 带毫秒的时间参数，占两个参数：时间本身、subMicros(时间)。
+// ORM 把 time.Time 参数格式化到秒，直接传的话 DATETIME(3) 里存的毫秒永远是 0，水位会提前最多 1 秒。
+const preciseTime = "DATE_ADD(?, INTERVAL ? MICROSECOND)"
+
+// subMicros 不满一秒的部分，截到毫秒，单位微秒
+func subMicros(t time.Time) int64 { return int64(t.Nanosecond()) / 1e6 * 1e3 }
 
 func (tx *Tx) stamp() time.Time {
 	tx.stampedAt = time.Now()
@@ -219,7 +231,7 @@ func List(userID int64, afterID *int64, limit int) (*Page, error) {
 		}
 		// 没有更多时用全表水位：min_available_id 是全表的，30 天内没有自己事件的用户游标若一直不动，会被误判为过期
 		if page.HasMore {
-			page.NextAfterID = NextAfterID(cursorRows, now)
+			page.NextAfterID = NextAfterID(cursorRows, now, SafeDelay)
 		}
 	}
 
@@ -234,8 +246,9 @@ func List(userID int64, afterID *int64, limit int) (*Page, error) {
 func globalWatermark(now time.Time) (int64, error) {
 	var id int64
 	// 从主键末尾往回找，扫过的只有最近几秒的行；不指定索引时优化器可能走 created_at 扫出 30 天的数据再排序
+	cutoff := now.Add(-SafeDelay)
 	err := orm.NewOrm().Raw(
-		`SELECT id FROM sync_events FORCE INDEX (PRIMARY) WHERE created_at < ? ORDER BY id DESC LIMIT 1`, now.Add(-SafeDelay),
+		`SELECT id FROM sync_events FORCE INDEX (PRIMARY) WHERE created_at < `+preciseTime+` ORDER BY id DESC LIMIT 1`, cutoff, subMicros(cutoff),
 	).QueryRow(&id)
 	if err == nil {
 		return id, nil

@@ -14,6 +14,8 @@ import (
 
 	"std-library-slim/redis"
 
+	"secure-chat/utils/testenv"
+
 	"secure-chat/utils"
 )
 
@@ -76,7 +78,7 @@ func testOfflineQueue(t *testing.T, userIDs ...int64) *OfflineQueue {
 	if addr == "" {
 		t.Skip("未设置 TEST_REDIS_ADDR，跳过离线队列测试")
 	}
-	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: 15, PoolSize: 5})
+	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: testenv.RedisDB(), PoolSize: 5})
 	q := NewOfflineQueue(time.Minute)
 	clear := func() {
 		for _, id := range userIDs {
@@ -326,5 +328,56 @@ func TestSessionRecheck_OutsideRunLoop(t *testing.T) {
 	waitFor(t, "失效的连接断开", slow.IsClosed)
 	if !valid.isOpen() {
 		t.Error("有效的连接不应断开")
+	}
+}
+
+// 群发时一次查出谁用过旧版，结果要和逐个判断一致；Redis 出错按用过处理
+func TestQueueOfflineBatch(t *testing.T) {
+	const seen1, seen2, never = int64(990311), int64(990312), int64(990313)
+	q := testOfflineQueue(t, seen1, seen2, never)
+	h := NewHub(DefaultConfig(), nil, q)
+	q.MarkLegacySeen(seen1)
+	q.MarkLegacySeen(seen2)
+	msgs := map[int64]*WebSocketMessage{}
+	for _, id := range []int64{seen1, seen2, never} {
+		msgs[id] = &WebSocketMessage{Type: MessageTypeGroupMessage, MessageKey: fmt.Sprint(id)}
+	}
+	h.QueueOfflineBatch(msgs)
+	for id, want := range map[int64][]string{seen1: {fmt.Sprint(seen1)}, seen2: {fmt.Sprint(seen2)}, never: {}} {
+		if got := queuedKeys(q, id); !slices.Equal(got, want) {
+			t.Errorf("用户 %d got %v, want %v", id, got, want)
+		}
+	}
+
+	redis.Init(&redis.Opt{AliasName: "broken", Addrs: []string{"127.0.0.1:1"}, PoolSize: 1})
+	broken := &OfflineQueue{rdb: redis.RDB("broken"), expiration: time.Minute}
+	if got := broken.LegacySeenUsers([]int64{seen1, never}); !got[seen1] || !got[never] {
+		t.Errorf("出错应按用过处理, got %v", got)
+	}
+	if _, err := broken.CountLegacySeen([]int64{seen1}); err == nil {
+		t.Error("上线前的统计出错必须报错")
+	}
+}
+
+// 上线前预写标记：没有的写 30 天，已有的不动
+func TestSeedLegacySeen(t *testing.T) {
+	const fresh, marked = int64(990314), int64(990315)
+	q := testOfflineQueue(t, fresh, marked)
+	if err := redis.RDB().Set(legacySeenKey(marked), 1, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]bool{fresh: true, marked: false} {
+		if ok, err := q.SeedLegacySeen(id); err != nil || ok != want {
+			t.Fatalf("用户 %d got %v %v, want %v", id, ok, err, want)
+		}
+	}
+	if ttl, err := redis.RDB().TTL(legacySeenKey(fresh)); err != nil || ttl < 29*24*time.Hour || ttl > legacySeenTTL {
+		t.Errorf("新写的应 30 天过期, got %v %v", ttl, err)
+	}
+	if ttl, err := redis.RDB().TTL(legacySeenKey(marked)); err != nil || ttl <= 0 || ttl > time.Hour {
+		t.Errorf("已有的不应改动, got %v %v", ttl, err)
+	}
+	if n, err := q.CountLegacySeen([]int64{fresh, marked, 990316}); err != nil || n != 2 {
+		t.Errorf("统计 got %d %v", n, err)
 	}
 }
