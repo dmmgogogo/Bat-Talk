@@ -45,6 +45,7 @@ payload = {
     'v': 1, 'uid': UID, 'identity': {'priv': b64(id_priv), 'pub': b64(id_pub)},
     'group_keys': [{'gid': 7, 'kv': 1, 'key': b64(b'\x01' * 32)}, {'gid': 7, 'kv': 2, 'key': b64(b'\x02' * 32)}],
     'identity_records': {'9': {'current': b64(b'\x03' * 32), 'history': [], 'verified': True, 'gen': 1}},
+    'owned_groups': [7],
     'ikr_version': 5, 'ikr_hash': 'ab' * 32,
 }
 ciphertext = iv + AESGCM(k_enc).encrypt(iv, json.dumps(payload, separators=(',', ':')).encode(), T)

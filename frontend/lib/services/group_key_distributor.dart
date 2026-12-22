@@ -179,7 +179,10 @@ class GroupKeyDistributor {
           groupId: groupId,
           keyVersion: keyVersion);
       if (own == null) return GroupKeyReceipt.waiting;
-      return _save(myId, groupId, own, keyVersion);
+      final receipt = await _save(myId, groupId, own, keyVersion);
+      // 自包解得开、服务器也说我是群主：记下来，以后不再听服务器的
+      if (_signal.currentUserId == myId) await _signal.markOwnGroup(groupId);
+      return receipt;
     }
     // 我不会给别人的群自包
     if (distributorUserId == myId) {
@@ -238,9 +241,9 @@ class GroupKeyDistributor {
 
   /// 我是不是群主。查不到就抛异常，不能按「不是」处理。
   ///
-  /// 服务器会说谎：谎称我是群主，我只会领不到密钥，因为自包造不出来；谎称我不是，
-  /// 本机建的群有本机标记，不受影响，其他设备上则退回普通成员的规则，仍要分发者
-  /// 已验证、主动联系过或经用户同意。
+  /// 先看本机记下的自己的群（建群时记，并同步给我的其他设备），服务器否认不了。
+  /// 没记过的才问服务器：谎称我是群主，我只会领不到密钥，因为自包造不出来；
+  /// 谎称我不是，就按普通成员的规则，仍要分发者已验证、主动联系过或经用户同意。
   Future<bool> _ownedByMe(int groupId, int myId) async =>
       _signal.isOwnGroup(groupId) ||
       (await _groups.getGroup(groupId)).ownerId == myId;

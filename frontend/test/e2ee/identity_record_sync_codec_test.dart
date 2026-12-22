@@ -37,7 +37,8 @@ void main() {
       1002: rec(3, history: [1, 2], verified: true, gen: 2),
       7: rec(1),
     };
-    Future<SyncedIdentityRecords> decrypt(
+    final data = (contacts: records, ownedGroups: {70000, 5});
+    Future<SyncedIdentityData> decrypt(
             {String? content,
             Uint8List? key,
             int? userId,
@@ -53,14 +54,16 @@ void main() {
     test('与 Python 向量逐字节一致', () async {
       expect(
           await encryptIdentityRecords(
-              records: records,
+              data: data,
               privateKey: priv,
               userId: uid,
               version: version,
               identityFingerprint: fp,
               fixedIv: FixedIv(base64Decode(v['iv'] as String))),
           blob);
-      expect(await decrypt(), records);
+      final opened = await decrypt();
+      expect(opened.contacts, records);
+      expect(opened.ownedGroups, v['owned_groups']);
       expect(identityBlobHash(blob), v['hash']);
       expect(jsonEncode(identityRecordsToJson(records)),
           jsonEncode(v['contacts']));
@@ -79,6 +82,24 @@ void main() {
               content: base64Encode(
                   utf8.encode(jsonEncode({...outer, 'ct': base64Encode(ct)})))),
           bad);
+    });
+
+    test('owned_groups：缺失按空，写出时升序去重，不合法的拒绝', () {
+      expect(ownedGroupsFromJson(null), isEmpty);
+      expect(ownedGroupsToJson(ownedGroupsFromJson([9, 3, 9])), [3, 9]);
+      for (final bad in <Object>[
+        {},
+        'x',
+        [0],
+        [-1],
+        ['1'],
+        [1.5],
+        [null],
+      ]) {
+        expect(() => ownedGroupsFromJson(bad),
+            throwsA(isA<E2eeMalformedException>()),
+            reason: '$bad');
+      }
     });
 
     test('不合法的记录整体拒绝', () {
@@ -182,6 +203,40 @@ void main() {
       // 另一台设备（2）也不再冲突
       expect(mergeIntoLocal(local(theirs), result.upload).record!.pending,
           isNull);
+    });
+
+    test('冲突时保留本机那把：gen 加一、验证不变，另一台设备也改用它', () {
+      for (final (mine, theirs) in [
+        (rec(1, verified: true), rec(2, gen: 4)),
+        (rec(1, history: [2], gen: 1), rec(2, history: [1], gen: 1)),
+      ]) {
+        final conflict = mergeIntoLocal(local(mine), theirs).record!;
+        final kept = keepCurrentIdentityKey(conflict,
+            shownKey: k(1), rejectedKey: k(2));
+        expect(kept.synced,
+            rec(1, history: [2], verified: mine.verified, gen: mine.gen + 1));
+        expect((kept.pending, kept.syncConflict), (null, null));
+        final result = mergeIntoLocal(kept, theirs);
+        expect(result.record!.pending, isNull);
+        expect(result.upload!.current, k(1));
+        final other = mergeIntoLocal(local(theirs), result.upload).record!;
+        expect((other.current, other.pending), (k(1), null));
+      }
+    });
+
+    test('保留本机：界面上的两把有一把对不上、或不是设备冲突，都拒绝', () {
+      final conflict = mergeIntoLocal(local(rec(1)), rec(2)).record!;
+      final mismatch = throwsA(isA<IdentityKeyMismatchException>());
+      void rejects(IdentityKeyRecord r, int shown, int rejected) => expect(
+          () => keepCurrentIdentityKey(r,
+              shownKey: k(shown), rejectedKey: k(rejected)),
+          mismatch);
+      rejects(conflict, 3, 2);
+      rejects(conflict, 1, 3);
+      // 服务器又给了第三把：先处理那一把
+      rejects(observeIdentityKey(conflict, k(3)).$1, 1, 2);
+      // 只是服务器换钥，不能用「保留本机」跳过
+      rejects(observeIdentityKey(local(rec(1)), k(2)).$1, 1, 2);
     });
 
     test('冲突消失后自动解除', () {

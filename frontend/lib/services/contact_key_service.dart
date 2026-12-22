@@ -56,7 +56,7 @@ class ServerContactKeySource implements ContactKeySource {
   /// 接口一次最多查这么多人。
   static const maxBatch = 100;
 
-  /// 这段时间内的查询合并成一次请求。接口每分钟只能调 60 次。
+  /// 这段时间内的查询合并成一次请求。接口每分钟只能调 300 次。
   static const batchWindow = Duration(milliseconds: 20);
 
   final Future<Map<int, String>> Function(List<int> userIds) _lookup;
@@ -381,6 +381,17 @@ class ContactKeyService {
           {required IdentityPublicKey shownKey}) =>
       _update(contactUserId,
           (record) => confirmIdentityKeyChange(record, shownKey: shownKey));
+
+  /// 与另一台设备冲突时，用户决定保留本机的公钥。[shownKey] 是界面上显示的本机那把，
+  /// [rejectedKey] 是另一台设备的那把，有一把对不上就抛 [IdentityKeyMismatchException]，
+  /// 记录不变。同步后另一台设备也改用本机这把。
+  Future<void> keepCurrentKey(int contactUserId,
+          {required IdentityPublicKey shownKey,
+          required IdentityPublicKey rejectedKey}) =>
+      _update(
+          contactUserId,
+          (record) => keepCurrentIdentityKey(record,
+              shownKey: shownKey, rejectedKey: rejectedKey));
 
   /// 标记已验证。[verifiedKey] 是核对时用的那把公钥，必须是当前钥且没有未确认的变更，
   /// 否则抛 [IdentityKeyMismatchException]。

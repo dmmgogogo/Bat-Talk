@@ -18,6 +18,13 @@ const int _blobVersion = 1;
 
 typedef SyncedIdentityRecords = Map<int, SyncedIdentityRecord>;
 
+/// 同步的全部内容。`ownedGroups` 是自己创建的群，见
+/// SignalProtocolService.isOwnGroup：同步给其他设备后，服务器隐瞒「你是群主」也没用。
+typedef SyncedIdentityData = ({
+  SyncedIdentityRecords contacts,
+  Set<int> ownedGroups
+});
+
 // ============= JSON =============
 
 /// `{"<uid>": {"current","history","verified","gen"}}`，uid 升序。
@@ -57,6 +64,18 @@ SyncedIdentityRecords identityRecordsFromJson(Object? json) {
   return records;
 }
 
+/// `owned_groups`：升序的群 id。
+List<int> ownedGroupsToJson(Set<int> groups) => groups.toList()..sort();
+
+/// 缺失按空处理，其余不合法的抛 [E2eeMalformedException]。
+Set<int> ownedGroupsFromJson(Object? json) {
+  if (json == null) return {};
+  if (json is! List || json.any((id) => id is! int || id <= 0)) {
+    throw const E2eeMalformedException('owned_groups 不合法');
+  }
+  return json.cast<int>().toSet();
+}
+
 // ============= 加解密 =============
 
 Uint8List _info(int userId) => (CanonicalEncoder()
@@ -75,7 +94,7 @@ Uint8List _aad(int userId, int version, String identityFingerprint) =>
 
 /// 返回上传用的 `blob`（Base64）。[privateKey] 是 32 字节身份私钥。
 Future<String> encryptIdentityRecords({
-  required SyncedIdentityRecords records,
+  required SyncedIdentityData data,
   required Uint8List privateKey,
   required int userId,
   required int version,
@@ -86,8 +105,10 @@ Future<String> encryptIdentityRecords({
     inputKey: privateKey,
     info: _info(userId),
     aad: _aad(userId, version, identityFingerprint),
-    plaintext:
-        utf8.encode(jsonEncode({'contacts': identityRecordsToJson(records)})),
+    plaintext: utf8.encode(jsonEncode({
+      'contacts': identityRecordsToJson(data.contacts),
+      'owned_groups': ownedGroupsToJson(data.ownedGroups),
+    })),
     fixedIv: fixedIv,
   );
   return encodeEnvelope({
@@ -98,7 +119,7 @@ Future<String> encryptIdentityRecords({
 }
 
 /// 解不开、格式不对都抛 [E2eeException]。
-Future<SyncedIdentityRecords> decryptIdentityRecords({
+Future<SyncedIdentityData> decryptIdentityRecords({
   required String blob,
   required Uint8List privateKey,
   required int userId,
@@ -119,7 +140,11 @@ Future<SyncedIdentityRecords> decryptIdentityRecords({
   } on FormatException {
     throw const E2eeMalformedException('公钥记录不是合法的 JSON');
   }
-  return identityRecordsFromJson(plain is Map ? plain['contacts'] : null);
+  if (plain is! Map) throw const E2eeMalformedException('公钥记录不是 JSON 对象');
+  return (
+    contacts: identityRecordsFromJson(plain['contacts']),
+    ownedGroups: ownedGroupsFromJson(plain['owned_groups']),
+  );
 }
 
 /// `ikr_hash`：对 Base64 解码后的 `blob` 算 SHA-256，小写十六进制。
