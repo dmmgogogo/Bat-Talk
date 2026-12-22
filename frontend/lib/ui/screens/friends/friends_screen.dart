@@ -4,6 +4,7 @@ import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../models/friend_model.dart';
+import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../utils/dialogs.dart';
@@ -373,7 +374,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final isOnline = isOnlineNow(friend.lastSeenAt, online: friend.isOnline);
     final hasAvatar = friend.avatar != null && friend.avatar!.trim().isNotEmpty;
     final avatarBg =
-        AppSkin.avatarColorFromSeed('${friend.userId}-${friend.username}');
+        AppSkin.avatarColorFromSeed(contactAvatarSeed(friend.userId, friend.username));
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -515,7 +516,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final theme = Theme.of(context);
     final hasAvatar = friend.avatar != null && friend.avatar!.trim().isNotEmpty;
     final avatarBg =
-        AppSkin.avatarColorFromSeed('${friend.userId}-${friend.username}');
+        AppSkin.avatarColorFromSeed(contactAvatarSeed(friend.userId, friend.username));
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -606,7 +607,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       children: [
         Row(children: [
           SkinAvatar(
-            seed: '${request.userId}-${request.username}',
+            seed: contactAvatarSeed(request.userId, request.username),
             label: request.displayName.isNotEmpty
                 ? request.displayName[0].toUpperCase()
                 : 'U',
@@ -908,7 +909,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final isOnline = isOnlineNow(friend.lastSeenAt, online: friend.isOnline);
     final lastSeenText =
         formatLastSeen(friend.lastSeenAt, text, online: friend.isOnline);
-    final seed = '${friend.userId}-${friend.username}';
+    final seed = contactAvatarSeed(friend.userId, friend.username);
     final label = friend.displayName.isNotEmpty
         ? friend.displayName[0].toUpperCase()
         : 'U';
@@ -1015,7 +1016,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     required bool showDivider,
   }) {
     final cs = Theme.of(context).colorScheme;
-    final seed = '${friend.userId}-${friend.username}';
+    final seed = contactAvatarSeed(friend.userId, friend.username);
     final label = friend.displayName.isNotEmpty
         ? friend.displayName[0].toUpperCase()
         : '?';

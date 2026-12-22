@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -633,6 +634,14 @@ void main() {
             videoPort: '0',
             videoExtra: 'a=bundle-only\r\n')
       ),
+      for (final bad in [
+        'a=bundle-only:x',
+        'a=bundle-only x',
+        'a=bundle-only ',
+        ' a=bundle-only',
+        'A=Bundle-Only',
+      ])
+        ('写法不对的「$bad」', videoSdp(videoPort: '0', videoExtra: '$bad\r\n')),
       ('没有媒体段', 'v=0\r\na=group:BUNDLE 0\r\n'),
       ('媒体段写法不对', videoSdp(videoPort: 'x')),
       ('空 SDP', ''),
@@ -642,6 +651,45 @@ void main() {
           () => expect(() => requireSingleBundle(sdp),
               throwsType<E2eeDtlsFingerprintException>()));
     }
+
+    // flutter_webrtc 0.12.11 在安卓模拟器、iOS 模拟器、Mac 上按 3.2 建连接后
+    // createOffer / createAnswer 的原文，指纹、ICE 口令和随机标识换成了假值
+    final samples = jsonDecode(
+            File('test/e2ee/call_sdp_samples.json').readAsStringSync())
+        as Map<String, dynamic>;
+    for (final platform in ['android', 'ios', 'macos']) {
+      for (final kind in ['offer', 'answer']) {
+        final sdp = (samples[platform] as Map)[kind] as String;
+        test('真实样本 $platform $kind：通过，漏掉视频段就拒绝', () {
+          expect('m='.allMatches(sdp), hasLength(greaterThanOrEqualTo(3)));
+          expect(sdp, contains('m=video 9 '));
+          expect(sdp, contains('webrtc-datachannel'));
+          expect(utf8.encode(sdp).length, inInclusiveRange(3000, 6 * 1024));
+          expect(parseDtlsFingerprint(sdp), startsWith('sha-256 '));
+          requireSingleBundle(sdp);
+          expect(
+              () => requireSingleBundle(
+                  sdp.replaceFirst('a=group:BUNDLE 0 1 2', 'a=group:BUNDLE 0 2')),
+              throwsType<E2eeDtlsFingerprintException>());
+        });
+      }
+    }
+
+    test('max-bundle 的另一种写法：后面的段端口 0 加 bundle-only，也通过', () {
+      // 这三端没有这样写，按 RFC 8843 由真实样本改成
+      final sdp = ((samples['android'] as Map)['offer'] as String)
+          .replaceFirst('m=video 9 ', 'm=video 0 ')
+          .replaceFirst('m=application 9 ', 'm=application 0 ')
+          .replaceFirst('a=mid:1\r\n', 'a=mid:1\r\na=bundle-only\r\n')
+          .replaceFirst('a=mid:2\r\n', 'a=mid:2\r\na=bundle-only\r\n');
+      expect('a=bundle-only'.allMatches(sdp), hasLength(2));
+      requireSingleBundle(sdp);
+      expect(parseDtlsFingerprint(sdp), startsWith('sha-256 '));
+      expect(
+          () => requireSingleBundle(
+              sdp.replaceFirst('a=group:BUNDLE 0 1 2', 'a=group:BUNDLE 0 2')),
+          throwsType<E2eeDtlsFingerprintException>());
+    });
 
     test('40 KB 的 SDP 加密后不超过上限，能原样解开', () async {
       final padding = StringBuffer();

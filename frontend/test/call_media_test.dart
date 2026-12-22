@@ -17,6 +17,7 @@ class FakeTrack extends _Fake implements MediaStreamTrack {
   FakeTrack(this.log, this.id, {this.kind = 'video', this.deviceId});
   final String? deviceId;
   Object? stopError;
+  Completer<void>? stopGate;
   final List<String> log;
   @override
   final String id;
@@ -27,6 +28,7 @@ class FakeTrack extends _Fake implements MediaStreamTrack {
   @override
   Future<void> stop() async {
     log.add('stop $id');
+    await stopGate?.future;
     if (stopError != null) throw stopError!;
   }
 }
@@ -198,11 +200,13 @@ class FakePc extends _Fake implements RTCPeerConnection {
 class FakeRenderer extends _Fake implements RTCVideoRenderer {
   bool initialized = false, disposed = false;
   Completer<void>? gate;
+  Object? initError;
   @override
   MediaStream? srcObject;
   @override
   Future<void> initialize() async {
     await gate?.future;
+    if (initError != null) throw initError!;
     initialized = true;
   }
 
@@ -216,6 +220,7 @@ class FakePlatform extends CallMediaPlatform {
   final List<FakeRenderer> renderers = [];
   final List<FakeStream> created = [];
   Completer<void>? rendererGate;
+  Object? rendererError;
 
   bool desktop = false;
   @override
@@ -282,7 +287,9 @@ class FakePlatform extends CallMediaPlatform {
 
   @override
   RTCVideoRenderer createRenderer() {
-    final renderer = FakeRenderer()..gate = rendererGate;
+    final renderer = FakeRenderer()
+      ..gate = rendererGate
+      ..initError = rendererError;
     renderers.add(renderer);
     return renderer;
   }
@@ -302,10 +309,13 @@ class Side {
       isOutgoing: outgoing,
       intent: intent,
       platform: platform,
+      onDiagnostic: (event, payload) =>
+          diagnostics.add('$event ${payload['stopped'] ?? ''}'.trim()),
     );
   }
 
   final List<String> log = [];
+  final List<String> diagnostics = [];
   late final FakePc pc;
   late final FakePlatform platform;
   late final CallMediaController media;
@@ -404,7 +414,9 @@ void main() {
       final side = await Side.callee(video: false);
       expect(side.media.canSendVideo, isFalse);
       expect(side.deliver().closed, isTrue);
-      expect(side.state.availability, CallVideoAvailability.unknown);
+      expect(side.state.availability, CallVideoAvailability.unavailable);
+      expect(await side.media.setCameraEnabled(true),
+          CallCameraResult.unavailable);
     });
 
     test('被叫只接受第一条 bt-ctl，其余关闭', () async {
@@ -552,19 +564,80 @@ void main() {
     });
 
     test('事件带流就用它，不带流就自己包一个', () async {
-      final side = Side();
+      final side = await Side.readyCaller();
       final stream = FakeStream(side.log, 'theirs');
       expect(side.media.handleTrack(event(side, [stream])), isTrue);
       await settle();
+      side.pc.created!.receive(camOn);
       expect(side.media.remoteView.value!.srcObject, stream);
       expect(side.platform.created, isEmpty);
 
-      final bare = Side();
+      final bare = await Side.readyCaller();
+      bare.pc.created!.receive(camOn);
       expect(bare.media.handleTrack(event(bare, [])), isTrue);
       await settle();
       final wrapped = bare.platform.created.single;
       expect(bare.media.remoteView.value!.srcObject, wrapped);
       expect(wrapped.tracks.single.id, 'remote');
+    });
+
+    test('对方关了就清掉渲染源，再开才放回；通道断开、消息超限同样清掉', () async {
+      final side = await Side.readyCaller();
+      final channel = side.pc.created!;
+      side.media.handleTrack(event(side, [FakeStream(side.log, 's')]));
+      await settle();
+      final view = side.media.remoteView.value!;
+      expect(view.srcObject, isNull);
+      channel.receive(camOn);
+      expect(view.srcObject, isNotNull);
+      channel.receive(camOff);
+      expect(view.srcObject, isNull);
+      channel.receive('{"t":"cam","on":true,"n":3}');
+      expect(view.srcObject, isNotNull);
+      for (var n = 4; n <= 11; n++) {
+        channel.receive('{"t":"cam","on":true,"n":$n}');
+      }
+      expect(side.state.remoteCamera, isFalse);
+      expect(view.srcObject, isNull);
+
+      final closed = await Side.readyCaller();
+      closed.media.handleTrack(event(closed, [FakeStream(closed.log, 's')]));
+      await settle();
+      closed.pc.created!
+        ..receive(camOn)
+        ..change(RTCDataChannelState.RTCDataChannelClosed);
+      expect(closed.media.remoteView.value!.srcObject, isNull);
+    });
+
+    test('准备失败：隔 1 秒再试，最多 3 次；对方重新开摄像头时再试', () {
+      fakeAsync((async) {
+        late Side side;
+        Side.readyCaller().then((s) => side = s);
+        async.flushMicrotasks();
+        side.platform.rendererError = 'x';
+        side.media.handleTrack(event(side, []));
+        async.elapse(const Duration(seconds: 20));
+        expect(side.platform.renderers, hasLength(3));
+        expect(side.platform.renderers.every((r) => r.disposed), isTrue);
+        expect(side.platform.created, hasLength(1));
+        side.platform.rendererError = null;
+        side.pc.created!.receive(camOn);
+        async.flushMicrotasks();
+        expect(side.media.remoteView.value!.srcObject, isNotNull);
+      });
+    });
+
+    test('等着重试时通话结束：不再试', () {
+      fakeAsync((async) {
+        final side = Side()..platform.rendererError = 'x';
+        side.media.handleTrack(event(side, []));
+        async.flushMicrotasks();
+        side.media.dispose();
+        async.flushMicrotasks();
+        expect(async.pendingTimers, isEmpty);
+        async.elapse(const Duration(seconds: 10));
+        expect(side.platform.renderers, hasLength(1));
+      });
     });
 
     test('明文通话里的视频轨不显示', () async {
@@ -660,6 +733,113 @@ void main() {
       expect(side.state.localCamera, CallCameraState.off);
       expect(await side.media.setCameraEnabled(true),
           CallCameraResult.unavailable);
+    });
+
+    test('超时后关掉预览；通道再打开也不发，用户重新点才发', () {
+      fakeAsync((async) {
+        final side = Side();
+        side.media.setCameraEnabled(true);
+        side.media.prepareOffer(side.pc);
+        async.flushMicrotasks();
+        side.media.peerAnswered(supportsVideo: true);
+        side.media.mediaConnected();
+        async.elapse(const Duration(seconds: 5));
+        expect(side.state.localCamera, CallCameraState.off);
+        expect(side.platform.running, 0);
+        side.pc.created!.open();
+        side.media.peerAnswered(supportsVideo: true);
+        async.elapse(const Duration(seconds: 5));
+        expect(side.state.availability, CallVideoAvailability.available);
+        expect(side.log.where((l) => l.startsWith('replace')), isEmpty);
+        expect(side.platform.captures, hasLength(1));
+        side.media.setCameraEnabled(true);
+        async.flushMicrotasks();
+        expect(side.state.localCamera, CallCameraState.on);
+      });
+    });
+
+    test('等权限框时超时：之后拿到的摄像头停掉，通道打开也不发', () {
+      fakeAsync((async) {
+        final side = Side()..platform.cameraGate = Completer();
+        CallCameraResult? result;
+        side.media.setCameraEnabled(true).then((r) => result = r);
+        side.media.prepareOffer(side.pc);
+        async.flushMicrotasks();
+        side.media.peerAnswered(supportsVideo: true);
+        side.media.mediaConnected();
+        async.elapse(const Duration(seconds: 5));
+        side.pc.created!.open();
+        side.platform.cameraGate!.complete();
+        async.flushMicrotasks();
+        expect(result, CallCameraResult.cancelled);
+        expect(side.platform.running, 0);
+        expect(side.log.where((l) => l.startsWith('replace')), isEmpty);
+      });
+    });
+
+    test('通道已打开时，5 秒到了不影响正在打开的摄像头', () {
+      fakeAsync((async) {
+        late Side side;
+        Side.readyCaller().then((s) => side = s);
+        async.flushMicrotasks();
+        side.media.mediaConnected();
+        side.platform.cameraGate = Completer();
+        side.media.setCameraEnabled(true);
+        async.elapse(const Duration(seconds: 6));
+        side.platform.cameraGate!.complete();
+        async.flushMicrotasks();
+        expect(side.state.localCamera, CallCameraState.on);
+      });
+    });
+
+    test('answer 晚于通道打开：这时补发；用户已经关掉的不发', () async {
+      for (final closed in [false, true]) {
+        final side = Side();
+        await side.media.setCameraEnabled(true);
+        await side.media.prepareOffer(side.pc);
+        side.pc.created!.open();
+        await settle();
+        expect(side.log.where((l) => l.startsWith('replace')), isEmpty);
+        if (closed) await side.media.setCameraEnabled(false);
+        side.media.peerAnswered(supportsVideo: true);
+        await settle();
+        expect(side.state.localCamera,
+            closed ? CallCameraState.off : CallCameraState.on);
+        expect(side.log.contains('send $camOn'), !closed);
+      }
+    });
+
+    test('停止超过 2 秒：先放弃并写诊断，挂断时再停一次', () {
+      fakeAsync((async) {
+        late Side side;
+        Side.readyCaller().then((s) => side = s);
+        async.flushMicrotasks();
+        side.media.setCameraEnabled(true);
+        async.flushMicrotasks();
+        final track = side.platform.captures.single.tracks.single as FakeTrack
+          ..stopGate = Completer();
+        side.media.setCameraEnabled(false);
+        async.elapse(const Duration(seconds: 2));
+        expect(side.log.last, 'dispose cam1');
+        expect(side.diagnostics, ['camera_stop_failed']);
+        track.stopGate = null;
+        side.media.dispose();
+        async.flushMicrotasks();
+        expect(side.log.where((l) => l == 'stop cam1-track'), hasLength(2));
+        expect(side.diagnostics,
+            ['camera_stop_failed', 'camera_stop_retried true']);
+      });
+    });
+
+    test('挂断时停止失败：当场再试一次并写诊断', () async {
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      (side.platform.captures.single.tracks.single as FakeTrack).stopError =
+          'x';
+      await side.media.dispose();
+      expect(side.log.where((l) => l == 'stop cam1-track'), hasLength(2));
+      expect(side.diagnostics,
+          ['camera_stop_failed', 'camera_stop_retried false']);
     });
 
     test('不能开的时候不碰摄像头', () async {

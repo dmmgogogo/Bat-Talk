@@ -2,6 +2,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bat_talk/services/call_control.dart';
+import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/ringtone_service.dart';
@@ -11,6 +13,7 @@ import 'package:bat_talk/ui/screens/call/call_session_controller.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show RTCVideoRenderer;
 
 class _Service implements CallService {
   final List<String> log;
@@ -26,7 +29,23 @@ class _Service implements CallService {
       ValueNotifier(const CallSecurity(CallSecurityPhase.none));
   @override
   Future<void> makeCall(int userId, {bool video = false}) async =>
-      log.add('拨打 $userId 已监听=${states.hasListener}');
+      log.add('拨打 $userId${video ? ' 视频' : ''} 已监听=${states.hasListener}');
+  @override
+  final ValueNotifier<CallAudioState> audioState = ValueNotifier(const CallAudioState());
+  @override
+  final ValueNotifier<CallVideoState> videoState = ValueNotifier(CallVideoState.none);
+  @override
+  final ValueNotifier<CallVideoNotice?> videoNotice = ValueNotifier(null);
+  @override
+  final ValueNotifier<RTCVideoRenderer?> localVideo = ValueNotifier(null);
+  @override
+  final ValueNotifier<RTCVideoRenderer?> remoteVideo = ValueNotifier(null);
+  CallCameraResult cameraResult = CallCameraResult.ok;
+  @override
+  Future<CallCameraResult> setCameraEnabled(bool enabled) async {
+    log.add('摄像头 $enabled');
+    return cameraResult;
+  }
   @override
   Future<void> answerCall() async => log.add('接听');
   @override
@@ -34,7 +53,11 @@ class _Service implements CallService {
   @override
   void hangup() => log.add('挂断');
   @override
-  void toggleMute() => log.add('静音');
+  void toggleMute() {
+    log.add('静音');
+    audioState.value = CallAudioState(
+        muted: !audioState.value.muted, speakerOn: audioState.value.speakerOn);
+  }
   @override
   void toggleSpeaker() => log.add('扬声器');
   @override
@@ -58,6 +81,7 @@ void main() {
   late List<String> log;
   late _Service service;
   late List<(int, String)> records;
+  late List<bool> awake;
   Object? recordError;
   Completer<void>? sending;
 
@@ -65,14 +89,17 @@ void main() {
     log = [];
     service = _Service(log);
     records = [];
+    awake = [];
     recordError = null;
     sending = null;
   });
 
-  CallSessionController create({bool outgoing = true, bool ringback = true}) =>
+  CallSessionController create(
+          {bool outgoing = true, bool ringback = true, bool video = false}) =>
       CallSessionController(
         contactId: 9,
         isOutgoing: outgoing,
+        video: video,
         callService: service,
         ringtoneService: _Ringtone(log),
         playsRingback: ringback,
@@ -81,6 +108,7 @@ void main() {
           if (recordError != null) throw recordError!;
           records.add((id, content));
         },
+        keepAwake: (on) async => awake.add(on),
         onEnded: (e) => log.add('结束 ${e.endReason?.name}'),
         onClose: () => log.add('收起'),
         onRecordSent: () => log.add('记录已发'),
@@ -97,6 +125,8 @@ void main() {
     bool rang = true,
     bool connected = true,
     int? remote = 9,
+    bool video = false,
+    CallFailure? failure,
   }) =>
       CallStateEvent(
         state: CallState.ended,
@@ -106,6 +136,8 @@ void main() {
         wasConnected: connected,
         isOutgoing: outgoing,
         peerRang: rang,
+        isVideoCall: video,
+        failure: failure,
       );
 
   test('主叫：先监听再拨打，放回铃音；接通停铃并开始计时；结束发一条记录', () {
@@ -270,5 +302,142 @@ void main() {
       expect(log, ['静音', '挂断']);
       c.dispose();
     });
+  });
+
+  const text = AppText(AppLanguage.zh);
+  // 两边都支持视频、通道已打开的一通
+  final ready = CallVideoState.start(encrypted: true, isOutgoing: false)
+      .channelOpened();
+
+  test('拨视频：拨出和记录都标明；语音记录不加字段', () {
+    fakeAsync((async) {
+      final c = create(video: true)..start();
+      expect(log.first, '拨打 9 视频 已监听=true');
+      emit(async, ended(video: true));
+      expect(jsonDecode(records.single.$2)['media'], 'video');
+      c.dispose();
+      // 拨的是视频，但降成了语音：看结束时的实际类型
+      records.clear();
+      final downgraded = create(video: true)..start();
+      emit(async, ended());
+      expect(records.single.$2, isNot(contains('media')));
+      downgraded.dispose();
+    });
+  });
+
+  test('静音和外放读服务的真实状态：没点过就已经是外放', () {
+    fakeAsync((async) {
+      final c = create()..start();
+      expect(c.isSpeakerOn, isFalse);
+      var notified = 0;
+      c.addListener(() => notified++);
+      service.audioState.value =
+          const CallAudioState(muted: true, speakerOn: true);
+      expect((c.isMuted, c.isSpeakerOn, notified), (true, true, 1));
+      c.dispose();
+    });
+  });
+
+  test('亮屏：摄像头开着或在看对方画面时保持，都关了、结束、释放都放开', () {
+    fakeAsync((async) {
+      final c = create()..start();
+      expect(awake, isEmpty, reason: '语音通话不保持');
+      service.videoState.value =
+          ready.localCameraChanged(CallCameraState.on);
+      service.videoState.value =
+          service.videoState.value.remoteCameraChanged(true);
+      service.videoState.value = ready.remoteCameraChanged(true);
+      expect(awake, [true]);
+      service.videoState.value = ready;
+      expect(awake, [true, false]);
+      service.videoState.value = ready.remoteCameraChanged(true);
+      emit(async, ended());
+      expect(awake, [true, false, true, false]);
+      c.dispose();
+      expect(awake, hasLength(4));
+
+      final closed = create()..start();
+      closed.dispose();
+      expect(awake, [true, false, true, false, true, false]);
+    });
+  });
+
+  test('结束后不显示下一通的视频和提示，摄像头按钮也不起作用', () {
+    fakeAsync((async) {
+      final c = create()..start();
+      emit(async, ended());
+      log.clear();
+      service.videoState.value = ready.remoteCameraChanged(true);
+      service.videoNotice.value = CallVideoNotice.peerUnsupported;
+      service.security.value = const CallSecurity(CallSecurityPhase.plain);
+      expect(c.video, CallVideoState.none);
+      expect(c.noticeText(text), isNull);
+      expect(c.security.phase, CallSecurityPhase.none);
+      expect(awake, isEmpty);
+      c.toggleCamera();
+      async.flushMicrotasks();
+      expect(log, isEmpty);
+      c.dispose();
+    });
+  });
+
+  test('视频提示：每种都有文字，几秒后收起；「可能不支持」等服务撤掉', () {
+    fakeAsync((async) {
+      final c = create(video: true)..start();
+      final shown = <String>{};
+      for (final notice in CallVideoNotice.values) {
+        service.videoNotice.value = notice;
+        shown.add(c.noticeText(text)!);
+        async.elapse(CallSessionController.noticeDuration);
+        expect(c.noticeText(text) != null,
+            notice == CallVideoNotice.peerMayNotSupport,
+            reason: notice.name);
+        service.videoNotice.value = null;
+        expect(c.noticeText(text), isNull);
+      }
+      expect(shown, hasLength(CallVideoNotice.values.length));
+      expect(shown.where((s) => s.contains('_')), isEmpty);
+      expect(shown, contains('对方的版本不支持视频，已转为语音通话'));
+      c.dispose();
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('摄像头打不开：提示原因；取消的不提示', () {
+    fakeAsync((async) {
+      final c = create()..start();
+      service.videoState.value = ready;
+      for (final (result, message) in [
+        (CallCameraResult.cancelled, null),
+        (CallCameraResult.ok, null),
+        (CallCameraResult.failed, '摄像头打开失败'),
+        (CallCameraResult.unavailable, '视频暂不可用'),
+        (
+          CallCameraResult.permissionDenied,
+          text.t('call_camera_denied')
+        ),
+      ]) {
+        service.cameraResult = result;
+        c.toggleCamera();
+        async.flushMicrotasks();
+        expect(c.noticeText(text), message);
+      }
+      c.dispose();
+    });
+  });
+
+  test('结束提示：断线、准备超时和一般失败分得开', () {
+    String? message(CallStateEvent e) =>
+        CallSessionController.endMessage(e, text)?.message;
+    expect(message(ended(reason: CallEndReason.error)), '网络中断，通话已结束');
+    expect(message(ended(reason: CallEndReason.error, connected: false)),
+        '通话失败');
+    expect(
+        message(ended(
+            reason: CallEndReason.error,
+            connected: false,
+            failure: CallFailure.setupTimeout)),
+        '连接超时，请重试');
+    expect(message(ended()), isNull);
   });
 }

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/screens/call/call_video_view.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/after_frame.dart';
 import 'package:flutter/material.dart';
@@ -68,7 +69,9 @@ void main() {
 
       CallService().debugEmit(CallStateEvent(state: CallState.connected));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      // 底色渐变和头像光晕收尾
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 100));
       final (frames, rebuilds) = await measure(tester);
       debugPrint('$name 通话页接通后 1 秒：$frames 帧，重建 $rebuilds 次');
       expect(frames, lessThanOrEqualTo(2));
@@ -164,7 +167,7 @@ void main() {
         context: nav.currentContext!, builder: (_) => const Text('second')));
     await tester.pump();
     expect(find.text('通话已结束'), findsOneWidget, reason: '还是第一通的状态');
-    expect(find.byIcon(Icons.call), findsNothing, reason: '没有变成来电');
+    expect(find.byIcon(Icons.call_rounded), findsNothing, reason: '没有变成来电');
     await idle(tester, const Duration(milliseconds: 1600));
     await drawRequested(tester);
     expect(find.byType(CallScreen), findsNothing);
@@ -241,25 +244,31 @@ void main() {
       expect(find.text('接听'),
           state == CallState.incoming ? findsOneWidget : findsNothing);
     }
-    expect(find.byIcon(Icons.volume_down), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.mic));
-    await tester.tap(find.byIcon(Icons.volume_down));
+    // 按钮读服务的真实状态：没点过，接通后就是外放
+    bool? active(String label) => tester
+        .widget<CallRoundButton>(find.ancestor(
+            of: find.text(label), matching: find.byType(CallRoundButton)))
+        .active;
+    final audio = CallService().audioState as ValueNotifier<CallAudioState>;
+    expect((active('静音'), active('扬声器')), (false, false));
+    audio.value = const CallAudioState(muted: true, speakerOn: true);
     await tester.pump();
-    expect(CallService().isMuted, isTrue);
-    expect(find.byIcon(Icons.mic_off), findsOneWidget);
-    expect(find.byIcon(Icons.volume_up), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.mic_off));
-    await tester.tap(find.byIcon(Icons.volume_up));
+    expect((active('静音'), active('扬声器')), (true, true));
+    expect(find.byIcon(Icons.mic_off_rounded), findsOneWidget);
+    audio.value = const CallAudioState();
     await tester.pump();
-    expect(CallService().isMuted, isFalse);
+
+    // 返回手势不能丢下还在进行的通话
+    await nav.currentState!.maybePop();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.byType(CallScreen), findsOneWidget);
 
     emit(CallState.ended, CallEndReason.hangup);
     await tester.idle();
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.mic));
-    await tester.pump();
-    expect(CallService().isMuted, isFalse, reason: '结束后按钮不再起作用');
-    await tester.tap(find.byIcon(Icons.call_end));
+    await tester.tap(find.byIcon(Icons.call_end_rounded));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(CallScreen), findsNothing);

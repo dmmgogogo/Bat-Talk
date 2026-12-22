@@ -1,4 +1,4 @@
-// 来电弹窗：在其他设备接听后关掉弹窗并提示；通话页推入前来电已结束，就不再推入。
+// 来电弹窗：标明语音还是视频；接听后交给谁显示；在其他设备接听后关掉弹窗并提示；通话页推入前来电已结束，就不再推入。
 // 走真实的单例，信令从假的 WebSocket 通道进来。
 import 'dart:async';
 import 'dart:convert';
@@ -6,13 +6,17 @@ import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/auth_service.dart';
+import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
+import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/incoming_call_overlay.dart';
+import 'package:bat_talk/ui/screens/call/start_call.dart';
+import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -134,7 +138,7 @@ void main() {
         jsonEncode({'sdp': 'x', 'type': 'offer'}));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byIcon(Icons.call_end), findsOneWidget);
+    expect(find.byIcon(Icons.call_end_rounded), findsOneWidget);
   }
 
   Future<void> finish(WidgetTester tester) async {
@@ -158,7 +162,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byIcon(Icons.call_end), findsNothing);
+      expect(find.byIcon(Icons.call_end_rounded), findsNothing);
       expect(find.text('home'), findsOneWidget);
       expect(find.text(t.t('md_call_answered_elsewhere')),
           shown ? findsOneWidget : findsNothing);
@@ -176,14 +180,43 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
     expect(CallService().state, CallState.idle);
-    expect(find.byIcon(Icons.call_end), findsNothing);
+    expect(find.byIcon(Icons.call_end_rounded), findsNothing);
     expect(channel.sent, isEmpty);
+    await finish(tester);
+  });
+
+  testWidgets('换了显示方式：接听后交给它，不推整页；界面就位才接听', (tester) async {
+    CallTarget? shown;
+    VoidCallback? ready;
+    presentCall = (_, call, {onReady}) async {
+      shown = call;
+      ready = onReady;
+    };
+    addTearDown(() => presentCall = pushCallScreen);
+    await ring(tester, 'present');
+    await tester.tap(find.byIcon(Icons.call_rounded));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect((shown!.contactId, shown!.isOutgoing, shown!.video),
+        (1, false, false));
+    expect(find.byType(CallScreen), findsNothing);
+    expect(CallService().state, CallState.incoming, reason: '还没有接听');
+    channel.sent.clear();
+    // 测试里没有原生的通话插件，接听会失败并回绝，说明确实去接了
+    await tester.runAsync(() async {
+      ready!();
+      for (var i = 0; i < 100 && channel.sent.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+    expect(channel.sent.single['type'], 'call_reject');
     await finish(tester);
   });
 
   testWidgets('点了接听、通话页还没推入时被抢先：不推入通话页，照样提示', (tester) async {
     await ring(tester, 'race');
-    await tester.tap(find.byIcon(Icons.call).last);
+    await tester.tap(find.byIcon(Icons.call_rounded));
     await deliver(tester, 'call_handled_elsewhere',
         {'call_id': 'race', 'reason': 'answered'});
     for (var i = 0; i < 5; i++) {
@@ -194,4 +227,50 @@ void main() {
     expect(find.text(t.t('md_call_answered_elsewhere')), findsOneWidget);
     await finish(tester);
   });
+
+  final video = CallService().videoState as ValueNotifier<CallVideoState>;
+  final security = CallService().security as ValueNotifier<CallSecurity>;
+
+  for (final (skin, theme) in [
+    ('现代商务', AppSkin.modernBusinessLightTheme()),
+    ('声呐', AppSkin.sonarDarkTheme()),
+  ]) {
+    for (final media in CallMedia.values) {
+      testWidgets('$skin 来电框标明类型：${media.name}', (tester) async {
+        await tester.pumpWidget(ProviderScope(
+          child: MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: theme,
+              home: const Scaffold(body: Text('home'))),
+        ));
+        await tester.runAsync(
+            () async => IncomingCallManager().initialize(navigatorKey));
+        security.value = const CallSecurity(CallSecurityPhase.pending);
+        video.value = CallVideoState.start(
+            encrypted: true, isOutgoing: false, intent: media);
+        CallService().debugEmit(
+            CallStateEvent(state: CallState.incoming, remoteUserId: 9));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final isVideo = media == CallMedia.video;
+        expect(find.text('视频来电'), isVideo ? findsOneWidget : findsNothing);
+        expect(find.text('语音来电'), isVideo ? findsNothing : findsOneWidget);
+        expect(find.textContaining('加密语音'), findsNothing);
+        expect(find.byIcon(Icons.videocam_rounded),
+            isVideo ? findsOneWidget : findsNothing);
+
+        video.value = CallVideoState.none;
+        security.value = const CallSecurity(CallSecurityPhase.none);
+        CallService().debugEmit(CallStateEvent(state: CallState.ended));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byIcon(Icons.call_end_rounded), findsNothing);
+        expect(find.byType(CallScreen), findsNothing);
+        IncomingCallManager().dispose();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 10));
+      });
+    }
+  }
 }

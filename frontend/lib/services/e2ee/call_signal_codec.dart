@@ -55,8 +55,8 @@ const String _callLabel = 'BT-CALL-v1';
 const String _commitLabel = 'BT-CALL-COMMIT-v1';
 const String _sasLabel = 'BT-CALL-SAS-v2';
 
-/// ct 进 offer 哈希时长度只有 2 字节，超过就拒绝。带视频段和数据通道的 SDP 估计
-/// 5 到 10 KB（docs/calls-video-desktop-plan.md 3.6），离上限还远。
+/// ct 进 offer 哈希时长度只有 2 字节，超过就拒绝。带视频段和数据通道的 SDP 实测
+/// 3.3 到 6 KB（docs/calls-video-desktop-plan.md 3.6），离上限还远。
 const int _maxCiphertextLength = 0xFFFF;
 
 final RegExp _callIdPattern = RegExp(r'^[0-9a-f]{32}$');
@@ -900,7 +900,10 @@ void requireSingleBundle(String sdp) {
         throw const E2eeDtlsFingerprintException('mid 行写法不对或重复');
       }
       sections.last.mid = match.group(1);
-    } else if (lower.trim() == 'a=bundle-only' && sections.isNotEmpty) {
+    } else if (lower.contains('a=bundle-only')) {
+      if (line != 'a=bundle-only' || sections.isEmpty) {
+        throw const E2eeDtlsFingerprintException('bundle-only 行写法不对');
+      }
       sections.last.rejected = false;
     }
   }
