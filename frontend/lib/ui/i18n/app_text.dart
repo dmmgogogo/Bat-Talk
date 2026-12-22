@@ -21,6 +21,18 @@ class AppText {
   }
 
   static const Map<String, String> _en = {
+    'calls_title': 'Calls',
+    'calls_missed': 'Missed',
+    'calls_incoming': 'Incoming',
+    'calls_outgoing': 'Outgoing',
+    'calls_new': 'New call',
+    'calls_total': '{time} total',
+    'calls_empty': 'No calls yet',
+    'calls_empty_hint': 'Your call history will appear here',
+    'calls_empty_missed': 'No missed calls',
+    'calls_open_chat': 'Open chat',
+    'calls_not_friend': "You're not friends, so you can't call them",
+    'calls_blocked': 'You blocked this user. Unblock them to call',
     'messages': 'Messages',
     'tab_friends': 'Friends',
     'tab_groups': 'Groups',
@@ -846,6 +858,18 @@ class AppText {
   };
 
   static const Map<String, String> _ja = {
+    'calls_title': '通話',
+    'calls_missed': '不在着信',
+    'calls_incoming': '着信',
+    'calls_outgoing': '発信',
+    'calls_new': '新規通話',
+    'calls_total': '合計 {time}',
+    'calls_empty': '通話履歴はありません',
+    'calls_empty_hint': '通話履歴がここに表示されます',
+    'calls_empty_missed': '不在着信はありません',
+    'calls_open_chat': 'チャットを開く',
+    'calls_not_friend': '友だちではないため発信できません',
+    'calls_blocked': 'ブロック中のため発信できません',
     'messages': 'メッセージ',
     'tab_friends': '友だち',
     'tab_groups': 'グループ',
@@ -1577,6 +1601,18 @@ class AppText {
   };
 
   static const Map<String, String> _zh = {
+    'calls_title': '通话',
+    'calls_missed': '未接',
+    'calls_incoming': '呼入',
+    'calls_outgoing': '呼出',
+    'calls_new': '新通话',
+    'calls_total': '共 {time}',
+    'calls_empty': '暂无通话',
+    'calls_empty_hint': '通话记录会显示在这里',
+    'calls_empty_missed': '没有未接来电',
+    'calls_open_chat': '打开聊天',
+    'calls_not_friend': '对方不是你的好友，无法呼叫',
+    'calls_blocked': '你已屏蔽对方，取消屏蔽后才能呼叫',
     'messages': '消息',
     'tab_friends': '好友',
     'tab_groups': '群组',
