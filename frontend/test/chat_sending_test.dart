@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/chat_visibility.dart';
 import 'package:bat_talk/main.dart' show debugOpenNotification, navigatorKey;
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/models/conversation_model.dart';
@@ -2324,6 +2325,36 @@ void main() {
     await settle(tester);
     expect(shownChat(tester).conversationId, _conv);
     expect(find.text('在吗'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('手机：没有会话的聊天页上正在通话，对方发来第一条消息时通话页不被关掉，结束后再换',
+      (tester) async {
+    _Conversations.hidden = true;
+    addTearDown(() => _Conversations.hidden = false);
+    await show(tester, const ChatScreen(contactId: _bob, contactName: 'Bob'));
+    messages.conversations
+        .addAll([for (var i = 0; i < 5; i++) Future.value([withBob()])]);
+    final call = Object();
+    ChatVisibility.callPageOpened(call);
+    addTearDown(() => ChatVisibility.callPageClosed(call));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator).last);
+    unawaited(navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('通话中')))));
+    await settle(tester);
+    expect(find.text('通话中'), findsOneWidget);
+
+    private.add(received(1));
+    await pushFrom(tester, _bob, 1);
+    await settle(tester);
+    expect(find.text('通话中'), findsOneWidget);
+
+    ChatVisibility.callPageClosed(call);
+    navigator.pop();
+    await settle(tester);
+    expect(find.text('通话中'), findsNothing);
+    final page = tester.widget<ChatScreen>(find.byType(ChatScreen));
+    expect(page.conversationId, _conv);
     await close(tester);
   });
 

@@ -1005,9 +1005,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive) return;
+    // 手机的通话页盖在本页上面：popUntil 会把它关掉，通话却还在进行，用户就没有界面可以
+    // 挂断了。等通话页自己关了再换。
     // 桌面的弹窗在根导航上，popUntil 关不到：等它关了再换，否则确认了也没有效果
-    if (DesktopLayout.enabled &&
-        !(ModalRoute.of(navigator.context)?.isCurrent ?? true)) {
+    if ((!DesktopLayout.enabled && _reads.covered) ||
+        (DesktopLayout.enabled &&
+            !(ModalRoute.of(navigator.context)?.isCurrent ?? true))) {
       Timer(const Duration(milliseconds: 300), _openNewConversation);
       return;
     }
