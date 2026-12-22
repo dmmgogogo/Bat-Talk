@@ -40,6 +40,7 @@ import '../../../services/report_service.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../desktop/adaptive_sheet.dart';
+import '../../desktop/chat_drop_region.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -178,6 +179,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 排队和正在发送的文字、贴纸条数
   int _pendingSends = 0;
   bool get _isSending => _pendingSends > 0;
+
+  /// 正在发送的几批本机文件，发完之前不换页
+  int _pendingFiles = 0;
 
   /// 从没有会话的页面发出首条消息后得到的会话 id，见 [_openNewConversation]
   int? _newConversationId;
@@ -491,14 +495,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _ => null,
     };
     if (key == null) return false;
-    showSnackBar(context, _text.t(key));
+    if (mounted) showSnackBar(context, _text.t(key));
     return true;
   }
 
   /// 身份钥只读时提示并返回 true。附件要在选择和上传之前就拦下。
   bool _blockedByReadOnly() {
     if (!_signalService.identityReadOnly) return false;
-    showSnackBar(context, _text.t('identity_read_only'));
+    if (mounted) showSnackBar(context, _text.t('identity_read_only'));
     return true;
   }
 
@@ -656,14 +660,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 发送图片消息
-  Future<void> _sendImageMessage(XFile imageFile) async {
-    if (_blockedByContactKey()) return;
+  /// 发送图片消息，返回是否发出去了。排在后面的文件轮到时页面可能已经关了，不能直接用 ref。
+  Future<bool> _sendImageMessage(XFile imageFile) async {
+    if (_blockedByContactKey()) return false;
     final checkAccount = sendingAccountGuard();
-    setState(() {
-      _isUploading = true;
-      _uploadProgress = 0.0;
-    });
+    if (mounted) {
+      setState(() {
+        _isUploading = true;
+        _uploadProgress = 0.0;
+      });
+    }
     try {
       // 1. 加密并上传文件
       final uploadResult = await _messageService.uploadEncryptedFile(
@@ -713,7 +719,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       _handleSentMessage(message, result);
-      _scrollToBottom();
+      if (mounted) _scrollToBottom();
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -722,6 +729,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   Text('${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -732,14 +740,50 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 发送文件消息
-  Future<void> _sendFileMessage(XFile file) async {
-    if (_blockedByContactKey()) return;
+  /// 把本机文件逐个发出去，图片按图片消息，其余按文件消息。拖放和粘贴共用。
+  /// 全部发完才返回；中途离开页面，剩下的照样发。
+  Future<void> sendLocalFiles(List<String> paths) async {
+    final myId = _signalService.currentUserId;
+    if (myId == null || _blockedByContactKey()) return;
     final checkAccount = sendingAccountGuard();
-    setState(() {
-      _isUploading = true;
-      _uploadProgress = 0.0;
-    });
+    final messenger = mounted ? ScaffoldMessenger.of(context) : null;
+    final text = mounted ? _text : null;
+    _pendingFiles++;
+    try {
+      await SendQueue.run('files_${myId}_${widget.contactId}', () async {
+        for (final path in paths) {
+          checkAccount();
+          final file = XFile(path);
+          final isImage = isImageFileName(file.name);
+          final sent = isImage
+              ? await _sendImageMessage(file)
+              : await _sendFileMessage(file);
+          // 页面还在时，发送的方法自己提示
+          if (!sent && !mounted && text != null && messenger!.mounted) {
+            messenger.showSnackBar(SnackBar(
+                content: Text(
+                    '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}')));
+          }
+        }
+      });
+    } on IdentityAccountChangedException {
+      _logger.w('账号已变，剩下的文件不再发送');
+    } finally {
+      _pendingFiles--;
+      _openNewConversation();
+    }
+  }
+
+  /// 发送文件消息，返回是否发出去了
+  Future<bool> _sendFileMessage(XFile file) async {
+    if (_blockedByContactKey()) return false;
+    final checkAccount = sendingAccountGuard();
+    if (mounted) {
+      setState(() {
+        _isUploading = true;
+        _uploadProgress = 0.0;
+      });
+    }
     try {
       // 1. 加密并上传文件
       final uploadResult = await _messageService.uploadEncryptedFile(
@@ -789,7 +833,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       _handleSentMessage(message, result);
-      _scrollToBottom();
+      if (mounted) _scrollToBottom();
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -797,6 +842,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               content: Text('${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -935,7 +981,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 还有排着的消息就等它们发完，失败的要能放回输入框。
   void _openNewConversation() {
     final conversationId = _newConversationId;
-    if (conversationId == null || _pendingSends > 0 || !mounted) return;
+    if (conversationId == null ||
+        _pendingSends > 0 ||
+        _pendingFiles > 0 ||
+        !mounted) {
+      return;
+    }
     // pushReplacement 替换的是最顶层路由：先关掉本页上方的菜单/对话框，换掉的才是本页。
     // 用户已经返回（退场动画还没放完）就不用换了
     final navigator = Navigator.of(context);
@@ -1696,17 +1747,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // ============= UI 构建 =============
 
+  void _endRecording() {
+    setState(() => _isRecording = false);
+    if (DesktopLayout.enabled) _focusNode.requestFocus();
+  }
+
   Widget _buildInputArea(ThemeData theme, AppText text) {
     // 录音模式：显示录音控制面板替换整个输入栏
     if (_isRecording) {
       return VoiceRecordingPanel(
         onSend: (result) {
-          setState(() => _isRecording = false);
+          _endRecording();
           _sendVoiceMessage(result);
         },
-        onCancel: () {
-          setState(() => _isRecording = false);
-        },
+        onCancel: _endRecording,
       );
     }
 
@@ -1751,6 +1805,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    onFiles: sendLocalFiles,
                     showEmojiButton: false,
                   ),
                 ),
@@ -2216,35 +2271,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       value: theme.brightness == Brightness.dark
           ? SystemUiOverlayStyle.light
           : SystemUiOverlayStyle.dark,
-      child: AppSkin.background(
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(child: content),
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: KeyedSubtree(
-                      key: _topOverlayKey,
-                      child: _buildTopOverlay(theme, text),
+      child: ChatDropRegion(
+        onFiles: sendLocalFiles,
+        child: AppSkin.background(
+          child: Column(
+            children: [
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(child: content),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: KeyedSubtree(
+                        key: _topOverlayKey,
+                        child: _buildTopOverlay(theme, text),
+                      ),
                     ),
+                  ],
+                ),
+              ),
+              // 输入框
+              _buildInputArea(theme, text),
+              // 表情 / 贴纸面板
+              if (_showEmojiPicker)
+                ChatComposerStyle.panel(
+                  context,
+                  ExpressionPanel(
+                    text: text,
+                    onEmojiSelected: _onEmojiSelected,
+                    onStickerSelected: _sendSticker,
                   ),
-                ],
-              ),
-            ),
-            // 输入框
-            _buildInputArea(theme, text),
-            // 表情 / 贴纸面板
-            if (_showEmojiPicker)
-              ExpressionPanel(
-                text: text,
-                onEmojiSelected: _onEmojiSelected,
-                onStickerSelected: _sendSticker,
-              ),
-          ],
+                ),
+            ],
+          ),
         ),
       ),
     );

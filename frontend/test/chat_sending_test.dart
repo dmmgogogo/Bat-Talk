@@ -34,6 +34,7 @@ import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
+import 'package:bat_talk/ui/desktop/chat_drop_region.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/exceptions.dart';
@@ -43,6 +44,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
@@ -78,6 +80,26 @@ class _Messages implements MessageService {
       'message_key': 'k$id',
       'sent_at': 1000 + id,
       'conversation_id': _conv,
+    };
+  }
+
+  /// 上传过的本机文件名；[upload] 设置后等它完成才返回。
+  final uploads = <String>[];
+  Future<void> Function(XFile file)? upload;
+
+  @override
+  Future<Map<String, dynamic>> uploadEncryptedFile(XFile file,
+      {bool isVoice = false,
+      void Function(int sent, int total)? onSendProgress}) async {
+    uploads.add(file.name);
+    await upload?.call(file);
+    final size = File(file.path).lengthSync(); // 上传时副本必须还在
+    return {
+      'url': '/uploads/messages/${uploads.length}.bin',
+      'name': file.name,
+      'size': size,
+      'file_key': 'k',
+      'file_iv': 'v',
     };
   }
 
@@ -1327,6 +1349,312 @@ void main() {
     await settle(tester);
     expect(find.byType(ImageViewerScreen), findsNothing);
     expect(find.byType(ChatScreen), findsOneWidget);
+    await close(tester);
+  });
+
+  final composer = find.descendant(
+      of: find.byType(ChatScreen), matching: find.byType(TextField));
+  TextEditingController composerText(WidgetTester tester) =>
+      tester.widget<TextField>(composer).controller!;
+
+  testWidgets('手机输入框：键盘上仍是「发送」，回车键事件不拦截', (tester) async {
+    await show(tester, chat);
+    final field = tester.widget<TextField>(composer);
+    expect(field.textInputAction, TextInputAction.send);
+    expect(field.maxLines, 5);
+    expect(find.byType(ChatDropRegion), findsOneWidget);
+    await tester.enterText(composer, '你好');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(messages.requests, isEmpty);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await settle(tester);
+    expect(messages.requests, hasLength(1));
+    messages.requests.single.done.complete(1);
+    await settle(tester);
+    await close(tester);
+  });
+
+  testWidgets('桌面输入框：回车发送，组字中不拦截，Shift+回车在光标处换行，Esc 先收表情面板再关会话',
+      (tester) async {
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    // 空的不发
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(messages.requests, isEmpty);
+
+    await tester.enterText(composer, 'nihao');
+    composerText(tester).value = const TextEditingValue(
+      text: 'nihao',
+      selection: TextSelection.collapsed(offset: 5),
+      composing: TextRange(start: 0, end: 5),
+    );
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isFalse,
+        reason: '要留给输入法');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(messages.requests, isEmpty);
+    expect(find.byType(ChatScreen), findsOneWidget);
+
+    composerText(tester).value = const TextEditingValue(
+        text: '你好世界', selection: TextSelection.collapsed(offset: 2));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(tester);
+    expect(composerText(tester).text, '你好\n世界');
+    expect(composerText(tester).selection.baseOffset, 3);
+    expect(messages.requests, isEmpty);
+
+    // 按住回车只发一次
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(composerText(tester).text, '');
+    expect(await opened(tester, messages.requests.single), '你好\n世界');
+    messages.requests.single.done.complete(1);
+    await settle(tester);
+
+    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
+    await settle(tester);
+    expect(find.byIcon(Icons.keyboard), findsOneWidget);
+    expect(composerFocused(tester), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(find.byIcon(Icons.keyboard), findsNothing);
+    expect(find.byType(ChatScreen), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(find.byType(ChatScreen), findsNothing);
+    await close(tester);
+  });
+
+  /// 临时目录和测试用的文件都放这里，结束时删掉。
+  Directory useTempDir(WidgetTester tester) {
+    final dir = Directory.systemTemp.createTempSync('m6_files');
+    Directory('${dir.path}/tmp').createSync();
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+        channel, (_) async => '${dir.path}/tmp');
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      dir.deleteSync(recursive: true);
+    });
+    return dir;
+  }
+
+  List<FileSystemEntity> copiesIn(Directory dir) {
+    final sent = Directory('${dir.path}/tmp/attachments');
+    return sent.existsSync() ? sent.listSync() : [];
+  }
+
+  /// 每条请求来了就让它成功。
+  Future<void> finishSends(WidgetTester tester) async {
+    for (var i = 0; i < messages.requests.length; i++) {
+      if (!messages.requests[i].done.isCompleted) {
+        messages.requests[i].done.complete(i + 1);
+      }
+      await settle(tester);
+    }
+  }
+
+  // 真的按 ⌘V：快捷键按平台登记，测试环境默认是安卓
+  testWidgets('桌面 ⌘V：有图片先确认再发，有文件按文件发，都没有就粘贴文字', (tester) async {
+    final dir = useTempDir(tester);
+    final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+    await showDesktop(tester);
+    Object? clipboard = {'imagePng': png};
+    recordNative(tester,
+        reply: (call) => call.method == 'readClipboard' ? clipboard : null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => switch (call.method) {
+              'Clipboard.getData' => {'text': '粘贴的字'},
+              'Clipboard.hasStrings' => {'value': true},
+              _ => null,
+            });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    final send = find.widgetWithText(FilledButton, t.t('desktop_send_confirm'));
+
+    Future<void> paste() =>
+        press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyV);
+    await paste();
+    expect(find.text(t.t('desktop_send_images_title')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(send, findsNothing);
+    expect(messages.uploads, isEmpty);
+    expect(copiesIn(dir), isEmpty, reason: '取消后不留副本');
+    expect(composerText(tester).text, '');
+
+    await paste();
+    // 确认按钮有焦点，回车就发
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(messages.uploads.single, matches(r'^image_\d{8}_\d{6}\.png$'));
+    await finishSends(tester);
+    expect(copiesIn(dir), isEmpty, reason: '发完删掉副本');
+    final shown =
+        container(tester).read(messagesProvider(const ChatKey(_conv, _bob)));
+    expect(shown.value!.single.messageType, AppConfig.messageTypeImage);
+
+    final notes = File('${dir.path}/笔记.txt')..writeAsStringSync('abc');
+    clipboard = {
+      'files': [notes.path]
+    };
+    await paste();
+    expect(find.text(t.t('desktop_send_files_title')), findsOneWidget);
+    expect(find.text('笔记.txt'), findsOneWidget);
+    await tester.tap(send);
+    await settle(tester);
+    expect(messages.uploads.last, '笔记.txt');
+    await finishSends(tester);
+    expect(notes.existsSync(), isTrue);
+
+    clipboard = null;
+    await paste();
+    expect(send, findsNothing);
+    expect(composerText(tester).text, '粘贴的字');
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  Future<void> dragCall(WidgetTester tester, String method, Object? args) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'desktop_drop',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+        (_) {});
+    await settle(tester);
+  }
+
+  Future<void> drop(WidgetTester tester, List<FileSystemEntity> files,
+      {bool promise = false}) =>
+      dragCall(tester, 'performOperation_macos', [
+        for (final f in files)
+          {
+            'path': f.path,
+            'apple-bookmark': null,
+            'isDirectory': f is Directory,
+            'fromPromise': promise,
+          }
+      ]);
+
+  testWidgets('桌面拖放：提示、确认框；超限的和文件夹标红不发；切走会话后剩下的照发、发完删副本',
+      (tester) async {
+    final dir = useTempDir(tester);
+    File make(String name, int size) {
+      final f = File('${dir.path}/$name');
+      f.openSync(mode: FileMode.write)
+        ..truncateSync(size)
+        ..closeSync();
+      return f;
+    }
+
+    final photo = make('照片.PNG', 10), notes = make('a.txt', 2048);
+    final big = make('big.zip', AppConfig.maxFileSize + 1);
+    final folder = Directory('${dir.path}/文件夹')..createSync();
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+
+    // 左栏不接受
+    await dragCall(tester, 'entered', [100.0, 400.0]);
+    expect(find.text(t.t('desktop_drop_hint')), findsNothing);
+    await dragCall(tester, 'updated', [700.0, 400.0]);
+    expect(find.text(t.t('desktop_drop_hint')), findsOneWidget);
+    await dragCall(tester, 'exited', null);
+    expect(find.text(t.t('desktop_drop_hint')), findsNothing);
+
+    await dragCall(tester, 'entered', [700.0, 400.0]);
+    await drop(tester, [photo, big, folder, notes]);
+    expect(find.text(t.t('desktop_drop_hint')), findsNothing);
+    final red = Theme.of(tester.element(composer)).colorScheme.error;
+    for (final s in [
+      'big.zip',
+      t.t('desktop_send_too_large'),
+      '文件夹',
+      t.t('attachment_type_unsupported')
+    ]) {
+      expect(tester.widget<Text>(find.text(s)).style!.color, red, reason: s);
+    }
+    expect(find.text('共 2 个，2.0 KB'), findsOneWidget);
+
+    final uploading = Completer<void>();
+    messages.upload = (_) => uploading.future;
+    await tester
+        .tap(find.widgetWithText(FilledButton, t.t('desktop_send_confirm')));
+    await settle(tester);
+    expect(messages.uploads, ['照片.PNG'], reason: '逐个发');
+    await tester.tap(inList('U$_carol'));
+    await settle(tester);
+    uploading.complete();
+    await settle(tester);
+    await finishSends(tester);
+    expect(messages.uploads, ['照片.PNG', 'a.txt']);
+    expect(messages.requests, hasLength(2));
+    final payload =
+        jsonDecode(await opened(tester, messages.requests.last)) as Map;
+    expect(payload['name'], 'a.txt');
+    expect(copiesIn(dir), isEmpty);
+    expect(notes.existsSync(), isTrue, reason: '原文件不动');
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('桌面拖放：有弹窗或下级页盖着时不接受；浏览器拖来的临时文件用完删掉', (tester) async {
+    final dir = useTempDir(tester);
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    final send = find.widgetWithText(FilledButton, t.t('desktop_send_confirm'));
+    for (final root in [true, false]) {
+      final promised = File('${dir.path}/p$root.txt')..writeAsStringSync('x');
+      unawaited(Navigator.of(tester.element(composer), rootNavigator: root)
+          .push(PageRouteBuilder<void>(
+              opaque: false, pageBuilder: (_, __, ___) => const SizedBox())));
+      await settle(tester);
+      await dragCall(tester, 'entered', [700.0, 400.0]);
+      expect(find.text(t.t('desktop_drop_hint')), findsNothing);
+      await drop(tester, [promised], promise: true);
+      expect(send, findsNothing);
+      expect(promised.existsSync(), isFalse);
+      Navigator.of(tester.element(composer), rootNavigator: root).pop();
+      await settle(tester);
+    }
+    await close(tester);
+  });
+
+  testWidgets('新会话里一次拖入两个文件：发完才换页面', (tester) async {
+    final dir = useTempDir(tester);
+    await showDesktop(tester);
+    unawaited(openChatRoute<void>(null,
+        target: const DetailTarget.chat(_bob),
+        builder: (_) => const ChatScreen(contactId: _bob, contactName: 'Bob')));
+    await settle(tester);
+    ChatScreen page() => tester.widget(find.byType(ChatScreen));
+    await dragCall(tester, 'entered', [700.0, 400.0]);
+    await drop(tester, [
+      for (final n in ['1.txt', '2.txt'])
+        File('${dir.path}/$n')..writeAsStringSync(n)
+    ]);
+    await tester
+        .tap(find.widgetWithText(FilledButton, t.t('desktop_send_confirm')));
+    await settle(tester);
+    messages.requests[0].done.complete(1);
+    await settle(tester);
+    expect(page().conversationId, isNull);
+    messages.requests[1].done.complete(2);
+    await settle(tester);
+    expect(page().conversationId, _conv);
+    expect(messages.uploads, ['1.txt', '2.txt']);
+    expect(tester.takeException(), isNull);
     await close(tester);
   });
 

@@ -2,8 +2,11 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../platform/desktop_caps.dart';
+import '../../../desktop/chat_drop_region.dart';
+import '../../../desktop/desktop_nav.dart';
 
 /// 参照 Telegram（iOS 26）的玻璃底：背景模糊 + 半透明白 + 细白描边 + 极淡投影。
 /// 聊天页的悬浮顶栏、加密提示条和输入栏控件共用。
@@ -75,6 +78,23 @@ class ChatComposerStyle {
       ? (MediaQuery.sizeOf(context).width * 0.7).clamp(300, 480)
       : 300;
 
+  /// 表情面板：桌面收成输入栏下方靠右的卡片，不随窗口拉宽。手机原样返回 [child]。
+  static Widget panel(BuildContext context, Widget child) {
+    if (!DesktopLayout.enabled) return child;
+    final inset = sideInset(context) + 8;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: ClipRRect(
+              borderRadius: BorderRadius.circular(16), child: child),
+        ),
+      ),
+    );
+  }
+
   /// 桌面上鼠标移到可点的内容上显示手形。手机原样返回 [child]。
   static Widget clickable(Widget child) => DesktopLayout.enabled
       ? MouseRegion(cursor: SystemMouseCursors.click, child: child)
@@ -91,6 +111,9 @@ class ChatComposerStyle {
       ];
 
   /// 胶囊输入框：外层负责底色和投影，TextField 自身去掉主题里的填充和描边。
+  ///
+  /// 桌面：回车发送，Shift+回车换行，Esc 先收表情面板再关会话，⌘V 有文件或图片时
+  /// 走发送确认，确认的交给 [onFiles]（不传就只粘贴文字）。
   static Widget inputPill({
     required ThemeData theme,
     required TextEditingController controller,
@@ -101,8 +124,10 @@ class ChatComposerStyle {
     required VoidCallback onSubmitted,
     // 私聊把表情按钮放到输入框外面，这里传 false 不在框内画
     bool showEmojiButton = true,
+    SendLocalFiles? onFiles,
   }) {
-    return GlassSurface(
+    final desktop = DesktopLayout.enabled;
+    final pill = GlassSurface(
       radius: buttonSize / 2,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: buttonSize),
@@ -124,9 +149,12 @@ class ChatComposerStyle {
                       EdgeInsets.fromLTRB(16, 12, showEmojiButton ? 4 : 16, 12),
                 ),
                 minLines: 1,
-                maxLines: 5,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (_) => onSubmitted(),
+                maxLines: desktop ? 8 : 5,
+                textInputAction:
+                    desktop ? TextInputAction.newline : TextInputAction.send,
+                onSubmitted: desktop ? null : (_) => onSubmitted(),
+                // 桌面点消息、按钮时焦点留在输入框，点别的输入框时它自己会拿走
+                onTapOutside: desktop ? (_) {} : null,
               ),
             ),
             if (showEmojiButton)
@@ -143,6 +171,130 @@ class ChatComposerStyle {
         ),
       ),
     );
+    if (!desktop) return pill;
+    return _DesktopComposerKeys(
+      controller: controller,
+      focusNode: focusNode,
+      onSubmitted: onSubmitted,
+      onEscape: showEmojiPicker ? onToggleEmoji : DesktopNav.closeDetail,
+      onFiles: onFiles,
+      child: pill,
+    );
+  }
+}
+
+/// 桌面输入框的回车、Esc 和粘贴。
+class _DesktopComposerKeys extends StatefulWidget {
+  const _DesktopComposerKeys({
+    required this.controller,
+    required this.focusNode,
+    required this.onSubmitted,
+    required this.onEscape,
+    required this.onFiles,
+    required this.child,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final VoidCallback onSubmitted;
+  final VoidCallback onEscape;
+  final SendLocalFiles? onFiles;
+  final Widget child;
+
+  @override
+  State<_DesktopComposerKeys> createState() => _DesktopComposerKeysState();
+}
+
+class _DesktopComposerKeysState extends State<_DesktopComposerKeys> {
+  late final _paste = _PasteAction(this);
+  bool _reading = false;
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    // 输入法正在组字：回车上屏、Esc 取消候选，都交给输入法
+    if (event is KeyUpEvent || widget.controller.value.composing.isValid) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isMetaPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (keyboard.isShiftPressed) {
+        _insertNewline();
+      } else if (event is KeyDownEvent) {
+        widget.onSubmitted();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) widget.onEscape();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// 当作键盘输入交给输入框，光标会滚动到可见处，也能撤销。
+  void _insertNewline() {
+    final input = widget.focusNode.context;
+    if (input == null) return;
+    final value = widget.controller.value;
+    Actions.maybeInvoke(
+      input,
+      ReplaceTextIntent(
+        value,
+        '\n',
+        value.selection.isValid
+            ? value.selection
+            : TextSelection.collapsed(offset: value.text.length),
+        SelectionChangedCause.keyboard,
+      ),
+    );
+  }
+
+  Future<void> _onPaste(VoidCallback pasteText) async {
+    final onFiles = widget.onFiles;
+    if (onFiles == null) return pasteText();
+    if (_reading) return; // 按住不放会连着触发
+    _reading = true;
+    try {
+      // 弹出确认框之后就能再粘贴，不等发完
+      if (await pasteClipboardFiles(context, onFiles,
+          onRead: () => _reading = false)) {
+        return;
+      }
+    } finally {
+      _reading = false;
+    }
+    if (mounted) pasteText();
+  }
+
+  @override
+  Widget build(BuildContext context) => Actions(
+        actions: {PasteTextIntent: _paste},
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _onKeyEvent,
+          child: widget.child,
+        ),
+      );
+}
+
+/// 覆盖输入框的粘贴，剪贴板里没有文件和图片时仍用它原来的。
+class _PasteAction extends Action<PasteTextIntent> {
+  _PasteAction(this._state);
+
+  final _DesktopComposerKeysState _state;
+
+  @override
+  Object? invoke(PasteTextIntent intent) {
+    // callingAction 只在本次调用期间有效，先取出来
+    final original = callingAction;
+    return _state._onPaste(() => original?.invoke(intent));
   }
 }
 
