@@ -67,15 +67,15 @@ void main() {
       expect(receiver.receive(chinese), isNull);
     });
 
-    test('一秒内第 11 条丢弃，满一秒后恢复；无效的也计数', () {
+    test('一秒内第 11 条丢弃并按对方已关处理，满一秒后恢复；无效的也计数', () {
       for (var n = 1; n <= 9; n++) {
         expect(receiver.receive(cam(true, n)), isTrue);
       }
       expect(receiver.receive('垃圾'), isNull);
       now = const Duration(milliseconds: 999);
-      expect(receiver.receive(cam(false, 11)), isNull);
+      expect(receiver.receive(cam(true, 11)), isFalse);
       now = const Duration(seconds: 1);
-      expect(receiver.receive(cam(false, 11)), isFalse);
+      expect(receiver.receive(cam(true, 11)), isTrue);
     });
   });
 

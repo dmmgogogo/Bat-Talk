@@ -45,6 +45,8 @@ class CallControlReceiver {
   int _lastSeq = 0;
 
   /// 返回对方摄像头的开关，null 表示这条忽略。内容由对方控制，任何输入都不抛异常。
+  ///
+  /// 超过限速时返回 false：丢掉的可能正是「关」，宁可按已关显示头像，也不停在旧画面。
   bool? receive(String text) {
     // 先限速再解析，刷屏的消息不花解析的时间
     final now = _elapsed();
@@ -52,7 +54,7 @@ class CallControlReceiver {
         now - _recent.first >= const Duration(seconds: 1)) {
       _recent.removeFirst();
     }
-    if (_recent.length >= kMaxCallControlPerSecond) return null;
+    if (_recent.length >= kMaxCallControlPerSecond) return false;
     _recent.add(now);
 
     // 每个 UTF-16 单元至少占一个字节，超长的不用先编码
@@ -189,9 +191,18 @@ class CallVideoState {
           );
   }
 
+  /// 被叫发现 offer 里没有视频段：对方版本不支持，到通话结束都不可用。
+  CallVideoState videoNotOffered() => _copy(
+        peerSupports: false,
+        intent: CallMedia.voice,
+        localCamera: CallCameraState.off,
+        remoteCamera: false,
+      );
+
   CallVideoState channelOpened() => _copy(channelOpen: true);
 
-  /// 媒体连通 [kCallControlOpenTimeout] 之后通道还没打开。
+  /// 媒体连通 [kCallControlOpenTimeout] 之后通道还没打开。正在预览的要由控制器关掉，
+  /// 之后通道打开也不会自动发送。
   CallVideoState channelOpenTimedOut() => _copy(openTimedOut: true);
 
   /// 通道断了就收不到对方的 `cam`，也没法告诉对方自己关了，双方画面都按关处理。
