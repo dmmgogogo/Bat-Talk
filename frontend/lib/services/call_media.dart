@@ -1,0 +1,304 @@
+/// 一通电话的视频部分：连接配置、视频收发器、控制通道、换轨
+/// （docs/calls-video-desktop-plan.md 3.2、3.4、3.7）。
+///
+/// 语音仍由 `CallService` 负责。每通电话新建一个 [CallMediaController]，明文通话也建，
+/// 这时所有方法都不碰连接，SDP 与没有视频的版本相同。`CallService` 的接法：
+///
+/// 1. 建连接时把 [CallMediaController.connectionOptions] 并进配置。
+/// 2. 主叫：挂上麦克风 → [CallMediaController.prepareOffer] → `createOffer`。
+///    被叫：`setRemoteDescription` → [CallMediaController.prepareAnswer] →
+///    `createAnswer`，answer 的 `video` 填 [CallMediaController.canSendVideo]。
+///    `createOffer`、`createAnswer` 的参数都用 [CallMediaController.sdpOptions]。
+/// 3. `pc.onTrack` 先交给 [CallMediaController.handleTrack]。
+/// 4. 主叫接受 answer 之后、`setRemoteDescription` 之前调
+///    [CallMediaController.peerAnswered]。
+/// 5. 媒体连通时调 [CallMediaController.mediaConnected]。
+/// 6. 通话结束调 [CallMediaController.dispose]，要在关闭连接之前。
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:logger/logger.dart';
+
+import '../utils/debug_log_buffer.dart';
+import 'call_control.dart';
+
+/// 视频发送码率上限（bps）。
+const int kMaxVideoBitrate = 800000;
+
+/// 清理时单个原生调用最多等多久。插件有的调用在出错时不返回，不能因此停不掉摄像头。
+const Duration kCallMediaCleanupTimeout = Duration(seconds: 2);
+
+/// 用到的 flutter_webrtc 全局函数，测试里换掉。
+class CallMediaPlatform {
+  const CallMediaPlatform();
+
+  Future<MediaStream> createStream(String label) =>
+      createLocalMediaStream(label);
+
+  RTCVideoRenderer createRenderer() => RTCVideoRenderer();
+}
+
+class CallMediaController {
+  CallMediaController({
+    required this.encrypted,
+    required this.isOutgoing,
+    CallMedia intent = CallMedia.voice,
+    CallMediaPlatform platform = const CallMediaPlatform(),
+    CallControlReceiver? receiver,
+  })  : _platform = platform,
+        _receiver = receiver ?? CallControlReceiver(),
+        _state = ValueNotifier(CallVideoState.start(
+          encrypted: encrypted,
+          isOutgoing: isOutgoing,
+          intent: intent,
+        ));
+
+  /// 密文信令的通话才有视频。
+  final bool encrypted;
+  final bool isOutgoing;
+
+  final CallMediaPlatform _platform;
+  final Logger _logger = createLogger();
+  final CallControlSender _sender = CallControlSender();
+  final CallControlReceiver _receiver;
+
+  final ValueNotifier<CallVideoState> _state;
+  final ValueNotifier<RTCVideoRenderer?> _remoteView = ValueNotifier(null);
+
+  /// 只留发送端，不留收发器：安卓插件会在下一次 `getTransceivers` 时释放旧的收发器，
+  /// 发送端每次按标识重新查找，不受影响。
+  RTCRtpSender? _videoSender;
+  RTCDataChannel? _channel;
+  Timer? _openTimer;
+  bool _mediaConnected = false;
+  bool _trackAttached = false;
+  bool _disposed = false;
+
+  /// 收到的视频轨不带流时自己包的那个。
+  MediaStream? _wrappedRemoteStream;
+  bool _remoteTrackSeen = false;
+
+  /// 视频状态。[dispose] 之后变成 [CallVideoState.none]，要写通话记录的先取。
+  ValueListenable<CallVideoState> get state => _state;
+
+  /// 对方画面，收到视频轨之后才有。要不要显示看 [CallVideoState.remoteCamera]。
+  ValueListenable<RTCVideoRenderer?> get remoteView => _remoteView;
+
+  // ============= 协商 =============
+  //
+  // 「怎么协商视频」只在这一节。0.12.11 上不带轨的发送端之后换轨不可用的话，
+  // 退回「拨打时定类型」：在 prepareOffer、prepareAnswer 里直接带轨，其余不变。
+
+  /// 并进连接配置的选项。明文通话为空，SDP 不变。
+  Map<String, dynamic> get connectionOptions => encrypted
+      ? const {'bundlePolicy': 'max-bundle', 'rtcpMuxPolicy': 'require'}
+      : const {};
+
+  /// `createOffer`、`createAnswer` 的参数。
+  ///
+  /// 密文通话由收发器的方向决定收发，不能再写 `offerToReceiveVideo: false`，
+  /// 它的意思是去掉视频的接收方向。明文通话与原来相同。
+  Map<String, dynamic> get sdpOptions => encrypted
+      ? const {}
+      : const {'offerToReceiveAudio': true, 'offerToReceiveVideo': false};
+
+  /// 主叫在挂上麦克风之后、`createOffer` 之前调用：加一个不带轨的视频收发器和控制通道。
+  Future<void> prepareOffer(RTCPeerConnection pc) async {
+    if (!encrypted || _disposed) return;
+    // 通道只由主叫建，对方建的一律不要
+    pc.onDataChannel = _refuseChannel;
+    final transceiver = await pc.addTransceiver(
+      kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+      init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+    );
+    if (_disposed) return;
+    _videoSender = transceiver.sender;
+    final channel = await pc.createDataChannel(
+        kCallControlLabel, RTCDataChannelInit()..ordered = true);
+    if (_disposed) return _refuseChannel(channel);
+    _bindChannel(channel);
+  }
+
+  /// 被叫在 `setRemoteDescription` 之后、`createAnswer` 之前调用：把对方建出来的视频
+  /// 收发器改成可收可发（不挂轨），并等对方的控制通道。
+  ///
+  /// offer 里没有视频段（对方版本不支持视频）时什么都不改，之后也不接受控制通道。
+  Future<void> prepareAnswer(RTCPeerConnection pc) async {
+    if (!encrypted || _disposed) return;
+    pc.onDataChannel = (channel) {
+      if (_disposed ||
+          _videoSender == null ||
+          _channel != null ||
+          channel.label != kCallControlLabel) {
+        _refuseChannel(channel);
+      } else {
+        _bindChannel(channel);
+      }
+    };
+    for (final transceiver in await pc.getTransceivers()) {
+      if (transceiver.receiver.track?.kind != 'video') continue;
+      await transceiver.setDirection(TransceiverDirection.SendRecv);
+      if (!_disposed) _videoSender = transceiver.sender;
+      return;
+    }
+  }
+
+  /// 本机这通电话能不能发视频。被叫用它填 answer 的 `video`。
+  bool get canSendVideo => _videoSender != null;
+
+  // ============= 通话进展 =============
+
+  /// 主叫收到 answer。[supportsVideo] 为假时本通电话不会再有视频。
+  void peerAnswered({required bool supportsVideo}) {
+    if (_disposed) return;
+    _state.value = _state.value.peerAnswered(supportsVideo: supportsVideo);
+  }
+
+  /// 媒体连通，从这里开始等控制通道。可以重复调用，只有第一次算。
+  void mediaConnected() {
+    if (!encrypted || _disposed || _mediaConnected) return;
+    _mediaConnected = true;
+    _openTimer = Timer(kCallControlOpenTimeout,
+        () => _state.value = _state.value.channelOpenTimedOut());
+  }
+
+  /// 收到对方的轨。视频轨由这里处理并返回 true，音频返回 false。
+  bool handleTrack(RTCTrackEvent event) {
+    if (event.track.kind != 'video') return false;
+    if (!encrypted || _disposed || _remoteTrackSeen) return true;
+    _remoteTrackSeen = true;
+    unawaited(_quietly('显示对方画面', () => _showRemote(event)));
+    return true;
+  }
+
+  Future<void> _showRemote(RTCTrackEvent event) async {
+    MediaStream stream;
+    if (event.streams.isNotEmpty) {
+      stream = event.streams.first;
+    } else {
+      // 对方的收发器没有关联流时事件里不带流，渲染器又只收流，要自己包一个
+      stream = await _platform.createStream('call-remote-video');
+      if (_disposed) return _quietly('释放远端流', stream.dispose);
+      _wrappedRemoteStream = stream;
+      await stream.addTrack(event.track);
+    }
+    final renderer = _platform.createRenderer();
+    await renderer.initialize();
+    if (_disposed) return renderer.dispose();
+    renderer.srcObject = stream;
+    _remoteView.value = renderer;
+  }
+
+  // ============= 控制通道 =============
+
+  void _refuseChannel(RTCDataChannel channel) {
+    _logger.w('[Call] 关闭不认识的数据通道');
+    unawaited(_quietly('关闭数据通道', channel.close));
+  }
+
+  void _bindChannel(RTCDataChannel channel) {
+    _channel = channel;
+    channel.onDataChannelState =
+        (state) => _channelStateChanged(channel, state);
+    channel.onMessage = (message) {
+      if (_disposed || _channel != channel || message.isBinary) return;
+      final on = _receiver.receive(message.text);
+      if (on != null) _state.value = _state.value.remoteCameraChanged(on);
+    };
+    // 被叫拿到的通道一开始就是打开的，不会再有状态事件
+    final state = channel.state;
+    if (state != null) _channelStateChanged(channel, state);
+  }
+
+  void _channelStateChanged(RTCDataChannel channel, RTCDataChannelState state) {
+    if (_disposed || _channel != channel) return;
+    switch (state) {
+      case RTCDataChannelState.RTCDataChannelOpen:
+        _state.value = _state.value.channelOpened();
+      case RTCDataChannelState.RTCDataChannelClosing ||
+            RTCDataChannelState.RTCDataChannelClosed:
+        _state.value = _state.value.channelClosed();
+      case RTCDataChannelState.RTCDataChannelConnecting:
+        break;
+    }
+  }
+
+  Future<void> _sendCamera({required bool on}) async =>
+      _channel?.send(RTCDataChannelMessage(_sender.camera(on: on)));
+
+  // ============= 换轨 =============
+
+  /// 把摄像头轨挂到发送端并告诉对方。只有 [CallVideoAvailability.available] 才挂：
+  /// 对方没有声明支持，或控制通道没打开时，摄像头画面不能发出去。
+  /// 返回是否挂上。[isCurrent] 在挂上之后再问一次，已经不要了就不告诉对方。
+  @visibleForTesting
+  Future<bool> attachTrack(MediaStreamTrack track,
+      {bool Function()? isCurrent}) async {
+    final sender = _videoSender;
+    if (_disposed ||
+        sender == null ||
+        _state.value.availability != CallVideoAvailability.available) {
+      return false;
+    }
+    // 先记下：换轨途中失败或被取消，也要去卸
+    _trackAttached = true;
+    await sender.replaceTrack(track);
+    await _quietly('设置视频码率', () => _limitBitrate(sender));
+    if (_disposed || !(isCurrent?.call() ?? true)) return false;
+    await _sendCamera(on: true);
+    return true;
+  }
+
+  /// 先告诉对方摄像头关了，再把轨从发送端卸下。没挂过就什么都不做，出错也不抛。
+  @visibleForTesting
+  Future<void> detachTrack() async {
+    if (!_trackAttached) return;
+    _trackAttached = false;
+    await _quietly('通知摄像头关闭', () => _sendCamera(on: false));
+    await _quietly('卸下摄像头', () async => _videoSender?.replaceTrack(null));
+  }
+
+  /// 原生端把这里的编码参数按序号并进当前参数，不用先取。
+  Future<void> _limitBitrate(RTCRtpSender sender) async {
+    final applied = await sender.setParameters(RTCRtpParameters(
+        encodings: [RTCRtpEncoding(maxBitrate: kMaxVideoBitrate)]));
+    if (!applied) _logger.w('[Call] 视频码率上限没有生效');
+  }
+
+  // ============= 结束 =============
+
+  /// 通话结束。可以重复调用，出错也不抛。
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _openTimer?.cancel();
+    final channel = _channel;
+    _channel = null;
+    _videoSender = null;
+    _state.value = CallVideoState.none;
+    // 先让界面放手再释放
+    final remote = _remoteView.value;
+    _remoteView.value = null;
+    if (channel != null) {
+      channel.onDataChannelState = null;
+      channel.onMessage = null;
+      await _quietly('关闭数据通道', channel.close);
+    }
+    if (remote != null) await _quietly('释放对方画面', remote.dispose);
+    final wrapped = _wrappedRemoteStream;
+    _wrappedRemoteStream = null;
+    if (wrapped != null) await _quietly('释放远端流', wrapped.dispose);
+  }
+
+  /// 执行一步不影响通话的操作，失败或超时只记日志。
+  Future<void> _quietly(String what, FutureOr<void> Function() action) async {
+    try {
+      await Future.sync(action).timeout(kCallMediaCleanupTimeout);
+    } catch (e) {
+      _logger.w('[Call] $what失败: $e');
+    }
+  }
+}
