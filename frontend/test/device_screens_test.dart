@@ -335,7 +335,7 @@ void main() {
       expect(find.textContaining('最后活跃：2026-12-22'), findsOneWidget,
           reason: '在线的不显示过时的时间');
       await tester.scrollUntilVisible(find.text('未命名设备'), 200);
-      expect(find.text('旧版本，无法单独下线。修改密码可以让全部设备下线'), findsOneWidget);
+      expect(find.text('旧版本，无法单独移除。修改密码可以让全部设备下线'), findsOneWidget);
     });
 
     testWidgets('重名的带设备号后 4 位，不重名和旧版的不带；下线确认里也带',
@@ -395,7 +395,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
       await tester.pumpAndSettle();
-      expect(shown('下线失败，请重试'), isTrue);
+      expect(shown('移除失败，请重试'), isTrue);
       expect(shown('加载设备列表失败，请重试'), isTrue);
       api.fail = false;
       await tap(tester, '重试');

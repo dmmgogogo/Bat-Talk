@@ -710,9 +710,9 @@ class AppText {
     'md_list_load_failed': "Couldn't load the device list. Please try again.",
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
     'md_remove_action': 'Remove',
-    'md_remove_title': 'Remove this device?',
+    'md_remove_title': 'Remove the selected device?',
     'md_remove_body':
-        "This device will be logged out and must log in again. Keys and chat history already saved on it can't be erased remotely.",
+        "The selected device will be logged out and must log in again. Keys and chat history already saved on it can't be erased remotely.",
     'md_remove_done': 'Device removed',
     'md_remove_failed': "Couldn't remove the device. Please try again.",
     'md_removed_notice': 'This device has been removed',
@@ -1504,9 +1504,9 @@ class AppText {
     'md_list_load_failed': '端末一覧を読み込めませんでした。もう一度お試しください',
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
     'md_remove_action': '削除',
-    'md_remove_title': 'この端末を削除しますか？',
+    'md_remove_title': '選択した端末を削除しますか？',
     'md_remove_body':
-        '削除するとこの端末はログアウトされ、再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
+        '削除すると選択した端末はログアウトされ、再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
     'md_remove_done': '端末を削除しました',
     'md_remove_failed': '削除できませんでした。もう一度お試しください',
     'md_removed_notice': 'この端末は削除されました',
