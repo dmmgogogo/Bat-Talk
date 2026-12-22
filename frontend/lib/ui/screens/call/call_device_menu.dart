@@ -147,6 +147,19 @@ class _CallDeviceMenuState extends State<CallDeviceMenu> {
         },
       );
 
+  /// 系统默认那一项原生给的是「default (设备名)」。
+  String _label(MediaDeviceInfo d) {
+    if (d.deviceId != 'default' && d.label.isNotEmpty) return d.label;
+    final name = RegExp(r'^default\s*\((.+)\)$', caseSensitive: false)
+        .firstMatch(d.label)
+        ?.group(1);
+    return name == null
+        ? widget.text.t('call_device_default')
+        : widget.text
+            .t('call_device_default_named')
+            .replaceAll('{name}', name);
+  }
+
   List<Widget> _group(_Kind kind, String titleKey,
       List<MediaDeviceInfo> devices, String? selected) {
     final colors = Theme.of(context).colorScheme;
@@ -172,7 +185,7 @@ class _CallDeviceMenuState extends State<CallDeviceMenu> {
                     ? Icon(Icons.check_rounded, color: colors.primary)
                     : null,
           ),
-          title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: busy ? Text(text.t('call_device_switching')) : null,
           onTap: checked ? null : onTap,
         ),
@@ -197,7 +210,7 @@ class _CallDeviceMenuState extends State<CallDeviceMenu> {
           row(text.t('call_device_default'), checked: true),
         for (final d in devices)
           row(
-            d.label.isEmpty ? text.t('call_device_default') : d.label,
+            _label(d),
             checked: d.deviceId == current,
             busy: _switching == (kind, d.deviceId),
             onTap: enabled && _switching == null

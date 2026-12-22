@@ -165,6 +165,18 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('系统默认那一项用界面语言，没选过时打勾', (tester) async {
+    service.devices.value = CallDevices(microphones: [
+      _device('audioinput', 'default', 'default (内置麦克风)'),
+      _mic,
+    ]);
+    await open(tester);
+    expect(find.text('系统默认（内置麦克风）'), findsOneWidget);
+    expect(find.textContaining('default'), findsNothing);
+    expect(find.text('系统默认'), findsNothing);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+  });
+
   testWidgets('明文通话没有摄像头一组；通话结束菜单自己关闭', (tester) async {
     service.videoState.value = CallVideoState.none;
     await open(tester);
