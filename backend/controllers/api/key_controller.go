@@ -164,7 +164,7 @@ func (c *KeyController) verifyPasswordForReset(userID int64, password string) (s
 		return "", false
 	}
 	// 与登录共用同一组限流桶，拿到 token 的人不能借这里绕过登录限流猜密码
-	ip := c.Ctx.Input.IP()
+	ip := rateLimitIP(c.Ctx.Request)
 	if !allowAuthByPhone(user.PhoneNumber, ip) || !allowAuthByIP(ip) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return "", false

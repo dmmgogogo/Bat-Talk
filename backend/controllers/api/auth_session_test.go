@@ -42,7 +42,7 @@ func setupSessionTest(t *testing.T) (orm.Ormer, http.Handler) {
 	cfg.CopyRequestBody = true
 	h := web.NewControllerRegisterWithCfg(&cfg)
 	for path, m := range map[string]string{
-		"login": "post:Login", "verify-sms": "post:VerifySMS", "refresh-token": "post:RefreshToken",
+		"login": "post:Login", "verify-sms": "post:VerifySMS", "register": "post:Register", "math-challenge": "post:MathChallenge", "refresh-token": "post:RefreshToken",
 		"logout": "post:Logout", "password": "post:SetPassword", "device-session": "post:DeviceSession",
 	} {
 		h.Add("/api/v1/auth/"+path, &AuthController{}, web.WithRouterMethods(&AuthController{}, m))
@@ -71,11 +71,7 @@ func post(t *testing.T, h http.Handler, path, token string, body map[string]inte
 
 func login(t *testing.T, h http.Handler, extra map[string]interface{}) keyTestResp {
 	t.Helper()
-	mathToken, err := utils.SignMathToken(7, sessionTestPhone)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := map[string]interface{}{"phone_number": sessionTestPhone, "answer": 7, "math_token": mathToken, "password": keyTestPassword}
+	body := map[string]interface{}{"phone_number": sessionTestPhone, "password": keyTestPassword}
 	for k, v := range extra {
 		body[k] = v
 	}
@@ -223,12 +219,8 @@ func TestLogin_DeviceParams(t *testing.T) {
 func TestRegister_WithDevice(t *testing.T) {
 	o, h := setupSessionTest(t)
 	const phone = "+6590000202"
-	mathToken, err := utils.SignMathToken(3, phone)
-	if err != nil {
-		t.Fatal(err)
-	}
 	body := deviceBody(sessionDeviceB)
-	for k, v := range map[string]interface{}{"phone_number": phone, "username": "newuser1", "answer": 3, "math_token": mathToken, "password": keyTestPassword} {
+	for k, v := range map[string]interface{}{"phone_number": phone, "username": "newuser1", "password": keyTestPassword} {
 		body[k] = v
 	}
 	r := post(t, h, "/auth/verify-sms", "", body)

@@ -152,6 +152,8 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 	// 登录限流在进程内累计，每个用例重建，避免互相影响
 	authPhoneLimiter = ratelimit.New(authPhoneMaxPerMin, rateLimitWindow)
 	authIPLimiter = ratelimit.New(authIPMaxPerMin, rateLimitWindow)
+	registerIPLimiter = ratelimit.New(registerIPMaxPerMin, rateLimitWindow)
+	registerIPHourLimiter = ratelimit.New(registerIPMaxPerHour, time.Hour)
 
 	for _, lang := range []string{"zh", "en", "ja"} {
 		if !i18n.IsExist(lang) {

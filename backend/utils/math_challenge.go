@@ -14,6 +14,8 @@ import (
 	mrand "math/rand"
 )
 
+// 登录、注册已不校验口算题，本文件只为旧版客户端还能取到题而保留，旧版全部升级后整个删除。
+
 const mathTokenExpMinutes = 5
 
 // MathClaims 口算验证 token 的声明。只含答案的 HMAC，不含答案明文。
