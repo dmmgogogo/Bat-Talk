@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
-import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
@@ -41,12 +40,15 @@ void main() {
       await tester.pump();
       tester.takeException();
       await tester.tap(find.byIcon(Icons.language));
-      await tester.pumpAndSettle();
+      // 光标一直在闪，不能等它静止
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       for (final name in ['English', '简体中文', '日本語']) {
         expect(find.text(name), findsOneWidget, reason: '$language');
       }
       await tester.tapAt(Offset.zero);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
     }
     await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
   });
