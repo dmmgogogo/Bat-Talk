@@ -515,10 +515,17 @@ void main() {
       expect(server.calls, isNot(contains('cancel')));
     });
     test('排队等写入锁时登录态没了：写进去的不能是清零的私钥', () async {
+      // 间隔要长：输入短码时的过期检查还在等待，账号变化后才醒来
+      receiver.dispose();
+      receiver = PairingReceiver(
+          api: server,
+          local: newLocal,
+          now: () => clock,
+          pollInterval: const Duration(milliseconds: 150));
       await toCode();
       newLocal.onImport = () async {
         unawaited(signal.runWithKeyWriteLock(
-            () => Future<void>.delayed(const Duration(milliseconds: 60))));
+            () => Future<void>.delayed(const Duration(milliseconds: 400))));
         // 这时已经查完指纹，正在等锁
         Timer(const Duration(milliseconds: 20), () => newLocal.uid = null);
       };
