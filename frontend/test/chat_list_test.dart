@@ -328,6 +328,7 @@ void main() {
     await close(tester);
   });
 
+  const realFont = '/System/Library/Fonts/Supplemental/Arial Unicode.ttf';
   testWidgets('左栏最窄 280 时底栏四个标签放得下，三种语言', (tester) async {
     DesktopLayout.debugOverride = true;
     tester.view.physicalSize = const Size(280, 200);
@@ -336,8 +337,7 @@ void main() {
     // 测试字体每个字都是方的，比真实字体宽得多
     await tester.runAsync(() async {
       final bytes =
-          File('/System/Library/Fonts/Supplemental/Arial Unicode.ttf')
-              .readAsBytesSync();
+          File(realFont).readAsBytesSync();
       final loader = FontLoader('real')
         ..addFont(Future.value(ByteData.sublistView(bytes)));
       await loader.load();
@@ -366,5 +366,5 @@ void main() {
         expect(text.didExceedMaxLines, isFalse, reason: '$label 被截断');
       }
     }
-  });
+  }, skip: !File(realFont).existsSync());
 }
