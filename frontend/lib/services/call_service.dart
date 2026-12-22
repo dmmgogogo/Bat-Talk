@@ -166,6 +166,9 @@ class CallService {
   final List<CallIceCandidate> _heldLocalCandidates = [];
   bool _localSdpSent = false;
   bool _answering = false;
+
+  /// 媒体连通过。之后断开也不变回去，重连由 WebRTC 处理。
+  bool _mediaConnected = false;
   Timer? _sasTimer;
 
   // 通话状态
@@ -892,6 +895,16 @@ class CallService {
     _endCall(CallEndReason.hangup);
   }
 
+  /// 这台设备被移除时结束通话。响铃中只在本机结束，不发信令：
+  /// 服务器会把挂断当成用户拒接，让其他设备也停止响铃。
+  void endForDeviceRemoval() {
+    if (_state == CallState.incoming) {
+      _endCall(CallEndReason.hangup);
+    } else if (_state != CallState.idle) {
+      hangup();
+    }
+  }
+
   /// 切换静音
   void toggleMute() {
     _isMuted = !_isMuted;
@@ -1178,13 +1191,18 @@ class CallService {
   /// 来电已由本账号的其他设备处理，或已超时：停止响铃，不回任何信令。
   /// call_id 已由 [shouldHandleCallSignal] 核对。
   void _handleHandledElsewhere(WsMessage msg) {
-    // 本机已经接听的不受影响，迟到或伪造的通知不能挂断正在进行的通话。
+    final reason = msg.metadata?['reason'];
+    // 两台几乎同时接听，本机的 answer 晚到：服务器只通知没抢到的那台，不结束就停在无声的通话页。
+    // 媒体连通之后主叫一定是在和本机通话，通知不能再挂断它
+    final lostRace = _state == CallState.connected &&
+        !_isOutgoing &&
+        !_mediaConnected &&
+        reason == 'answered';
     // 点了接听但 answer 还没发出时仍是来电中，照样停下
-    if (_state != CallState.incoming) {
-      _logger.w('[Call] 不在响铃，忽略 call_handled_elsewhere');
+    if (_state != CallState.incoming && !lostRace) {
+      _logger.w('[Call] 忽略 call_handled_elsewhere: state=${_state.name}');
       return;
     }
-    final reason = msg.metadata?['reason'];
     _recordDiag(
       event: 'handled_elsewhere',
       stage: 'signaling',
@@ -1303,6 +1321,7 @@ class CallService {
         payload: {'state': state.toString()},
       );
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _mediaConnected = true;
         _disconnectTimer?.cancel();
         _disconnectTimer = null;
         return;
@@ -1356,6 +1375,7 @@ class CallService {
       }
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _mediaConnected = true;
         _logger.i('[Call] ICE 已连通');
         _logSelectedCandidatePair();
         _recordDiag(
@@ -1618,6 +1638,7 @@ class CallService {
     _remoteDescriptionSet = false;
     _localSdpSent = false;
     _answering = false;
+    _mediaConnected = false;
 
     final prevState = _state;
     final hadConnected = _wasConnected;

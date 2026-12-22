@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
@@ -165,6 +166,20 @@ void main() {
       await finish(tester);
     });
   }
+
+  testWidgets('响铃时设备被移除：弹窗关闭，不发任何通话信令', (tester) async {
+    AuthService();
+    await ring(tester, 'removed');
+    channel.sent.clear();
+    await deliver(tester, 'device_removed', {});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(CallService().state, CallState.idle);
+    expect(find.byIcon(Icons.call_end), findsNothing);
+    expect(channel.sent, isEmpty);
+    await finish(tester);
+  });
 
   testWidgets('点了接听、通话页还没推入时被抢先：不推入通话页，照样提示', (tester) async {
     await ring(tester, 'race');

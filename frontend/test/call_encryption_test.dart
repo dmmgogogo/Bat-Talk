@@ -148,6 +148,10 @@ class FakePc extends _Fake implements RTCPeerConnection {
 
   @override
   Function(RTCIceCandidate candidate)? onIceCandidate;
+  @override
+  Function(RTCPeerConnectionState state)? onConnectionState;
+  @override
+  Function(RTCIceConnectionState state)? onIceConnectionState;
 
   @override
   Future<RTCSessionDescription> createOffer([Map? constraints]) async {
@@ -819,15 +823,100 @@ void main() {
       expect(bob.call.state, CallState.incoming);
     });
 
-    test('本机已接听：迟到的通知不影响通话', () async {
+    for (final (name, connectMedia) in <(String, void Function(FakePc))>[
+      (
+        'PeerConnection',
+        (pc) => pc.onConnectionState!(
+            RTCPeerConnectionState.RTCPeerConnectionStateConnected)
+      ),
+      (
+        'ICE',
+        (pc) => pc.onIceConnectionState!(
+            RTCIceConnectionState.RTCIceConnectionStateConnected)
+      ),
+    ]) {
+      test('本机已接听、媒体已连通（$name）：迟到的通知不影响通话', () async {
+        connect();
+        await callThrough();
+        connectMedia(bob.pcs.single);
+        final id = server.sent('call_offer').single.metadata!['call_id'];
+        for (final reason in ['answered', 'rejected', 'timeout']) {
+          elsewhere(id as String, reason);
+        }
+        await settle();
+        expectConnected();
+      });
+    }
+
+    test('几乎同时接听没抢到：媒体没连通时只认 answered，结束且不回信令', () async {
+      connect();
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      expect(server.sent('call_answer'), hasLength(1));
+      server.log.clear();
+      elsewhere(session.callId, 'rejected');
+      elsewhere(session.callId, 'timeout');
+      elsewhere('other', 'answered');
+      await settle();
+      expect(bob.call.state, CallState.connected);
+
+      elsewhere(session.callId, 'answered');
+      await settle();
+      expect(bob.call.state, CallState.idle);
+      expect(bob.endNotice, CallNotice.answeredElsewhere);
+      expect(bob.pcs.single.closed, isTrue);
+      expect(bob.streams.single.track.stopped, isTrue);
+      expect(server.log, isEmpty);
+    });
+
+    test('上一通连通过媒体，不影响下一通的判断', () async {
       connect();
       await callThrough();
-      final id = server.sent('call_offer').single.metadata!['call_id'];
-      for (final reason in ['answered', 'rejected', 'timeout']) {
-        elsewhere(id as String, reason);
-      }
+      bob.pcs.single.onConnectionState!(
+          RTCPeerConnectionState.RTCPeerConnectionStateConnected);
+      alice.call.hangup();
+      await settle();
+      await callThrough();
+      elsewhere(server.sent('call_offer').last.metadata!['call_id'] as String,
+          'answered');
+      await settle();
+      expect(bob.call.state, CallState.idle);
+    });
+
+    test('主叫不受 call_handled_elsewhere 影响', () async {
+      connect();
+      await callThrough();
+      final offer = server.sent('call_offer').single;
+      server.deliver(WsMessage(
+          type: WsMessageType.callHandledElsewhere,
+          fromUserId: bobId,
+          toUserId: aliceId,
+          metadata: {...offer.metadata!, 'reason': 'answered'},
+          timestamp: 0));
       await settle();
       expectConnected();
+    });
+
+    test('设备被移除：响铃中只在本机结束，已接听的正常挂断', () async {
+      connect();
+      await alice.call.makeCall(bobId);
+      await settle();
+      server.log.clear();
+      bob.call.endForDeviceRemoval();
+      await settle();
+      expect(bob.call.state, CallState.idle);
+      expect(server.log, isEmpty);
+      alice.call.hangup();
+      await settle();
+
+      await callThrough();
+      bob.call.endForDeviceRemoval();
+      await settle();
+      expect(server.sent('call_hangup', from: bobId), hasLength(1));
+      expect(alice.call.state, CallState.idle);
     });
 
     test('点了接听还在准备时被其他设备抢先：停下，不发 answer', () async {
