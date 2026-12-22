@@ -30,6 +30,7 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/chat/image_viewer_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
@@ -686,6 +687,31 @@ void main() {
     expect(groups.requests, hasLength(4));
     expect({for (final r in groups.requests) r.content}, hasLength(4));
     await close(tester);
+  });
+
+  testWidgets('输入栏：附件在最左，表情在输入框内，语音在最右；有文字时语音换成发送',
+      (tester) async {
+    for (final screen in [chat, group]) {
+      await show(tester, screen);
+      final attach = tester.getRect(find.ancestor(
+          of: find.byIcon(Icons.attach_file_rounded),
+          matching: find.byType(ComposerCircleButton)));
+      final field = tester.getRect(input);
+      final emoji = tester.getRect(find.byIcon(Icons.emoji_emotions_outlined));
+      final voice = tester.getRect(find.byType(VoiceRecorderButton));
+      expect(attach.right, lessThan(field.left));
+      expect(field.right, lessThanOrEqualTo(emoji.left));
+      expect(emoji.right, lessThan(voice.left));
+      expect(attach.center.dy, moreOrLessEquals(emoji.center.dy, epsilon: 1));
+
+      await tester.enterText(input, '你好');
+      await tester.pump();
+      expect(find.byType(VoiceRecorderButton), findsNothing);
+      expect(tester.getRect(find.byType(ComposerSendButton)).center,
+          voice.center);
+      expect(find.byIcon(Icons.attach_file_rounded), findsOneWidget);
+      await close(tester);
+    }
   });
 
   final waitingBanner =
@@ -1462,7 +1488,7 @@ void main() {
         type: AppConfig.messageTypeCall);
     private = [call, file];
     await show(tester, chat);
-    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsOneWidget);
     expect(find.text(t.t('voice_call')), findsOneWidget);
@@ -1483,7 +1509,7 @@ void main() {
     await settle(tester);
     expect(find.text(t.t('desktop_call_unsupported')), findsOneWidget);
     await waitForSnackBar(tester);
-    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsNothing);
     expect(find.text(t.t('voice_call')), findsNothing);
@@ -2328,7 +2354,7 @@ void main() {
     expect(find.byType(BottomSheet), findsOneWidget);
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
-    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsOneWidget);
     await tester.tapAt(const Offset(200, 20));
@@ -2342,7 +2368,7 @@ void main() {
   testWidgets('桌面群聊输入：组字中回车不发，回车发送，Shift+回车换行；没有拍照入口', (tester) async {
     await showDesktop(tester);
     await openGroup(tester);
-    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsNothing);
     expect(find.text(t.t('attach_file')), findsOneWidget);

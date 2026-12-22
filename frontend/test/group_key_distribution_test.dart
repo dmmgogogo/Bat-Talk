@@ -1062,7 +1062,7 @@ void main() {
       expect(find.text(t.t('group_key_unavailable')), findsNothing);
 
       DebugLogBuffer.instance.clear();
-      await tester.tap(find.byIcon(Icons.add_rounded));
+      await tester.tap(find.byIcon(Icons.attach_file_rounded));
       await settle(tester);
       expect(find.text(t.t('attach_file')), findsNothing);
 
@@ -1129,7 +1129,7 @@ void main() {
           await show(tester, const GroupChatScreen(groupId: _gid));
           expect(requestCount('/groups/messages/mark-all-read'), readOnly ? 0 : 1);
           if (readOnly) {
-            await tester.tap(find.byIcon(Icons.add_rounded));
+            await tester.tap(find.byIcon(Icons.attach_file_rounded));
             await tester.pump(const Duration(milliseconds: 500));
             expect(find.text(t.t('attach_file')), findsNothing);
             expect(find.text(t.t('identity_read_only')), findsOneWidget);
@@ -1159,7 +1159,7 @@ void main() {
           });
           DebugLogBuffer.instance.clear();
           await show(tester, const GroupChatScreen(groupId: _gid));
-          await tester.tap(find.byIcon(Icons.add_rounded));
+          await tester.tap(find.byIcon(Icons.attach_file_rounded));
           await settle(tester);
           await tester.tap(find.text(t.t('attach_file')));
           await settle(tester);

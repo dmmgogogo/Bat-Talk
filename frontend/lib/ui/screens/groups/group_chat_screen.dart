@@ -1888,16 +1888,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // 语音录制按钮（最左侧）
-                if (DesktopCaps.voiceRecord) ...[
-                  VoiceRecorderButton(
-                    onTap: () {
-                      if (_blockedFromSending()) return;
-                      setState(() => _isRecording = true);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
+                // 附件（最左侧）
+                ComposerCircleButton(
+                  icon: Icons.attach_file_rounded,
+                  onPressed: _isUploading ? null : _showAttachmentMenu,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1909,20 +1905,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     onSubmitted: _sendMessage,
                     recipient: _recipientName,
                     onFiles: sendLocalFiles,
-                    showEmojiButton: false,
                   ),
                 ),
                 const SizedBox(width: 8),
-                // 表情 / 键盘切换
-                ComposerCircleButton(
-                  icon: _showEmojiPicker
-                      ? Icons.keyboard
-                      : Icons.emoji_emotions_outlined,
-                  onPressed: _toggleEmojiPicker,
-                ),
-                const SizedBox(width: 8),
-                // 发送按钮 / 「+」附件菜单
-                _buildSendOrMoreButton(theme),
+                // 语音（最右侧），有文字时换成发送
+                _buildSendOrVoiceButton(),
               ],
             ),
           ],
@@ -1931,24 +1918,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
-  /// 根据输入框内容切换发送按钮 / 「+」附件菜单按钮
-  Widget _buildSendOrMoreButton(ThemeData theme) {
+  /// 输入框有文字时是发送按钮，没有时是语音按钮
+  Widget _buildSendOrVoiceButton() {
     return ListenableBuilder(
       listenable: _messageController,
       builder: (context, _) {
         final hasText = _messageController.text.trim().isNotEmpty;
-
-        if (hasText || _isSending) {
+        if (hasText || _isSending || !DesktopCaps.voiceRecord) {
           return ComposerSendButton(
             isSending: _isSending && !hasText,
             onPressed: _sendMessage,
           );
         }
-
-        // 无文字时显示「+」：拍照、相册、文件
-        return ComposerCircleButton(
-          icon: Icons.add_rounded,
-          onPressed: _isUploading ? null : _showAttachmentMenu,
+        return VoiceRecorderButton(
+          onTap: () {
+            if (_blockedFromSending()) return;
+            setState(() => _isRecording = true);
+          },
         );
       },
     );
