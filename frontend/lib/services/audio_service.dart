@@ -9,6 +9,7 @@ import '../utils/debug_log_buffer.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'attachment_service.dart';
+import 'local_content_cleaner.dart';
 
 /// 语音录制和播放服务
 class AudioService {
@@ -233,8 +234,12 @@ class AudioService {
         } else {
           // 下载加密文件
           _logger.i('下载加密语音: $url');
+          final epoch = LocalContentCleaner.epoch;
           final decrypted = await const AttachmentService()
               .download(url, fileKey: fileKey, fileIv: fileIv);
+          if (epoch != LocalContentCleaner.epoch) {
+            throw StateError('下载途中已退出登录');
+          }
           // 缓存到临时文件
           await cacheFile.writeAsBytes(decrypted);
           playPath = cacheFile.path;

@@ -41,6 +41,8 @@ class _CallVoiceWaveState extends State<CallVoiceWave> {
     try {
       final level = (await widget.readLevel() ?? 0).clamp(0.0, 1.0);
       if (!mounted) return;
+      // 一直安静时画面不变，不用重绘
+      if (level == 0 && _levels.every((v) => v == 0)) return;
       setState(() {
         _levels
           ..removeAt(0)

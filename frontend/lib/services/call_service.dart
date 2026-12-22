@@ -884,7 +884,10 @@ class CallService {
   // ============= 通话控制 =============
 
   /// 挂断通话
-  void hangup() {
+  void hangup() => _hangup(CallEndReason.hangup);
+
+  /// 通知对方结束，本机按 [reason] 结束。
+  void _hangup(CallEndReason reason) {
     if (_remoteUserId != null) {
       _wsService.sendCallSignal(
         type: WsMessageType.callHangup,
@@ -892,7 +895,7 @@ class CallService {
         metadata: {'call_id': _callId},
       );
     }
-    _endCall(CallEndReason.hangup);
+    _endCall(reason);
   }
 
   /// 这台设备被移除时结束通话。响铃中只在本机结束，不发信令：
@@ -1161,7 +1164,10 @@ class CallService {
       payload: {'reason': reason},
     );
     if (reason == 'offline') {
-      _endCall(CallEndReason.offline);
+      // 服务器的响铃计时先到时也发 offline；对方响过铃就是没人接
+      _endCall(_state == CallState.ringing
+          ? CallEndReason.timeout
+          : CallEndReason.offline);
     } else {
       _endCall(CallEndReason.busy);
     }
@@ -1178,7 +1184,14 @@ class CallService {
       important: true,
     );
     // 对方拒绝明文来电时才说明本机版本旧；密文通话里收到这个原因没有意义
-    final notice = switch (msg.metadata?['reason']) {
+    final reason = msg.metadata?['reason'];
+    if (reason == CallRejectReason.timeout) {
+      // 对方响铃超时自动回绝，不是用户拒接
+      _endCall(CallEndReason.timeout);
+      _logger.i('对方无人接听');
+      return;
+    }
+    final notice = switch (reason) {
       'clock_skew' => CallNotice.clockSkew,
       'upgrade_required' when _call?.encrypted == false =>
         CallNotice.selfUpgradeRequired,
@@ -1606,6 +1619,10 @@ class CallService {
     return AppConfig.iceServers;
   }
 
+  /// 让界面收到一个状态事件，不改动服务本身。
+  @visibleForTesting
+  void debugEmit(CallStateEvent event) => _stateController.add(event);
+
   void _setState(CallState newState) {
     _state = newState;
     _stateController.add(CallStateEvent(
@@ -1620,8 +1637,7 @@ class CallService {
       const Duration(seconds: AppConfig.callRingTimeout),
       () {
         if (_state == CallState.outgoing || _state == CallState.ringing) {
-          hangup();
-          _endCall(CallEndReason.timeout);
+          _hangup(CallEndReason.timeout);
         } else if (_state == CallState.incoming) {
           // 没人接，不是用户拒接
           _sendReject(_remoteUserId!, _callId ?? '', CallRejectReason.timeout);

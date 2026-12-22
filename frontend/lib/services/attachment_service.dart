@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../utils/attachment_name.dart';
 import '../utils/attachment_payload.dart';
 import 'file_crypto_service.dart';
+import 'local_content_cleaner.dart';
 
 /// 附件地址不在本服务的附件目录下，没有下载。
 class UntrustedAttachmentException implements Exception {
@@ -64,6 +65,7 @@ class AttachmentService {
 
   /// 下载并用系统应用打开，打不开时走分享面板。返回 false 表示两样都没成功。
   Future<bool> openAttachment(AttachmentPayload payload) async {
+    final epoch = LocalContentCleaner.epoch;
     final bytes = await download(payload.url,
         fileKey: payload.fileKey, fileIv: payload.fileIv);
     if (kIsWeb) {
@@ -75,6 +77,7 @@ class AttachmentService {
     }
     final path = await prepareAttachmentPath(await getTemporaryDirectory(),
         url: payload.url, rawName: payload.name);
+    if (epoch != LocalContentCleaner.epoch) return false; // 途中已退出登录
     await File(path).writeAsBytes(bytes);
     return present(path);
   }

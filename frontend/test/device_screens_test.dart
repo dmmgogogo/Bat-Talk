@@ -53,13 +53,14 @@ LoginDevice _device(String id,
         {String name = 'iPhone (iOS 26.1)',
         bool current = false,
         bool legacy = false,
-        bool authorized = true}) =>
+        bool authorized = true,
+        bool? online}) =>
     LoginDevice.fromJson({
       'device_id': id,
       'device_name': name,
       'device_type': 'ios',
       'is_current': current,
-      'is_online': current,
+      'is_online': online ?? current,
       'is_legacy': legacy,
       'authorized': authorized,
       'last_seen_at': legacy ? null : '2026-12-22T09:00:00Z',
@@ -327,9 +328,33 @@ void main() {
       expect(find.text('待授权'), findsOneWidget, reason: '旧版设备不标待授权');
       expect(find.text('下线'), findsOneWidget, reason: '本机和旧版不能下线');
       expect(find.text('iOS · 在线'), findsOneWidget);
-      expect(find.textContaining('最后活跃：2026-12-22'), findsNWidgets(2));
+      expect(find.textContaining('最后活跃：2026-12-22'), findsOneWidget,
+          reason: '在线的不显示过时的时间');
       await tester.scrollUntilVisible(find.text('未命名设备'), 200);
       expect(find.text('旧版本，无法单独下线。修改密码可以让全部设备下线'), findsOneWidget);
+    });
+
+    testWidgets('重名的带设备号后 4 位，不重名和旧版的不带；下线确认里也带',
+        (tester) async {
+      await show(
+          tester,
+          DeviceListScreen(
+              api: _FakeListApi([
+            _device('00000000000000000000000000001a2b', current: true),
+            _device('00000000000000000000000000003c4d', online: true),
+            _device('00000000000000000000000000005e6f', name: 'Mac'),
+            _device('', legacy: true),
+          ])));
+      expect(find.text('iPhone (iOS 26.1) #1a2b'), findsOneWidget);
+      expect(find.text('iPhone (iOS 26.1) #3c4d'), findsOneWidget);
+      expect(find.text('Mac'), findsOneWidget);
+      expect(find.text('iOS · 在线'), findsNWidgets(2));
+      await tester.tap(find.text('下线').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('iPhone (iOS 26.1) #3c4d\n\n'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('iPhone (iOS 26.1)'), 200);
     });
 
     testWidgets('下线要确认；取消不发请求；失败有提示', (tester) async {

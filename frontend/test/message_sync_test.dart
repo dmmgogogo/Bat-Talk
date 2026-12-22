@@ -1,6 +1,7 @@
 // 消息同步（docs/multi-device-implementation.md 3.1、3.4 到 3.6）：
 // 游标、初始化、对账、事件、合并触发、切换账号、断网。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
@@ -732,6 +733,45 @@ void main() {
   });
 
   group('列表和未读', () {
+    Message call(int id, Map<String, Object> record,
+            {int sender = _bob, int? readAt}) =>
+        msg(id, sender: sender, readAt: readAt).copyWith(
+          messageType: AppConfig.messageTypeCall,
+          decryptedContent: jsonEncode(record),
+        );
+
+    test('接通过的通话标为已读并刷新列表；未接的、自己打的、已读的、普通消息不动', () async {
+      server.private[_conv] = [
+        msg(1),
+        call(2, {'connected': true, 'duration': 0}),
+        call(3, {'connected': false, 'reason': 'timeout'}),
+        call(4, {'connected': true, 'duration': 9}, sender: _me),
+        call(5, {'connected': true, 'duration': 9}, readAt: 1),
+        msg(6).copyWith(decryptedContent: '{"connected":true}'),
+        call(7, {'connected': true, 'duration': 9}),
+      ];
+      await syncConv();
+      await until(() => server.markedRead.isNotEmpty);
+      await until(() => host.log.contains('conversations'));
+      expect(server.markedRead.single..sort(), [2, 7]);
+      expect(await cached(), hasLength(7), reason: '只改已读，记录照常显示');
+    });
+
+    test('标已读失败：不影响同步，下次对账再标', () async {
+      server.private[_conv] = [call(2, {'connected': true, 'duration': 3})];
+      server.onCall = (c) async {
+        if (c.startsWith('read')) throw Exception('断网');
+      };
+      await syncConv();
+      await until(() => server.calls.any((c) => c.startsWith('read')));
+      await pumpEventQueue();
+      expect(host.log, isEmpty);
+      server.onCall = null;
+      await syncConv(reconcile: true);
+      await until(() => server.markedRead.isNotEmpty);
+      expect(server.markedRead.single, [2]);
+    });
+
     test('群未读按 id 扣：读到 8，之后来的 9 还在；重复应用不多扣', () {
       final unread = GroupUnreadNotifier()
         ..increment(_gid, messageId: 7)

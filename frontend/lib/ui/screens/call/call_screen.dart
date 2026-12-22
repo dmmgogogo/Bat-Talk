@@ -89,6 +89,10 @@ class _CallScreenState extends ConsumerState<CallScreen>
     setState(() {
       _callState = event.state;
     });
+    // 头像的脉动只在接通之前有
+    if (event.state == CallState.connected || event.state == CallState.ended) {
+      _pulseController.stop();
+    }
 
     if (event.state == CallState.connected) {
       // 接通后停止回铃音
@@ -488,6 +492,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
             _SonarPulseRings(
               size: 132,
               color: cs.primary,
+              active: _callState != CallState.connected &&
+                  _callState != CallState.ended,
               child: _buildSonarAvatar(132),
             ),
             const SizedBox(height: 18),
@@ -657,16 +663,18 @@ class _CallScreenState extends ConsumerState<CallScreen>
 }
 
 /// 声呐环：头像外围两圈向外扩散的描边方框，2.8s 循环、两圈相位差 1.4s，
-/// scale 1→1.55、opacity .5→0。仅声呐通话页使用。
+/// scale 1→1.55、opacity .5→0。仅声呐通话页使用；[active] 为 false 时停下并隐藏。
 class _SonarPulseRings extends StatefulWidget {
   final Widget child;
   final Color color;
   final double size;
+  final bool active;
 
   const _SonarPulseRings({
     required this.child,
     required this.color,
     required this.size,
+    required this.active,
   });
 
   @override
@@ -678,7 +686,20 @@ class _SonarPulseRingsState extends State<_SonarPulseRings>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2800),
-  )..repeat();
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _controller.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_SonarPulseRings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) return;
+    widget.active ? _controller.repeat() : _controller.stop();
+  }
 
   @override
   void dispose() {
@@ -724,8 +745,7 @@ class _SonarPulseRingsState extends State<_SonarPulseRings>
             alignment: Alignment.center,
             clipBehavior: Clip.none,
             children: [
-              _ring(t0),
-              _ring(t1),
+              if (widget.active) ...[_ring(t0), _ring(t1)],
               child!,
             ],
           );

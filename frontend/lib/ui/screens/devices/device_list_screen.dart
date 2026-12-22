@@ -92,9 +92,15 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     await _load();
   }
 
-  static String _nameOf(LoginDevice device, AppText text) {
+  /// 列表里有重名时带上设备号后 4 位，否则两台同型号的分不清。旧版设备没有设备号。
+  String _nameOf(LoginDevice device, AppText text) {
     final name = cleanDeviceName(device.name);
-    return name.isEmpty ? text.t('md_list_unnamed') : name;
+    final shown = name.isEmpty ? text.t('md_list_unnamed') : name;
+    final id = device.deviceId;
+    final sameName = (_devices ?? const <LoginDevice>[])
+        .where((d) => cleanDeviceName(d.name) == name);
+    if (id.length < 4 || sameName.length < 2) return shown;
+    return '$shown #${id.substring(id.length - 4)}';
   }
 
   @override
@@ -187,7 +193,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
             ].where((s) => s.isNotEmpty).join(' · '),
             style: muted,
           ),
-          if (lastSeen != null)
+          // 在线时这个时间是上次连接留下的，已经过时
+          if (lastSeen != null && !device.isOnline)
             Text(
               text.t('md_list_last_seen').replaceAll('{time}',
                   DateFormat('yyyy-MM-dd HH:mm').format(lastSeen.toLocal())),

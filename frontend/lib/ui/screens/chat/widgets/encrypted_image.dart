@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 import '../../../../config/app_config.dart';
 import '../../../../services/attachment_service.dart';
+import '../../../../services/local_content_cleaner.dart';
 import '../../../../utils/attachment_payload.dart';
 
 /// 加密图片组件
@@ -32,6 +33,9 @@ class EncryptedImage extends StatefulWidget {
     this.placeholder,
     this.errorWidget,
   });
+
+  /// 清掉内存里解密后的图片（退出登录时）。
+  static void clearMemory() => _EncryptedImageState._memCache.clear();
 
   @override
   State<EncryptedImage> createState() => _EncryptedImageState();
@@ -132,12 +136,16 @@ class _EncryptedImageState extends State<EncryptedImage> {
     }
 
     // L3: 网络下载 + 解密
+    final epoch = LocalContentCleaner.epoch;
     try {
       final decrypted = await const AttachmentService().download(
         widget.imageUrl,
         fileKey: widget.fileKey,
         fileIv: widget.fileIv,
       );
+
+      // 下载途中已退出登录，不留下解密内容
+      if (epoch != LocalContentCleaner.epoch) return;
 
       // 写入内存缓存
       _memCache[memKey] = decrypted;

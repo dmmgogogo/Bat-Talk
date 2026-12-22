@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'safety_waveform.dart';
 
-/// 加密状态常驻行：绿点（2.6s 呼吸）+ 小字提示，永远在、永远不打扰。
+/// 加密状态常驻行：绿点（出现时呼吸一次）+ 小字提示，永远在、永远不打扰。
 /// 文案是「说人话」的加密说明（比例字，非机器信息故不用 mono）。
 /// 用于消息列表、会话页、群组列表顶部。可选右侧身份波形。
 class EncryptionHairline extends StatelessWidget {
@@ -68,7 +68,8 @@ class EncryptionHairline extends StatelessWidget {
   }
 }
 
-/// 加密绿点：2.6s 缓入缓出的透明度 + 轻微缩放呼吸。属设计允许的三处动效之一。
+/// 加密绿点：出现时透明度和缩放呼吸一次，之后静止。
+/// 不能循环：聊天页里它画在玻璃底（背景模糊）上，每一帧都要重做整块模糊。
 class _BreathingDot extends StatefulWidget {
   const _BreathingDot();
 
@@ -81,7 +82,7 @@ class _BreathingDotState extends State<_BreathingDot>
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2600),
-  )..repeat(reverse: true);
+  )..forward();
 
   @override
   void dispose() {
@@ -95,7 +96,8 @@ class _BreathingDotState extends State<_BreathingDot>
     return AnimatedBuilder(
       animation: _c,
       builder: (context, _) {
-        final t = Curves.easeInOut.transform(_c.value);
+        // 从最亮暗下去再亮回来，停在最亮
+        final t = (2 * Curves.easeInOut.transform(_c.value) - 1).abs();
         return Opacity(
           opacity: 0.35 + 0.65 * t,
           child: Transform.scale(

@@ -669,7 +669,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         onTap: () => _showSupportSheet(profile, text),
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          // 右边距与下方各行相同，箭头对齐
+          padding: const EdgeInsets.fromLTRB(14, 9, 16, 9),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             color: cs.primary.withValues(alpha: 0.08),
@@ -754,9 +755,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 style: TextStyle(fontSize: 14.5, color: cs.onSurface),
               ),
             ),
-            if (value != null) ...[
+            if (value != null && value.isNotEmpty) ...[
               const SizedBox(width: 12),
-              Flexible(
+              // 不能用 Flexible：文字不满时剩下的空白会留在箭头右边
+              Expanded(
                 child: Text(
                   value,
                   maxLines: 1,
@@ -973,33 +975,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      if (onTap != null && trailingLabel != null) ...[
-                        const SizedBox(width: 10),
-                        Text(
-                          trailingLabel,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: cs.primary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ],
+                  Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ],
               ),
             ),
+            if (onTap != null && trailingLabel != null) ...[
+              const SizedBox(width: 10),
+              Text(
+                trailingLabel,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.primary,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
             if (onTap != null && trailingLabel == null)
               Icon(
                 Icons.chevron_right,

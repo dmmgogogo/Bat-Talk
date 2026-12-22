@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
@@ -7,6 +9,9 @@ import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
 import '../ui/i18n/app_language_provider.dart';
 import 'device_identity.dart';
+import 'local_content_cleaner.dart';
+import 'message_cache_service.dart';
+import 'sync/sync_models.dart' show SyncEvent;
 import 'websocket_service.dart';
 
 /// 写日志用：返回去掉 token、refresh_token 的副本，不改动 [data]。
@@ -394,7 +399,8 @@ class ApiService {
 
   /// 处理 Token 失效（清除登录态并返回登录页）
   ///
-  /// 只清除 token，不清除 keysBox / sessionsBox。
+  /// 清除 token 和本机的可读内容，不清除 keysBox / sessionsBox。
+  /// 离线期间被移除的设备就是从这里得知的，不能只清 token。
   /// 密钥按 userId 隔离存储，永不删除。
   /// [requestOptions] 用的已经不是当前 token 时什么都不做：失效的是换下来的那个。
   void _handleTokenInvalid(RequestOptions requestOptions) {
@@ -409,8 +415,14 @@ class ApiService {
     // 断开 WebSocket
     WebSocketService().disconnect();
 
-    // 只清除登录态
+    // 只清除登录态和可读内容
+    final userId =
+        SyncEvent.asInt(Hive.box(AppConfig.userBox).get('user_id'));
     AuthSession.clear();
+    if (userId != null) {
+      unawaited(LocalContentCleaner.wipe(
+          MessageCacheService.accountPrefix(userId)));
+    }
 
     // 导航到登录页（移除所有路由栈）
     final context = navigatorKey.currentContext;

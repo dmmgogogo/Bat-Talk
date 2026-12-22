@@ -20,6 +20,7 @@ import 'ui/screens/chat/chat_screen.dart';
 import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
 import 'providers/friend_provider.dart';
+import 'services/local_content_cleaner.dart';
 import 'services/message_cache_service.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/key_migration/identity_key_gate.dart';
@@ -260,6 +261,7 @@ void main() {
       ]);
 
       unawaited(MessageCacheService.removeLegacyBoxes());
+      await LocalContentCleaner.resume();
 
       DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
 

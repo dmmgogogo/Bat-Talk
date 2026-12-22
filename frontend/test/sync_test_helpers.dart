@@ -108,6 +108,15 @@ class FakeSyncServer extends SyncApi {
     return page;
   }
 
+  final markedRead = <List<int>>[];
+
+  @override
+  Future<int> markRead(List<int> messageIds) async {
+    await _record('read $messageIds');
+    markedRead.add(messageIds);
+    return messageIds.length;
+  }
+
   void addEvent(int id, String type, Map<String, dynamic> payload) =>
       eventLog.add(SyncEvent(id: id, type: type, payload: payload));
 
