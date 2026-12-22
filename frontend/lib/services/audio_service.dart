@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
@@ -9,7 +7,7 @@ import '../utils/attachment_name.dart';
 import '../utils/debug_log_buffer.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
-import 'file_crypto_service.dart';
+import 'attachment_service.dart';
 
 /// 语音录制和播放服务
 class AudioService {
@@ -178,52 +176,23 @@ class AudioService {
     }
   }
 
-  /// 播放语音消息
-  Future<void> playVoice(String url) async {
-    try {
-      // 如果正在播放同一个，则暂停
-      if (_currentPlayingUrl == url && _player.playing) {
-        await _player.pause();
-        _playStateController.add(AudioPlayState(url: url, isPlaying: false));
-        return;
-      }
-
-      // 如果正在播放其他的，先停止
-      if (_player.playing) {
-        await _player.stop();
-        if (_currentPlayingUrl != null) {
-          _playStateController.add(
-            AudioPlayState(url: _currentPlayingUrl!, isPlaying: false),
-          );
-        }
-      }
-
-      _currentPlayingUrl = url;
-      _playStateController.add(AudioPlayState(url: url, isPlaying: true));
-
-      await _player.setUrl(url);
-      _player.play();
-      // 播放完成由单例持久监听器处理（见 _internal 构造函数）
-    } catch (e) {
-      _logger.e('播放语音失败', error: e);
-      _currentPlayingUrl = null;
-      _playStateController.add(AudioPlayState(url: url, isPlaying: false));
-    }
-  }
-
-  /// 播放加密语音消息（下载 → 解密 → 播放）
+  /// 播放语音消息（下载 → 解密 → 播放），没有密钥时不解密
   ///
-  /// [url] 加密文件的完整 URL
+  /// [url] payload 里的地址，不可信时不下载
+  /// [playKey] 用于识别播放状态
   /// [fileKey] AES 密钥 (base64)
   /// [fileIv] AES IV (base64)
-  /// [originalUrl] 用于识别播放状态的原始 URL key
   /// [name] payload 里的原文件名，用来判断音频格式
-  Future<void> playEncryptedVoice(String url, String fileKey, String fileIv, String originalUrl, {String? name}) async {
+  Future<void> playVoice(String url,
+      {required String playKey,
+      String? fileKey,
+      String? fileIv,
+      String? name}) async {
     try {
       // 如果正在播放同一个，则暂停
-      if (_currentPlayingUrl == originalUrl && _player.playing) {
+      if (_currentPlayingUrl == playKey && _player.playing) {
         await _player.pause();
-        _playStateController.add(AudioPlayState(url: originalUrl, isPlaying: false));
+        _playStateController.add(AudioPlayState(url: playKey, isPlaying: false));
         return;
       }
 
@@ -237,14 +206,14 @@ class AudioService {
         }
       }
 
-      _currentPlayingUrl = originalUrl;
-      _playStateController.add(AudioPlayState(url: originalUrl, isPlaying: true));
+      _currentPlayingUrl = playKey;
+      _playStateController.add(AudioPlayState(url: playKey, isPlaying: true));
 
       // 检查是否已有解密的缓存文件
       String playPath;
       if (!kIsWeb) {
         final dir = await getTemporaryDirectory();
-        final cacheKey = originalUrl.hashCode.toRadixString(16);
+        final cacheKey = playKey.hashCode.toRadixString(16);
         // iOS AVPlayer 需要正确扩展名才能识别格式
         final ext = voiceFileExtension(name: name, url: url);
         final cacheFile = File('${dir.path}/dec_voice_$cacheKey$ext');
@@ -253,17 +222,8 @@ class AudioService {
         } else {
           // 下载加密文件
           _logger.i('下载加密语音: $url');
-          final response = await Dio().get<List<int>>(
-            url,
-            options: Options(responseType: ResponseType.bytes),
-          );
-          // 解密
-          final crypto = FileCryptoService();
-          final decrypted = crypto.decryptBytes(
-            Uint8List.fromList(response.data!),
-            fileKey,
-            fileIv,
-          );
+          final decrypted = await const AttachmentService()
+              .download(url, fileKey: fileKey, fileIv: fileIv);
           // 缓存到临时文件
           await cacheFile.writeAsBytes(decrypted);
           playPath = cacheFile.path;
@@ -272,16 +232,8 @@ class AudioService {
       } else {
         // Web 端：下载 → 解密 → 用 data URI 播放
         _logger.i('Web 下载加密语音: $url');
-        final response = await Dio().get<List<int>>(
-          url,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        final crypto = FileCryptoService();
-        final decrypted = crypto.decryptBytes(
-          Uint8List.fromList(response.data!),
-          fileKey,
-          fileIv,
-        );
+        final decrypted = await const AttachmentService()
+            .download(url, fileKey: fileKey, fileIv: fileIv);
         // Web 没有文件系统：解密字节直接以 data URI 交给 <audio>（与 just_audio 对 StreamAudioSource 的 Web 实现等价）
         await _player.setAudioSource(
           AudioSource.uri(Uri.dataFromBytes(decrypted, mimeType: 'audio/wav')),
@@ -293,7 +245,7 @@ class AudioService {
     } catch (e) {
       _logger.e('播放加密语音失败', error: e);
       _currentPlayingUrl = null;
-      _playStateController.add(AudioPlayState(url: originalUrl, isPlaying: false));
+      _playStateController.add(AudioPlayState(url: playKey, isPlaying: false));
     }
   }
 

@@ -127,6 +127,10 @@ void main() {
           encryptedContent: _cipher(dummyKey, 'hi',
               sfp: '0011223344556677', rfp: '8899aabbccddeeff'),
           contactUserId: contactId,
+          senderUserId: contactId,
+          messageType: 1,
+          messageId: 1,
+          messageKey: 'k',
         ),
       );
     });
@@ -137,6 +141,10 @@ void main() {
         () => service.decryptMessage(
           encryptedContent: _cipher(dummyKey, 'hi'),
           contactUserId: contactId,
+          senderUserId: contactId,
+          messageType: 1,
+          messageId: 1,
+          messageKey: 'k',
         ),
       );
     });
@@ -147,6 +155,8 @@ void main() {
         () => service.decryptGroupKey(
           encryptedGroupKey: _cipher(dummyKey, base64Encode(dummyKey)),
           distributorUserId: contactId,
+          groupId: 1,
+          keyVersion: 1,
         ),
       );
     });
@@ -163,12 +173,6 @@ void main() {
       await expectNoKeyWritten(105, () => service.loadKeyPair());
     });
 
-    test('派生校验 emoji：返回 null，同样不生成密钥', () async {
-      await service.initialize(
-          userId: 106, deviceId: AppConfig.defaultDeviceId);
-      expect(await service.verificationEmoji(contactId), isNull);
-      expect(keys.toMap(), isEmpty);
-    });
   });
 
   test('本机已有钥：解密用的就是那把钥，keys box 前后不变', () async {
@@ -198,6 +202,10 @@ void main() {
       encryptedContent:
           _cipher(sessionKey, '同一把钥', sfp: peerFp, rfp: myFp),
       contactUserId: contactId,
+          senderUserId: contactId,
+          messageType: 1,
+          messageId: 1,
+          messageKey: 'k',
     );
     expect(plaintext.text, '同一把钥');
     expect(plaintext.unconfirmedKey, isFalse);

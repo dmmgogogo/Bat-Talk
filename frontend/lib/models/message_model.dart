@@ -43,6 +43,12 @@ class Message {
   /// 只在内存里：不落盘，解开的内容也不落盘，免得重新加载后丢了标注。
   final bool unconfirmedKey;
 
+  /// v3 消息的 mid，解密成功后才有，去重用。
+  final String? mid;
+
+  /// 收到过这个发送者的 v3 消息之后又收到的旧格式，要标注来源未受完整保护。
+  final bool legacyFormat;
+
   Message({
     required this.id,
     required this.messageKey,
@@ -56,7 +62,17 @@ class Message {
     this.readAt,
     this.decryptedContent,
     this.unconfirmedKey = false,
+    this.mid,
+    this.legacyFormat = false,
   });
+
+  /// 服务器响应里的消息。明文、mid 和标注只能来自本机解密，响应里的不采用。
+  factory Message.fromServer(Map<String, dynamic> json) => Message.fromJson({
+        ...json,
+        'decrypted_content': null,
+        'mid': null,
+        'legacy_format': null,
+      });
 
   factory Message.fromJson(Map<String, dynamic> json) {
     return Message(
@@ -71,6 +87,8 @@ class Message {
       deliveredAt: JsonUtils.getIntOrNull(json, 'delivered_at'),
       readAt: JsonUtils.getIntOrNull(json, 'read_at'),
       decryptedContent: JsonUtils.getStringOrNull(json, 'decrypted_content'),
+      mid: JsonUtils.getStringOrNull(json, 'mid'),
+      legacyFormat: JsonUtils.getBool(json, 'legacy_format'),
     );
   }
 
@@ -88,6 +106,8 @@ class Message {
       'read_at': readAt,
       if (decryptedContent != null && !unconfirmedKey)
         'decrypted_content': decryptedContent,
+      if (mid != null) 'mid': mid,
+      if (legacyFormat) 'legacy_format': true,
     };
   }
 
@@ -104,6 +124,8 @@ class Message {
     int? readAt,
     String? decryptedContent,
     bool? unconfirmedKey,
+    String? mid,
+    bool? legacyFormat,
   }) {
     return Message(
       id: id ?? this.id,
@@ -118,6 +140,8 @@ class Message {
       readAt: readAt ?? this.readAt,
       decryptedContent: decryptedContent ?? this.decryptedContent,
       unconfirmedKey: unconfirmedKey ?? this.unconfirmedKey,
+      mid: mid ?? this.mid,
+      legacyFormat: legacyFormat ?? this.legacyFormat,
     );
   }
 

@@ -109,6 +109,8 @@ class GroupKeyDistributor {
           'user_id': id,
           'encrypted_key': await _signal.encryptGroupKeyForMember(
             groupKey: groupKey.key,
+            groupId: groupId,
+            keyVersion: groupKey.version,
             memberUserId: id,
             requireVerified: requireVerified,
           ),
@@ -131,7 +133,8 @@ class GroupKeyDistributor {
   /// 本机没有群密钥时，从服务器领取并保存。
   ///
   /// 解不开抛 [GroupKeyUnwrapFailedException] 或 [GroupKeyDistributorChangedException]，
-  /// 与其他群的密钥相同抛 [GroupKeyReusedException]。
+  /// 与其他群的密钥相同抛 [GroupKeyReusedException]，不该用旧格式的抛
+  /// [GroupKeyLegacyWrapException]。
   /// 分发者还没有公钥记录时抛 [GroupKeyNeedsTrustException]，什么都不记录、不保存。
   Future<GroupKeyReceipt> receive(int groupId) async {
     if (await _signal.currentGroupKey(groupId) != null) {
@@ -147,13 +150,19 @@ class GroupKeyDistributor {
       groupKey = await _signal.decryptGroupKey(
         encryptedGroupKey: encryptedGroupKey,
         distributorUserId: distributorUserId,
+        groupId: groupId,
+        keyVersion: keyVersion,
       );
     } on GroupKeyDistributorUnknownException {
       final userId = _signal.currentUserId!;
       final session =
           await _signal.contactKeys.previewFirstKey(distributorUserId);
       // 用这把公钥解不开就不用问了
-      if (_signal.unwrapGroupKey(encryptedGroupKey, session) == null) {
+      final unwrapped = await _signal.unwrapGroupKey(encryptedGroupKey, session,
+          distributorUserId: distributorUserId,
+          groupId: groupId,
+          keyVersion: keyVersion);
+      if (unwrapped == null) {
         throw const GroupKeyUnwrapFailedException();
       }
       throw GroupKeyNeedsTrustException(GroupKeyOffer(
@@ -182,6 +191,8 @@ class GroupKeyDistributor {
     final groupKey = await _signal.decryptGroupKey(
       encryptedGroupKey: offer.encryptedGroupKey,
       distributorUserId: offer.distributorUserId,
+      groupId: offer.groupId,
+      keyVersion: offer.keyVersion,
     );
     if (_signal.currentUserId != offer.userId) {
       throw const IdentityAccountChangedException();

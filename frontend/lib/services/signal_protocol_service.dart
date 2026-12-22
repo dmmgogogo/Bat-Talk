@@ -5,17 +5,20 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
-import '../utils/sas_emoji.dart';
 import '../config/app_config.dart';
+import '../models/group_model.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import 'contact_key_service.dart';
 import 'e2ee/e2ee_exceptions.dart';
+import 'e2ee/e2ee_flags.dart';
+import 'e2ee/message_codec_v3.dart';
 import 'key_service.dart';
+import 'message_id_ledger.dart';
 
 /// 在后台 Isolate 中生成 PreKey 密钥对（CPU 密集型，避免阻塞 UI 线程导致 ANR）
 Future<List<Map<String, String>>> _generatePreKeyPairsInBackground(
@@ -114,7 +117,59 @@ class DecryptedMessage {
   /// 显示时必须一直标注「密钥未经确认」。
   final bool unconfirmedKey;
 
-  const DecryptedMessage(this.text, {this.unconfirmedKey = false});
+  /// v3 消息的 mid（Base64），去重用；旧格式为 null。
+  final String? mid;
+
+  /// 收到过这个发送者的 v3 消息之后，又收到旧格式：来源未受完整保护，要标注。
+  final bool legacyFormat;
+
+  const DecryptedMessage(this.text,
+      {this.unconfirmedKey = false, this.mid, this.legacyFormat = false});
+}
+
+/// 同一个 mid 已经有 ID 更小的一条：是服务器重放的，不显示。
+class DuplicateMessageException implements Exception {
+  const DuplicateMessageException();
+
+  @override
+  String toString() => 'Duplicate message';
+}
+
+/// 群密钥包裹是旧格式，但只有版本 1 可以用旧格式：它不绑定群和版本，可能是重放的。
+class GroupKeyLegacyWrapException implements Exception {
+  const GroupKeyLegacyWrapException();
+
+  @override
+  String toString() => 'Legacy group key wrapping is not accepted';
+}
+
+/// 群消息的解密结果，见 [SignalProtocolService.openGroupMessage]。
+class GroupMessageContent {
+  /// 明文；[unencrypted]、[duplicate] 都为 false 而它是 null 时表示解不开。
+  final String? text;
+
+  /// 根本不是加密格式：来源无法确认，不能当普通消息显示。
+  final bool unencrypted;
+
+  /// 服务器重放的，不显示。
+  final bool duplicate;
+
+  final String? mid;
+
+  /// 见 [DecryptedMessage.legacyFormat]。
+  final bool legacyFormat;
+
+  /// 本机已有更高版本的群密钥，之后发的消息还在用旧版本。
+  final bool oldKey;
+
+  const GroupMessageContent({
+    this.text,
+    this.unencrypted = false,
+    this.duplicate = false,
+    this.mid,
+    this.legacyFormat = false,
+    this.oldKey = false,
+  });
 }
 
 /// 本机身份钥当前不能用来发送（见 [SignalProtocolService.identityReadOnly]）。
@@ -237,17 +292,59 @@ class SignalProtocolService {
     _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=$_keyPrefix');
   }
 
-  /// 加密消息（AES-256-GCM + 密钥指纹）
+  /// 是否发送 v3，默认是编译期常量 [kSendV3]，只有测试可以改。
+  @visibleForTesting
+  bool sendV3 = kSendV3;
+
+  static const _ledger = MessageIdLedger();
+
+  /// 外层的版本号；没有 `v` 字段按 1 处理，读不出来返回 null。
+  /// 只看字段，不靠解密失败来猜。
+  static int? messageVersion(String content) {
+    try {
+      final v = (jsonDecode(utf8.decode(base64Decode(content))) as Map)['v'];
+      return v == null ? 1 : v as int;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool isV3(String content) => messageVersion(content) == 3;
+
+  /// 加密私聊消息。[sendV3] 关闭时是 v2：嵌入双方密钥指纹 (sfp/rfp)，解密时据此找公钥。
   ///
-  /// v2 格式在密文中嵌入双方密钥指纹 (sfp/rfp)，解密时据此找对应的公钥。
+  /// [messageType] 会绑进 v3 密文，必须与发送时告诉服务器的一致；
+  /// 不传表示通话记录（call_screen.dart 的调用）。
   /// 联系人公钥有未确认的变更时抛 [IdentityKeyChangedException]。
   Future<String> encryptMessage({
     required String plaintext,
     required int recipientUserId,
+    int messageType = AppConfig.messageTypeCall,
   }) async {
     ensureIdentityWritable();
     try {
+      final myId = _userId;
+      final prefix = _keyPrefix;
       final session = await contactKeys.sessionForSending(recipientUserId);
+      if (sendV3) {
+        final mid = newMessageId();
+        final conversation = 'c$recipientUserId';
+        // 先登记再加密：之后拉取到同一个 mid 才能认出是这一条
+        await _ledger.registerSent(
+            MessageIdLedger.boxName(prefix, conversation), base64Encode(mid));
+        final content = await encryptPrivateV3(
+          plaintext: plaintext,
+          sessionKey: session.sessionKey,
+          senderId: myId!,
+          recipientId: recipientUserId,
+          messageType: messageType,
+          mid: mid,
+          senderFingerprint: session.myKey.fingerprint,
+          recipientFingerprint: session.contactKey.fingerprint,
+        );
+        await _markV3Seen(prefix, conversation, myId);
+        return content;
+      }
 
       final key = encrypt_lib.Key(session.sessionKey);
       final iv = encrypt_lib.IV.fromSecureRandom(16);
@@ -271,20 +368,117 @@ class SignalProtocolService {
     }
   }
 
-  /// 解密消息（AES-256-GCM）
+  /// 解密私聊消息，按外层的版本字段选格式，失败不换另一种格式再试。
   ///
+  /// [contactUserId] 必须是聊天对方的 userId（不是消息的发送者）。
+  /// [senderUserId]、[messageType] 取服务器标明的值，v3 会核对。只有会话列表预览的
+  /// [senderUserId] 可以是 null：接口不返回发送者，这时只要求是会话双方之一。
+  ///
+  /// v3 解开后按 mid 去重：[messageId] 是服务端 ID，没有时（WebSocket 推送）靠
+  /// [messageKey] 认出同一条，不是该显示的那条时抛 [DuplicateMessageException]。
+  /// 两个都是 null 表示不知道是哪一条，不登记也不去重。
+  ///
+  /// 旧格式：
   /// - v2（有 sfp/rfp）: 按指纹在已记录的公钥里找
   /// - v1（无指纹）: 逐把试已记录的公钥
   ///
   /// 有公钥记录就不联网；没有记录、旧缓存也解不开时，才联网做首次记录
   /// （[localOnly] 为 true 时不联网，直接抛异常）。
   /// 指纹对不上任何已记录的公钥抛 [UnconfirmedKeyException]。
-  ///
-  /// [contactUserId] 必须是聊天对方的 userId（不是消息的 senderUserId）
   Future<DecryptedMessage> decryptMessage({
     required String encryptedContent,
     required int contactUserId,
+    required int? senderUserId,
+    required int messageType,
+    required int? messageId,
+    required String? messageKey,
     bool localOnly = false,
+  }) async {
+    final prefix = _keyPrefix;
+    final conversation = 'c$contactUserId';
+    if (!isV3(encryptedContent)) {
+      final result = await _decryptLegacy(
+          encryptedContent: encryptedContent,
+          contactUserId: contactUserId,
+          localOnly: localOnly);
+      return DecryptedMessage(
+        result.text,
+        unconfirmedKey: result.unconfirmedKey,
+        legacyFormat: _v3Seen(prefix, conversation, senderUserId),
+      );
+    }
+
+    final envelope = parsePrivateV3(encryptedContent);
+    final sender = senderUserId ?? envelope.senderId;
+    if (localOnly && !contactKeys.hasRecord(contactUserId)) {
+      throw StateError('没有联系人公钥记录');
+    }
+    final session = await contactKeys.findRecordedSession(
+        contactUserId, _contactFingerprintV3(envelope));
+    if (session == null) throw const UnconfirmedKeyException();
+    final opened = await _openPrivateV3(
+        envelope, session, contactUserId, sender, messageType);
+    final mid = base64Encode(opened.mid);
+    if (messageId != null || messageKey != null) {
+      final visible = await _ledger.claim(
+          MessageIdLedger.boxName(prefix, conversation), mid,
+          id: messageId, messageKey: messageKey ?? '');
+      if (!visible) throw const DuplicateMessageException();
+    }
+    await _markV3Seen(prefix, conversation, sender);
+    return DecryptedMessage(opened.plaintext, mid: mid);
+  }
+
+  /// 信封里对方那把钥的指纹，只用来选会话。
+  String _contactFingerprintV3(PrivateEnvelopeV3 envelope) =>
+      envelope.senderId == _userId
+          ? envelope.recipientFingerprint
+          : envelope.senderFingerprint;
+
+  Future<DecryptedMessageV3> _openPrivateV3(
+      PrivateEnvelopeV3 envelope,
+      ContactSession session,
+      int contactUserId,
+      int senderUserId,
+      int messageType) {
+    final mine = senderUserId == _userId;
+    final myFingerprint = session.myKey.fingerprint;
+    final contactFingerprint = session.contactKey.fingerprint;
+    return decryptPrivateV3(
+      envelope: envelope,
+      sessionKey: session.sessionKey,
+      expectedSenderId: senderUserId,
+      myUserId: _userId!,
+      peerUserId: contactUserId,
+      expectedMessageType: messageType,
+      expectedSenderFingerprint: mine ? myFingerprint : contactFingerprint,
+      expectedRecipientFingerprint: mine ? contactFingerprint : myFingerprint,
+    );
+  }
+
+  static String _v3SeenKey(String prefix, String conversation, int sender) =>
+      '${prefix}v3_seen_${conversation}_$sender';
+
+  /// 这个会话里解开过 [sender] 的有效 v3 消息（自己发出过也算）。
+  /// 之后他的旧格式消息要标注。
+  bool _v3Seen(String prefix, String conversation, int? sender) =>
+      sender != null &&
+      Hive.box(AppConfig.keysBox)
+              .get(_v3SeenKey(prefix, conversation, sender)) ==
+          true;
+
+  Future<void> _markV3Seen(
+      String prefix, String conversation, int sender) async {
+    if (_v3Seen(prefix, conversation, sender)) return;
+    await Hive.box(AppConfig.keysBox)
+        .put(_v3SeenKey(prefix, conversation, sender), true);
+  }
+
+  /// 解密旧格式（v1、v2），规则见 [decryptMessage]。
+  Future<DecryptedMessage> _decryptLegacy({
+    required String encryptedContent,
+    required int contactUserId,
+    required bool localOnly,
   }) async {
     final message = _LegacyMessage.parse(encryptedContent);
     final myFingerprint = await _getMyKeyFingerprint();
@@ -337,10 +531,22 @@ class SignalProtocolService {
 
   /// 用户主动查看用未确认的公钥加密的消息：向服务器取回那把公钥来解密。
   /// 结果只用于显示，必须一直标注「密钥未经确认」，不落盘。
+  ///
+  /// 不登记 v3 的 mid：未确认的钥可能是服务器的，登记了它就能顶掉真消息。
   Future<DecryptedMessage> decryptWithUnconfirmedKey({
     required String encryptedContent,
     required int contactUserId,
+    required int senderUserId,
+    required int messageType,
   }) async {
+    if (isV3(encryptedContent)) {
+      final envelope = parsePrivateV3(encryptedContent);
+      final session = await contactKeys.fetchUnconfirmedSession(
+          contactUserId, _contactFingerprintV3(envelope));
+      final opened = await _openPrivateV3(
+          envelope, session, contactUserId, senderUserId, messageType);
+      return DecryptedMessage(opened.plaintext, unconfirmedKey: true);
+    }
     final message = _LegacyMessage.parse(encryptedContent);
     final fingerprint = message.hasFingerprints
         ? message.contactFingerprint(await _getMyKeyFingerprint())
@@ -380,6 +586,8 @@ class SignalProtocolService {
   /// [ContactNotVerifiedException]。
   Future<String> encryptGroupKeyForMember({
     required Uint8List groupKey,
+    required int groupId,
+    required int keyVersion,
     required int memberUserId,
     bool requireVerified = false,
   }) async {
@@ -387,6 +595,16 @@ class SignalProtocolService {
     final session = await contactKeys.sessionForSending(memberUserId);
     if (requireVerified && !session.verified) {
       throw const ContactNotVerifiedException();
+    }
+    if (sendV3) {
+      return wrapGroupKeyV3(
+        groupKey: groupKey,
+        sessionKey: session.sessionKey,
+        groupId: groupId,
+        keyVersion: keyVersion,
+        distributorId: _userId!,
+        recipientId: memberUserId,
+      );
     }
 
     final key = encrypt_lib.Key(session.sessionKey);
@@ -413,17 +631,26 @@ class SignalProtocolService {
   /// 有变更抛 [GroupKeyDistributorChangedException]，等用户确认，不会用新公钥去解；
   /// 没有变更抛 [GroupKeyUnwrapFailedException]。
   /// 分发者还没有公钥记录时抛 [GroupKeyDistributorUnknownException]，不做首次记录。
+  /// [sendV3] 打开后，版本 1 以外的旧格式包裹抛 [GroupKeyLegacyWrapException]。
   Future<Uint8List> decryptGroupKey({
     required String encryptedGroupKey,
     required int distributorUserId,
+    required int groupId,
+    required int keyVersion,
   }) async {
     await loadKeyPair(); // 本机无钥时先报无钥
+    if (sendV3 && keyVersion != 1 && !isV3(encryptedGroupKey)) {
+      throw const GroupKeyLegacyWrapException();
+    }
     if (!contactKeys.hasRecord(distributorUserId)) {
       throw GroupKeyDistributorUnknownException(distributorUserId);
     }
     final sessions = await contactKeys.recordedSessions(distributorUserId);
     for (final session in sessions) {
-      final groupKey = unwrapGroupKey(encryptedGroupKey, session);
+      final groupKey = await unwrapGroupKey(encryptedGroupKey, session,
+          distributorUserId: distributorUserId,
+          groupId: groupId,
+          keyVersion: keyVersion);
       if (groupKey != null) return groupKey;
     }
     _logger.w('群密钥包裹解不开: distributor=$distributorUserId');
@@ -434,7 +661,27 @@ class SignalProtocolService {
   }
 
   /// 用指定的会话解群密钥包裹，解不开返回 null。
-  Uint8List? unwrapGroupKey(String encryptedGroupKey, ContactSession session) {
+  Future<Uint8List?> unwrapGroupKey(
+    String encryptedGroupKey,
+    ContactSession session, {
+    required int distributorUserId,
+    required int groupId,
+    required int keyVersion,
+  }) async {
+    if (isV3(encryptedGroupKey)) {
+      try {
+        return await unwrapGroupKeyV3(
+          content: encryptedGroupKey,
+          sessionKey: session.sessionKey,
+          groupId: groupId,
+          keyVersion: keyVersion,
+          distributorId: distributorUserId,
+          recipientId: _userId!,
+        );
+      } on E2eeAuthenticationException {
+        return null;
+      }
+    }
     final text = _tryDecrypt(
         session.sessionKey, _LegacyMessage.parse(encryptedGroupKey));
     if (text == null) return null;
@@ -445,13 +692,35 @@ class SignalProtocolService {
     return groupKey;
   }
 
-  /// 使用群密钥加密消息（AES-256-GCM）
+  /// 用本机见过的最高版本群密钥加密群消息。[messageType] 必须与发给服务器的一致。
   Future<String> encryptGroupMessage({
     required String plaintext,
-    required Uint8List groupKey,
+    required int groupId,
+    required int messageType,
   }) async {
     ensureIdentityWritable();
-    final key = encrypt_lib.Key(groupKey);
+    final prefix = _keyPrefix;
+    final myId = _userId!;
+    final groupKey = await currentGroupKey(groupId);
+    if (groupKey == null) throw StateError('本机没有这个群的密钥');
+    if (sendV3) {
+      final mid = newMessageId();
+      final conversation = 'g$groupId';
+      await _ledger.registerSent(
+          MessageIdLedger.boxName(prefix, conversation), base64Encode(mid));
+      final content = await encryptGroupV3(
+        plaintext: plaintext,
+        groupKey: groupKey.key,
+        groupId: groupId,
+        senderId: myId,
+        messageType: messageType,
+        mid: mid,
+        keyVersion: groupKey.version,
+      );
+      await _markV3Seen(prefix, conversation, myId);
+      return content;
+    }
+    final key = encrypt_lib.Key(groupKey.key);
     final iv = encrypt_lib.IV.fromSecureRandom(16);
     final encrypter = encrypt_lib.Encrypter(
         encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
@@ -466,28 +735,90 @@ class SignalProtocolService {
     return base64Encode(utf8.encode(jsonEncode(result)));
   }
 
-  /// 使用群密钥解密消息（AES-256-GCM）
-  Future<String> decryptGroupMessage({
-    required String encryptedContent,
-    required Uint8List groupKey,
-  }) async {
-    if (encryptedContent.isEmpty) {
-      throw ArgumentError('加密内容为空');
+  /// 解开一条群消息，不抛异常。发送者、类型、ID 取服务器标明的值，v3 会核对。
+  Future<GroupMessageContent> openGroupMessage(GroupMessage message) async {
+    try {
+      final outer = _groupOuter(message.ciphertext);
+      if (outer == null) return const GroupMessageContent(unencrypted: true);
+      final prefix = _keyPrefix;
+      final conversation = 'g${message.groupId}';
+      final keys = _storedGroupKeys(message.groupId);
+      final v = outer['v'] ?? 1;
+
+      if (v == 3) {
+        final envelope = parseGroupV3(message.ciphertext);
+        for (final k in keys.where((k) => k.version == envelope.keyVersion)) {
+          final DecryptedMessageV3 opened;
+          try {
+            opened = await decryptGroupV3(
+              envelope: envelope,
+              groupKey: base64Decode(k.key),
+              groupKeyVersion: k.version,
+              expectedGroupId: message.groupId,
+              expectedSenderId: message.fromUserId,
+              expectedMessageType: message.messageType,
+            );
+          } on E2eeAuthenticationException {
+            continue; // 旧数据里同一版本可能有两把
+          }
+          final mid = base64Encode(opened.mid);
+          final visible = await _ledger.claim(
+              MessageIdLedger.boxName(prefix, conversation), mid,
+              id: serverMessageId(message.id), messageKey: message.messageKey);
+          if (!visible) return const GroupMessageContent(duplicate: true);
+          await _markV3Seen(prefix, conversation, message.fromUserId);
+          return GroupMessageContent(
+            text: opened.plaintext,
+            mid: mid,
+            oldKey: _sentAfterNewerKey(keys, k.version, message.sentAt),
+          );
+        }
+        return const GroupMessageContent();
+      }
+      if (v != 1) return const GroupMessageContent();
+
+      // 旧格式没有版本号，逐个版本试（最新的优先）
+      for (final k in keys.reversed) {
+        try {
+          return GroupMessageContent(
+            text: _doDecrypt(base64Decode(k.key), outer['iv'] as String,
+                outer['ciphertext'] as String),
+            legacyFormat: _v3Seen(prefix, conversation, message.fromUserId),
+            oldKey: _sentAfterNewerKey(keys, k.version, message.sentAt),
+          );
+        } catch (_) {
+          continue;
+        }
+      }
+    } catch (e) {
+      _logger.w('群消息解不开: group=${message.groupId}, id=${message.id}, err=$e');
     }
-
-    final decoded = jsonDecode(
-      utf8.decode(base64Decode(encryptedContent)),
-    ) as Map<String, dynamic>;
-
-    final ivBase64 = decoded['iv'] as String?;
-    final ciphertextBase64 = decoded['ciphertext'] as String?;
-
-    if (ivBase64 == null || ciphertextBase64 == null) {
-      throw const FormatException('加密数据缺少必要字段');
-    }
-
-    return _doDecrypt(groupKey, ivBase64, ciphertextBase64);
+    return const GroupMessageContent();
   }
+
+  /// 加密群消息的外层（兼容直接 JSON 和 Base64 包裹两种写法）；不是加密格式返回 null。
+  static Map<String, dynamic>? _groupOuter(String content) {
+    dynamic json;
+    try {
+      json = jsonDecode(content.trimLeft().startsWith('{')
+          ? content
+          : utf8.decode(base64Decode(content)));
+    } catch (_) {
+      return null;
+    }
+    if (json is! Map<String, dynamic>) return null;
+    final encrypted = json['v'] == 3 ||
+        (json.containsKey('iv') && json.containsKey('ciphertext'));
+    return encrypted ? json : null;
+  }
+
+  /// 本机存下更高版本的群密钥之后，还有人用旧版本 [version] 发消息。
+  /// 换钥之前的历史消息不算。
+  static bool _sentAfterNewerKey(
+          List<_StoredGroupKey> keys, int version, DateTime sentAt) =>
+      keys.any((k) =>
+          k.version > version &&
+          !sentAt.isBefore(DateTime.tryParse(k.createdAt ?? '') ?? sentAt));
 
   /// 保存群密钥到本地 Hive
   ///
@@ -610,30 +941,6 @@ class SignalProtocolService {
     await box.delete('${_keyPrefix}group_key_$groupId');
     await box.delete('${_keyPrefix}group_keys_$groupId');
     _logger.i('群密钥已删除: groupId=$groupId');
-  }
-
-  /// 安全校验短码（SAS）：从两端相同的 session_key 派生一串校验 emoji。
-  ///
-  /// 两端各自本地计算，显示一致 → 双方的密钥协商未被中间人替换（可当面/口头核对）。
-  /// 域分隔：digest = SHA-256("BatTalk-SAS-v1" ‖ session_key)——不直接裸哈希加密密钥；
-  /// 原始 session_key 只在本方法内使用、不外泄，仅返回派生出的 emoji（单向、不可逆）。
-  /// 取不到共享密钥（离线且没有公钥记录）、或公钥有未确认的变更时返回 null。
-  Future<List<String>?> verificationEmoji(
-    int contactUserId, {
-    int count = 6,
-  }) async {
-    try {
-      final session = await contactKeys.currentSession(contactUserId);
-      final input = <int>[
-        ...utf8.encode('BatTalk-SAS-v1'),
-        ...session.sessionKey,
-      ];
-      final digest = crypto.sha256.convert(input).bytes;
-      return sasEmojiFromDigest(digest, count: count);
-    } catch (e) {
-      _logger.w('SAS 校验 emoji 派生失败: $e');
-      return null;
-    }
   }
 
   /// 计算公钥指纹：SHA-256 前 8 字节的 hex（与后端 ComputeKeyFingerprint 一致）
@@ -1071,6 +1378,7 @@ class _LegacyMessage {
       throw const FormatException('加密数据缺少必要字段');
     }
     final version = decoded['v'] as int? ?? 1;
+    if (version > 2) throw E2eeUnsupportedVersionException(version);
     final sfp = decoded['sfp'];
     final rfp = decoded['rfp'];
     if (version >= 2 && (sfp is! String || rfp is! String)) {

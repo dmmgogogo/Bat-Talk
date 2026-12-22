@@ -68,11 +68,27 @@ String randomUploadFileName({String extension = '.bin'}) {
   return '$hex$extension';
 }
 
-/// 界面上显示的文件名：去掉控制字符和双向文字控制符，防止伪装后缀
+/// 显示的文件名最多这么多个字符，超过时省略中间
+const int _maxDisplayName = 28;
+
+/// 界面上显示的文件名：去掉控制字符和双向文字控制符，连续空白压成一个，
+/// 过长时省略中间，防止伪装后缀或把真实后缀挤到看不见的地方。
 String displayFileName(String? raw, {required String fallback}) {
-  final name = (raw ?? '').replaceAll(_invisibleChars, '').trim();
-  return name.isEmpty ? fallback : name;
+  final name = (raw ?? '')
+      .replaceAll(_invisibleChars, '')
+      .replaceAll(RegExp(r'[\s\u200b\u2800\ufeff]+'), ' ')
+      .trim();
+  if (name.isEmpty) return fallback;
+  final chars = name.runes.toList();
+  if (chars.length <= _maxDisplayName) return name;
+  const tail = 12;
+  return '${String.fromCharCodes(chars.take(_maxDisplayName - tail - 1))}…'
+      '${String.fromCharCodes(chars.skip(chars.length - tail))}';
 }
+
+/// 只能分享、不能直接打开的文件：网页会执行里面的脚本。[path] 是落盘后的路径。
+bool isShareOnlyFile(String path) =>
+    const {'.html', '.xml'}.contains(_extensionOf(path));
 
 /// 清洗对方给的文件名，结果可以直接当作单个文件名使用。
 ///

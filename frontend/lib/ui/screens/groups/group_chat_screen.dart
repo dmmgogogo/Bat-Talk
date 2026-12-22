@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,16 +8,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:dio/dio.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:url_launcher/url_launcher.dart';
-import 'package:open_filex/open_filex.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../models/sticker.dart';
 import '../../../providers/group_provider.dart';
-import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import '../../../services/auth_service.dart';
 import '../../../services/e2ee/e2ee_exceptions.dart';
 import '../../../services/group_key_distributor.dart';
@@ -29,6 +22,7 @@ import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../utils/attachment_name.dart';
+import '../../../utils/attachment_payload.dart';
 import '../../contact_key_text.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
@@ -37,7 +31,8 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../chat/image_viewer_screen.dart';
 import '../../../services/audio_service.dart';
-import '../../../services/file_crypto_service.dart';
+import '../../../services/attachment_service.dart';
+import '../../../services/message_id_ledger.dart';
 import '../chat/widgets/encrypted_image.dart';
 import '../chat/widgets/chat_composer.dart';
 import '../chat/widgets/expression_panel.dart';
@@ -106,7 +101,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   /// 在等群密钥、而且本机可以分发给他们的成员（见待确认成员页）
   Set<int> _waitingMembers = const {};
   Uint8List? _groupKey;
-  List<Uint8List> _allGroupKeys = [];
+
+  /// 已解开的消息，见 [_openMissing]；群密钥变化后清空重解
+  final Map<Object, GroupMessageContent> _opened = {};
+  int _openGeneration = 0;
+  bool _isOpening = false;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
@@ -159,8 +158,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           .receive(widget.groupId);
       if (receipt == GroupKeyReceipt.waiting) issue = _GroupKeyIssue.waiting;
       _groupKey = await _cryptoService.getGroupKey(widget.groupId);
-      // 加载所有版本密钥（用于解密新旧消息）
-      _allGroupKeys = await _cryptoService.getAllGroupKeys(widget.groupId);
     } on GroupKeyUnwrapFailedException {
       issue = _GroupKeyIssue.wrongIdentity;
     } on GroupKeyDistributorChangedException catch (e) {
@@ -176,6 +173,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       // 无论成功失败都结束加载状态，避免永久 loading
       _changedDistributorId = changedDistributorId;
       _groupKeyOffer = offer;
+      _openGeneration++;
+      _opened.clear();
       if (mounted) {
         markGroupKeyNeedsTrust(ref, widget.groupId, offer != null);
         setState(() {
@@ -490,7 +489,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       }
       final encoded = await _cryptoService.encryptGroupMessage(
         plaintext: text,
-        groupKey: _groupKey!,
+        groupId: widget.groupId,
+        messageType: AppConfig.messageTypeText,
       );
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
@@ -528,7 +528,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     try {
       final encoded = await _cryptoService.encryptGroupMessage(
         plaintext: StickerCodec.encode(sticker),
-        groupKey: _groupKey!,
+        groupId: widget.groupId,
+        messageType: AppConfig.messageTypeSticker,
       );
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
@@ -551,11 +552,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 加密 payload 字符串（AES-256-GCM），无密钥时抛异常
-  Future<String> _encryptPayload(String plaintext) async {
+  Future<String> _encryptPayload(String plaintext, int messageType) async {
     if (_groupKey == null) throw Exception('群密钥未就绪');
     return await _cryptoService.encryptGroupMessage(
       plaintext: plaintext,
-      groupKey: _groupKey!,
+      groupId: widget.groupId,
+      messageType: messageType,
     );
   }
 
@@ -581,7 +583,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         'file_key': uploadResult['file_key'],
         'file_iv': uploadResult['file_iv'],
       });
-      final encoded = await _encryptPayload(payload);
+      final encoded = await _encryptPayload(
+          payload, AppConfig.messageTypeImage);
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -627,7 +630,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         'file_key': uploadResult['file_key'],
         'file_iv': uploadResult['file_iv'],
       });
-      final encoded = await _encryptPayload(payload);
+      final encoded = await _encryptPayload(
+          payload, AppConfig.messageTypeFile);
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -692,7 +696,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         'file_key': uploadResult['file_key'],
         'file_iv': uploadResult['file_iv'],
       });
-      final encoded = await _encryptPayload(payload);
+      final encoded = await _encryptPayload(
+          payload, AppConfig.messageTypeAudio);
       final messageKey =
           'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -862,74 +867,79 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
-  /// 解码群组消息内容（AES-256-GCM 解密）
-  ///
-  /// 返回值：
-  ///   null  → 密钥正在加载中（显示 loading 占位）
-  ///   其他  → 解密后的明文；是加密消息但解不开时返回「[加密消息]」占位；
-  ///           不是加密格式的旧消息原样返回
-  String? _decodeMessageContent(String ciphertext) {
-    // 密钥仍在加载中，返回 null 触发 loading 占位
-    if (_isLoadingGroupKeys) return null;
+  /// 解密结果的键：影响解密和核对的字段都在内。
+  static Object _openKey(GroupMessage m) =>
+      (m.id, m.messageKey, m.fromUserId, m.messageType, m.ciphertext);
 
-    // 密钥加载完成（无论是否有可用密钥），以下均不再 loading
-    // 是加密消息但本机没有能解开它的群密钥（换设备登录、重装后的历史消息就是这样）：
-    // 显示「[加密消息]」占位，和私聊一致，不能把密文原样显示出来
-    final undecryptable = _text.t('preview_encrypted_message');
-    var isEncrypted = false;
-    try {
-      final jsonStr = _extractEncryptedJson(ciphertext);
-      if (jsonStr == null) return ciphertext;
-
-      final data = jsonDecode(jsonStr) as Map<String, dynamic>;
-      if (!data.containsKey('iv') || !data.containsKey('ciphertext')) {
-        return ciphertext;
-      }
-      isEncrypted = true;
-      if (_allGroupKeys.isEmpty) return undecryptable;
-
-      final iv = encrypt_lib.IV.fromBase64(data['iv'] as String);
-      final encrypted =
-          encrypt_lib.Encrypted.fromBase64(data['ciphertext'] as String);
-
-      // 逐个版本尝试解密（最新密钥优先）
-      for (int i = _allGroupKeys.length - 1; i >= 0; i--) {
-        try {
-          final key = encrypt_lib.Key(_allGroupKeys[i]);
-          final encrypter = encrypt_lib.Encrypter(
-              encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
-          return encrypter.decrypt(encrypted, iv: iv);
-        } catch (_) {
-          continue;
-        }
-      }
-      // 所有密钥均解密失败
-      return undecryptable;
-    } catch (_) {
-      // 已确认是加密消息、但 iv/密文字段损坏解析出错，同样不能把密文露出来
-      return isEncrypted ? undecryptable : ciphertext;
+  /// 在后台解开还没有结果的消息，解完一批刷新一次。
+  Future<void> _openMissing(List<GroupMessage> messages) async {
+    if (_isLoadingGroupKeys || _isOpening) return;
+    final todo = [
+      for (final m in messages)
+        if (!m.isSystemNotice && !_opened.containsKey(_openKey(m))) m,
+    ];
+    if (todo.isEmpty) return;
+    _isOpening = true;
+    final generation = _openGeneration;
+    final results = <Object, GroupMessageContent>{};
+    for (final m in todo) {
+      results[_openKey(m)] = await _cryptoService.openGroupMessage(m);
     }
+    _isOpening = false;
+    if (!mounted) return;
+    setState(() {
+      // 期间群密钥变了就作废，重新构建时会再解一遍
+      if (generation == _openGeneration) _opened.addAll(results);
+    });
   }
 
-  /// 从 ciphertext 提取加密 JSON（兼容直接 JSON 和 Base64 包裹两种格式）
-  String? _extractEncryptedJson(String text) {
-    if (text.trimLeft().startsWith('{')) return text;
-    try {
-      final decoded = utf8.decode(base64Decode(text));
-      if (decoded.trimLeft().startsWith('{')) return decoded;
-    } catch (_) {}
-    return null;
+  /// 要显示的消息：去掉服务器重放的，同一个 mid 只留 ID 最小的一条。
+  List<GroupMessage> _visibleMessages(List<GroupMessage> messages) {
+    _openMissing(messages);
+    return keepSmallestId(
+      [
+        for (final m in messages)
+          if (_opened[_openKey(m)]?.duplicate != true) m,
+      ],
+      midOf: (m) => _opened[_openKey(m)]?.mid,
+      idOf: (m) => m.id,
+    );
   }
 
-  /// 解析媒体消息的 JSON payload（Base64 → JSON）
-  Map<String, dynamic>? _parseMediaPayload(String ciphertext) {
-    try {
-      final decoded = _decodeMessageContent(ciphertext);
-      if (decoded == null) return null;
-      return jsonDecode(decoded) as Map<String, dynamic>;
-    } catch (_) {
-      return null;
-    }
+  /// 解密结果；群密钥还在加载或还没解完时为 null（显示加载占位）。
+  GroupMessageContent? _contentOf(GroupMessage message) =>
+      _isLoadingGroupKeys ? null : _opened[_openKey(message)];
+
+  /// 气泡下方的标注。
+  List<String> _notesOf(GroupMessage message) {
+    final content = _contentOf(message);
+    if (content == null || message.isRecalled) return const [];
+    final isAttachment = const {
+      AppConfig.messageTypeImage,
+      AppConfig.messageTypeFile,
+      AppConfig.messageTypeAudio,
+    }.contains(message.messageType);
+    return [
+      if (content.legacyFormat) 'msg_legacy_format',
+      if (content.oldKey) 'msg_old_group_key',
+      if (isAttachment &&
+          AttachmentPayload.parse(content.text)?.isEncrypted == false)
+        'attachment_unencrypted',
+    ];
+  }
+
+  /// 不显示内容、只显示一句说明的气泡。
+  Widget _buildPlaceholderBubble(String text, ThemeData theme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(text,
+          style: theme.textTheme.bodyMedium
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+    );
   }
 
   String _formatTime(DateTime dateTime, AppLanguage language, AppText text) {
@@ -994,102 +1004,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 下载并打开/分享文件（支持加密文件解密）
-  Future<void> _downloadAndOpenFile(
-    String url,
-    String fileName, {
-    String? fileKey,
-    String? fileIv,
-  }) async {
+  Future<void> _downloadAndOpenFile(AttachmentPayload payload) async {
     if (_isDownloading) return;
-
-    final isEncrypted = fileKey != null && fileIv != null;
-
-    if (kIsWeb) {
-      if (isEncrypted) {
-        try {
-          setState(() => _isDownloading = true);
-          final response = await Dio().get<List<int>>(
-            url,
-            options: Options(responseType: ResponseType.bytes),
-          );
-          final crypto = FileCryptoService();
-          final decrypted = crypto.decryptBytes(
-            Uint8List.fromList(response.data!),
-            fileKey,
-            fileIv,
-          );
-          final base64Data = base64Encode(decrypted);
-          final dataUri =
-              Uri.parse('data:application/octet-stream;base64,$base64Data');
-          await launchUrl(dataUri, mode: LaunchMode.externalApplication);
-        } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${_text.t('download_failed')}: $e')),
-            );
-          }
-        } finally {
-          if (mounted) setState(() => _isDownloading = false);
-        }
-      } else {
-        try {
-          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-        } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
-            );
-          }
-        }
-      }
-      return;
-    }
-
     setState(() => _isDownloading = true);
     try {
-      final dir = await getTemporaryDirectory();
-      final filePath =
-          await prepareAttachmentPath(dir, url: url, rawName: fileName);
-
-      if (isEncrypted) {
-        final response = await Dio().get<List<int>>(
-          url,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        final crypto = FileCryptoService();
-        final decrypted = crypto.decryptBytes(
-          Uint8List.fromList(response.data!),
-          fileKey,
-          fileIv,
-        );
-        await File(filePath).writeAsBytes(decrypted);
-      } else {
-        await Dio().download(url, filePath);
-      }
-
-      if (!mounted) return;
-      setState(() => _isDownloading = false);
-
-      final openResult = await OpenFilex.open(filePath);
-      if (openResult.type != ResultType.done && mounted) {
-        try {
-          await Share.shareXFiles([XFile(filePath)]);
-        } catch (_) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                  content: Text('${_text.t('file_downloaded')}: $fileName')),
-            );
-          }
-        }
+      final opened = await const AttachmentService().openAttachment(payload);
+      if (!opened && mounted) {
+        final name =
+            displayFileName(payload.name, fallback: _text.t('unknown_file'));
+        showSnackBar(context, '${_text.t('file_downloaded')}: $name');
       }
     } catch (e) {
-      if (mounted) {
-        setState(() => _isDownloading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_text.t('download_failed')}: $e')),
-        );
-      }
+      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: $e');
+    } finally {
+      if (mounted) setState(() => _isDownloading = false);
     }
   }
 
@@ -1232,7 +1160,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                         onTap: _dismissInputUi,
                         behavior: HitTestBehavior.opaque,
                         child: messagesAsync.when(
-                          data: (messages) {
+                          data: (allMessages) {
+                            final messages = _visibleMessages(allMessages);
                             if (messages.isEmpty) {
                               return Padding(
                                 padding: EdgeInsets.only(top: topInset),
@@ -1677,6 +1606,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         senderName.isNotEmpty ? senderName[0].toUpperCase() : 'U';
     final senderAvatarUrl = memberAvatarMap[message.fromUserId];
     final isInlineText = !message.isRecalled &&
+        _contentOf(message)?.unencrypted != true &&
         message.messageType != AppConfig.messageTypeImage &&
         message.messageType != AppConfig.messageTypeFile &&
         message.messageType != AppConfig.messageTypeAudio &&
@@ -1729,6 +1659,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   )
                 else
                   _buildBubbleContent(message, isMe, theme),
+                for (final note in _notesOf(message))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
+                    child: Text(
+                      text.t(note),
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ),
                 if (!isInlineText) ...[
                   const SizedBox(height: 4),
                   Row(
@@ -1792,6 +1732,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       );
     }
 
+    // 不是加密格式：任何人（包括服务器）都能写，内容一概不显示
+    if (_contentOf(message)?.unencrypted == true) {
+      return _buildPlaceholderBubble(_text.t('msg_unencrypted'), theme);
+    }
+
     switch (message.messageType) {
       case AppConfig.messageTypeImage:
         return _buildImageBubble(message, isMe, theme);
@@ -1810,50 +1755,36 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   /// 本机没有群密钥解不开时显示「[加密消息]」（和文字消息一致）；
   /// 解开了但不认识（比如新版本才有的组）时显示「[贴纸]」占位。
   Widget _buildStickerBubble(GroupMessage message, ThemeData theme) {
-    final content = _decodeMessageContent(message.ciphertext);
+    final content = _contentOf(message);
     if (content == null) return _buildLoadingBubble(theme);
-    final sticker = StickerCodec.decode(content);
+    final sticker = StickerCodec.decode(content.text);
     if (sticker == null) {
-      final undecryptable = _text.t('preview_encrypted_message');
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color:
-              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Text(
-            content == undecryptable
-                ? undecryptable
-                : _text.t('preview_sticker'),
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-      );
+      return _buildPlaceholderBubble(
+          _text.t(content.text == null
+              ? 'preview_encrypted_message'
+              : 'preview_sticker'),
+          theme);
     }
     return StickerImage(sticker: sticker, size: 140);
   }
 
   /// 语音消息气泡
   Widget _buildVoiceBubble(GroupMessage message, bool isMe, ThemeData theme) {
-    // 密钥加载中，显示占位
-    if (_isLoadingGroupKeys) {
-      return _buildLoadingBubble(theme);
-    }
-    final payload = _parseMediaPayload(message.ciphertext);
-    final rawUrl = payload?['url'] as String?;
-    final duration = payload?['duration'] as int? ?? 0;
-
-    if (rawUrl == null) {
-      return _buildTextBubble(message, isMe, theme);
+    final content = _contentOf(message);
+    if (content == null) return _buildLoadingBubble(theme);
+    final payload = AttachmentPayload.parse(content.text);
+    if (payload == null) return _buildTextBubble(message, isMe, theme);
+    if (!payload.isTrusted) {
+      return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
     }
 
     return VoiceMessageBubble(
-      audioUrl: rawUrl,
-      duration: duration,
+      audioUrl: payload.url,
+      duration: payload.duration,
       isMine: isMe,
-      fileKey: payload?['file_key'] as String?,
-      fileIv: payload?['file_iv'] as String?,
-      fileName: payload?['name']?.toString(),
+      fileKey: payload.fileKey,
+      fileIv: payload.fileIv,
+      fileName: payload.name,
     );
   }
 
@@ -1866,11 +1797,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     String? senderName,
     Widget? meta,
   }) {
-    final content = _decodeMessageContent(message.ciphertext);
-    // null = 密钥正在加载，显示进度占位
-    if (content == null) {
+    final opened = _contentOf(message);
+    // null = 密钥正在加载或还没解完，显示进度占位
+    if (opened == null) {
       return _buildLoadingBubble(theme);
     }
+    // 本机没有能解开它的群密钥（换设备后的历史消息就是这样）、或核对不上时显示占位
+    final content = opened.text ?? _text.t('preview_encrypted_message');
     final bubbleMeta = theme.extension<ChatBubbleMeta>();
     final textStyle = TextStyle(
       color: bubbleMeta != null
@@ -2041,16 +1974,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 图片消息气泡
   Widget _buildImageBubble(GroupMessage message, bool isMe, ThemeData theme) {
-    // 密钥加载中，显示占位
-    if (_isLoadingGroupKeys) {
-      return _buildLoadingBubble(theme);
+    final content = _contentOf(message);
+    if (content == null) return _buildLoadingBubble(theme);
+    final payload = AttachmentPayload.parse(content.text);
+    if (payload == null) return _buildTextBubble(message, isMe, theme);
+    if (!payload.isTrusted) {
+      return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
     }
-    final payload = _parseMediaPayload(message.ciphertext);
-    final rawUrl = payload?['url'] as String?;
-    final fileKey = payload?['file_key'] as String?;
-    final fileIv = payload?['file_iv'] as String?;
-
-    if (rawUrl == null) return _buildTextBubble(message, isMe, theme);
 
     return GestureDetector(
       onTap: () {
@@ -2058,10 +1988,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           context,
           MaterialPageRoute(
             builder: (_) => ImageViewerScreen(
-              imageUrl: rawUrl,
+              imageUrl: payload.url,
               heroTag: 'grp_img_${message.id}',
-              fileKey: fileKey,
-              fileIv: fileIv,
+              fileKey: payload.fileKey,
+              fileIv: payload.fileIv,
             ),
           ),
         );
@@ -2082,9 +2012,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         child: Hero(
           tag: 'grp_img_${message.id}',
           child: EncryptedImage(
-            imageUrl: rawUrl,
-            fileKey: fileKey,
-            fileIv: fileIv,
+            imageUrl: payload.url,
+            fileKey: payload.fileKey,
+            fileIv: payload.fileIv,
             fit: BoxFit.cover,
             placeholder: (context, url) => Container(
               width: 180,
@@ -2117,26 +2047,19 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 文件消息气泡
   Widget _buildFileBubble(GroupMessage message, bool isMe, ThemeData theme) {
-    // 密钥加载中，显示占位
-    if (_isLoadingGroupKeys) {
-      return _buildLoadingBubble(theme);
+    final content = _contentOf(message);
+    if (content == null) return _buildLoadingBubble(theme);
+    final payload = AttachmentPayload.parse(content.text);
+    if (payload == null) return _buildTextBubble(message, isMe, theme);
+    if (!payload.isTrusted) {
+      return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
     }
-    final payload = _parseMediaPayload(message.ciphertext);
-    // 解不开（换设备后的历史消息）时和图片、语音一样退回文本气泡显示「[加密消息]」，而不是「未知文件 0 B」
-    if (payload?['url'] == null) return _buildTextBubble(message, isMe, theme);
-    final name = displayFileName(payload?['name'] as String?,
-        fallback: _text.t('unknown_file'));
-    final size = payload?['size'] as int? ?? 0;
-    final rawUrl = payload?['url'] as String?;
-    final fileKey = payload?['file_key'] as String?;
-    final fileIv = payload?['file_iv'] as String?;
+    final name =
+        displayFileName(payload.name, fallback: _text.t('unknown_file'));
 
     return GestureDetector(
       onTap: () {
-        if (rawUrl != null && !_isDownloading) {
-          final url = AppConfig.resolveFileUrl(rawUrl);
-          _downloadAndOpenFile(url, name, fileKey: fileKey, fileIv: fileIv);
-        }
+        if (!_isDownloading) _downloadAndOpenFile(payload);
       },
       child: Container(
         padding: const EdgeInsets.all(12),
@@ -2201,12 +2124,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                     ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    // 不截尾：名字已限长，截掉的会是真实后缀
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    _formatFileSize(size),
+                    _formatFileSize(payload.size),
                     style: TextStyle(
                       color: (isMe
                               ? theme.colorScheme.onSecondary

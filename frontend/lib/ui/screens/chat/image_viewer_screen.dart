@@ -56,6 +56,7 @@ class ImageViewerScreen extends ConsumerWidget {
       imageUrl: imageUrl,
       fileKey: fileKey,
       fileIv: fileIv,
+      loadUnencrypted: true, // 用户点开才会到这里
       fit: BoxFit.contain,
       placeholder: (context, url) => const Center(
         child: CircularProgressIndicator(color: Colors.white),

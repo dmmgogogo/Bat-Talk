@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,19 +9,16 @@ import 'package:file_picker/file_picker.dart';
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:dio/dio.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:open_filex/open_filex.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../utils/attachment_name.dart';
+import '../../../utils/attachment_payload.dart';
 import '../../../utils/last_seen.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../models/sticker.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
-import '../../../services/file_crypto_service.dart';
+import '../../../services/attachment_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
@@ -281,25 +277,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
         // 解密消息
         try {
-          final decrypted = await _signalService.decryptMessage(
-            encryptedContent: wsMsg.ciphertext!,
-            contactUserId: wsMsg.fromUserId!,
+          final message = await _messageService.open(
+            Message(
+              id: DateTime.now().millisecondsSinceEpoch,
+              messageKey: wsMsg.messageKey ?? '',
+              senderUserId: wsMsg.fromUserId!,
+              senderDeviceId: AppConfig.defaultDeviceId,
+              encryptedContent: wsMsg.ciphertext!,
+              messageType: wsMsg.chatMessageType ?? AppConfig.messageTypeText,
+              isPreKeyMessage: wsMsg.isPreKey ?? false,
+              sentAt: wsMsg.timestamp,
+            ),
+            widget.contactId,
           );
-
-          final msgType = wsMsg.chatMessageType ?? AppConfig.messageTypeText;
-
-          final message = Message(
-            id: DateTime.now().millisecondsSinceEpoch,
-            messageKey: wsMsg.messageKey ?? '',
-            senderUserId: wsMsg.fromUserId!,
-            senderDeviceId: AppConfig.defaultDeviceId,
-            encryptedContent: wsMsg.ciphertext!,
-            messageType: msgType,
-            isPreKeyMessage: wsMsg.isPreKey ?? false,
-            sentAt: wsMsg.timestamp,
-            decryptedContent: decrypted.text,
-            unconfirmedKey: decrypted.unconfirmedKey,
-          );
+          if (message.decryptedContent == null) {
+            throw const UnconfirmedKeyException();
+          }
 
           if (widget.conversationId != null && mounted) {
             ref.read(messagesProvider(_chatKey).notifier).addMessage(message);
@@ -312,6 +305,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               _markCurrentConversationRead();
             }
           }
+        } on DuplicateMessageException {
+          _logger.w('丢弃重放的消息: contact=${widget.contactId}');
         } catch (e) {
           // 解密失败，刷新消息列表
           if (widget.conversationId != null && mounted) {
@@ -410,6 +405,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: text,
         recipientUserId: widget.contactId,
+        messageType: AppConfig.messageTypeText,
       );
 
       // 发送消息
@@ -457,6 +453,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: plaintext,
         recipientUserId: widget.contactId,
+        messageType: AppConfig.messageTypeSticker,
       );
       final result = await _messageService.sendMessage(
         recipientUserId: widget.contactId,
@@ -519,6 +516,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: payload,
         recipientUserId: widget.contactId,
+        messageType: AppConfig.messageTypeImage,
       );
 
       // 4. 发送消息
@@ -589,6 +587,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: payload,
         recipientUserId: widget.contactId,
+        messageType: AppConfig.messageTypeFile,
       );
 
       // 4. 发送消息
@@ -676,6 +675,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final encryptedContent = await _signalService.encryptMessage(
         plaintext: payload,
         recipientUserId: widget.contactId,
+        messageType: AppConfig.messageTypeAudio,
       );
 
       // 4. 发送消息
@@ -724,7 +724,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       MessageSoundService().playSendSound();
     }
     if (widget.conversationId != null) {
-      ref.read(messagesProvider(_chatKey).notifier).addMessage(message);
+      final notifier = ref.read(messagesProvider(_chatKey).notifier);
+      notifier.addMessage(message);
+      unawaited(notifier.confirmSent(message));
     } else {
       final conversationId = result['conversation_id'];
       if (conversationId != null && mounted) {
@@ -1007,111 +1009,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   ///
   /// 支持加密文件：如果提供了 [fileKey] 和 [fileIv]，
   /// 会先下载密文再解密后保存。
-  Future<void> _downloadAndOpenFile(
-    String url,
-    String fileName, {
-    String? fileKey,
-    String? fileIv,
-  }) async {
+  Future<void> _downloadAndOpenFile(AttachmentPayload payload) async {
     if (_isDownloading) return;
-
-    final isEncrypted = fileKey != null && fileIv != null;
-
-    // Web 平台：加密文件需要下载解密后创建 blob 下载
-    if (kIsWeb) {
-      if (isEncrypted) {
-        // Web 加密文件：下载 → 解密 → 触发浏览器下载
-        try {
-          setState(() => _isDownloading = true);
-          final response = await Dio().get<List<int>>(
-            url,
-            options: Options(responseType: ResponseType.bytes),
-          );
-          final crypto = FileCryptoService();
-          final decrypted = crypto.decryptBytes(
-            Uint8List.fromList(response.data!),
-            fileKey,
-            fileIv,
-          );
-          // Web 端用 url_launcher 打开 data URI
-          final base64Data = base64Encode(decrypted);
-          final dataUri =
-              Uri.parse('data:application/octet-stream;base64,$base64Data');
-          await launchUrl(dataUri, mode: LaunchMode.externalApplication);
-        } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${_text.t('download_failed')}: $e')),
-            );
-          }
-        } finally {
-          if (mounted) setState(() => _isDownloading = false);
-        }
-      } else {
-        try {
-          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-        } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('${_text.t('open_link_failed')}: $e')),
-            );
-          }
-        }
-      }
-      return;
-    }
-
-    // 移动端：用 dio 下载到临时目录，再通过系统分享
     setState(() => _isDownloading = true);
     try {
-      final dir = await getTemporaryDirectory();
-      final filePath =
-          await prepareAttachmentPath(dir, url: url, rawName: fileName);
-
-      if (isEncrypted) {
-        // 下载密文 → 解密 → 写入文件
-        final response = await Dio().get<List<int>>(
-          url,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        final crypto = FileCryptoService();
-        final decrypted = crypto.decryptBytes(
-          Uint8List.fromList(response.data!),
-          fileKey,
-          fileIv,
-        );
-        await File(filePath).writeAsBytes(decrypted);
-      } else {
-        // 非加密：直接下载
-        await Dio().download(url, filePath);
-      }
-
-      if (!mounted) return;
-      setState(() => _isDownloading = false);
-
-      // 用系统文档交互界面打开（iOS: UIDocumentInteractionController）
-      // 支持预览、分享、用其他 App 打开
-      final openResult = await OpenFilex.open(filePath);
-      if (openResult.type != ResultType.done && mounted) {
-        // 降级: 尝试系统分享面板
-        try {
-          await Share.shareXFiles([XFile(filePath)]);
-        } catch (_) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                  content: Text('${_text.t('file_downloaded')}: $fileName')),
-            );
-          }
-        }
+      final opened = await const AttachmentService().openAttachment(payload);
+      if (!opened && mounted) {
+        final name =
+            displayFileName(payload.name, fallback: _text.t('unknown_file'));
+        showSnackBar(context, '${_text.t('file_downloaded')}: $name');
       }
     } catch (e) {
-      if (mounted) {
-        setState(() => _isDownloading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_text.t('download_failed')}: $e')),
-        );
-      }
+      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: $e');
+    } finally {
+      if (mounted) setState(() => _isDownloading = false);
     }
   }
 
@@ -2096,8 +2007,7 @@ class _MessageBubble extends StatefulWidget {
   final Message message;
   final bool isMine;
   final String Function(int) formatTime;
-  final Future<void> Function(String url, String fileName,
-      {String? fileKey, String? fileIv}) onDownloadFile;
+  final Future<void> Function(AttachmentPayload payload) onDownloadFile;
   final bool isDownloading;
   final AppText text;
   final VoidCallback? onReport;
@@ -2155,16 +2065,25 @@ class _MessageBubbleState extends State<_MessageBubble>
     super.dispose();
   }
 
-  /// 解析媒体消息的 JSON payload
-  Map<String, dynamic>? _parseMediaPayload() {
-    if (widget.message.decryptedContent == null) return null;
-    try {
-      return jsonDecode(widget.message.decryptedContent!)
-          as Map<String, dynamic>;
-    } catch (_) {
-      return null;
-    }
-  }
+  AttachmentPayload? get _attachment =>
+      AttachmentPayload.parse(widget.message.decryptedContent);
+
+  /// 气泡下方的标注。
+  Widget _buildNote(String key, Color color) => Padding(
+        padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
+        child: Text(
+          widget.text.t(key),
+          style: TextStyle(fontSize: 11, color: color),
+        ),
+      );
+
+  bool get _isUnencryptedAttachment =>
+      const {
+        AppConfig.messageTypeImage,
+        AppConfig.messageTypeFile,
+        AppConfig.messageTypeAudio,
+      }.contains(widget.message.messageType) &&
+      _attachment?.isEncrypted == false;
 
   /// 格式化文件大小
   String _formatFileSize(int bytes) {
@@ -2298,16 +2217,14 @@ class _MessageBubbleState extends State<_MessageBubble>
                       ),
                       if (widget.message.unconfirmedKey &&
                           widget.message.decryptedContent != null)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
-                          child: Text(
-                            widget.text.t('msg_unconfirmed_label'),
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                          ),
-                        ),
+                        _buildNote('msg_unconfirmed_label',
+                            Theme.of(context).colorScheme.error),
+                      if (widget.message.legacyFormat)
+                        _buildNote('msg_legacy_format',
+                            Theme.of(context).colorScheme.onSurfaceVariant),
+                      if (_isUnencryptedAttachment)
+                        _buildNote('attachment_unencrypted',
+                            Theme.of(context).colorScheme.onSurfaceVariant),
                     ],
                   ),
                 ),
@@ -2375,17 +2292,11 @@ class _MessageBubbleState extends State<_MessageBubble>
 
   Widget _buildCallContent(BuildContext context, ThemeData theme) {
     final bubbleTheme = _bubbleTheme(theme);
-    Map<String, dynamic>? callData;
-    try {
-      final content = widget.message.decryptedContent ?? '';
-      if (content.isNotEmpty) {
-        callData = jsonDecode(content) as Map<String, dynamic>;
-      }
-    } catch (_) {}
+    final callData = tryDecodeJsonObject(widget.message.decryptedContent);
 
     final connected = callData?['connected'] == true;
-    final duration = callData?['duration'] as int? ?? 0;
-    final reason = callData?['reason'] as String? ?? '';
+    final duration = nonNegativeInt(callData?['duration']);
+    final reason = callData?['reason'];
 
     String statusText;
     IconData icon;
@@ -2542,23 +2453,26 @@ class _MessageBubbleState extends State<_MessageBubble>
     );
   }
 
+  /// 附件地址不在本服务上：不加载，也不能点开。
+  Widget _buildUntrusted(BuildContext context, ThemeData theme) =>
+      _buildTextContent(context, theme,
+          placeholder: widget.text.t('attachment_untrusted'));
+
   /// 语音消息气泡
   Widget _buildVoiceContent(BuildContext context, ThemeData theme) {
-    final payload = _parseMediaPayload();
-    final rawUrl = payload?['url'] as String?;
-    final duration = payload?['duration'] as int? ?? 0;
-
-    if (rawUrl == null) {
+    final payload = _attachment;
+    if (payload == null) {
       return _buildTextContent(context, theme); // fallback
     }
+    if (!payload.isTrusted) return _buildUntrusted(context, theme);
 
     return VoiceMessageBubble(
-      audioUrl: rawUrl,
-      duration: duration,
+      audioUrl: payload.url,
+      duration: payload.duration,
       isMine: widget.isMine,
-      fileKey: payload?['file_key'] as String?,
-      fileIv: payload?['file_iv'] as String?,
-      fileName: payload?['name']?.toString(),
+      fileKey: payload.fileKey,
+      fileIv: payload.fileIv,
+      fileName: payload.name,
       decoration: _bubbleTheme(theme).decoration,
       foregroundColor: _bubbleTheme(theme).iconTint,
       secondaryColor: _bubbleTheme(theme).secondaryTextColor,
@@ -2568,14 +2482,11 @@ class _MessageBubbleState extends State<_MessageBubble>
 
   /// 图片消息气泡
   Widget _buildImageContent(BuildContext context, ThemeData theme) {
-    final payload = _parseMediaPayload();
-    final rawUrl = payload?['url'] as String?;
-    final fileKey = payload?['file_key'] as String?;
-    final fileIv = payload?['file_iv'] as String?;
-
-    if (rawUrl == null) {
+    final payload = _attachment;
+    if (payload == null) {
       return _buildTextContent(context, theme); // fallback
     }
+    if (!payload.isTrusted) return _buildUntrusted(context, theme);
 
     return GestureDetector(
       onTap: () {
@@ -2583,10 +2494,10 @@ class _MessageBubbleState extends State<_MessageBubble>
           context,
           MaterialPageRoute(
             builder: (_) => ImageViewerScreen(
-              imageUrl: rawUrl,
+              imageUrl: payload.url,
               heroTag: 'img_${widget.message.id}',
-              fileKey: fileKey,
-              fileIv: fileIv,
+              fileKey: payload.fileKey,
+              fileIv: payload.fileIv,
             ),
           ),
         );
@@ -2603,9 +2514,9 @@ class _MessageBubbleState extends State<_MessageBubble>
             Hero(
               tag: 'img_${widget.message.id}',
               child: EncryptedImage(
-                imageUrl: rawUrl,
-                fileKey: fileKey,
-                fileIv: fileIv,
+                imageUrl: payload.url,
+                fileKey: payload.fileKey,
+                fileIv: payload.fileIv,
                 fit: BoxFit.cover,
                 placeholder: (context, url) => Container(
                   width: 180,
@@ -2643,21 +2554,18 @@ class _MessageBubbleState extends State<_MessageBubble>
 
   /// 文件消息气泡
   Widget _buildFileContent(BuildContext context, ThemeData theme) {
-    final payload = _parseMediaPayload();
+    final payload = _attachment;
+    if (payload == null) {
+      return _buildTextContent(context, theme); // fallback
+    }
+    if (!payload.isTrusted) return _buildUntrusted(context, theme);
     final bubbleTheme = _bubbleTheme(theme);
-    final name = displayFileName(payload?['name'] as String?,
+    final name = displayFileName(payload.name,
         fallback: widget.text.t('unknown_file'));
-    final size = payload?['size'] as int? ?? 0;
-    final rawUrl = payload?['url'] as String?;
-    final fileKey = payload?['file_key'] as String?;
-    final fileIv = payload?['file_iv'] as String?;
 
     return GestureDetector(
       onTap: () {
-        if (rawUrl != null && !widget.isDownloading) {
-          final url = AppConfig.resolveFileUrl(rawUrl);
-          widget.onDownloadFile(url, name, fileKey: fileKey, fileIv: fileIv);
-        }
+        if (!widget.isDownloading) widget.onDownloadFile(payload);
       },
       child: Container(
         padding: const EdgeInsets.all(12),
@@ -2695,12 +2603,11 @@ class _MessageBubbleState extends State<_MessageBubble>
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        // 不截尾：名字已限长，截掉的会是真实后缀
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        _formatFileSize(size),
+                        _formatFileSize(payload.size),
                         style: TextStyle(
                           color: bubbleTheme.secondaryTextColor,
                           fontSize: 12,

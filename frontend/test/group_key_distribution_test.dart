@@ -348,7 +348,9 @@ void main() {
       await expectLater(
           signal.decryptGroupKey(
               encryptedGroupKey: wrapped['encrypted_key'] as String,
-              distributorUserId: _fake),
+              distributorUserId: _fake,
+              groupId: _gid,
+              keyVersion: 1),
           throwsA(isA<GroupKeyDistributorUnknownException>()));
       expect(contacts.hasRecord(_fake), isFalse);
       expect(server.calls, 0);
@@ -708,6 +710,8 @@ void main() {
       await close(tester);
     });
 
+    final sendButton = find.textContaining(
+        t.t('group_pending_send').split('（').first);
     Finder box(String name) => find.descendant(
         of: find.widgetWithText(ListTile, name), matching: find.byType(Checkbox));
 
@@ -732,13 +736,66 @@ void main() {
 
         await tester.tap(box('User$_bob'));
         await tester.pump();
-        await tester.tap(find.byType(FilledButton));
+        await tester.tap(sendButton);
+        await settle(tester);
+        final warning = find.textContaining('对方身份未经核对，成员名单和好友关系由服务器提供');
+        expect(warning, findsOneWidget);
+        expect(groups.uploads, isEmpty);
+        await tester.tap(find.widgetWithText(TextButton, t.t('cancel')));
+        await settle(tester);
+        expect(groups.uploads, isEmpty);
+        expect(tester.widget<Checkbox>(box('User$_bob')).value, isTrue);
+
+        await tester.tap(sendButton);
+        await settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, t.t('confirm')));
         await settle(tester);
         expect(groups.recipients, [_bob]);
         expect(tester.takeException(), isNull);
         await close(tester);
       });
     }
+
+    testWidgets('群主发给已验证的成员：不再询问', (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
+      await tester.runAsync(verifyBob);
+      groups.withoutKey = [_bob];
+      await show(tester, const PendingMembersScreen(groupId: _gid));
+      await tester.tap(box('User$_bob'));
+      await tester.pump();
+      await tester.tap(sendButton);
+      await settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(groups.recipients, [_bob]);
+      await close(tester);
+    });
+
+    testWidgets('普通成员：勾选后验证状态没了、页面还没刷新，点发送也不分发',
+        (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
+      await tester.runAsync(verifyBob);
+      groups
+        ..role = GroupRole.member
+        ..withoutKey = [_bob];
+      await show(tester, const PendingMembersScreen(groupId: _gid));
+      await tester.tap(box('User$_bob'));
+      await tester.pump();
+      // 直接改记录，不发通知
+      final record = jsonDecode(keys.get(recordKey(uid, _bob)) as String) as Map;
+      record['verified'] = null;
+      await tester.runAsync(
+          () => keys.put(recordKey(uid, _bob), jsonEncode(record)));
+      await tester.tap(sendButton);
+      await settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(server.currentCalls, contains(_bob));
+      expect(groups.uploads, isEmpty);
+      expect(find.text(t.t('group_key_partial').replaceAll('{count}', '1')),
+          findsOneWidget);
+      await close(tester);
+    });
 
     testWidgets('普通成员只能勾选已验证的；公钥有变更的谁都不能勾选',
         (tester) async {

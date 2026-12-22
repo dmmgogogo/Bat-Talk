@@ -13,6 +13,7 @@ import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import 'api_service.dart';
 import 'file_crypto_service.dart';
+import 'message_id_ledger.dart';
 import 'signal_protocol_service.dart';
 
 /// 消息服务
@@ -219,8 +220,9 @@ class MessageService {
         final decrypted = <Conversation>[];
         for (final conv in conversations) {
           if (conv.lastMessage.isNotEmpty) {
-            // 非文本消息直接显示类型占位符，无需解密
-            if (conv.lastMessageType != AppConfig.messageTypeText) {
+            // 旧格式的非文本消息直接显示类型占位符，无需解密；v3 要先核对类型和发送者
+            if (conv.lastMessageType != AppConfig.messageTypeText &&
+                !SignalProtocolService.isV3(conv.lastMessage)) {
               decrypted.add(conv.copyWith(
                 lastMessage: messagePreview('', conv.lastMessageType),
               ));
@@ -230,6 +232,11 @@ class MessageService {
               final result = await _signalService.decryptMessage(
                 encryptedContent: conv.lastMessage,
                 contactUserId: conv.contactUserId,
+                // 接口不返回最后一条消息的发送者和 ID，核对不了是不是重放
+                senderUserId: null,
+                messageType: conv.lastMessageType,
+                messageId: null,
+                messageKey: null,
               );
               // 预览里放不下「未经确认」的标注，所以不显示内容
               if (result.unconfirmedKey) throw const UnconfirmedKeyException();
@@ -302,13 +309,15 @@ class MessageService {
         final messages = <Message>[];
         for (var json in messagesList) {
           // 明文只能来自本机解密，不采用响应里的
-          final message = Message.fromJson({...json, 'decrypted_content': null});
+          final message = Message.fromServer(json);
 
           // 解密时使用 contactUserId（对方的 ID），而非 senderUserId
           // ECDH: X25519(我的私钥, 对方公钥) → 会话密钥
           // 无论消息是我发的还是对方发的，会话密钥都是同一个
           try {
-            messages.add(await _decrypt(message, contactUserId));
+            messages.add(await open(message, contactUserId));
+          } on DuplicateMessageException {
+            _logger.w('丢弃重放的消息 ${message.id} (contact=$contactUserId)');
           } catch (e) {
             _logger.e('解密消息 ${message.id} 失败 (contact=$contactUserId, sender=${message.senderUserId}): $e');
             // 解密失败的消息仍加入列表，UI 层会显示加密原文
@@ -328,17 +337,24 @@ class MessageService {
   }
 
   /// 解密一条消息。密钥未确认时不抛异常，返回带标记、没有内容的消息。
-  Future<Message> _decrypt(Message message, int contactUserId,
+  /// 是重放的抛 [DuplicateMessageException]。
+  Future<Message> open(Message message, int contactUserId,
       {bool localOnly = false}) async {
     try {
       final result = await _signalService.decryptMessage(
         encryptedContent: message.encryptedContent,
         contactUserId: contactUserId,
+        senderUserId: message.senderUserId,
+        messageType: message.messageType,
+        messageId: serverMessageId(message.id),
+        messageKey: message.messageKey,
         localOnly: localOnly,
       );
       return message.copyWith(
         decryptedContent: result.text,
         unconfirmedKey: result.unconfirmedKey,
+        mid: result.mid,
+        legacyFormat: result.legacyFormat,
       );
     } on UnconfirmedKeyException {
       return message.copyWith(unconfirmedKey: true);
@@ -352,7 +368,7 @@ class MessageService {
   /// 仍解不开时返回原消息。
   Future<Message> redecryptLocally(Message message, int contactUserId) async {
     try {
-      return await _decrypt(message, contactUserId, localOnly: true);
+      return await open(message, contactUserId, localOnly: true);
     } catch (_) {
       return message;
     }
@@ -364,6 +380,8 @@ class MessageService {
     final result = await _signalService.decryptWithUnconfirmedKey(
       encryptedContent: message.encryptedContent,
       contactUserId: contactUserId,
+      senderUserId: message.senderUserId,
+      messageType: message.messageType,
     );
     return message.copyWith(
         decryptedContent: result.text, unconfirmedKey: true);
@@ -478,11 +496,13 @@ class MessageService {
         final messages = <Message>[];
         for (var json in messagesList) {
           // 明文只能来自本机解密，不采用响应里的
-          final message = Message.fromJson({...json, 'decrypted_content': null});
+          final message = Message.fromServer(json);
 
           // 拉取的消息发送者就是联系人
           try {
-            messages.add(await _decrypt(message, message.senderUserId));
+            messages.add(await open(message, message.senderUserId));
+          } on DuplicateMessageException {
+            _logger.w('丢弃重放的消息 ${message.id}');
           } catch (e) {
             _logger.e('解密消息 ${message.id} 失败: $e');
             // 解密失败的消息仍加入列表，UI 层会显示加密原文

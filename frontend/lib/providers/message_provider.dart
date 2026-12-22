@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/conversation_model.dart';
 import '../models/message_model.dart';
 import '../services/message_cache_service.dart';
+import '../services/message_id_ledger.dart';
 import '../services/message_service.dart';
 import '../services/signal_protocol_service.dart';
 
@@ -172,6 +173,19 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   static String _messageId(Message m) =>
       m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
 
+  /// 所有要显示的列表都先过这里：同一个 mid 只留服务端 ID 最小的那条。
+  static List<Message> _dedupe(List<Message> messages) => keepSmallestId(
+      messages, midOf: (m) => m.mid, idOf: (m) => m.id);
+
+  /// 自己刚发出的 v3 消息已加入列表：登记服务端 ID，并记下 mid。
+  Future<void> confirmSent(Message message) async {
+    if (!SignalProtocolService.isV3(message.encryptedContent)) return;
+    _applyDecrypted({
+      _messageId(message):
+          await _messageService.redecryptLocally(message, contactUserId),
+    });
+  }
+
   /// 重试没有解开、或密钥未确认的消息。只用本机的钥，不联网。
   Future<void> _retryUndecrypted() async {
     final current = state;
@@ -200,16 +214,18 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
     if (!mounted || updated.isEmpty || live is! AsyncData<List<Message>>) {
       return;
     }
-    final messages = [
+    final messages = _dedupe([
       for (final m in live.value)
         if (updated[_messageId(m)] case final d?)
           m.copyWith(
             decryptedContent: d.decryptedContent,
             unconfirmedKey: d.unconfirmedKey,
+            mid: d.mid,
+            legacyFormat: d.legacyFormat,
           )
         else
           m,
-    ];
+    ]);
     state = AsyncValue.data(messages);
     _persistToCache(messages);
   }
@@ -218,7 +234,8 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
     try {
       final cached = await _cache.getChatMessages(conversationId);
       if (cached.isNotEmpty) {
-        final messages = cached.map((j) => Message.fromJson(j)).toList();
+        final messages =
+            _dedupe(cached.map((j) => Message.fromJson(j)).toList());
         messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
         state = AsyncValue.data(messages);
         await _retryUndecrypted();
@@ -239,10 +256,10 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
 
   Future<void> _fullLoad() async {
     state = const AsyncValue.loading();
-    final messages = await _messageService.getMessages(
+    final messages = _dedupe(await _messageService.getMessages(
       conversationId: conversationId,
       contactUserId: contactUserId,
-    );
+    ));
     state = AsyncValue.data(messages);
     _persistToCache(messages);
   }
@@ -275,10 +292,10 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
             : existing;
         final merged = [...newMessages, ...liveList];
         final seen = <String>{};
-        final deduped = merged.where((m) {
+        final deduped = _dedupe(merged.where((m) {
           final key = m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
           return seen.add(key);
-        }).toList();
+        }).toList());
         deduped.sort((a, b) => b.sentAt.compareTo(a.sentAt));
         state = AsyncValue.data(deduped);
         _persistToCache(deduped);
@@ -364,11 +381,11 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
       final current = state;
       final loaded =
           current is AsyncData<List<Message>> ? current.value.length : 0;
-      final messages = await _messageService.getMessages(
+      final messages = _dedupe(await _messageService.getMessages(
         conversationId: conversationId,
         contactUserId: contactUserId,
         limit: loaded.clamp(20, 200),
-      );
+      ));
       if (!mounted) return;
       state = AsyncValue.data(messages);
       // saveChatMessages 是整体替换，等于把已删除的消息一并清掉，
@@ -395,7 +412,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
             contactUserId: contactUserId,
             beforeMessageId: oldestMessageId,
           );
-          final merged = [...currentMessages, ...newMessages];
+          final merged = _dedupe([...currentMessages, ...newMessages]);
           state = AsyncValue.data(merged);
           _persistToCache(merged);
         } catch (e, stack) {
@@ -413,7 +430,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
           existing.any((m) => m.messageKey == message.messageKey)) {
         return;
       }
-      final updated = [message, ...existing];
+      final updated = _dedupe([message, ...existing]);
       state = AsyncValue.data(updated);
       _persistToCache(updated);
     }

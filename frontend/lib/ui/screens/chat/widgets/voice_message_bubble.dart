@@ -5,9 +5,7 @@ import '../../../../config/app_config.dart';
 
 /// 语音消息气泡组件
 ///
-/// 支持加密和非加密两种模式：
-/// - 有 [fileKey] 和 [fileIv] 时：下载加密文件 → 解密 → 播放
-/// - 无加密信息时：直接播放 URL（向后兼容旧消息）
+/// 点击后才下载；有 [fileKey] 和 [fileIv] 时先解密再播放。
 class VoiceMessageBubble extends StatefulWidget {
   final String audioUrl;
   final int duration; // 秒
@@ -77,19 +75,13 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
 
   void _togglePlay() {
     final resolvedUrl = AppConfig.resolveFileUrl(widget.audioUrl);
-    if (widget.fileKey != null && widget.fileIv != null) {
-      // E2EE 加密文件：下载 → 解密 → 播放
-      _audioService.playEncryptedVoice(
-        resolvedUrl,
-        widget.fileKey!,
-        widget.fileIv!,
-        resolvedUrl, // 用 resolvedUrl 作为播放状态 key
-        name: widget.fileName,
-      );
-    } else {
-      // 兼容旧消息：直接 URL 播放
-      _audioService.playVoice(resolvedUrl);
-    }
+    _audioService.playVoice(
+      widget.audioUrl,
+      playKey: resolvedUrl,
+      fileKey: widget.fileKey,
+      fileIv: widget.fileIv,
+      name: widget.fileName,
+    );
   }
 
   String _formatDuration(int seconds) {

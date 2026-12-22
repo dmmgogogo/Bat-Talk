@@ -11,6 +11,7 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/key_service.dart';
+import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -754,9 +755,9 @@ void main() {
           '私聊': () =>
               signal.encryptMessage(plaintext: 'hi', recipientUserId: 9),
           '群聊': () =>
-              signal.encryptGroupMessage(plaintext: 'hi', groupKey: groupKey),
+              signal.encryptGroupMessage(plaintext: 'hi', groupId: 1, messageType: 1),
           '群密钥分发': () => signal.encryptGroupKeyForMember(
-              groupKey: groupKey, memberUserId: 9),
+              groupKey: groupKey, groupId: 1, keyVersion: 1, memberUserId: 9),
           '建群': () => signal.generateGroupKey(),
           '通话': () => CallService().makeCall(9),
         };
@@ -772,19 +773,30 @@ void main() {
 
     test('不一致：全部拦下，群消息仍能解密看历史', () async {
       final fp = await seedKey();
+      await signal.saveGroupKey(1, groupKey, 1);
       final cipher = await signal.encryptGroupMessage(
-          plaintext: '历史', groupKey: groupKey);
+          plaintext: '历史', groupId: 1, messageType: 1);
       server.fingerprints[uid] = (await newKey()).fp;
       await gate.onColdStart();
       await expectAllBlocked();
       expect(
-          await signal.decryptGroupMessage(
-              encryptedContent: cipher, groupKey: groupKey),
+          (await signal.openGroupMessage(GroupMessage(
+            id: 1,
+            groupId: 1,
+            fromUserId: uid,
+            fromUsername: '',
+            messageType: 1,
+            ciphertext: cipher,
+            messageKey: 'k',
+            isRecalled: false,
+            sentAt: DateTime(2026),
+          )))
+              .text,
           '历史');
 
       server.fingerprints[uid] = fp;
       await gate.onConnected();
-      await signal.encryptGroupMessage(plaintext: 'ok', groupKey: groupKey);
+      await signal.encryptGroupMessage(plaintext: 'ok', groupId: 1, messageType: 1);
     });
 
     test('重置没完成：同样全部拦下', () async {

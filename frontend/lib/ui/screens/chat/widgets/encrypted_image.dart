@@ -2,25 +2,24 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'dart:convert';
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../../../config/app_config.dart';
-import '../../../../services/file_crypto_service.dart';
+import '../../../../services/attachment_service.dart';
+import '../../../../utils/attachment_payload.dart';
 
 /// 加密图片组件
 ///
-/// 支持加密和非加密两种模式：
 /// - 有 [fileKey] + [fileIv] 时：下载密文 → AES 解密 → 显示
-/// - 无加密信息时：使用 CachedNetworkImage 直接加载（向后兼容旧消息）
+/// - 没有时不自动下载，只显示占位；用户点开后（[loadUnencrypted]）才加载
 ///
-/// 缓存三级结构：内存 → 磁盘 → 网络下载解密
+/// 地址不可信时不发请求。缓存三级结构：内存 → 磁盘 → 网络下载解密
 class EncryptedImage extends StatefulWidget {
   final String imageUrl;
   final String? fileKey;
   final String? fileIv;
+  final bool loadUnencrypted;
   final BoxFit fit;
   final Widget Function(BuildContext, String)? placeholder;
   final Widget Function(BuildContext, String, dynamic)? errorWidget;
@@ -30,6 +29,7 @@ class EncryptedImage extends StatefulWidget {
     required this.imageUrl,
     this.fileKey,
     this.fileIv,
+    this.loadUnencrypted = false,
     this.fit = BoxFit.cover,
     this.placeholder,
     this.errorWidget,
@@ -44,16 +44,18 @@ class _EncryptedImageState extends State<EncryptedImage> {
   static String? _diskCacheDir;
 
   Uint8List? _imageBytes;
-  bool _loading = true;
+  late bool _loading = _shouldLoad;
   String? _error;
 
-  bool get _isEncrypted => widget.fileKey != null && widget.fileIv != null;
+  bool get _shouldLoad =>
+      widget.loadUnencrypted ||
+      (widget.fileKey != null && widget.fileIv != null);
 
   @override
   void initState() {
     super.initState();
-    if (_isEncrypted) {
-      _loadEncryptedImage();
+    if (_shouldLoad) {
+      _loadImage();
     }
   }
 
@@ -67,15 +69,15 @@ class _EncryptedImageState extends State<EncryptedImage> {
 
     _imageBytes = null;
     _error = null;
-    _loading = _isEncrypted;
+    _loading = _shouldLoad;
     setState(() {});
 
-    if (_isEncrypted) {
-      _loadEncryptedImage();
+    if (_shouldLoad) {
+      _loadImage();
     }
   }
 
-  static String _cacheKeyHash(String url, String fileKey, String fileIv) {
+  static String _cacheKeyHash(String url, String? fileKey, String? fileIv) {
     final raw = '$url|$fileKey|$fileIv';
     return crypto.sha256.convert(utf8.encode(raw)).toString();
   }
@@ -91,7 +93,15 @@ class _EncryptedImageState extends State<EncryptedImage> {
     return _diskCacheDir!;
   }
 
-  Future<void> _loadEncryptedImage() async {
+  Future<void> _loadImage() async {
+    // 先查地址再查缓存：不可信的地址不能靠缓存显示出来
+    if (trustedAttachmentUri(widget.imageUrl) == null) {
+      setState(() {
+        _error = const UntrustedAttachmentException().toString();
+        _loading = false;
+      });
+      return;
+    }
     final resolvedUrl = AppConfig.resolveFileUrl(widget.imageUrl);
     final memKey = '$resolvedUrl|${widget.fileKey}|${widget.fileIv}';
 
@@ -110,7 +120,7 @@ class _EncryptedImageState extends State<EncryptedImage> {
     if (!kIsWeb) {
       try {
         final dirPath = await _getDiskCacheDir();
-        final hash = _cacheKeyHash(resolvedUrl, widget.fileKey!, widget.fileIv!);
+        final hash = _cacheKeyHash(resolvedUrl, widget.fileKey, widget.fileIv);
         final file = File('$dirPath/$hash.dec');
         if (file.existsSync()) {
           final bytes = await file.readAsBytes();
@@ -130,16 +140,10 @@ class _EncryptedImageState extends State<EncryptedImage> {
 
     // L3: 网络下载 + 解密
     try {
-      final response = await Dio().get<List<int>>(
-        resolvedUrl,
-        options: Options(responseType: ResponseType.bytes),
-      );
-
-      final crypto = FileCryptoService();
-      final decrypted = crypto.decryptBytes(
-        Uint8List.fromList(response.data!),
-        widget.fileKey!,
-        widget.fileIv!,
+      final decrypted = await const AttachmentService().download(
+        widget.imageUrl,
+        fileKey: widget.fileKey,
+        fileIv: widget.fileIv,
       );
 
       // 写入内存缓存
@@ -147,7 +151,7 @@ class _EncryptedImageState extends State<EncryptedImage> {
 
       // 异步写入磁盘缓存
       if (!kIsWeb) {
-        _writeDiskCache(resolvedUrl, widget.fileKey!, widget.fileIv!, decrypted);
+        _writeDiskCache(resolvedUrl, widget.fileKey, widget.fileIv, decrypted);
       }
 
       if (mounted) {
@@ -167,7 +171,7 @@ class _EncryptedImageState extends State<EncryptedImage> {
   }
 
   static Future<void> _writeDiskCache(
-      String url, String fileKey, String fileIv, Uint8List bytes) async {
+      String url, String? fileKey, String? fileIv, Uint8List bytes) async {
     try {
       final dirPath = await _getDiskCacheDir();
       final hash = _cacheKeyHash(url, fileKey, fileIv);
@@ -179,18 +183,14 @@ class _EncryptedImageState extends State<EncryptedImage> {
 
   @override
   Widget build(BuildContext context) {
-    // 非加密模式：直接用 CachedNetworkImage
-    if (!_isEncrypted) {
-      final url = AppConfig.resolveFileUrl(widget.imageUrl);
-      return CachedNetworkImage(
-        imageUrl: url,
-        fit: widget.fit,
-        placeholder: widget.placeholder,
-        errorWidget: widget.errorWidget,
+    if (!_shouldLoad) {
+      return const SizedBox(
+        width: 180,
+        height: 120,
+        child: Center(child: Icon(Icons.no_encryption_outlined)),
       );
     }
 
-    // 加密模式
     if (_loading) {
       return widget.placeholder?.call(context, widget.imageUrl) ??
           const Center(child: CircularProgressIndicator(strokeWidth: 2));
@@ -204,6 +204,9 @@ class _EncryptedImageState extends State<EncryptedImage> {
     return Image.memory(
       _imageBytes!,
       fit: widget.fit,
+      errorBuilder: (context, error, _) =>
+          widget.errorWidget?.call(context, widget.imageUrl, error) ??
+          const Center(child: Icon(Icons.broken_image)),
     );
   }
 }

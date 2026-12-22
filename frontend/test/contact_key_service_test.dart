@@ -56,10 +56,18 @@ void main() {
       signal.encryptMessage(plaintext: text, recipientUserId: bobId);
   Future<DecryptedMessage> decrypt(String content, {bool localOnly = false}) =>
       signal.decryptMessage(
-          encryptedContent: content, contactUserId: bobId, localOnly: localOnly);
+          encryptedContent: content,
+          contactUserId: bobId,
+          senderUserId: bobId,
+          messageType: 1,
+          messageId: 1,
+          messageKey: 'k',
+          localOnly: localOnly);
   Future<String> wrap({bool requireVerified = false}) =>
       signal.encryptGroupKeyForMember(
           groupKey: Uint8List(32),
+          groupId: 1,
+          keyVersion: 1,
           memberUserId: bobId,
           requireVerified: requireVerified);
 
@@ -82,7 +90,6 @@ void main() {
       expect(stored().pending, mallory.key);
       await expectLater(wrap(), changed);
       await expectLater(contacts.currentSession(bobId), changed);
-      expect(await signal.verificationEmoji(bobId), isNull);
       expect(contacts.stateOf(bobId).status, ContactKeyStatus.changed);
     });
 
@@ -265,7 +272,6 @@ void main() {
       expect(
           (await decrypt(await bob.sealTo(me.key, 'v1', v2: false))).text, 'v1');
       expect((await decrypt(mine)).text, 'mine');
-      expect(await signal.verificationEmoji(bobId), hasLength(6));
       expect(server.calls, 0);
     });
 
@@ -280,7 +286,7 @@ void main() {
       expect(server.calls, 0);
 
       final viewed = await signal.decryptWithUnconfirmedKey(
-          encryptedContent: content, contactUserId: bobId);
+          encryptedContent: content, contactUserId: bobId, senderUserId: bobId, messageType: 1);
       expect((viewed.text, viewed.unconfirmedKey), ('who?', true));
       expect(server.fingerprintCalls, [mallory.fp]);
       expect(keys.get(recordKey(uid, bobId)), before);
@@ -305,7 +311,7 @@ void main() {
       server.byFingerprint[mallory.fp] = bob.key.base64;
       await expectLater(
           signal.decryptWithUnconfirmedKey(
-              encryptedContent: content, contactUserId: bobId),
+              encryptedContent: content, contactUserId: bobId, senderUserId: bobId, messageType: 1),
           throwsA(isA<E2eeMalformedException>()));
     });
 
@@ -326,9 +332,63 @@ void main() {
       expect(keys.get(recordKey(uid, bobId)), isNull);
 
       server.offline = false;
-      await encrypt();
+      // 服务器给的公钥和指纹缓存对不上，要先确认
+      await expectLater(encrypt(), changed);
+      await contacts.confirmChange(bobId, shownKey: bob.key);
       final again = await decrypt(content);
       expect((again.text, again.unconfirmedKey), ('old', true));
+    });
+  });
+
+  group('没有记录且取公钥失败', () {
+    late DateTime time;
+    setUp(() {
+      time = DateTime(2026);
+      contacts.now = () => time;
+      server.offline = true;
+    });
+    tearDown(() => contacts.now = DateTime.now);
+
+    test('30 秒内的消息不再各联网一次，过后再试', () async {
+      final content = await bob.sealTo(me.key, 'hi');
+      await expectLater(decrypt(content), throwsException);
+      server.offline = false;
+      time = time.add(const Duration(seconds: 29));
+      for (var i = 0; i < 3; i++) {
+        await expectLater(decrypt(content), throwsException);
+      }
+      expect(server.calls, 1);
+      time = time.add(const Duration(seconds: 1));
+      expect((await decrypt(content)).text, 'hi');
+      expect(server.calls, 2);
+    });
+
+    test('发送和主动刷新不受限', () async {
+      final content = await bob.sealTo(me.key, 'hi');
+      await expectLater(decrypt(content), throwsException);
+      await expectLater(encrypt(), throwsException);
+      await expectLater(contacts.refresh(bobId), throwsException);
+      expect(server.calls, 3);
+      server.offline = false;
+      await encrypt();
+      expect(server.calls, 4);
+      expect((await decrypt(content)).text, 'hi');
+    });
+
+    test('只限这个联系人；重新登录后重来；时间被调回去不会一直拦着', () async {
+      server.current[901] = mallory.key.base64;
+      await expectLater(contacts.recordedSessions(bobId), throwsException);
+      server.offline = false;
+      expect(await contacts.recordedSessions(901), hasLength(1));
+      time = time.subtract(const Duration(days: 1));
+      expect(await contacts.recordedSessions(bobId), hasLength(1));
+
+      await keys.delete(recordKey(uid, bobId));
+      server.offline = true;
+      await expectLater(contacts.recordedSessions(bobId), throwsException);
+      server.offline = false;
+      await login(uid, me);
+      expect(await contacts.recordedSessions(bobId), hasLength(1));
     });
   });
 
@@ -351,6 +411,58 @@ void main() {
       // 升级前的 v1 消息仍能看，但带标记
       final old = await decrypt(await bob.sealTo(me.key, 'v1', v2: false));
       expect((old.text, old.unconfirmedKey), ('v1', true));
+    });
+
+    Future<void> seedFingerprint(Person person, {int contactId = bobId}) async =>
+        sessions.put(legacyFpKey(uid, contactId, person.fp),
+            legacyCache(await me.sessionWith(person.key)));
+
+    test('只剩指纹缓存：对上其中一把就记为当前钥，全对不上就待确认', () async {
+      final old = await Person.create();
+      await seedFingerprint(old);
+      await seedFingerprint(bob);
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+      expect((stored().current, stored().pending), (null, mallory.key));
+
+      await keys.delete(recordKey(uid, bobId));
+      server.current[bobId] = bob.key.base64;
+      await encrypt();
+      expect(stored().current, bob.key);
+      expect(stored().changeSeen, isFalse);
+    });
+
+    test('指纹名字对得上、内容对不上：待确认', () async {
+      await sessions.put(legacyFpKey(uid, bobId, mallory.fp),
+          legacyCache(await me.sessionWith(bob.key)));
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+    });
+
+    test('无指纹缓存对不上时，指纹缓存里有这把旧钥也不放行', () async {
+      await seedLegacy(bob);
+      await seedFingerprint(mallory);
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+      expect(stored().pending, mallory.key);
+    });
+
+    test('指纹缓存读不出来按不一致处理；别的联系人的不算', () async {
+      await seedFingerprint(mallory, contactId: 9001);
+      await seedFingerprint(mallory, contactId: 90);
+      await encrypt();
+      expect(stored().current, bob.key);
+
+      await keys.delete(recordKey(uid, bobId));
+      await sessions.put(legacyFpKey(uid, bobId, bob.fp), 'broken');
+      await expectLater(encrypt(), changed);
+    });
+
+    test('信任第一把公钥时同样比对指纹缓存', () async {
+      await seedFingerprint(bob);
+      await expectLater(
+          contacts.trustFirstKey(bobId, shownKey: mallory.key), changed);
+      expect(stored().pending, mallory.key);
     });
 
     test('旧缓存读不出来：按不一致处理', () async {

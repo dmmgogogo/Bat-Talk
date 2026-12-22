@@ -455,18 +455,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         // 用户正在查看该联系人的聊天：音效由 ChatScreen 播、不计未读，
         // 但仍要更新会话列表的最后一条预览和排序，否则退出后列表显示的是旧消息。
         final isActiveChat = wsService.activeContactId == wsMsg.fromUserId;
-        if (!isActiveChat) {
-          // 未在该会话界面时：收到即播音效
-          MessageSoundService().playReceiveSound();
-        }
-
         final language = ref.read(appLanguageProvider);
         final text = AppText(language);
 
         // 根据消息类型生成预览
         final msgType = wsMsg.chatMessageType ?? AppConfig.messageTypeText;
+        // 旧格式的非文本消息不解密；v3 一律先核对发送者、类型和是不是重放
+        final isV3 = SignalProtocolService.isV3(wsMsg.ciphertext!);
+        String? checked;
+        String? failure;
+        if (isV3 || msgType == AppConfig.messageTypeText) {
+          try {
+            final decrypted = await _signalService.decryptMessage(
+              encryptedContent: wsMsg.ciphertext!,
+              contactUserId: wsMsg.fromUserId!,
+              senderUserId: wsMsg.fromUserId!,
+              messageType: msgType,
+              messageId: null,
+              messageKey: wsMsg.messageKey ?? '',
+            );
+            // 预览里放不下「未经确认」的标注，所以不显示内容
+            if (decrypted.unconfirmedKey) throw const UnconfirmedKeyException();
+            checked = decrypted.text;
+          } on DuplicateMessageException {
+            _logger.w('丢弃重放的消息: from=${wsMsg.fromUserId}');
+            return;
+          } on UnconfirmedKeyException {
+            failure = 'msg_unconfirmed_key';
+          } catch (e) {
+            _logger.w('解密消息预览失败: $e');
+            failure = 'preview_encrypted_message';
+          }
+          if (!mounted) return;
+        }
+        if (!isActiveChat) {
+          // 未在该会话界面时：收到即播音效
+          MessageSoundService().playReceiveSound();
+        }
+
         String preview;
-        if (msgType == AppConfig.messageTypeImage) {
+        if (failure != null) {
+          preview = text.t(failure);
+        } else if (msgType == AppConfig.messageTypeImage) {
           preview = text.t('preview_image');
         } else if (msgType == AppConfig.messageTypeFile) {
           preview = text.t('preview_file');
@@ -480,24 +510,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         } else if (msgType == AppConfig.messageTypeSticker) {
           preview = text.t('preview_sticker');
         } else {
-          // 文本消息，尝试解密获取预览
-          preview = text.t('preview_new_message');
-          try {
-            final decrypted = await _signalService.decryptMessage(
-              encryptedContent: wsMsg.ciphertext!,
-              contactUserId: wsMsg.fromUserId!,
-            );
-            // 预览里放不下「未经确认」的标注，所以不显示内容
-            if (decrypted.unconfirmedKey) throw const UnconfirmedKeyException();
-            preview = decrypted.text.length > 30
-                ? '${decrypted.text.substring(0, 30)}...'
-                : decrypted.text;
-          } on UnconfirmedKeyException {
-            preview = text.t('msg_unconfirmed_key');
-          } catch (e) {
-            _logger.w('解密消息预览失败: $e');
-            preview = text.t('preview_encrypted_message');
-          }
+          final content = checked ?? '';
+          preview = content.length > 30
+              ? '${content.substring(0, 30)}...'
+              : content;
         }
 
         // 更新会话列表未读数和最后消息

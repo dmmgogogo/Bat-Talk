@@ -1,7 +1,7 @@
 /// 安全校验短码（SAS, Short Authentication String）的 emoji 表与映射。
 ///
-/// 用途：通话/会话双方各自从**相同的共享密钥**派生出同一串 emoji（见
-/// SignalProtocolService.verificationEmoji）。两端显示一致 → 密钥协商未被
+/// 用途：通话双方各自算出同一份摘要，再映射成同一串 emoji（见
+/// services/e2ee/call_session.dart，绑定当次通话）。两端显示一致 → 密钥协商未被
 /// 中间人替换（Signal/Telegram 同款做法）。
 ///
 /// 本文件只含**公开、固定**的映射表——不涉及任何密钥。两端用同一张表，
