@@ -64,6 +64,9 @@ enum CallFailure {
 
   /// 建立连接的某一步一直没有返回。
   setupTimeout,
+
+  /// 接通后断线超过 [kCallReconnectTimeout] 没有恢复。
+  networkLost,
 }
 
 /// 通话中关于视频的提示，见 [CallService.videoNotice]。通话不受影响。
@@ -107,6 +110,9 @@ class CallAudioState {
 
 /// 建立连接的每一步最多等多久。Mac 上麦克风权限没有决定时，原生调用可能很久不返回。
 const Duration kCallNegotiationTimeout = Duration(seconds: 20);
+
+/// 接通后连续断线多久就结束通话。期间恢复则重新算。
+const Duration kCallReconnectTimeout = Duration(seconds: 30);
 
 class _CallTimeout implements Exception {
   final CallFailure failure;
@@ -241,7 +247,7 @@ class CallService {
   /// 当前这通电话的视频部分，和 [_call] 同时建立和结束。
   CallMediaController? _media;
 
-  /// 上一通的摄像头和连接释放完。不抛异常，最多等 [kCallMediaCleanupTimeout]。
+  /// 上一通的视频部分释放完。不抛异常，最多等 [kCallMediaCleanupTimeout]。
   Future<void> _mediaCleanup = Future.value();
 
   /// 正在解密、还没响铃的来电，键是「发送者|call_id」。
@@ -578,7 +584,10 @@ class CallService {
     }
   }
 
-  /// 建立连接的一步，超时抛 [_CallTimeout]，由调用方结束通话。
+  /// 建立连接的一步，超时抛 [_CallTimeout]。
+  ///
+  /// 任何一步出错都结束通话，包括准备视频段和控制通道：连接只做了一半，
+  /// 按语音继续的话双方对有没有视频的理解会不一致。
   Future<T> _negotiate<T>(Future<T> step) =>
       step.timeout(kCallNegotiationTimeout,
           onTimeout: () => throw const _CallTimeout(CallFailure.setupTimeout));
@@ -617,8 +626,9 @@ class CallService {
     return media;
   }
 
-  /// 停摄像头，然后关闭连接。界面先放手，再释放渲染器。
-  void _closeMedia(RTCPeerConnection? pc) {
+  /// 停摄像头并释放视频部分。不等它完成：停止采集的调用在返回前已经发出，
+  /// 其余步骤在原生端卡住时可能要好几秒，不能拖住麦克风和连接。
+  void _closeMedia() {
     final media = _media;
     _media = null;
     _lifecycle?.dispose();
@@ -628,24 +638,13 @@ class CallService {
     _videoState.value = CallVideoState.none;
     _localVideo.value = null;
     _remoteVideo.value = null;
-    if (media == null || !media.encrypted) {
-      pc?.close();
-      return;
-    }
-    // 某一步卡住也要关掉连接
-    final released =
-        media.dispose().timeout(kCallMediaCleanupTimeout, onTimeout: () {});
-    _mediaCleanup = () async {
-      try {
-        await released;
-      } catch (e) {
-        _logger.w('[Call] 释放视频失败: $e');
-      }
-      // 不等它：权限未决定时原生端可能很久不返回
-      unawaited(Future.sync(() => pc?.close()).catchError((Object e) {
-        _logger.w('[Call] 关闭连接失败: $e');
-      }));
-    }();
+    if (media == null) return;
+    _mediaCleanup = media
+        .dispose()
+        .timeout(kCallMediaCleanupTimeout, onTimeout: () {})
+        .catchError((Object e) {
+      _logger.w('[Call] 释放视频失败: $e');
+    });
   }
 
   CallMediaController _beginCall(CallSignaling call, CallMedia intent) {
@@ -655,6 +654,8 @@ class CallService {
     _remoteUserId = call.remoteUserId;
     _isOutgoing = call.isOutgoing;
     _wasConnected = false;
+    _isMuted = false;
+    _isSpeakerOn = false;
     _peerRangWithVideo = false;
     _hiddenDuringCall = false;
     _localCandidateTypeCounts.clear();
@@ -1232,7 +1233,6 @@ class CallService {
 
   /// 切换静音
   void toggleMute() {
-    if (_call == null) return;
     _isMuted = !_isMuted;
     _localStream?.getAudioTracks().forEach((track) {
       track.enabled = !_isMuted;
@@ -1240,9 +1240,9 @@ class CallService {
     _logger.i('静音: $_isMuted');
   }
 
-  /// 切换扬声器
+  /// 切换扬声器。电脑上不起作用，换扬声器用 [selectSpeaker]。
   void toggleSpeaker() {
-    if (_call == null) return;
+    if (_mediaPlatform.isDesktop) return;
     _isSpeakerOn = !_isSpeakerOn;
     _applyAudioRoute();
     _logger.i('扬声器: $_isSpeakerOn');
@@ -1710,6 +1710,7 @@ class CallService {
         // 已建立通话后，disconnected 在移动网络切换时非常常见，不直接挂断
         if (_state == CallState.connected) {
           _logger.w('[Call] 连接状态变为 disconnected，等待 ICE 自恢复');
+          _waitForReconnect(call);
           return;
         }
 
@@ -1726,9 +1727,10 @@ class CallService {
       }
 
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-        // 已建立通话后 failed 也可能被后续 ICE 重协商拉回，先不自动挂断
+        // 已建立通话后 failed 也可能恢复，先不挂断
         if (_state == CallState.connected) {
           _logger.w('[Call] 连接状态 failed（已接通），保持通话态等待恢复');
+          _waitForReconnect(call);
           return;
         }
 
@@ -1756,6 +1758,8 @@ class CallService {
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
         _mediaConnected = true;
         media.mediaConnected();
+        _disconnectTimer?.cancel();
+        _disconnectTimer = null;
         _logger.i('[Call] ICE 已连通');
         _logSelectedCandidatePair();
         _recordDiag(
@@ -1783,6 +1787,16 @@ class CallService {
       }
     };
     return pc;
+  }
+
+  /// 接通后断线。已经在等的不重新计时：disconnected 之后通常还会变成 failed。
+  void _waitForReconnect(CallSignaling call) {
+    _disconnectTimer ??= Timer(kCallReconnectTimeout, () {
+      if (_call != call) return;
+      _logger.w('[Call] 断线超过 ${kCallReconnectTimeout.inSeconds} 秒，结束通话');
+      // 对方可能还连着服务器，告诉它；发不出去时它自己也会超时
+      _hangup(CallEndReason.error, failure: CallFailure.networkLost);
+    });
   }
 
   /// 通话中当前的音量 0～1，取自己和对方里较大的那个；没接通或取不到返回 null。
@@ -1879,6 +1893,8 @@ class CallService {
   }
 
   Future<void> _configureCallAudioSession({bool force = false}) async {
+    // 音频会话和听筒、外放只有手机才有（方案 5.3）
+    if (_mediaPlatform.isDesktop) return;
     if (_audioSessionActive && !force) return;
     try {
       final session = await AudioSession.instance;
@@ -1892,6 +1908,7 @@ class CallService {
   }
 
   Future<void> _applyAudioRoute({bool force = false}) {
+    if (_mediaPlatform.isDesktop) return Future.value();
     final call = _call;
     return _audioRoute = _audioRoute.then((_) async {
       if (call == null || _call != call) return;
@@ -1915,10 +1932,12 @@ class CallService {
   Future<void> _onCallConnected(CallSignaling call) async {
     // 兜底取消振铃超时，避免已接通后被旧计时器误挂断
     _ringTimer?.cancel();
+    final alreadyLost = _disconnectTimer != null;
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 
     _setState(CallState.connected);
+    if (alreadyLost) _waitForReconnect(call);
     _callStartTime = DateTime.now();
     _wasConnected = true;
     _recordDiag(
@@ -2044,11 +2063,11 @@ class CallService {
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 
-    // 停摄像头、关闭 PeerConnection。清空之前先取通话类型
+    // 先停摄像头，再关闭 PeerConnection。清空之前先取通话类型
     final wasVideo = _videoState.value.isVideoCall;
-    final pc = _peerConnection;
+    _closeMedia();
+    _peerConnection?.close();
     _peerConnection = null;
-    _closeMedia(pc);
 
     // 停止本地媒体流
     _localStream?.getTracks().forEach((track) => track.stop());
@@ -2132,6 +2151,7 @@ class CallService {
   }
 
   Future<void> _deactivateAudioSession() async {
+    if (_mediaPlatform.isDesktop) return;
     try {
       final session = await AudioSession.instance;
       await session.setActive(false);
