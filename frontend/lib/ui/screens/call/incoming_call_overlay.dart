@@ -100,7 +100,7 @@ class IncomingCallManager {
   void _onCallState(CallStateEvent event) {
     // 来电 → 立即弹窗（不用 addPostFrameCallback，避免延迟丢失来电）
     if (event.state == CallState.incoming && !_isShowing) {
-      _showIncomingCallDialog(event.remoteUserId ?? 0);
+      _showIncomingCallDialog(event.remoteUserId ?? 0, event.callId);
     }
     // 通话页已经推入时由它提示
     if (event.state == CallState.ended &&
@@ -111,7 +111,8 @@ class IncomingCallManager {
     }
   }
 
-  void _showIncomingCallDialog(int callerUserId) {
+  /// 按钮只对 [callId] 这一通有效：它结束后马上又有别的来电时，不能接错。
+  void _showIncomingCallDialog(int callerUserId, String? callId) {
     final context = navigatorKey?.currentContext;
     if (context == null) return;
 
@@ -152,10 +153,13 @@ class IncomingCallManager {
               _openingCallScreen = false;
               // 这两帧里来电已经结束（其他设备接听、对方挂断）：
               // 通话页收不到结束事件，推出来就关不掉
-              if (_callService.state != CallState.incoming) return;
+              if (_callService.state != CallState.incoming ||
+                  (callId != null && callId != _callService.callId)) {
+                return;
+              }
               final nav = navigatorKey?.currentState;
               if (nav == null) {
-                _callService.answerCall();
+                _callService.answerIncoming(callId);
                 return;
               }
               unawaited(presentCall(
@@ -167,7 +171,7 @@ class IncomingCallManager {
                   isOutgoing: false,
                   video: video,
                 ),
-                onReady: _callService.answerCall,
+                onReady: () => _callService.answerIncoming(callId),
               ));
             });
           });
@@ -182,7 +186,7 @@ class IncomingCallManager {
               navigatorKey!.currentState!.pop();
             }
           });
-          _callService.rejectCall();
+          _callService.rejectIncoming(callId);
         },
       ),
     ).then((_) {

@@ -381,7 +381,7 @@ void main() {
     });
   });
 
-  test('视频提示：每种都有文字，几秒后收起；「可能不支持」等服务撤掉', () {
+  test('视频提示：每种都有文字，几秒后收起；「可能不支持」「摄像头没停下」等服务撤掉', () {
     fakeAsync((async) {
       final c = create(video: true)..start();
       final shown = <String>{};
@@ -390,7 +390,8 @@ void main() {
         shown.add(c.noticeText(text)!);
         async.elapse(CallSessionController.noticeDuration);
         expect(c.noticeText(text) != null,
-            notice == CallVideoNotice.peerMayNotSupport,
+            notice == CallVideoNotice.peerMayNotSupport ||
+                notice == CallVideoNotice.cameraStopFailed,
             reason: notice.name);
         service.videoNotice.value = null;
         expect(c.noticeText(text), isNull);

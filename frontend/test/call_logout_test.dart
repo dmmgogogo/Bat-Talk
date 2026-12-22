@@ -68,6 +68,9 @@ void main() {
   late HttpServer backend;
   final requests = <String>[];
 
+  /// 没带 token 的请求等它完成才回。
+  Completer<void>? lateReply;
+
   /// 按路径给出的响应，默认成功；null 表示一直不回。
   final replies = <String, Map<String, dynamic>?>{};
 
@@ -90,6 +93,7 @@ void main() {
               'code': 200,
               'data': {'has_password': true}
             };
+      if (!signedIn && path == '/call/diag') await lateReply?.future;
       if (reply == null) return;
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode(reply));
@@ -200,12 +204,15 @@ void main() {
   });
 
   test('通话结束时的诊断在退出之后才发出：被拒也不影响刚登录的账号', () async {
+    lateReply = Completer<void>();
+    addTearDown(() => lateReply = null);
     unawaited(CallService().makeCall(1));
     await request();
     // 先让退出后的上报发出去，再登录
     await until(() => requests.contains('/call/diag 未登录'));
     await Hive.box(AppConfig.userBox)
         .putAll({'token': '${_jwt()}2', 'user_id': 3});
+    lateReply!.complete();
     await until(() => requests.contains('/call/diag 未登录'));
     expect(requests, contains('/call/diag 未登录'));
     await Future<void>.delayed(const Duration(milliseconds: 200));

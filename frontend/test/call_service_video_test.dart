@@ -6,12 +6,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/api_service.dart' show redactTokens;
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
 
 import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
@@ -53,11 +55,18 @@ class FakeDiag extends enc.FakeDiag {
 
 /// 停不下来的轨。
 class StuckTrack extends fake.FakeTrack {
-  StuckTrack(List<String> log) : super(log, 'stuck');
+  StuckTrack(List<String> log, [String id = 'stuck']) : super(log, id);
+  bool stuck = true;
+
+  /// 不为空就立刻报错，不用等超时。
+  Object? error;
+  @override
+  set enabled(bool value) => log.add('enabled $value');
   @override
   Future<void> stop() {
     log.add('stop $id');
-    return Completer<void>().future;
+    if (!stuck) return Future.value();
+    return error == null ? Completer<void>().future : Future.error(error!);
   }
 }
 
@@ -122,6 +131,7 @@ class FakePc extends fake.FakePc {
     phone.log.add('setRemote');
     phone.availabilityAtSetRemote = phone.video.availability;
     await phone.gate('setRemote');
+    if (phone.setRemoteError case final error?) throw error;
     remote = description;
     if (description.type == 'offer') {
       all.addAll([
@@ -132,13 +142,37 @@ class FakePc extends fake.FakePc {
   }
 
   @override
-  Future<void> addCandidate(RTCIceCandidate candidate) async {}
+  Future<void> addCandidate(RTCIceCandidate candidate) async {
+    if (phone.candidateError case final error?) throw error;
+  }
   @override
   Future<RTCRtpSender> addTrack(MediaStreamTrack track,
       [MediaStream? stream]) async {
     phone.log.add('addTrack ${track.id}');
     return enc.FakeSender();
   }
+
+  @override
+  Future<List<StatsReport>> getStats([MediaStreamTrack? track]) async => [
+        StatsReport('p', 'candidate-pair', 0, {
+          'type': 'candidate-pair',
+          'state': 'succeeded',
+          'localCandidateId': 'l',
+          'remoteCandidateId': 'r',
+        }),
+        for (final (id, type, ip) in [
+          ('l', 'local-candidate', '203.0.113.7'),
+          ('r', 'remote-candidate', '198.51.100.9'),
+        ])
+          StatsReport(id, type, 0, {
+            'type': type,
+            'id': id,
+            'candidateType': 'srflx',
+            'protocol': 'udp',
+            'address': ip,
+            'port': 45678,
+          }),
+      ];
 
   @override
   Future<void> close() async {
@@ -191,7 +225,7 @@ class VideoPhone {
   final List<CallStateEvent> events = [];
   final List<CallVideoNotice?> notices = [];
   bool offerHasVideo = true;
-  Object? transceiverError;
+  Object? transceiverError, setRemoteError, candidateError;
   CallVideoAvailability? availabilityAtSetRemote;
 
   final Map<String, Completer<void>> gates = {};
@@ -701,8 +735,7 @@ void main() {
         expect(alice.call.state, CallState.connected);
         alice.pc.state(disconnected);
         async.elapse(const Duration(seconds: 29));
-        alice.pc.onIceConnectionState!(
-            RTCIceConnectionState.RTCIceConnectionStateConnected);
+        alice.pc.mediaUp();
         async.elapse(const Duration(minutes: 5));
         expect(alice.call.state, CallState.connected);
       });
@@ -736,6 +769,234 @@ void main() {
       await callThrough(video: false);
       expect(platformCalls, contains('enableSpeakerphone'));
       expect(platformCalls.length, greaterThan(2));
+    });
+  });
+
+  group('审查修正', () {
+    const failed = RTCPeerConnectionState.RTCPeerConnectionStateFailed;
+    MediaDeviceInfo device(String id, String kind) =>
+        MediaDeviceInfo(deviceId: id, label: id, kind: kind);
+
+    test('Mac：选过的声音设备带到下一通并如实显示；不在了就换回系统默认', () async {
+      alice.platform.desktop = true;
+      alice.platform.devices = [
+        for (final k in ['audioinput', 'audiooutput']) ...[
+          device('default', k),
+          device('usb', k),
+        ],
+      ];
+      await callThrough(video: false);
+      await alice.call.watchDevices();
+      await alice.call.selectMicrophone('usb');
+      await alice.call.selectSpeaker('usb');
+      alice.call.hangup();
+      await settle();
+
+      await callThrough(video: false);
+      expect(alice.call.devices.value.microphoneId, 'usb');
+      expect(alice.call.devices.value.speakerId, 'usb');
+      expect(alice.log, isNot(contains('mic default')));
+      alice.call.hangup();
+      await settle();
+
+      alice.platform.devices = [
+        for (final k in ['audioinput', 'audiooutput']) device('default', k),
+      ];
+      await callThrough(video: false);
+      expect(alice.call.devices.value.microphoneId, isNull);
+      expect(alice.call.devices.value.speakerId, isNull);
+      expect(alice.log, containsAll(['mic default', 'speaker default']));
+    });
+
+    test('诊断和本机日志里没有候选地址、端口和中继凭证', () async {
+      DebugLogBuffer.instance.clear();
+      await callThrough(video: false);
+      alice.pc.onIceCandidate!(RTCIceCandidate(
+          'candidate:1 1 udp 1 203.0.113.7 45678 typ srflx raddr 10.0.0.8',
+          '0',
+          0));
+      alice.pc.onIceConnectionState!(
+          RTCIceConnectionState.RTCIceConnectionStateConnected);
+      await settle();
+      bob.candidateError = 'candidate:1 1 udp 1 203.0.113.7 45678';
+      alice.pc.onIceCandidate!(RTCIceCandidate(
+          'candidate:2 1 udp 1 203.0.113.7 45678 typ host', '0', 0));
+      await settle();
+      final pair = alice.diag.records
+          .singleWhere((r) => r.$2 == 'selected_candidate_pair');
+      expect(pair.$4, {
+        'local_candidate': {'candidate_type': 'srflx', 'protocol': 'udp'},
+        'remote_candidate': {'candidate_type': 'srflx', 'protocol': 'udp'},
+      });
+      expect(bob.diag.records.map((r) => r.$2),
+          contains('remote_candidate_add_failed'));
+      final logs = DebugLogBuffer.instance.entries.map((e) => e.message);
+      expect(logs.where((l) => l.contains('候选')), isNotEmpty);
+      for (final text in [
+        ...logs,
+        for (final p in [alice, bob]) ...p.diag.records.map((r) => '$r'),
+      ]) {
+        for (final secret in ['203.0.113', '198.51.100', '10.0.0.8', '45678']) {
+          expect(text, isNot(contains(secret)));
+        }
+      }
+      expect(
+          '${redactTokens({
+                'ice_servers': [
+                  {'urls': 'turn:x', 'username': 'u1', 'credential': 'c1'}
+                ],
+                'username': 'jerry',
+              })}',
+          allOf(isNot(contains('u1')), isNot(contains('c1')),
+              contains('jerry')));
+    });
+
+    test('第一条振铃丢了：补投的回执也说明支持视频，不误提示', () async {
+      var dropped = false;
+      server.intercept = (m) {
+        if (m.type != 'call_ringing' || dropped) return [m];
+        dropped = true;
+        return [];
+      };
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      server.deliver(server.sent('call_offer').single);
+      await settle();
+      expect(alice.call.state, CallState.ringing);
+      expect(alice.call.videoNotice.value, isNull);
+    });
+
+    test('关摄像头：先让画面变黑；停不下来就提示，下次打开前再停，停下后提示消失', () async {
+      await callThrough();
+      await openControl();
+      final track = StuckTrack(alice.log, 'cam1-track');
+      alice.platform.captures.single.tracks
+        ..clear()
+        ..add(track);
+      alice.log.clear();
+      await alice.call.setCameraEnabled(false);
+      expect(alice.log.first, 'enabled false');
+      expect(alice.log, contains('stop cam1-track'));
+      expect(alice.call.videoNotice.value, CallVideoNotice.cameraStopFailed);
+      track.stuck = false;
+      alice.log.clear();
+      expect(await alice.call.setCameraEnabled(true), CallCameraResult.ok);
+      expect(alice.log.first, 'stop cam1-track');
+      expect(alice.call.videoNotice.value, isNull);
+    });
+
+    test('上一通没停下来的摄像头，下一通打开前再停', () async {
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      final track = StuckTrack(alice.log, 'cam1-track')..error = 'x';
+      alice.platform.captures.single.tracks
+        ..clear()
+        ..add(track);
+      alice.call.hangup();
+      await settle();
+      track.stuck = false;
+      alice.log.clear();
+      await alice.call.makeCall(bobId, video: true);
+      expect(alice.log.take(2), ['stop cam1-track', 'open cam2']);
+    });
+
+    test('结束时，视频状态复位之前通话状态已经是空闲', () async {
+      await callThrough();
+      await openControl();
+      final seen = <CallState>[];
+      void listener() => seen.add(alice.call.state);
+      alice.call.videoState.addListener(listener);
+      alice.call.hangup();
+      alice.call.videoState.removeListener(listener);
+      expect(seen, isNotEmpty);
+      expect(seen, everyElement(CallState.idle));
+    });
+
+    for (final up in [false, true]) {
+      test('接通后 45 秒媒体${up ? "连通过，不结束" : "没连通，结束；被叫不发挂断，免得误伤抢先接听的设备"}',
+          () async {
+        await alice.call.makeCall(bobId, video: true);
+        await settle();
+        fakeAsync((async) {
+          unawaited(bob.call.answerCall());
+          async.flushMicrotasks();
+          expect(bob.call.state, CallState.connected);
+          if (up) bob.pc.mediaUp();
+          async.elapse(const Duration(seconds: 44));
+          expect(bob.call.state, CallState.connected);
+          async.elapse(const Duration(seconds: 2));
+          expect(bob.call.state, up ? CallState.connected : CallState.idle);
+        });
+        await settle();
+        if (up) return;
+        expect(bob.ended.failure, CallFailure.networkLost);
+        expect(server.sent('call_hangup', from: bobId), isEmpty);
+      });
+    }
+
+    test('主叫没连通就断线：照常通知对方挂断', () async {
+      await callThrough(video: false);
+      fakeAsync((async) {
+        alice.pc.state(failed);
+        async.elapse(kCallReconnectTimeout);
+      });
+      await settle();
+      expect(server.sent('call_hangup', from: aliceId), hasLength(1));
+      expect(bob.call.state, CallState.idle);
+    });
+
+    test('断线计时只认连接恢复：只有 ICE 报连通，仍然会结束', () async {
+      await callThrough(video: false);
+      fakeAsync((async) {
+        alice.pc.state(failed);
+        async.elapse(const Duration(seconds: 10));
+        alice.pc.onIceConnectionState!(
+            RTCIceConnectionState.RTCIceConnectionStateConnected);
+        async.elapse(const Duration(seconds: 21));
+        expect(alice.call.state, CallState.idle);
+      });
+      await settle();
+    });
+
+    test('主叫设置 answer 出错：通知已接通的对方', () async {
+      alice.setRemoteError = StateError('x');
+      await alice.call.makeCall(bobId);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      expect(alice.ended.endReason, CallEndReason.error);
+      expect(bob.call.state, CallState.idle);
+    });
+
+    test('明文来电里多出来的视频段不收不发，数据通道一律关掉', () async {
+      await callThrough(video: false);
+      final [audio, video] = bob.pc.all;
+      expect(audio.direction, TransceiverDirection.RecvOnly);
+      expect(video.direction, TransceiverDirection.Inactive);
+      for (final p in [alice, bob]) {
+        final channel = fake.FakeChannel(p.log);
+        p.pc.onDataChannel!(channel);
+        expect(channel.closed, isTrue);
+      }
+    });
+
+    test('接听、拒接只对弹窗里那一通有效', () async {
+      await alice.call.makeCall(bobId);
+      await settle();
+      final first = bob.call.callId;
+      expect(first, isNotNull);
+      expect(bob.events.last.callId, first);
+      alice.call.hangup();
+      await settle();
+      expect(bob.ended.callId, first);
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.call.callId, isNot(first));
+      await bob.call.answerIncoming(first);
+      bob.call.rejectIncoming(first);
+      expect(bob.call.state, CallState.incoming);
+      await bob.call.answerIncoming(bob.call.callId);
+      expect(bob.call.state, CallState.connected);
     });
   });
 
@@ -786,10 +1047,11 @@ void main() {
       await settle();
       expect(server.sent('call_ringing').single.metadata!['video'], 1);
       expect(alice.notices, isEmpty);
-      // 补投的回执不带标记，已经知道对方支持就不再提示
+      // 补投的回执也带标记
       server.deliver(server.sent('call_offer').single);
       await settle();
-      expect(server.sent('call_ringing'), hasLength(2));
+      expect(server.sent('call_ringing').map((m) => m.metadata!['video']),
+          [1, 1]);
       expect(alice.notices, isEmpty);
       alice.call.hangup();
       await settle();
@@ -884,7 +1146,13 @@ void main() {
         expect(p.video.availability, CallVideoAvailability.unavailable);
       }
       expect(alice.log, ['mic', 'addTrack mic', 'createOffer', 'setRemote']);
-      expect(bob.log, ['mic', 'addTrack mic', 'setRemote', 'createAnswer']);
+      expect(bob.log, [
+        'mic',
+        'addTrack mic',
+        'setRemote',
+        'getTransceivers',
+        'createAnswer'
+      ]);
       final callId = server.sent('call_offer').single.metadata!['call_id'];
       expect([
         for (final m in server.log) (m.type, m.ciphertext, m.metadata)
@@ -964,7 +1232,7 @@ void main() {
       alice.platform.captures.single.tracks.add(StuckTrack(alice.log));
       alice.log.clear();
       alice.call.hangup();
-      expect(alice.log, ['stop cam1-track', 'pc close']);
+      expect(alice.log, ['enabled false', 'stop cam1-track', 'pc close']);
       expect(alice.mics.single.track.stopped, isTrue);
       await settle();
       expect(alice.log, contains('stop stuck'));

@@ -151,7 +151,10 @@ class CallSessionController extends ChangeNotifier {
     final notice = _callService.videoNotice.value;
     if (notice == _seenNotice) return;
     _seenNotice = notice;
-    _show(notice: notice, stays: notice == CallVideoNotice.peerMayNotSupport);
+    _show(
+        notice: notice,
+        stays: notice == CallVideoNotice.peerMayNotSupport ||
+            notice == CallVideoNotice.cameraStopFailed);
   }
 
   void _show(
@@ -289,6 +292,8 @@ class CallSessionController extends ChangeNotifier {
             text.t('call_video_unsupported_to_voice'),
           CallVideoNotice.cameraClosedOnHide =>
             text.t('call_camera_turned_off'),
+          CallVideoNotice.cameraStopFailed =>
+            text.t('call_camera_stop_failed'),
         },
     };
   }

@@ -291,6 +291,8 @@ class AppText {
     'call_expand': 'Return to call',
     'call_remote_camera_off': 'Their camera is off',
     'call_camera_turned_off': 'Your camera is off',
+    'call_camera_stop_failed':
+        'They can’t see you, but the camera may still be on. If its light stays on, quit the app.',
     'call_video_unavailable': 'Video is unavailable right now',
     'call_video_maybe_unsupported':
         'Their app version may not support video calls',
@@ -1119,6 +1121,8 @@ class AppText {
     'call_expand': '通話に戻る',
     'call_remote_camera_off': '相手のカメラはオフです',
     'call_camera_turned_off': 'カメラをオフにしました',
+    'call_camera_stop_failed':
+        '相手には映っていませんが、カメラが停止していない可能性があります。ランプが消えない場合はアプリを終了してください',
     'call_video_unavailable': '現在ビデオを利用できません',
     'call_video_maybe_unsupported': '相手のアプリはビデオ通話に対応していない可能性があります',
     'call_video_unsupported_to_voice': '相手のアプリがビデオに対応していないため、音声通話に切り替えました',
@@ -1925,6 +1929,7 @@ class AppText {
     'call_expand': '返回通话',
     'call_remote_camera_off': '对方未开摄像头',
     'call_camera_turned_off': '摄像头已关闭',
+    'call_camera_stop_failed': '对方已看不到画面，但摄像头可能没有停下。指示灯一直亮着的话，请退出应用',
     'call_video_unavailable': '视频暂不可用',
     'call_video_maybe_unsupported': '对方的版本可能不支持视频通话',
     'call_video_unsupported_to_voice': '对方的版本不支持视频，已转为语音通话',

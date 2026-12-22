@@ -16,11 +16,14 @@ import 'message_cache_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 
-/// 写日志用：返回去掉 token、refresh_token 的副本，不改动 [data]。
+/// 写日志用：返回去掉 token、refresh_token、中继凭证的副本，不改动 [data]。
 Object? redactTokens(Object? data) => switch (data) {
       Map() => {
           for (final e in data.entries)
-            e.key: e.key == 'token' || e.key == 'refresh_token'
+            e.key: e.key == 'token' ||
+                    e.key == 'refresh_token' ||
+                    e.key == 'credential' ||
+                    (e.key == 'username' && data.containsKey('credential'))
                 ? '***'
                 : redactTokens(e.value),
         },

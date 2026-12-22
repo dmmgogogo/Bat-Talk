@@ -70,6 +70,9 @@ const Duration kSwitchCameraTimeout = Duration(seconds: 5);
 const Duration kRemoteViewRetryDelay = Duration(seconds: 1);
 const int kMaxRemoteViewAttempts = 3;
 
+/// 挂断后摄像头还没停下来，隔多久再试一次。
+const Duration kCameraStopRetryDelay = Duration(seconds: 5);
+
 /// 用到的 flutter_webrtc 全局函数，测试里换掉。
 class CallMediaPlatform {
   const CallMediaPlatform();
@@ -184,7 +187,13 @@ class CallMediaController {
     CallMediaPlatform platform = const CallMediaPlatform(),
     CallControlReceiver? receiver,
     this.onDiagnostic,
+    String? microphoneId,
+    String? speakerId,
+    List<MediaStreamTrack>? unstoppedCameras,
   })  : _platform = platform,
+        _devices = ValueNotifier(
+            CallDevices(microphoneId: microphoneId, speakerId: speakerId)),
+        _unstopped = unstoppedCameras ?? [],
         _receiver = receiver ?? CallControlReceiver(),
         _state = ValueNotifier(CallVideoState.start(
           encrypted: encrypted,
@@ -207,8 +216,9 @@ class CallMediaController {
   final ValueNotifier<CallVideoState> _state;
   final ValueNotifier<RTCVideoRenderer?> _remoteView = ValueNotifier(null);
   final ValueNotifier<RTCVideoRenderer?> _localView = ValueNotifier(null);
-  final ValueNotifier<CallDevices> _devices =
-      ValueNotifier(const CallDevices());
+
+  /// 声音设备的选择在原生端一直有效，所以上一通选过的要带进来，菜单才和实际一致。
+  final ValueNotifier<CallDevices> _devices;
 
   /// 正在采集的摄像头。不为空就是摄像头开着。
   MediaStream? _capture;
@@ -241,8 +251,9 @@ class CallMediaController {
   int _remoteAttempts = 0;
   Timer? _remoteRetryTimer;
 
-  /// 没能确认停下的摄像头轨，[dispose] 时再停一次。
-  final List<MediaStreamTrack> _unstopped = [];
+  /// 没能确认停下的摄像头轨。下次开摄像头前、挂断时、挂断后 [kCameraStopRetryDelay]
+  /// 各再停一次。由 `CallService` 传入同一个列表，下一通也能接着停。
+  final List<MediaStreamTrack> _unstopped;
 
   /// 视频状态。[dispose] 之后变成 [CallVideoState.none]，要写通话记录的先取。
   ValueListenable<CallVideoState> get state => _state;
@@ -276,9 +287,10 @@ class CallMediaController {
 
   /// 主叫在挂上麦克风之后、`createOffer` 之前调用：加一个不带轨的视频收发器和控制通道。
   Future<void> prepareOffer(RTCPeerConnection pc) async {
-    if (!encrypted || _disposed) return;
-    // 通道只由主叫建，对方建的一律不要
+    if (_disposed) return;
+    // 通道只由主叫建，对方建的一律不要；明文通话没有通道
     pc.onDataChannel = _refuseChannel;
+    if (!encrypted) return;
     final transceiver = await pc.addTransceiver(
       kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
       init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
@@ -295,8 +307,18 @@ class CallMediaController {
   /// 收发器改成可收可发（不挂轨），并等对方的控制通道。
   ///
   /// offer 里没有视频段（对方版本不支持视频）时什么都不改，之后也不接受控制通道。
+  ///
+  /// 明文通话只有声音：offer 是服务器能改的，里面多出来的媒体段一律不收不发。
   Future<void> prepareAnswer(RTCPeerConnection pc) async {
-    if (!encrypted || _disposed) return;
+    if (_disposed) return;
+    if (!encrypted) {
+      pc.onDataChannel = _refuseChannel;
+      for (final transceiver in await pc.getTransceivers()) {
+        if (transceiver.receiver.track?.kind == 'audio') continue;
+        await transceiver.setDirection(TransceiverDirection.Inactive);
+      }
+      return;
+    }
     pc.onDataChannel = (channel) {
       if (_disposed ||
           !canSendVideo ||
@@ -578,6 +600,10 @@ class CallMediaController {
 
   Future<CallCameraResult> _openCamera(int request) async {
     if (!_isCurrent(request)) return CallCameraResult.cancelled;
+    if (_unstopped.isNotEmpty) {
+      await _stopAgain();
+      if (!_isCurrent(request)) return CallCameraResult.cancelled;
+    }
     final MediaStream stream;
     try {
       stream = await acquireMedia(() => _platform.getUserMedia(_constraints()));
@@ -628,7 +654,7 @@ class CallMediaController {
     }
   }
 
-  /// 通知对方 → 卸轨 → 停止采集。不排队：前面的操作可能正卡在权限框上。不抛异常。
+  /// 画面先变黑 → 通知对方 → 卸轨 → 停止采集。不排队：前面的操作可能正卡在权限框上。不抛异常。
   Future<void> _closeCamera() {
     _cameraRequest++;
     _opening = null;
@@ -643,8 +669,11 @@ class CallMediaController {
   }
 
   /// 取走正在采集的流，界面同时放手。之后由调用方释放。
+  ///
+  /// 先禁用轨：后面卸轨、停止采集哪一步卡住，对方都看不到画面了。
   MediaStream? _takeCapture() {
     final stream = _capture;
+    stream?.getVideoTracks().forEach((track) => track.enabled = false);
     _capture = null;
     _localView.value = null;
     return stream;
@@ -652,23 +681,35 @@ class CallMediaController {
 
   /// 停止采集并释放。要先停轨再释放流：iOS、Mac 上换过摄像头之后，插件的
   /// `streamDispose` 会等一个已经不在的采集器，永远不返回。
-  Future<void> _releaseStream(MediaStream stream) async {
+  /// 返回是否有轨没停下来。
+  Future<bool> _releaseStream(MediaStream stream) async {
+    var failed = false;
     for (final track in [...stream.getTracks()]) {
       if (await _quietly('停止摄像头', track.stop)) continue;
+      failed = true;
+      _unstopped.add(track);
       onDiagnostic?.call('camera_stop_failed', {'track_id': track.id});
-      if (_disposed) {
-        await _stopAgain(track);
-      } else {
-        _unstopped.add(track);
-      }
     }
+    if (failed && _disposed) await _stopAfterCall();
     await _quietly('释放摄像头', stream.dispose);
+    return failed;
   }
 
-  Future<void> _stopAgain(MediaStreamTrack track) async {
-    final stopped = await _quietly('再次停止摄像头', track.stop);
-    onDiagnostic?.call(
-        'camera_stop_retried', {'track_id': track.id, 'stopped': stopped});
+  /// 通话已经结束：当场再停一次，还不行就隔一会儿再停一次。
+  Future<void> _stopAfterCall() async {
+    await _stopAgain();
+    if (_unstopped.isNotEmpty) {
+      Timer(kCameraStopRetryDelay, () => unawaited(_stopAgain()));
+    }
+  }
+
+  Future<void> _stopAgain() async {
+    for (final track in [..._unstopped]) {
+      final stopped = await _quietly('再次停止摄像头', track.stop);
+      if (stopped) _unstopped.remove(track);
+      onDiagnostic?.call(
+          'camera_stop_retried', {'track_id': track.id, 'stopped': stopped});
+    }
   }
 
   Future<void> _showLocal(MediaStream stream) async {
@@ -751,8 +792,13 @@ class CallMediaController {
     final microphones = of('audioinput');
     final speakers = of('audiooutput');
     final cameras = of('videoinput');
-    // 选中的声音设备被拔掉时只清掉选择，不自动换：切换在 Mac 主线程上同步等设备，
-    // 自动挑中虚拟设备可能卡住界面（方案 9.1.1 第 5 条，待授权后复测）
+    // 选中的声音设备不在了：原生端还记着它，要明确换回系统默认
+    if (lost(old.microphoneId, microphones)) {
+      unawaited(_useDefault('麦克风', microphones, _platform.selectAudioInput));
+    }
+    if (lost(old.speakerId, speakers)) {
+      unawaited(_useDefault('扬声器', speakers, _platform.selectAudioOutput));
+    }
     _devices.value = CallDevices(
       microphones: microphones,
       speakers: speakers,
@@ -767,6 +813,17 @@ class CallMediaController {
     final inUse =
         _capture?.getVideoTracks().firstOrNull?.getSettings()['deviceId'];
     if (inUse is String && lost(inUse, cameras)) await _closeCamera();
+  }
+
+  /// Mac 的设备列表里有一项标识是 default，就是跟随系统。
+  Future<void> _useDefault(String name, List<MediaDeviceInfo> devices,
+      Future<void> Function(String) select) async {
+    if (!devices.any((d) => d.deviceId == 'default')) return;
+    try {
+      await select('default');
+    } catch (e) {
+      _logger.w('[Call] $name换回系统默认失败: $e');
+    }
   }
 
   /// 换麦克风，返回是否成功。
@@ -865,11 +922,8 @@ class CallMediaController {
     final remote = _remoteView.value;
     _remoteView.value = null;
     // 最先停摄像头，后面哪一步出错都不影响
-    if (capture != null) await _releaseStream(capture);
-    for (final track in [..._unstopped]) {
-      await _stopAgain(track);
-    }
-    _unstopped.clear();
+    final retried = capture != null && await _releaseStream(capture);
+    if (!retried && _unstopped.isNotEmpty) await _stopAfterCall();
     if (channel != null) {
       channel.onDataChannelState = null;
       channel.onMessage = null;

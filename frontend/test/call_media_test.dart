@@ -364,7 +364,7 @@ const camOff = '{"t":"cam","on":false,"n":2}';
 
 void main() {
   group('协商', () {
-    test('明文通话：不碰连接，配置和参数与原来相同', () async {
+    test('明文通话：不加媒体段和通道，配置和参数与原来相同', () async {
       for (final outgoing in [true, false]) {
         final side = Side(encrypted: false, outgoing: outgoing);
         expect(side.media.connectionOptions, isEmpty);
@@ -374,8 +374,12 @@ void main() {
         await side.media.prepareAnswer(side.pc);
         side.media.peerAnswered(supportsVideo: true);
         side.media.mediaConnected();
-        expect(side.log, isEmpty);
-        expect(side.pc.onDataChannel, isNull);
+        // 只看一遍有没有多出来的媒体段
+        expect(side.log, ['getTransceivers']);
+        final channel = FakeChannel(side.log);
+        side.pc.onDataChannel!(channel);
+        expect(channel.closed, isTrue);
+        side.log.clear();
         expect(side.media.canSendVideo, isFalse);
         expect(side.state.availability, CallVideoAvailability.unavailable);
         expect(side.state.intent, CallMedia.voice);
@@ -840,6 +844,27 @@ void main() {
       expect(side.log.where((l) => l == 'stop cam1-track'), hasLength(2));
       expect(side.diagnostics,
           ['camera_stop_failed', 'camera_stop_retried false']);
+    });
+
+    test('挂断后还没停下：隔 5 秒再试一次，成功后不再试', () {
+      fakeAsync((async) {
+        late Side side;
+        unawaited(Side.readyCaller().then((s) => side = s));
+        async.flushMicrotasks();
+        unawaited(side.media.setCameraEnabled(true));
+        async.flushMicrotasks();
+        final track = side.platform.captures.single.tracks.single as FakeTrack
+          ..stopError = 'x';
+        unawaited(side.media.dispose());
+        async.flushMicrotasks();
+        expect(side.diagnostics,
+            ['camera_stop_failed', 'camera_stop_retried false']);
+        track.stopError = null;
+        async.elapse(kCameraStopRetryDelay);
+        expect(side.diagnostics.last, 'camera_stop_retried true');
+        async.elapse(const Duration(minutes: 1));
+        expect(side.diagnostics, hasLength(3));
+      });
     });
 
     test('不能开的时候不碰摄像头', () async {

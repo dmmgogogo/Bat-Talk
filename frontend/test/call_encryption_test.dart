@@ -1027,7 +1027,8 @@ void main() {
           hasLength(1));
       final ringing = server.sent('call_ringing', from: bobId);
       expect(ringing, hasLength(2));
-      expect(ringing.last.metadata, offer.metadata);
+      // 第一条可能丢了，两条都要带视频标记
+      expect(ringing.last.metadata, {...offer.metadata!, 'video': 1});
       await bob.call.answerCall();
       await settle();
       expectConnected();
@@ -1048,7 +1049,8 @@ void main() {
       await settle();
       expect(bob.rang, isFalse);
       expect(bobSent(), ['call_ringing']);
-      expect(server.log.single.metadata, {'call_id': session.callId});
+      expect(server.log.single.metadata,
+          {'call_id': session.callId, 'video': 1});
 
       bob.signal.readOnly = true;
       server.log.clear();
