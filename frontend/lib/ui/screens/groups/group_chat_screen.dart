@@ -1430,10 +1430,43 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 style: TextStyle(color: color, fontSize: 13),
               ),
             ),
+            if (shown == _GroupKeyIssue.wrongIdentity && !_isGroupOwner(ref))
+              TextButton(
+                onPressed: _isRerequestingKey ? null : _rerequestGroupKey,
+                child: Text(text.t('group_key_rerequest')),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  bool _isRerequestingKey = false;
+
+  /// 重新申请群密钥。成功后服务器上没有给我的包裹了，重新领取会显示等待确认。
+  Future<void> _rerequestGroupKey() async {
+    setState(() => _isRerequestingKey = true);
+    try {
+      await GroupKeyDistributor(ref.read(groupServiceProvider))
+          .rerequest(widget.groupId);
+      if (mounted) await _loadGroupKey();
+    } catch (e) {
+      debugPrint('重新申请群密钥失败: $e');
+      if (mounted) {
+        showSnackBar(
+            context,
+            switch (e) {
+              IdentityReadOnlyException() => e.toString(),
+              GroupKeyRerequestException(
+                code: GroupKeyRerequestException.codeTooFrequent
+              ) =>
+                _text.t('md_pair_too_frequent'),
+              _ => _text.t('group_key_rerequest_failed'),
+            });
+      }
+    } finally {
+      if (mounted) setState(() => _isRerequestingKey = false);
+    }
   }
 
   void _openDistributorSecurity() {

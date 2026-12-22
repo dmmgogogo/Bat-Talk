@@ -22,12 +22,24 @@ import '../config/app_config.dart';
 import '../utils/debug_log_buffer.dart';
 import 'e2ee/e2ee_exceptions.dart';
 import 'e2ee/identity_key_record.dart';
+import 'e2ee/identity_record_sync_codec.dart';
 import 'key_service.dart';
 import 'signal_protocol_service.dart' show IdentityAccountChangedException;
 
+/// 服务器没有返回这个人的公钥：没有公钥，或者和我不是好友、不同群、也没有过会话。
+/// 服务器不区分原因。不是公钥变更，已有的记录不动。
+class ContactKeyUnavailableException implements Exception {
+  final int contactUserId;
+
+  const ContactKeyUnavailableException(this.contactUserId);
+
+  @override
+  String toString() => 'Contact identity key unavailable';
+}
+
 /// 从服务器取公钥（标准 Base64）。返回值不可信。
 abstract interface class ContactKeySource {
-  /// 联系人当前的身份公钥。
+  /// 联系人当前的身份公钥。服务器没有返回时抛 [ContactKeyUnavailableException]。
   Future<String> currentIdentityKey(int contactUserId);
 
   /// 按指纹取公钥（当前或历史）。
@@ -35,16 +47,46 @@ abstract interface class ContactKeySource {
       int contactUserId, String fingerprint);
 }
 
-/// 现有后端接口。取密钥包每次会消耗对方一个一次性 PreKey（客户端实际不用它）；
-/// 目前没有别的接口能查「对方当前是哪把公钥」。
+/// 现有后端接口。查当前公钥不消耗对方的 PreKey。
 class ServerContactKeySource implements ContactKeySource {
-  const ServerContactKeySource();
+  ServerContactKeySource(
+      {Future<Map<int, String>> Function(List<int> userIds)? lookup})
+      : _lookup = lookup ?? KeyService().lookupIdentityKeys;
+
+  /// 接口一次最多查这么多人。
+  static const maxBatch = 100;
+
+  /// 这段时间内的查询合并成一次请求。接口每分钟只能调 60 次。
+  static const batchWindow = Duration(milliseconds: 20);
+
+  final Future<Map<int, String>> Function(List<int> userIds) _lookup;
+  Map<int, Completer<String>> _waiting = {};
 
   @override
-  Future<String> currentIdentityKey(int contactUserId) async {
-    final bundle = await KeyService()
-        .getPreKeyBundle(contactUserId, deviceId: AppConfig.defaultDeviceId);
-    return bundle['identity_key'] as String;
+  Future<String> currentIdentityKey(int contactUserId) {
+    if (_waiting.isEmpty) Timer(batchWindow, _flush);
+    final completer = _waiting[contactUserId] ??= Completer<String>();
+    if (_waiting.length == maxBatch) _flush();
+    return completer.future;
+  }
+
+  Future<void> _flush() async {
+    final batch = _waiting;
+    if (batch.isEmpty) return;
+    _waiting = {};
+    try {
+      final keys = await _lookup(batch.keys.toList());
+      for (final MapEntry(key: id, value: completer) in batch.entries) {
+        final key = keys[id];
+        key == null
+            ? completer.completeError(ContactKeyUnavailableException(id))
+            : completer.complete(key);
+      }
+    } catch (e, stack) {
+      for (final completer in batch.values) {
+        if (!completer.isCompleted) completer.completeError(e, stack);
+      }
+    }
   }
 
   @override
@@ -106,6 +148,12 @@ class ContactKeyState {
     return r.verified ? ContactKeyStatus.verified : ContactKeyStatus.unverified;
   }
 
+  /// 要确认的公钥来自本账号的另一台设备，不是服务器。界面用不同的说明文字。
+  bool get conflictsWithOtherDevice {
+    final r = record;
+    return r?.syncConflict != null && r!.pending == r.syncConflict;
+  }
+
   /// 不能加密、分发，要用户先处理。
   bool get blocked =>
       status == ContactKeyStatus.changed ||
@@ -127,8 +175,9 @@ class ContactKeyService {
     required int? Function() currentUserId,
     required String Function() storagePrefix,
     required Future<SimpleKeyPair> Function() loadKeyPair,
-    this.source = const ServerContactKeySource(),
-  })  : _currentUserId = currentUserId,
+    ContactKeySource? source,
+  })  : source = source ?? ServerContactKeySource(),
+        _currentUserId = currentUserId,
         _storagePrefix = storagePrefix,
         _loadKeyPair = loadKeyPair;
 
@@ -162,6 +211,16 @@ class ContactKeyService {
   /// 记录的读改写都排在这条链上。
   Future<void> _writeTail = Future.value();
 
+  final _localChanges = StreamController<void>.broadcast();
+
+  /// 本机操作改变了要同步的内容（首次记录、确认换钥、标为已验证）。
+  /// 合并其他设备的记录不算，否则会来回上传。
+  Stream<void> get localChanges => _localChanges.stream;
+
+  /// 首次记录一个联系人之前调用，先拉其他设备的记录。由 IdentityRecordSyncService 设置，
+  /// 不抛异常。必须在写入队列之外等待：它自己也要排进队列。
+  Future<void> Function()? beforeFirstRecord;
+
   /// 记录有变化的联系人 ID。
   Stream<int> get changes => _changes.stream;
 
@@ -176,10 +235,17 @@ class ContactKeyService {
   @visibleForTesting
   void resetForTest() {
     _writeTail = Future.value();
+    beforeFirstRecord = null;
     clearMemoryCache();
   }
 
   // ============= 取会话 =============
+
+  /// 我和自己的会话，群主自包群密钥用。不联网，不建立自己的公钥记录。
+  Future<ContactSession> selfSession() async {
+    final local = await _local();
+    return _session(local, local.publicKey);
+  }
 
   /// 发送、包裹群密钥前调用：向服务器核对公钥后返回当前钥的会话。
   ///
@@ -266,6 +332,7 @@ class ContactKeyService {
       {required IdentityPublicKey shownKey}) async {
     final local = await _local();
     final session = await _session(local, shownKey);
+    if (!hasRecord(contactUserId)) await beforeFirstRecord?.call();
     await _serialized(local, () async {
       final existing = _read(local.prefix, contactUserId);
       if (existing != null) {
@@ -277,7 +344,7 @@ class ContactKeyService {
       }
       final (record, _) = observeIdentityKey(null, shownKey,
           conflictsWithLegacyCache: _conflictsWithLegacyCache(
-              local.prefix, contactUserId, session.sessionKey));
+              local, contactUserId, session.sessionKey));
       await _write(local, contactUserId, record);
       record.requireUsableKey();
     });
@@ -340,9 +407,83 @@ class ContactKeyService {
             jsonEncode({...json, 'change_seen': false}));
       });
 
+  // ============= 跨设备同步 =============
+
+  /// 全部可以同步的记录。与其他设备冲突还没处理的、读不出来的不含在内。
+  /// 只用于服务器数据异常后重新上传；平时上传用 [mergeRemoteRecords] 的结果。
+  SyncedIdentityRecords uploadableRecords() => _syncedRecords(
+      (record) => record.syncConflict == null ? record.synced : null);
+
+  /// 全部记录，给扫码授权的载荷用。冲突的按本机当前钥给出。
+  SyncedIdentityRecords exportRecords() =>
+      _syncedRecords((record) => record.synced);
+
+  /// 把其他设备的记录 [remote] 合并进本机，返回服务器上应有的内容。
+  ///
+  /// 本机读不出来的记录不动，也不影响其他联系人。
+  /// 当前账号不是 [asUserId] 时抛 [IdentityAccountChangedException]。
+  Future<SyncedIdentityRecords> mergeRemoteRecords(SyncedIdentityRecords remote,
+      {required int asUserId}) async {
+    _requireSameAccount(asUserId);
+    final local = await _local();
+    _requireSameAccount(asUserId);
+    return _serialized(local, () async {
+      final upload = <int, SyncedIdentityRecord>{};
+      final writes = <int, String>{};
+      for (final id in {..._recordedIds(local.prefix), ...remote.keys}) {
+        if (id == local.userId) continue;
+        final theirs = remote[id];
+        final IdentityKeyRecord? mine;
+        try {
+          mine = _read(local.prefix, id);
+        } on E2eeException {
+          if (theirs != null) upload[id] = theirs;
+          continue;
+        }
+        final result = mergeIntoLocal(mine, theirs);
+        if (result.upload case final entry?) upload[id] = entry;
+        final json = result.record?.toJson();
+        if (json != null && json != mine?.toJson()) writes[id] = json;
+        if (result.record?.syncConflict != null && mine?.syncConflict == null) {
+          _logger.w('另一台设备记录了不同的公钥，等待确认: contact=$id');
+        }
+      }
+      await _box.putAll({
+        for (final MapEntry(key: id, value: json) in writes.entries)
+          _recordKey(local.prefix, id): json,
+      });
+      writes.keys.forEach(_changes.add);
+      return upload;
+    });
+  }
+
+  SyncedIdentityRecords _syncedRecords(
+      SyncedIdentityRecord? Function(IdentityKeyRecord record) select) {
+    final prefix = _storagePrefix();
+    final records = <int, SyncedIdentityRecord>{};
+    for (final id in _recordedIds(prefix)) {
+      try {
+        final entry = select(_read(prefix, id)!);
+        if (entry != null && id != _currentUserId()) records[id] = entry;
+      } on E2eeException {
+        _logger.w('公钥记录读不出来，不同步: contact=$id');
+      }
+    }
+    return records;
+  }
+
+  List<int> _recordedIds(String prefix) {
+    final start = _recordKey(prefix, '');
+    return [
+      for (final key in _box.keys)
+        if (key is String && key.startsWith(start))
+          if (int.tryParse(key.substring(start.length)) case final id?) id,
+    ];
+  }
+
   // ============= 主动联系过 =============
 
-  /// 本机主动给这个人发过消息、邀请过他或给他分发过群密钥。
+  /// 本机主动给这个人发过消息或邀请过他。批准他进群、给他分发群密钥不算。
   /// 只由本机操作写入：收到他的消息、服务器说有过会话都不算。
   bool hasContacted(int contactUserId) =>
       _box.get(_contactedKey(_storagePrefix(), contactUserId)) == true;
@@ -405,6 +546,11 @@ class ContactKeyService {
       Hive.box(AppConfig.sessionsBox)
           .get('$prefix${contactUserId}_${AppConfig.defaultDeviceId}');
 
+  /// 旧缓存是用哪把本机钥算的（指纹），在第一次改动本机身份钥之前写入，之后不变：
+  /// 现在的版本不再产生这种缓存。没有这个键表示本机钥没有动过。
+  static String legacyCacheOwnerKey(String prefix) =>
+      '${prefix}legacy_session_owner';
+
   List<dynamic> _legacyFingerprintRaws(String prefix, int contactUserId) {
     final box = Hive.box(AppConfig.sessionsBox);
     final start = '${prefix}fp_${contactUserId}_${AppConfig.defaultDeviceId}_';
@@ -428,7 +574,7 @@ class ContactKeyService {
 
   Box get _box => Hive.box(AppConfig.keysBox);
 
-  static String _recordKey(String prefix, int contactUserId) =>
+  static String _recordKey(String prefix, Object contactUserId) =>
       '${prefix}contact_identity_$contactUserId';
 
   Future<_Local> _local() async {
@@ -483,6 +629,7 @@ class ContactKeyService {
 
   /// 取服务器当前的公钥，更新记录。变更已落盘后才返回。
   Future<IdentityKeyRecord> _refresh(_Local local, int contactUserId) async {
+    if (!hasRecord(contactUserId)) await beforeFirstRecord?.call();
     final seen = IdentityPublicKey.fromBase64(
         await source.currentIdentityKey(contactUserId));
     // 先算会话密钥：全零的公钥在这里被拒绝，不会进记录
@@ -493,8 +640,7 @@ class ContactKeyService {
         existing,
         seen,
         conflictsWithLegacyCache: existing == null &&
-            _conflictsWithLegacyCache(
-                local.prefix, contactUserId, session.sessionKey),
+            _conflictsWithLegacyCache(local, contactUserId, session.sessionKey),
       );
       if (result == IdentityKeyObservation.changed) {
         _logger.w('联系人公钥有变更，等待确认: contact=$contactUserId');
@@ -512,8 +658,15 @@ class ContactKeyService {
   /// 没有指纹的缓存是最后一次使用的钥，有它就只认它：退回更早的钥也算变更。
   /// 旧版每次登录都会清掉它，这时改看按指纹的缓存。里面可能有对方的历史公钥，
   /// 旧数据分不出哪把是最新的，所以对上任意一把就算以前见过，全对不上才算变更。
+  ///
+  /// 旧缓存是用以前的本机钥算的就不比：一定对不上，会把没换过钥的联系人误报成变更。
   bool _conflictsWithLegacyCache(
-      String prefix, int contactUserId, Uint8List sessionKey) {
+      _Local local, int contactUserId, Uint8List sessionKey) {
+    final prefix = local.prefix;
+    final cacheOwner = _box.get(legacyCacheOwnerKey(prefix));
+    if (cacheOwner != null && cacheOwner != local.publicKey.fingerprint) {
+      return false;
+    }
     final latest = _legacyRaw(prefix, contactUserId);
     final cached = latest != null
         ? [latest]
@@ -548,8 +701,18 @@ class ContactKeyService {
 
   Future<void> _write(
       _Local local, int contactUserId, IdentityKeyRecord record) async {
+    final before = _syncedOrNull(local.prefix, contactUserId);
     await _box.put(_recordKey(local.prefix, contactUserId), record.toJson());
     _changes.add(contactUserId);
+    if (record.synced != before) _localChanges.add(null);
+  }
+
+  SyncedIdentityRecord? _syncedOrNull(String prefix, int contactUserId) {
+    try {
+      return _read(prefix, contactUserId)?.synced;
+    } on E2eeException {
+      return null;
+    }
   }
 
   Future<T> _serialized<T>(_Local local, Future<T> Function() action) {

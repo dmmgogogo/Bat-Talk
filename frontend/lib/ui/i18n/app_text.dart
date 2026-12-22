@@ -451,7 +451,7 @@ class AppText {
     'migration_err_no_local_key': 'This phone has no encryption key to move.',
     'migration_err_too_many_attempts': 'Too many wrong PINs. This code can no longer be used. Generate a new code on the old phone and scan it again.',
     'migration_err_camera': 'Cannot use the camera. Allow camera access for Bat Talk in Settings.',
-    'group_key_wrong_identity': 'This phone cannot read this group\'s key. It was sent to a key this phone doesn\'t have: either you changed phones without migrating, or the person who shared it has since changed phones. It cannot be recovered on this phone.',
+    'group_key_wrong_identity': 'This phone cannot read this group\'s key. It was sent to a key this phone doesn\'t have: either you changed phones without migrating, or the person who shared it has since changed phones. You can request it again and wait for the group owner or an admin to approve.',
     'change_password_title': 'Change Password',
     'password_not_set': 'Not set',
     'set_password_action': 'Set password',
@@ -578,6 +578,7 @@ class AppText {
     'safety_read_only':
         "The key on this phone is not your account's current key, so the safety number is not shown and contacts can't be verified here.",
     'safety_recheck': 'Check again',
+    'contact_key_unavailable': "Couldn't get this contact's encryption key",
     'safety_changed_body':
         "{name}'s encryption key changed. This happens when they reset their identity on a new phone, but it can also mean someone is intercepting your chat. Ask {name} through another channel, and compare the number below before you confirm.",
     'safety_unreadable_body':
@@ -610,6 +611,8 @@ class AppText {
         'The key changed while you were viewing it. Please check again.',
     'safety_rebuild': 'Fetch key again',
     'safety_failed': 'Something went wrong. Please try again.',
+    'group_key_rerequest': 'Request again',
+    'group_key_rerequest_failed': "Couldn't send the request. Please try again.",
     'group_key_waiting': 'Waiting for the owner or an admin to confirm',
     'group_key_distributor_changed':
         'The encryption key of the member who shared this group key has changed. Tap to check.',
@@ -1119,7 +1122,7 @@ class AppText {
     'migration_err_no_local_key': 'この端末には移行できる暗号鍵がありません。',
     'migration_err_too_many_attempts': 'PIN の誤りが多すぎるため、このコードは使えなくなりました。古い端末で新しいコードを作成し、もう一度読み取ってください。',
     'migration_err_camera': 'カメラを使用できません。設定で Bat Talk のカメラへのアクセスを許可してください。',
-    'group_key_wrong_identity': 'この端末ではこのグループの鍵を読めません。この端末にない鍵宛てに送られています（移行せずに端末を替えたか、鍵を配った人がその後端末を替えた可能性があります）。この端末では復元できません。',
+    'group_key_wrong_identity': 'この端末ではこのグループの鍵を読めません。この端末にない鍵宛てに送られています（移行せずに端末を替えたか、鍵を配った人がその後端末を替えた可能性があります）。もう一度申請して、グループのオーナーまたは管理者の承認を待つことができます。',
     'change_password_title': 'パスワードの変更',
     'password_not_set': '未設定',
     'set_password_action': 'パスワードを設定',
@@ -1239,6 +1242,7 @@ class AppText {
     'safety_verified_body': '{name}さんの鍵は検証済みです。',
     'safety_read_only': 'この端末の鍵はアカウントの現在の鍵ではないため、安全コードを表示できず、連絡先の検証もできません。',
     'safety_recheck': 'もう一度照合',
+    'contact_key_unavailable': '相手の暗号鍵を取得できません',
     'safety_changed_body':
         '{name}さんの暗号鍵が変わりました。相手が新しい端末で暗号化IDをリセットした場合に起こりますが、通信が傍受されている可能性もあります。別の方法で相手に確認し、下の新しいコードを照合してから確認してください。',
     'safety_unreadable_body':
@@ -1265,6 +1269,8 @@ class AppText {
     'safety_changed_again': '表示中に鍵が変わりました。もう一度照合してください。',
     'safety_rebuild': '鍵を取得し直す',
     'safety_failed': '処理に失敗しました。もう一度お試しください',
+    'group_key_rerequest': 'もう一度申請',
+    'group_key_rerequest_failed': '申請できませんでした。もう一度お試しください',
     'group_key_waiting': 'オーナーまたは管理者の確認を待っています',
     'group_key_distributor_changed': 'グループ鍵を配ったメンバーの暗号鍵が変更されました。タップして確認',
     'group_key_untrusted': '{name}さんからグループ鍵が届きました。信頼しますか？タップして確認',
@@ -1800,7 +1806,7 @@ class AppText {
     'migration_err_no_local_key': '这台手机上没有可以迁移的密钥。',
     'migration_err_too_many_attempts': 'PIN 错误次数太多，这个迁移码已作废。请在旧手机上重新生成，再扫一次。',
     'migration_err_camera': '无法使用相机，请在系统设置里允许 Bat Talk 使用相机。',
-    'group_key_wrong_identity': '这台手机解不开这个群的密钥：它是发给这台手机上没有的那把密钥的（可能是你换手机时没有迁移，也可能是分发密钥的人后来换过手机），在这台手机上无法恢复。',
+    'group_key_wrong_identity': '这台手机解不开这个群的密钥：它是发给这台手机上没有的那把密钥的（可能是你换手机时没有迁移，也可能是分发密钥的人后来换过手机）。可以重新申请，等群主或管理员确认。',
     'change_password_title': '修改密码',
     'password_not_set': '未设置',
     'set_password_action': '设置密码',
@@ -1915,6 +1921,7 @@ class AppText {
     'safety_verified_body': '你已验证过 {name} 的密钥。',
     'safety_read_only': '本机的密钥不是你账号当前使用的密钥，所以不显示安全码，也不能在这里验证联系人。',
     'safety_recheck': '重新核对',
+    'contact_key_unavailable': '查不到对方的加密密钥',
     'safety_changed_body':
         '{name} 的加密密钥变了。对方换手机重置身份会这样，但也可能是有人在截取你们的聊天。请先通过其他渠道问对方，并核对下面的新安全码，再确认。',
     'safety_unreadable_body': '本机保存的 {name} 的密钥记录已损坏，所以暂停发送。可以重新获取密钥，核对后再确认。',
@@ -1939,6 +1946,8 @@ class AppText {
     'safety_changed_again': '密钥在查看期间发生变化，请重新核对',
     'safety_rebuild': '重新获取密钥',
     'safety_failed': '操作失败，请重试',
+    'group_key_rerequest': '重新申请',
+    'group_key_rerequest_failed': '申请失败，请重试',
     'group_key_waiting': '等待群主或管理员确认',
     'group_key_distributor_changed': '分发群密钥的成员更换了加密密钥，点此核对',
     'group_key_untrusted': '{name} 给了你群密钥，是否信任？点此处理',
