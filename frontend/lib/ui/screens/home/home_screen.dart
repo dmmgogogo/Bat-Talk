@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/debug_log_buffer.dart';
+import 'calls_tab.dart';
 import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../profile/profile_screen.dart';
@@ -63,7 +64,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 顺序同 [DesktopTab]。
   final List<Widget> _pages = const [
     FriendsScreen(),
-    _CallsPlaceholder(),
+    CallsTab(),
     ConversationsTab(),
     ProfileScreen(),
   ];
@@ -900,17 +901,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       onSelectTab: _selectTab,
     );
   }
-}
-
-/// 待接：通话页在 wip/calls 分支，合并后换成那边的 CallsTab。
-class _CallsPlaceholder extends ConsumerWidget {
-  const _CallsPlaceholder();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-        body: Center(
-            child: Text(AppText(ref.watch(appLanguageProvider)).t('tab_calls'))),
-      );
 }
 
 /// 同步算法需要的界面数据。
