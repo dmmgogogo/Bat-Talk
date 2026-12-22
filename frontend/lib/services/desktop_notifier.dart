@@ -15,6 +15,7 @@ import '../ui/desktop/desktop_nav.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import '../utils/debug_log_buffer.dart';
+import 'chat_visibility.dart';
 import 'desktop_bridge.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
@@ -83,7 +84,11 @@ class DesktopNotifier {
     final id = isGroup ? _asInt(message.metadata?['group_id']) : from;
     if (id == null || id <= 0) return;
     if (isGroup && container.read(groupMuteProvider).contains(id)) return;
-    if (inForeground() && _isOpen(id, isGroup)) return;
+    if (inForeground() &&
+        !ChatVisibility.currentCovered &&
+        _isOpen(id, isGroup)) {
+      return;
+    }
 
     final sender = _senderName(container, from, message.metadata);
     final String title;

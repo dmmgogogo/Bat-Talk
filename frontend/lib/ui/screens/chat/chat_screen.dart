@@ -27,6 +27,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../services/chat_drafts.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/chat_local_state.dart';
+import '../../../services/chat_visibility.dart';
 import '../../../services/desktop_bridge.dart';
 import '../../../services/local_content_cleaner.dart';
 import '../../../services/message_id_ledger.dart';
@@ -191,7 +192,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   StreamSubscription<WsMessage>? _wsSubscription;
   StreamSubscription<int>? _pinSubscription;
   StreamSubscription<void>? _connectedSubscription;
-  late final _reads = ReadReporter(_markCurrentConversationRead);
+  late final ReadReporter _reads;
 
   /// 「正在查看」标记现在属于哪一页。换页时新页 initState 先于旧页 dispose，
   /// 发出第一条消息后换成的新页还是同一个联系人，只比 id 分不出来。
@@ -236,6 +237,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // 标记当前正在查看的联系人
     _activeOwner = this;
+    _reads = ReadReporter(_markCurrentConversationRead);
     _wsService.activeContactId = widget.contactId;
     _wsService.activeConversationId = widget.conversationId;
     WebSocketService().activeGroupId = null;
@@ -245,7 +247,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .invokeMethod('setActiveGroup', null);
 
     // 进入聊天时，清除该会话的未读数并上报已读
-    if (DesktopLayout.enabled && !ReadReporter.inForeground) {
+    if (DesktopLayout.enabled && !ChatVisibility.inForeground) {
       _reads.schedule(); // 窗口不在前台时自动换的页，回来才算看到
     } else {
       Future.microtask(_markCurrentConversationRead);
@@ -296,7 +298,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _wsSubscription?.cancel();
     _pinSubscription?.cancel();
     _connectedSubscription?.cancel();
-    if (_reads.cancel()) {
+    final unreported = _reads.cancel();
+    _reads.dispose();
+    if (unreported) {
       // 页面还在拆除，这时改 provider 会报错
       final myId = _signalService.currentUserId;
       Future.microtask(() {
@@ -1033,6 +1037,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 否则正在看的消息会显示成未读，对方也看不到双勾。
   void _markCurrentConversationRead() {
     if (!mounted) return;
+    if (_reads.covered) {
+      _reads.schedule(); // 通话画面盖着，露出来再报
+      return;
+    }
     _reads.cancel();
     final cleared =
         ref.read(conversationsProvider.notifier).clearUnread(widget.contactId);

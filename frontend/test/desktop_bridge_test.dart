@@ -7,6 +7,7 @@ import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/chat_visibility.dart';
 import 'package:bat_talk/services/desktop_bridge.dart';
 import 'package:bat_talk/services/desktop_notifier.dart';
 import 'package:bat_talk/services/group_service.dart';
@@ -345,6 +346,20 @@ void main() {
       DesktopNav.current.value = null;
       ws.activeGroupId = _group;
       expect(await count(_groupMessage()), 0);
+    });
+
+    test('开着的会话被通话画面盖住时照常弹，收起后不弹', () async {
+      DesktopNav.current.value = const DetailTarget.chat(_alice);
+      ChatVisibility.setCallExpanded(true);
+      addTearDown(() => ChatVisibility.setCallExpanded(false));
+      await notifier.handleMessage(container, _message());
+      expect(shown(), hasLength(1));
+      DesktopNav.current.value = const DetailTarget.group(_group);
+      await notifier.handleMessage(container, _groupMessage());
+      expect(shown(), hasLength(2));
+      ChatVisibility.setCallExpanded(false);
+      await notifier.handleMessage(container, _groupMessage());
+      expect(shown(), hasLength(2));
     });
 
     test('前台判断默认取应用生命周期', () async {

@@ -165,6 +165,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (DesktopLayout.enabled) _focusNode.requestFocus();
     DesktopCommands.focusComposer.addListener(_focusComposer);
     _activeOwner = this;
+    _reads = ReadReporter(_reportRead);
     WebSocketService().activeGroupId = widget.groupId;
     WebSocketService().activeContactId = null;
     const MethodChannel('secure_chat/push')
@@ -312,13 +313,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (mounted) _recheckWaitingMembers();
   }
 
-  late final _reads = ReadReporter(_reportRead);
+  late final ReadReporter _reads;
 
   /// 不能同步（只读、已登出）时不上报。
   Future<void> _reportRead() async {
     _reads.cancel();
-    // 桌面窗口不在前台时来的已经计了未读
-    if (mounted && DesktopLayout.enabled) {
+    // 桌面窗口不在前台、被通话盖住时来的已经计了未读
+    if (mounted) {
       ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
       _groupList.clearUnreadCount(widget.groupId);
     }
@@ -540,6 +541,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _distributedSubscription?.cancel();
     _connectedSubscription?.cancel();
     unawaited(_refreshListOnLeave());
+    _reads.dispose();
     DesktopCommands.focusComposer.removeListener(_focusComposer);
     // 已经换成别的聊天页时不清，那是新页的
     if (identical(_activeOwner, this)) {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/message_provider.dart';
 import '../../../services/call_service.dart';
+import '../../../services/chat_visibility.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import 'call_session_controller.dart';
@@ -50,11 +51,13 @@ class _CallScreenState extends ConsumerState<CallScreen> {
   @override
   void initState() {
     super.initState();
+    ChatVisibility.callPageOpened(this);
     _call.start();
   }
 
   @override
   void dispose() {
+    ChatVisibility.callPageClosed(this);
     _call.dispose();
     super.dispose();
   }

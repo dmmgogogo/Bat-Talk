@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 
 import '../../../../platform/desktop_caps.dart';
 import '../../../../services/chat_drafts.dart';
+import '../../../../services/chat_visibility.dart';
 import '../../../../services/device_identity.dart';
 import '../../../../services/signal_protocol_service.dart';
 import '../../../../services/unsent_messages.dart';
 import '../../../i18n/app_text.dart';
+import '../../../../utils/after_frame.dart';
 import '../../../../utils/message_clipboard.dart';
 
 /// 记下现在的账号，返回的函数在账号变了之后抛 [IdentityAccountChangedException]。
@@ -47,19 +49,42 @@ class SendQueue {
 }
 
 /// 会话开着时，新到的对方消息（推送来的、断线后补拉的）要上报已读：
-/// 2 秒内的合并成一次；App 在后台时先记着，回到前台再报。
+/// 2 秒内的合并成一次；App 在后台或被通话画面盖住时先记着，看得见了再报。
+/// 随聊天页一起创建，关闭时 [dispose]。
 class ReadReporter {
-  ReadReporter(this._report);
+  ReadReporter(this._report) {
+    ChatVisibility.callChanges.addListener(_onCallChanged);
+  }
 
   final void Function() _report;
+  final _page = ChatVisibility();
   Timer? _timer;
   int? _seen;
   bool _missed = false;
 
-  /// 应用在前台。桌面上窗口隐藏、最小化或失去焦点都不算；还没收到过状态时按在前台处理。
-  static bool get inForeground {
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    return lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  /// 有消息是被通话盖住时来的，还没露出来过。
+  bool _unseen = false;
+  bool _disposed = false;
+
+  /// 被通话画面盖住，现在不能报。
+  bool get covered => _page.covered;
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    ChatVisibility.callChanges.removeListener(_onCallChanged);
+    _page.dispose();
+  }
+
+  void _onCallChanged() {
+    if (!_missed || covered) return;
+    // 电脑上点别的会话也会收起通话，那时本页马上要关，等一帧再看
+    afterNextFrame(() {
+      if (_disposed || !_missed || covered || !ChatVisibility.inForeground) {
+        return;
+      }
+      _report();
+    });
   }
 
   /// 列表变化时调用，[ids] 是对方消息的服务端 id，加载失败传 null。
@@ -77,14 +102,18 @@ class ReadReporter {
   }
 
   void schedule() {
-    if (!inForeground) {
+    if (covered) {
+      _missed = _unseen = true;
+      return;
+    }
+    if (!ChatVisibility.inForeground) {
       _missed = true;
       return;
     }
     _timer ??= Timer(const Duration(seconds: 2), () {
       _timer = null;
-      // 这 2 秒里窗口切走了，之后来的还没看到
-      if (DesktopLayout.enabled && !inForeground) {
+      // 这 2 秒里窗口切走了或被通话盖住了，之后来的还没看到
+      if (covered || (DesktopLayout.enabled && !ChatVisibility.inForeground)) {
         _missed = true;
         return;
       }
@@ -93,17 +122,17 @@ class ReadReporter {
   }
 
   void onResumed() {
-    if (!_missed) return;
-    _missed = false;
+    if (!_missed || covered) return;
+    _missed = _unseen = false;
     schedule();
   }
 
-  /// 已经报过或要离开时调用，返回是不是有还没报的。
+  /// 已经报过或要离开时调用，返回是不是有还没报的。有没露出来过的就不能报。
   bool cancel() {
-    final pending = _timer != null || _missed;
+    final pending = !_unseen && (_timer != null || _missed);
     _timer?.cancel();
     _timer = null;
-    _missed = false;
+    _missed = _unseen = false;
     return pending;
   }
 }

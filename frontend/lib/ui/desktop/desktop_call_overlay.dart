@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../main.dart' show navigatorKey;
 import '../../providers/message_provider.dart';
 import '../../services/call_service.dart';
+import '../../services/chat_visibility.dart';
 import '../../services/desktop_bridge.dart';
 import '../../services/ringtone_service.dart';
 import '../../utils/after_frame.dart';
@@ -76,6 +77,7 @@ class DesktopCallSession extends ChangeNotifier {
     if (expanded == _expanded && fullscreen == _fullscreen) return;
     _expanded = expanded;
     _fullscreen = fullscreen;
+    DesktopCallOverlay._syncCover();
     notifyListeners();
   }
 
@@ -133,6 +135,7 @@ class DesktopCallSession extends ChangeNotifier {
   void _close() {
     if (DesktopCallOverlay.current.value == this) {
       DesktopCallOverlay._current.value = null;
+      DesktopCallOverlay._syncCover();
     }
     if (_closed.isCompleted) return;
     _closed.complete();
@@ -153,6 +156,9 @@ class DesktopCallOverlay {
   static RingtoneService? debugRingtone;
   static ValueNotifier<DesktopCallSession?> get current => _current;
   static final _current = ValueNotifier<DesktopCallSession?>(null);
+
+  static void _syncCover() =>
+      ChatVisibility.setCallExpanded(_current.value?.expanded ?? false);
 
   /// 展开显示一通电话。拨出时在这里真正拨打。
   ///
@@ -177,6 +183,7 @@ class DesktopCallOverlay {
       video: video,
     );
     _current.value = session;
+    _syncCover();
     session.controller.start();
     if (onReady != null) afterNextFrame(onReady);
     return session._closed.future;

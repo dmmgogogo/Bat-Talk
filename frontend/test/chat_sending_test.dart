@@ -14,6 +14,10 @@ import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/attachment_service.dart';
+import 'package:bat_talk/services/call_control.dart';
+import 'package:bat_talk/services/call_media.dart';
+import 'package:bat_talk/services/call_service.dart';
+import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/chat_drafts.dart';
 import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
@@ -30,6 +34,8 @@ import 'package:bat_talk/services/unsent_messages.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/desktop/desktop_call_overlay.dart';
+import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -56,6 +62,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show RTCVideoRenderer;
 import 'package:hive/hive.dart';
 // 只用来替换系统选择框，随 image_picker 一起装
 // ignore: depend_on_referenced_packages
@@ -124,7 +131,12 @@ class _Messages implements MessageService {
   Future<Message> redecryptLocally(Message message, int contactUserId) =>
       MessageService().redecryptLocally(message, contactUserId);
   @override
-  Future<void> markConversationRead(int conversationId) async => reads++;
+  Future<void> markConversationRead(int conversationId) async {
+    reads++;
+    readIds.add(conversationId);
+  }
+
+  final readIds = <int>[];
   int reads = 0;
 
   /// 服务器上的会话列表，每次查询取走一个结果；没有设置时查询失败。
@@ -314,6 +326,50 @@ class _SyncApi extends GroupServiceSyncApi {
   }) async =>
       pageOf(private, (m) => m.id,
           limit: limit, before: before, after: after);
+}
+
+/// 只够把通话画面显示出来。
+class _Call implements CallService {
+  final states = StreamController<CallStateEvent>.broadcast(sync: true);
+  @override
+  CallState state = CallState.connected;
+  @override
+  int callDuration = 5;
+  @override
+  Stream<CallStateEvent> get stateStream => states.stream;
+  @override
+  final preparation = ValueNotifier(CallPreparation.none);
+  @override
+  final reconnecting = ValueNotifier(false);
+  @override
+  final security = ValueNotifier(const CallSecurity(CallSecurityPhase.none));
+  @override
+  final videoState = ValueNotifier(CallVideoState.none);
+  @override
+  final audioState = ValueNotifier(const CallAudioState());
+  @override
+  final videoNotice = ValueNotifier<CallVideoNotice?>(null);
+  @override
+  final localVideo = ValueNotifier<RTCVideoRenderer?>(null);
+  @override
+  final remoteVideo = ValueNotifier<RTCVideoRenderer?>(null);
+  @override
+  final devices = ValueNotifier(const CallDevices());
+  void end() {
+    state = CallState.ended;
+    states.add(CallStateEvent(state: CallState.ended));
+  }
+
+  @override
+  Future<void> watchDevices() async {}
+  @override
+  Future<double?> readAudioLevel() async => null;
+  @override
+  Future<void> ensureInCallAudioReady() async {}
+  @override
+  void endForDeviceRemoval() {}
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 class _NoFriends extends FriendService {
@@ -1336,6 +1392,190 @@ void main() {
       expect(unread(), 0);
       expect(badge(), 0);
       expect(messages.reads, greaterThan(0));
+      await close(tester);
+    });
+  }
+
+  /// 提示音没有播放器：一直不返回，由服务自己超时。
+  void silence(WidgetTester tester) =>
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('com.ryanheise.just_audio.methods'),
+          (_) => Completer<Object?>().future);
+
+  int unreadOf(WidgetTester tester, int contact) => container(tester)
+      .read(conversationsProvider)
+      .value!
+      .firstWhere((c) => c.contactUserId == contact)
+      .unreadCount;
+
+  Future<void> receiveGroup(WidgetTester tester, int id) async {
+    groups.messages.add({
+      'id': id,
+      'group_id': _gid,
+      'from_user_id': _bob,
+      'message_type': 1,
+      'ciphertext': 'x',
+      'message_key': 'g$id',
+      'sent_at': 1700000000 + id,
+    });
+    await push(tester, WsMessageType.groupMessage,
+        {'group_id': _gid, 'message_id': id, 'from_username': 'bob'});
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+  }
+
+  Future<void> receivePrivate(WidgetTester tester, int id) async {
+    private.add(received(id));
+    await pushFrom(tester, _bob, id);
+    await tester.pump(const Duration(seconds: 3));
+  }
+
+  _Call openOverlay() {
+    final call = _Call();
+    DesktopCallOverlay.serviceFactory = () => call;
+    addTearDown(() => DesktopCallOverlay.serviceFactory = CallService.new);
+    unawaited(DesktopCallOverlay.open(
+        contactId: _carol, contactName: 'Carol', isOutgoing: false));
+    return call;
+  }
+
+  for (final (name, width) in [('双栏', 1100.0), ('单栏', 600.0)]) {
+    testWidgets('桌面$name：通话浮层盖住私聊时来消息计未读、不报已读；收起、结束后补报', (tester) async {
+      silence(tester);
+      await showDesktop(tester);
+      await tester.tap(inList('U$_bob'));
+      await settle(tester);
+      tester.view.physicalSize = Size(width, 800);
+      lifecycle(tester, [AppLifecycleState.resumed]);
+      await settle(tester);
+      final call = openOverlay();
+      await settle(tester);
+      messages.reads = 0;
+      await receivePrivate(tester, 1);
+      expect(unreadOf(tester, _bob), 1);
+      expect(messages.reads, 0);
+      // 切走再回来，仍盖着
+      lifecycle(tester, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 3));
+      expect(messages.reads, 0);
+
+      DesktopCallOverlay.current.value!.collapse();
+      await settle(tester);
+      expect(unreadOf(tester, _bob), 0);
+      expect(messages.reads, greaterThan(0));
+      await receivePrivate(tester, 2);
+      expect(unreadOf(tester, _bob), 0, reason: '收成条时看得见');
+
+      DesktopCallOverlay.current.value!.expand();
+      messages.reads = 0;
+      await receivePrivate(tester, 3);
+      expect(unreadOf(tester, _bob), 1);
+      expect(messages.reads, 0);
+      call.end();
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      expect(DesktopCallOverlay.current.value, isNull);
+      expect(unreadOf(tester, _bob), 0);
+      expect(messages.reads, greaterThan(0));
+      await close(tester);
+    });
+  }
+
+  testWidgets('桌面：通话盖着时来了消息，直接点别的会话：没看到的那个仍是未读', (tester) async {
+    silence(tester);
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    lifecycle(tester, [AppLifecycleState.resumed]);
+    openOverlay();
+    await settle(tester);
+    await receivePrivate(tester, 1);
+    messages.readIds.clear();
+    await tester.tap(inList('U$_carol'));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+    expect(DesktopCallOverlay.current.value!.expanded, isFalse);
+    expect(WebSocketService().activeContactId, _carol);
+    expect(messages.readIds, isNot(contains(_conv)));
+    expect(unreadOf(tester, _bob), 1);
+    await close(tester);
+  });
+
+  Future<void> pushPage(WidgetTester tester, Widget page) async {
+    unawaited(navigatorKeyOf(tester)
+        .push(MaterialPageRoute<void>(builder: (_) => page)));
+    await settle(tester);
+  }
+
+  CallScreen callPage(_Call call) => CallScreen(
+      contactId: _carol,
+      contactName: 'Carol',
+      isOutgoing: false,
+      callService: call);
+
+  testWidgets('手机：通话页盖住私聊时来消息计未读、不报已读，回前台也不报；结束后补报', (tester) async {
+    silence(tester);
+    await show(tester, const HomeScreen());
+    await pushPage(tester, chat);
+    final call = _Call();
+    await pushPage(tester, callPage(call));
+    messages.reads = 0;
+    await receivePrivate(tester, 1);
+    expect(unreadOf(tester, _bob), 1);
+    lifecycle(tester, [AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+    expect(messages.reads, 0);
+    call.end();
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.byType(CallScreen), findsNothing);
+    expect(unreadOf(tester, _bob), 0);
+    expect(messages.reads, greaterThan(0));
+    await close(tester);
+  });
+
+  testWidgets('手机：通话中从通知点开的聊天在通话页上面，来消息照常当场已读', (tester) async {
+    silence(tester);
+    await show(tester, const HomeScreen());
+    await pushPage(tester, callPage(_Call()));
+    await pushPage(tester, chat);
+    messages.reads = 0;
+    await receivePrivate(tester, 1);
+    expect(unreadOf(tester, _bob), 0);
+    expect(messages.reads, greaterThan(0));
+    await close(tester);
+  });
+
+  for (final desktop in [true, false]) {
+    testWidgets('${desktop ? '桌面' : '手机'}：通话盖住群聊时来消息计未读、不报已读，结束后清掉',
+        (tester) async {
+      silence(tester);
+      final call = desktop ? null : _Call();
+      if (desktop) {
+        await showDesktop(tester);
+        unawaited(openChatRoute<void>(null,
+            target: const DetailTarget.group(_gid), builder: (_) => group));
+        await settle(tester);
+        lifecycle(tester, [AppLifecycleState.resumed]);
+        openOverlay();
+        await settle(tester);
+      } else {
+        await show(tester, const HomeScreen());
+        await pushPage(tester, group);
+        await pushPage(tester, callPage(call!));
+      }
+      groups.reads = 0;
+      int unread() => container(tester).read(groupUnreadProvider)[_gid] ?? 0;
+      await receiveGroup(tester, 1);
+      expect(unread(), 1);
+      expect(groups.reads, 0);
+      desktop ? DesktopCallOverlay.current.value!.collapse() : call!.end();
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      expect(unread(), 0);
+      expect(groups.reads, 1);
       await close(tester);
     });
   }
