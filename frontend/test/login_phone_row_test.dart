@@ -35,7 +35,9 @@ void main() {
 
     expect(find.text('0000 0000'), findsOneWidget);
     final code = find.textContaining(RegExp(r'^\+\d+$')).first;
-    expect(tester.widget<Text>(code).textAlign, TextAlign.center);
+    final codeRect = tester.getRect(
+        find.ancestor(of: code, matching: find.byType(InkWell)).first);
+    expect(tester.getCenter(code).dx, closeTo(codeRect.center.dx, 0.5));
 
     final phone = find.byType(TextField).first;
     // InputDecorator 会被外层撑到 52，要量真正画出来的边框

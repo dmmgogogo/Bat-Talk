@@ -340,17 +340,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 labelText: text.t('login_country_code_label'),
                                 border: const OutlineInputBorder(),
                               ),
-                              child: Row(
+                              child: Stack(
+                                alignment: Alignment.center,
                                 children: [
-                                  Expanded(
-                                    child: Text(
-                                      _selectedDialCode,
-                                      textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                  Text(_selectedDialCode, maxLines: 1),
+                                  const Align(
+                                    alignment: Alignment.centerRight,
+                                    heightFactor: 1,
+                                    child: Icon(Icons.arrow_drop_down),
                                   ),
-                                  const Icon(Icons.arrow_drop_down),
                                 ],
                               ),
                             ),
@@ -639,27 +637,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 borderRadius: BorderRadius.circular(13),
                                 border: Border.all(color: cs.outline),
                               ),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                              // 区号在整个框里居中，箭头靠右，不挤占文字的位置
+                              child: Stack(
+                                alignment: Alignment.center,
                                 children: [
-                                  Expanded(
-                                    child: Text(
-                                      _selectedDialCode,
-                                      textAlign: TextAlign.center,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: sonarMono(
-                                        context,
-                                        fontSize: 13,
-                                        color: cs.onSurface,
-                                      ),
+                                  Text(
+                                    _selectedDialCode,
+                                    maxLines: 1,
+                                    style: sonarMono(
+                                      context,
+                                      fontSize: 13,
+                                      color: cs.onSurface,
                                     ),
                                   ),
-                                  Icon(
-                                    Icons.expand_more,
-                                    size: 18,
-                                    color: cs.onSurfaceVariant,
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Icon(
+                                      Icons.expand_more,
+                                      size: 18,
+                                      color: cs.onSurfaceVariant,
+                                    ),
                                   ),
                                 ],
                               ),
