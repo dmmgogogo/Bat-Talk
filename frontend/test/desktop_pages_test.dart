@@ -7,6 +7,7 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/user_provider.dart';
+import 'package:bat_talk/services/device_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_logout_dialog.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
@@ -14,13 +15,17 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
 import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
+import 'package:bat_talk/ui/screens/debug/debug_log_screen.dart';
 import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
+import 'package:bat_talk/ui/screens/devices/pairing_authorize_screen.dart';
+import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/help/help_feedback_screen.dart';
 import 'package:bat_talk/ui/screens/migration/export_migration_screen.dart';
 import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/update_tile.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -48,6 +53,27 @@ class _Profile extends UserProfileNotifier {
   }) async {}
 }
 
+class _Devices extends DeviceListApi {
+  @override
+  Future<List<LoginDevice>> list() async => [
+        for (final (id, current, legacy) in [
+          ('a', true, false),
+          ('b', false, false),
+          ('', false, true),
+        ])
+          LoginDevice.fromJson({
+            'device_id': id,
+            'device_name': 'MacBook Pro (macOS 27.2.0)',
+            'device_type': 'macos',
+            'is_current': current,
+            'is_online': current,
+            'is_legacy': legacy,
+            'authorized': current,
+            'last_seen_at': '2026-12-22T09:00:00Z',
+          }),
+      ];
+}
+
 void main() {
   const zh = AppText(AppLanguage.zh);
 
@@ -72,8 +98,11 @@ void main() {
 
   /// [nested] 时与桌面左栏一样，页面在根导航首页里的另一个导航中。
   Future<void> show(WidgetTester tester, Widget page,
-      {ThemeData? theme, bool nested = true, double height = 2600}) async {
-    tester.view.physicalSize = Size(340, height);
+      {ThemeData? theme,
+      bool nested = true,
+      double width = 340,
+      double height = 2600}) async {
+    tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -219,21 +248,66 @@ void main() {
     expect(find.text(zh.t('migration_prompt_reset')), findsNothing);
     expect(find.text(zh.t('desktop_reset_identity_on_phone')), findsOneWidget);
     expect(find.text(zh.t('md_prompt_authorize')), findsOneWidget);
+    expect(find.text(zh.t('md_prompt_scan_migration')), findsNothing);
+    expect(find.text('这台电脑还没有你的密钥'), findsOneWidget);
+    expect(find.textContaining('这台手机'), findsNothing);
+    expect(find.textContaining('可以重置身份'), findsNothing);
 
     DesktopLayout.debugOverride = false;
     await show(tester, const MigrationPromptScreen(), nested: false);
+    expect(find.text(zh.t('md_prompt_scan_migration')), findsOneWidget);
+    expect(find.text('这台手机还没有你的密钥'), findsOneWidget);
+    expect(find.textContaining('可以重置身份'), findsOneWidget);
     expect(find.text(zh.t('migration_prompt_reset')), findsOneWidget);
     expect(find.text(zh.t('desktop_reset_identity_on_phone')), findsNothing);
     await close(tester);
   });
 
-  testWidgets('左栏 340 宽：设置类页面三种语言都没有溢出', (tester) async {
+  testWidgets('设备列表：能扫码时显示授权入口', (tester) async {
+    for (final desktop in [true, false]) {
+      DesktopLayout.debugOverride = desktop;
+      expect(DesktopCaps.scan, isTrue);
+      await show(tester, DeviceListScreen(api: _Devices()));
+      expect(find.text(zh.t('md_auth_entry')), findsOneWidget);
+    }
+    await close(tester);
+  });
+
+  /// 测试字体每个字都是方块，英文比实际宽一倍，窄栏里会误报溢出。换成 Flutter 自带的
+  /// Roboto；它没有中文和日文，仍按方块算，与实际宽度一致。
+  Future<void> loadLatinFont() async {
+    final file = File('${Platform.environment['FLUTTER_ROOT']}'
+        '/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf');
+    final bytes = ByteData.sublistView(await file.readAsBytes());
+    // macOS 默认的两个字体名，和现代商务皮肤指定的
+    for (final family in [
+      '.AppleSystemUIFont',
+      'CupertinoSystemText',
+      'Avenir Next',
+    ]) {
+      await (FontLoader(family)..addFont(Future.value(bytes))).load();
+    }
+  }
+
+  // 平台设为 macOS：滚动条、控件密度都按桌面的来
+  testWidgets('左栏 280 到 460 宽：设置类页面三种语言都没有溢出', (tester) async {
+    await tester.runAsync(loadLatinFont);
+    final probe = TextPainter(
+        text: TextSpan(
+            text: 'i' * 10,
+            style: AppSkin.classicBlueTheme().textTheme.bodyMedium),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    expect(probe.width, lessThan(70), reason: '字体没有换成功');
     await tester.runAsync(() => SignalProtocolService()
         .initialize(userId: 1, deviceId: AppConfig.defaultDeviceId));
     final pages = <String, Widget Function()>{
       '我的': () => const ProfileScreen(),
       '密码': () => const SetPasswordScreen(isForced: false),
-      '设备': () => const DeviceListScreen(),
+      '设备': () => DeviceListScreen(api: _Devices()),
+      '授权新设备': () => const PairingAuthorizeScreen(),
+      '建群': () => const CreateGroupScreen(),
+      '调试日志': () => const DebugLogScreen(),
       '迁移': () => const ExportMigrationScreen(),
       '帮助': () => const HelpFeedbackScreen(),
       '询问页': () => const MigrationPromptScreen(),
@@ -251,8 +325,12 @@ void main() {
         AppSkin.classicBlueTheme(),
         AppSkin.modernBusinessLightTheme(),
       ]) {
-        for (final page in pages.entries) {
-          await show(tester, page.value(), theme: theme, height: 560);
+        for (final (page, width) in [
+          for (final page in pages.entries)
+            for (final width in [280.0, 340.0, 460.0]) (page, width),
+        ]) {
+          await show(tester, page.value(),
+              theme: theme, width: width, height: 560);
           final list = find.byType(Scrollable);
           if (page.key == '我的') {
             for (var i = 0; i < 8; i++) {
@@ -261,12 +339,12 @@ void main() {
             }
           }
           expect(tester.takeException(), isNull,
-              reason: '${page.key} ${lang.code}');
+              reason: '${page.key} ${lang.code} $width');
         }
       }
     }
     await close(tester);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   test('静态检查：命名路由都从根导航走', () {
     final call = RegExp(r'\b\w*[pP]ush\w*Named\w*(<[^>]*>)?\(');

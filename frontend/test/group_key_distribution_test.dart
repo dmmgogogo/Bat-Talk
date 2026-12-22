@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/models/friend_model.dart';
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/providers/auth_provider.dart';
@@ -64,6 +65,9 @@ class _FakeGroups extends GroupService {
   final List<List<int>> invites = [];
   final List<String> created = [];
 
+  /// 不为空时，建群和邀请等它完成才返回；完成时带错误就是请求失败。
+  Completer<void>? hold;
+
   @override
   Future<int> createGroup(
       {required String groupName,
@@ -71,6 +75,7 @@ class _FakeGroups extends GroupService {
       String? avatar,
       bool isPrivate = false}) async {
     created.add(groupName);
+    await hold?.future;
     return 79;
   }
 
@@ -132,6 +137,7 @@ class _FakeGroups extends GroupService {
   Future<void> inviteMember(
       {required int groupId, required List<int> userIds}) async {
     invites.add(userIds);
+    await hold?.future;
   }
 
   @override
@@ -846,9 +852,9 @@ void main() {
     }
 
     Future<void> show(WidgetTester tester, Widget screen,
-        {ThemeData? theme}) async {
+        {ThemeData? theme, double width = 400}) async {
       mockPlugins();
-      tester.view.physicalSize = const Size(400, 900);
+      tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(ProviderScope(
@@ -1353,6 +1359,113 @@ void main() {
       ]);
       expect(groups.recipients, [901]);
       await close(tester);
+    });
+
+    // 桌面上页面在一栏的嵌套导航里，等待框在根导航上
+    for (final create in [true, false]) {
+      final name = create ? '建群' : '邀请';
+
+      /// 在嵌套导航里打开页面并提交，停在等待框。
+      Future<NavigatorState> submit(WidgetTester tester) async {
+        DesktopLayout.debugOverride = true;
+        addTearDown(() => DesktopLayout.debugOverride = null);
+        await tester.runAsync(prepare);
+        groups.hold = Completer<void>();
+        final pane = GlobalKey<NavigatorState>();
+        await show(
+            tester,
+            Navigator(
+                key: pane,
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    // 与首页一样一直监听群列表，否则它在建群途中就被释放
+                    builder: (_) => Consumer(builder: (_, ref, __) {
+                          ref.watch(groupListProvider);
+                          return const Text('PANE HOME');
+                        }))));
+        unawaited(pane.currentState!.push(MaterialPageRoute<void>(
+            builder: (_) => create
+                ? const CreateGroupScreen()
+                : const InviteFriendsScreen(groupId: 78))));
+        await settle(tester);
+        if (create) {
+          await tester.enterText(find.byType(TextFormField).first, 'G');
+        } else {
+          await tester.tap(find.text('Carol'));
+          await tester.pump();
+        }
+        await tester.tap(find.byIcon(Icons.check));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        return pane.currentState!;
+      }
+
+      final page = create ? CreateGroupScreen : InviteFriendsScreen;
+
+      testWidgets('桌面$name成功：关掉等待框，只退出本页', (tester) async {
+        final pane = await submit(tester);
+        groups.hold!.complete();
+        await settle(tester);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(page), findsNothing);
+        expect(find.text('PANE HOME'), findsOneWidget);
+        expect(pane.canPop(), isFalse);
+        tester.takeException();
+        await close(tester);
+      });
+
+      testWidgets('桌面$name失败：关掉等待框，留在本页并提示', (tester) async {
+        await submit(tester);
+        groups.hold!.completeError(Exception('offline'));
+        await settle(tester);
+        expect(find.byType(page), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text(create ? '创建失败' : t.t('invite_failed')),
+            findsOneWidget);
+        await close(tester);
+      });
+
+      testWidgets('桌面$name途中本页被换掉：等待框照样关掉', (tester) async {
+        final pane = await submit(tester);
+        // 点通知打开别的会话时，右栏先弹回首个路由
+        pane.popUntil((route) => route.isFirst);
+        await settle(tester);
+        expect(find.byType(AlertDialog), findsOneWidget);
+        groups.hold!.complete();
+        await settle(tester);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('PANE HOME'), findsOneWidget);
+        tester.takeException();
+        await close(tester);
+      });
+    }
+
+    testWidgets('很宽的右栏：邀请和待确认成员内容居中、不超过上限；窄栏和手机不变',
+        (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
+      groups.withoutKey = [_bob];
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      for (final page in const [
+        InviteFriendsScreen(groupId: 78),
+        PendingMembersScreen(groupId: _gid),
+      ]) {
+        for (final (desktop, width, left, tile) in [
+          (true, 1600.0, 532.0, 536.0),
+          (true, 420.0, 12.0, 396.0),
+          (false, 1600.0, 12.0, 1576.0),
+        ]) {
+          DesktopLayout.debugOverride = desktop;
+          await show(tester, page, width: width);
+          final rect = tester.getRect(find.byType(ListTile).first);
+          final reason = '${page.runtimeType} 桌面=$desktop $width';
+          expect(rect.left, moreOrLessEquals(left, epsilon: 2), reason: reason);
+          expect(rect.width, moreOrLessEquals(tile, epsilon: 4),
+              reason: reason);
+          expect(tester.takeException(), isNull, reason: reason);
+          await close(tester);
+        }
+      }
     });
 
     testWidgets('邀请好友：没能分发密钥，也算主动联系过', (tester) async {

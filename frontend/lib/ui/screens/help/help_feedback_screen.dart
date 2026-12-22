@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../config/app_config.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
@@ -78,6 +79,28 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
       _OfficialAccount account, ThemeData theme, AppText text) {
     final cs = theme.colorScheme;
     final state = _states[account.username] ?? _AddState.idle;
+    final name = Text(
+      '@${account.username}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.titleSmall?.copyWith(
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final role = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: cs.primary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text.t(account.roleKey),
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: cs.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -100,36 +123,22 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        '@${account.username}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: cs.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        text.t(account.roleKey),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                // 电脑左栏最窄 280，英文的角色标签一行放不下，换到下一行
+                if (DesktopCaps.isDesktop)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [name, role],
+                  )
+                else
+                  Row(
+                    children: [
+                      Flexible(child: name),
+                      const SizedBox(width: 8),
+                      role,
+                    ],
+                  ),
                 const SizedBox(height: 2),
                 Text(
                   AppConfig.appName,

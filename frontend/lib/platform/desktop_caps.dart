@@ -28,6 +28,12 @@ class DesktopCaps {
   /// 拍照入口。摄像头扫码不看这一项。
   static bool get camera => !isDesktop;
 
+  /// 用摄像头扫码（授权新设备）。桌面先放开，与拍照入口分开控制。
+  static bool get scan => true;
+
+  /// 扫旧手机的迁移码，把密钥迁进来。电脑只支持显示二维码让手机扫。
+  static bool get migrationImport => !isDesktop;
+
   /// 应用内购买（赞助）。
   static bool get iap => !isDesktop;
 

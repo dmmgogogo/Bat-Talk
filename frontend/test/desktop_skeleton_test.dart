@@ -45,8 +45,29 @@ void main() {
       };
     }
 
+    // 电脑上用的说法：原键必须存在；写着「这台手机」的键要么有，要么电脑上到不了
+    for (final (name, phone) in [
+      ('_zh', '这台手机|你手机上|两台手机'),
+      ('_en', '[Tt]his phone|the two phones|[Bb]oth phones'),
+    ]) {
+      final all = table(name);
+      final unreachable = RegExp(
+          r'^(call_|sonar_sas_|migration_err_(?!no_local_key)|reset_identity_body$)');
+      for (final e in all.entries) {
+        if (e.key.endsWith('_desktop')) {
+          expect(all, contains(e.key.replaceFirst(RegExp(r'_desktop$'), '')));
+        } else if (unreachable.hasMatch(e.key) ||
+            !e.value.contains(RegExp(phone))) {
+          continue;
+        }
+        expect(all['${e.key}_desktop'.replaceFirst('_desktop_desktop', '_desktop')],
+            allOf(isNotNull, isNot(contains(RegExp(phone)))),
+            reason: '$name ${e.key}');
+      }
+    }
+
     bool isNew(String k) => RegExp(
-            r'^(desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use|keep|recheck))')
+            r'^(.*_desktop$|desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use|keep|recheck))')
         .hasMatch(k);
     final zh = table('_zh')..removeWhere((k, _) => !isNew(k));
     expect(zh.length, greaterThanOrEqualTo(38));

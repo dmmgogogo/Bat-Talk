@@ -154,14 +154,16 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: _isLoading ? null : _migrate,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                      if (DesktopCaps.migrationImport) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: _isLoading ? null : _migrate,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                          ),
+                          child: Text(text.t('md_prompt_scan_migration')),
                         ),
-                        child: Text(text.t('md_prompt_scan_migration')),
-                      ),
+                      ],
                       const SizedBox(height: 12),
                       if (DesktopCaps.resetIdentity)
                         OutlinedButton(

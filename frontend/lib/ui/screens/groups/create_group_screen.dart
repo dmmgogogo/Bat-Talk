@@ -161,9 +161,8 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       return;
     }
 
+    final closeLoading = showLoadingDialog(context, message: '创建中...');
     try {
-      showLoadingDialog(context, message: '创建中...');
-
       // 先判断再建群：下面生成群密钥失败不会报错，会建出没有密钥的群
       SignalProtocolService().ensureIdentityWritable();
       final selfWrap =
@@ -200,8 +199,8 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         debugPrint('群密钥生成失败（不影响群组创建）: $e');
       }
 
+      closeLoading();
       if (mounted) {
-        Navigator.pop(context);
         Navigator.pop(context);
         showSnackBar(
           context,
@@ -211,8 +210,8 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         );
       }
     } catch (e) {
+      closeLoading();
       if (mounted) {
-        Navigator.pop(context);
         showErrorDialog(context, '创建失败', e.toString());
       }
     }

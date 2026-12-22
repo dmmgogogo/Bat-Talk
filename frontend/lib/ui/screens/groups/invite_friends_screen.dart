@@ -11,6 +11,7 @@ import '../../../services/group_key_distributor.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../contact_key_text.dart';
+import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -97,7 +98,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
             });
 
             return ListView.builder(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(12) + desktopSidePadding(context),
               itemCount: acceptedFriends.length,
               itemBuilder: (context, index) {
                 final friend = acceptedFriends[index];
@@ -209,9 +210,9 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
 
     setState(() => _isInviting = true);
 
+    final closeLoading =
+        showLoadingDialog(context, message: _text.t('inviting'));
     try {
-      showLoadingDialog(context, message: _text.t('inviting'));
-
       // 先判断再邀请：下面逐人加密失败不会报错，会邀请进来却没分发密钥
       SignalProtocolService().ensureIdentityWritable();
 
@@ -243,9 +244,8 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
         debugPrint('分发群密钥失败: $e');
       }
 
+      closeLoading();
       if (mounted) {
-        // 等待框在根导航上，桌面上用页面自己的导航会关掉页面
-        Navigator.of(context, rootNavigator: true).pop();
         Navigator.pop(context); // 返回群聊
         showSnackBar(
           context,
@@ -259,9 +259,8 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
         );
       }
     } catch (e) {
+      closeLoading();
       if (mounted) {
-        // 等待框在根导航上，桌面上用页面自己的导航会关掉页面
-        Navigator.of(context, rootNavigator: true).pop();
         showErrorDialog(context, _text.t('invite_failed'), sendErrorText(e, _text));
       }
     } finally {
