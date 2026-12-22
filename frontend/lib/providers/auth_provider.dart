@@ -13,7 +13,8 @@ final isLoggedInProvider = Provider<bool>((ref) {
   return ref.watch(authServiceProvider).isLoggedIn();
 });
 
-/// 用户 ID Provider
-final userIdProvider = Provider<int?>((ref) {
+/// 用户 ID Provider。autoDispose 让换账号后重新读取，否则一直是启动后第一个登录的账号，
+/// 聊天页会把自己和对方的消息画反。
+final userIdProvider = Provider.autoDispose<int?>((ref) {
   return ref.watch(authServiceProvider).getCurrentUserId();
 });

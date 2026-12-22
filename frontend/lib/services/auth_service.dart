@@ -54,8 +54,20 @@ class AuthService {
     });
     // 放在连接之前而不是各个启动入口：冷启动、回前台、点来电推送都会直接去连
     ws.beforeConnect = ensureDeviceSession;
+    ws.onUnauthorized = _onSocketUnauthorized;
     ApiService.onDeviceNotAuthorized = _returnToKeyGate;
     ApiService.onDeviceRemoved = _onDeviceRemoved;
+  }
+
+  /// WebSocket 连接被拒：发一个普通请求，由 ApiService 续期，续不了就退出登录。
+  Future<void> _onSocketUnauthorized(String token) async {
+    await _tokenChange; // 本机正在改密码时，等新 token 换上
+    if (!isLoggedIn() || _loggingOut || AuthSession.token != token) return;
+    try {
+      await _apiService.get('/auth/profile');
+    } catch (e) {
+      _logger.w('核对登录态失败，下次重连再试: $e');
+    }
   }
 
   /// 本机被另一台设备移除：服务器已停用本机的设备行、作废 token，只清本地登录态。

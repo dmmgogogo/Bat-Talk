@@ -606,6 +606,21 @@ void main() {
       expect(await cache.getChatMessages(5), isEmpty);
     });
 
+    test('WebSocket 不认当前 token：核对后登出；已经换过 token 的不管', () async {
+      refreshReply = () => {'code': 2201, 'msg': 'x'};
+      final inner = respond;
+      respond = (r) =>
+          r.path == '/auth/profile' ? {'code': 2201, 'msg': 'x'} : inner(r);
+      ws.onUnauthorized!(oldToken);
+      await settle();
+      expect(to('/auth/profile'), isEmpty);
+      expect(AuthSession.token, newToken);
+
+      ws.onUnauthorized!(newToken);
+      await until(() => AuthSession.token.isEmpty, '登出');
+      expect(to('/auth/profile'), hasLength(1));
+    });
+
     test('请求在路上时换了账号：不用新账号的 token 重发，也不影响新账号', () async {
       final gate = Completer<void>();
       refreshReply = () => ok({'token': _jwt('b2'), 'expires_in': 1});
