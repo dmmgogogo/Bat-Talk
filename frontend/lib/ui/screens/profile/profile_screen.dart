@@ -1904,7 +1904,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ));
 
     if (confirmed == true && mounted) {
-      await _authService.logout();
+      await _authService.logout(wipeKeys: true);
       if (!mounted) return;
       ref.read(currentUserProvider.notifier).state = null;
       Navigator.of(context, rootNavigator: true)
