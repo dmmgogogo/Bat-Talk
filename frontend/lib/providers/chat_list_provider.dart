@@ -10,6 +10,7 @@ import '../ui/desktop/desktop_nav.dart' show DetailTarget;
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import '../utils/json_utils.dart';
+import 'contact_avatar_seed.dart';
 import 'group_preview_provider.dart';
 import 'group_provider.dart';
 import 'message_provider.dart';
@@ -317,7 +318,7 @@ final chatRowProvider = Provider.autoDispose
     return (
       name: c.contactDisplayName,
       avatarUrl: _url(c.contactAvatar),
-      avatarSeed: '${c.contactUserId}-${c.contactUsername}',
+      avatarSeed: contactAvatarSeed(c.contactUserId, c.contactUsername),
       time: JsonUtils.dateFromSeconds(c.lastActiveAt),
       preview: c.lastMessage,
       unread: c.unreadCount,

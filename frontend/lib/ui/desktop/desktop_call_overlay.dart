@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../main.dart' show navigatorKey;
+import '../../providers/contact_avatar_seed.dart';
 import '../../providers/message_provider.dart';
 import '../../services/call_control.dart';
 import '../../services/call_media.dart';
@@ -162,7 +163,7 @@ class DesktopCallSession extends ChangeNotifier {
     dispose();
   }
 
-  CallViewState viewState(AppText text) {
+  CallViewState viewState(BuildContext context, AppText text) {
     final video = service.videoState.value;
     final notice = switch (service.videoNotice.value) {
       null => null,
@@ -177,6 +178,7 @@ class DesktopCallSession extends ChangeNotifier {
       contactId: contactId,
       contactName: contactName,
       contactAvatar: contactAvatar,
+      avatarSeed: contactAvatarSeedOf(context, contactId),
       callState: controller.state,
       statusText: controller.statusText(text),
       security: service.security.value,
@@ -296,7 +298,7 @@ class DesktopCallPanel extends ConsumerWidget {
           final remote = service.remoteVideo.value;
           final local = service.localVideo.value;
           return CallVideoView(
-            state: session.viewState(text),
+            state: session.viewState(context, text),
             text: text,
             remoteVideo: remote == null
                 ? null
@@ -318,7 +320,7 @@ class DesktopCallPanel extends ConsumerWidget {
                         text: text,
                         onMessage: session.showMessage,
                         anchor: (button.findRenderObject()! as RenderBox)
-                            .localToGlobal(Offset.zero),
+                            .localToGlobal(const Offset(0, -8)),
                       )
                   : null,
               onToggleFullscreen:
@@ -353,7 +355,7 @@ class DesktopCallBar extends ConsumerWidget {
       child: ListenableBuilder(
         listenable: session.changes,
         builder: (context, _) => CallCompactBar(
-          state: session.viewState(text),
+          state: session.viewState(context, text),
           text: text,
           onExpand: session.expand,
           onToggleMute: session.controller.toggleMute,

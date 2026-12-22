@@ -4,17 +4,22 @@ import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart' show navigatorKey;
+import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/providers/contact_avatar_seed.dart';
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
+import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/ringtone_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_call_overlay.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/screens/call/call_video_view.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -99,6 +104,23 @@ class _Ringtone implements RingtoneService {
   Future<void> stopAll() async {}
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _Conversations extends ConversationsNotifier {
+  _Conversations() : super(MessageService());
+  @override
+  Future<List<Conversation>> fetchConversations() async => [
+        Conversation(
+          id: 1,
+          contactUserId: 9,
+          contactUsername: 'lin',
+          contactDisplayName: '备注名',
+          lastMessage: '',
+          lastMessageType: 1,
+          lastActiveAt: 1,
+          unreadCount: 0,
+        ),
+      ];
 }
 
 /// 代替首页。
@@ -366,6 +388,32 @@ void main() {
       LogicalKeyboardKey.keyM,
     ]);
     expect(mutes(), 3);
+    await finish(tester);
+  });
+
+  testWidgets('浮层、通话条的头像和聊天列表同色，只看用户名不看显示名', (tester) async {
+    resize(tester, 1100);
+    final list = _Conversations();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [conversationsProvider.overrideWith((ref) => list)],
+      child: MaterialApp(
+        navigatorKey: navigatorKey,
+        home: Consumer(builder: (_, ref, __) {
+          ref.watch(conversationsProvider);
+          return const _Host();
+        }),
+      ),
+    ));
+    await settle(tester);
+    call();
+    await settle(tester);
+    String seed() => tester.widget<SkinAvatar>(find.byType(SkinAvatar)).seed;
+    expect(seed(), '9-lin');
+    expect(seed(), contactAvatarSeed(9, 'lin'));
+    DesktopCallOverlay.current.value!.collapse();
+    await settle(tester);
+    expect(bar, findsOneWidget);
+    expect(seed(), '9-lin');
     await finish(tester);
   });
 
