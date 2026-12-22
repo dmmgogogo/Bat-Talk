@@ -54,7 +54,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       hideAfterFullScreen = true
       toggleFullScreen(nil)
     } else {
-      orderOut(nil)
+      hide()
     }
     return false
   }
@@ -62,7 +62,16 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   func windowDidExitFullScreen(_ notification: Notification) {
     guard hideAfterFullScreen else { return }
     hideAfterFullScreen = false
+    hide()
+  }
+
+  func windowDidMiniaturize(_ notification: Notification) {
+    NativeBridge.shared?.sendMenuCommand("window_hidden")
+  }
+
+  private func hide() {
     orderOut(nil)
+    NativeBridge.shared?.sendMenuCommand("window_hidden")
   }
 
   /// 显示并置前。

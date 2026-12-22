@@ -34,6 +34,8 @@ class _Service implements CallService {
   }
 
   @override
+  void closeCameraOnHide() => log.add('关摄像头');
+  @override
   void endForDeviceRemoval() {
     log.add('结束(${state.name})');
     if (state != CallState.idle) go(CallState.ended);
@@ -156,26 +158,29 @@ void main() {
         '通知 call-2 用户9 视频来电 {"type":"call","from_user_id":9}');
   });
 
-  test('通话中隐藏窗口：提醒一次，回来或结束时撤回', () async {
+  test('通话中关窗口：关摄像头并提醒，回来或结束时撤回；只是被挡住不算', () async {
+    Future<void> hide() async {
+      DesktopBridge.dispatchMenuCommand(DesktopBridge.windowHidden);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    const active =
+        '通知 call-active-1 用户9 通话仍在进行 {"type":"call","from_user_id":9}';
     notifier.start();
+    await hide();
+    expect(take(), isEmpty, reason: '没有通话');
     service.go(CallState.connected);
     take();
-    window(AppLifecycleState.inactive);
-    expect(take(), isEmpty, reason: '只是切到别的应用');
     window(AppLifecycleState.hidden);
-    expect(take(), [
-      '通知 call-active-1 用户9 通话仍在进行 {"type":"call","from_user_id":9}'
-    ]);
-    window(AppLifecycleState.inactive);
+    expect(take(), isEmpty, reason: '被别的窗口挡住也报 hidden');
+    await hide();
+    expect(take(), ['关摄像头', active]);
     window(AppLifecycleState.resumed);
     expect(take(), ['撤回 call-active-1']);
-    window(AppLifecycleState.hidden);
-    expect(take(), isEmpty, reason: '同一通不反复提醒');
+    await hide();
+    expect(take(), ['关摄像头', active]);
     service.go(CallState.ended);
-    take();
-    window(AppLifecycleState.resumed);
-    window(AppLifecycleState.hidden);
-    expect(take(), isEmpty, reason: '没有通话');
+    expect(take(), ['通话中 false', '撤回 call-active-1']);
   });
 
   testWidgets('请求退出：先挂断，等信令发出去再确认', (tester) async {

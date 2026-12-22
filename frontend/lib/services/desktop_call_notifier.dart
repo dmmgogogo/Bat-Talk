@@ -43,7 +43,6 @@ class DesktopCallNotifier {
 
   /// 还没撤回的通知。
   String? _incomingId, _activeId;
-  bool _remindedActive = false;
   bool _quitting = false;
 
   /// 挂断后等多久再退出，让挂断信令和通话记录发出去。原生最多等 2 秒。
@@ -55,6 +54,7 @@ class DesktopCallNotifier {
     _states = _service.stateStream.listen(_onState);
     _commands = DesktopBridge.menuCommands.listen((name) {
       if (name == DesktopBridge.quitRequested) unawaited(_quit());
+      if (name == DesktopBridge.windowHidden) _onWindowHidden();
     });
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
   }
@@ -80,7 +80,6 @@ class DesktopCallNotifier {
       unawaited(DesktopBridge.setCallActive(_inCall(_state)));
       if (_inCall(_state)) {
         _serial++;
-        _remindedActive = false;
       }
     }
     if (_state == CallState.incoming) {
@@ -107,16 +106,16 @@ class DesktopCallNotifier {
       _withdrawActive();
       return;
     }
-    if (_state == CallState.incoming) {
-      _alertIncoming();
-    } else if (state == AppLifecycleState.hidden &&
-        _inCall(_state) &&
-        !_remindedActive) {
-      // 被别的窗口完全挡住时也是 hidden，所以一通电话只提醒一次
-      _remindedActive = true;
-      _activeId = 'call-active-$_serial';
-      _show(_activeId!, 'call_still_active');
-    }
+    if (_state == CallState.incoming) _alertIncoming();
+  }
+
+  /// 通话继续，摄像头关掉：看不到自己的画面时不能还开着。
+  void _onWindowHidden() {
+    if (!_inCall(_state) || _state == CallState.incoming) return;
+    _service.closeCameraOnHide();
+    if (_activeId != null) return;
+    _activeId = 'call-active-$_serial';
+    _show(_activeId!, 'call_still_active');
   }
 
   void _alertIncoming() {

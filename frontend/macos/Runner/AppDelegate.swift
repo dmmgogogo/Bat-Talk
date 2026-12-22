@@ -26,6 +26,11 @@ class AppDelegate: FlutterAppDelegate {
   /// 通话中先挂断再退出，最多等 2 秒（docs/calls-video-desktop-plan.md 5.5）。
   /// Sparkle 装好更新要重启时也是请求应用正常退出，走到这里：同样先挂断，应用退出后它才替换并重启。
   /// 不在通话时按 Flutter 原来的流程。
+  /// ⌘H
+  override func applicationDidHide(_ notification: Notification) {
+    NativeBridge.shared?.sendMenuCommand("window_hidden")
+  }
+
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if NativeBridge.shared?.delayQuitForCall() == true { return .terminateLater }
     return super.applicationShouldTerminate(sender)

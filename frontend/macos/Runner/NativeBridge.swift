@@ -193,7 +193,8 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     }
   }
 
-  /// 应用菜单的命令 `settings`，和通话中请求退出的 `quit_requested`。
+  /// 应用菜单的命令 `settings`、通话中请求退出的 `quit_requested`、
+  /// 关窗口、最小化或 ⌘H 之后的 `window_hidden`。
   func sendMenuCommand(_ name: String) {
     channel?.invokeMethod("onMenuCommand", arguments: name)
   }

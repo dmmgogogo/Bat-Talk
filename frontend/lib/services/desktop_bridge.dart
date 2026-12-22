@@ -120,7 +120,12 @@ class DesktopBridge {
   /// 通话中请求退出（⌘Q、关机、安装更新后重启）时，[menuCommands] 收到的命令。
   static const quitRequested = 'quit_requested';
 
-  /// 应用菜单发来的命令 `settings`（DesktopShell 订阅），以及 [quitRequested]。
+  /// 关窗口、最小化、⌘H 之后，[menuCommands] 收到的命令。只是被别的窗口挡住时没有，
+  /// 那种情况 Flutter 的生命周期也报 hidden，分不出来。
+  static const windowHidden = 'window_hidden';
+
+  /// 应用菜单发来的命令 `settings`（DesktopShell 订阅），以及 [quitRequested]、
+  /// [windowHidden]。
   static Stream<String> get menuCommands => _menuCommands.stream;
 
   /// 由 main.dart 的通道 handler 收到 onMenuCommand 时调用。
