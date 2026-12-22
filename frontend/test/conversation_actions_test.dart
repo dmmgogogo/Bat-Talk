@@ -13,6 +13,7 @@ import 'package:hive/hive.dart';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
@@ -127,6 +128,19 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('升级前归档的会话，升级后仍在归档里', (tester) async {
+    final box = Hive.box('chat_local_state');
+    // 迁移要写盘，在真实异步里先做完；列表页打开时读的就是迁移后的键
+    await tester.runAsync(() async {
+      await box.put('archived_conversations', [1]);
+      await ChatLocalState().open();
+    });
+    await pumpTab(tester);
+    expect(find.text('Alice'), findsNothing);
+    expect(find.text('Bob'), findsOneWidget);
+    expect(box.get('dev_u42_archived_conversations'), [1]);
+  });
 
   testWidgets('左滑会话行露出删除与归档按钮', (tester) async {
     await pumpTab(tester);
