@@ -9,8 +9,14 @@ import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/device_identity.dart';
+import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/auth/identity_mismatch_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -255,6 +261,31 @@ void main() {
   test('服务器说这台待授权、回登录闸门：断开之前结束通话', () async {
     replies['/auth/profile'] = {'code': 2204, 'msg': '待授权'};
     await expectEndsCall(request);
+  });
+
+  testWidgets('身份不一致页点继续、回到询问页：断开之前结束通话', (tester) async {
+    await tester.runAsync(() async {
+      unawaited(CallService().makeCall(1));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    expect(CallService().state, CallState.outgoing);
+    IdentityKeyGate.debugResetQueue(); // 要在用例的假时钟里重置
+    tester.view.physicalSize = const Size(1200, 3000);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const ProviderScope(
+        child: MaterialApp(home: IdentityMismatchScreen())));
+    await tester.tap(find.text(AppText(AppLanguageNotifier.currentLanguage())
+        .t('identity_mismatch_continue')));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect((channel.sink as _Sink).closed, isTrue);
+    expect(CallService().state, CallState.idle);
+    expect(channel.sent, ['call_hangup']);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
   });
 
   test('响铃中登出：只结束本机，不替手机拒接', () async {

@@ -55,7 +55,7 @@ class FakeDiag extends enc.FakeDiag {
 
 /// 停不下来的轨。
 class StuckTrack extends fake.FakeTrack {
-  StuckTrack(List<String> log, [String id = 'stuck']) : super(log, id);
+  StuckTrack(super.log, [super.id = 'stuck']);
   bool stuck = true;
 
   /// 不为空就立刻报错，不用等超时。
