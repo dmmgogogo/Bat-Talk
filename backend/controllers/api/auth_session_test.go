@@ -15,7 +15,6 @@ import (
 	"secure-chat/dto"
 	"secure-chat/models/auth"
 	"secure-chat/models/key"
-	"secure-chat/services/websocket"
 	"secure-chat/utils"
 
 	"std-library-slim/redis"
@@ -503,16 +502,6 @@ func TestPlaceholdersReportNotImplemented(t *testing.T) {
 			if got := doKeyTestRequest(t, h, httptest.NewRequest(verb, r.path, nil), token); got.Code != conf.NOT_IMPLEMENTED {
 				t.Errorf("%s %s: code got %d", verb, r.path, got.Code)
 			}
-		}
-	}
-
-	hub := &websocket.Hub{}
-	_, err1 := hub.SendToUserExcept(1, "", nil)
-	_, err2 := hub.DisconnectDevice(1, "x")
-	_, err3 := hub.OnlineDeviceIDs(1)
-	for _, err := range []error{err1, err2, err3} {
-		if !errors.Is(err, websocket.ErrHubNotImplemented) {
-			t.Errorf("err got %v", err)
 		}
 	}
 }

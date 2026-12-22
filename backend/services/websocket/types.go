@@ -92,7 +92,6 @@ type Config struct {
 	WriteWait         time.Duration // 写超时
 	PongWait          time.Duration // Pong 超时
 	PingPeriod        time.Duration // Ping 间隔
-	MaxConnPerUser    int           // 每个用户最大连接数
 	MessageQueueSize  int           // 消息队列大小
 	OfflineExpiration time.Duration // 离线消息过期时间
 	EnableCompression bool          // 是否启用压缩
@@ -107,7 +106,6 @@ func DefaultConfig() *Config {
 		WriteWait:         10 * time.Second,
 		PongWait:          60 * time.Second,
 		PingPeriod:        50 * time.Second,
-		MaxConnPerUser:    5,                  // 每个用户最多 5 个设备
 		MessageQueueSize:  256,                // 每个连接 256 条消息缓冲
 		OfflineExpiration: 7 * 24 * time.Hour, // 离线消息保留 7 天
 		EnableCompression: false,              // 禁用压缩提升性能

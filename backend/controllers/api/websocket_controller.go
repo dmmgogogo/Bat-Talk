@@ -34,6 +34,7 @@ var upgrader = websocket.Upgrader{
 // @Success 101 "Switching Protocols"
 // @Failure 400 "Bad Request"
 // @Failure 401 "Unauthorized"
+// @Failure 403 "设备待授权，或客户端版本过低"
 // @router / [get]
 func (c *WebSocketController) Connect() {
 	// 1. 获取 Token
@@ -56,6 +57,18 @@ func (c *WebSocketController) Connect() {
 	if err != nil {
 		logs.Warn("[WebSocket] Token 验证失败: error=%v", err)
 		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	// 待授权的设备不能连：握手之后就能收到消息密文
+	if claims.IsPending() {
+		logs.Warn("[WebSocket] 拒绝待授权设备: user=%d, device=%s", claims.UserID, claims.DeviceID)
+		c.writeHTTPError(http.StatusForbidden, "device not authorized")
+		return
+	}
+	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
+		logs.Warn("[WebSocket] 拒绝未上报设备号的客户端: user=%d, error=%v", claims.UserID, err)
+		c.writeHTTPError(http.StatusForbidden, "client upgrade required")
 		return
 	}
 

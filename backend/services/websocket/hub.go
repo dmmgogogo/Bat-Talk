@@ -125,13 +125,6 @@ func (h *Hub) addClient(client *Client) *Client {
 
 	replaced := h.clients[client.userID][client.deviceID]
 
-	// 检查设备数量限制（同 deviceID 原地替换不增加设备数，跳过检查以免误踢其他设备）
-	if replaced == nil && len(h.clients[client.userID]) >= h.config.MaxConnPerUser {
-		logs.Warn("[WebSocket Hub] 用户设备数量超限: user=%d, max=%d", client.userID, h.config.MaxConnPerUser)
-		// 移除最旧的连接
-		h.removeOldestDevice(client.userID)
-	}
-
 	// 添加客户端
 	h.clients[client.userID][client.deviceID] = client
 
@@ -192,8 +185,8 @@ func (h *Hub) registerClient(client *Client) {
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
 		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
 
-	// 更新用户最后活跃时间
-	utils.SafeGo("Hub.registerClient.updateDeviceLastSeen", func() { auth.UpdateDeviceLastSeen(client.userID) })
+	// 更新这台设备的最后活跃时间
+	utils.SafeGo("Hub.registerClient.touchDeviceLastSeen", func() { auth.TouchDeviceLastSeen(client.userID, client.deviceID) })
 
 	// 推送离线消息
 	utils.SafeGo("Hub.pushOfflineMessages", func() { h.pushOfflineMessages(client) })
@@ -213,7 +206,7 @@ func (h *Hub) unregisterClient(client *Client) {
 	}
 
 	// 记录最后在线时间
-	utils.SafeGo("Hub.unregisterClient.updateDeviceLastSeen", func() { auth.UpdateDeviceLastSeen(client.userID) })
+	utils.SafeGo("Hub.unregisterClient.touchDeviceLastSeen", func() { auth.TouchDeviceLastSeen(client.userID, client.deviceID) })
 
 	// 通知好友离线
 	if lastDevice {
@@ -222,30 +215,6 @@ func (h *Hub) unregisterClient(client *Client) {
 
 	logs.Info("[WebSocket Hub] 客户端已注销: user=%d, device=%s, active=%d",
 		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
-}
-
-// removeOldestDevice 移除最旧的设备连接
-func (h *Hub) removeOldestDevice(userID int64) {
-	devices := h.clients[userID]
-
-	var oldest *Client
-	var oldestTime time.Time
-
-	for _, client := range devices {
-		info := client.GetInfo()
-		if oldest == nil || info.ConnectedAt.Before(oldestTime) {
-			oldest = client
-			oldestTime = info.ConnectedAt
-		}
-	}
-
-	if oldest != nil {
-		logs.Info("[WebSocket Hub] 移除最旧设备: user=%d, device=%s", userID, oldest.deviceID)
-		oldest.Close()
-		delete(devices, oldest.deviceID)
-		// 条目已直接删除，被踢连接迟到的注销不会再计数，活跃数在此递减
-		atomic.AddInt64(&h.stats.ActiveConnections, -1)
-	}
 }
 
 // snapshotDevices 持读锁复制指定用户的在线设备为切片，调用方在锁外遍历该切片。
@@ -303,42 +272,32 @@ func (h *Hub) handleMessage(client *Client, msg *WebSocketMessage) {
 	// 4. 查找接收方（快照设备列表，避免解锁后遍历共享 map 触发并发读写）
 	recipients := h.snapshotDevices(msg.ToUserID)
 
-	if len(recipients) > 0 {
-		// 接收方在线 - 直接转发（密文）
-		sent := false
-		for _, recipientClient := range recipients {
-			// 如果指定了设备，只发给该设备
-			if msg.ToDeviceID != "" && recipientClient.deviceID != msg.ToDeviceID {
-				continue
-			}
-
-			if recipientClient.Send(msg) {
-				sent = true
-			}
+	sent := false
+	for _, recipientClient := range recipients {
+		// 如果指定了设备，只发给该设备
+		if msg.ToDeviceID != "" && recipientClient.deviceID != msg.ToDeviceID {
+			continue
 		}
-
-		if sent {
-			// 发送送达回执
-			client.SendAck(msg.MessageKey, "delivered")
-		} else {
-			// 所有设备都发送失败，加入离线队列
-			h.offlineQueue.Push(msg.ToUserID, msg)
-			client.SendAck(msg.MessageKey, "queued")
+		if recipientClient.Send(msg) {
+			sent = true
 		}
-	} else {
-		// 接收方离线
-		// 1. 存入离线队列
-		h.offlineQueue.Push(msg.ToUserID, msg)
-		atomic.AddInt64(&h.stats.MessagesQueued, 1)
-
-		// 2. 触发推送通知
-		if h.pushManager != nil && h.pushManager.IsEnabled() {
-			utils.SafeGo("Hub.sendPushNotification", func() { h.sendPushNotification(msg) })
-		}
-
-		// 3. 发送回执
-		client.SendAck(msg.MessageKey, "queued")
 	}
+
+	// 其他设备收到了，不等于旧版手机也收到了，要不要入队由 QueueOfflineNotification 判断。
+	// 指定了设备并且已经送到的除外：那条消息不是给旧版手机的。
+	if !sent || msg.ToDeviceID == "" {
+		h.QueueOfflineNotification(msg.ToUserID, msg)
+	}
+
+	if sent {
+		client.SendAck(msg.MessageKey, "delivered")
+		return
+	}
+	// 接收方离线：触发推送通知
+	if len(recipients) == 0 && h.pushManager != nil && h.pushManager.IsEnabled() {
+		utils.SafeGo("Hub.sendPushNotification", func() { h.sendPushNotification(msg) })
+	}
+	client.SendAck(msg.MessageKey, "queued")
 }
 
 // handleReceipt 处理已读/送达回执
@@ -544,8 +503,14 @@ func (h *Hub) broadcastMessage(msg *WebSocketMessage) {
 	}
 }
 
-// pushOfflineMessages 推送离线消息（过滤掉被当前用户屏蔽的发送方消息）
+// pushOfflineMessages 推送离线消息（过滤掉被当前用户屏蔽的发送方消息）。
+// 只有旧版客户端靠离线队列补收；新版客户端走增量拉取，不取也不删，否则会把旧版手机的那份取走。
 func (h *Hub) pushOfflineMessages(client *Client) {
+	if client.deviceID != utils.DefaultDeviceID || h.offlineQueue == nil {
+		return
+	}
+	h.offlineQueue.MarkLegacySeen(client.userID)
+
 	messages := h.offlineQueue.Pop(client.userID)
 
 	if len(messages) == 0 {
@@ -688,13 +653,29 @@ func (h *Hub) DisconnectUser(userID int64) int {
 	return len(clients)
 }
 
-// QueueOfflineNotification 将通知类消息（好友请求/接受/拒绝等）存入离线队列
-// 用户上线后会自动投递
+// QueueOfflineNotification 把消息存入离线队列，旧版客户端上线后自动投递。
+// 要不要入队只在这里判断，调用方不用先看对方是否在线：用户 30 天内用过旧版客户端，
+// 且现在没有旧版连接在线，才入队。没用过旧版的账号没人来取，入队只会一直增长。
 func (h *Hub) QueueOfflineNotification(userID int64, msg *WebSocketMessage) {
-	if h.offlineQueue != nil {
-		h.offlineQueue.Push(userID, msg)
+	if h.offlineQueue == nil {
+		return
+	}
+	if c := h.legacyClient(userID); c != nil && c.canAccept() {
+		return
+	}
+	if !h.offlineQueue.LegacySeen(userID) {
+		return
+	}
+	if err := h.offlineQueue.Push(userID, msg); err == nil {
 		atomic.AddInt64(&h.stats.MessagesQueued, 1)
 	}
+}
+
+// legacyClient 返回用户的旧版连接（设备号 default-device），没有则为 nil
+func (h *Hub) legacyClient(userID int64) *Client {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+	return h.clients[userID][utils.DefaultDeviceID]
 }
 
 // IsUserOnline 检查用户是否在线
