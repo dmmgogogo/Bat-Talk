@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../platform/desktop_caps.dart';
+import '../../../../services/chat_drafts.dart';
 import '../../../../services/device_identity.dart';
 import '../../../../services/signal_protocol_service.dart';
 import '../../../../services/unsent_messages.dart';
@@ -114,40 +115,26 @@ void hideKeyboard(FocusNode focusNode) {
   SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
 }
 
-/// 发送时从输入框取走文字，失败时放回去。
-///
-/// 放回去的内容和原来的消息绑在一起，原封不动再发才算重发；改过或清空就解除。
+/// 聊天页的输入框和它的草稿：发送时取走文字，失败时放回去。文字在 [ChatDraft] 里，
+/// 页面关掉后还在；同一个会话先后打开的两页（换页、退场动画）看到的是同一份。
 class ComposerDraft {
-  ComposerDraft(this._controller) {
+  ComposerDraft(this._controller, this._draft) {
+    _onDraftChanged();
+    _draft.addListener(_onDraftChanged);
     _controller.addListener(_onChanged);
   }
 
   final TextEditingController _controller;
-
-  /// 放回去的消息和拼成的内容
-  List<OutgoingMessage> _unsent = [];
-  String? _putBack;
+  final ChatDraft _draft;
 
   OutgoingMessage? _failedSticker;
   Timer? _stickerTimer;
 
-  void _onChanged() {
-    if (_putBack != null && _controller.text != _putBack) _unbind();
-  }
+  void _onChanged() => _draft.edit(_controller.text);
 
-  void _unbind() {
-    for (final m in _unsent) {
-      m.removeFromInput = null;
-      UnsentMessages.forget(m);
-    }
-    _unsent = [];
-    _putBack = null;
-  }
-
-  void _setText(List<OutgoingMessage> unsent) {
-    _unsent = unsent;
-    final text = unsent.map((m) => m.plaintext).join('\n');
-    _putBack = unsent.isEmpty ? null : text;
+  void _onDraftChanged() {
+    final text = _draft.text;
+    if (_controller.text == text) return;
     _controller.value = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
@@ -157,52 +144,12 @@ class ComposerDraft {
   /// 取走文字。原封不动的一条返回原来的消息；几条拼在一起的算新消息。
   OutgoingMessage take({required int userId, required int type}) {
     final text = _controller.text.trim();
-    final resend = _unsent.length == 1 ? _unsent.single : null;
-    if (resend != null) {
-      resend.removeFromInput = null;
-      _unsent = [];
-      _putBack = null;
-    } else {
-      _unbind();
-    }
-    _controller.clear();
-    return resend ??
+    return _draft.take() ??
         OutgoingMessage(userId: userId, plaintext: text, type: type);
   }
 
-  /// 输入框是空的才放回，返回是否放回了。接连几条失败时依次接在后面；
-  /// 用户新输入的不动。
-  bool putBack(OutgoingMessage message) {
-    if (_controller.text.isNotEmpty && _controller.text != _putBack) {
-      return false;
-    }
-    _setText([..._unsent, message]);
-    _bind(message);
-    return true;
-  }
-
-  void _bind(OutgoingMessage message) {
-    message.removeFromInput =
-        () => _setText([..._unsent]..remove(message));
-  }
-
-  /// 换成带会话 id 的聊天页时，把放回去的消息交给新页面。
-  List<OutgoingMessage> handOver() {
-    final unsent = _unsent;
-    _unsent = [];
-    _putBack = null;
-    return unsent;
-  }
-
-  void adopt(List<OutgoingMessage> unsent) {
-    final pending = [
-      for (final m in unsent)
-        if (!m.delivered) m
-    ];
-    if (unsent.isEmpty) return;
-    _setText(pending);
-    pending.forEach(_bind);
-  }
+  /// 输入框是空的才放回，返回是否放回了，见 [ChatDraft.putBack]。
+  bool putBack(OutgoingMessage message) => _draft.putBack(message);
 
   /// 贴纸失败后没有放回的地方：30 秒内再点同一个算重发。
   OutgoingMessage takeSticker(String plaintext,
@@ -230,7 +177,7 @@ class ComposerDraft {
 
   void dispose() {
     _controller.removeListener(_onChanged);
-    _unbind();
+    _draft.removeListener(_onDraftChanged);
     _dropSticker();
   }
 }

@@ -963,3 +963,49 @@ func TestRerequestGroupKey(t *testing.T) {
 		}
 	})
 }
+
+// 已读时间都由程序传入，私聊、群单条、群全部三种写法存的是同一个时区。
+// 数据库会话时区和本机不同时才测得出来，所以先确认它们不同。
+func TestReadAtUsesAppClock(t *testing.T) {
+	e := setupSyncTest(t)
+	e.insertMessage(t, 1, syncBob, syncAlice, time.Minute)
+	e.insertGroupMessage(t, 1, syncBob, 1, false, time.Minute)
+	e.insertGroupMessage(t, 2, syncBob, 1, false, time.Minute)
+
+	var dbNow time.Time
+	if err := e.o.Raw("SELECT NOW()").QueryRow(&dbNow); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(dbNow).Abs(); d < 10*time.Minute {
+		t.Skip("数据库时区和本机相同，测不出差别")
+	}
+
+	for _, c := range []struct {
+		method, path string
+		body         map[string]interface{}
+	}{
+		{"PUT", "/messages/status", map[string]interface{}{"status": "read", "message_ids": []int64{1}}},
+		{"POST", "/groups/messages/mark-read", map[string]interface{}{"group_id": syncGroup, "message_id": 1}},
+		{"POST", "/groups/messages/mark-all-read", map[string]interface{}{"group_id": syncGroup}},
+	} {
+		if r := e.call(t, syncAlice, c.method, c.path, c.body); r.Code != conf.SUCCESS {
+			t.Fatalf("%s: code=%d msg=%s", c.path, r.Code, r.Msg)
+		}
+	}
+	for name, query := range map[string]string{
+		"私聊":  "SELECT read_at FROM messages WHERE id = 1",
+		"群单条": "SELECT read_at FROM group_message_read_status WHERE message_id = 1",
+		"群全部": "SELECT read_at FROM group_message_read_status WHERE message_id = 2",
+	} {
+		var at time.Time
+		if err := e.o.Raw(query).QueryRow(&at); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if d := time.Since(at).Abs(); d > time.Minute {
+			t.Errorf("%s已读时间和现在差 %v", name, d)
+		}
+	}
+	if n, err := social.GetUnreadGroupMessagesCount(syncGroup, syncAlice); err != nil || n != 0 {
+		t.Errorf("群未读数 got %d, %v", n, err)
+	}
+}

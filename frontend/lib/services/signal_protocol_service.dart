@@ -20,6 +20,7 @@ import 'e2ee/identity_key_record.dart';
 import 'e2ee/message_codec_v3.dart';
 import 'key_service.dart';
 import 'message_id_ledger.dart';
+import 'chat_drafts.dart';
 import 'unsent_messages.dart';
 
 /// 在后台 Isolate 中生成 PreKey 密钥对（CPU 密集型，避免阻塞 UI 线程导致 ANR）
@@ -293,6 +294,7 @@ class SignalProtocolService {
   /// 还在排队的发送、同步、加密据此停下。当前已经不是 [userId] 时什么都不做。
   void endSession(int userId) {
     UnsentMessages.clear();
+    ChatDrafts.clear();
     if (_userId != userId) return;
     _userId = null;
     _cachedKeyPair = null;
@@ -304,6 +306,7 @@ class SignalProtocolService {
     required int userId,
     required String deviceId,
   }) async {
+    if (_storageUserId != userId) ChatDrafts.clear();
     _userId = _storageUserId = userId;
     _cachedKeyPair = null;
     contactKeys.clearMemoryCache();

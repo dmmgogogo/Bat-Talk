@@ -25,6 +25,7 @@ import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/update_tile.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -288,6 +289,53 @@ void main() {
       await (FontLoader(family)..addFont(Future.value(bytes))).load();
     }
   }
+
+  testWidgets('左栏 280 到 460 宽：注册时间、最后登录完整显示，字号不变', (tester) async {
+    await tester.runAsync(loadLatinFont);
+    await tester.runAsync(() => SignalProtocolService()
+        .initialize(userId: 1, deviceId: AppConfig.defaultDeviceId));
+    DesktopLayout.debugOverride = true;
+    addTearDown(() => DesktopLayout.debugOverride = null);
+    final date = RegExp(r'^\d{4}-\d\d-\d\d \d\d:\d\d$');
+    for (final skin in [
+      AppSkin.classicBlueTheme(),
+      AppSkin.modernBusinessLightTheme(),
+    ]) {
+      for (final lang in ['zh', 'en', 'ja']) {
+        for (final width in [280.0, 340.0, 460.0]) {
+          await tester.runAsync(
+              () => Hive.box(AppConfig.settingsBox).put('app_language', lang));
+          tester.view.physicalSize = Size(width, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              userProfileProvider.overrideWith((ref) => _Profile())
+            ],
+            child: MaterialApp(theme: skin, home: const ProfileScreen()),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+          final dates = find.byWidgetPredicate(
+              (w) => w is Text && date.hasMatch(w.data ?? ''));
+          expect(dates, findsNWidgets(2), reason: '$lang $width');
+          for (final e in dates.evaluate()) {
+            final p = tester.renderObject<RenderParagraph>(find.descendant(
+                of: find.byWidget(e.widget), matching: find.byType(RichText)));
+            expect(p.didExceedMaxLines, isFalse, reason: '$lang $width');
+            expect(p.size.width,
+                greaterThanOrEqualTo(p.getMaxIntrinsicWidth(double.infinity)),
+                reason: '$lang $width：要在一行里显示完整');
+            expect(p.text.style!.fontSize, greaterThanOrEqualTo(13));
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+  }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
 
   // 平台设为 macOS：滚动条、控件密度都按桌面的来
   testWidgets('左栏 280 到 460 宽：设置类页面三种语言都没有溢出', (tester) async {

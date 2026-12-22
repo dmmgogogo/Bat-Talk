@@ -17,6 +17,7 @@ import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/draft_preview.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/swipe_action_row.dart';
 import '../../../providers/auth_provider.dart';
@@ -265,10 +266,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       subtitle: Row(
         children: [
           Expanded(
-            child: Text(
-              _groupSubtitle(group, text),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: DraftPreview(
+              target: DetailTarget.group(group.id),
+              preview: _groupSubtitle(group, text),
+              text: text,
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -460,10 +461,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          _groupSubtitle(group, text),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: DraftPreview(
+                          target: DetailTarget.group(group.id),
+                          preview: _groupSubtitle(group, text),
+                          text: text,
                           style: TextStyle(
                             fontSize: 13,
                             height: 1.5,

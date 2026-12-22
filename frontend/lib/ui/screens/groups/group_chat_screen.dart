@@ -17,6 +17,7 @@ import '../../../platform/desktop_caps.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart'
     show messageServiceProvider, syncCoordinatorProvider;
+import '../../../services/chat_drafts.dart';
 import '../../../services/auth_service.dart';
 import '../../../services/e2ee/e2ee_exceptions.dart';
 import '../../../services/group_key_distributor.dart';
@@ -95,7 +96,7 @@ class GroupChatScreen extends ConsumerStatefulWidget {
 class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
-  late final _draft = ComposerDraft(_messageController);
+  late final ComposerDraft _draft;
   final ScrollController _scrollController = ScrollController();
   final SignalProtocolService _cryptoService = SignalProtocolService();
   final ImagePicker _imagePicker = ImagePicker();
@@ -154,6 +155,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     // 保持监听：autoDispose 的 provider 没人监听会重建，取到的就作废了
     ref.listenManual(groupListProvider, (_, __) {});
     _groupList = ref.read(groupListProvider.notifier);
+    _draft = ComposerDraft(
+        _messageController,
+        ChatDrafts.of(_cryptoService.currentUserId,
+            isGroup: true, id: widget.groupId));
     if (DesktopLayout.enabled) _focusNode.requestFocus();
     DesktopCommands.focusComposer.addListener(_focusComposer);
     _activeOwner = this;

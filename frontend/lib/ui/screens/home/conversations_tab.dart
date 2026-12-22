@@ -10,9 +10,11 @@ import '../../../models/friend_model.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
+import '../../../services/chat_drafts.dart';
 import '../../../services/chat_local_state.dart';
 import '../../../services/message_cache_service.dart';
 import '../../../services/message_service.dart';
+import '../../../services/signal_protocol_service.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../../utils/json_utils.dart';
 import '../chat/chat_screen.dart';
@@ -27,6 +29,7 @@ import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
+import '../../widgets/draft_preview.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/swipe_action_row.dart';
 import '../../widgets/unread_badge.dart';
@@ -458,6 +461,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     // 桌面右栏可能正开着这个会话
     final target = DetailTarget.chat(conversation.contactUserId);
     if (DesktopNav.current.value == target) DesktopNav.closeDetail();
+    ChatDrafts.of(SignalProtocolService().currentUserId,
+            isGroup: false, id: conversation.contactUserId)
+        .edit('');
     // 服务端已经删掉；下面的本机清理失败只记日志，不能再报「删除失败」
     if (mounted) {
       _showToast(text.t(
@@ -831,8 +837,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final seed =
-        '${conversation.contactUserId}-${conversation.contactUsername}';
+    final seed = _avatarSeed(conversation);
     return InkWell(
       onTap: () => _openConversation(conversation),
       onLongPress: () => _showConversationMenu(context, conversation, text),
@@ -889,10 +894,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          conversation.lastMessage,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: DraftPreview(
+                          target: DetailTarget.chat(conversation.contactUserId),
+                          preview: conversation.lastMessage,
+                          text: text,
                           style: TextStyle(
                             fontSize: 13,
                             height: 1.5,
@@ -1041,9 +1046,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       _preferredConversationName(conversation);
                   final hasAvatar = conversation.contactAvatar != null &&
                       conversation.contactAvatar!.trim().isNotEmpty;
-                  final avatarBg = AppSkin.avatarColorFromSeed(
-                    '${conversation.contactUserId}-${conversation.contactUsername}',
-                  );
+                  final avatarBg =
+                      AppSkin.avatarColorFromSeed(_avatarSeed(conversation));
                   if (sonar) {
                     return _swipeable(
                       conversation,
@@ -1120,10 +1124,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                             subtitle: Row(
                               children: [
                                 Expanded(
-                                  child: Text(
-                                    conversation.lastMessage,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: DraftPreview(
+                                    target: DetailTarget.chat(conversation.contactUserId),
+                                    preview: conversation.lastMessage,
+                                    text: text,
                                     style: theme.textTheme.bodyMedium?.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
@@ -1200,6 +1204,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 }
+
+/// 会话列表和搜索结果的头像按它取色，两处要一致。
+String _avatarSeed(Conversation conversation) =>
+    '${conversation.contactUserId}-${conversation.contactUsername}';
 
 class _ConversationSearchHit {
   final Conversation conversation;
@@ -1368,27 +1376,36 @@ class _ConversationSearchDelegate
               final displayName = _displayName(conversation);
               final hasAvatar = conversation.contactAvatar != null &&
                   conversation.contactAvatar!.trim().isNotEmpty;
-              final avatarBg = AppSkin.avatarColorFromSeed(
-                '${conversation.contactUserId}-${conversation.contactUsername}',
-              );
+              final avatarBg =
+                  AppSkin.avatarColorFromSeed(_avatarSeed(conversation));
               return ListTile(
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                leading: CircleAvatar(
-                  radius: 26,
-                  backgroundColor: hasAvatar ? null : avatarBg,
-                  backgroundImage: hasAvatar
-                      ? NetworkImage(conversation.contactAvatar!)
-                      : null,
-                  child: !hasAvatar
-                      ? Text(
-                          displayName.isNotEmpty
-                              ? displayName[0].toUpperCase()
-                              : 'U',
-                          style: AppSkin.avatarMonogramStyle(),
-                        )
-                      : null,
-                ),
+                // 声呐皮肤的列表行用渐变头像，色板和 CircleAvatar 的不同
+                leading: isSonarSkin(context)
+                    ? SkinAvatar(
+                        seed: _avatarSeed(conversation),
+                        label: displayName.isNotEmpty
+                            ? displayName[0].toUpperCase()
+                            : 'U',
+                        size: DesktopLayout.enabled ? 46 : 54,
+                        avatarUrl: conversation.contactAvatar,
+                      )
+                    : CircleAvatar(
+                        radius: 26,
+                        backgroundColor: hasAvatar ? null : avatarBg,
+                        backgroundImage: hasAvatar
+                            ? NetworkImage(conversation.contactAvatar!)
+                            : null,
+                        child: !hasAvatar
+                            ? Text(
+                                displayName.isNotEmpty
+                                    ? displayName[0].toUpperCase()
+                                    : 'U',
+                                style: AppSkin.avatarMonogramStyle(),
+                              )
+                            : null,
+                      ),
                 title: Text(
                   displayName,
                   style: theme.textTheme.titleMedium?.copyWith(
