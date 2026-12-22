@@ -14,6 +14,7 @@ import '../../../config/app_config.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/friend_provider.dart';
+import '../../../providers/chat_list_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/desktop_bridge.dart';
@@ -608,7 +609,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 统计群组总未读数：群列表里的，加上之后推来的，与列表上显示的一致
   void _updateGroupUnread() {
     final unread = {...ref.read(groupUnreadProvider)};
-    for (final g in ref.read(groupListProvider).valueOrNull ?? const <Group>[]) {
+    // 刷新途中和失败时列表还显示着上次的群，角标也照旧
+    for (final g
+        in ref.read(loadedGroupsProvider)?.values ?? const <Group>[]) {
       unread[g.id] = (unread[g.id] ?? 0) + (g.unreadCount ?? 0);
     }
     // 正开着的群当场就读了
@@ -720,7 +723,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     // 监听群组未读数变化
     ref.listen(groupUnreadProvider, (prev, next) => _updateGroupUnread());
-    ref.listen(groupListProvider, (prev, next) => _updateGroupUnread());
+    ref.listen(loadedGroupsProvider, (prev, next) => _updateGroupUnread());
     // 切换群静音后底栏角标立刻重算（静音的群不计入）
     ref.listen(groupMuteProvider, (prev, next) => _updateGroupUnread());
 
@@ -805,7 +808,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     icon: Icons.account_circle,
                     label: text.t('tab_contacts'),
                     badge: _friendRequestUnread),
-                SonarNavItem(icon: Icons.call, label: text.t('tab_calls')),
+                SonarNavItem(icon: Icons.call, label: text.t('calls_title')),
                 SonarNavItem(
                     icon: Icons.forum,
                     label: text.t('tab_chats'),
@@ -874,7 +877,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     NavigationDestination(
                       icon: const Icon(Icons.call_outlined),
                       selectedIcon: const Icon(Icons.call),
-                      label: text.t('tab_calls'),
+                      label: text.t('calls_title'),
                     ),
                     NavigationDestination(
                       icon: _badged(Icons.chat_bubble_outline, _chatUnread),

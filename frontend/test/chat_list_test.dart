@@ -17,8 +17,13 @@ import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -321,5 +326,45 @@ void main() {
     expect(DesktopNav.visibleOrder[DesktopTab.chats],
         [_fresh, _bob, _hike, _alice]);
     await close(tester);
+  });
+
+  testWidgets('左栏最窄 280 时底栏四个标签放得下，三种语言', (tester) async {
+    DesktopLayout.debugOverride = true;
+    tester.view.physicalSize = const Size(280, 200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 测试字体每个字都是方的，比真实字体宽得多
+    await tester.runAsync(() async {
+      final bytes =
+          File('/System/Library/Fonts/Supplemental/Arial Unicode.ttf')
+              .readAsBytesSync();
+      final loader = FontLoader('real')
+        ..addFont(Future.value(ByteData.sublistView(bytes)));
+      await loader.load();
+    });
+    final skin = AppSkin.classicBlueTheme();
+    for (final language in AppLanguage.values) {
+      final t = AppText(language).t;
+      final labels = [t('tab_contacts'), t('calls_title'), t('tab_chats'), t('settings')];
+      await tester.pumpWidget(MaterialApp(
+        theme: skin.copyWith(textTheme: skin.textTheme.apply(fontFamily: 'real')),
+        home: Scaffold(
+          bottomNavigationBar: SonarBottomNav(
+            currentIndex: 2,
+            onTap: (_) {},
+            items: [
+              for (final label in labels)
+                SonarNavItem(icon: Icons.call, label: label, badge: 120)
+            ],
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      for (final label in labels) {
+        final text = tester.renderObject<RenderParagraph>(
+            find.descendant(of: find.text(label), matching: find.byType(RichText)));
+        expect(text.didExceedMaxLines, isFalse, reason: '$label 被截断');
+      }
+    }
   });
 }

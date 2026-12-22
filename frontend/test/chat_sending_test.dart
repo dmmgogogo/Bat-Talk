@@ -159,6 +159,7 @@ class _Groups extends GroupService {
   List<Map<String, dynamic>> messages = [];
   Set<int> waiting = {};
   int statusCalls = 0, listLoads = 0;
+  bool listFails = false;
 
   /// 设置后，下一次查名单等它完成才返回（返回的是发出请求时的名单）
   Completer<void>? slowStatus;
@@ -184,6 +185,7 @@ class _Groups extends GroupService {
   @override
   Future<List<Group>> getUserGroups() async {
     listLoads++;
+    if (listFails) throw Exception('断网');
     return [_group(_gid), if (second) _group(_gid + 1)];
   }
 
@@ -1956,6 +1958,24 @@ void main() {
       expect(badges(), [1, 0, 1, 0]);
       await tester.runAsync(
           () => c.read(groupMuteProvider.notifier).toggle(_gid));
+
+      // 群列表刷新失败：列表还显示着上次的群，角标不能丢掉群的未读
+      groups.unread = 4;
+      await c.read(groupListProvider.notifier).refresh();
+      await settle(tester);
+      final before = badges()[2];
+      expect(before, greaterThanOrEqualTo(5));
+      groups.listFails = true;
+      await c.read(groupListProvider.notifier).refresh();
+      await settle(tester);
+      expect(badges()[2], before);
+      // 这时又来一条群消息，在原来的数上加
+      c.read(groupUnreadProvider.notifier).increment(_gid, messageId: 3);
+      await settle(tester);
+      expect(badges()[2], before + 1);
+      groups
+        ..listFails = false
+        ..unread = 0;
 
       await tester.tap(find.text('联系人').last);
       await settle(tester);

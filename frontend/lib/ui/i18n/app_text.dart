@@ -22,7 +22,6 @@ class AppText {
 
   static const Map<String, String> _en = {
     'tab_contacts': 'Contacts',
-    'tab_calls': 'Calls',
     'tab_chats': 'Chats',
     'calls_title': 'Calls',
     'calls_missed': 'Missed',
@@ -861,7 +860,6 @@ class AppText {
 
   static const Map<String, String> _ja = {
     'tab_contacts': '連絡先',
-    'tab_calls': '通話',
     'tab_chats': 'チャット',
     'calls_title': '通話',
     'calls_missed': '不在着信',
@@ -1606,7 +1604,6 @@ class AppText {
 
   static const Map<String, String> _zh = {
     'tab_contacts': '联系人',
-    'tab_calls': '通话',
     'tab_chats': '聊天',
     'calls_title': '通话',
     'calls_missed': '未接',
