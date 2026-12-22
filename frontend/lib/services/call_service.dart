@@ -599,6 +599,17 @@ class CallService {
       isOutgoing: call.isOutgoing,
       intent: intent,
       platform: _mediaPlatform,
+      // 多半在挂断之后才到，要记在这一通名下。只上报有没有停下，不带轨的编号
+      onDiagnostic: (event, payload) => _recordDiag(
+        callId: call.callId,
+        event: event,
+        stage: 'media',
+        important: true,
+        payload: {
+          if (payload.containsKey('stopped'))
+            'stopped': payload['stopped'] == true,
+        },
+      ),
     );
     _media = media;
     void mirror<T>(ValueListenable<T> from, ValueNotifier<T> to) {
@@ -2189,16 +2200,18 @@ class CallService {
     return DateTime.now().difference(startAt).inMilliseconds;
   }
 
+  /// [callId] 缺省是当前这通。
   void _recordDiag({
     required String event,
     required String stage,
     bool important = false,
     Map<String, dynamic>? payload,
+    String? callId,
   }) {
-    final callId = _callId;
-    if (callId == null || callId.isEmpty) return;
+    final id = callId ?? _callId;
+    if (id == null || id.isEmpty) return;
     _diagService.record(
-      callId: callId,
+      callId: id,
       event: event,
       stage: stage,
       important: important,
