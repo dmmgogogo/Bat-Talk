@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
@@ -78,6 +80,29 @@ enum CallVideoNotice {
 
   /// 拨的是视频，对方接听了但版本不支持，已转为语音。
   peerUnsupported,
+
+  /// 进后台或关窗口时自动关了摄像头，回来不自动打开。
+  cameraClosedOnHide,
+}
+
+/// 静音和外放的真实状态，见 [CallService.audioState]。
+@immutable
+class CallAudioState {
+  final bool muted;
+
+  /// 电脑没有听筒和外放之分，不用看。
+  final bool speakerOn;
+
+  const CallAudioState({this.muted = false, this.speakerOn = false});
+
+  @override
+  bool operator ==(Object other) =>
+      other is CallAudioState &&
+      other.muted == muted &&
+      other.speakerOn == speakerOn;
+
+  @override
+  int get hashCode => Object.hash(muted, speakerOn);
 }
 
 /// 建立连接的每一步最多等多久。Mac 上麦克风权限没有决定时，原生调用可能很久不返回。
@@ -247,11 +272,21 @@ class CallService {
   /// 有一台响铃的设备声明支持视频。
   bool _peerRangWithVideo = false;
 
+  /// 这通电话期间进过后台或关过窗口，不再自动打开预览。
+  bool _hiddenDuringCall = false;
+  AppLifecycleListener? _lifecycle;
+
   // 通话状态
   CallState _state = CallState.idle;
   int? _remoteUserId;
-  bool _isMuted = false;
-  bool _isSpeakerOn = false;
+  final ValueNotifier<CallAudioState> _audioState =
+      ValueNotifier(const CallAudioState());
+  bool get _isMuted => _audioState.value.muted;
+  set _isMuted(bool value) => _audioState.value =
+      CallAudioState(muted: value, speakerOn: _isSpeakerOn);
+  bool get _isSpeakerOn => _audioState.value.speakerOn;
+  set _isSpeakerOn(bool value) =>
+      _audioState.value = CallAudioState(muted: _isMuted, speakerOn: value);
   Timer? _ringTimer;
   Timer? _disconnectTimer;
   DateTime? _callStartTime;
@@ -262,6 +297,9 @@ class CallService {
   bool _wasConnected = false;
   bool _audioSessionActive = false;
   bool? _lastAppliedSpeakerState;
+
+  /// 切换外放依次执行，否则连按时最后生效的可能是前一次。
+  Future<void> _audioRoute = Future.value();
   final Map<String, int> _localCandidateTypeCounts = {};
   final Map<String, int> _remoteCandidateTypeCounts = {};
   bool _isOutgoing = false;
@@ -294,6 +332,11 @@ class CallService {
   ValueListenable<RTCVideoRenderer?> get remoteVideo => _remoteVideo;
   final ValueNotifier<RTCVideoRenderer?> _remoteVideo = ValueNotifier(null);
 
+  /// Mac 的设备菜单，[watchDevices] 之后才有内容。
+  ValueListenable<CallDevices> get devices => _devices;
+  final ValueNotifier<CallDevices> _devices =
+      ValueNotifier(const CallDevices());
+
   /// 关于视频的提示，null 是没有。会随通话进展出现和消失，结束时清空。
   ValueListenable<CallVideoNotice?> get videoNotice => _videoNotice;
   final ValueNotifier<CallVideoNotice?> _videoNotice = ValueNotifier(null);
@@ -306,6 +349,9 @@ class CallService {
 
   /// 当前通话状态
   CallState get state => _state;
+
+  /// 静音和外放。界面直接用它，不要自己记一份再翻转：拨出和接听后默认就是外放。
+  ValueListenable<CallAudioState> get audioState => _audioState;
 
   /// 是否静音
   bool get isMuted => _isMuted;
@@ -517,6 +563,10 @@ class CallService {
     // 上一通刚挂断时摄像头可能还没放开
     await _mediaCleanup;
     if (_call != call) return;
+    if (_hiddenDuringCall) {
+      _videoNotice.value = CallVideoNotice.cameraClosedOnHide;
+      return;
+    }
     final result = await media.setCameraEnabled(true);
     if (_call != call) return;
     if (result == CallCameraResult.permissionDenied ||
@@ -552,6 +602,18 @@ class CallService {
     mirror(media.state, _videoState);
     mirror(media.localView, _localVideo);
     mirror(media.remoteView, _remoteVideo);
+    mirror(media.devices, _devices);
+    // 只在能开视频的通话里监听。权限框弹出时是 inactive，不算进后台。
+    // 电脑上窗口被别的应用挡住也会报 hidden，不能用，关窗口时由外面调用
+    if (media.encrypted && !_mediaPlatform.isDesktop) {
+      _lifecycle = AppLifecycleListener(onStateChange: (state) {
+        if (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached) {
+          closeCameraOnHide();
+        }
+      });
+    }
     return media;
   }
 
@@ -559,6 +621,9 @@ class CallService {
   void _closeMedia(RTCPeerConnection? pc) {
     final media = _media;
     _media = null;
+    _lifecycle?.dispose();
+    _lifecycle = null;
+    _devices.value = const CallDevices();
     _videoNotice.value = null;
     _videoState.value = CallVideoState.none;
     _localVideo.value = null;
@@ -591,6 +656,7 @@ class CallService {
     _isOutgoing = call.isOutgoing;
     _wasConnected = false;
     _peerRangWithVideo = false;
+    _hiddenDuringCall = false;
     _localCandidateTypeCounts.clear();
     _remoteCandidateTypeCounts.clear();
     _security.value = CallSecurity(
@@ -715,7 +781,8 @@ class CallService {
 
     final mic = _localStream = stream;
     mic.getAudioTracks().forEach((track) {
-      track.enabled = true;
+      // 等麦克风期间可能已经按了静音
+      track.enabled = !_isMuted;
       pc.addTrack(track, mic);
       _logger.i(
           '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
@@ -1116,8 +1183,56 @@ class CallService {
     }
   }
 
+  /// 开关本机摄像头。只能由用户的操作触发，信令和对方的消息都不能调用。
+  ///
+  /// 打开要等 [videoState] 的 availability 为可用；拨视频还没接通时也可以，只在本机预览。
+  /// 失败的原因在返回值里，通话不受影响。连按时只认最后一次。
+  Future<CallCameraResult> setCameraEnabled(bool enabled) async {
+    final media = _media;
+    if (media == null) return CallCameraResult.unavailable;
+    final result = await media.setCameraEnabled(enabled);
+    if (enabled && result == CallCameraResult.ok && _media == media) {
+      _clearVideoNotice(const {
+        CallVideoNotice.cameraDenied,
+        CallVideoNotice.cameraFailed,
+        CallVideoNotice.cameraClosedOnHide,
+      });
+    }
+    return result;
+  }
+
+  /// 翻转前后摄像头（手机）。
+  Future<CallCameraResult> switchCamera() async =>
+      await _media?.switchCamera() ?? CallCameraResult.unavailable;
+
+  /// 看不到通话界面了：关掉摄像头并告诉对方，回来不自动打开，通话继续。
+  /// 手机进后台时自动调用；Mac 关窗口时由窗口那边调用。
+  void closeCameraOnHide() {
+    final media = _media;
+    if (media == null || !media.encrypted) return;
+    _hiddenDuringCall = true;
+    if (media.state.value.localCamera == CallCameraState.off) return;
+    _videoNotice.value = CallVideoNotice.cameraClosedOnHide;
+    unawaited(media.setCameraEnabled(false));
+  }
+
+  /// 开始列出设备并跟踪插拔，打开设备菜单时调用，可以重复调用。手机上什么都不做。
+  Future<void> watchDevices() async => _media?.watchDevices();
+
+  /// 换麦克风、扬声器（Mac），返回是否成功。
+  Future<bool> selectMicrophone(String deviceId) async =>
+      await _media?.selectMicrophone(deviceId) ?? false;
+
+  Future<bool> selectSpeaker(String deviceId) async =>
+      await _media?.selectSpeaker(deviceId) ?? false;
+
+  /// 换摄像头（Mac）。摄像头关着时只记下，下次打开生效。
+  Future<CallCameraResult> selectCamera(String deviceId) async =>
+      await _media?.selectCamera(deviceId) ?? CallCameraResult.unavailable;
+
   /// 切换静音
   void toggleMute() {
+    if (_call == null) return;
     _isMuted = !_isMuted;
     _localStream?.getAudioTracks().forEach((track) {
       track.enabled = !_isMuted;
@@ -1127,6 +1242,7 @@ class CallService {
 
   /// 切换扬声器
   void toggleSpeaker() {
+    if (_call == null) return;
     _isSpeakerOn = !_isSpeakerOn;
     _applyAudioRoute();
     _logger.i('扬声器: $_isSpeakerOn');
@@ -1775,15 +1891,25 @@ class CallService {
     }
   }
 
-  Future<void> _applyAudioRoute({bool force = false}) async {
-    if (!force && _lastAppliedSpeakerState == _isSpeakerOn) return;
-    try {
-      await Helper.setSpeakerphoneOn(_isSpeakerOn);
-      _lastAppliedSpeakerState = _isSpeakerOn;
-      _logger.i('[Call] audio route speaker=$_isSpeakerOn');
-    } catch (e) {
-      _logger.w('[Call] 设置音频路由失败: $e');
-    }
+  Future<void> _applyAudioRoute({bool force = false}) {
+    final call = _call;
+    return _audioRoute = _audioRoute.then((_) async {
+      if (call == null || _call != call) return;
+      final speaker = _isSpeakerOn;
+      if (!force && _lastAppliedSpeakerState == speaker) return;
+      try {
+        await Helper.setSpeakerphoneOn(speaker);
+        if (_call == call) _lastAppliedSpeakerState = speaker;
+        _logger.i('[Call] audio route speaker=$speaker');
+      } catch (e) {
+        _logger.w('[Call] 设置音频路由失败: $e');
+        // 没切成就退回实际的状态，除非用户又按了一次
+        final actual = _lastAppliedSpeakerState;
+        if (_call == call && _isSpeakerOn == speaker && actual != null) {
+          _isSpeakerOn = actual;
+        }
+      }
+    });
   }
 
   Future<void> _onCallConnected(CallSignaling call) async {
@@ -1950,6 +2076,7 @@ class CallService {
     _isMuted = false;
     _isSpeakerOn = false;
     _lastAppliedSpeakerState = null;
+    _audioRoute = Future.value();
     _state = CallState.idle;
     _stateController.add(CallStateEvent(
       state: CallState.ended,

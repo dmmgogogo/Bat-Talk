@@ -14,6 +14,7 @@ import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:hive/hive.dart';
@@ -363,6 +364,247 @@ void main() {
       expect(alice.events.map((e) => e.state),
           isNot(contains(CallState.connected)));
       alice.expectReleased();
+    });
+  });
+
+  group('A5d 通话中控制', () {
+    void lifecycle(List<AppLifecycleState> states) {
+      for (final s in states) {
+        TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    tearDown(() =>
+        lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]));
+
+    test('被叫开关摄像头：对方跟着变，关掉时先通知再卸轨再停', () async {
+      await callThrough();
+      expect(await bob.call.setCameraEnabled(true),
+          CallCameraResult.unavailable);
+      await openControl();
+      expect(await bob.call.setCameraEnabled(true), CallCameraResult.ok);
+      await settle();
+      expect(bob.video.localCamera, CallCameraState.on);
+      expect(alice.video.remoteCamera, isTrue);
+      bob.log.clear();
+      expect(await bob.call.setCameraEnabled(false), CallCameraResult.ok);
+      await settle();
+      expect(bob.log, [
+        'send {"t":"cam","on":false,"n":2}',
+        'replace null',
+        'stop cam1-track',
+        'dispose cam1',
+      ]);
+      expect(alice.video.remoteCamera, isFalse);
+    });
+
+    test('语音来电（密文）里也能开视频，记录标成视频', () async {
+      // 用密文拨语音
+      alice.call.dispose();
+      alice = VideoPhone(server, aliceId, alice.signal, enc.sdpA,
+          encrypted: true);
+      await callThrough(video: false);
+      await openControl();
+      expect(await bob.call.setCameraEnabled(true), CallCameraResult.ok);
+      await settle();
+      bob.call.hangup();
+      await settle();
+      expect(alice.ended.isVideoCall, isTrue);
+      expect(bob.ended.isVideoCall, isTrue);
+    });
+
+    test('明文通话和没有通话时开不了，不碰摄像头', () async {
+      expect(await alice.call.setCameraEnabled(true),
+          CallCameraResult.unavailable);
+      await callThrough(video: false);
+      expect(await alice.call.setCameraEnabled(true),
+          CallCameraResult.unavailable);
+      expect(await alice.call.switchCamera(), CallCameraResult.unavailable);
+      expect(alice.platform.constraints, isEmpty);
+    });
+
+    test('快速连按：只认最后一次，不留开着的摄像头', () async {
+      await callThrough();
+      await openControl();
+      await Future.wait([
+        for (final on in [true, false, true, true, false, true, false])
+          bob.call.setCameraEnabled(on)
+      ]);
+      await settle();
+      expect(bob.video.localCamera, CallCameraState.off);
+      expect(bob.platform.running, 0);
+      expect(alice.video.remoteCamera, isFalse);
+      await Future.wait(
+          [for (final on in [true, false, true]) bob.call.setCameraEnabled(on)]);
+      await settle();
+      expect(bob.video.localCamera, CallCameraState.on);
+      expect(bob.platform.running, 1);
+      expect(alice.video.remoteCamera, isTrue);
+    });
+
+    test('对方的任何消息都打不开本机摄像头', () async {
+      await callThrough();
+      await openControl();
+      final channel = bob.pc;
+      final toBob = (alice.pc.created! as LinkedChannel).peer!;
+      for (final text in [
+        '{"t":"cam","on":true,"n":50}',
+        '{"t":"cam","on":true,"n":51,"to":"you"}',
+        '{"t":"open","on":true,"n":52}',
+        '{"t":"req","on":true,"n":53}',
+        'x' * 5000,
+      ]) {
+        toBob.receive(text);
+      }
+      // 信令也一样
+      for (final type in ['call_ringing', 'call_answer', 'call_ice']) {
+        server.deliver(WsMessage(
+            type: type,
+            fromUserId: aliceId,
+            toUserId: bobId,
+            ciphertext: '{"video":true}',
+            metadata: {'video': 1},
+            timestamp: 0));
+      }
+      await settle();
+      expect(channel.closed, isFalse);
+      expect(bob.video.localCamera, CallCameraState.off);
+      expect(bob.platform.constraints, isEmpty);
+    });
+
+    test('通话中摄像头被拒：返回原因，通话继续', () async {
+      await callThrough();
+      await openControl();
+      bob.platform.cameraError = 'NotAllowedError';
+      expect(await bob.call.setCameraEnabled(true),
+          CallCameraResult.permissionDenied);
+      expect(bob.video.localCamera, CallCameraState.off);
+      expect(bob.call.state, CallState.connected);
+    });
+
+    test('进后台：关摄像头并通知对方，回前台不自动打开；自己再开提示消失', () async {
+      await callThrough();
+      await openControl();
+      // 权限框、控制中心
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await settle();
+      expect(alice.video.localCamera, CallCameraState.on);
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+      await settle();
+      expect(alice.platform.running, 0);
+      expect(bob.video.remoteCamera, isFalse);
+      expect(alice.call.videoNotice.value, CallVideoNotice.cameraClosedOnHide);
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await settle();
+      expect(alice.video.localCamera, CallCameraState.off);
+      expect(alice.call.state, CallState.connected);
+      expect(await alice.call.setCameraEnabled(true), CallCameraResult.ok);
+      expect(alice.call.videoNotice.value, isNull);
+    });
+
+    test('拨视频准备期间进后台：预览不会在后台打开，照常拨视频', () async {
+      final key = Completer<String>();
+      keys.onCurrent =
+          (id) => id == bobId ? key.future : Future.value(keys.current[id]);
+      unawaited(alice.call.makeCall(bobId, video: true));
+      await settle();
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+      key.complete(bobPerson.key.base64);
+      await settle();
+      expect(alice.platform.constraints, isEmpty);
+      expect(bob.video.intent, CallMedia.video);
+    });
+
+    test('Mac：窗口被挡住不关摄像头，关窗口时外面调用才关', () async {
+      alice.platform.desktop = true;
+      await callThrough();
+      await openControl();
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+      await settle();
+      expect(alice.video.localCamera, CallCameraState.on);
+      alice.call.closeCameraOnHide();
+      await settle();
+      expect(alice.platform.running, 0);
+      expect(bob.video.remoteCamera, isFalse);
+    });
+
+    test('Mac 设备：能列出、能选，下一通清空', () async {
+      alice.platform.desktop = true;
+      alice.platform.devices = [
+        MediaDeviceInfo(deviceId: 'm1', label: '麦克风', kind: 'audioinput'),
+      ];
+      await callThrough();
+      await alice.call.watchDevices();
+      expect(alice.call.devices.value.microphones, hasLength(1));
+      expect(await alice.call.selectMicrophone('m1'), isTrue);
+      expect(alice.call.devices.value.microphoneId, 'm1');
+      alice.call.hangup();
+      expect(alice.call.devices.value.microphones, isEmpty);
+      expect(alice.platform.deviceChanged, isNull);
+      expect(await alice.call.selectMicrophone('m1'), isFalse);
+    });
+
+    test('静音、外放是真实状态：等麦克风时按的静音有效，拨出默认外放，结束复位', () async {
+      final states = <CallAudioState>[];
+      alice.call.audioState
+          .addListener(() => states.add(alice.call.audioState.value));
+      alice.call.toggleMute(); // 没有通话时不起作用
+      expect(alice.call.isMuted, isFalse);
+      final gate = alice.hold('mic');
+      unawaited(alice.call.makeCall(bobId));
+      await settle();
+      expect(states.last, const CallAudioState(speakerOn: true));
+      alice.call.toggleMute();
+      gate.complete();
+      await settle();
+      expect(alice.mics.single.track.enabled, isFalse);
+      expect(states.last, const CallAudioState(muted: true, speakerOn: true));
+      alice.call.toggleMute();
+      expect(alice.mics.single.track.enabled, isTrue);
+      alice.call.hangup();
+      expect(states.last, const CallAudioState());
+    });
+
+    test('外放：连按时实际结果和显示一致；切换失败退回原来的', () async {
+      await callThrough(video: false);
+      final applied = <bool>[];
+      final gates = <Completer<void>>[];
+      var fail = false;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('FlutterWebRTC.Method');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'enableSpeakerphone') return null;
+        if (fail) throw PlatformException(code: 'x');
+        final enable = (call.arguments as Map)['enable'] as bool;
+        final gate = Completer<void>();
+        gates.add(gate);
+        await gate.future;
+        applied.add(enable);
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(channel, (_) async => null));
+      Future<void> release() async {
+        while (gates.any((g) => !g.isCompleted)) {
+          gates.firstWhere((g) => !g.isCompleted).complete();
+          await settle();
+        }
+      }
+
+      expect(alice.call.isSpeakerOn, isTrue);
+      alice.call.toggleSpeaker();
+      await settle();
+      alice.call.toggleSpeaker();
+      await settle();
+      await release();
+      expect(alice.call.isSpeakerOn, isTrue);
+      expect(applied.last, isTrue);
+      fail = true;
+      alice.call.toggleSpeaker();
+      expect(alice.call.isSpeakerOn, isFalse);
+      await settle();
+      expect(alice.call.isSpeakerOn, isTrue);
     });
   });
 
