@@ -578,6 +578,7 @@ class AppText {
     'safety_read_only':
         "The key on this phone is not your account's current key, so the safety number is not shown and contacts can't be verified here.",
     'safety_recheck': 'Check again',
+    'contact_key_unavailable': "Couldn't get this contact's encryption key",
     'safety_changed_body':
         "{name}'s encryption key changed. This happens when they reset their identity on a new phone, but it can also mean someone is intercepting your chat. Ask {name} through another channel, and compare the number below before you confirm.",
     'safety_unreadable_body':
@@ -1239,6 +1240,7 @@ class AppText {
     'safety_verified_body': '{name}さんの鍵は検証済みです。',
     'safety_read_only': 'この端末の鍵はアカウントの現在の鍵ではないため、安全コードを表示できず、連絡先の検証もできません。',
     'safety_recheck': 'もう一度照合',
+    'contact_key_unavailable': '相手の暗号鍵を取得できません',
     'safety_changed_body':
         '{name}さんの暗号鍵が変わりました。相手が新しい端末で暗号化IDをリセットした場合に起こりますが、通信が傍受されている可能性もあります。別の方法で相手に確認し、下の新しいコードを照合してから確認してください。',
     'safety_unreadable_body':
@@ -1915,6 +1917,7 @@ class AppText {
     'safety_verified_body': '你已验证过 {name} 的密钥。',
     'safety_read_only': '本机的密钥不是你账号当前使用的密钥，所以不显示安全码，也不能在这里验证联系人。',
     'safety_recheck': '重新核对',
+    'contact_key_unavailable': '查不到对方的加密密钥',
     'safety_changed_body':
         '{name} 的加密密钥变了。对方换手机重置身份会这样，但也可能是有人在截取你们的聊天。请先通过其他渠道问对方，并核对下面的新安全码，再确认。',
     'safety_unreadable_body': '本机保存的 {name} 的密钥记录已损坏，所以暂停发送。可以重新获取密钥，核对后再确认。',

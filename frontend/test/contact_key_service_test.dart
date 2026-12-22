@@ -528,6 +528,22 @@ void main() {
       await expectLater(encrypt(), changed);
     });
 
+    test('本机重置身份后，没换过钥的联系人不误报成已变更；没重置过的照样比对', () async {
+      await seedFingerprint(bob);
+      await signal.archiveIdentityKey(userId: uid);
+      await signal.generateIdentityKey(
+          userId: uid, expectedFingerprint: '', reset: false);
+      await encrypt();
+      expect((stored().current, stored().pending), (bob.key, null));
+
+      // 又恢复成算出缓存的那把钥：缓存重新有效
+      await keys.delete(recordKey(uid, bobId));
+      await signal.archiveIdentityKey(userId: uid);
+      await signal.restoreArchivedIdentityKey(userId: uid, fingerprint: me.fp);
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+    });
+
     test('本机身份钥真的换掉时，旧缓存清掉', () async {
       await seedLegacy(bob);
       await signal.archiveIdentityKey(userId: uid);

@@ -6,6 +6,7 @@ import 'i18n/app_text.dart';
 /// 发送、分发失败提示里的原因。公钥相关的给出能看懂的说明，其他原样返回。
 String sendErrorText(Object error, AppText text) => switch (error) {
       IdentityKeyChangedException() => text.t('contact_key_changed_error'),
+      ContactKeyUnavailableException() => text.t('contact_key_unavailable'),
       E2eeException() => text.t('contact_key_unreadable_error'),
       ContactNotVerifiedException() => text.t('contact_unverified'),
       _ => error.toString(),

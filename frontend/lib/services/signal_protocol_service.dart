@@ -1342,6 +1342,7 @@ class SignalProtocolService {
       final box = Hive.box(AppConfig.keysBox);
       final keyPairKey = '$_keyPrefix$_localKeyPairSuffix';
       final before = box.get(keyPairKey);
+      await _recordLegacyCacheOwner(box, before);
       try {
         await action(box, _keyPrefix);
       } finally {
@@ -1350,6 +1351,28 @@ class SignalProtocolService {
         identityMismatchNotifier.value = identityMismatch;
       }
     });
+  }
+
+  /// 改动身份钥之前，记下升级前的会话密钥缓存是用哪把钥算的（见
+  /// [ContactKeyService.legacyCacheOwnerKey]）。只记一次；没有缓存就不用记。
+  /// 本机没有钥或钥已损坏时记空串：不知道是哪把，以后不拿它比对。
+  Future<void> _recordLegacyCacheOwner(Box box, dynamic keyPair) async {
+    final ownerKey = ContactKeyService.legacyCacheOwnerKey(_keyPrefix);
+    if (box.get(ownerKey) != null) return;
+    final prefix = _keyPrefix;
+    if (!Hive.isBoxOpen(AppConfig.sessionsBox) ||
+        !Hive.box(AppConfig.sessionsBox)
+            .keys
+            .any((k) => k.toString().startsWith(prefix))) {
+      return;
+    }
+    var owner = '';
+    if (keyPair != null) {
+      try {
+        owner = _storedFingerprint(keyPair);
+      } catch (_) {}
+    }
+    await box.put(ownerKey, owner);
   }
 
   void _requireLocalFingerprint(String expected) {

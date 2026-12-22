@@ -23,6 +23,21 @@ class IdentityKeyUploadException implements Exception {
   String toString() => message;
 }
 
+/// 公钥记录同步接口返回的业务错误。
+class RecordSyncException implements Exception {
+  /// 与 backend/conf/error_code.go 一致
+  static const int codeIdentityConflict = 2304;
+  static const int codeVersionConflict = 2306;
+
+  final int? code;
+  final String message;
+
+  const RecordSyncException(this.code, this.message);
+
+  @override
+  String toString() => message;
+}
+
 /// 密钥管理服务（Signal Protocol 密钥）
 class KeyService {
   final ApiService _apiService = ApiService();
@@ -130,27 +145,6 @@ class KeyService {
     }
   }
 
-  /// 获取 PreKey Bundle（用于 X3DH 密钥协商）
-  Future<Map<String, dynamic>> getPreKeyBundle(int contactUserId,
-      {String? deviceId}) async {
-    try {
-      final response = await _apiService.get(
-        '/keys/prekey-bundle/$contactUserId',
-        queryParameters: deviceId != null ? {'device_id': deviceId} : null,
-      );
-
-      if (response.data['code'] == 200) {
-        _logger.i('获取 PreKey Bundle 成功: 用户 $contactUserId');
-        return response.data['data'];
-      } else {
-        throw Exception(response.data['msg'] ?? '获取失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('获取 PreKey Bundle 失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
   /// 按指纹查询身份密钥（支持历史密钥）
   Future<String> getIdentityKeyByFingerprint(
     int contactUserId, {
@@ -173,6 +167,70 @@ class KeyService {
       _logger.e('按指纹获取密钥失败', error: e);
       throw Exception(_handleError(e));
     }
+  }
+
+  /// 批量查联系人当前的身份公钥，一次最多 100 个，不消耗 PreKey。
+  /// 没有公钥的、与我没有关系的和我自己都不在结果里。
+  Future<Map<int, String>> lookupIdentityKeys(List<int> userIds) async {
+    try {
+      final response = await _apiService
+          .post('/keys/identity/lookup', data: {'user_ids': userIds});
+      if (response.data['code'] == 200) {
+        final keys = response.data['data']['keys'] as List;
+        return {
+          for (final item in keys)
+            (item['user_id'] as num).toInt(): item['identity_key'] as String,
+        };
+      } else {
+        throw Exception(response.data['msg'] ?? '获取失败');
+      }
+    } on DioException catch (e) {
+      _logger.e('查询身份公钥失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 获取同步的公钥记录。没有时 version 为 0，其余为空串。
+  Future<({int version, String identityFp, String blob})>
+      getRecordSync() async {
+    final data =
+        await _recordSyncData(() => _apiService.get('/keys/record-sync'));
+    return (
+      version: (data['version'] as num).toInt(),
+      identityFp: data['identity_fp'] as String,
+      blob: data['blob'] as String,
+    );
+  }
+
+  /// 上传同步的公钥记录。服务器当前版本不是 [baseVersion] 时抛
+  /// [RecordSyncException]，错误码为 [RecordSyncException.codeVersionConflict]。
+  Future<void> putRecordSync({
+    required int baseVersion,
+    required int version,
+    required String identityFp,
+    required String blob,
+  }) =>
+      _recordSyncData(() => _apiService.put('/keys/record-sync', data: {
+            'base_version': baseVersion,
+            'version': version,
+            'identity_fp': identityFp,
+            'blob': blob,
+          }));
+
+  Future<Map<String, dynamic>> _recordSyncData(
+      Future<Response> Function() request) async {
+    dynamic body;
+    try {
+      body = (await request()).data;
+    } on DioException catch (e) {
+      body = e.response?.data;
+      if (body is! Map) throw Exception(_handleError(e));
+    }
+    if (body['code'] != 200) {
+      throw RecordSyncException(
+          (body['code'] as num?)?.toInt(), body['msg']?.toString() ?? '');
+    }
+    return Map<String, dynamic>.from(body['data'] as Map);
   }
 
   /// 查询密钥状态

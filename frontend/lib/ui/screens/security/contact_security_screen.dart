@@ -298,7 +298,9 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
       ContactKeyStatus.changed => (
           Icons.gpp_maybe_outlined,
           colors.error,
-          'safety_changed_body'
+          shown.state.conflictsWithOtherDevice
+              ? 'md_record_conflict'
+              : 'safety_changed_body'
         ),
       ContactKeyStatus.unreadable => (
           Icons.gpp_bad_outlined,

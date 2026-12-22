@@ -82,12 +82,21 @@ class IdentityKeyRecord {
   /// 用户确认变更或重新核对安全码后清除。
   final bool changeSeen;
 
+  /// 用户确认换钥的次数，跨设备合并时用。升级前的记录没有这个字段，按 0。
+  final int gen;
+
+  /// 本账号另一台设备记录的公钥，与 [current] 冲突、还没处理。只存本机，不同步。
+  /// 不为 null 时一定有 [pending]：服务器把钥换回 [current] 也不能解除，要用户确认。
+  final IdentityPublicKey? syncConflict;
+
   IdentityKeyRecord._({
     required this.current,
     List<IdentityPublicKey> history = const [],
     this.pending,
     IdentityPublicKey? verifiedKey,
     this.changeSeen = false,
+    this.gen = 0,
+    this.syncConflict,
   })  : history = List.unmodifiable(history),
         _verifiedKey = verifiedKey;
 
@@ -111,6 +120,8 @@ class IdentityKeyRecord {
         'pending': pending?.base64,
         'verified': _verifiedKey?.base64,
         'change_seen': changeSeen,
+        'gen': gen,
+        if (syncConflict != null) 'sync_conflict': syncConflict!.base64,
       });
 
   /// 内容不合法或自相矛盾抛 [E2eeMalformedException]。
@@ -125,11 +136,14 @@ class IdentityKeyRecord {
     final current = read('current');
     final pending = read('pending');
     final verifiedKey = read('verified');
+    final syncConflict = read('sync_conflict');
     final history =
         json.stringList('history').map(IdentityPublicKey.fromBase64).toList();
     if ((current == null && (pending == null || history.isNotEmpty)) ||
         (current != null && current == pending) ||
         (verifiedKey != null && verifiedKey != current) ||
+        (syncConflict != null &&
+            (pending == null || current == null || syncConflict == current)) ||
         history.contains(current) ||
         history.toSet().length != history.length) {
       throw const E2eeMalformedException('公钥记录自相矛盾');
@@ -140,8 +154,88 @@ class IdentityKeyRecord {
       pending: pending,
       verifiedKey: verifiedKey,
       changeSeen: json.boolean('change_seen'),
+      gen: json.uint32OrNull('gen') ?? 0,
+      syncConflict: syncConflict,
     );
   }
+
+  /// 要同步给其他设备的部分。还没有接受过任何公钥时为 null。
+  SyncedIdentityRecord? get synced {
+    final key = current;
+    return key == null
+        ? null
+        : SyncedIdentityRecord(
+            current: key, history: history, verified: verified, gen: gen);
+  }
+
+  /// 采用合并结果 [merged]，解除冲突。[local] 是合并前的本机记录，没有时为 null。
+  ///
+  /// 从服务器看到、还没确认的变更保留；另一台设备已经确认过的那把除外。
+  factory IdentityKeyRecord.merged(
+      IdentityKeyRecord? local, SyncedIdentityRecord merged) {
+    final key = merged.current;
+    final keep = local?.pending != null &&
+        local!.pending != key &&
+        local.pending != local.syncConflict;
+    return IdentityKeyRecord._(
+      current: key,
+      history: merged.history,
+      pending: keep ? local.pending : null,
+      verifiedKey: merged.verified ? key : null,
+      changeSeen: keep || (local?.current == key && local!.changeSeen),
+      gen: merged.gen,
+    );
+  }
+
+  /// 另一台设备记录了不同的公钥 [other]：当前钥不变，等用户确认。
+  IdentityKeyRecord withSyncConflict(IdentityPublicKey other) =>
+      IdentityKeyRecord._(
+        current: current,
+        history: history,
+        pending: other,
+        verifiedKey: _verifiedKey,
+        changeSeen: true,
+        gen: gen,
+        syncConflict: other,
+      );
+}
+
+/// 公钥记录里跨设备同步的部分（docs/multi-device-implementation.md 5.2）。
+/// 编解码和合并在 identity_record_sync_codec.dart。
+class SyncedIdentityRecord {
+  final IdentityPublicKey current;
+  final List<IdentityPublicKey> history;
+
+  /// [current] 是否已核对安全码。
+  final bool verified;
+  final int gen;
+
+  /// [history] 含 [current] 或有重复时抛 [E2eeMalformedException]。
+  SyncedIdentityRecord({
+    required this.current,
+    List<IdentityPublicKey> history = const [],
+    this.verified = false,
+    this.gen = 0,
+  }) : history = List.unmodifiable(history) {
+    if (history.contains(current) ||
+        history.toSet().length != history.length) {
+      throw const E2eeMalformedException('同步的公钥记录自相矛盾');
+    }
+  }
+
+  /// 历史按集合比较：顺序只影响试解的先后，不值得为它上传。
+  @override
+  bool operator ==(Object other) =>
+      other is SyncedIdentityRecord &&
+      other.current == current &&
+      other.verified == verified &&
+      other.gen == gen &&
+      other.history.length == history.length &&
+      other.history.toSet().containsAll(history);
+
+  @override
+  int get hashCode =>
+      Object.hash(current, verified, gen, Object.hashAllUnordered(history));
 }
 
 /// 处理一把从服务器看到的公钥，返回新记录和结果。
@@ -169,22 +263,29 @@ class IdentityKeyRecord {
   if (same && record.pending == null) {
     return (record, IdentityKeyObservation.unchanged);
   }
+  // 与另一台设备的冲突不由服务器解除：换回当前钥时仍要用户确认
+  final pending = same ? record.syncConflict : seen;
   return (
     IdentityKeyRecord._(
       current: record.current,
       history: record.history,
-      pending: same ? null : seen,
+      pending: pending,
       verifiedKey: record._verifiedKey,
       changeSeen: true,
+      gen: record.gen,
+      syncConflict: record.syncConflict,
     ),
-    same ? IdentityKeyObservation.restored : IdentityKeyObservation.changed,
+    pending == null
+        ? IdentityKeyObservation.restored
+        : IdentityKeyObservation.changed,
   );
 }
 
 /// 用户确认变更。[shownKey] 是界面上显示给用户的那把公钥，与 pending 不同就抛
 /// [IdentityKeyMismatchException]，记录不变。
 ///
-/// 旧钥进 history，新钥未验证。
+/// 旧钥进 history，新钥未验证，[IdentityKeyRecord.gen] 加一。与另一台设备的冲突一并
+/// 清除，还有冲突的话下次合并时会再标出来。
 IdentityKeyRecord confirmIdentityKeyChange(
   IdentityKeyRecord record, {
   required IdentityPublicKey shownKey,
@@ -201,6 +302,7 @@ IdentityKeyRecord confirmIdentityKeyChange(
         if (key != shownKey) key,
       if (old != null) old,
     ],
+    gen: record.gen + 1,
   );
 }
 
@@ -218,5 +320,6 @@ IdentityKeyRecord markIdentityKeyVerified(
     current: record.current,
     history: record.history,
     verifiedKey: verifiedKey,
+    gen: record.gen,
   );
 }
