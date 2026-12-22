@@ -421,7 +421,7 @@ func (c *GroupController) GetUserGroups() {
 // @Failure 2502 {object} map[string]interface{} "请让群成员邀请你进群"
 // @router /api/v1/groups/join [post]
 func (c *GroupController) JoinGroup() {
-	c.Error(conf.GROUP_PERMISSION_DENIED, "不能再凭邀请码加入，请让群成员邀请你进群")
+	c.Error(conf.GROUP_PERMISSION_DENIED, c.Tr("group.join_code_disabled"))
 }
 
 // LeaveGroup 退出群组
@@ -561,7 +561,7 @@ func (c *GroupController) GetGroupMembers() {
 }
 
 // notInvitableMessage 说明哪些人不能邀请。只写出邀请人自己好友列表里的人，其余的不透露名字
-func notInvitableMessage(inviterID int64, ids []int64, invitable map[int64]bool) string {
+func (c *GroupController) notInvitableMessage(inviterID int64, ids []int64, invitable map[int64]bool) string {
 	var names []string
 	for _, id := range ids {
 		if invitable[id] || !social.IsFriend(inviterID, id) {
@@ -576,9 +576,13 @@ func notInvitableMessage(inviterID int64, ids []int64, invitable map[int64]bool)
 		}
 	}
 	if len(names) == 0 {
-		return "只能邀请互为好友的人进群"
+		return c.Tr("group.invite_friends_only")
 	}
-	return "只能邀请互为好友的人进群，请去掉：" + strings.Join(names, "、")
+	sep := "、"
+	if c.Lang == "en" {
+		sep = ", "
+	}
+	return c.Tr("group.invite_friends_only_names", strings.Join(names, sep))
 }
 
 // InviteMember 邀请成员加入群组
@@ -611,7 +615,7 @@ func (c *GroupController) InviteMember() {
 	}
 
 	if !social.IsGroupMember(req.GroupID, userID) {
-		c.Error(conf.FORBIDDEN, "无权邀请成员")
+		c.Error(conf.FORBIDDEN, c.Tr("group.invite_not_member"))
 		return
 	}
 
@@ -639,15 +643,16 @@ func (c *GroupController) InviteMember() {
 	// 有一人不符合就整单拒绝：客户端按勾选的名单分发密钥，只加一部分会让它误报
 	invitable, err := social.GetInvitableFriends(userID, pendingIDs)
 	if err != nil {
-		c.Error(conf.SERVER_ERROR, "查询好友关系失败")
+		logs.Error("[GroupController] 查询可邀请的好友失败: user=%d, err=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, c.Tr("group.invite_failed"))
 		return
 	}
 	if len(invitable) < len(pendingIDs) {
-		c.Error(conf.GROUP_PERMISSION_DENIED, notInvitableMessage(userID, pendingIDs, invitable))
+		c.Error(conf.GROUP_PERMISSION_DENIED, c.notInvitableMessage(userID, pendingIDs, invitable))
 		return
 	}
 	if free := social.GroupMaxMembers - social.GetGroupMemberCount(req.GroupID); len(pendingIDs) > free {
-		c.Error(conf.GROUP_FULL, fmt.Sprintf("群成员最多 %d 人，还能加 %d 人", social.GroupMaxMembers, max(free, 0)))
+		c.Error(conf.GROUP_FULL, c.Tr("group.invite_full", social.GroupMaxMembers, max(free, 0)))
 		return
 	}
 
@@ -663,7 +668,7 @@ func (c *GroupController) InviteMember() {
 		addedUserIDs = append(addedUserIDs, inviteeID)
 	}
 	if len(pendingIDs) > 0 && successCount == 0 {
-		c.Error(conf.SERVER_ERROR, "邀请成员失败")
+		c.Error(conf.SERVER_ERROR, c.Tr("group.invite_failed"))
 		return
 	}
 

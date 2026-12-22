@@ -59,7 +59,7 @@ iOS 模拟器用 `localhost`、Android 模拟器用 `10.0.2.2`、真机用实际
 
 ## 测试登录
 
-手机号加密码，不走短信验证码，也不走 `/auth/register`：注册用 `POST /auth/verify-sms`，登录用 `POST /auth/login`。
+手机号加密码，不走短信验证码：注册用 `POST /auth/verify-sms`，登录用 `POST /auth/login`。
 
 ```bash
 # 登录示例

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	mrand "math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -86,8 +85,8 @@ func (c *AuthController) MathChallenge() {
 	}
 	req.PhoneNumber = normalizedPhone
 
-	// 按手机号限流（NAT-safe），须在手机号归一化之后
-	if !mathChallengeLimiter.Allow("math:phone:" + req.PhoneNumber) {
+	// 须在手机号归一化之后
+	if !mathChallengeLimiter.Allow("math:phone:" + req.PhoneNumber + "|" + rateLimitIP(c.Ctx.Request)) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return
 	}
@@ -104,109 +103,6 @@ func (c *AuthController) MathChallenge() {
 	c.Success(dto.MathChallengeResp{
 		Problem:   problem,
 		MathToken: mathToken,
-	})
-}
-
-// SendSMS 发送短信验证码
-// @Title 发送短信验证码
-// @Description 发送短信验证码到手机号
-// @Param body body dto.SendSMSReq true "请求参数"
-// @Success 200 {object} dto.SendSMSResp "成功响应"
-// @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2104 {object} map[string]interface{} "短信发送失败"
-// @router /api/v1/auth/send-sms [post]
-func (c *AuthController) SendSMS() {
-	var req dto.SendSMSReq
-	if err := c.ParseJson(&req); err != nil {
-		c.Error(conf.PARAMS_ERROR, "参数解析失败")
-		return
-	}
-	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
-	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
-	if err != nil {
-		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
-		return
-	}
-	req.PhoneNumber = normalizedPhone
-
-	// 固定验证码为 111111 (开发环境)
-	// TODO: 生产环境接入短信服务商后改为随机生成
-	code := "111111"
-	expiresAt := time.Now().Add(5 * time.Minute)
-
-	// 使用 Model 方法保存验证码
-	codeType := "register"
-	if req.CodeType != "" {
-		codeType = req.CodeType
-	}
-
-	smsCode, err := auth.CreateSMSCode(req.PhoneNumber, code, codeType, expiresAt)
-	if err != nil {
-		logs.Error("[SendSMS] Failed to save SMS code: %v", err)
-		c.Error(conf.SMS_SEND_FAILED)
-		return
-	}
-
-	// TODO: 接入短信服务商（阿里云、腾讯云等）
-	// 当前为开发环境，模拟发送成功
-	logs.Info("[SendSMS] 验证码已保存: phone=%s type=%s (Mock Success)", maskPhone(req.PhoneNumber), codeType)
-
-	c.Success(dto.SendSMSResp{
-		SMSID:     smsCode.ID,
-		ExpiresAt: expiresAt.Unix(),
-		Message:   fmt.Sprintf("验证码已发送，5分钟内有效。(开发环境验证码：%s)", code),
-	})
-}
-
-// Register 用户注册（第一步：发送验证码）
-// @Title 用户注册
-// @Description 发送短信验证码到手机号
-// @Param body body dto.RegisterReq true "请求参数"
-// @Success 200 {object} dto.RegisterResp "成功响应"
-// @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2104 {object} map[string]interface{} "短信发送失败"
-// @router /api/v1/auth/register [post]
-func (c *AuthController) Register() {
-	var req dto.RegisterReq
-	if err := c.ParseJson(&req); err != nil {
-		c.Error(conf.PARAMS_ERROR, "参数解析失败")
-		return
-	}
-	req.PhoneNumber = stripAllWhitespaces(req.PhoneNumber)
-	normalizedPhone, err := utils.NormalizeInternationalPhone(req.PhoneNumber)
-	if err != nil {
-		c.Error(conf.PARAMS_ERROR, "手机号格式错误（需8-15位数字）")
-		return
-	}
-	req.PhoneNumber = normalizedPhone
-
-	ip := rateLimitIP(c.Ctx.Request)
-	if !allowAuthByPhone(req.PhoneNumber, ip) || !allowRegisterByIP(ip) {
-		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
-		return
-	}
-
-	// 固定验证码为 111111 (开发环境)
-	// TODO: 生产环境接入短信服务商后改为随机生成
-	code := "111111"
-	expiresAt := time.Now().Add(5 * time.Minute)
-
-	// 使用 Model 方法保存验证码
-	smsCode, err := auth.CreateSMSCode(req.PhoneNumber, code, "register", expiresAt)
-	if err != nil {
-		logs.Error("[Register] Failed to save SMS code: %v", err)
-		c.Error(conf.SMS_SEND_FAILED)
-		return
-	}
-
-	// TODO: 接入短信服务商（阿里云、腾讯云等）
-	// 当前为开发环境，模拟发送成功
-	logs.Info("[Register] 验证码已保存: phone=%s (Mock Success)", maskPhone(req.PhoneNumber))
-
-	c.Success(dto.RegisterResp{
-		VerificationID: smsCode.ID,
-		ExpiresIn:      300, // 5 分钟
-		Message:        fmt.Sprintf("验证码已发送 (开发环境验证码：%s)", code),
 	})
 }
 
@@ -240,8 +136,7 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	ip := rateLimitIP(c.Ctx.Request)
-	if !allowAuthByPhone(req.PhoneNumber, ip) || !allowRegisterByIP(ip) {
+	if !allowRegister(req.PhoneNumber, rateLimitIP(c.Ctx.Request)) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return
 	}
@@ -274,17 +169,17 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	// 使用 Model 方法检查手机号是否已注册
-	_, err = auth.GetUserByPhoneNumber(req.PhoneNumber)
-	if err == nil {
-		c.Error(conf.PHONE_ALREADY_EXISTS)
-		return
-	}
-
-	// 使用 Model 方法检查用户名是否已占用
+	// 先查用户名、再查手机号：反过来的话，拿一个已被占用的用户名就能反复探测手机号有没有注册，
+	// 又不会真的建出账号。
 	_, err = auth.GetUserByUsername(req.Username)
 	if err == nil {
 		c.Error(conf.USERNAME_TAKEN)
+		return
+	}
+
+	_, err = auth.GetUserByPhoneNumber(req.PhoneNumber)
+	if err == nil {
+		c.Error(conf.PHONE_ALREADY_EXISTS)
 		return
 	}
 
@@ -382,17 +277,7 @@ func (c *AuthController) Login() {
 	}
 
 	ip := rateLimitIP(c.Ctx.Request)
-	if !allowAuthByPhone(req.PhoneNumber, ip) {
-		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
-		return
-	}
-
-	// IP 维度兜底限流。手机号桶（上一段）换个号就是新桶，攻击者轮换伪造手机号，
-	// 就能让每个请求都跑一次 bcrypt（约 50ms CPU，见下方"用户不存在"分支的时序补齐），
-	// 约 20-30 req/s 即可打满一台小 VPS。
-	// ⚠️ 必须放在"用户是否存在"分支之前、对所有请求一视同仁：
-	// 若只对"用户不存在"限流，限流的触发时机本身就成了新的枚举侧信道，防枚举等于白做。
-	if !allowAuthByIP(ip) {
+	if !allowAuthAttempt(req.PhoneNumber, ip) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return
 	}
@@ -425,7 +310,12 @@ func (c *AuthController) Login() {
 			c.Error(conf.PASSWORD_NOT_SET)
 			return
 		}
-		logs.Info("[Login] 老用户无密码登录（过渡期放行）: userID=%d", user.ID)
+		if !passwordlessLoginLimiter.Allow(ip) {
+			logs.Warn("[Login] 无密码登录过于频繁: userID=%d phone=%s ip=%s", user.ID, maskPhone(user.PhoneNumber), ip)
+			c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+			return
+		}
+		logs.Info("[Login] 老用户无密码登录（过渡期放行）: userID=%d phone=%s ip=%s", user.ID, maskPhone(user.PhoneNumber), ip)
 	} else {
 		// 请求未带 password 时不单独返回 PASSWORD_REQUIRED(2704)：那会让登录接口出现三种可区分的结果
 		// （2702=手机号未注册 / 2704=已注册且已设密码 / 200=已注册但未设密码），
@@ -824,6 +714,8 @@ func (c *AuthController) DeviceSession() {
 // @Failure 2702 {object} map[string]interface{} "当前密码错误"
 // @Failure 2703 {object} map[string]interface{} "新密码强度不足"
 // @Failure 2704 {object} map[string]interface{} "未提供密码"
+// @Failure 2705 {object} map[string]interface{} "密码刚被别处修改，本次没有写入"
+// @Failure 2105 {object} map[string]interface{} "操作过于频繁"
 // @router /api/v1/auth/password [post]
 func (c *AuthController) SetPassword() {
 	userID := c.GetCurrentUserID()
@@ -859,11 +751,17 @@ func (c *AuthController) SetPassword() {
 		return
 	}
 
+	ip := rateLimitIP(c.Ctx.Request)
 	// 已有密码 → 必须校验旧密码；未设密码（老用户首次设置）→ 忽略 old_password，凭 token 直接设置。
 	// 判断一律用 Go 侧 PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
 	if user.PasswordHash != "" {
 		if req.OldPassword == "" {
 			c.Error(conf.PASSWORD_REQUIRED)
+			return
+		}
+		// 与登录、重置身份共用限流桶，拿到 token 的人不能借这里绕过登录限流猜密码
+		if !allowAuthAttempt(user.PhoneNumber, ip) {
+			c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 			return
 		}
 		if !utils.VerifyPassword(user.PasswordHash, req.OldPassword) {
@@ -886,6 +784,14 @@ func (c *AuthController) SetPassword() {
 		return
 	}
 
+	// 放在新密码校验之后，填错不占次数
+	isFirst := user.PasswordHash == ""
+	if isFirst && !firstPasswordLimiter.Allow(ip) {
+		logs.Warn("[SetPassword] 首次设密码过于频繁: userID=%d phone=%s ip=%s", userID, maskPhone(user.PhoneNumber), ip)
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
+
 	newHash, err := utils.HashPassword(req.NewPassword)
 	if err != nil {
 		logs.Error("[SetPassword] 密码加密失败: userID=%d error=%v", userID, err)
@@ -893,12 +799,16 @@ func (c *AuthController) SetPassword() {
 		return
 	}
 
-	newTV, err := auth.SetUserPassword(userID, newHash)
+	newTV, err := auth.SetUserPassword(userID, user.PasswordHash, newHash)
 	if err != nil {
 		if errors.Is(err, auth.ErrTokenVersionCacheNotInvalidated) {
 			// 密码与 token_version 已落库，仅缓存没删掉：旧 token 的作废会延迟最多一个缓存 TTL。
 			// 此时不能当作失败——密码已经改了，回滚不了，且返回错误会让用户拿不到新 token。
 			logs.Warn("[SetPassword] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d", userID)
+		} else if errors.Is(err, auth.ErrPasswordChanged) {
+			logs.Warn("[SetPassword] 密码已被别处修改，本次未写入: userID=%d phone=%s ip=%s", userID, maskPhone(user.PhoneNumber), ip)
+			c.Error(conf.PASSWORD_CHANGED)
+			return
 		} else {
 			logs.Error("[SetPassword] 写入密码失败: userID=%d error=%v", userID, err)
 			c.Error(conf.SERVER_ERROR, "设置密码失败")
@@ -931,7 +841,11 @@ func (c *AuthController) SetPassword() {
 		return
 	}
 
-	logs.Info("[SetPassword] 密码设置成功: userID=%d tokenVersion=%d", userID, newTV)
+	if isFirst {
+		logs.Info("[SetPassword] 首次设密码成功: userID=%d phone=%s ip=%s tokenVersion=%d", userID, maskPhone(user.PhoneNumber), ip, newTV)
+	} else {
+		logs.Info("[SetPassword] 密码修改成功: userID=%d tokenVersion=%d", userID, newTV)
+	}
 	c.Success(dto.SetPasswordResp{
 		Token:        session.Token,
 		RefreshToken: session.RefreshToken,
@@ -1293,13 +1207,6 @@ func (c *AuthController) DeleteAccount() {
 	c.Success(map[string]interface{}{
 		"message": "账号已删除",
 	})
-}
-
-// generateSMSCode 生成6位数字验证码
-func generateSMSCode() string {
-	mrand.Seed(time.Now().UnixNano())
-	code := mrand.Intn(900000) + 100000
-	return fmt.Sprintf("%06d", code)
 }
 
 func iosProductAmount(productID string) (float64, bool) {
