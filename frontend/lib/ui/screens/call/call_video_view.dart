@@ -1,0 +1,997 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../../services/call_service.dart';
+import '../../../services/call_signaling.dart';
+import '../../i18n/app_text.dart';
+import '../../widgets/sonar/skin_avatar.dart';
+import 'call_security_view.dart';
+
+/// 这通电话现在能不能开视频。
+enum CallViewVideo {
+  /// 还不知道，等接通。
+  unknown,
+  available,
+
+  /// 控制通道还没打开，可能会恢复：按钮置灰。
+  temporarilyUnavailable,
+
+  /// 明文通话，或对方版本不支持：没有摄像头按钮。
+  unavailable,
+}
+
+enum CallViewCamera { off, starting, on }
+
+/// 通话界面要显示的内容，只读。由使用方从通话服务的状态映射过来。
+@immutable
+class CallViewState {
+  final int contactId;
+  final String contactName;
+  final String? contactAvatar;
+  final CallState callState;
+
+  /// 名字下面一行：「对方振铃中…」或通话时长。
+  final String statusText;
+  final CallSecurity security;
+  final CallViewVideo video;
+  final CallViewCamera localCamera;
+
+  /// 对方正在发送画面。为假时立刻换回头像，不留最后一帧。
+  final bool remoteCameraOn;
+  final bool isMuted;
+  final bool isSpeakerOn;
+  final bool isFullscreen;
+
+  /// 临时提示，例如「对方的版本可能不支持视频通话」。
+  final String? notice;
+
+  const CallViewState({
+    required this.contactId,
+    required this.contactName,
+    this.contactAvatar,
+    required this.callState,
+    required this.statusText,
+    this.security = const CallSecurity(CallSecurityPhase.none),
+    this.video = CallViewVideo.unavailable,
+    this.localCamera = CallViewCamera.off,
+    this.remoteCameraOn = false,
+    this.isMuted = false,
+    this.isSpeakerOn = false,
+    this.isFullscreen = false,
+    this.notice,
+  });
+
+  bool get _connected => callState == CallState.connected;
+  bool get _waiting =>
+      callState != CallState.connected && callState != CallState.ended;
+}
+
+/// 按钮的回调。为空的不显示，挂断除外。
+@immutable
+class CallViewActions {
+  final VoidCallback onHangup;
+  final VoidCallback? onToggleMute;
+  final VoidCallback? onToggleCamera;
+  final VoidCallback? onFlipCamera;
+  final VoidCallback? onToggleSpeaker;
+
+  /// 参数是按钮自己的 context，用来把设备菜单摆在按钮旁边。
+  final ValueChanged<BuildContext>? onDevices;
+  final VoidCallback? onToggleFullscreen;
+  final VoidCallback? onCollapse;
+
+  /// 来电时才用。
+  final VoidCallback? onAccept;
+  final VoidCallback? onReject;
+
+  const CallViewActions({
+    required this.onHangup,
+    this.onToggleMute,
+    this.onToggleCamera,
+    this.onFlipCamera,
+    this.onToggleSpeaker,
+    this.onDevices,
+    this.onToggleFullscreen,
+    this.onCollapse,
+    this.onAccept,
+    this.onReject,
+  });
+}
+
+const _shadow = [Shadow(color: Color(0x80000000), blurRadius: 8)];
+const _tabular = [FontFeature.tabularFigures()];
+
+/// 接通前偏紫，接通后偏蓝绿，和 Telegram 一样一眼看出接通了没有。
+List<Color> _background(CallViewState s) => s._connected
+    ? const [Color(0xFF1F9FB5), Color(0xFF2474C6), Color(0xFF2D55B8)]
+    : const [Color(0xFF3E7FDB), Color(0xFF5263CF), Color(0xFF7A52C0)];
+
+/// 一对一通话界面，语音和视频共用。铺满父组件，手机竖屏、横屏和电脑浮层都能放。
+///
+/// 有对方画面时画面铺满，几秒没有操作就收起文字和按钮，点一下或移动鼠标再出现。
+/// [remoteVideo]、[localVideo] 由使用方提供并自己铺满（含前置镜像），
+/// 只在对应的摄像头开着时才放进界面。
+class CallVideoView extends StatefulWidget {
+  final CallViewState state;
+  final CallViewActions actions;
+  final AppText text;
+  final Widget? remoteVideo;
+  final Widget? localVideo;
+
+  /// 语音通话接通后名字下面的音量波形。
+  final Widget? voiceWave;
+
+  const CallVideoView({
+    super.key,
+    required this.state,
+    required this.actions,
+    required this.text,
+    this.remoteVideo,
+    this.localVideo,
+    this.voiceWave,
+  });
+
+  static const hideAfter = Duration(seconds: 4);
+  static const _fade = Duration(milliseconds: 250);
+
+  @override
+  State<CallVideoView> createState() => _CallVideoViewState();
+}
+
+class _CallVideoViewState extends State<CallVideoView> {
+  bool _controlsVisible = true;
+  Timer? _hideTimer;
+
+  /// 小窗靠哪个角；拖动时是跟手的位置。
+  Alignment _corner = Alignment.bottomRight;
+  Offset? _dragging;
+
+  CallViewState get _s => widget.state;
+
+  bool get _showsRemote =>
+      _s._connected && _s.remoteCameraOn && widget.remoteVideo != null;
+  bool get _localOn =>
+      _s.callState != CallState.ended && _s.localCamera != CallViewCamera.off;
+
+  /// 等待接听时自己的画面铺满，接通后缩成小窗。
+  bool get _localFull =>
+      _s._waiting &&
+      _s.localCamera == CallViewCamera.on &&
+      widget.localVideo != null;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _restartHideTimer();
+  }
+
+  @override
+  void didUpdateWidget(CallVideoView old) {
+    super.didUpdateWidget(old);
+    // 计时每秒都会重建，只有画面出现或消失时才重新算
+    final before = old.state._connected &&
+        old.state.remoteCameraOn &&
+        old.remoteVideo != null;
+    if (before != _showsRemote) _showControls();
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  void _restartHideTimer() {
+    _hideTimer?.cancel();
+    // 读屏用户找不到会消失的按钮，所以不收起
+    if (!_showsRemote || MediaQuery.accessibleNavigationOf(context)) {
+      _controlsVisible = true;
+      return;
+    }
+    if (!_controlsVisible) return;
+    _hideTimer = Timer(CallVideoView.hideAfter, () {
+      if (_dragging == null) setState(() => _controlsVisible = false);
+    });
+  }
+
+  void _showControls() {
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _restartHideTimer();
+  }
+
+  void _onTapBackground() {
+    if (!_showsRemote) return;
+    if (_controlsVisible && !MediaQuery.accessibleNavigationOf(context)) {
+      _hideTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onVideo = _showsRemote || _localFull;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Material(
+        color: const Color(0xFF10141C),
+        child: LayoutBuilder(builder: (context, box) {
+          final size = box.biggest;
+          final metrics = _Metrics(size, MediaQuery.paddingOf(context));
+          return MouseRegion(
+            onHover: (_) => _showControls(),
+            // 点按钮、拖小窗也算操作
+            child: Listener(
+              onPointerDown: (_) {
+                if (_controlsVisible) _restartHideTimer();
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _onTapBackground,
+                    child: AnimatedSwitcher(
+                      duration: CallVideoView._fade,
+                      // 换回头像时画面立刻拿掉，不带着最后一帧淡出
+                      reverseDuration: Duration.zero,
+                      layoutBuilder: (current, previous) => Stack(
+                        fit: StackFit.expand,
+                        children: [...previous, if (current != null) current],
+                      ),
+                      child: KeyedSubtree(
+                        key: ValueKey((_showsRemote, _localFull)),
+                        child: _showsRemote
+                            ? widget.remoteVideo!
+                            : _localFull
+                                ? widget.localVideo!
+                                : _buildAvatarStage(metrics),
+                      ),
+                    ),
+                  ),
+                  if (onVideo) ...[
+                    _scrim(top: true, metrics: metrics),
+                    _scrim(top: false, metrics: metrics),
+                    _buildVideoHeader(metrics),
+                  ],
+                  if (_localOn && !_localFull) _buildLocalWindow(size, metrics),
+                  _buildBottom(metrics, onVideo),
+                ],
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _fading({required Widget child}) => IgnorePointer(
+        ignoring: !_controlsVisible,
+        child: ExcludeSemantics(
+          excluding: !_controlsVisible,
+          child: AnimatedOpacity(
+            opacity: _controlsVisible ? 1 : 0,
+            duration: CallVideoView._fade,
+            child: child,
+          ),
+        ),
+      );
+
+  /// 画面再亮，白字也要看得清。
+  Widget _scrim({required bool top, required _Metrics metrics}) => Align(
+        alignment: top ? Alignment.topCenter : Alignment.bottomCenter,
+        child: IgnorePointer(
+          child: _fading(
+            child: Container(
+              height: (top ? metrics.headerSpace : metrics.bottomSpace) + 70,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+                  end: top ? Alignment.bottomCenter : Alignment.topCenter,
+                  colors: const [
+                    Color(0x80000000),
+                    Color(0x5C000000),
+                    Color(0x24000000),
+                    Color(0x00000000),
+                  ],
+                  stops: const [0, 0.35, 0.7, 1],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  TextStyle _nameStyle(double size) => TextStyle(
+        color: Colors.white,
+        fontSize: size,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+      );
+
+  Widget _badge() => CallSecurityBadge(
+        phase: _s.security.phase,
+        text: widget.text,
+        style: const TextStyle(fontSize: 12),
+        readyKey: 'call_e2e_encrypted',
+        readyColor: Colors.white70,
+        neutralColor: Colors.white70,
+      );
+
+  Widget _sas() => CallSasView(
+        security: _s.security,
+        text: widget.text,
+        hintStyle: const TextStyle(color: Colors.white70, fontSize: 12),
+      );
+
+  /// 画面上方：名字、时长、校验 emoji。没核对成功的警告不跟着收起。
+  Widget _buildVideoHeader(_Metrics m) {
+    final warns = _s.security.phase == CallSecurityPhase.sasMissing ||
+        _s.security.phase == CallSecurityPhase.plain;
+    final name = Text(
+      _s.contactName,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: _nameStyle(m.short ? 17 : 22),
+    );
+    final status = Text(
+      _s.statusText,
+      style: const TextStyle(
+          color: Colors.white, fontSize: 15, fontFeatures: _tabular),
+    );
+    return Positioned(
+      top: m.padding.top + (m.short ? 10 : 14),
+      left: m.padding.left + 20,
+      right: m.padding.right + 20,
+      child: IgnorePointer(
+        child: DefaultTextStyle.merge(
+          style: const TextStyle(shadows: _shadow),
+          child: Column(
+            children: [
+              _fading(
+                child: m.short
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(child: name),
+                          const SizedBox(width: 10),
+                          status,
+                        ],
+                      )
+                    : Column(children: [
+                        name,
+                        const SizedBox(height: 4),
+                        status,
+                      ]),
+              ),
+              const SizedBox(height: 8),
+              if (warns) ...[
+                _badge(),
+                const SizedBox(height: 4),
+                _sas(),
+              ] else
+                _fading(child: _sas()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 没有画面时：渐变底、头像、名字、状态、校验 emoji。矮的时候左右排。
+  Widget _buildAvatarStage(_Metrics m) {
+    final s = _s;
+    final avatar = _CallAvatar(
+      size: m.avatar,
+      pulsing: s._waiting,
+      child: SkinAvatar(
+        seed: '${s.contactId}-${s.contactName}',
+        label: s.contactName.isEmpty
+            ? '?'
+            : s.contactName.characters.first.toUpperCase(),
+        size: m.avatar,
+        avatarUrl: s.contactAvatar,
+      ),
+    );
+    final details = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          s.contactName,
+          maxLines: m.short ? 1 : 2,
+          textAlign: TextAlign.center,
+          overflow: TextOverflow.ellipsis,
+          style: _nameStyle(m.short ? 24 : 28),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          s.statusText,
+          style: const TextStyle(
+              color: Colors.white, fontSize: 17, fontFeatures: _tabular),
+        ),
+        const SizedBox(height: 10),
+        _badge(),
+        SizedBox(height: m.short ? 10 : 18),
+        // 先把位置留好，emoji 出来时上面的内容不跳
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: _sas(),
+        ),
+        if (widget.voiceWave != null && !_localOn)
+          SizedBox(
+            width: 220,
+            height: 46,
+            child: s._connected ? widget.voiceWave : null,
+          ),
+      ],
+    );
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 600),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: _background(s),
+        ),
+      ),
+      padding: EdgeInsets.fromLTRB(m.padding.left + 24, m.padding.top + 16,
+          m.padding.right + 24, m.bottomSpace + (_hint == null ? 0 : 36)),
+      alignment: Alignment(0, m.short ? 0 : -0.35),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: m.short
+            ? Row(children: [
+                Padding(padding: const EdgeInsets.all(30), child: avatar),
+                SizedBox(width: 290, child: details),
+              ])
+            : SizedBox(
+                width: 340,
+                child: Column(children: [
+                  Padding(padding: const EdgeInsets.all(34), child: avatar),
+                  details,
+                ]),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildLocalWindow(Size size, _Metrics m) {
+    // 让开按钮和上方的文字，它们收起后可以贴边
+    final belowHeader =
+        _showsRemote && _controlsVisible && !m.short && size.width < 800;
+    final area = Rect.fromLTRB(
+      m.padding.left + 12,
+      belowHeader ? m.headerSpace : m.padding.top + 12,
+      size.width - m.padding.right - 12,
+      size.height - (_controlsVisible ? m.bottomSpace : m.padding.bottom + 12),
+    );
+    final w = m.local;
+    final range = Rect.fromLTRB(
+      area.left,
+      area.top,
+      (area.right - w.width).clamp(area.left, double.infinity),
+      (area.bottom - w.height).clamp(area.top, double.infinity),
+    );
+    final rest = Offset(
+      _corner.x < 0 ? range.left : range.right,
+      _corner.y < 0 ? range.top : range.bottom,
+    );
+    final at = _dragging ?? rest;
+
+    return AnimatedPositioned(
+      duration:
+          _dragging == null ? const Duration(milliseconds: 260) : Duration.zero,
+      curve: Curves.easeOutCubic,
+      left: at.dx,
+      top: at.dy,
+      width: w.width,
+      height: w.height,
+      child: GestureDetector(
+        key: const ValueKey('call_local_window'),
+        onTap: _onTapBackground,
+        onPanStart: (_) => setState(() => _dragging = rest),
+        onPanUpdate: (d) {
+          final p = _dragging! + d.delta;
+          setState(() => _dragging = Offset(
+                p.dx.clamp(range.left, range.right),
+                p.dy.clamp(range.top, range.bottom),
+              ));
+        },
+        onPanCancel: () => setState(() => _dragging = null),
+        onPanEnd: (d) {
+          // 甩出去的算上惯性
+          final p = _dragging! + d.velocity.pixelsPerSecond * 0.15;
+          setState(() {
+            _corner = Alignment(
+              p.dx < range.center.dx ? -1 : 1,
+              p.dy < range.center.dy ? -1 : 1,
+            );
+            _dragging = null;
+          });
+          _restartHideTimer();
+        },
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x66000000),
+                  blurRadius: 16,
+                  offset: Offset(0, 4)),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child:
+                _s.localCamera == CallViewCamera.on && widget.localVideo != null
+                    ? widget.localVideo
+                    : const ColoredBox(
+                        color: Color(0xFF2A3140),
+                        child: Center(
+                          child: SizedBox.square(
+                            dimension: 22,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white70),
+                          ),
+                        ),
+                      ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 按钮上方的一句话，最要紧的一条。
+  String? get _hint {
+    if (_s.notice != null) return _s.notice;
+    if (!_s._connected) return null;
+    if (_s.video == CallViewVideo.temporarilyUnavailable &&
+        widget.actions.onToggleCamera != null) {
+      return widget.text.t('call_video_unavailable');
+    }
+    if (_localOn && !_s.remoteCameraOn) {
+      return widget.text.t('call_remote_camera_off');
+    }
+    return null;
+  }
+
+  Widget _buildBottom(_Metrics m, bool onVideo) {
+    final hint = _hint;
+    // 不压在小窗上：宽的时候两边都让开，保持居中；窄的时候只让一边，挨着小窗
+    final beside =
+        _localOn && !_localFull && _corner.y > 0 ? m.local.width + 12 : 0.0;
+    final narrow = beside > 0 && !m.short && !m._wide;
+    return Positioned(
+      left: m.padding.left + 12,
+      right: m.padding.right + 12,
+      bottom: m.padding.bottom + (m.short ? 14 : 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (hint != null)
+            Align(
+              alignment: narrow ? Alignment(_corner.x, 0) : Alignment.center,
+              heightFactor: 1,
+              child: IgnorePointer(
+                child: Container(
+                  margin: EdgeInsets.only(
+                      bottom: m.short ? 10 : 18,
+                      left: narrow && _corner.x > 0 ? 0 : beside,
+                      right: narrow && _corner.x < 0 ? 0 : beside),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0x59000000),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    hint,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ),
+              ),
+            ),
+          _fading(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: _buttons(m, onVideo),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buttons(_Metrics m, bool onVideo) {
+    final s = _s, a = widget.actions, t = widget.text;
+    Widget button(
+      IconData icon,
+      String key,
+      VoidCallback? onTap, {
+      bool? active,
+      Color? color,
+      bool busy = false,
+      double? gap,
+    }) =>
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: gap ?? m.gap / 2),
+          child: _RoundButton(
+            icon: icon,
+            label: t.t(key),
+            showLabel: !m.short,
+            onTap: onTap,
+            active: active,
+            color: color,
+            onVideo: onVideo,
+            busy: busy,
+          ),
+        );
+
+    if (s.callState == CallState.incoming &&
+        a.onAccept != null &&
+        a.onReject != null) {
+      return [
+        button(Icons.call_end_rounded, 'call_reject', a.onReject,
+            color: _red, gap: 44),
+        button(Icons.call_rounded, 'call_answer', a.onAccept,
+            color: const Color(0xFF34C15A), gap: 44),
+      ];
+    }
+
+    final cameraOn = s.localCamera == CallViewCamera.on;
+    final showsCamera =
+        a.onToggleCamera != null && s.video != CallViewVideo.unavailable;
+    return [
+      if (showsCamera)
+        button(
+          cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+          'call_camera',
+          // 开着的随时能关；开着才能在等待时预览
+          cameraOn || s.video == CallViewVideo.available
+              ? a.onToggleCamera
+              : null,
+          active: cameraOn,
+          busy: s.localCamera == CallViewCamera.starting,
+        ),
+      if (showsCamera && cameraOn && a.onFlipCamera != null)
+        button(Icons.cameraswitch_rounded, 'call_flip', a.onFlipCamera),
+      if (a.onToggleMute != null)
+        button(s.isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+            'call_mute', a.onToggleMute,
+            active: s.isMuted),
+      if (a.onToggleSpeaker != null)
+        button(Icons.volume_up_rounded, 'call_speaker', a.onToggleSpeaker,
+            active: s.isSpeakerOn),
+      if (a.onDevices != null)
+        Builder(
+          builder: (context) => button(
+              Icons.tune_rounded, 'call_devices', () => a.onDevices!(context)),
+        ),
+      if (a.onToggleFullscreen != null)
+        button(
+            s.isFullscreen
+                ? Icons.fullscreen_exit_rounded
+                : Icons.fullscreen_rounded,
+            s.isFullscreen ? 'call_exit_fullscreen' : 'call_fullscreen',
+            a.onToggleFullscreen),
+      if (a.onCollapse != null)
+        button(Icons.close_fullscreen_rounded, 'call_collapse', a.onCollapse),
+      button(Icons.call_end_rounded, 'call_hangup', a.onHangup, color: _red),
+    ];
+  }
+}
+
+const _red = Color(0xFFEB4B45);
+
+/// 随可用空间变化的尺寸。
+class _Metrics {
+  final Size size;
+  final EdgeInsets padding;
+  const _Metrics(this.size, this.padding);
+
+  /// 手机横屏或很矮的浮层：按钮不带文字，头像和名字左右排。
+  bool get short => size.height < 480;
+  bool get _wide => size.width >= 600;
+
+  double get avatar => short ? 96 : (_wide ? 136 : 128);
+  double get gap => _wide ? 20 : 14;
+
+  /// 名字、时长、emoji 占的高度。
+  double get headerSpace => padding.top + (short ? 70 : 150);
+
+  /// 按钮排加上下留白。
+  double get bottomSpace =>
+      padding.bottom +
+      (short ? 14 + _RoundButton.size + 14 : 24 + _RoundButton.size + 24 + 20);
+
+  Size get local => short
+      ? const Size(152, 114)
+      : _wide
+          ? const Size(208, 156)
+          : const Size(108, 152);
+}
+
+class _RoundButton extends StatelessWidget {
+  static const double size = 56;
+
+  final IconData icon;
+  final String label;
+  final bool showLabel;
+  final VoidCallback? onTap;
+
+  /// 开关类按钮：开着是白底深色图标。为空的不是开关。
+  final bool? active;
+  final Color? color;
+  final bool onVideo;
+  final bool busy;
+
+  const _RoundButton({
+    required this.icon,
+    required this.label,
+    required this.showLabel,
+    required this.onTap,
+    required this.active,
+    required this.color,
+    required this.onVideo,
+    required this.busy,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final on = active == true;
+    final fill = color ??
+        (on
+            ? Colors.white
+            : onVideo
+                ? const Color(0x73303642)
+                : const Color(0x38FFFFFF));
+    final enabled = onTap != null && !busy;
+    final circle = Material(
+      color: fill,
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        customBorder: const CircleBorder(),
+        child: SizedBox.square(
+          dimension: size,
+          child: busy
+              ? const Padding(
+                  padding: EdgeInsets.all(18),
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : Icon(icon,
+                  size: 27, color: on ? const Color(0xFF1C2433) : Colors.white),
+        ),
+      ),
+    );
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      toggled: active,
+      label: label,
+      excludeSemantics: true,
+      onTap: enabled ? onTap : null,
+      child: Opacity(
+        opacity: onTap == null && !busy ? 0.4 : 1,
+        child: showLabel
+            ? SizedBox(
+                width: size + 8,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    circle,
+                    const SizedBox(height: 7),
+                    // 英文、日文比较长，缩小而不是换行
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          height: 1.3,
+                          shadows: onVideo ? _shadow : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Tooltip(message: label, child: circle),
+      ),
+    );
+  }
+}
+
+/// 头像外两圈光晕，等待接听时缓慢起伏，接通后停下。
+class _CallAvatar extends StatefulWidget {
+  final double size;
+  final bool pulsing;
+  final Widget child;
+
+  const _CallAvatar(
+      {required this.size, required this.pulsing, required this.child});
+
+  @override
+  State<_CallAvatar> createState() => _CallAvatarState();
+}
+
+class _CallAvatarState extends State<_CallAvatar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1500));
+
+  bool _running = false;
+
+  void _sync() {
+    final run = widget.pulsing && !MediaQuery.disableAnimationsOf(context);
+    if (run == _running) return;
+    _running = run;
+    run
+        ? _pulse.repeat(reverse: true)
+        : _pulse.animateTo(0, duration: const Duration(milliseconds: 300));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_CallAvatar old) {
+    super.didUpdateWidget(old);
+    if (old.pulsing != widget.pulsing) _sync();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _pulse,
+        builder: (context, child) {
+          final t = Curves.easeInOut.transform(_pulse.value);
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                    color: const Color(0x1FFFFFFF), spreadRadius: 26 + 8 * t),
+                BoxShadow(
+                    color: const Color(0x29FFFFFF), spreadRadius: 13 + 5 * t),
+              ],
+            ),
+            child: child,
+          );
+        },
+        child: widget.child,
+      );
+}
+
+/// 收起后的通话条：对方名字、时长、静音、挂断，点其余位置展开。
+class CallCompactBar extends StatelessWidget {
+  static const double height = 48;
+
+  final CallViewState state;
+  final AppText text;
+  final VoidCallback onExpand;
+  final VoidCallback onToggleMute;
+  final VoidCallback onHangup;
+
+  const CallCompactBar({
+    super.key,
+    required this.state,
+    required this.text,
+    required this.onExpand,
+    required this.onToggleMute,
+    required this.onHangup,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    Widget button(IconData icon, String key, VoidCallback onTap,
+            {Color color = const Color(0x33FFFFFF),
+            Color iconColor = Colors.white,
+            bool? toggled}) =>
+        Semantics(
+          toggled: toggled,
+          child: IconButton(
+            tooltip: text.t(key),
+            onPressed: onTap,
+            icon: Icon(icon, size: 18, color: iconColor),
+            style: IconButton.styleFrom(
+              backgroundColor: color,
+              fixedSize: const Size.square(32),
+              minimumSize: const Size.square(32),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        );
+
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.2,
+      child: Material(
+        child: Ink(
+          height: height,
+          decoration:
+              BoxDecoration(gradient: LinearGradient(colors: _background(s))),
+          child: InkWell(
+            onTap: onExpand,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  SkinAvatar(
+                    seed: '${s.contactId}-${s.contactName}',
+                    label: s.contactName.isEmpty
+                        ? '?'
+                        : s.contactName.characters.first.toUpperCase(),
+                    size: 30,
+                    avatarUrl: s.contactAvatar,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Row(children: [
+                      Flexible(
+                        child: Text(
+                          s.contactName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        s.statusText,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontFeatures: _tabular),
+                      ),
+                      if (s.localCamera == CallViewCamera.on) ...[
+                        const SizedBox(width: 10),
+                        Icon(Icons.videocam_rounded,
+                            size: 18,
+                            color: Colors.white,
+                            semanticLabel: text.t('call_camera')),
+                      ],
+                    ]),
+                  ),
+                  const SizedBox(width: 10),
+                  button(s.isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                      'call_mute', onToggleMute,
+                      color: s.isMuted ? Colors.white : const Color(0x33FFFFFF),
+                      iconColor:
+                          s.isMuted ? const Color(0xFF1C2433) : Colors.white,
+                      toggled: s.isMuted),
+                  const SizedBox(width: 8),
+                  button(Icons.call_end_rounded, 'call_hangup', onHangup,
+                      color: _red),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

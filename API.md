@@ -11,8 +11,8 @@
   { "code": 200, "msg": "success", "data": { } }
   ```
   `code` 非 200 表示业务错误（见文末错误码）。
-- **登录流程**：手机号 + 密码，注册走 `verify-sms`，登录走 `login`，都不需要口算题。`math-challenge` 只为 1.9.0 及更早的客户端保留，它们带来的 `answer`、`math_token` 直接忽略，旧版全部升级后删除。`send-sms` / `register` 为早期短信流程的遗留接口，前端已不使用。
-- **登录、注册限流**：每个手机号每分钟 10 次；每个 IP 登录每分钟 60 次，注册每分钟 30 次、每小时 200 次。超过返回 `2105`。
+- **登录流程**：手机号 + 密码，注册走 `verify-sms`，登录走 `login`，都不需要口算题。`math-challenge` 只为 1.9.0 及更早的客户端保留，它们带来的 `answer`、`math_token` 直接忽略，旧版全部升级后删除。早期短信流程的 `send-sms` / `register` 已删除。
+- **登录、注册限流**：每个 IP 登录每分钟 60 次、注册每小时 30 次；同一 IP 对同一手机号每分钟 10 次、每小时 40 次；同一手机号合计每分钟 30 次、每小时 200 次；没有密码的账号，每个 IP 每小时登录 5 次、首次设密码 5 次。超过返回 `2105`。
 
 ---
 
@@ -27,8 +27,6 @@
 | POST | `/auth/verify-sms` | 注册 | ⬜ |
 | POST | `/auth/login` | 登录 | ⬜ |
 | POST | `/auth/refresh-token` | 刷新 access token | ⬜ |
-| POST | `/auth/send-sms` | （遗留）发送短信验证码 | ⬜ |
-| POST | `/auth/register` | （遗留）注册 | ⬜ |
 | POST | `/auth/password` | 设置 / 修改登录密码 | ✅ |
 | GET / PUT | `/auth/profile` | 获取 / 更新个人资料 | ✅ |
 | POST | `/auth/avatar` | 上传头像 | ✅ |

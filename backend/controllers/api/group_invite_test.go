@@ -169,3 +169,41 @@ func TestGroupResponses_NoInviteCode(t *testing.T) {
 		}
 	}
 }
+
+// TestInviteMessages_Localized 提示跟随客户端语言
+func TestInviteMessages_Localized(t *testing.T) {
+	e := setupInviteTest(t)
+	e.relate(t, syncAlice, syncBob, social.FriendshipAccepted, social.FriendshipDeleted)
+	send := func(lang, path string, uid int64, body string) keyTestResp {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Accept-Language", lang)
+		return doKeyTestRequest(t, e.h, req, e.token(t, uid))
+	}
+	invite := func(id int64) string { return fmt.Sprintf(`{"group_id":%d,"user_ids":[%d]}`, syncGroup, id) }
+	for lang, want := range map[string][5]string{
+		"zh-CN": {"请让群成员邀请你进群", "请去掉：u990402", "只能邀请互为好友的人进群", "你不是群成员", "群成员最多 500 人，还能加 0 人"},
+		"en-US": {"Ask a group member", "Please remove: u990402", "mutual friends.", "Only group members", "up to 500 members. You can add 0 more"},
+		"ja-JP": {"招待してもらってください", "外してください：u990402", "友だちの相手だけです", "メンバーだけ", "最大 500 人です。あと 0 人"},
+	} {
+		got := []keyTestResp{
+			send(lang, "/groups/join", syncBob, `{}`),
+			send(lang, "/groups/invite", syncAlice, invite(syncBob)),
+			send(lang, "/groups/invite", syncAlice, invite(syncCarol)),
+			send(lang, "/groups/invite", syncBob, invite(syncCarol)),
+		}
+		e.relate(t, syncAlice, syncCarol, social.FriendshipAccepted, social.FriendshipAccepted)
+		rows := make([]string, 0, social.GroupMaxMembers-1)
+		for i := 1; i < social.GroupMaxMembers; i++ {
+			rows = append(rows, fmt.Sprintf("(%d, %d, NOW())", syncGroup, i))
+		}
+		sessionExec(t, e.o, "INSERT INTO group_members (group_id, user_id, joined_at) VALUES "+strings.Join(rows, ","))
+		got = append(got, send(lang, "/groups/invite", syncAlice, invite(syncCarol)))
+		sessionExec(t, e.o, `DELETE FROM group_members WHERE user_id <> ?`, syncAlice)
+		sessionExec(t, e.o, `DELETE FROM friendships WHERE user_id = ? OR friend_id = ?`, syncCarol, syncCarol)
+		for i, r := range got {
+			if !strings.Contains(r.Msg, want[i]) {
+				t.Errorf("%s 第 %d 条: code=%d msg=%s", lang, i+1, r.Code, r.Msg)
+			}
+		}
+	}
+}

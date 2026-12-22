@@ -1,0 +1,365 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../config/app_config.dart';
+import '../models/conversation_model.dart';
+import '../models/group_model.dart';
+import '../services/chat_local_state.dart';
+import '../services/message_cache_service.dart';
+import '../ui/desktop/desktop_nav.dart' show DetailTarget;
+import '../ui/i18n/app_language_provider.dart';
+import '../ui/i18n/app_text.dart';
+import '../utils/json_utils.dart';
+import 'group_preview_provider.dart';
+import 'group_provider.dart';
+import 'message_provider.dart';
+
+/// 聊天列表把私聊和群聊合在一起。会话 id、联系人 id、群 id 是三套编号，会重复，
+/// 所以行一律用 [DetailTarget] 区分（私聊是联系人 id，群聊是群 id）。
+
+/// 私聊，联系人 id → 会话，顺序同服务器。null 表示还没有加载成功过。
+/// 刷新途中和失败时保留上次的，一边失败不影响另一边。
+final loadedConversationsProvider = StateNotifierProvider.autoDispose<
+    LoadedNotifier<Conversation>, Map<int, Conversation>?>((ref) {
+  final notifier = LoadedNotifier<Conversation>((c) => c.contactUserId);
+  ref.listen(conversationsProvider, (_, next) => notifier.accept(next),
+      fireImmediately: true);
+  return notifier;
+});
+
+/// 群 id → 群，其余同 [loadedConversationsProvider]。
+final loadedGroupsProvider = StateNotifierProvider.autoDispose<
+    LoadedNotifier<Group>, Map<int, Group>?>((ref) {
+  final notifier = LoadedNotifier<Group>((g) => g.id);
+  ref.listen(groupListProvider, (_, next) => notifier.accept(next),
+      fireImmediately: true);
+  return notifier;
+});
+
+/// 记住列表上一次加载成功的结果。
+class LoadedNotifier<T> extends StateNotifier<Map<int, T>?> {
+  LoadedNotifier(this._idOf) : super(null);
+
+  final int Function(T) _idOf;
+  String? _account = MessageCacheService.currentAccount;
+
+  void accept(AsyncValue<List<T>> next) {
+    final account = MessageCacheService.currentAccount;
+    if (next is AsyncData<List<T>>) {
+      state = {for (final item in next.value) _idOf(item): item};
+    } else if (account != _account) {
+      state = null; // 换了账号，上一个账号的不能留着
+    }
+    _account = account;
+  }
+}
+
+/// 只存在本机的会话设置。群的置顶和免打扰在 [groupPinProvider]、[groupMuteProvider]。
+@immutable
+class ChatFlags {
+  const ChatFlags({
+    this.pinnedConversations = const {},
+    this.archivedConversations = const {},
+    this.archivedGroups = const {},
+  });
+
+  /// 会话 id。
+  final Set<int> pinnedConversations;
+  final Set<int> archivedConversations;
+
+  /// 群 id。
+  final Set<int> archivedGroups;
+}
+
+final chatFlagsProvider =
+    StateNotifierProvider.autoDispose<ChatFlagsNotifier, ChatFlags>(
+        (ref) => ChatFlagsNotifier());
+
+class ChatFlagsNotifier extends StateNotifier<ChatFlags> {
+  ChatFlagsNotifier() : super(const ChatFlags()) {
+    _load();
+  }
+
+  final _local = ChatLocalState();
+
+  /// 成功读出来过才写回，否则会拿空集合覆盖掉真实的记录。
+  bool _loaded = false;
+
+  Future<void> _load() async {
+    try {
+      final box = await _local.open();
+      if (!mounted) return;
+      state = ChatFlags(
+        pinnedConversations: _ids(box.get(_local.pinnedConversations)),
+        archivedConversations: _ids(box.get(_local.archivedConversations)),
+        archivedGroups: _ids(box.get(_local.archivedGroups)),
+      );
+      _loaded = true;
+    } catch (e) {
+      debugPrint('读取本机会话状态失败: $e');
+    }
+  }
+
+  static Set<int> _ids(Object? raw) => {
+        if (raw is List)
+          for (final item in raw)
+            if (item is num ? item.toInt() : int.tryParse('$item')
+                case final id?)
+              id
+      };
+
+  /// 先改界面再落盘。落盘失败时改回去并抛出，否则重启后状态又变回来。
+  Future<void> _save(ChatFlags next) async {
+    final previous = state;
+    state = next;
+    if (!_loaded) return;
+    try {
+      final box = await _local.open();
+      await box.putAll({
+        _local.pinnedConversations: next.pinnedConversations.toList(),
+        _local.archivedConversations: next.archivedConversations.toList(),
+        _local.archivedGroups: next.archivedGroups.toList(),
+      });
+    } catch (_) {
+      if (mounted && identical(state, next)) state = previous;
+      rethrow;
+    }
+  }
+
+  static Set<int> _with(Set<int> ids, int id, bool present) =>
+      present ? {...ids, id} : ({...ids}..remove(id));
+
+  Future<void> togglePinned(int conversationId) => _save(ChatFlags(
+        pinnedConversations: _with(state.pinnedConversations, conversationId,
+            !state.pinnedConversations.contains(conversationId)),
+        archivedConversations: state.archivedConversations,
+        archivedGroups: state.archivedGroups,
+      ));
+
+  /// 归档的同时取消置顶。
+  Future<void> setConversationArchived(int conversationId, bool archived) =>
+      _save(ChatFlags(
+        pinnedConversations: archived
+            ? _with(state.pinnedConversations, conversationId, false)
+            : state.pinnedConversations,
+        archivedConversations:
+            _with(state.archivedConversations, conversationId, archived),
+        archivedGroups: state.archivedGroups,
+      ));
+
+  Future<void> setGroupArchived(int groupId, bool archived) => _save(ChatFlags(
+        pinnedConversations: state.pinnedConversations,
+        archivedConversations: state.archivedConversations,
+        archivedGroups: _with(state.archivedGroups, groupId, archived),
+      ));
+
+  /// 删除对话之后，置顶和归档一起清掉。
+  Future<void> forgetConversation(int conversationId) => _save(ChatFlags(
+        pinnedConversations:
+            _with(state.pinnedConversations, conversationId, false),
+        archivedConversations:
+            _with(state.archivedConversations, conversationId, false),
+        archivedGroups: state.archivedGroups,
+      ));
+}
+
+/// 一组会话，按内容比较：顺序没变就不通知列表。
+@immutable
+class ChatTargets {
+  const ChatTargets(this.items);
+  final List<DetailTarget> items;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatTargets && listEquals(other.items, items);
+
+  @override
+  int get hashCode => Object.hashAll(items);
+}
+
+typedef _Sortable = ({DetailTarget target, DateTime at, bool pinned, int tie});
+
+/// 全部会话（含已归档）排好序。只在列表、置顶、活跃时间变化时重算。
+final _sortedChatsProvider = Provider.autoDispose<ChatTargets>((ref) {
+  final conversations = ref.watch(loadedConversationsProvider) ?? const {};
+  final groups = ref.watch(loadedGroupsProvider) ?? const {};
+  final activity = ref.watch(groupActivityProvider);
+  final pinnedGroups = ref.watch(groupPinProvider);
+  final pinned =
+      ref.watch(chatFlagsProvider.select((f) => f.pinnedConversations));
+
+  var index = 0;
+  final entries = <_Sortable>[
+    for (final c in conversations.values)
+      (
+        target: DetailTarget.chat(c.contactUserId),
+        at: JsonUtils.dateFromSeconds(c.lastActiveAt),
+        pinned: pinned.contains(c.id),
+        tie: index++,
+      ),
+    for (final g in groups.values)
+      (
+        target: DetailTarget.group(g.id),
+        at: _activeAt(g, activity[g.id]),
+        pinned: pinnedGroups.contains(g.id),
+        tie: -g.id,
+      ),
+  ]..sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      final byTime = b.at.compareTo(a.at);
+      if (byTime != 0) return byTime;
+      // 时间相同：私聊在前并保持服务器的顺序，群按 id 倒序
+      if (a.target.isGroup != b.target.isGroup) return a.target.isGroup ? 1 : -1;
+      return a.tie.compareTo(b.tie);
+    });
+  return ChatTargets([for (final e in entries) e.target]);
+});
+
+/// 服务器给的最后消息时间和本机后来看到的收发时间，取较晚的；从没聊过的群按建群时间
+/// （接口没有给入群时间）。
+DateTime _activeAt(Group group, DateTime? local) {
+  final server = group.lastMessageAt ?? group.createdAt;
+  return local != null && local.isAfter(server) ? local : server;
+}
+
+final _archivedTargetsProvider = Provider.autoDispose<Set<DetailTarget>>((ref) {
+  final conversations = ref.watch(loadedConversationsProvider) ?? const {};
+  final flags = ref.watch(chatFlagsProvider);
+  return {
+    for (final c in conversations.values)
+      if (flags.archivedConversations.contains(c.id))
+        DetailTarget.chat(c.contactUserId),
+    for (final id in flags.archivedGroups) DetailTarget.group(id),
+  };
+});
+
+/// 群的未读：群列表里的，加上之后推来的。
+final groupUnreadCountsProvider = Provider.autoDispose<Map<int, int>>((ref) {
+  final groups = ref.watch(loadedGroupsProvider) ?? const {};
+  final pushed = ref.watch(groupUnreadProvider);
+  return {
+    for (final g in groups.values)
+      g.id: (g.unreadCount ?? 0) + (pushed[g.id] ?? 0)
+  };
+});
+
+/// 有未读的会话 → 未读数。
+final _unreadProvider = Provider.autoDispose<Map<DetailTarget, int>>((ref) => {
+      for (final c in (ref.watch(loadedConversationsProvider) ?? const {}).values)
+        if (c.unreadCount > 0) DetailTarget.chat(c.contactUserId): c.unreadCount,
+      for (final e in ref.watch(groupUnreadCountsProvider).entries)
+        if (e.value > 0) DetailTarget.group(e.key): e.value,
+    });
+
+enum ChatFilter { all, unread, groups }
+
+/// 主列表（不含已归档）按 [ChatFilter] 筛选后的结果。
+final visibleChatsProvider =
+    Provider.autoDispose.family<ChatTargets, ChatFilter>((ref, filter) {
+  final archived = ref.watch(_archivedTargetsProvider);
+  final unread = filter == ChatFilter.unread
+      ? ref.watch(_unreadProvider)
+      : const <DetailTarget, int>{};
+  return ChatTargets([
+    for (final t in ref.watch(_sortedChatsProvider).items)
+      if (!archived.contains(t) &&
+          switch (filter) {
+            ChatFilter.all => true,
+            ChatFilter.unread => unread.containsKey(t),
+            ChatFilter.groups => t.isGroup,
+          })
+        t
+  ]);
+});
+
+/// 已归档的，顺序同主列表。
+final archivedChatsProvider = Provider.autoDispose<ChatTargets>((ref) {
+  final archived = ref.watch(_archivedTargetsProvider);
+  return ChatTargets([
+    for (final t in ref.watch(_sortedChatsProvider).items)
+      if (archived.contains(t)) t
+  ]);
+});
+
+/// 归档入口的未读合计。免打扰的群不计，与底栏角标一致。
+final archivedUnreadProvider = Provider.autoDispose<int>((ref) {
+  final unread = ref.watch(_unreadProvider);
+  final muted = ref.watch(groupMuteProvider);
+  var total = 0;
+  for (final t in ref.watch(archivedChatsProvider).items) {
+    if (!(t.isGroup && muted.contains(t.id))) total += unread[t] ?? 0;
+  }
+  return total;
+});
+
+/// 列表一行要显示的内容。记录按值比较，别的会话更新时这一行不重建。
+typedef ChatRowData = ({
+  String name,
+  String? avatarUrl,
+  String avatarSeed,
+  DateTime? time,
+  String preview,
+  int unread,
+  bool pinned,
+  bool muted,
+  bool isPrivate,
+  bool keyNeedsTrust,
+  bool keyConflict,
+});
+
+/// 会话已经不在列表里时为 null。
+final chatRowProvider = Provider.autoDispose
+    .family<ChatRowData?, DetailTarget>((ref, target) {
+  final id = target.id;
+  if (!target.isGroup) {
+    final c = ref.watch(loadedConversationsProvider.select((m) => m?[id]));
+    if (c == null) return null;
+    return (
+      name: c.contactDisplayName,
+      avatarUrl: _url(c.contactAvatar),
+      avatarSeed: '${c.contactUserId}-${c.contactUsername}',
+      time: JsonUtils.dateFromSeconds(c.lastActiveAt),
+      preview: c.lastMessage,
+      unread: c.unreadCount,
+      pinned: ref.watch(chatFlagsProvider
+          .select((f) => f.pinnedConversations.contains(c.id))),
+      muted: false,
+      isPrivate: false,
+      keyNeedsTrust: false,
+      keyConflict: false,
+    );
+  }
+  final g = ref.watch(loadedGroupsProvider.select((m) => m?[id]));
+  if (g == null) return null;
+  final (known, last) = ref
+      .watch(groupPreviewProvider.select((m) => (m.containsKey(id), m[id])));
+  final language = ref.watch(appLanguageProvider);
+  return (
+    name: g.groupName,
+    avatarUrl: _url(g.avatar),
+    avatarSeed: 'group-${g.id}-${g.groupName}',
+    time: last?.sentAt,
+    // 还没读出来时留空；没有消息时是人数和我的角色
+    preview: last?.format(language) ?? (known ? _memberLine(g, language) : ''),
+    unread: ref.watch(groupUnreadCountsProvider.select((m) => m[id] ?? 0)),
+    pinned: ref.watch(groupPinProvider.select((s) => s.contains(id))),
+    muted: ref.watch(groupMuteProvider.select((s) => s.contains(id))),
+    isPrivate: g.isPrivate,
+    keyNeedsTrust:
+        ref.watch(groupKeyNeedsTrustProvider.select((s) => s.contains(id))),
+    keyConflict:
+        ref.watch(groupKeyConflictProvider.select((s) => s.contains(id))),
+  );
+});
+
+String? _url(String? avatar) => avatar == null || avatar.trim().isEmpty
+    ? null
+    : AppConfig.resolveFileUrl(avatar.trim());
+
+String _memberLine(Group group, AppLanguage language) {
+  final count = AppText(language)
+      .t('groups_people_count')
+      .replaceAll('{count}', '${group.memberCount}');
+  final role = group.myRole;
+  return role == null ? count : '$count • ${role.displayName}';
+}

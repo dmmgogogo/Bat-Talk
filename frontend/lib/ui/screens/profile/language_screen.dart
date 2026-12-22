@@ -25,11 +25,7 @@ class LanguageScreen extends ConsumerWidget {
         for (final language in AppLanguage.values)
           SettingsChoiceRow(
             title: languageNativeName(language),
-            subtitle: text.t(switch (language) {
-              AppLanguage.en => 'language_english',
-              AppLanguage.zh => 'language_chinese',
-              AppLanguage.ja => 'language_japanese',
-            }),
+            subtitle: _translatedName(language, text),
             selected: language == current,
             onTap: () =>
                 ref.read(appLanguageProvider.notifier).setLanguage(language),
@@ -37,4 +33,14 @@ class LanguageScreen extends ConsumerWidget {
       ]),
     ]);
   }
+}
+
+/// 当前界面语言里的译名。和它自己的名称一样时返回 null，不重复显示。
+String? _translatedName(AppLanguage language, AppText text) {
+  final name = text.t(switch (language) {
+    AppLanguage.en => 'language_english',
+    AppLanguage.zh => 'language_chinese',
+    AppLanguage.ja => 'language_japanese',
+  });
+  return name == languageNativeName(language) ? null : name;
 }

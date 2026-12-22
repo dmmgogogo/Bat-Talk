@@ -1,5 +1,5 @@
 // 设置页：各入口打开对应页面、去掉的四项不在、主题和语言点选立即生效、删除账号要输入
-// DELETE；电脑双栏在右栏打开并高亮，单栏整页推入；推送不显示发送者。
+// DELETE；电脑双栏在右栏打开并高亮，单栏整页推入。
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
@@ -7,7 +7,6 @@ import 'package:bat_talk/main.dart' show navigatorKey;
 import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/user_provider.dart';
-import 'package:bat_talk/services/user_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
@@ -23,6 +22,7 @@ import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/theme/theme_skin_provider.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/sonar/safety_waveform.dart';
+import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -43,24 +43,6 @@ class _Profile extends UserProfileNotifier {
         createdAt: 1700000000,
         lastLoginAt: 1700000000,
       ));
-}
-
-class _Service extends UserService {
-  _Service(this.preview);
-  Object? preview;
-  bool fail = false;
-  int hides = 0;
-
-  @override
-  Future<Map<String, dynamic>> getProfile() async =>
-      {'user_id': 1, 'username': 'alice', 'notification_preview': preview};
-
-  @override
-  Future<void> hidePushSender() async {
-    hides++;
-    if (fail) throw Exception('断网');
-    preview = false;
-  }
 }
 
 class _Themed extends ConsumerWidget {
@@ -174,6 +156,47 @@ void main() {
     });
   }
 
+  testWidgets('手机滚到底：删除账号和版本号都在底栏上方', (tester) async {
+    DesktopLayout.debugOverride = false;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (size, safe) in [
+      (const Size(320, 568), 0.0),
+      (const Size(390, 844), 34.0),
+      (const Size(430, 932), 34.0),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.padding = FakeViewPadding(bottom: safe);
+      tester.view.viewPadding = FakeViewPadding(bottom: safe);
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [userProfileProvider.overrideWith((ref) => _Profile())],
+        // 与首页一样，底栏浮在内容上面
+        child: _Themed(Scaffold(
+          extendBody: true,
+          body: const ProfileScreen(),
+          bottomNavigationBar: SonarBottomNav(
+            currentIndex: 0,
+            onTap: (_) {},
+            items: const [SonarNavItem(icon: Icons.settings, label: '设置')],
+          ),
+        )),
+      ));
+      await settle(tester);
+      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await settle(tester);
+      final navTop = tester
+          .getRect(find.descendant(
+              of: find.byType(SonarBottomNav),
+              matching: find.byType(BackdropFilter)))
+          .top;
+      final version = tester.getRect(find.textContaining('v${AppConfig.appVersion}'));
+      expect(version.bottom, lessThanOrEqualTo(navTop - 24), reason: '$size');
+      expect(row('删除账号').hitTestable(), findsOneWidget, reason: '$size');
+    }
+    await close(tester);
+  });
+
   testWidgets('主题点选立即生效并保存，勾跟着走', (tester) async {
     await show(tester, phone);
     await tapRow(tester, '外观');
@@ -203,6 +226,7 @@ void main() {
         .selected;
     expect(checked('简体中文'), isTrue);
     expect(find.text('英语'), findsOneWidget);
+    expect(find.text('简体中文'), findsOneWidget, reason: '译名相同时只显示一行');
     await tester.tap(find.text('日本語'));
     await settle(tester);
     expect(checked('日本語'), isTrue);
@@ -357,22 +381,6 @@ void main() {
     await settle(tester);
     expect(find.byType(LanguageScreen), findsOneWidget);
     await close(tester);
-  });
-
-  test('推送不显示发送者：服务器上开着就关一次，已关不发，失败下次再试', () async {
-    final on = _Service(true)..fail = true;
-    final notifier = UserProfileNotifier(service: on);
-    addTearDown(notifier.dispose);
-    await notifier.loadProfile();
-    await pumpEventQueue();
-    expect(notifier.state.value!.username, 'alice', reason: '失败不影响资料');
-    expect(on.hides, 1);
-    on.fail = false;
-    await notifier.loadProfile();
-    await pumpEventQueue();
-    await notifier.loadProfile();
-    await pumpEventQueue();
-    expect(on.hides, 2);
   });
 
   test('扫迁移码的提示：写明只适用于旧版手机', () {

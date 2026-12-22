@@ -196,5 +196,5 @@ GROUP BY index_name;
 ```
 
 - 第 5 项没有唯一键也可以上线，防重靠 `users` 行锁。有唯一键时，第 2 项必须为 0，否则只有停用行的用户首次上传会失败。
-- nginx 的 `client_max_body_size` 要略大于 50M（例如 52M），因为它把表单开销也算在内。
+- nginx 的 `client_max_body_size` 要略大于 50M（例如 52M），因为它把表单开销也算在内。线上目前是 `20M`（2026-12-23 核对），部署前必须改。
 - 后端必须先于客户端上线。旧后端会忽略 `expected_fingerprint` 和 `reset_identity`，直接覆盖公钥。

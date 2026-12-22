@@ -12,9 +12,12 @@ import 'package:hive/hive.dart';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
+import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';
+import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/chat_local_state.dart';
+import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
@@ -88,6 +91,11 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
   }
 }
 
+class _NoGroups extends GroupService {
+  @override
+  Future<List<Group>> getUserGroups() async => [];
+}
+
 void main() {
   late Directory hiveDir;
   late _FakeConversationsNotifier notifier;
@@ -104,6 +112,8 @@ void main() {
     // 本机状态 box（置顶/归档/置顶消息）在真实异步里先打开：列表页在 widget 测试的假时钟里
     // 发起的 openBox 永远完成不了，删除、归档时的落盘也会跟着卡住。
     await Hive.openBox('chat_local_state');
+    await Hive.openBox(AppConfig.userBox);
+    await Hive.openBox(AppConfig.keysBox);
     server = FakeSyncServer();
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),
@@ -121,6 +131,7 @@ void main() {
       ProviderScope(
         overrides: [
           conversationsProvider.overrideWith((ref) => notifier),
+          groupServiceProvider.overrideWithValue(_NoGroups()),
           syncCoordinatorProvider.overrideWithValue(SyncCoordinator.test(
               api: server,
               openState: (_) async => MemorySyncState(),
@@ -130,6 +141,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10)); // AuthService 的定时器
   }
 
   testWidgets('升级前归档的会话，升级后仍在归档里', (tester) async {
@@ -372,6 +384,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         overrides: [
           conversationsProvider.overrideWith((ref) => notifier),
+          groupServiceProvider.overrideWithValue(_NoGroups()),
           messageServiceProvider.overrideWithValue(_SearchMessages()),
         ],
         child: MaterialApp(theme: theme, home: const ConversationsTab()),

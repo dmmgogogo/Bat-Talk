@@ -326,9 +326,12 @@ func CreateLegacyUserWithoutPassword(phoneNumber, username string) (*User, error
 // 返回自增后的 token_version，调用方必须用它签发新 token 返回给客户端，
 // 否则当前设备的 token 也一并失效，用户设完密码立刻被踢下线。
 //
+// oldHash 是调用方刚读到（并校验过旧密码）的 hash，空串表示账号没有密码。库里已经不是它就不写，
+// 返回 ErrPasswordChanged：否则两个人同时给无密码账号设密码，后写的会盖掉先写的。
+//
 // 返回 ErrTokenVersionCacheNotInvalidated 时密码已经改成功，只是缓存没删掉，
 // 调用方不要当作失败回滚，见该错误的注释。
-func SetUserPassword(userID int64, passwordHash string) (int, error) {
+func SetUserPassword(userID int64, oldHash, passwordHash string) (int, error) {
 	o := orm.NewOrm()
 	now := time.Now()
 
@@ -342,15 +345,22 @@ func SetUserPassword(userID int64, passwordHash string) (int, error) {
 	// 唯一安全的读法是 Exec 返回的 sql.Result.LastInsertId()，它取自这条语句自己的 OK 包。
 	res, err := o.Raw(`UPDATE users
 		SET password_hash = ?, password_set_at = ?, token_version = LAST_INSERT_ID(token_version + 1), updated_at = ?
-		WHERE id = ?`, passwordHash, now, now, userID).Exec()
+		WHERE id = ? AND BINARY COALESCE(password_hash, '') = ?`, passwordHash, now, now, userID, oldHash).Exec()
 	if err != nil {
 		return 0, err
+	}
+	// 必须先判断行数：没命中时下面的回退查询照样能读到 token_version，会误报成功
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if affected == 0 {
+		return 0, ErrPasswordChanged
 	}
 
 	newTV64, err := res.LastInsertId()
 	if err != nil || newTV64 <= 0 {
-		// 异常路径：驱动没带回 last_insert_id，或 WHERE 没命中任何行（用户不存在）。
-		// 回退查询一次：命中不到行时 QueryRow 返回 ErrNoRows，如实向上报错。
+		// 异常路径：驱动没带回 last_insert_id，回退查询一次。
 		logs.Warn("[SetUserPassword] 未取到自增后的 token_version，回退查询: userID=%d error=%v", userID, err)
 		var fallbackTV int
 		if qErr := o.Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&fallbackTV); qErr != nil {
@@ -542,63 +552,6 @@ func resolveSupportLevel(totalAmount float64) int {
 	default:
 		return 0
 	}
-}
-
-// ==================== SMSCode 业务方法 ====================
-
-// CreateSMSCode 创建短信验证码
-func CreateSMSCode(phoneNumber, code, codeType string, expiresAt time.Time) (*SMSCode, error) {
-	o := orm.NewOrm()
-
-	smsCode := &SMSCode{
-		PhoneNumber: phoneNumber,
-		Code:        code,
-		CodeType:    codeType,
-		ExpiresAt:   expiresAt,
-		CreatedAt:   time.Now(),
-	}
-
-	id, err := o.Insert(smsCode)
-	if err != nil {
-		return nil, err
-	}
-
-	smsCode.ID = id
-	return smsCode, nil
-}
-
-// GetLatestSMSCode 获取最新的短信验证码
-func GetLatestSMSCode(phoneNumber, codeType string) (*SMSCode, error) {
-	o := orm.NewOrm()
-
-	smsCode := &SMSCode{}
-	err := o.QueryTable(new(SMSCode).TableName()).
-		Filter("phone_number", phoneNumber).
-		Filter("code_type", codeType).
-		OrderBy("-created_at").
-		Limit(1).
-		One(smsCode)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return smsCode, nil
-}
-
-// MarkSMSCodeAsUsed 标记验证码为已使用
-func MarkSMSCodeAsUsed(smsCodeID int64) error {
-	o := orm.NewOrm()
-
-	now := time.Now()
-	_, err := o.QueryTable(new(SMSCode).TableName()).
-		Filter("id", smsCodeID).
-		Update(orm.Params{
-			"is_used": true,
-			"used_at": now,
-		})
-
-	return err
 }
 
 // ==================== Device 业务方法 ====================
@@ -1236,6 +1189,9 @@ func GetUserTokenVersion(userID int64) (int, error) {
 // 语义是"改密码成功，但旧 token 的作废会延迟最多一个 userTokenVersionCacheTTL"，
 // 调用方应继续正常返回新 token 并记录告警，不要当成整体失败——密码已经改了，回滚不了。
 var ErrTokenVersionCacheNotInvalidated = errors.New("token_version 缓存删除失败，旧 token 最多再有效一个缓存 TTL")
+
+// ErrPasswordChanged 读取之后密码被别处改过（或用户不存在），SetUserPassword 没有写入
+var ErrPasswordChanged = errors.New("密码已被别处修改")
 
 // InvalidateUserTokenVersionCache 删除缓存，必须在改密码后立即调用，
 // 否则旧 token 在缓存 TTL 内仍能通过校验。

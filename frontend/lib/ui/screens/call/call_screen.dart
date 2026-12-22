@@ -1,21 +1,14 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
-import '../../../services/message_service.dart';
-import '../../../services/signal_protocol_service.dart';
-import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
+import 'call_session_controller.dart';
 import 'call_voice_wave.dart';
 
 /// 语音通话界面
@@ -39,21 +32,8 @@ class CallScreen extends ConsumerStatefulWidget {
 
 class _CallScreenState extends ConsumerState<CallScreen>
     with SingleTickerProviderStateMixin {
-  final CallService _callService = CallService();
-  final RingtoneService _ringtoneService = RingtoneService();
-  CallState _callState = CallState.idle;
-  bool _isMuted = false;
-  bool _isSpeakerOn = false;
-  int _duration = 0;
-  Timer? _durationTimer;
-  StreamSubscription<CallStateEvent>? _stateSub;
+  late final CallSessionController _call;
   late AnimationController _pulseController;
-
-  /// 这通电话已经结束。一个页面只管一通，之后的状态都属于别的来电，不再理会。
-  bool _ended = false;
-  Timer? _closeTimer;
-
-  AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void initState() {
@@ -64,175 +44,52 @@ class _CallScreenState extends ConsumerState<CallScreen>
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
 
-    // 监听通话状态
-    _stateSub = _callService.stateStream.listen(_onCallStateChanged);
-
-    // 发起或准备接听
-    if (widget.isOutgoing) {
-      _callService.makeCall(widget.contactId);
-      // iOS 上 just_audio 回铃音可能覆盖 WebRTC 通话会话，导致接通后无声/单向
-      if (!(Platform.isIOS && !kIsWeb)) {
-        _ringtoneService.playRingback();
-      }
-    }
+    _call = CallSessionController(
+      contactId: widget.contactId,
+      isOutgoing: widget.isOutgoing,
+      onEnded: _showEndMessage,
+      onClose: _close,
+      onRecordSent: () => ref.invalidate(conversationsProvider),
+    )
+      ..addListener(_onCallChanged)
+      ..start();
   }
 
   @override
   void dispose() {
-    // 结束时已经停过；这时响着的可能是下一通来电的铃声
-    if (!_ended) _ringtoneService.stopAll();
-    _stateSub?.cancel();
-    _durationTimer?.cancel();
-    _closeTimer?.cancel();
+    _call.dispose();
     _pulseController.dispose();
     super.dispose();
   }
 
-  void _onCallStateChanged(CallStateEvent event) {
-    if (!mounted || _ended) return;
-
-    setState(() {
-      _callState = event.state;
-    });
+  void _onCallChanged() {
     // 头像的脉动只在接通之前有
-    if (event.state == CallState.connected || event.state == CallState.ended) {
+    if (_call.state == CallState.connected || _call.state == CallState.ended) {
       _pulseController.stop();
     }
+    setState(() {});
+  }
 
-    if (event.state == CallState.connected) {
-      // 接通后停止回铃音
-      _ringtoneService.stopAll();
-      // 铃声播放器可能覆盖 iOS 音频会话，停止后再确保一次通话路由
-      _callService.ensureInCallAudioReady();
-      _startDurationTimer();
-    }
-
-    if (event.state == CallState.ended) {
-      _ended = true;
-      _stateSub?.cancel();
-      _ringtoneService.stopAll();
-      _durationTimer?.cancel();
-
-      // 发送通话记录消息（由发起方发送，避免双方重复）
-      if (event.remoteUserId != null && event.leavesRecord) {
-        _sendCallRecordMessage(event);
-      }
-
-      // 根据结束原因显示提示
-      final reason = event.endReason;
-      String? toastMsg;
-      if (reason == CallEndReason.offline) {
-        toastMsg = _text.t('call_offline');
-      } else if (reason == CallEndReason.busy) {
-        toastMsg = _text.t('call_busy');
-      } else if (reason == CallEndReason.rejected) {
-        toastMsg = _text.t('call_rejected');
-      } else if (reason == CallEndReason.timeout) {
-        toastMsg = _text.t('call_timeout');
-      } else if (reason == CallEndReason.error) {
-        toastMsg = _text.t('call_error');
-      }
-      final notice = event.notice;
-      if (notice != null) toastMsg = callNoticeText(notice, _text);
-
-      if (toastMsg != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(toastMsg),
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: notice == null ? 2 : 4),
-          ),
-        );
-      }
-
-      // 停一下让用户看到结果。计时器回调不在构建过程中，可以直接关，不能等下一帧：
-      // 接通后页面是静止的，不一定有下一帧
-      _closeTimer = Timer(const Duration(milliseconds: 1500), _close);
-    }
+  void _showEndMessage(CallStateEvent event) {
+    final end = CallSessionController.endMessage(
+        event, AppText(ref.read(appLanguageProvider)));
+    if (end == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(end.message),
+        behavior: SnackBarBehavior.floating,
+        duration: end.duration,
+      ),
+    );
   }
 
   /// 只关自己这一页：上面可能已经弹出下一通来电。
   void _close() {
-    _closeTimer?.cancel();
-    if (!mounted) return;
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive) return;
     route.isCurrent
         ? Navigator.of(context).pop()
         : Navigator.of(context).removeRoute(route);
-  }
-
-  /// 结束后还没关掉时再点，不能挂掉别的来电。
-  void _hangup() => _ended ? _close() : _callService.hangup();
-
-  void _toggleMute() {
-    if (_ended) return;
-    _callService.toggleMute();
-    setState(() => _isMuted = !_isMuted);
-  }
-
-  void _toggleSpeaker() {
-    if (_ended) return;
-    _callService.toggleSpeaker();
-    setState(() => _isSpeakerOn = !_isSpeakerOn);
-  }
-
-  Future<void> _sendCallRecordMessage(CallStateEvent event) async {
-    try {
-      final callData = jsonEncode({
-        'duration': event.durationSeconds ?? 0,
-        'reason': event.endReason?.name ?? 'unknown',
-        'connected': event.wasConnected ?? false,
-      });
-
-      final encrypted = await SignalProtocolService().encryptMessage(
-        plaintext: callData,
-        recipientUserId: event.remoteUserId!,
-      );
-
-      await MessageService().sendMessage(
-        recipientUserId: event.remoteUserId!,
-        encryptedContent: encrypted,
-        messageType: AppConfig.messageTypeCall,
-      );
-      ref.invalidate(conversationsProvider);
-    } catch (e) {
-      // 通话记录消息发送失败不影响用户体验
-    }
-  }
-
-  void _startDurationTimer() {
-    _durationTimer?.cancel();
-    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() {
-          _duration = _callService.callDuration;
-        });
-      }
-    });
-  }
-
-  String _formatDuration(int seconds) {
-    final min = seconds ~/ 60;
-    final sec = seconds % 60;
-    return '${min.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
-  }
-
-  String _getStatusText() {
-    switch (_callState) {
-      case CallState.idle:
-        return _text.t('call_preparing');
-      case CallState.outgoing:
-        return _text.t('call_calling');
-      case CallState.incoming:
-        return _text.t('call_incoming');
-      case CallState.ringing:
-        return _text.t('call_ringing');
-      case CallState.connected:
-        return _formatDuration(_duration);
-      case CallState.ended:
-        return _text.t('call_ended');
-    }
   }
 
   @override
@@ -241,7 +98,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
     final text = AppText(ref.watch(appLanguageProvider));
 
     return ValueListenableBuilder<CallSecurity>(
-      valueListenable: _callService.security,
+      valueListenable: _call.security,
       // 声呐皮肤：结构化改造为端到端直连的极简通话页，其它皮肤原样。
       builder: (context, security, _) => isSonarSkin(context)
           ? _buildSonarScreen(theme, text, security)
@@ -275,9 +132,9 @@ class _CallScreenState extends ConsumerState<CallScreen>
             AnimatedBuilder(
               animation: _pulseController,
               builder: (context, child) {
-                final isRinging = _callState == CallState.outgoing ||
-                    _callState == CallState.ringing ||
-                    _callState == CallState.incoming;
+                final isRinging = _call.state == CallState.outgoing ||
+                    _call.state == CallState.ringing ||
+                    _call.state == CallState.incoming;
                 final scale =
                     isRinging ? 1.0 + _pulseController.value * 0.08 : 1.0;
 
@@ -332,9 +189,9 @@ class _CallScreenState extends ConsumerState<CallScreen>
 
             // 通话状态
             Text(
-              _getStatusText(),
+              _call.statusText(text),
               style: TextStyle(
-                color: _callState == CallState.connected
+                color: _call.state == CallState.connected
                     ? Colors.greenAccent
                     : Colors.white70,
                 fontSize: 16,
@@ -351,7 +208,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
             const Spacer(),
 
             // 控制按钮
-            if (_callState == CallState.incoming)
+            if (_call.state == CallState.incoming)
               _buildIncomingControls(theme, text)
             else
               _buildCallControls(theme, text),
@@ -391,7 +248,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
             color: Colors.red,
             label: text.t('call_reject'),
             size: 64,
-            onTap: () => _callService.rejectCall(),
+            onTap: _call.reject,
           ),
           // 接听
           _buildCircleButton(
@@ -399,7 +256,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
             color: Colors.green,
             label: text.t('call_answer'),
             size: 64,
-            onTap: () => _callService.answerCall(),
+            onTap: _call.accept,
           ),
         ],
       ),
@@ -415,13 +272,13 @@ class _CallScreenState extends ConsumerState<CallScreen>
         children: [
           // 静音
           _buildCircleButton(
-            icon: _isMuted ? Icons.mic_off : Icons.mic,
-            color: _isMuted
+            icon: _call.isMuted ? Icons.mic_off : Icons.mic,
+            color: _call.isMuted
                 ? Colors.white.withValues(alpha: 0.3)
                 : Colors.white.withValues(alpha: 0.1),
-            iconColor: _isMuted ? Colors.red : Colors.white,
+            iconColor: _call.isMuted ? Colors.red : Colors.white,
             label: text.t('call_mute'),
-            onTap: _toggleMute,
+            onTap: _call.toggleMute,
           ),
           // 挂断
           _buildCircleButton(
@@ -429,17 +286,17 @@ class _CallScreenState extends ConsumerState<CallScreen>
             color: Colors.red,
             label: text.t('call_hangup'),
             size: 64,
-            onTap: _hangup,
+            onTap: _call.hangup,
           ),
           // 扬声器
           _buildCircleButton(
-            icon: _isSpeakerOn ? Icons.volume_up : Icons.volume_down,
-            color: _isSpeakerOn
+            icon: _call.isSpeakerOn ? Icons.volume_up : Icons.volume_down,
+            color: _call.isSpeakerOn
                 ? Colors.white.withValues(alpha: 0.3)
                 : Colors.white.withValues(alpha: 0.1),
-            iconColor: _isSpeakerOn ? Colors.blue : Colors.white,
+            iconColor: _call.isSpeakerOn ? Colors.blue : Colors.white,
             label: text.t('call_speaker'),
-            onTap: _toggleSpeaker,
+            onTap: _call.toggleSpeaker,
           ),
         ],
       ),
@@ -513,8 +370,8 @@ class _CallScreenState extends ConsumerState<CallScreen>
             _SonarPulseRings(
               size: 132,
               color: cs.primary,
-              active: _callState != CallState.connected &&
-                  _callState != CallState.ended,
+              active: _call.state != CallState.connected &&
+                  _call.state != CallState.ended,
               child: _buildSonarAvatar(132),
             ),
             const SizedBox(height: 18),
@@ -529,9 +386,9 @@ class _CallScreenState extends ConsumerState<CallScreen>
               ),
             ),
             const SizedBox(height: 10),
-            // 通话计时 / 状态（复用 _getStatusText 的时长字符串）
+            // 通话计时 / 状态（复用 CallSessionController.statusText 的时长字符串）
             Text(
-              _getStatusText(),
+              _call.statusText(text),
               style: sonarMono(
                 context,
                 fontSize: 30,
@@ -550,17 +407,17 @@ class _CallScreenState extends ConsumerState<CallScreen>
             ),
             const SizedBox(height: 18),
             // 接通后随双方说话的音量起伏
-            if (_callState == CallState.connected)
+            if (_call.state == CallState.connected)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 40),
                 child: CallVoiceWave(
-                  readLevel: _callService.readAudioLevel,
+                  readLevel: _call.readAudioLevel,
                   color: cs.primary.withValues(alpha: 0.7),
                 ),
               ),
             const Spacer(),
-            // 底部控制（回调复用现有 CallService）
-            if (_callState == CallState.incoming)
+            // 底部控制（回调复用 CallSessionController）
+            if (_call.state == CallState.incoming)
               _buildSonarIncomingControls(cs, text)
             else
               _buildSonarCallControls(cs, text),
@@ -592,11 +449,11 @@ class _CallScreenState extends ConsumerState<CallScreen>
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _buildSonarControlButton(
-            icon: _isMuted ? Icons.mic_off : Icons.mic,
+            icon: _call.isMuted ? Icons.mic_off : Icons.mic,
             background: cs.surfaceContainerHighest,
-            iconColor: _isMuted ? cs.error : cs.onSurface,
+            iconColor: _call.isMuted ? cs.error : cs.onSurface,
             label: text.t('call_mute'),
-            onTap: _toggleMute,
+            onTap: _call.toggleMute,
           ),
           _buildSonarControlButton(
             icon: Icons.call_end,
@@ -604,14 +461,14 @@ class _CallScreenState extends ConsumerState<CallScreen>
             iconColor: cs.onError,
             label: text.t('call_hangup'),
             size: 68,
-            onTap: _hangup,
+            onTap: _call.hangup,
           ),
           _buildSonarControlButton(
-            icon: _isSpeakerOn ? Icons.volume_up : Icons.volume_down,
+            icon: _call.isSpeakerOn ? Icons.volume_up : Icons.volume_down,
             background: cs.surfaceContainerHighest,
-            iconColor: _isSpeakerOn ? cs.primary : cs.onSurface,
+            iconColor: _call.isSpeakerOn ? cs.primary : cs.onSurface,
             label: text.t('call_speaker'),
-            onTap: _toggleSpeaker,
+            onTap: _call.toggleSpeaker,
           ),
         ],
       ),
@@ -631,7 +488,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
             iconColor: cs.error,
             label: text.t('call_reject'),
             size: 68,
-            onTap: () => _callService.rejectCall(),
+            onTap: _call.reject,
           ),
           _buildSonarControlButton(
             icon: Icons.call,
@@ -639,7 +496,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
             iconColor: cs.onPrimary,
             label: text.t('call_answer'),
             size: 68,
-            onTap: () => _callService.answerCall(),
+            onTap: _call.accept,
           ),
         ],
       ),

@@ -87,6 +87,8 @@ final class NativeBridgeTests: XCTestCase {
   override func tearDown() async throws {
     pasteboard.releaseGlobally()
     NSApp.dockTile.badgeLabel = nil
+    _ = call("setCallActive", false)
+    _ = call("cancelAttention")
   }
 
   private func call(_ method: String, _ arguments: Any? = nil) -> Any? {
@@ -133,6 +135,8 @@ final class NativeBridgeTests: XCTestCase {
     for (method, args) in [
       ("setBadge", "x" as Any), ("revealInFinder", 3), ("revealInFinder", "relative/path"),
       ("showNotification", ["id": "a"]), ("showNotification", NSNull()),
+      ("cancelNotification", ""), ("cancelNotification", NSNull()), ("setCallActive", "x"),
+      ("setCallActive", NSNull()),
     ] {
       XCTAssertEqual((call(method, args) as? FlutterError)?.code, "BAD_ARGS", method)
     }
@@ -166,6 +170,43 @@ final class NativeBridgeTests: XCTestCase {
     XCTAssertEqual(messenger.sent.map(\.method), ["onNotificationTap", "onMenuCommand"])
     XCTAssertEqual((messenger.sent[0].arguments as? [String: Any])?["group_id"] as? Int, 9)
     XCTAssertEqual(messenger.sent[1].arguments as? String, "settings")
+  }
+
+  func testCancelledTicketsAreNotPosted() {
+    var tickets = NotificationTickets()
+    let ringing = tickets.issue("call-1")
+    let other = tickets.issue("chat:1")
+    tickets.cancel("call-1")
+    XCTAssertFalse(tickets.redeem("call-1", ringing), "等授权时已撤回")
+    XCTAssertTrue(tickets.redeem("chat:1", other), "只撤回指定的那条")
+    XCTAssertFalse(tickets.redeem("chat:1", other), "只能用一次")
+
+    let old = tickets.issue("chat:2")
+    let new = tickets.issue("chat:2")
+    XCTAssertFalse(tickets.redeem("chat:2", old))
+    XCTAssertTrue(tickets.redeem("chat:2", new))
+
+    let last = tickets.issue("chat:3")
+    tickets.cancelAll()
+    XCTAssertFalse(tickets.redeem("chat:3", last))
+  }
+
+  func testCallMethods() {
+    XCTAssertNil(call("cancelNotification", "call-1"))
+    XCTAssertNil(call("requestAttention"))
+    XCTAssertNil(call("requestAttention"))
+    XCTAssertNil(call("cancelAttention"))
+    XCTAssertNil(call("cancelAttention"))
+    XCTAssertNil(call("confirmQuit"), "没有待处理的退出时什么也不做")
+
+    XCTAssertNil(call("setCallActive", true))
+    let activity = bridge.callActivity
+    XCTAssertNotNil(activity)
+    XCTAssertNil(call("setCallActive", true))
+    XCTAssertTrue(bridge.callActivity === activity, "重复开始不重复申请")
+    XCTAssertNil(call("setCallActive", false))
+    XCTAssertNil(bridge.callActivity)
+    XCTAssertNil(call("setCallActive", false))
   }
 
   func testPayloadKeepsOnlyPlainValues() {
@@ -226,6 +267,90 @@ final class NativeBridgeTests: XCTestCase {
     pasteboard.clearContents()
     pasteboard.writeObjects([dir.appendingPathComponent("gone.txt") as NSURL])
     XCTAssertEqual((readClipboard() as? FlutterError)?.code, "FILE_ACCESS_DENIED")
+  }
+}
+
+/// 通话中退出（docs/calls-video-desktop-plan.md 5.5）。不走 NSApp.terminate，否则测试进程会退出。
+@MainActor
+final class CallQuitGateTests: XCTestCase {
+  /// 只跑退出等待期间的那种模式。
+  private func spinModal(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
+    let end = Date(timeIntervalSinceNow: seconds)
+    while !done(), Date() < end {
+      RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.02))
+    }
+  }
+
+  func testNoCallQuitsAtOnce() {
+    var replies = 0
+    let gate = CallQuitGate(timeout: 0.1) { replies += 1 }
+    XCTAssertFalse(gate.delayQuit { XCTFail("不该通知") })
+    gate.callActive = true
+    gate.callActive = false
+    XCTAssertFalse(gate.delayQuit { XCTFail("不该通知") })
+    gate.finish()
+    spinModal(0.3)
+    XCTAssertEqual(replies, 0)
+  }
+
+  func testUnresponsiveDartIsReleasedByTimeout() {
+    var replies = 0
+    var notified = 0
+    let gate = CallQuitGate(timeout: 0.3) { replies += 1 }
+    gate.callActive = true
+    let start = Date()
+    XCTAssertTrue(gate.delayQuit { notified += 1 })
+    spinModal(0.15)
+    XCTAssertEqual(replies, 0)
+    XCTAssertTrue(gate.delayQuit { notified += 1 }, "再按一次仍在等")
+    // 挂断先到、确认没到：也要等到超时退出
+    gate.callActive = false
+    XCTAssertTrue(gate.delayQuit { notified += 1 })
+    spinModal(3) { replies > 0 }
+    XCTAssertEqual(replies, 1)
+    XCTAssertEqual(notified, 1)
+    XCTAssertLessThan(Date().timeIntervalSince(start), 1, "再次请求不能重新计时")
+    gate.finish()
+    spinModal(0.4)
+    XCTAssertEqual(replies, 1, "只回答一次")
+  }
+
+  func testConfirmQuitsEarlyAndOnce() {
+    var replies = 0
+    let gate = CallQuitGate(timeout: 0.2) { replies += 1 }
+    gate.callActive = true
+    XCTAssertTrue(gate.delayQuit {})
+    gate.finish()
+    XCTAssertEqual(replies, 1)
+    spinModal(0.4)
+    XCTAssertEqual(replies, 1)
+  }
+
+  /// 退出等待期间 Dart 仍能收到消息并回复，否则每次都只能等超时。用应用里真的引擎。
+  func testDartRespondsWhileWaitingToQuit() throws {
+    let window = (NSApp.delegate as! AppDelegate).mainFlutterWindow
+    let flutter = try XCTUnwrap(window?.contentViewController as? FlutterViewController)
+    // 框架自己会应答的询问，只回「可以退出」，不会真的退出；不依赖应用启动到哪一步
+    let channel = FlutterMethodChannel(
+      name: "flutter/platform", binaryMessenger: flutter.engine.binaryMessenger,
+      codec: FlutterJSONMethodCodec.sharedInstance())
+    let ready = expectation(description: "Dart 已启动")
+    channel.invokeMethod("System.requestAppExit", arguments: nil) { _ in ready.fulfill() }
+    wait(for: [ready], timeout: 60)
+
+    var reply: Any?
+    channel.invokeMethod("System.requestAppExit", arguments: nil) { reply = $0 }
+    XCTAssertNil(reply)
+    spinModal(1.5) { reply != nil }
+    XCTAssertEqual((reply as? [String: Any])?["response"] as? String, "exit")
+  }
+
+  /// 没有通话时退出判断走 Flutter 原来的实现，它确实存在。
+  func testFlutterStillHandlesNormalQuit() {
+    XCTAssertEqual(NativeBridge.shared?.delayQuitForCall(), false)
+    XCTAssertTrue(
+      FlutterAppDelegate.instancesRespond(
+        to: #selector(NSApplicationDelegate.applicationShouldTerminate(_:))))
   }
 }
 

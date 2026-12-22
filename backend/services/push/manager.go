@@ -151,18 +151,21 @@ func (m *Manager) SendCallNotification(toUserID int64, callerUserID int64, calle
 		return nil
 	}
 
-	if strings.TrimSpace(callerName) == "" {
-		callerName = "新联系人"
-	}
-
-	title := "来电"
-	body := fmt.Sprintf("%s 的语音通话", callerName)
+	title, body := callNotificationText(callerName)
 	data := map[string]interface{}{
 		"type":         "call",
 		"from_user_id": callerUserID,
 	}
 
 	return m.SendToUser(toUserID, title, body, data)
+}
+
+// callNotificationText 来电推送的标题和正文。服务器不知道是语音还是视频，正文不写类型
+func callNotificationText(callerName string) (title, body string) {
+	if strings.TrimSpace(callerName) == "" {
+		callerName = "新联系人"
+	}
+	return "来电", fmt.Sprintf("%s 邀请你通话", callerName)
 }
 
 // SendChatNotification 发送聊天通知（包含跳转元数据）
