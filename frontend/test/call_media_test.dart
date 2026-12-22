@@ -630,6 +630,7 @@ void main() {
     test('等着重试时通话结束：不再试', () {
       fakeAsync((async) {
         final side = Side()..platform.rendererError = 'x';
+        side.media.prepareOffer(side.pc);
         side.media.handleTrack(event(side, []));
         async.flushMicrotasks();
         side.media.dispose();
@@ -648,9 +649,24 @@ void main() {
       expect(side.platform.renderers, isEmpty);
     });
 
+    test('被叫：对方的轨先到，等收发器都取完才包进流里', () async {
+      // 安卓插件每次取收发器都会释放之前取到的轨道，先包好的不出画面
+      final side = Side(outgoing: false);
+      side.pc.all.add(FakeTransceiver(side.log, 'video'));
+      side.media.handleTrack(event(side, []));
+      await settle();
+      expect(side.platform.created, isEmpty);
+      await side.media.prepareAnswer(side.pc);
+      expect(side.log, contains('getTransceivers'));
+      await settle();
+      expect(side.platform.created.single.tracks.single.id, 'remote');
+      expect(side.media.remoteView.value, isNotNull);
+    });
+
     test('准备期间通话结束：渲染器照样释放，不再显示', () async {
       final side = Side();
       side.platform.rendererGate = Completer();
+      await side.media.prepareOffer(side.pc);
       side.media.handleTrack(event(side, [FakeStream(side.log, 's')]));
       await settle();
       await side.media.dispose();

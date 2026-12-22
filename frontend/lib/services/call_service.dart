@@ -1926,7 +1926,7 @@ class CallService {
       final speaker = _isSpeakerOn;
       if (!force && _lastAppliedSpeakerState == speaker) return;
       try {
-        await Helper.setSpeakerphoneOn(speaker);
+        await _mediaPlatform.setSpeakerphoneOn(speaker);
         if (_call == call) _lastAppliedSpeakerState = speaker;
         _logger.i('[Call] audio route speaker=$speaker');
       } catch (e) {

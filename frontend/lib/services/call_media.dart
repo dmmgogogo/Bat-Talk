@@ -83,6 +83,14 @@ class CallMediaPlatform {
   Future<bool> switchCamera(MediaStreamTrack track) =>
       Helper.switchCamera(track);
 
+  /// 切换外放。iOS 插件切换时会直接往事件通道发通知，还没有人监听过就闪退
+  /// （flutter_webrtc 0.12.11 enableSpeakerphone），取一次 mediaDevices 会先开始监听。
+  /// 拿到麦克风之前就能点扬声器，不能指望 getUserMedia 先取过。
+  Future<void> setSpeakerphoneOn(bool on) async {
+    navigator.mediaDevices;
+    await Helper.setSpeakerphoneOn(on);
+  }
+
   Future<List<MediaDeviceInfo>> enumerateDevices() =>
       navigator.mediaDevices.enumerateDevices();
 
@@ -237,6 +245,10 @@ class CallMediaController {
   MediaStream? _wrappedRemoteStream;
   RTCTrackEvent? _remoteEvent;
   MediaStream? _remoteStream;
+  /// 安卓插件每次取收发器（`getTransceivers`、`setDirection`）都会释放之前取到的轨道，
+  /// 已经包进流里的就再也不出画面。被叫在 `setRemoteDescription` 途中就会收到对方的轨，
+  /// 要等 [prepareAnswer] 做完才能用。
+  bool _transceiversSettled = false;
   bool _preparingRemote = false;
   int _remoteAttempts = 0;
   Timer? _remoteRetryTimer;
@@ -285,6 +297,7 @@ class CallMediaController {
     );
     if (_disposed) return;
     _setSender(pc, transceiver.sender);
+    _settleTransceivers();
     final channel = await pc.createDataChannel(
         kCallControlLabel, RTCDataChannelInit()..ordered = true);
     if (_disposed) return _refuseChannel(channel);
@@ -296,6 +309,14 @@ class CallMediaController {
   ///
   /// offer 里没有视频段（对方版本不支持视频）时什么都不改，之后也不接受控制通道。
   Future<void> prepareAnswer(RTCPeerConnection pc) async {
+    try {
+      await _prepareAnswer(pc);
+    } finally {
+      _settleTransceivers();
+    }
+  }
+
+  Future<void> _prepareAnswer(RTCPeerConnection pc) async {
     if (!encrypted || _disposed) return;
     pc.onDataChannel = (channel) {
       if (_disposed ||
@@ -314,6 +335,12 @@ class CallMediaController {
       return;
     }
     if (!_disposed) _update(_state.value.videoNotOffered());
+  }
+
+  /// 之后不再取收发器，可以用对方的轨了，见 [_transceiversSettled]。
+  void _settleTransceivers() {
+    _transceiversSettled = true;
+    unawaited(_prepareRemote());
   }
 
   /// 本机这通电话能不能发视频。被叫用它填 answer 的 `video`。
@@ -391,7 +418,7 @@ class CallMediaController {
   Future<void> _prepareRemote() async {
     final event = _remoteEvent;
     if (event == null || _disposed || _preparingRemote) return;
-    if (_remoteView.value != null) return;
+    if (_remoteView.value != null || !_transceiversSettled) return;
     _preparingRemote = true;
     _remoteRetryTimer?.cancel();
     try {

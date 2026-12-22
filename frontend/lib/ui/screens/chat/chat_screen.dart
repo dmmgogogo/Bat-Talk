@@ -2003,8 +2003,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       contactAvatar: widget.contactAvatar,
       video: video,
     );
-    if (called && mounted && widget.conversationId != null) {
+    if (!called || !mounted) return;
+    if (widget.conversationId != null) {
       ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+    } else {
+      // 通话记录是这个会话的第一条消息
+      unawaited(_openConversationFromServer());
     }
   }
 

@@ -81,6 +81,7 @@ void main() {
   late List<String> log;
   late _Service service;
   late List<(int, String)> records;
+  late List<int> synced;
   late List<bool> awake;
   Object? recordError;
   Completer<void>? sending;
@@ -89,6 +90,7 @@ void main() {
     log = [];
     service = _Service(log);
     records = [];
+    synced = [];
     awake = [];
     recordError = null;
     sending = null;
@@ -108,6 +110,7 @@ void main() {
           if (recordError != null) throw recordError!;
           records.add((id, content));
         },
+        syncChat: (id) => synced.add(id),
         keepAwake: (on) async => awake.add(on),
         onEnded: (e) => log.add('结束 ${e.endReason?.name}'),
         onClose: () => log.add('收起'),
@@ -164,6 +167,7 @@ void main() {
       expect(c.ended, isTrue);
       expect(log, ['停铃', '结束 hangup', '记录已发']);
       expect(records.single.$1, 9);
+      expect(synced, [9], reason: '自己发的记录要拉回本机，通话页才看得到');
       expect(records.single.$2,
           '{"duration":65,"reason":"hangup","connected":true}');
 
@@ -188,6 +192,7 @@ void main() {
       expect(log, ['接听', '拒接']);
       emit(async, ended(outgoing: false));
       expect(records, isEmpty);
+      expect(synced, isEmpty);
       callee.dispose();
 
       log.clear();

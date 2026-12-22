@@ -15,6 +15,7 @@ import '../../../services/keep_awake.dart';
 import '../../../services/message_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../services/sync/sync_coordinator.dart';
 import '../../i18n/app_text.dart';
 import 'call_security_view.dart';
 
@@ -46,6 +47,7 @@ class CallSessionController extends ChangeNotifier {
   final RingtoneService _ringtoneService;
   final bool _playsRingback;
   final Future<void> Function(int userId, String content) _sendRecord;
+  final void Function(int userId) _syncChat;
   final Future<void> Function(bool on) _keepAwake;
 
   /// 服务里会变、界面要跟着变的几项。
@@ -86,6 +88,7 @@ class CallSessionController extends ChangeNotifier {
     RingtoneService? ringtoneService,
     bool? playsRingback,
     Future<void> Function(int userId, String content)? sendRecord,
+    void Function(int userId)? syncChat,
     Future<void> Function(bool on)? keepAwake,
   })  : startsWithVideo = video,
         _keepAwake = keepAwake ?? KeepAwake.set,
@@ -93,7 +96,8 @@ class CallSessionController extends ChangeNotifier {
         _ringtoneService = ringtoneService ?? RingtoneService(),
         // iOS 上 just_audio 回铃音可能覆盖 WebRTC 通话会话，导致接通后无声/单向
         _playsRingback = playsRingback ?? !(Platform.isIOS && !kIsWeb),
-        _sendRecord = sendRecord ?? _sendRecordMessage;
+        _sendRecord = sendRecord ?? _sendRecordMessage,
+        _syncChat = syncChat ?? SyncCoordinator().onPrivatePush;
 
   CallState get state => _state;
   bool get ended => _ended;
@@ -353,6 +357,8 @@ class CallSessionController extends ChangeNotifier {
           if (event.isVideoCall) 'media': 'video',
         }),
       );
+      // 自己发的不会推回来，不拉一次本机就没有这条，通话页也看不到
+      _syncChat(event.remoteUserId!);
       onRecordSent?.call();
     } catch (e) {
       // 通话记录消息发送失败不影响用户体验
