@@ -305,6 +305,36 @@ func TestCall_IncapableConnectionIgnored(t *testing.T) {
 	e.expect(desktop, "电脑不收信令")
 }
 
+// 电脑和手机同时在线：电脑不参与通话，它的信令和上下线不影响手机。
+func TestCall_DesktopOnlineDoesNotAffectPhone(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	desktop, phone := e.connectWith(calleeID, "mac", false), e.connect(calleeID, "b1")
+	e.phones = []string{"b1"}
+	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+	e.expect(phone, "来电", MessageTypeCallOffer)
+	if e.pushes != 1 {
+		t.Fatalf("电脑在线时仍应给手机推送, got %d", e.pushes)
+	}
+
+	for _, typ := range []MessageType{MessageTypeCallBusy, MessageTypeCallReject, MessageTypeCallAnswer, MessageTypeCallHangup} {
+		e.send(desktop, callerID, typ, "c1", "")
+	}
+	e.expect(desktop, "来电、发信令")
+	e.disconnect(desktop)
+	desktop = e.connectWith(calleeID, "mac", false)
+	e.expect(a1, "电脑发信令、重连")
+	e.expect(phone, "电脑发信令、重连")
+	e.expectRecords("电脑发信令、重连", 1, 0)
+
+	e.send(phone, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expect(a1, "手机接听", MessageTypeCallAnswer)
+	e.expect(desktop, "手机接听")
+	e.disconnect(desktop)
+	e.expect(a1, "通话中电脑下线")
+	e.expectRecords("通话中电脑下线", 0, 1)
+}
+
 func TestCall_SecondCallerGetsBusy(t *testing.T) {
 	e := newCallEnv(t)
 	_, _, b1, _ := e.ring()

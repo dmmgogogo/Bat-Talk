@@ -1001,6 +1001,10 @@ func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, f
 		if err != nil {
 			return fmt.Errorf("查设备行失败: user_id=%d device_type=%s: %w", userID, deviceType, err)
 		}
+		// deviceType 是请求体自报的，以设备行为准；不接推送的类型忽略，与注册一致
+		if !supportsPush(device.DeviceType) {
+			return nil
+		}
 		now := time.Now()
 		device.PushToken = pushToken
 		device.PushProvider = pushProvider

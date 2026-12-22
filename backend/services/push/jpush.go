@@ -118,7 +118,7 @@ func (s *JPushService) SendNotification(deviceToken, title, body string, data ma
 
 	// 检查是否成功
 	if msgID, ok := resultMap["msg_id"]; ok {
-		logs.Info("[JPush] 推送成功: Token=%s, MsgID=%v", deviceToken, msgID)
+		logs.Info("[JPush] 推送成功: Token=%.8s, MsgID=%v", deviceToken, msgID)
 		return nil
 	}
 
@@ -128,7 +128,7 @@ func (s *JPushService) SendNotification(deviceToken, title, body string, data ma
 		return fmt.Errorf("推送失败: %v", errCode)
 	}
 
-	logs.Info("[JPush] 推送完成: Token=%s, Result=%s", deviceToken, result)
+	logs.Info("[JPush] 推送完成: Token=%.8s, Result=%s", deviceToken, result)
 	return nil
 }
 

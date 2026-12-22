@@ -78,6 +78,7 @@ func setupB2Test(t *testing.T) (orm.Ormer, http.Handler) {
 		{"/keys/status", "get:GetKeyStatus", &KeyController{}},
 		{"/keys/identity", "post:UploadIdentityKey", &KeyController{}},
 		{"/keys/prekeys", "post:UploadPreKeys", &KeyController{}},
+		{"/auth/login", "post:Login", &AuthController{}},
 		{"/auth/logout", "post:Logout", &AuthController{}},
 		{"/devices/register", "post:RegisterDevice", &DeviceController{}},
 		{"/devices/push-token", "put:UpdatePushToken", &DeviceController{}},

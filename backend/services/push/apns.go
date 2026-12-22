@@ -113,7 +113,7 @@ func (s *APNsService) SendNotification(deviceToken, title, body string, data map
 		return fmt.Errorf("推送失败: %s", res.Reason)
 	}
 
-	logs.Info("[APNs] 推送成功: Token=%s, ApnsID=%s", deviceToken, res.ApnsID)
+	logs.Info("[APNs] 推送成功: Token=%.8s, ApnsID=%s", deviceToken, res.ApnsID)
 	return nil
 }
 
