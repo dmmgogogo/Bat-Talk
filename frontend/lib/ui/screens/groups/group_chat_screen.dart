@@ -1298,9 +1298,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     // 点群名看群信息，点群头像出群菜单。消息可以滚到顶栏下面，所以列表顶部要留出顶栏高度。
     const headerRowHeight = 52.0;
     const noticeRowHeight = 32.0;
+    // 只提示群主和管理员；其他成员从群菜单的「待确认成员」进
+    final showWaiting = _waitingMembers.isNotEmpty && _canEditGroup(ref);
     final topInset = MediaQuery.paddingOf(context).top +
         headerRowHeight +
-        noticeRowHeight * (_waitingMembers.isEmpty ? 1 : 2);
+        (showWaiting ? noticeRowHeight : 0);
     final backButton = ComposerCircleButton(
       icon: Icons.arrow_back_ios_new_rounded,
       iconColor: theme.colorScheme.onSurface,
@@ -1513,16 +1515,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                         child: Column(
                           children: [
                             Padding(padding: _sideInset, child: header),
-                            _buildNotice(
-                              theme,
-                              height: noticeRowHeight,
-                              icon: Icons.info_outline,
-                              label: text.t(_isSelfJoinable(groupAsync.valueOrNull)
-                                  ? 'group_roster_notice'
-                                  : 'group_security_upgrade_notice'),
-                              onTap: _showGroupSecurityDialog,
-                            ),
-                            if (_waitingMembers.isNotEmpty)
+                            if (showWaiting)
                               _buildNotice(
                                 theme,
                                 height: noticeRowHeight,
@@ -3082,6 +3075,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 _openPendingMembers();
               },
             ),
+          ListTile(
+            leading: const Icon(Icons.shield_outlined),
+            title: Text(_text.t('group_security_title')),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              _showGroupSecurityDialog();
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.share),
             title: Text(_text.t('group_share_invite_code')),

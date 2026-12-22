@@ -644,7 +644,7 @@ class AppText {
         'The key received later for "{later}" is the same one "{earlier}" already has. Two groups should never share a key. The server may have swapped the keys or sent one again.\n\nIf you continue, the key received for "{later}" is discarded and requested again. "{earlier}" keeps its key and its history, and can send again.\n\nIf the new key is still the same, "{later}" stays paused. Contact its owner another way.',
     'group_key_reused_discard': 'Discard and request again',
     'group_pending_title': 'Members to confirm',
-    'group_pending_banner': '{count} waiting for the group key',
+    'group_pending_banner': '{count} new members can\'t read messages yet. Tap to review',
     'group_pending_hint_admin':
         'These members have joined but cannot read messages yet. Select only the people you recognize.',
     'group_pending_hint_member':
@@ -659,11 +659,9 @@ class AppText {
     'group_pending_sent': 'Group key shared',
     'group_key_partial': "{count} didn't get the group key and can't read messages yet",
     'group_key_changed_member': 'Key changed, confirm it first',
-    'group_roster_notice': 'Member list is set by the server',
     'group_security_title': 'Group security',
     'group_security_roster_body':
         'People can join this group themselves with an invite code or group ID. The member list comes from the server, so check who you share the key with.',
-    'group_security_upgrade_notice': 'Members on older versions may expose the group key',
     'group_security_upgrade_body':
         'Older app versions share the group key automatically with anyone on the server list. Until every member has updated, treat the key as possibly exposed.',
     // ---- 多设备（docs/multi-device-implementation.md）----
@@ -1420,7 +1418,7 @@ class AppText {
         '「{later}」に後から届いた鍵は、「{earlier}」がすでに持っている鍵と同じです。通常、2つのグループの鍵が同じになることはありません。サーバーが鍵を入れ替えたか、送り直した可能性があります。\n\n続けると、「{later}」に届いた鍵を破棄して取得し直します。「{earlier}」は今の鍵と履歴を残したまま、送信を再開します。\n\n取得し直しても同じ鍵だった場合、「{later}」の送信は停止したままです。別の方法でオーナーに連絡してください。',
     'group_key_reused_discard': '破棄して取得し直す',
     'group_pending_title': '確認待ちのメンバー',
-    'group_pending_banner': '{count}人がグループ鍵を待っています',
+    'group_pending_banner': '新メンバー{count}人がまだ読めません。タップして確認',
     'group_pending_hint_admin': 'これらのメンバーは参加済みですが、まだメッセージを読めません。知っている人だけを選んでください。',
     'group_pending_hint_member': 'グループ鍵は、検証済みの連絡先にのみ共有できます。',
     'group_pending_unverified_title': '未検証のメンバーに共有しますか？',
@@ -1433,11 +1431,9 @@ class AppText {
     'group_pending_sent': 'グループ鍵を共有しました',
     'group_key_partial': '{count}人にグループ鍵が届いていません。まだメッセージを読めません',
     'group_key_changed_member': '鍵が変更されました。先に確認してください',
-    'group_roster_notice': 'メンバーはサーバーの名簿で決まります',
     'group_security_title': 'グループの安全性',
     'group_security_roster_body':
         'このグループには招待コードやグループIDで参加できます。メンバー名簿はサーバーのものです。鍵を共有する前に相手を確認してください。',
-    'group_security_upgrade_notice': '旧バージョンのメンバーから鍵が漏れる可能性があります',
     'group_security_upgrade_body':
         '旧バージョンはサーバーの名簿に従ってグループ鍵を自動で配布します。全員が更新するまでは、鍵が漏れている可能性があるとお考えください。',
     // ---- 多设备（docs/multi-device-implementation.md）----
@@ -2201,7 +2197,7 @@ class AppText {
         '「{later}」后收到的密钥，和「{earlier}」已有的相同。正常情况下两个群的密钥不会相同，可能是服务器调换或重发了密钥。\n\n继续后，会丢弃「{later}」收到的密钥并重新领取；「{earlier}」保留现有密钥和历史消息，恢复发送。\n\n如果重新领取的仍然相同，「{later}」会继续暂停发送，请通过其他渠道联系群主。',
     'group_key_reused_discard': '丢弃并重新领取',
     'group_pending_title': '待确认成员',
-    'group_pending_banner': '{count} 位成员在等待群密钥',
+    'group_pending_banner': '{count} 位新成员还看不了消息，点这里确认',
     'group_pending_hint_admin': '这些成员已入群，但还读不了消息。只勾选你确实认识的人。',
     'group_pending_hint_member': '你只能把群密钥发给自己已验证的联系人。',
     'group_pending_unverified_title': '发给未验证的成员？',
@@ -2214,10 +2210,8 @@ class AppText {
     'group_pending_sent': '群密钥已发送',
     'group_key_partial': '{count} 位成员没有收到群密钥，暂时读不了消息',
     'group_key_changed_member': '密钥已变更，请先核对',
-    'group_roster_notice': '成员由服务器名单决定',
     'group_security_title': '群聊安全',
     'group_security_roster_body': '这个群可以凭邀请码或群号自行加入。成员名单来自服务器，分发密钥前请确认对方是谁。',
-    'group_security_upgrade_notice': '旧版本成员可能泄露群密钥',
     'group_security_upgrade_body': '旧版本会按服务器名单自动分发群密钥。在所有成员都升级之前，请把群密钥视为可能已经泄露。',
     // ---- 多设备（docs/multi-device-implementation.md）----
     // 登录设备列表（2.3）。{time} 最后活跃时间

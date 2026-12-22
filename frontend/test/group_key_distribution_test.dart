@@ -27,6 +27,7 @@ import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
@@ -909,8 +910,28 @@ void main() {
       await settle(tester);
       expect(groups.uploads, isEmpty);
       expect(server.calls, 0);
-      expect(find.text('2 位成员在等待群密钥'), findsOneWidget);
-      expect(find.text(t.t('group_roster_notice')), findsOneWidget);
+      expect(find.text('2 位新成员还看不了消息，点这里确认'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('群聊页：普通成员不显示等待提示，仍能从群菜单进待确认成员和群聊安全',
+        (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
+      await tester.runAsync(verifyBob);
+      groups
+        ..role = GroupRole.member
+        ..withoutKey = [_bob];
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      await settle(tester);
+      expect(find.textContaining('还看不了消息'), findsNothing);
+      await tester.tap(find.byType(SkinAvatar).first);
+      await tester.pumpAndSettle();
+      expect(find.text(t.t('group_pending_title')), findsOneWidget);
+      await tester.tap(find.text(t.t('group_security_title')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('旧版本会按服务器名单'), findsOneWidget);
       await close(tester);
     });
 
