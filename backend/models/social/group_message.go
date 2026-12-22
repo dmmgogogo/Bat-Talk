@@ -446,7 +446,8 @@ func GetGroupLastMessageTimes(groupIDs []int64) map[int64]time.Time {
 }
 
 // MarkAllGroupMessagesAsRead 批量标记群组所有未读消息为已读
-// 使用 INSERT ... SELECT 一次性插入所有未读消息的已读记录，同一事务里写同步事件；没有未读时不写
+// 使用 INSERT ... SELECT 一次性插入所有未读消息的已读记录，同一事务里写同步事件；没有未读时不写。
+// 时间由程序传入，和其他时间列一致；用 NOW() 会按数据库的时区存。
 func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {
 	var affected int64
 	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
@@ -457,7 +458,7 @@ func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {
 		}
 		result, err := tx.Raw(`
 			INSERT INTO group_message_read_status (group_id, message_id, user_id, read_at)
-			SELECT ?, gm.id, ?, NOW()
+			SELECT ?, gm.id, ?, ?
 			FROM group_messages gm
 			WHERE gm.group_id = ?
 			AND gm.id <= ?
@@ -468,7 +469,7 @@ func MarkAllGroupMessagesAsRead(groupID, userID int64) (int64, error) {
 				SELECT message_id FROM group_message_read_status
 				WHERE group_id = ? AND user_id = ?
 			)
-		`, groupID, userID, groupID, upTo, userID, groupID, userID).Exec()
+		`, groupID, userID, time.Now(), groupID, upTo, userID, groupID, userID).Exec()
 		if err != nil {
 			return err
 		}
