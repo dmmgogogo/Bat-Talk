@@ -27,13 +27,13 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Bat Talk uses the camera to scan QR codes when you authorize a device, verify a contact or import a migration code.</string>
+	<string>Bat Talk uses the camera for video calls and to scan QR codes when you authorize a device or verify a contact.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Bat Talk uses the microphone to record voice messages.</string>
+	<string>Bat Talk uses the microphone to record voice messages and for voice and video calls.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SUEnableAutomaticChecks</key>
