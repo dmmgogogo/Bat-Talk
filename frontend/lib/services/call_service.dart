@@ -71,6 +71,9 @@ enum CallVideoNotice {
 
   /// 拨视频时没有摄像头或打不开，已改拨语音。
   cameraFailed,
+
+  /// 拨的是视频，对方接听了但版本不支持，已转为语音。
+  peerUnsupported,
 }
 
 /// 建立连接的每一步最多等多久。Mac 上麦克风权限没有决定时，原生调用可能很久不返回。
@@ -1018,23 +1021,26 @@ class CallService {
       if (_call != call) return;
 
       // 1. 创建 PeerConnection，打开麦克风
-      final pc = await _prepareMedia(call, _media!);
+      final media = _media!;
+      final pc = await _prepareMedia(call, media);
       if (pc == null) return;
 
       // 2. 设置远程 Offer
-      await pc.setRemoteDescription(
-          RTCSessionDescription(call.offerSdp, 'offer'));
+      await _negotiate(pc.setRemoteDescription(
+          RTCSessionDescription(call.offerSdp, 'offer')));
       await _flushPendingIceCandidates(call);
+      if (_call != call) return;
+      // 摄像头保持关闭，只准备好收发器和控制通道
+      await _negotiate(media.prepareAnswer(pc));
       if (_call != call) return;
 
       // 3. 创建 Answer。先加密再 setLocalDescription，用的是同一份 SDP
-      final answer = await pc.createAnswer({
-        'offerToReceiveAudio': true,
-        'offerToReceiveVideo': false,
-      });
-      final content = await call.createAnswer(answer.sdp!);
+      final answer = await _negotiate(pc.createAnswer(media.sdpOptions));
       if (_call != call) return;
-      await pc.setLocalDescription(answer);
+      final content = await call.createAnswer(answer.sdp!,
+          supportsVideo: media.canSendVideo);
+      if (_call != call) return;
+      await _negotiate(pc.setLocalDescription(answer));
       if (_call != call) return;
       _requireStillAllowed(call);
 
@@ -1071,7 +1077,7 @@ class CallService {
   void hangup() => _hangup(CallEndReason.hangup);
 
   /// 通知对方结束，本机按 [reason] 结束。
-  void _hangup(CallEndReason reason) {
+  void _hangup(CallEndReason reason, {CallFailure? failure}) {
     if (_remoteUserId != null) {
       _wsService.sendCallSignal(
         type: WsMessageType.callHangup,
@@ -1079,7 +1085,7 @@ class CallService {
         metadata: {'call_id': _callId},
       );
     }
-    _endCall(reason);
+    _endCall(reason, failure: failure);
   }
 
   /// 这台设备被移除时结束通话。响铃中只在本机结束，不发信令：
@@ -1141,6 +1147,7 @@ class CallService {
       if (_call != call) return;
       // 有效的 answer 才能停掉振铃超时
       _ringTimer?.cancel();
+      _peerAnswered(call);
 
       if (call.encrypted) {
         final reveal = await call.createSasReveal();
@@ -1150,8 +1157,8 @@ class CallService {
             CallSecurity(CallSecurityPhase.emojiReady, call.emoji);
       }
 
-      await _peerConnection!
-          .setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+      await _negotiate(_peerConnection!
+          .setRemoteDescription(RTCSessionDescription(sdp, 'answer')));
       await _flushPendingIceCandidates(call);
       if (_call != call) return;
       _recordDiag(
@@ -1164,11 +1171,26 @@ class CallService {
       if (_call != call) return;
       _logger.e('处理 Answer 失败', error: e);
       final notice = _noticeFor(e);
+      final failure = _failureFor(e);
       if (notice != null) {
         _abortCall(call, notice);
+      } else if (failure != null) {
+        // 对方已经接通，要告诉它
+        _hangup(CallEndReason.error, failure: failure);
       } else {
         _endCall(CallEndReason.error);
       }
+    }
+  }
+
+  /// 主叫接受 answer 之后、setRemoteDescription 之前。对方没有声明支持视频时，
+  /// 摄像头在这里停掉，这通电话里不会再有视频。
+  void _peerAnswered(CallSignaling call) {
+    final wantedVideo = _videoState.value.intent == CallMedia.video;
+    final supportsVideo = call.answerSupportsVideo;
+    _media?.peerAnswered(supportsVideo: supportsVideo);
+    if (wantedVideo && !supportsVideo) {
+      _videoNotice.value = CallVideoNotice.peerUnsupported;
     }
   }
 
@@ -1497,7 +1519,7 @@ class CallService {
 
     // 监听远程媒体流
     pc.onTrack = (RTCTrackEvent event) {
-      if (_call != call) return;
+      if (_call != call || media.handleTrack(event)) return;
       if (event.streams.isNotEmpty) {
         _remoteStream = event.streams[0];
         for (final t in _remoteStream!.getAudioTracks()) {
@@ -1521,6 +1543,7 @@ class CallService {
       );
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _mediaConnected = true;
+        media.mediaConnected();
         _disconnectTimer?.cancel();
         _disconnectTimer = null;
         return;
@@ -1575,6 +1598,7 @@ class CallService {
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
         _mediaConnected = true;
+        media.mediaConnected();
         _logger.i('[Call] ICE 已连通');
         _logSelectedCandidatePair();
         _recordDiag(

@@ -49,6 +49,9 @@ class FakePc extends fake.FakePc {
   Function(RTCIceConnectionState state)? onIceConnectionState;
 
   @override
+  Function(RTCTrackEvent event)? onTrack;
+
+  @override
   Future<RTCDataChannel> createDataChannel(
       String label, RTCDataChannelInit init) async {
     phone.log.add('createDataChannel $label');
@@ -230,6 +233,136 @@ void main() {
     bob.expectReleased();
     await box.clear();
     await Hive.close();
+  });
+
+  /// 拨打、接听，停在媒体还没连通。
+  Future<void> callThrough({bool video = true}) async {
+    await alice.call.makeCall(bobId, video: video);
+    await settle();
+    await bob.call.answerCall();
+    await settle();
+    expect(alice.call.state, CallState.connected);
+    expect(bob.call.state, CallState.connected);
+  }
+
+  /// 媒体连通，控制通道两头打开。
+  Future<void> openControl() async {
+    alice.pc.mediaUp();
+    bob.pc.mediaUp();
+    final a = alice.pc.created! as LinkedChannel;
+    final b = LinkedChannel(bob.log,
+        state: RTCDataChannelState.RTCDataChannelOpen);
+    a.peer = b;
+    b.peer = a;
+    bob.pc.onDataChannel!(b);
+    a.open();
+    await settle();
+  }
+
+  group('A5b 接听与应答', () {
+    test('拨视频接通：控制通道打开后主叫画面才发出，被叫摄像头一直没碰过', () async {
+      await callThrough();
+      expect(alice.attached, isEmpty);
+      expect(bob.pc.all.last.direction, TransceiverDirection.SendRecv);
+      await openControl();
+      expect(alice.attached, ['replace cam1-track']);
+      expect(alice.video.localCamera, CallCameraState.on);
+      expect(bob.video.remoteCamera, isTrue);
+      expect(bob.video.localCamera, CallCameraState.off);
+      expect(bob.platform.constraints, isEmpty);
+      expect(bob.attached, isEmpty);
+    });
+
+    test('对方不支持视频：摄像头从没挂上，在设置 answer 之前就停掉，通话继续', () async {
+      bob.offerHasVideo = false;
+      await callThrough();
+      expect(alice.availabilityAtSetRemote, CallVideoAvailability.unavailable);
+      alice.pc.mediaUp();
+      (alice.pc.created! as LinkedChannel).open();
+      await settle();
+      expect(alice.attached, isEmpty);
+      expect(alice.platform.running, 0);
+      expect(alice.call.videoNotice.value, CallVideoNotice.peerUnsupported);
+      expect(alice.video.intent, CallMedia.voice);
+      expect(alice.call.state, CallState.connected);
+    });
+
+    test('接通后媒体没连通不计时；连通 5 秒通道没打开为暂不可用，打开后恢复', () async {
+      await callThrough();
+      fakeAsync((async) {
+        async.elapse(const Duration(seconds: 20));
+        expect(alice.video.availability, CallVideoAvailability.unknown);
+        alice.pc.mediaUp();
+        bob.pc.onIceConnectionState!(
+            RTCIceConnectionState.RTCIceConnectionStateConnected);
+        async.elapse(const Duration(milliseconds: 4900));
+        expect(alice.video.availability, CallVideoAvailability.unknown);
+        async.elapse(const Duration(milliseconds: 200));
+        for (final p in [alice, bob]) {
+          expect(p.video.availability,
+              CallVideoAvailability.temporarilyUnavailable);
+          expect(p.attached, isEmpty);
+        }
+      });
+      await openControl();
+      expect(alice.video.availability, CallVideoAvailability.available);
+      expect(alice.video.localCamera, CallCameraState.on);
+      expect(bob.video.availability, CallVideoAvailability.available);
+    });
+
+    test('对方的视频轨进渲染器，不会当成声音；结束时释放', () async {
+      await callThrough();
+      final streams = <MediaStream?>[];
+      final sub = alice.call.remoteStreamStream.listen(streams.add);
+      alice.pc.onTrack!(RTCTrackEvent(
+          track: fake.FakeTrack(alice.log, 'far-video'), streams: []));
+      await settle();
+      expect(alice.call.remoteVideo.value, isNotNull);
+      expect(streams, isEmpty);
+      final voice = enc.FakeStream();
+      alice.pc.onTrack!(RTCTrackEvent(
+          track: fake.FakeTrack(alice.log, 'far-voice', kind: 'audio'),
+          streams: [voice]));
+      await settle();
+      expect(streams, [voice]);
+      expect(voice.track.enabled, isTrue);
+      await sub.cancel();
+      bob.call.hangup();
+      await settle();
+      alice.expectReleased();
+    });
+
+    for (final step in ['mic', 'setRemote', 'createAnswer', 'setLocal']) {
+      test('接听停在 $step 时对方挂断：不发 answer，两边全部释放', () async {
+        await alice.call.makeCall(bobId, video: true);
+        await settle();
+        final gate = bob.hold(step);
+        unawaited(bob.call.answerCall());
+        await settle();
+        alice.call.hangup();
+        await settle();
+        gate.complete();
+        await settle();
+        expect(server.sent('call_answer'), isEmpty);
+        alice.expectReleased();
+        bob.expectReleased();
+      });
+    }
+
+    test('主叫收到 answer 途中挂断：不会接通，摄像头不会发出去', () async {
+      final gate = alice.hold('setRemote');
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      alice.call.hangup();
+      gate.complete();
+      await settle();
+      expect(alice.attached, isEmpty);
+      expect(alice.events.map((e) => e.state),
+          isNot(contains(CallState.connected)));
+      alice.expectReleased();
+    });
   });
 
   group('A5a 拨打', () {
@@ -414,5 +547,59 @@ void main() {
       test('$step 卡住：20 秒后结束并释放', () =>
           stall(step, CallFailure.setupTimeout, kCallNegotiationTimeout));
     }
+
+    for (final step in ['mic', 'setRemote', 'createAnswer', 'setLocal']) {
+      test('接听时 $step 卡住：超时后释放，回绝只代表这台', () async {
+        await alice.call.makeCall(bobId, video: true);
+        await settle();
+        final gate = bob.hold(step);
+        fakeAsync((async) {
+          unawaited(bob.call.answerCall());
+          async.flushMicrotasks();
+          async.elapse(const Duration(seconds: 19));
+          expect(bob.call.state, CallState.incoming);
+          async.elapse(const Duration(seconds: 12));
+          expect(bob.call.state, CallState.idle);
+          gate.complete();
+          async.flushMicrotasks();
+        });
+        await settle();
+        expect(
+            bob.ended.failure,
+            step == 'mic'
+                ? CallFailure.microphoneTimeout
+                : CallFailure.setupTimeout);
+        expect(server.sent('call_answer'), isEmpty);
+        expect(server.sent('call_hangup', from: bobId), isEmpty);
+        expect(server.sent('call_reject').single.metadata!['reason'],
+            CallRejectReason.deviceError);
+        bob.expectReleased();
+      });
+    }
+
+    test('主叫设置 answer 卡住：超时后结束，并通知已接通的对方', () async {
+      server.intercept = (m) => m.type == 'call_answer' ? [] : [m];
+      final gate = alice.hold('setRemote');
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      fakeAsync((async) {
+        alice.call.initialize(); // 让回调跑在假时钟里
+        server.deliver(server.sent('call_answer').single);
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 19));
+        expect(alice.call.state, CallState.ringing);
+        async.elapse(const Duration(seconds: 2));
+        expect(alice.call.state, CallState.idle);
+        gate.complete();
+        async.flushMicrotasks();
+      });
+      alice.call.initialize();
+      await settle();
+      expect(alice.ended.failure, CallFailure.setupTimeout);
+      expect(bob.call.state, CallState.idle);
+      alice.expectReleased();
+    });
   });
 }
