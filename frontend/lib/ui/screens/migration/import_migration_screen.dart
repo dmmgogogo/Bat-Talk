@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import '../../../services/auth_service.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
 import '../../../services/key_migration/key_migration_service.dart';
 import '../../../services/key_migration/migration_codec.dart';
@@ -11,6 +10,7 @@ import '../../../services/signal_protocol_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../auth/key_gate_screen.dart';
 
 /// 新手机：扫旧手机的迁移码 → 输 PIN → 导入身份钥和群密钥 → 进首页。
 ///
@@ -111,16 +111,14 @@ class _ImportMigrationScreenState extends ConsumerState<ImportMigrationScreen> {
       } finally {
         wipeMigrationPayload(payload);
       }
-      await IdentityKeyGate().completeMigration();
+      final result = await IdentityKeyGate().completeMigration();
       _code = null;
-      // 钥已在本机：现在才启动 WS、通话、设备注册
-      AuthService().startPostLoginNetworkServices();
-      AuthService().refreshHasPassword().catchError((Object _) => true);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(text.t('migration_import_success'))),
       );
-      Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
+      // 钥已在本机：放行才启动 WS、通话、设备注册并进首页，待授权没通过时去对应页面
+      leaveKeyGate(context, result);
     } on MigrationWrongPinOrCorrupt {
       if (!mounted) return;
       if (_limiter.recordFailure()) {

@@ -12,6 +12,10 @@
 /// 3. 比对指纹：相同放行；服务器没有钥就上传（期望指纹为空串）；不同按不一致处理；
 ///    查不到就维持上次的结论（没有记录过不一致则放行），连上网后再查。
 ///
+/// 以上结论是放行、而当前会话待授权时，再走一次挑战换成正式会话
+/// （docs/multi-device-implementation.md 1.5、6.7）：通过才放行；被拒按不一致处理；
+/// 没有结论停在「正在验证设备」页。
+///
 /// 不引用界面代码，网络动作由 [IdentityGateNetwork] 注入，便于单测。
 library;
 
@@ -22,6 +26,9 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:hive/hive.dart';
 
 import '../../config/app_config.dart';
+import '../auth_service.dart';
+import '../device_activation.dart';
+import '../device_identity.dart';
 import '../key_service.dart';
 import '../signal_protocol_service.dart';
 import 'key_migration_service.dart';
@@ -38,6 +45,9 @@ enum KeyGateResult {
 
   /// 需要登录密码才能完成重置身份：进重置页。
   needsResetPassword,
+
+  /// 本机有钥、会话待授权，挑战还没有结论：停在「正在验证设备」页，可以重试。
+  needsActivation,
 }
 
 /// 查不到服务器当前的身份钥。不能当成「服务器没有钥」。
@@ -119,11 +129,28 @@ class IdentityGateNetwork {
   }
 
   /// 一次写入两个 token：只换掉一个的话，下次续期会用已作废的 refresh token。
-  Future<void> saveTokens(IdentityUploadTokens tokens) =>
-      Hive.box(AppConfig.userBox).putAll({
-        'token': tokens.token,
-        'refresh_token': tokens.refreshToken,
-      });
+  /// 重置成功后服务器签发的一律是正式会话。
+  Future<void> saveTokens(IdentityUploadTokens tokens) => AuthSession.save(
+        token: tokens.token,
+        refreshToken: tokens.refreshToken,
+        authState: AuthSession.stateFull,
+      );
+
+  /// 当前会话是不是待授权。
+  bool get sessionPending => !AuthSession.isAuthorized;
+
+  /// 走一次挑战，把待授权会话换成正式的。
+  Future<DeviceActivationResult> activateDevice() =>
+      DeviceActivation().activate();
+
+  /// 核对设备号是不是本机的。数据来自另一台手机的备份时会清掉登录态。
+  Future<void> verifyInstall() async {
+    if (DeviceIdentity.deviceType != null) await DeviceIdentity.installId();
+  }
+
+  /// 启动 WebSocket、通话和设备上报。
+  Future<void> startNetworkServices() =>
+      AuthService().startPostLoginNetworkServices();
 }
 
 class IdentityKeyGate {
@@ -192,27 +219,62 @@ class IdentityKeyGate {
     void Function(Object error)? onBackgroundError,
   }) {
     final userId = _requireInitialized();
-    return _serialized(() => _evaluate(userId,
-        isRegistration: isRegistration, onError: onBackgroundError));
+    return _serialized(() async => _activateIfPending(
+        userId,
+        await _evaluate(userId,
+            isRegistration: isRegistration, onError: onBackgroundError)));
   }
 
   /// 冷启动、已登录时调用（[SignalProtocolService.initialize] 已调用）。
+  /// 「正在验证设备」页的重试也用它。
   Future<KeyGateResult> onColdStart({
     void Function(Object error)? onBackgroundError,
   }) {
     final userId = _requireInitialized();
-    return _serialized(() => _evaluate(userId, onError: onBackgroundError));
+    return _serialized(() async {
+      await _network.verifyInstall();
+      _requireSession(userId);
+      return _activateIfPending(
+          userId, await _evaluate(userId, onError: onBackgroundError));
+    });
   }
 
   /// WebSocket 每次连上时调用（含首次：离线冷启动放行后，联网才有机会比对）。
+  /// 服务器说这台设备待授权（2204）时也调用。那时 WebSocket 已断开，挑战通过后
+  /// 由这里重新启动网络服务，调用方停在原来的页面。
   Future<KeyGateResult> onConnected({
     void Function(Object error)? onBackgroundError,
   }) {
     final userId = _requireInitialized();
     return _serialized(() async {
       _requireSession(userId);
-      return _evaluate(userId, onError: onBackgroundError);
+      final wasPending = _network.sessionPending;
+      final result = await _activateIfPending(
+          userId, await _evaluate(userId, onError: onBackgroundError));
+      if (wasPending && result == KeyGateResult.ready) {
+        // 不能等：连上后又会调 onConnected，要等本次闸门操作结束
+        unawaited(_network
+            .startNetworkServices()
+            .catchError((Object e) => onBackgroundError?.call(e)));
+      }
+      return result;
     });
+  }
+
+  /// 结论是放行、会话却待授权时走挑战。所有会返回 ready 的入口都要经过这里。
+  Future<KeyGateResult> _activateIfPending(
+      int userId, KeyGateResult result) async {
+    if (result != KeyGateResult.ready || !_network.sessionPending) {
+      return result;
+    }
+    _requireSession(userId);
+    final outcome = await _network.activateDevice();
+    _requireSession(userId);
+    return switch (outcome) {
+      DeviceActivationResult.activated => KeyGateResult.ready,
+      DeviceActivationResult.rejected => await _markMismatch(userId),
+      DeviceActivationResult.unavailable => KeyGateResult.needsActivation,
+    };
   }
 
   Future<KeyGateResult> _evaluate(
@@ -253,7 +315,7 @@ class IdentityKeyGate {
 
     final status = await _tryFetchStatus(userId, onError);
     if (status == null) {
-      return localResult();
+      return _localResult();
     }
 
     if (status.fingerprint == localFingerprint) {
@@ -261,7 +323,10 @@ class IdentityKeyGate {
         await _signal.confirmIdentityKeyOnServer(
             userId: userId, localFingerprint: localFingerprint);
       }
-      if (status.needsPreKeys && _preKeysRefilled.add(userId)) {
+      // 待授权时不能传 PreKey，转正后连上 WebSocket 会再比对一次，那时再补
+      if (status.needsPreKeys &&
+          !_network.sessionPending &&
+          _preKeysRefilled.add(userId)) {
         unawaited(_uploadPreKeys(userId, onError));
       }
       return KeyGateResult.ready;
@@ -284,7 +349,9 @@ class IdentityKeyGate {
   Future<KeyGateResult> archiveMismatchedKey() {
     final userId = _requireInitialized();
     return _serialized(() async {
-      if (!_signal.identityMismatch) return localResult();
+      if (!_signal.identityMismatch) {
+        return _activateIfPending(userId, _localResult());
+      }
       await _archiveToPrompt(userId);
       return KeyGateResult.needsMigrationPrompt;
     });
@@ -315,7 +382,8 @@ class IdentityKeyGate {
   /// - 服务器有别的钥：返回 [KeyGateResult.needsResetPassword]，此时还没生成新钥。
   Future<KeyGateResult> beginReset() {
     final userId = _requireInitialized();
-    return _serialized(() async => (await _beginReset(userId)).result);
+    return _serialized(() async =>
+        _activateIfPending(userId, (await _beginReset(userId)).result));
   }
 
   Future<({KeyGateResult result, String? serverFingerprint})> _beginReset(
@@ -352,7 +420,7 @@ class IdentityKeyGate {
           !_signal.hasIdentityKey()) {
         final begin = await _beginReset(userId);
         if (begin.result != KeyGateResult.needsResetPassword) {
-          return begin.result;
+          return _activateIfPending(userId, begin.result);
         }
         await _signal.generateIdentityKey(
           userId: userId,
@@ -368,20 +436,24 @@ class IdentityKeyGate {
         return _markMismatch(userId);
       }
       await _uploadPreKeys(userId, null);
-      return KeyGateResult.ready;
+      return _activateIfPending(userId, KeyGateResult.ready);
     });
   }
 
-  /// 迁移导入成功后调用：本机已有导入的钥，清「待迁移」标记。
+  /// 离线迁移或扫码授权导入成功后调用：本机已有导入的钥，清「待迁移」标记，
+  /// 会话待授权时走挑战。结果交给 leaveKeyGate。
   ///
   /// 本机没有钥时抛 [StateError]（导入没成功，不能放行）。导入不上传公钥
   /// （载荷指纹本来就等于服务器指纹），也不写上传标记。
-  Future<void> completeMigration() async {
-    _requireInitialized();
-    if (!_signal.hasIdentityKey()) {
-      throw StateError('本机没有身份钥，迁移没有完成');
-    }
-    await _box.delete(_migrationPendingKey);
+  Future<KeyGateResult> completeMigration() {
+    final userId = _requireInitialized();
+    return _serialized(() async {
+      if (!_signal.hasIdentityKey()) {
+        throw StateError('本机没有身份钥，迁移没有完成');
+      }
+      await _box.delete(_migrationPendingKey);
+      return _activateIfPending(userId, KeyGateResult.ready);
+    });
   }
 
   /// 服务器上没有钥：生成并上传。钥没生成出来时抛错，「待迁移」标记保留。
@@ -405,10 +477,10 @@ class IdentityKeyGate {
         return _markMismatch(userId);
       }
       onError?.call(e);
-      return localResult();
+      return _localResult();
     } catch (e) {
       onError?.call(e);
-      return localResult();
+      return _localResult();
     }
     unawaited(_uploadPreKeys(userId, onError));
     return KeyGateResult.ready;
@@ -436,9 +508,17 @@ class IdentityKeyGate {
         userId: userId, localFingerprint: localFingerprint);
   }
 
-  /// 不联网，只按本机记录判断。没能比对出结论时用：
-  /// 重置没完成、上次记录过不一致的不能放行。
+  /// 不联网，只按本机记录判断。闸门异常中止时用：
+  /// 重置没完成、上次记录过不一致、会话待授权的不能放行。
   KeyGateResult localResult() {
+    final result = _localResult();
+    return result == KeyGateResult.ready && _network.sessionPending
+        ? KeyGateResult.needsActivation
+        : result;
+  }
+
+  /// 只看钥，不看会话是否待授权。
+  KeyGateResult _localResult() {
     if (!_signal.hasIdentityKey()) return KeyGateResult.needsMigrationPrompt;
     if (_signal.identityMismatch) return KeyGateResult.identityMismatch;
     if (_signal.pendingIdentityUpload?.reset ?? false) {
