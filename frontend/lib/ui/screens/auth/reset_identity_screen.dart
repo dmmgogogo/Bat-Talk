@@ -91,7 +91,7 @@ class _ResetIdentityScreenState extends ConsumerState<ResetIdentityScreen> {
       final result = await IdentityKeyGate().resetIdentity(password);
       _passwordController.clear();
       if (!mounted) return;
-      leaveKeyGate(context, result);
+      await leaveKeyGate(context, result);
     } catch (e) {
       if (!mounted) return;
       if (e is IdentityKeyUploadException) {

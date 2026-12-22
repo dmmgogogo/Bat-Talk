@@ -49,7 +49,7 @@ class _IdentityMismatchScreenState
       // 归档后本机没有当前钥，询问页期间不连 WS
       if (result != KeyGateResult.ready) WebSocketService().disconnect();
       if (!mounted) return;
-      leaveKeyGate(context, result);
+      await leaveKeyGate(context, result);
     } catch (_) {
       if (mounted) {
         setState(() => _errorMessage = text.t('identity_mismatch_failed'));

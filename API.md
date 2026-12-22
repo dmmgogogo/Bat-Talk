@@ -11,7 +11,8 @@
   { "code": 200, "msg": "success", "data": { } }
   ```
   `code` 非 200 表示业务错误（见文末错误码）。
-- **登录流程**：采用**口算题验证**——`math-challenge` 取题 → 前端计算 → `verify-sms` 校验 → `login`。`send-sms` / `register` 为早期短信流程的遗留接口，前端已不使用。
+- **登录流程**：手机号 + 密码，注册走 `verify-sms`，登录走 `login`，都不需要口算题。`math-challenge` 只为 1.9.0 及更早的客户端保留，它们带来的 `answer`、`math_token` 直接忽略，旧版全部升级后删除。`send-sms` / `register` 为早期短信流程的遗留接口，前端已不使用。
+- **登录、注册限流**：每个手机号每分钟 10 次；每个 IP 登录每分钟 60 次，注册每分钟 30 次、每小时 200 次。超过返回 `2105`。
 
 ---
 
@@ -22,8 +23,8 @@
 ### 认证 `/api/v1/auth`
 | 方法 | 路径 | 功能 | 鉴权 |
 |------|------|------|------|
-| POST | `/auth/math-challenge` | 获取口算题（登录/注册前置） | ⬜ |
-| POST | `/auth/verify-sms` | 校验验证（口算题答案） | ⬜ |
+| POST | `/auth/math-challenge` | （遗留，仅旧版客户端使用）获取口算题 | ⬜ |
+| POST | `/auth/verify-sms` | 注册 | ⬜ |
 | POST | `/auth/login` | 登录 | ⬜ |
 | POST | `/auth/refresh-token` | 刷新 access token | ⬜ |
 | POST | `/auth/send-sms` | （遗留）发送短信验证码 | ⬜ |
@@ -117,20 +118,18 @@
 
 ## 核心端点详细
 
-### 认证：获取口算题
+### 认证：获取口算题（遗留，仅旧版客户端使用）
 **POST** `/api/v1/auth/math-challenge`
 ```json
 { "phone_number": "13800138000", "scene": "login" }
 ```
 
-### 认证：注册（校验口算题答案）
+### 认证：注册
 **POST** `/api/v1/auth/verify-sms`
 ```json
 {
   "phone_number": "+8613800138000",
   "username": "batuser",
-  "answer": 42,
-  "math_token": "<math-challenge 下发的 token>",
   "password": "<登录密码>"
 }
 ```
@@ -150,8 +149,6 @@
 ```json
 {
   "phone_number": "+8613800138000",
-  "answer": 42,
-  "math_token": "<math-challenge 下发的 token>",
   "password": "<登录密码>"
 }
 ```
@@ -262,14 +259,12 @@ cd backend/tests
 ./test_api.sh
 ```
 
-手动测试（登录用口算题）：
+手动测试：
 ```bash
 BASE=http://localhost:8080/api/v1
-# 取口算题 → 计算答案 → 登录
-curl -s -X POST $BASE/auth/math-challenge -H 'Content-Type: application/json' \
-  -d '{"phone_number":"13800138000","scene":"login"}'
+# 登录
 curl -s -X POST $BASE/auth/login -H 'Content-Type: application/json' \
-  -d '{"phone_number":"+8613800138000","answer":<答案>,"math_token":"<token>","password":"<密码>"}'
+  -d '{"phone_number":"+8613800138000","password":"<密码>"}'
 # 带 token 调用需登录接口
 curl -s $BASE/messages/conversations -H "Authorization: Bearer <token>"
 ```

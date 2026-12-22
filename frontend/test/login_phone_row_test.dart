@@ -22,33 +22,42 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  testWidgets('手机号有 0000 0000 占位，区号居中，两个框一样高', (tester) async {
-    await tester.pumpWidget(ProviderScope(
-      child: MaterialApp(
-        theme: AppSkin.classicBlueTheme(),
-        home: const LoginScreen(),
-      ),
-    ));
-    await tester.pump();
-    // 测试字体是等宽方块，比真实字体宽，「还没有账号」那行会溢出，与这里无关
-    tester.takeException();
+  final skins = {
+    '经典蓝': AppSkin.classicBlueTheme,
+    '夜间': AppSkin.classicNightTheme,
+    '另一套布局': AppSkin.modernBusinessLightTheme,
+  };
+  for (final MapEntry(key: name, value: theme) in skins.entries) {
+    testWidgets('$name：手机号有 0000 0000 占位，区号居中，两个框同高对齐', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        // 主题要在平台设好之后才建，控件密度是建主题时按平台定的
+        child: MaterialApp(theme: theme(), home: const LoginScreen()),
+      ));
+      await tester.pump();
+      // 测试字体是等宽方块，比真实字体宽，有的行会溢出，与这里无关
+      tester.takeException();
 
-    expect(find.text('0000 0000'), findsOneWidget);
-    final code = find.textContaining(RegExp(r'^\+\d+$')).first;
-    final codeRect = tester.getRect(
-        find.ancestor(of: code, matching: find.byType(InkWell)).first);
-    expect(tester.getCenter(code).dx, closeTo(codeRect.center.dx, 0.5));
+      expect(find.text('0000 0000'), findsOneWidget);
+      final code = find.textContaining(RegExp(r'^\+\d+$')).first;
+      final codeBox = tester.getRect(
+          find.ancestor(of: code, matching: find.byType(InkWell)).first);
+      expect(tester.getCenter(code).dx, closeTo(codeBox.center.dx, 0.5));
 
-    final phone = find.byType(TextField).first;
-    // InputDecorator 会被外层撑到 52，要量真正画出来的边框
-    final border = tester.getSize(find.descendant(
-        of: phone,
-        matching: find.byWidgetPredicate(
-            (w) => w.runtimeType.toString() == '_BorderContainer')));
-    final codeBox = tester.getSize(
-        find.ancestor(of: code, matching: find.byType(InkWell)).first);
-    expect(border.height, closeTo(codeBox.height, 1));
+      // InputDecorator 会被外层撑到 52，要量真正画出来的边框
+      Rect border(Finder field) => tester.getRect(find.descendant(
+          of: field,
+          matching: find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_BorderContainer')));
+      final phone = border(find.byType(TextField).first);
+      expect(phone.top, closeTo(codeBox.top, 0.5));
+      expect(phone.bottom, closeTo(codeBox.bottom, 0.5));
+      expect(border(find.byType(TextField).last).height,
+          closeTo(phone.height, 0.5),
+          reason: '密码框也一样高');
 
-    await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
-  });
+      await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
+    },
+        variant: const TargetPlatformVariant(
+            {TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.macOS}));
+  }
 }

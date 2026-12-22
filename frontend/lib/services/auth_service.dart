@@ -384,41 +384,9 @@ class AuthService {
     });
   }
 
-  /// 口算题结果
-  static Map<String, dynamic> mathChallengeFromData(Map<String, dynamic> data) {
-    return {
-      'problem': data['problem'] as String? ?? '',
-      'math_token': data['math_token'] as String? ?? '',
-    };
-  }
-
-  /// 获取口算题（替代发送短信）
-  Future<Map<String, dynamic>> getMathChallenge(String phoneNumber,
-      {String scene = 'login'}) async {
-    try {
-      final response = await _apiService.post(
-        '/auth/math-challenge',
-        data: {
-          'phone_number': phoneNumber,
-          'scene': scene,
-        },
-      );
-
-      if (response.data['code'] == 200) {
-        return mathChallengeFromData(
-            Map<String, dynamic>.from(response.data['data'] as Map));
-      } else {
-        throw Exception(response.data['msg'] ?? '获取题目失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('获取口算题失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
-  /// 验证口算答案并完成注册（仅 API + 存 token，重服务在后台执行）
-  Future<User> verifySMS(String phoneNumber, int answer, String mathToken,
-      String username, String password) async {
+  /// 注册（仅 API + 存 token，重服务在后台执行）
+  Future<User> verifySMS(
+      String phoneNumber, String username, String password) async {
     await _finishLastLogout();
     try {
       final response = await _apiService.post(
@@ -426,8 +394,6 @@ class AuthService {
         data: {
           'phone_number': phoneNumber,
           'username': username,
-          'answer': answer,
-          'math_token': mathToken,
           'password': password,
           ...await DeviceIdentity.requestFields(),
         },
@@ -452,16 +418,13 @@ class AuthService {
   }
 
   /// 登录（仅 API + 存 token，重服务在后台执行）
-  Future<User> login(String phoneNumber, int answer, String mathToken,
-      String password) async {
+  Future<User> login(String phoneNumber, String password) async {
     await _finishLastLogout();
     try {
       final response = await _apiService.post(
         '/auth/login',
         data: {
           'phone_number': phoneNumber,
-          'answer': answer,
-          'math_token': mathToken,
           'password': password,
           ...await DeviceIdentity.requestFields(),
         },
@@ -757,6 +720,32 @@ class AuthService {
       _logger.e('获取用户信息失败', error: e);
       throw Exception(_handleError(e));
     }
+  }
+
+  /// 要先设置密码才能进首页（正在查，或正停在强制设置密码页）。
+  /// 期间不连 WS，点通知也不进聊天页。
+  bool passwordSetupPending = false;
+
+  static const Duration _hasPasswordTimeout = Duration(seconds: 3);
+
+  /// 已登录、身份钥就绪之后，进首页之前调用：没有密码的老账号要先设密码。
+  ///
+  /// 缓存是「有密码」时不等网络，只在后台刷新，下次启动生效。其他情况以服务器这次的回答为准，
+  /// 查不到（断网、超时）就放行，不能把人拦在一个断网时提交不了的页面上。
+  Future<bool> mustSetPassword() async {
+    if (hasPassword() == true) {
+      unawaited(refreshHasPassword().catchError((Object _) => true));
+      return false;
+    }
+    passwordSetupPending = true;
+    try {
+      passwordSetupPending =
+          !await refreshHasPassword().timeout(_hasPasswordTimeout);
+    } catch (e) {
+      _logger.w('查不到是否已设密码，先放行: $e');
+      passwordSetupPending = false;
+    }
+    return passwordSetupPending;
   }
 
   /// 设置或修改密码。

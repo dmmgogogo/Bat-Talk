@@ -304,7 +304,7 @@ void main() {
         '[]',
         reason: '最近使用的表情');
 
-    await auth.login('+6512345678', 1, 'm', 'p');
+    await auth.login('+6512345678', 'p');
     expect(AuthSession.token, pendingToken);
     await restart();
     expect(AuthSession.token, pendingToken, reason: '清除后写入的能读出');
@@ -359,7 +359,7 @@ void main() {
 
     respond = defaults;
     await restart();
-    final user = await auth.login('+6512345678', 1, 'm', 'p');
+    final user = await auth.login('+6512345678', 'p');
     expect(AuthSession.isAuthorized, isFalse);
     expect(
         await auth.prepareIdentityKeyAfterAuth(user.id, isRegistration: false),
@@ -532,7 +532,7 @@ void main() {
 
     respond = (path) =>
         path == '/auth/activate/challenge' ? null : defaults(path);
-    final user = await auth.login('+6512345678', 1, 'm', 'p');
+    final user = await auth.login('+6512345678', 'p');
     expect(AuthSession.isAuthorized, isFalse);
     expect(
         await auth.prepareIdentityKeyAfterAuth(user.id, isRegistration: false),
@@ -596,7 +596,7 @@ void main() {
       expect(pendingWipes(), [account]);
 
       requests.clear();
-      await expectLater(auth.login('+6512345678', 1, 'm', 'p'),
+      await expectLater(auth.login('+6512345678', 'p'),
           throwsA(predicate((e) => '$e'.contains(
               AppText(AppLanguageNotifier.currentLanguage())
                   .t('desktop_wipe_unfinished')))));
@@ -607,7 +607,7 @@ void main() {
       expect(pendingWipes(), [account]);
 
       Process.runSync('chflags', ['nouchg', stuck.path]);
-      await auth.login('+6512345678', 1, 'm', 'p');
+      await auth.login('+6512345678', 'p');
       expect(stuck.existsSync(), isFalse);
       expect(AuthSession.token, pendingToken);
       await box(AppConfig.keysBox).put('${account}local_keypair', '新钥');
@@ -628,7 +628,7 @@ void main() {
       expect(hasKey(account), isFalse);
       expect(pendingWipes(), isEmpty);
       expect(sharedPending(), isTrue);
-      await auth.login('+6512345678', 1, 'm', 'p');
+      await auth.login('+6512345678', 'p');
       await LocalContentCleaner.beginSession(account);
       expect(AuthSession.token, pendingToken);
       await box(AppConfig.keysBox).put('${account}local_keypair', '新钥');
@@ -713,7 +713,7 @@ void main() {
     test('登出后马上登录：等清除做完才发登录请求', () async {
       await box(AppConfig.userBox).clear(); // 登出时先清登录态
       final leaving = LocalContentCleaner.wipeAccount(account);
-      final login = auth.login('+6512345678', 1, 'm', 'p');
+      final login = auth.login('+6512345678', 'p');
       respond = (path) {
         if (path == '/auth/login') {
           expect(hasKey(account), isFalse);
@@ -727,7 +727,7 @@ void main() {
       // 登录先开始补做、另一处随后也要清：不能在登录之后再清一次
       await LocalContentCleaner.markAccountWipe(account);
       await box(AppConfig.userBox).clear();
-      final again = auth.login('+6512345678', 1, 'm', 'p');
+      final again = auth.login('+6512345678', 'p');
       final late = LocalContentCleaner.wipeAccount(account);
       await Future.wait([again, late]);
       await Future<void>.delayed(const Duration(milliseconds: 100));

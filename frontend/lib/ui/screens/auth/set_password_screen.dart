@@ -11,7 +11,7 @@ import '../../theme/app_skin.dart';
 
 /// 设置 / 修改登录密码
 ///
-/// isForced=true：老用户强制设置，不显示旧密码框，不可返回（唯一出口是登出）
+/// isForced=true：没有密码的老账号进首页之前强制设置，不显示旧密码框，不可返回（唯一出口是登出）
 /// isForced=false：主动修改密码，显示旧密码框，可返回
 ///   （账号本身没有密码时——如管理员重置过——同样不显示旧密码框）
 class SetPasswordScreen extends ConsumerStatefulWidget {
@@ -46,10 +46,11 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.isForced) _authService.passwordSetupPending = true;
     final cached = _authService.hasPassword();
     _accountHasPassword = cached ?? true;
     // 缓存未知（刚升级、冷启动刷新还没回来）：向服务器确认，
-    // 免得让只凭手机号登录的老账号去填一个根本不存在的当前密码。
+    // 免得让没有密码的老账号去填一个根本不存在的当前密码。
     if (cached == null) {
       _authService.refreshHasPassword().then((has) {
         if (mounted) setState(() => _accountHasPassword = has);
@@ -59,6 +60,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
   @override
   void dispose() {
+    if (widget.isForced) _authService.passwordSetupPending = false;
     _oldPasswordController.dispose();
     _newPasswordController.dispose();
     _confirmController.dispose();
@@ -102,12 +104,16 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       showSnackBar(context, _text.t('set_password_success'));
 
       if (widget.isForced) {
+        // 设密码前一直没连 WS，拿到新 token 之后再启动
+        _authService.passwordSetupPending = false;
+        _authService.startPostLoginNetworkServices();
         Navigator.of(context, rootNavigator: true)
             .pushReplacementNamed('/home');
       } else {
         Navigator.of(context).pop();
       }
     } catch (e) {
+      if (!mounted) return; // 登录态失效时拦截器已打开登录页
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
     } finally {
@@ -255,6 +261,9 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
                       TextField(
                         controller: _confirmController,
                         obscureText: _obscurePassword,
+                        onSubmitted: (_) {
+                          if (!_isLoading) _submit();
+                        },
                         decoration: InputDecoration(
                           labelText: text.t('login_password_confirm_label'),
                           prefixIcon: const Icon(Icons.lock_outline),

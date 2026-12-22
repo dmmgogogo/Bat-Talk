@@ -86,13 +86,6 @@ void main() {
     await _tap(tester, find.text('Register Now'));
     await tester.enterText(_field(Icons.phone_outlined), '2$phoneTail');
     await _tap(tester, find.byType(Checkbox));
-    await _tap(tester, find.text('Next'));
-    await _waitFor(tester, _field(Icons.calculate_outlined));
-    final problem = tester
-        .widgetList<Text>(find.byType(Text))
-        .map((t) => t.textSpan?.toPlainText() ?? t.data ?? '')
-        .firstWhere((s) => s.contains('= ?'));
-    await tester.enterText(_field(Icons.calculate_outlined), '${_solve(problem)}');
     await tester.enterText(_field(Icons.person_outline), username);
     await tester.enterText(_field(Icons.lock_outline).first, _password);
     await tester.enterText(_field(Icons.lock_outline).last, _password);
@@ -238,18 +231,6 @@ Future<Map<String, dynamic>> _waitForMessage(
 
 // ============= 对方账号 =============
 
-int _solve(String problem) {
-  final match = RegExp(r'(\d+)\s*([^\d\s])\s*(\d+)\s*=').firstMatch(problem)!;
-  final a = int.parse(match[1]!), b = int.parse(match[3]!);
-  return switch (match[2]) {
-    '+' => a + b,
-    '-' || '−' => a - b,
-    '×' || '*' => a * b,
-    '÷' || '/' => a ~/ b,
-    _ => fail('不认识的题目: $problem'),
-  };
-}
-
 class _Peer {
   _Peer._(this._dio, this.userId, this._keyPair, this._publicKey);
 
@@ -261,13 +242,9 @@ class _Peer {
   static Future<_Peer> register(String localPhone, String username) async {
     final dio = Dio(BaseOptions(baseUrl: AppConfig.apiUrl));
     final phone = '+1$localPhone';
-    final challenge = await _data(dio.post('/auth/math-challenge',
-        data: {'phone_number': phone, 'scene': 'register'}));
     final login = await _data(dio.post('/auth/verify-sms', data: {
       'phone_number': phone,
       'username': username,
-      'answer': _solve(challenge['problem'] as String),
-      'math_token': challenge['math_token'],
       'password': _password,
     }));
     dio.options.headers['Authorization'] = 'Bearer ${login['token']}';

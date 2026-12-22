@@ -63,9 +63,12 @@ func maskPhone(phone string) string {
 	}
 }
 
-// MathChallenge 获取口算题（替代发送短信验证码）
+// MathChallenge 获取口算题。
+// 登录、注册已不要求口算题。1.9.0 及更早的客户端仍会先取题再提交，取不到题就停在第一步，
+// 所以保留这个接口；它们带来的答案和 math_token 直接忽略。
+// 旧版全部升级后，连同 utils/math_challenge.go、mathChallengeLimiter 和相关 DTO 一起删除。
 // @Title 获取口算题
-// @Description 返回一道 10 以内加减乘除题与 math_token，提交注册/登录时带 answer + math_token
+// @Description 仅供 1.9.0 及更早的客户端使用，登录和注册已不校验答案；旧版全部升级后删除
 // @Param body body dto.MathChallengeReq true "请求参数"
 // @Success 200 {object} dto.MathChallengeResp "口算题"
 // @router /api/v1/auth/math-challenge [post]
@@ -177,6 +180,12 @@ func (c *AuthController) Register() {
 	}
 	req.PhoneNumber = normalizedPhone
 
+	ip := rateLimitIP(c.Ctx.Request)
+	if !allowAuthByPhone(req.PhoneNumber, ip) || !allowRegisterByIP(ip) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
+
 	// 固定验证码为 111111 (开发环境)
 	// TODO: 生产环境接入短信服务商后改为随机生成
 	code := "111111"
@@ -201,13 +210,13 @@ func (c *AuthController) Register() {
 	})
 }
 
-// VerifySMS 验证口算答案并完成注册
-// @Title 验证并完成注册
-// @Description 校验 math_token 与口算答案，通过则创建用户并返回 token
+// VerifySMS 完成注册
+// @Title 完成注册
+// @Description 创建用户并返回 token
 // @Param body body dto.VerifySMSReq true "请求参数"
 // @Success 200 {object} dto.VerifySMSResp "注册成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
+// @Failure 2105 {object} map[string]interface{} "操作过于频繁"
 // @Failure 2003 {object} map[string]interface{} "手机号已被注册"
 // @Failure 2703 {object} map[string]interface{} "密码强度不足"
 // @Failure 2704 {object} map[string]interface{} "未提供密码（reject_register_without_password 开启时）"
@@ -231,17 +240,9 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	if !allowAuthByPhone(req.PhoneNumber, c.Ctx.Input.IP()) {
+	ip := rateLimitIP(c.Ctx.Request)
+	if !allowAuthByPhone(req.PhoneNumber, ip) || !allowRegisterByIP(ip) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
-		return
-	}
-
-	if err := utils.VerifyMathAnswer(req.MathToken, req.PhoneNumber, req.Answer); err != nil {
-		if errors.Is(err, utils.ErrMathAnswerWrong) {
-			c.Error(conf.SMS_CODE_INVALID, "答案错误")
-		} else {
-			c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
-		}
 		return
 	}
 
@@ -255,7 +256,7 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 
-	// 密码校验（口算题与用户名校验通过之后）。
+	// 密码校验（用户名校验通过之后）。
 	// 只回错误码不带自定义 msg，由 BaseController 走 i18n 翻译；
 	// ValidatePassword 返回的是中文 error，透传会让英文客户端收到中文文案。
 	withPassword := req.Password != ""
@@ -291,7 +292,7 @@ func (c *AuthController) VerifySMS() {
 	var user *auth.User
 	if withPassword {
 		// bcrypt 必须放在"手机号/用户名是否已占用"检查之后：它每次约 50ms CPU，
-		// 而 math_token 是无状态 JWT、不绑手机号、有效期内可反复复用，限流又只按手机号分桶（换号即换桶），
+		// 而本接口免登录，
 		// 放在前面等于给了攻击者一个可稳定利用的 CPU 放大器（重复请求已注册手机号即可）。
 		// 位置换到这里对外行为不变：ValidatePassword 仍在原位（决定错误返回优先级），
 		// 且它已挡掉 >72 字节，HashPassword 的失败分支实际不可达。
@@ -351,13 +352,13 @@ func (c *AuthController) VerifySMS() {
 	})
 }
 
-// Login 用户登录（口算答案 + math_token）
+// Login 用户登录（手机号 + 密码）
 // @Title 用户登录
-// @Description 用户通过手机号与口算答案登录
+// @Description 用户通过手机号与密码登录
 // @Param body body dto.LoginReq true "请求参数"
 // @Success 200 {object} dto.LoginResp "登录成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
+// @Failure 2105 {object} map[string]interface{} "操作过于频繁"
 // @Failure 2701 {object} map[string]interface{} "账号未设置密码（开关开启时）"
 // @Failure 2702 {object} map[string]interface{} "手机号或密码错误（含未注册、未提供密码、密码错误，三者不可区分）"
 // @Failure 2305 {object} map[string]interface{} "未传 device_id（require_device_id 开启时）"
@@ -380,28 +381,19 @@ func (c *AuthController) Login() {
 		return
 	}
 
-	if !allowAuthByPhone(req.PhoneNumber, c.Ctx.Input.IP()) {
+	ip := rateLimitIP(c.Ctx.Request)
+	if !allowAuthByPhone(req.PhoneNumber, ip) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return
 	}
 
-	// IP 维度兜底限流。手机号桶（上一段）换个号就是新桶，而 math_token 是无状态 JWT、
-	// 不绑手机号、5 分钟内可反复复用：攻击者取一次口算题后轮换伪造手机号，
+	// IP 维度兜底限流。手机号桶（上一段）换个号就是新桶，攻击者轮换伪造手机号，
 	// 就能让每个请求都跑一次 bcrypt（约 50ms CPU，见下方"用户不存在"分支的时序补齐），
 	// 约 20-30 req/s 即可打满一台小 VPS。
 	// ⚠️ 必须放在"用户是否存在"分支之前、对所有请求一视同仁：
 	// 若只对"用户不存在"限流，限流的触发时机本身就成了新的枚举侧信道，防枚举等于白做。
-	if !allowAuthByIP(c.Ctx.Input.IP()) {
+	if !allowAuthByIP(ip) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
-		return
-	}
-
-	if err := utils.VerifyMathAnswer(req.MathToken, req.PhoneNumber, req.Answer); err != nil {
-		if errors.Is(err, utils.ErrMathAnswerWrong) {
-			c.Error(conf.SMS_CODE_INVALID, "答案错误")
-		} else {
-			c.Error(conf.SMS_CODE_INVALID, "验证已过期或无效，请重新获取题目")
-		}
 		return
 	}
 

@@ -118,7 +118,7 @@ class _ImportMigrationScreenState extends ConsumerState<ImportMigrationScreen> {
         SnackBar(content: Text(text.t('migration_import_success'))),
       );
       // 钥已在本机：放行才启动 WS、通话、设备注册并进首页，待授权没通过时去对应页面
-      leaveKeyGate(context, result);
+      await leaveKeyGate(context, result);
     } on MigrationWrongPinOrCorrupt {
       if (!mounted) return;
       if (_limiter.recordFailure()) {

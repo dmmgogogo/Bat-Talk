@@ -29,7 +29,7 @@ type DeviceSessionResp struct {
 	AuthState    string `json:"auth_state"` // 恒为 full
 }
 
-// ============= 口算验证 =============
+// ============= 口算验证（仅供旧版客户端，旧版全部升级后删除） =============
 
 // MathChallengeReq 获取口算题请求
 type MathChallengeReq struct {
@@ -74,13 +74,11 @@ type RegisterResp struct {
 
 // ============= 验证短信 =============
 
-// VerifySMSReq 验证请求（口算答案 + math_token，完成注册）
+// VerifySMSReq 注册请求。旧版客户端还会带 answer、math_token，不解析、直接忽略。
 type VerifySMSReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required"`
 	Username    string `json:"username" valid:"Required;MinSize(6);MaxSize(50)"`
-	Answer      int    `json:"answer"`                      // 口算答案
-	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
-	Password    string `json:"password"`                    // 登录密码（注册必填，强度校验在 controller 手写）
+	Password    string `json:"password"` // 登录密码（注册必填，强度校验在 controller 手写）
 	DeviceInfoReq
 }
 
@@ -97,12 +95,10 @@ type VerifySMSResp struct {
 
 // ============= 登录 =============
 
-// LoginReq 用户登录请求（口算答案 + math_token + 密码）
+// LoginReq 用户登录请求。旧版客户端还会带 answer、math_token，不解析、直接忽略。
 type LoginReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required"`
-	Answer      int    `json:"answer"`                      // 口算答案
-	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
-	Password    string `json:"password"`                    // 登录密码（老用户尚未设置密码时可为空）
+	Password    string `json:"password"` // 登录密码（老用户尚未设置密码时可为空）
 	DeviceInfoReq
 }
 

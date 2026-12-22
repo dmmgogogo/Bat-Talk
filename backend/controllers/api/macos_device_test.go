@@ -29,11 +29,7 @@ func TestMacDevice_Lifecycle(t *testing.T) {
 	device := map[string]interface{}{"device_id": macTestDevice, "device_type": "macos", "device_name": "我的 Mac"}
 	signIn := map[string]func(t *testing.T, h http.Handler) keyTestResp{
 		"登录": func(t *testing.T, h http.Handler) keyTestResp {
-			mathToken, err := utils.SignMathToken(7, phoneNumber)
-			if err != nil {
-				t.Fatal(err)
-			}
-			body := map[string]interface{}{"phone_number": phoneNumber, "math_token": mathToken}
+			body := map[string]interface{}{"phone_number": phoneNumber}
 			for k, v := range device {
 				body[k] = v
 			}
