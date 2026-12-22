@@ -211,7 +211,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 Future<void> _attach(WidgetTester tester, String option) async {
-  await _tap(tester, find.byIcon(Icons.add_rounded));
+  await _tap(tester, find.byIcon(Icons.attach_file_rounded));
   await _tap(tester, find.text(option));
 }
 
