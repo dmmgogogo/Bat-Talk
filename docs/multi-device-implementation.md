@@ -593,7 +593,7 @@ waiting ──payload──▶ delivered ──received──▶ acknowledged �
   - 「退出登录」。
 - 待授权期间不上报设备和推送 token，不连 WebSocket。
 - 任何接口返回 `DEVICE_NOT_AUTHORIZED` 时回到闸门重新判断。
-- 旧版手机没有授权页：询问页写明「已登录的设备需要升级到 x.y.z 以上」。
+- 旧版手机没有授权页：询问页写明「已登录的设备需要先升级到最新版」。
 
 ## 7. 多设备来电
 
