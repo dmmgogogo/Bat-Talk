@@ -26,8 +26,9 @@ class SwipeActionRow extends StatefulWidget {
     required this.child,
   });
 
-  final int rowId;
-  final ValueNotifier<int?> openRowId;
+  /// 按值比较，例如 DetailTarget。
+  final Object rowId;
+  final ValueNotifier<Object?> openRowId;
   final List<SwipeAction> actions;
   final Widget child;
 

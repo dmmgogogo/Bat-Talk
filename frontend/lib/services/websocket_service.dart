@@ -161,8 +161,13 @@ class WebSocketService {
 
   /// WebSocket channel 工厂。@visibleForTesting 允许测试注入假 channel。
   @visibleForTesting
-  WebSocketChannel Function(Uri uri) channelFactory =
-      (uri) => WebSocketChannel.connect(uri);
+  WebSocketChannel Function(Uri uri) channelFactory = defaultChannelFactory;
+
+  /// 测试里由 test/flutter_test_config.dart 换成只许连本机的：WebSocket 不走
+  /// HttpOverrides，漏换 [channelFactory] 的用例会连到线上。
+  @visibleForTesting
+  static WebSocketChannel Function(Uri uri) defaultChannelFactory =
+      WebSocketChannel.connect;
 
   /// 每次连接前先等它完成，由 AuthService 设置（给升级前的 token 换设备号）。
   Future<void> Function()? beforeConnect;
@@ -589,7 +594,7 @@ class WebSocketService {
     pingInterval = const Duration(seconds: 30);
     maxReconnectDelay = const Duration(seconds: 60);
     nowProvider = DateTime.now;
-    channelFactory = (uri) => WebSocketChannel.connect(uri);
+    channelFactory = defaultChannelFactory;
   }
 
   Future<void> _refreshAccessTokenIfNeeded(String token) async {

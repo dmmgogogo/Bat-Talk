@@ -67,14 +67,13 @@ const (
 	PASSWORD_INCORRECT int64 = 2702 // 手机号或密码错误
 	PASSWORD_WEAK      int64 = 2703 // 密码强度不足
 	PASSWORD_REQUIRED  int64 = 2704 // 未提供密码
+	PASSWORD_CHANGED   int64 = 2705 // 密码刚被别处修改，本次没有写入
 )
 
 // NonLoginPathsBackend 无需登录的后端路径
 var NonLoginPathsBackend = []string{
 	"/api/health",
 	"/api/v1/auth/math-challenge",
-	"/api/v1/auth/send-sms",
-	"/api/v1/auth/register",
 	"/api/v1/auth/verify-sms",
 	"/api/v1/auth/login",
 	"/api/v1/auth/refresh-token",

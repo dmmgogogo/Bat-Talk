@@ -35,8 +35,10 @@ class MessageCacheService {
   static int revisionOf(String? account) => _revisions[account] ?? 0;
 
   /// 作废 [account] 现有的全部实例，之后它们只能读不能写。
-  static void revoke(String account) =>
-      _revisions[account] = (_revisions[account] ?? 0) + 1;
+  static void revoke(String account) {
+    _revisions[account] = (_revisions[account] ?? 0) + 1;
+    _chatChanges.add((account: account, conversationId: null));
+  }
 
   /// 用户 [userId] 的前缀，与 [SignalProtocolService.keyStoragePrefix] 相同。
   static String accountPrefix(int userId) =>
@@ -69,6 +71,20 @@ class MessageCacheService {
   void _groupChanged(int groupId) {
     if (_account case final account?) {
       _groupChanges.add((account: account, groupId: groupId));
+    }
+  }
+
+  static final _chatChanges =
+      StreamController<({String account, int? conversationId})>.broadcast();
+
+  /// 某个私聊会话的缓存写过或删掉了，通话记录据此更新。
+  /// conversationId 为 null 表示这个账号的缓存整个作废（退出登录、被移除）。
+  static Stream<({String account, int? conversationId})> get chatChanges =>
+      _chatChanges.stream;
+
+  void _chatChanged(int conversationId) {
+    if (_account case final account?) {
+      _chatChanges.add((account: account, conversationId: conversationId));
     }
   }
 
@@ -171,8 +187,11 @@ class MessageCacheService {
   Future<void> updateChatMessages(
           int conversationId,
           List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
-              change) =>
-      _update(_chatBox(conversationId), change);
+              change) async {
+    if (await _update(_chatBox(conversationId), change)) {
+      _chatChanged(conversationId);
+    }
+  }
 
   /// 同 [updateChatMessages]，群聊用。
   Future<void> updateGroupMessages(
@@ -219,6 +238,41 @@ class MessageCacheService {
     }
   }
 
+  /// 本机有缓存的私聊会话。会话列表只取第一页，更早的会话也可能有缓存。
+  Future<Set<int>> cachedChatIds() async {
+    final path = Hive.box(AppConfig.settingsBox).path;
+    if (path == null) return {}; // Web 没有文件
+    final file = RegExp('^chat_msg_${RegExp.escape(_prefix)}(\\d+)\\.hivec?\$');
+    return {
+      await for (final entity in File(path).parent.list())
+        if (file.firstMatch(entity.uri.pathSegments.last)?.group(1)
+            case final id?)
+          int.parse(id)
+    };
+  }
+
+  /// 只取缓存里的通话记录，其他消息不解析；没有缓存时不创建。
+  /// contactId 是从消息的发送者看出来的对方，全是 [myUserId] 发的时为 null。
+  Future<({List<Map<String, dynamic>> calls, int? contactId})> loadChatCalls(
+      int conversationId, int myUserId) async {
+    final name = _chatBox(conversationId);
+    final calls = <Map<String, dynamic>>[];
+    int? contactId;
+    if (!Hive.isBoxOpen(name) && !await Hive.boxExists(name)) {
+      return (calls: calls, contactId: null);
+    }
+    final box = await _openBox(name);
+    for (final m in box.get('messages') as List? ?? const []) {
+      if (m is! Map) continue;
+      final sender = m['sender_user_id'];
+      if (sender is int && sender > 0 && sender != myUserId) contactId ??= sender;
+      if (m['message_type'] == AppConfig.messageTypeCall) {
+        calls.add(Map<String, dynamic>.from(m));
+      }
+    }
+    return (calls: calls, contactId: contactId);
+  }
+
   /// 写入私聊缓存消息（整体替换，已按 newest first 排序）
   Future<void> saveChatMessages(int conversationId, List<Map<String, dynamic>> messages) async {
     try {
@@ -231,6 +285,7 @@ class MessageCacheService {
     } catch (e) {
       debugPrint('写入私聊缓存失败: $e');
     }
+    _chatChanged(conversationId);
   }
 
   /// 清空私聊本地缓存（会话被删除时调用，避免下次进入仍读到旧消息）。
@@ -244,6 +299,7 @@ class MessageCacheService {
     } catch (e) {
       debugPrint('清空私聊缓存失败: $e');
     }
+    _chatChanged(conversationId);
     // 置顶消息以明文存在聊天页的本机状态里（见 ChatScreen._pinnedKey），
     // 会话被删时一并清掉，否则会话回来后置顶横幅还显示已删内容。
     // 逐条「仅为我删除」的隐藏记录（hidden_msgs_conv_*）不在这里清：它按 messageKey 过滤，

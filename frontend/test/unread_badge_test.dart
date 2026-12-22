@@ -2,13 +2,16 @@
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/auth_provider.dart';
 import 'package:bat_talk/providers/group_preview_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/group_service.dart';
-import 'package:bat_talk/ui/screens/groups/groups_screen.dart';
+import 'package:bat_talk/services/message_service.dart';
+import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
 import 'package:flutter/material.dart';
@@ -50,6 +53,12 @@ class _Muted extends LocalGroupSetNotifier {
   _Muted() : super('muted_groups', userId: 1) {
     state = {2};
   }
+}
+
+class _NoChats extends ConversationsNotifier {
+  _NoChats() : super(MessageService());
+  @override
+  Future<List<Conversation>> fetchConversations() async => [];
 }
 
 void main() {
@@ -109,12 +118,13 @@ void main() {
         addTearDown(tester.view.reset);
         await tester.pumpWidget(ProviderScope(
           overrides: [
+            conversationsProvider.overrideWith((ref) => _NoChats()),
             groupServiceProvider.overrideWithValue(_Groups()),
             groupPreviewProvider.overrideWith((ref) => _Previews()),
             groupMuteProvider.overrideWith((ref) => _Muted()),
             userIdProvider.overrideWithValue(1),
           ],
-          child: MaterialApp(theme: theme, home: const GroupsScreen()),
+          child: MaterialApp(theme: theme, home: const ConversationsTab()),
         ));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));

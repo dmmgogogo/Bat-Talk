@@ -4,7 +4,7 @@ import 'package:hive/hive.dart';
 import 'local_store.dart';
 import 'message_cache_service.dart';
 
-/// 聊天的本机状态（置顶消息、「仅为我删除」的记录、会话置顶和归档）的键，带环境和账号前缀：
+/// 聊天的本机状态（置顶消息、「仅为我删除」的记录、会话置顶和归档、群归档）的键，带环境和账号前缀：
 /// 同一台手机先后登录互相聊天的两个账号，会话 id 是相同的。
 ///
 /// 同一个 box 里群聊和表情面板的键本来就带用户 id，不经过这里。
@@ -27,6 +27,7 @@ class ChatLocalState {
 
   String get pinnedConversations => key('pinned_conversations');
   String get archivedConversations => key('archived_conversations');
+  String get archivedGroups => key('archived_groups');
 
   /// [chat] 是 `conv_<会话 id>`，还没有会话时是 `contact_<联系人 id>`。
   String pinnedMessage(String chat) => key('pinned_msg_$chat');
