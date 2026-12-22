@@ -90,7 +90,7 @@ rtcpMuxPolicy: 'require'
 2. `addTransceiver(kind: video, direction: SendRecv)`，**不带轨**。
 3. `createDataChannel('bt-ctl', ordered: true)`。
 
-被叫 `setRemoteDescription` 后：给对方建出来的视频收发器把方向设为 `SendRecv`（不挂轨，否则 answer 里是只收，之后换轨也发不出去 `[T0a 已测，三端一致：不设时 answer 为 a=recvonly，被叫换轨后主叫解码 0 帧；设了之后为 a=sendrecv，双向都出画面]`），监听 `onDataChannel`，只接受标签为 `bt-ctl` 的第一条，其余关闭。
+被叫 `setRemoteDescription` 后：给对方建出来的视频收发器把方向设为 `SendRecv`（不挂轨，否则 answer 里是只收，之后换轨也发不出去 `[T0a 已测，安卓模拟器、iOS 模拟器、Mac 一致，见 9.1.1：不设时 answer 为 a=recvonly，被叫换轨后主叫解码 0 帧；设了之后为 a=sendrecv，双向都出画面]`），监听 `onDataChannel`，只接受标签为 `bt-ctl` 的第一条，其余关闭。
 
 新增检查（纯函数 `requireSingleBundle(sdp)`，放在 `call_signal_codec.dart`，密文通话的本端和对端 SDP 都要过）：
 
@@ -103,7 +103,7 @@ rtcpMuxPolicy: 'require'
 - 所有媒体通道必须用 SRTP，数据通道必须用 DTLS，每个媒体通道都必须提供 DTLS-SRTP `[文档：RFC 8827 第 6.5 节，https://www.rfc-editor.org/rfc/rfc8827.html]`。
 - 信令服务器可以替换指纹做中间人，除非双方另行核对 `[文档：RFC 8827 第 9.1 节]`。本项目的应对是规格 1.5：指纹在密文里，并进校验 emoji。
 - `max-bundle` 只为一条通道收集候选，全部媒体走同一条传输 `[文档：W3C WebRTC，RTCBundlePolicy，https://www.w3.org/TR/webrtc/]`。
-- 因此视频轨和数据通道与音频共用同一次 DTLS 握手和同一个证书，**现有指纹校验和校验 emoji 原样覆盖视频，不需要新的密码学** `[T0a 已测，三端一致：同一份 SDP 里各段指纹去重后只有一条，a=group:BUNDLE 只有一行并覆盖全部 mid。主叫和被叫各有自己的证书，两份 SDP 的指纹互不相同是正常的]`。
+- 因此视频轨和数据通道与音频共用同一次 DTLS 握手和同一个证书，**现有指纹校验和校验 emoji 原样覆盖视频，不需要新的密码学** `[T0a 已测，安卓模拟器、iOS 模拟器、Mac 一致，见 9.1.1：同一份 SDP 里各段指纹去重后只有一条，a=group:BUNDLE 只有一行并覆盖全部 mid。主叫和被叫各有自己的证书，两份 SDP 的指纹互不相同是正常的]`。
 
 ### 3.3 密文载荷新增字段
 
@@ -312,8 +312,8 @@ find build/macos/Build/Products/Release -name WebRTC -type f | head -1 | xargs l
 |---|---|---|
 | 前后摄像头 | `Helper.switchCamera(track)` | `[代码引用：flutter_webrtc lib/src/helper.dart]` |
 | 扬声器 | 不变，接通后默认外放；视频下不提供听筒以外的新路由 | `[代码引用：call_service.dart _isSpeakerOn = true]` |
-| 采集参数 | 640×480，24 帧，前置。写成纯数字：`{'width': 640, 'height': 480, 'frameRate': 24, 'facingMode': 'user'}`。`mandatory` 的 `minWidth` 写法（数字或字符串）也生效；**`{ideal: n}` 在安卓上不生效，会变成默认的 1280×720、30 帧** | `[文档：CHANGELOG 1.8.0「fix(android): apply {ideal: n}…」]`；`[代码引用：GetUserMediaImpl.java getConstrainInt 查 ideal 时查错了对象]`；`[T0a 已测，安卓模拟器：纯数字和 mandatory 采集 640×480，ideal 采集 1280×720；请求 24 帧，模拟摄像头实际只有 8 到 12 帧]`。真机帧率、iOS 和 Mac 的真实采集 `[待实测]` |
-| 码率上限 | 发送端 `setParameters`，视频 `maxBitrate` 800000。接通后重新 `getSenders()` 取参数，改完再设 | `[文档：W3C WebRTC maxBitrate]`；`[T0a 已测，三端生效，数据见 9.1.1]` |
+| 采集参数 | 640×480，24 帧，前置。写成纯数字：`{'width': 640, 'height': 480, 'frameRate': 24, 'facingMode': 'user'}`。`mandatory` 的 `minWidth` 写法（数字或字符串）在安卓上也生效，真机测完再定用哪种；**`{ideal: n}` 在安卓上不生效，会变成默认的 1280×720、30 帧** | `[文档：CHANGELOG 1.8.0「fix(android): apply {ideal: n}…」]`；`[代码引用：GetUserMediaImpl.java getConstrainInt 查 ideal 时查错了对象]`；`[T0a 已测，安卓模拟器：纯数字和 mandatory 采集 640×480，ideal 采集 1280×720；请求 24 帧，模拟摄像头实际只有 8 到 12 帧]`。真机帧率、iOS 和 Mac 的真实采集 `[待实测]` |
+| 码率上限 | 发送端 `setParameters`，视频 `maxBitrate` 800000。接通后重新 `getSenders()` 取参数，改完再设 | `[文档：W3C WebRTC maxBitrate]`；`[T0a 已测，安卓模拟器、iOS 模拟器、Mac 都生效，数据见 9.1.1]` |
 | 旋转 | 应用支持横屏 `[代码引用：ios/Runner/Info.plist 85 行]`。画面方向由原生库随帧携带 `[推测]`；界面用 `RTCVideoView` 的 cover 模式，横竖屏都能用即可，不单独做横屏布局 | `[待实测]` |
 | 屏幕常亮 | 摄像头开着或在看对方画面时保持亮屏。优先加 `wakelock_plus`；与 Flutter 3.41.6 装不上时，改为在各端现有原生通道加 `setKeepAwake` | 版本兼容 `[待实测]` |
 | 安卓权限 | 插件在 `getUserMedia` 时自己申请 `CAMERA`、`RECORD_AUDIO` | `[代码引用：android/…/GetUserMediaImpl.java 166、419 行]` |
@@ -438,7 +438,7 @@ denied-peer-ip=169.254.0.0-169.254.255.255
 5. Mac 包缺一种架构（5.4）。
 6. 「不挂轨的发送端之后换轨」在任一端不生效，且退回方案也不可接受。
 
-**T0a 之后的状态**：第 5 条不触发。第 2 条在安卓模拟器上不触发，真机待测。第 6 条在安卓模拟器（摄像头）、iOS 模拟器和 Mac（合成画面）上不触发，真机待测。第 3 条：三端各销毁一次用过的渲染器，再新建并销毁 5 个空的，没有崩溃，次数少，只能算没碰到。第 1、4 条没有测。另有一个不在上面清单里的新问题：Mac 切换声音设备可能卡死界面，见 9.1.1 第 5 条，由 C 组实现时决定是绕开还是升级。
+**T0a 之后的状态**：第 5 条不触发。第 2 条在安卓模拟器上不触发，真机待测。第 6 条在安卓模拟器（摄像头）、iOS 模拟器和 Mac（合成画面）上不触发，真机待测。第 3 条：三端各销毁一次用过的渲染器，再新建并销毁 5 个空的，没有崩溃，次数少，只能算没碰到。第 1、4 条没有测。Mac 在麦克风权限未决定时切换声音设备会卡住界面（9.1.1 第 5 条），授权后复测再定，目前不构成升级依据。
 
 不论是否触发，建议在视频对全部用户开放后的下一个版本安排升级，原因见 4.3。
 
@@ -474,7 +474,7 @@ denied-peer-ip=169.254.0.0-169.254.255.255
 
 #### 9.1.1 T0a 结果（2026-12-23）
 
-环境：flutter_webrtc 0.12.11；安卓模拟器 API 36 arm64，前后摄像头都是模拟画面；iOS 模拟器 26.4；Mac（macOS 27.2，arm64，调试包，测试专用 Bundle ID，摄像头和麦克风都没有授权）。iOS 模拟器和 Mac 用原生代码生成 640×480 的合成画面，直接喂给 `RTCVideoSource`，这段原生代码不提交。**没有用真机，也没有用 Mac 的真实摄像头。**
+环境：flutter_webrtc 0.12.11；安卓模拟器 API 36 arm64，前后摄像头都是模拟画面；iOS 模拟器 26.4；Mac（macOS 27.2，arm64，调试包，测试专用 Bundle ID，摄像头和麦克风权限都是「未决定」（状态值 0），运行中触发过麦克风权限请求，没有人点）。iOS 模拟器和 Mac 用原生代码生成 640×480 的合成画面，直接喂给 `RTCVideoSource`，这段原生代码不提交。**没有用真机，也没有用 Mac 的真实摄像头。**
 
 判据：挂轨后对端 `framesDecoded` 至少再涨 20 帧；换成空轨 1.5 秒后，再隔 2 秒帧数不变。每轮都重新采集、停止采集。
 
@@ -496,8 +496,8 @@ denied-peer-ip=169.254.0.0-169.254.255.255
 1. **`onTrack` 的 `streams` 是空的**（视频收发器没有关联流，三端一致），而 `RTCVideoRenderer` 只收流。要 `createLocalMediaStream` 建一个流，把 `event.track` 加进去，再交给渲染器。
 2. **安卓上不要长期保存 `addTransceiver` 返回的收发器对象。** 之后再取收发器列表时它会被释放，再调用报「RtpTransceiver has been disposed」。要用时重新 `getTransceivers()` 取。它的 `sender` 可以一直用，插件每次按编号重新查找。
 3. 安卓的 `replaceTrack` 只接受本地采集的轨，传远端的轨会报错 `[代码引用：MethodCallHandlerImpl.java rtpSenderSetTrack]`。本方案不受影响。
-4. **Mac 必须先拿到麦克风权限，再协商（设置 offer、answer）。** 声音段是 `sendrecv` 而麦克风没有授权时，即使没挂麦克风轨，WebRTC 也会去打开录音设备；这次表现为连接的后续调用卡住 90 秒以上 `[已测；进程采样显示卡在 AudioDeviceMac::StartRecording。是否与未授权有关是推测，授权后要复测]`。现有 `_prepareMedia` 在协商之前就取麦克风，顺序是对的，改动时不要打乱 `[代码引用：call_service.dart 527 行起]`。
-5. **Mac 切换声音设备有卡死界面的风险。** `selectAudioOutput`、`selectAudioInput` 在主线程上同步等音频设备 `[进程采样]`。切到内置扬声器约 70 毫秒；切到「Microsoft Teams Audio」虚拟设备花了 120 秒，期间界面不响应，下一个虚拟设备在停止探针前也没有返回；没有授权时选麦克风也卡了 90 秒以上。设备菜单不能照 5.3 直接调用，要先解决这一点（例如不列虚拟设备，或升级插件后复测）。
+4. **Mac 必须先拿到麦克风权限，再协商（设置 offer、answer）。** 声音段是 `sendrecv` 而麦克风权限未决定时，即使没挂麦克风轨，WebRTC 也会去打开录音设备；这次表现为连接的后续调用卡住 90 秒以上 `[已测；进程采样显示卡在 AudioDeviceMac::StartRecording。是否由权限未决定引起是推测，授权后要复测]`。现有 `_prepareMedia` 在协商之前就取麦克风，顺序是对的，改动时不要打乱 `[代码引用：call_service.dart 527 行起]`。
+5. **Mac 切换声音设备要在授权后复测。** `selectAudioOutput`、`selectAudioInput` 在主线程上同步等音频设备 `[进程采样]`，设备不返回界面就不响应。权限未决定时的观察：切到内置扬声器约 70 毫秒；切到「Microsoft Teams Audio」用了 120 秒，下一个虚拟设备到停止探针时还没返回；选麦克风也卡了 90 秒以上。卡住的设备都带输入通道，系统日志里同时有麦克风权限请求，所以多半和第 4 条是同一个原因 `[推测]`。授权后仍然卡，再考虑改 5.3 的做法。
 6. 声音收发器设为 `Inactive` 时，插件的 `createOffer` 会自动多加一个只收的声音段。正式流程声音总是 `sendrecv`，不会遇到；iOS 模拟器和 Mac 的探针为了避开第 4 条才这样设，所以是四段。
 
 还要人工做的（授权后重跑，会用真实摄像头和麦克风）：
@@ -506,7 +506,9 @@ denied-peer-ip=169.254.0.0-169.254.255.255
 cd frontend && flutter run -d macos -t lib/dev/webrtc_probe_main.dart --dart-define=PROBE_MEDIA=true
 ```
 
-iPhone 真机把 `-d macos` 换成设备编号，同样要带 `PROBE_MEDIA=true`；安卓真机不用带。
+跑之前先把 `macos/Runner/Configs/AppInfo.xcconfig` 的 Bundle ID 临时改成测试专用的（不提交），否则权限会记到正式应用头上。
+
+iPhone 真机把 `-d macos` 换成设备编号，同样要带 `PROBE_MEDIA=true`；安卓真机不用带。编 iOS 模拟器包时要像 Mac Release 一样套 `with_lipo_compat`，否则 Flutter 报缺架构。
 
 ### 9.2 自动化测试与反例
 
