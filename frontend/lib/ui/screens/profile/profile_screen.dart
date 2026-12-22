@@ -496,6 +496,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             icon: Icons.calendar_today,
             label: text.t('register_time'),
             value: _formatDate(profile.createdAt),
+            wrapValue: true,
           ),
           _sonarSettingRow(
             icon: Icons.access_time,
@@ -503,6 +504,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             value: profile.lastLoginAt > 0
                 ? _formatDate(profile.lastLoginAt)
                 : text.t('never_logged_in'),
+            wrapValue: true,
           ),
           _sonarSettingRow(
             icon: Icons.lock_outline,
@@ -782,9 +784,37 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     String? value,
     VoidCallback? onTap,
     Widget? trailing,
+    // 桌面左栏窄：[value] 要完整显示，和 [label] 一行放不下时换到下一行
+    bool wrapValue = false,
   }) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    if (wrapValue && DesktopLayout.enabled && value != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: cs.onSurfaceVariant),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 3,
+                children: [
+                  Text(label,
+                      style: TextStyle(fontSize: 14.5, color: cs.onSurface)),
+                  Text(value,
+                      style:
+                          TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return InkWell(
       onTap: onTap,
       child: Padding(
