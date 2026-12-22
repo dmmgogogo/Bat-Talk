@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
@@ -510,4 +511,56 @@ func CheckKeyStatus(userID int64, deviceID string) (hasIdentity bool, hasSignedP
 	remainingPreKeys, _ = GetRemainingPreKeysCount(userID, deviceID)
 
 	return
+}
+
+// ErrActivateRejected 转正证明未通过，或账号没有身份公钥
+var ErrActivateRejected = errors.New("转正证明未通过")
+
+// ActivateDeviceParams 待授权设备转正的参数，前四项取自请求所用的 token
+type ActivateDeviceParams struct {
+	UserID        int64
+	TokenVersion  int
+	InstallID     string
+	DeviceVersion int
+	// Verify 用账号当前的身份公钥校验证明。在持锁期间调用，不能做耗时操作
+	Verify func(identityPub []byte, fingerprint string) bool
+}
+
+// ActivateDevice 校验通过后把设备行的 identity_fp 写为当前指纹。
+// 读公钥、校验、写设备行在同一把 users 行锁内，期间公钥不会被换掉。
+// 未通过返回 ErrActivateRejected，token 已失效返回 ErrTokenVersionStale。
+func ActivateDevice(p ActivateDeviceParams) error {
+	tx, err := orm.NewOrm().Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.RollbackUnlessCommit() }()
+
+	// 必须是事务里的第一条语句，原因见 UploadIdentityKey
+	var tokenVersion int
+	if err := tx.Raw(`SELECT token_version FROM users WHERE id = ? FOR UPDATE`, p.UserID).QueryRow(&tokenVersion); err != nil {
+		return err
+	}
+	if tokenVersion != p.TokenVersion {
+		return ErrTokenVersionStale
+	}
+	if err := checkDeviceSession(tx, p.UserID, p.InstallID, p.DeviceVersion); err != nil {
+		return err
+	}
+
+	current, err := getActiveIdentityKey(tx, p.UserID, DefaultDeviceID)
+	if err == orm.ErrNoRows {
+		return ErrActivateRejected
+	}
+	if err != nil {
+		return err
+	}
+	identityPub, err := DecodeIdentityKey(current.IdentityKey)
+	if err != nil || !p.Verify(identityPub, current.KeyFingerprint) {
+		return ErrActivateRejected
+	}
+	if err := markDeviceIdentity(tx, p.UserID, p.InstallID, current.KeyFingerprint); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

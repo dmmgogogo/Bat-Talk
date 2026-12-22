@@ -1,0 +1,43 @@
+{
+  "description": "转正挑战 proof 的测试向量（docs/multi-device-implementation.md 1.5），Go 和 Flutter 共用。整数大端；标签、device_id、challenge_id（传输用的十六进制串）、fingerprint 先写 2 字节长度；server_pub、nonce 直接拼接；HKDF 的 salt 为空，输出 32 字节。",
+  "vectors": [
+    {
+      "name": "普通",
+      "uid": "1001",
+      "device_id": "00112233445566778899aabbccddeeff",
+      "challenge_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "identity_priv": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "identity_pub": "j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=",
+      "server_priv": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
+      "server_pub": "eaYx7t4b+cmPEgMs3q3Q56B5OY/HhriMyEbsia+FpRo=",
+      "nonce": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8=",
+      "fingerprint": "eedd883da0a94515",
+      "dh_hex": "6d54cc9c397e31691401110f58da1e182a635d7e44c21dc2d7be93624652ab15",
+      "info_hex": "000942542d4143542d763100000000000003e900203030313132323333343435353636373738383939616162626363646465656666",
+      "key_hex": "531695b08ba223395e8a5d8f563b2162cc1acb12e402ec1ad23eeb1c2bed39e3",
+      "message_hex": "0020306631653264336334623561363937383837393661356234633364326531663079a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f001065656464383833646130613934353135",
+      "proof": "3dAVBHIT6iGiDiCWpyoILwVXJMhYcoznbwtXMgDoFEs="
+    },
+    {
+      "name": "uid 覆盖 8 个字节",
+      "uid": "72623859790382856",
+      "device_id": "ffeeddccbbaa99887766554433221100",
+      "challenge_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "identity_priv": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+      "identity_pub": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=",
+      "server_priv": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8=",
+      "server_pub": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8=",
+      "nonce": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8=",
+      "fingerprint": "a0289810032eb417",
+      "dh_hex": "7c79d7b5f31b9aac367477f5f7c7a68b5c44cac28ed5c902a59ec48c02956a6a",
+      "info_hex": "000942542d4143542d7631010203040506070800206666656564646363626261613939383837373636353534343333323231313030",
+      "key_hex": "39515addd7093d2d220964fd10d46232cb534b11e5d60445e21cf8599bc51fb2",
+      "message_hex": "00206130613161326133613461356136613761386139616161626163616461656166675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52fc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf001061303238393831303033326562343137",
+      "proof": "kpPRzm9ViKuWaLwe4fH4AppeT5FZsuW17fjANXfbIP0="
+    }
+  ],
+  "low_order_pubs": [
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  ]
+}

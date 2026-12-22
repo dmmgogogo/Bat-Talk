@@ -31,6 +31,7 @@ type KeyController struct {
 // @Failure 401 {object} map[string]interface{} "未授权"
 // @Failure 2105 {object} map[string]interface{} "操作过于频繁"
 // @Failure 2201 {object} map[string]interface{} "token 已失效"
+// @Failure 2204 {object} map[string]interface{} "待授权设备只能带 reset_identity 和 expected_fingerprint 重置身份"
 // @Failure 2304 {object} map[string]interface{} "身份公钥与服务器当前的不一致"
 // @Failure 2305 {object} map[string]interface{} "客户端版本过低，需升级"
 // @Failure 2701 {object} map[string]interface{} "重置身份时账号未设置密码"
@@ -56,6 +57,18 @@ func (c *KeyController) UploadIdentityKey() {
 		return
 	}
 
+	claims := c.currentClaims()
+	if claims == nil {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+	// 待授权设备只能重置身份。expected_fingerprint 也必须带：不带会走旧版覆盖，
+	// 换掉公钥却不让其他设备退出，联系人之外没有人会察觉。
+	if claims.IsPending() && (!req.ResetIdentity || req.ExpectedFingerprint == nil) {
+		c.Error(conf.DEVICE_NOT_AUTHORIZED)
+		return
+	}
+
 	verifiedPasswordHash := ""
 	if req.ResetIdentity {
 		var ok bool
@@ -67,6 +80,8 @@ func (c *KeyController) UploadIdentityKey() {
 	result, err := key.UploadIdentityKey(key.UploadIdentityKeyParams{
 		UserID:               userID,
 		TokenVersion:         c.TokenVersion,
+		InstallID:            claims.DeviceID,
+		DeviceVersion:        claims.DeviceVersion,
 		RegistrationID:       req.RegistrationID,
 		IdentityKey:          req.IdentityKey,
 		ExpectedFingerprint:  req.ExpectedFingerprint,
@@ -108,10 +123,13 @@ func (c *KeyController) UploadIdentityKey() {
 			logs.Warn("[UploadIdentityKey] WebSocket Hub 未初始化，跳过断开旧连接: user=%d", userID)
 		}
 
-		// 当前设备的 token 也已作废，必须签发并返回新 token
-		tokenParams := utils.TokenParams{UserID: userID, DeviceID: c.TokenDeviceID, TokenVersion: result.TokenVersion}
-		if claims := c.currentClaims(); claims != nil {
-			tokenParams.DeviceVersion = claims.DeviceVersion
+		// 当前设备的 token 也已作废，必须签发并返回新 token。
+		// 新私钥就在这台设备上，原来是待授权的也直接给正式 token，所以不沿用 State
+		tokenParams := utils.TokenParams{
+			UserID:        userID,
+			DeviceID:      claims.DeviceID,
+			TokenVersion:  result.TokenVersion,
+			DeviceVersion: claims.DeviceVersion,
 		}
 		resp.Token, err = utils.GenerateToken(tokenParams)
 		if err == nil {

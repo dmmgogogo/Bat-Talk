@@ -1,0 +1,299 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"secure-chat/conf"
+	"secure-chat/models/auth"
+	"secure-chat/utils"
+
+	"std-library-slim/redis"
+
+	"github.com/beego/beego/v2/client/orm"
+)
+
+// 登录设备列表和单独下线的接口级测试
+
+// stubHub 替换 Hub 的两个按设备方法，返回断开连接的调用记录
+func stubHub(t *testing.T, online []string, err error, onDisconnect func()) *[]string {
+	t.Helper()
+	originalOnline, originalDisconnect := onlineDeviceIDs, disconnectDevice
+	t.Cleanup(func() { onlineDeviceIDs, disconnectDevice = originalOnline, originalDisconnect })
+	calls := &[]string{}
+	onlineDeviceIDs = func(int64) ([]string, error) { return online, err }
+	disconnectDevice = func(_ int64, deviceID string) (int, error) {
+		*calls = append(*calls, deviceID)
+		if onDisconnect != nil {
+			onDisconnect()
+		}
+		return 0, err
+	}
+	return calls
+}
+
+func listDevices(t *testing.T, h http.Handler, token string) (int64, map[string]map[string]interface{}, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/list", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var resp struct {
+		Code int64                    `json:"code"`
+		Data []map[string]interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	items := map[string]map[string]interface{}{}
+	for _, d := range resp.Data {
+		id, _ := d["device_id"].(string)
+		if items[id] != nil {
+			t.Fatalf("设备 %q 重复", id)
+		}
+		items[id] = d
+	}
+	return resp.Code, items, rec.Body.String()
+}
+
+func TestDeviceList(t *testing.T) {
+	o, h := setupB2Test(t)
+	sessionExec(t, o, "UPDATE devices SET device_name = 'a\u202eb\nc' WHERE install_id = ?", b2DeviceB)
+	for deviceType, push := range map[string]string{"ios": "", "android": "push-legacy"} {
+		sessionExec(t, o, `INSERT INTO devices (user_id, device_id, device_type, push_token, created_at, updated_at) VALUES (?, 'old', ?, ?, NOW(), NOW())`, b2User, deviceType, push)
+	}
+	sessionExec(t, o, `INSERT INTO devices (user_id, device_id, install_id, device_type, is_active, created_at, updated_at) VALUES (?, ?, ?, 'ios', 0, NOW(), NOW())`,
+		b2User, sessionDeviceB, sessionDeviceB)
+	token := b2Formal(t, b2DeviceA)
+
+	stubHub(t, []string{b2DeviceB, utils.DefaultDeviceID}, nil, nil)
+	code, items, _ := listDevices(t, h, token)
+	if code != conf.SUCCESS || len(items) != 3 {
+		t.Fatalf("应有 A、B 和一条旧版行, got code=%d %d 条", code, len(items))
+	}
+	for id, d := range items {
+		if d["authorized"] != true {
+			t.Errorf("账号没有公钥时 %q 应为已授权", id)
+		}
+	}
+
+	_, pub := b2Identity(t, 1)
+	fp := seedB2Key(t, o, b2User, pub)
+	sessionExec(t, o, `UPDATE devices SET identity_fp = ? WHERE install_id = ?`, fp, b2DeviceA)
+	_, items, body := listDevices(t, h, token)
+	for id, want := range map[string]map[string]interface{}{
+		b2DeviceA: {"is_current": true, "is_online": false, "is_legacy": false, "authorized": true, "device_type": "ios", "last_seen_at": nil},
+		b2DeviceB: {"is_current": false, "is_online": true, "is_legacy": false, "authorized": false, "device_name": "abc"},
+		"":        {"is_current": false, "is_online": true, "is_legacy": true, "authorized": false, "device_type": "android"},
+	} {
+		if len(items[id]) != 9 {
+			t.Errorf("设备 %q 应有 9 个字段, got %d", id, len(items[id]))
+		}
+		for field, v := range want {
+			if items[id][field] != v {
+				t.Errorf("设备 %q 的 %s got %v, want %v", id, field, items[id][field], v)
+			}
+		}
+	}
+	if strings.Contains(body, "push") {
+		t.Error("响应里不应有推送 token")
+	}
+
+	stubHub(t, nil, errors.New("模拟 Hub 出错"), nil)
+	if code, items, _ = listDevices(t, h, token); code != conf.SUCCESS || items[b2DeviceB]["is_online"] != false {
+		t.Errorf("Hub 出错应按离线返回, got %d", code)
+	}
+	sessionExec(t, o, `DROP TABLE identity_keys`)
+	if code, _, _ = listDevices(t, h, token); code != conf.SERVER_ERROR {
+		t.Errorf("指纹查询失败应报错, got %d", code)
+	}
+}
+
+func remove(t *testing.T, h http.Handler, token, device string) int64 {
+	t.Helper()
+	return post(t, h, "/devices/remove", token, map[string]interface{}{"device_id": device}).Code
+}
+
+func TestRemoveDevice(t *testing.T) {
+	o, h := setupB2Test(t)
+	tokenA, tokenB := b2Formal(t, b2DeviceA), b2Formal(t, b2DeviceB)
+	refreshB, err := utils.GenerateRefreshToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", tokenB); got != conf.SUCCESS { // 顺带把缓存写热
+		t.Fatalf("移除前 B 应可用, got %d", got)
+	}
+	calls := stubHub(t, nil, errors.New("模拟 Hub 出错"), func() {
+		if _, err := ValidateTokenFully(tokenB); !errors.Is(err, ErrDeviceSessionInvalid) {
+			t.Errorf("断开连接时 B 的 token 应已失效, 否则会立刻重连: %v", err)
+		}
+	})
+	if got := remove(t, h, tokenA, b2DeviceB); got != conf.SUCCESS {
+		t.Fatalf("Hub 出错不应影响移除, got %d", got)
+	}
+	if len(*calls) != 1 || (*calls)[0] != b2DeviceB {
+		t.Errorf("应断开 B 的连接, got %v", *calls)
+	}
+	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", tokenB); got != conf.TOKEN_INVALID {
+		t.Errorf("B 的 token 应失效, got %d", got)
+	}
+	if r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": refreshB}); r.Code != conf.TOKEN_INVALID {
+		t.Errorf("B 不应能续期, got %d", r.Code)
+	}
+	if b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE install_id = ? AND session_version = 3 AND push_token = '' AND is_active = 0`, b2DeviceB) != 1 {
+		t.Error("B 的设备行不符预期")
+	}
+	if b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE install_id IN (?, ?) AND session_version = 2 AND push_token <> '' AND is_active = 1`, b2DeviceA, b2OtherDev) != 2 {
+		t.Error("其他设备不应受影响")
+	}
+	if code, items, _ := listDevices(t, h, tokenA); code != conf.SUCCESS || len(items) != 1 {
+		t.Errorf("A 应可用且列表只剩自己, got %d %d", code, len(items))
+	}
+
+	// 移除不是拉黑：重新登录后可用，旧 token 仍无效
+	d, err := auth.UpsertInstallDevice(b2User, b2DeviceB, "", "ios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := utils.GenerateToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: d.SessionVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateTokenFully(fresh); err != nil {
+		t.Errorf("重新登录后应可用: %v", err)
+	}
+	if _, err := ValidateTokenFully(tokenB); err == nil {
+		t.Error("旧 token 不应复活")
+	}
+}
+
+func TestRemoveDevice_Rejected(t *testing.T) {
+	o, h := setupB2Test(t)
+	calls := stubHub(t, nil, nil, nil)
+	tokenA := b2Formal(t, b2DeviceA)
+	for _, tc := range []struct {
+		name, token, target string
+		want                int64
+	}{
+		{"本机", tokenA, b2DeviceA, conf.PARAMS_ERROR},
+		{"空设备号", tokenA, "", conf.PARAMS_ERROR},
+		{"旧版设备", tokenA, utils.DefaultDeviceID, conf.PARAMS_ERROR},
+		{"别人的设备", tokenA, b2OtherDev, conf.NOT_FOUND},
+		{"待授权", b2Pending(t, b2DeviceA), b2DeviceB, conf.DEVICE_NOT_AUTHORIZED},
+	} {
+		if got := remove(t, h, tc.token, tc.target); got != tc.want {
+			t.Errorf("%s: code got %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	// A 刚被另一台移除，缓存还是旧值：能过入口校验，但不能再移除别人
+	if _, err := ValidateTokenFully(tokenA); err != nil {
+		t.Fatal(err)
+	}
+	sessionExec(t, o, `UPDATE devices SET session_version = 3 WHERE install_id = ?`, b2DeviceA)
+	if got := remove(t, h, tokenA, b2DeviceB); got != conf.TOKEN_INVALID {
+		t.Errorf("已被移除的设备: code got %d", got)
+	}
+	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE install_id IN (?, ?) AND session_version = 2 AND is_active = 1`, b2DeviceB, b2OtherDev); n != 2 || len(*calls) != 0 {
+		t.Errorf("被拒绝时不应有改动, got %d 行, 断开 %v", n, *calls)
+	}
+}
+
+// 不变式：设备从列表里消失，它的 token 就必须全部失效。下面三条是设备能主动触发的途径。
+
+func pushTokenOf(t *testing.T, o orm.Ormer, device string) string {
+	t.Helper()
+	var s string
+	if err := o.Raw(`SELECT COALESCE(push_token, '') FROM devices WHERE install_id = ?`, device).QueryRow(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDeactivateAPI_InstallDeviceStaysListed(t *testing.T) {
+	o, h := setupB2Test(t)
+	stubHub(t, nil, nil, nil)
+	tokenB := b2Formal(t, b2DeviceB)
+	if r := post(t, h, "/devices/ios/deactivate", tokenB, nil); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if got := pushTokenOf(t, o, b2DeviceB); got != "" {
+		t.Error("推送 token 应清掉")
+	}
+	if _, items, _ := listDevices(t, h, b2Formal(t, b2DeviceA)); items[b2DeviceB] == nil {
+		t.Error("token 仍有效的设备不能从列表里消失")
+	}
+	if _, err := ValidateTokenFully(tokenB); err != nil {
+		t.Errorf("只清推送，不应作废登录: %v", err)
+	}
+}
+
+func TestPushTokenTakenOver_InstallDeviceStaysListed(t *testing.T) {
+	o, h := setupB2Test(t)
+	stubHub(t, nil, nil, nil)
+	other := b2Token(t, utils.TokenParams{UserID: b2OtherUser, DeviceID: b2OtherDev})
+	body := map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "push-" + b2DeviceB}
+	if r := post(t, h, "/devices/register", other, body); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if pushTokenOf(t, o, b2DeviceB) != "" || pushTokenOf(t, o, b2OtherDev) != "push-"+b2DeviceB {
+		t.Error("推送 token 应只留在最后写入的行")
+	}
+	if _, items, _ := listDevices(t, h, b2Formal(t, b2DeviceA)); items[b2DeviceB] == nil {
+		t.Error("别的账号上报同一个推送 token 不能让设备隐身")
+	}
+}
+
+func TestLogout_InvalidatesEveryTokenOfDevice(t *testing.T) {
+	o, h := setupB2Test(t)
+	stubHub(t, nil, nil, nil)
+	tokenA, tokenB := b2Formal(t, b2DeviceA), b2Formal(t, b2DeviceB)
+	// 同一台设备的另一个 token，登出时不带上来
+	spare, err := utils.GenerateRefreshToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 同一秒内参数相同的 token 串也相同，黑名单会影响其他用例
+	t.Cleanup(func() {
+		sum := sha256.Sum256([]byte(tokenB))
+		_, _ = redis.RDB().Del("jwt:blacklist:" + hex.EncodeToString(sum[:]))
+	})
+	if _, err := ValidateTokenFully(spare); err != nil { // 顺带把缓存写热
+		t.Fatal(err)
+	}
+	if r := post(t, h, "/auth/logout", tokenB, nil); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if _, items, _ := listDevices(t, h, tokenA); items[b2DeviceB] != nil || items[b2DeviceA] == nil {
+		t.Error("登出后列表应只剩 A")
+	}
+	if _, err := ValidateTokenFully(spare); !errors.Is(err, ErrDeviceSessionInvalid) {
+		t.Errorf("从列表消失后，没带上来的 token 也应失效: %v", err)
+	}
+	if b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE install_id = ? AND session_version = 3 AND is_active = 0 AND push_token = ''`, b2DeviceB) != 1 {
+		t.Error("B 的设备行不符预期")
+	}
+
+	// 重新登录取新版本；迟到的重复登出不能影响它
+	d, err := auth.UpsertInstallDevice(b2User, b2DeviceB, "", "ios")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := utils.GenerateToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: d.SessionVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, h, "/auth/logout", tokenB, map[string]interface{}{"refresh_token": spare})
+	if _, err := ValidateTokenFully(fresh); err != nil {
+		t.Errorf("重新登录后的 token 应有效: %v", err)
+	}
+	if _, items, _ := listDevices(t, h, tokenA); items[b2DeviceB] == nil {
+		t.Error("重新登录后应回到列表里")
+	}
+}
