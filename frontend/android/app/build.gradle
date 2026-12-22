@@ -24,6 +24,42 @@ if (flutterVersionName == null) {
     flutterVersionName = "1.0"
 }
 
+// 正式签名：key.properties 是指向仓库外凭证的软链接，不进 git。
+// 相对路径的 storeFile 按凭证文件的真实所在目录解析。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withReader("UTF-8") { reader ->
+        keystoreProperties.load(reader)
+    }
+}
+def releaseStorePath = keystoreProperties.getProperty("storeFile")?.trim()
+def releaseStoreFile = releaseStorePath
+        ? keystorePropertiesFile.toPath().toRealPath().parent.resolve(releaseStorePath).toFile()
+        : null
+
+// 只在真要打 release 包时检查，不影响 debug 构建。绝不能退回 debug 签名：
+// 现在两把钥内容相同，退回了指纹也看不出来。
+gradle.taskGraph.whenReady { graph ->
+    def buildsRelease = graph.allTasks.any {
+        it.project == project && it.name in ["validateSigningRelease", "packageRelease", "signReleaseBundle"]
+    }
+    if (!buildsRelease) return
+    if (!keystorePropertiesFile.exists()) {
+        throw new GradleException("缺少正式签名配置 ${keystorePropertiesFile}，不能打 release 包。" +
+                "请把它软链接到 ~/.battalk-release/android/key.properties。")
+    }
+    def missing = ["storeFile", "storePassword", "keyAlias", "keyPassword"].findAll {
+        !keystoreProperties.getProperty(it)?.trim()
+    }
+    if (missing) {
+        throw new GradleException("正式签名配置 ${keystorePropertiesFile} 缺少：${missing.join(', ')}")
+    }
+    if (!releaseStoreFile.isFile()) {
+        throw new GradleException("正式签名的 keystore 不存在：${releaseStoreFile}")
+    }
+}
+
 android {
     namespace = "com.iamxmm.battalk"
     compileSdk = 36
@@ -46,11 +82,18 @@ android {
         versionName = flutterVersionName
     }
 
+    signingConfigs {
+        release {
+            storeFile = releaseStoreFile
+            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            signingConfig = signingConfigs.release
         }
     }
     
