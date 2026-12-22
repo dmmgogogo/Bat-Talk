@@ -1900,9 +1900,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 首帧尚未测量：按各部分的大致高度估算，下一帧换成实测值。
     var h = MediaQuery.paddingOf(context).top + _headerRowHeight;
     if (_pinnedMessage != null) h += 46;
-    h += 40; // 加密提示胶囊
+    if (_showSecurityBar) h += 40; // 加密提示胶囊
     return h;
   }
+
+  /// 桌面把加密和验证状态并进顶栏胶囊，只在公钥有问题时才单独显示阻断横幅。
+  bool get _showSecurityBar =>
+      !DesktopLayout.enabled ||
+      ref.watch(contactKeyStateProvider(widget.contactId)).blocked;
 
   /// 参照 Telegram（iOS 26）：不铺整条顶栏，左侧圆形返回键、中间名字胶囊、右侧头像，
   /// 都以玻璃底浮在聊天内容上；消息可以滚到它们下面。
@@ -1924,10 +1929,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               child: _buildPinnedBar(theme),
             ),
           // 加密状态行做成 Telegram 置顶条那样的玻璃胶囊（两套皮肤都显示）。
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
-            child: _buildSecurityBar(theme, text),
-          ),
+          if (_showSecurityBar)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+              child: _buildSecurityBar(theme, text),
+            ),
         ],
       ),
     );
@@ -1938,7 +1944,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final colors = theme.colorScheme;
     final state = ref.watch(contactKeyStateProvider(widget.contactId));
     if (state.blocked) {
-      return Material(
+      final desktop = DesktopLayout.enabled;
+      final banner = Material(
         color: colors.errorContainer,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
@@ -1947,11 +1954,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(
+              mainAxisSize: desktop ? MainAxisSize.min : MainAxisSize.max,
               children: [
                 Icon(Icons.gpp_maybe_outlined,
                     size: 20, color: colors.onErrorContainer),
                 const SizedBox(width: 10),
-                Expanded(
+                Flexible(
+                  fit: desktop ? FlexFit.loose : FlexFit.tight,
                   child: Text(
                     text
                         .t(state.unreadable
@@ -1967,6 +1976,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ),
         ),
       );
+      // 桌面右栏很宽，横幅按内容收住并居中
+      return desktop
+          ? Center(
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: banner),
+            )
+          : banner;
     }
     final verified = state.status == ContactKeyStatus.verified;
     return ChatComposerStyle.clickable(GestureDetector(
@@ -2039,13 +2056,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     final presence = formatLastSeen(lastSeenAt, text, online: isOnline);
     if (DesktopLayout.enabled) {
+      final colors = theme.colorScheme;
+      final keyState = ref.watch(contactKeyStateProvider(widget.contactId));
       return ChatDesktopHeader(
         backButton:
             DesktopNav.showBackButton(context) ? backButton : null,
         avatar: avatar,
         title: widget.contactName,
         subtitle: presence,
-        subtitleColor: online ? theme.colorScheme.primary : null,
+        subtitleColor: online ? colors.primary : null,
+        detail: keyState.blocked
+            ? null
+            : text
+                .t('sonar_chat_e2ee')
+                .replaceAll('{name}', widget.contactName),
+        status: contactKeyStatusText(keyState.status, text),
+        statusColor: keyState.blocked
+            ? colors.error
+            : keyState.status == ContactKeyStatus.verified
+                ? colors.primary
+                : theme.brightness == Brightness.dark
+                    ? const Color(0xFFFFB74D)
+                    : const Color(0xFF9A5B00),
         onTap: _openContactSecurity,
       );
     }
