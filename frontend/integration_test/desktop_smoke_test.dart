@@ -94,7 +94,7 @@ void main() {
     await _waitFor(tester, find.byType(HomeScreen));
 
     // 首页各标签
-    for (final tab in ['Friends', 'Groups', 'Me', 'Messages']) {
+    for (final tab in ['Contacts', 'Calls', 'Settings', 'Chats']) {
       await _tap(
           tester,
           find.descendant(

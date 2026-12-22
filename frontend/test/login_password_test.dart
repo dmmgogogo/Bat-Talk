@@ -7,6 +7,7 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/auth_service.dart';
+import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/device_identity.dart';
 import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
@@ -23,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
 
@@ -60,6 +62,7 @@ void main() {
   Object? loginReply;
   Completer<void>? holdLogin;
   Completer<void>? holdProfile;
+  var keyStatusDown = false;
   final requests = <({String path, Map body})>[];
   Iterable<Map> to(String path) =>
       requests.where((r) => r.path == path).map((r) => r.body);
@@ -78,6 +81,10 @@ void main() {
     backend = await HttpServer.bind('127.0.0.1', 0);
     HttpOverrides.global = _LocalOnly(backend.port);
     backend.listen((req) async {
+      if (WebSocketTransformer.isUpgradeRequest(req)) {
+        (await WebSocketTransformer.upgrade(req)).listen((_) {});
+        return;
+      }
       final text = await utf8.decoder.bind(req).join();
       final path = req.uri.path.replaceFirst('/api/v1', '');
       requests.add((path: path, body: text.isEmpty ? {} : jsonDecode(text)));
@@ -95,7 +102,7 @@ void main() {
               ? null
               : {'has_password': serverHasPassword};
         case '/keys/status':
-          data = {
+          data = keyStatusDown ? null : {
             'identity_key_fingerprint': signal.localIdentityFingerprint(),
             'remaining_prekeys': 80,
           };
@@ -143,6 +150,11 @@ void main() {
     loginReply = null;
     holdLogin = null;
     holdProfile = null;
+    keyStatusDown = false;
+    // WebSocket 不走上面的 HttpOverrides，不换掉会连到线上
+    WebSocketService().channelFactory =
+        (_) => throw const SocketException('test');
+    auth.debugCallState = () => CallState.idle;
     auth.passwordSetupPending = false;
     requests.clear();
   });
@@ -356,7 +368,7 @@ void main() {
       (false, true, false), // 旧缓存
       (null, null, false), // 断网
       (false, null, false),
-      (true, false, false), // 先进首页，后台刷新缓存，下次启动再拦
+      (true, false, false), // 先进首页，后台刷新缓存，连上 WS 后再拦
     ]) {
       await user.clear();
       await signedIn(cached);
@@ -383,6 +395,121 @@ void main() {
     expect(auth.passwordSetupPending, isFalse);
     holdProfile!.complete();
     await Future<void>.delayed(const Duration(milliseconds: 200));
+  });
+
+  Future<void> showHome(WidgetTester tester) async {
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      child: MaterialApp(
+        navigatorKey: navigatorKey,
+        home: const Text('HOME'),
+        routes: {'/home': (_) => const Text('HOME')},
+      ),
+    ));
+  }
+
+  for (final cached in [null, false]) {
+    testWidgets('放行之后连上 WS 再查：缓存 $cached，没有密码就换到设密码页，只弹一次', (tester) async {
+      await tester.runAsync(() => signedIn(cached));
+      serverHasPassword = false;
+      await showHome(tester);
+      final first = auth.recheckPassword();
+      final second = auth.recheckPassword();
+      await until(tester, () => shown(forced), '设密码页');
+      await tester.runAsync(() => Future.wait([first, second]));
+      await tester.runAsync(auth.recheckPassword);
+      await tester.pumpAndSettle();
+      expect(to('/auth/profile'), hasLength(1));
+      expect(forced, findsOneWidget);
+      expect(home, findsNothing);
+      expect(navigatorKey.currentState!.canPop(), isFalse);
+      await close(tester);
+    });
+  }
+
+  testWidgets('断网时放行进了首页，之后 WS 第一次连上就去查并拦住', (tester) async {
+    final ws = WebSocketService()
+      ..channelFactory = (_) => WebSocketChannel.connect(
+          Uri.parse('ws://127.0.0.1:${backend.port}/ws'));
+    await tester.runAsync(() async {
+      await signedIn(null);
+      serverHasPassword = null;
+      expect(await auth.mustSetPassword(), isFalse);
+    });
+    await showHome(tester);
+    serverHasPassword = false;
+    unawaited(ws.connect());
+    await until(tester, () => shown(forced), '设密码页');
+    expect(ws.isConnected, isFalse, reason: '设密码期间不连 WS');
+    await close(tester);
+  });
+
+  testWidgets('连上 WS 再查：有密码、查不到、缓存已是有密码，都不打断', (tester) async {
+    await showHome(tester);
+    for (final (cached, server, asked) in [
+      (null, true, 1),
+      (false, null, 1),
+      (true, false, 0),
+    ]) {
+      requests.clear();
+      await tester.runAsync(() async {
+        await user.clear();
+        await signedIn(cached);
+        serverHasPassword = server;
+        await auth.recheckPassword();
+      });
+      await tester.pumpAndSettle();
+      expect(home, findsOneWidget, reason: '缓存 $cached，服务器 $server');
+      expect(to('/auth/profile'), hasLength(asked));
+    }
+    await close(tester);
+  });
+
+  testWidgets('正在通话：不打断，结束并等通话页关掉以后才换', (tester) async {
+    await tester.runAsync(() => signedIn(null));
+    serverHasPassword = false;
+    var state = CallState.connected;
+    auth.debugCallState = () => state;
+    await showHome(tester);
+    unawaited(auth.recheckPassword());
+    await until(tester, () => auth.hasPassword() == false, '查到没有密码');
+    await tester.pump(const Duration(seconds: 20));
+    expect(home, findsOneWidget);
+    state = CallState.idle;
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(home, findsOneWidget, reason: '通话页还在显示结果');
+    await tester.pump(const Duration(seconds: 5));
+    await until(tester, () => shown(forced), '设密码页');
+    await close(tester);
+  });
+
+  testWidgets('断网冷启动、缓存是没有密码：核对身份钥没连上就不再另等 3 秒', (tester) async {
+    UpdateCoordinator.instance.runCheck = (_) async => const UpdateStatus();
+    addTearDown(UpdateCoordinator.instance.debugReset);
+    tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.runAsync(() => signedIn(false));
+    keyStatusDown = true;
+    serverHasPassword = null;
+    // 首页自己也会查资料，只看进首页之前有没有等
+    holdProfile = Completer();
+    await tester.pumpWidget(const ProviderScope(child: SecureChatApp()));
+    await until(
+        tester, () => to('/keys/status').isNotEmpty, '核对身份钥');
+    var waited = false;
+    await until(tester, () {
+      waited |= auth.passwordSetupPending;
+      return shown(find.byType(HomeScreen));
+    }, '首页');
+    expect(waited, isFalse, reason: '没有再去等密码的查询');
+    holdProfile!.complete();
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await close(tester);
+    UpdateCoordinator.instance.debugReset();
   });
 
   // 断网的在前：点过的通知留在全局的待打开队列里，下一条用例进了首页就会打开聊天页

@@ -25,7 +25,7 @@ class _Host extends StatefulWidget {
 }
 
 class _HostState extends State<_Host> {
-  var tab = DesktopTab.messages;
+  var tab = DesktopTab.chats;
   @override
   Widget build(BuildContext context) => DesktopShell(
         currentTab: tab,
@@ -208,8 +208,18 @@ void main() {
     await show(tester);
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    await press(tester, [meta, LogicalKeyboardKey.digit3]);
-    expect(find.text('标签 groups'), findsOneWidget);
+    expect(find.text('标签 chats'), findsOneWidget);
+    for (final (key, name) in [
+      (LogicalKeyboardKey.digit1, 'contacts'),
+      (LogicalKeyboardKey.digit2, 'calls'),
+      (LogicalKeyboardKey.digit3, 'chats'),
+      (LogicalKeyboardKey.digit4, 'settings'),
+      (LogicalKeyboardKey.digit1, 'contacts'),
+      (LogicalKeyboardKey.digit5, 'contacts'), // 没有第五个
+    ]) {
+      await press(tester, [meta, key]);
+      expect(find.text('标签 $name'), findsOneWidget);
+    }
 
     DesktopNav.masterKey.currentState!
         .push(MaterialPageRoute<void>(builder: (_) => const Text('设置页')));
@@ -220,19 +230,19 @@ void main() {
     addTearDown(() => DesktopCommands.search.removeListener(onSearch));
     await press(tester, [meta, LogicalKeyboardKey.keyF]);
     expect(find.text('设置页'), findsNothing);
-    expect(find.text('标签 messages'), findsOneWidget);
+    expect(find.text('标签 chats'), findsOneWidget);
     expect(searches, 1);
 
     DesktopBridge.dispatchMenuCommand('settings');
     await tester.pumpAndSettle();
-    expect(find.text('标签 me'), findsOneWidget);
+    expect(find.text('标签 settings'), findsOneWidget);
 
     showDialog<void>(
         context: navigatorKey.currentContext!,
         builder: (_) => const AlertDialog(title: Text('弹窗')));
     await tester.pumpAndSettle();
     await press(tester, [meta, LogicalKeyboardKey.digit1]);
-    expect(find.text('标签 me'), findsOneWidget);
+    expect(find.text('标签 settings'), findsOneWidget);
     navigatorKey.currentState!.pop();
     await tester.pumpAndSettle();
 
@@ -241,7 +251,7 @@ void main() {
     open(1);
     await tester.pumpAndSettle();
     await press(tester, [meta, LogicalKeyboardKey.digit2]);
-    expect(find.text('标签 friends'), findsOneWidget);
+    expect(find.text('标签 calls'), findsOneWidget);
   });
 
   testWidgets('分隔线：限制在 280 到 460，右栏至少 420，宽度记住', (tester) async {

@@ -14,6 +14,70 @@ private struct TapPayload: @unchecked Sendable {
   let values: [String: Any]
 }
 
+/// 等授权期间的通知凭据。按标识撤回、全部清除、或同一标识又来了新的，旧凭据作废。
+struct NotificationTickets {
+  private var latest: [String: Int] = [:]
+  private var counter = 0
+
+  mutating func issue(_ id: String) -> Int {
+    counter += 1
+    latest[id] = counter
+    return counter
+  }
+
+  /// 凭据还有效时用掉它并返回 true。
+  mutating func redeem(_ id: String, _ ticket: Int) -> Bool {
+    guard latest[id] == ticket else { return false }
+    latest[id] = nil
+    return true
+  }
+
+  mutating func cancel(_ id: String) { latest[id] = nil }
+  mutating func cancelAll() { latest.removeAll() }
+}
+
+/// 通话中退出：先通知 Dart 挂断，等它确认或超时再退（docs/calls-video-desktop-plan.md 5.5）。
+///
+/// 一旦推迟就一定会退：计时在通知 Dart 之前开始，不依赖 Dart 有没有响应，也没有取消的途径。
+@MainActor
+final class CallQuitGate {
+  var callActive = false
+  private let timeout: TimeInterval
+  private let reply: () -> Void
+  private var timer: Timer?
+
+  init(
+    timeout: TimeInterval = 2,
+    reply: @escaping () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
+  ) {
+    self.timeout = timeout
+    self.reply = reply
+  }
+
+  /// 返回 true 表示要稍后退出。等待期间再次请求退出不会重新计时，也不会重复通知。
+  func delayQuit(notify: () -> Void) -> Bool {
+    if timer != nil { return true }
+    guard callActive else { return false }
+    let timer = Timer(timeInterval: timeout, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated { self?.finish() }
+    }
+    self.timer = timer
+    // 回答 terminateLater 之后主线程只跑 modalPanel 模式，默认模式的计时器不会触发
+    RunLoop.main.add(timer, forMode: .common)
+    RunLoop.main.add(timer, forMode: .modalPanel)
+    notify()
+    return true
+  }
+
+  /// 只在等待退出时有效，回答一次。
+  func finish() {
+    guard let timer else { return }
+    timer.invalidate()
+    self.timer = nil
+    reply()
+  }
+}
+
 /// 桌面原生桥，通道 `secure_chat/push`（docs/desktop-and-distribution-plan.md 2.1）。
 /// 每个方法恰好回复一次；失败回 FlutterError，由 DesktopBridge 统一吞掉。
 @MainActor
@@ -35,8 +99,13 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
   private var dartReady = false
   private var pendingTap: [String: Any]?
 
-  /// 清除通知时加一，让还在等授权的旧通知作废
-  private var notificationGeneration = 0
+  private var notificationTickets = NotificationTickets()
+
+  private let quitGate = CallQuitGate()
+  /// 通话期间的活动声明，不为空表示正在生效
+  private(set) var callActivity: NSObjectProtocol?
+  /// 正在进行的 Dock 跳动
+  private var attentionRequest: Int?
 
   /// 保持访问权的剪贴板文件，最早的在前。Dart 拿到路径后才读，所以不能马上释放
   private var scopedURLs: [URL] = []
@@ -70,6 +139,31 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     case "clearNotifications":
       clearNotifications()
       result(nil)
+    case "cancelNotification":
+      guard let id = call.arguments as? String, !id.isEmpty else {
+        result(Self.badArguments(call.method))
+        return
+      }
+      cancelNotification(id)
+      result(nil)
+    case "requestAttention":
+      cancelAttention()
+      // 一直跳到应用被激活或 cancelAttention；应用已在前台时系统不会跳
+      attentionRequest = NSApp.requestUserAttention(.criticalRequest)
+      result(nil)
+    case "cancelAttention":
+      cancelAttention()
+      result(nil)
+    case "setCallActive":
+      guard let active = call.arguments as? Bool else {
+        result(Self.badArguments(call.method))
+        return
+      }
+      setCallActive(active)
+      result(nil)
+    case "confirmQuit":
+      quitGate.finish()
+      result(nil)
     case "setBadge":
       guard let count = call.arguments as? Int else {
         result(Self.badArguments(call.method))
@@ -99,7 +193,7 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     }
   }
 
-  /// 应用菜单的命令，目前只有 `settings`。
+  /// 应用菜单的命令 `settings`，和通话中请求退出的 `quit_requested`。
   func sendMenuCommand(_ name: String) {
     channel?.invokeMethod("onMenuCommand", arguments: name)
   }
@@ -111,6 +205,33 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
 
   private static func badArguments(_ method: String) -> FlutterError {
     FlutterError(code: "BAD_ARGS", message: "\(method) 的参数不对", details: nil)
+  }
+
+  // MARK: - 通话
+
+  private func setCallActive(_ active: Bool) {
+    quitGate.callActive = active
+    if active {
+      guard callActivity == nil else { return }
+      // userInitiated 含「不因闲置休眠」，也避免窗口隐藏后被系统降速。屏幕常亮不归这里管
+      callActivity = ProcessInfo.processInfo.beginActivity(
+        options: .userInitiated, reason: "Call in progress")
+    } else if let activity = callActivity {
+      ProcessInfo.processInfo.endActivity(activity)
+      callActivity = nil
+    }
+  }
+
+  /// 通话进行中就通知 Dart 挂断，并返回 true 表示要稍后退出。
+  func delayQuitForCall() -> Bool {
+    guard channel != nil else { return false }
+    return quitGate.delayQuit { sendMenuCommand("quit_requested") }
+  }
+
+  private func cancelAttention() {
+    guard let request = attentionRequest else { return }
+    NSApp.cancelUserAttentionRequest(request)
+    attentionRequest = nil
   }
 
   // MARK: - 通知
@@ -133,7 +254,7 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     // 不设 sound：提示音由 Dart 的 MessageSoundService 播
     let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
 
-    let generation = notificationGeneration
+    let ticket = notificationTickets.issue(id)
     let reply = Reply(send: result)
     // 只有第一次会弹授权框，之后直接回调已有的结果。badge 也要授权，否则 Dock 角标可能不显示。
     // 回调在后台线程
@@ -142,18 +263,19 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
       let reason = error?.localizedDescription
       DispatchQueue.main.async {
         guard granted else {
+          _ = self.notificationTickets.redeem(id, ticket)
           reply.send(
             FlutterError(code: "NOTIFICATION_DENIED", message: reason ?? "没有通知权限", details: nil))
           return
         }
-        self.post(request, generation: generation, reply: reply)
+        self.post(request, ticket: ticket, reply: reply)
       }
     }
   }
 
-  private func post(_ request: UNNotificationRequest, generation: Int, reply: Reply) {
-    // 等授权期间已经登出
-    guard generation == notificationGeneration else {
+  private func post(_ request: UNNotificationRequest, ticket: Int, reply: Reply) {
+    // 等授权期间已经登出、撤回，或同一标识又来了新的
+    guard notificationTickets.redeem(request.identifier, ticket) else {
       reply.send(nil)
       return
     }
@@ -166,8 +288,15 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     }
   }
 
+  private func cancelNotification(_ id: String) {
+    notificationTickets.cancel(id)
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [id])
+    center.removeDeliveredNotifications(withIdentifiers: [id])
+  }
+
   private func clearNotifications() {
-    notificationGeneration += 1
+    notificationTickets.cancelAll()
     pendingTap = nil
     let center = UNUserNotificationCenter.current()
     center.removeAllPendingNotificationRequests()
