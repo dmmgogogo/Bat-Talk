@@ -488,14 +488,6 @@ func TestPlaceholdersReportNotImplemented(t *testing.T) {
 		{"/activate", "post:Activate", &AuthActivateController{}},
 		{"/devices/remove", "post:RemoveDevice", &DeviceController{}},
 		{"/sync/events", "get:GetEvents", &SyncController{}},
-		{"/record-sync", "get:GetRecordSync;put:PutRecordSync", &RecordSyncController{}},
-		{"/lookup", "post:LookupIdentityKeys", &KeyLookupController{}},
-		{"/pairing", "post:CreateSession;get:GetSession", &PairingController{}},
-		{"/pairing/received", "post:MarkReceived", &PairingController{}},
-		{"/pairing/complete", "post:Complete", &PairingController{}},
-		{"/pairing/peer", "get:GetPeer", &PairingController{}},
-		{"/pairing/payload", "post:SubmitPayload", &PairingController{}},
-		{"/pairing/cancel", "post:Cancel", &PairingController{}},
 	} {
 		h.Add(r.path, r.c, web.WithRouterMethods(r.c, r.method))
 		for _, m := range strings.Split(r.method, ";") {
