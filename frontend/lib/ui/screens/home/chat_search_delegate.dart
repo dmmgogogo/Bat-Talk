@@ -5,6 +5,9 @@ import '../../../providers/chat_list_provider.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/list_metrics.dart';
+import '../../widgets/sonar/sonar_support.dart';
 import 'chat_list_row.dart';
 
 class ChatSearchHit {
@@ -19,7 +22,6 @@ class ChatSearchHit {
 /// 聊天搜索页：好友和群按名字，私聊消息按内容。
 class ChatSearchDelegate
     extends SearchDelegate<ChatSearchHit?> {
-  static const double _tileDividerIndent = 90;
   final Future<List<ChatSearchHit>> Function(String keyword) onSearch;
   final AppText text;
   final Map<String, Future<List<ChatSearchHit>>> _cache = {};
@@ -37,29 +39,34 @@ class ChatSearchDelegate
     final theme = Theme.of(context);
     return theme.copyWith(
       appBarTheme: theme.appBarTheme.copyWith(
-        backgroundColor: theme.colorScheme.surface,
+        backgroundColor: theme.scaffoldBackgroundColor,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: theme.colorScheme.onSurface,
         elevation: 0,
+        titleSpacing: 0,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor:
             theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.75),
+        isDense: true,
         hintStyle: theme.textTheme.titleLarge?.copyWith(
+          fontSize: 16,
+          fontWeight: FontWeight.w400,
           color: theme.colorScheme.onSurfaceVariant,
         ),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(
             color: theme.colorScheme.primary.withValues(alpha: 0.45),
             width: 1,
@@ -68,6 +75,8 @@ class ChatSearchDelegate
       ),
       textTheme: theme.textTheme.copyWith(
         titleLarge: theme.textTheme.titleLarge?.copyWith(
+          fontSize: 16,
+          fontWeight: FontWeight.w400,
           color: theme.colorScheme.onSurface,
         ),
       ),
@@ -85,16 +94,20 @@ class ChatSearchDelegate
     return [
       if (query.isNotEmpty)
         IconButton(
-          icon: const Icon(Icons.clear),
+          icon: Icon(Icons.cancel,
+              size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
           onPressed: () => query = '',
-        ),
+        )
+      else
+        SizedBox(width: listSide(context)),
     ];
   }
 
   @override
   Widget? buildLeading(BuildContext context) {
     return IconButton(
-      icon: const Icon(Icons.arrow_back),
+      icon: const Icon(Icons.chevron_left_rounded, size: 28),
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
       onPressed: () => close(context, null),
     );
   }
@@ -105,18 +118,19 @@ class ChatSearchDelegate
   @override
   Widget buildSuggestions(BuildContext context) => _buildResultList(context);
 
+  /// 键盘弹起后剩下的高度不多，要能滚动。
+  Widget _message(String title) => SizedBox.expand(
+        child: SingleChildScrollView(
+          child: EmptyState(
+              icon: Icons.search_rounded, title: title, topOffset: 72),
+        ),
+      );
+
   Widget _buildResultList(BuildContext context) {
     final theme = Theme.of(context);
     if (query.trim().isEmpty) {
       return AppSkin.background(
-        child: Center(
-          child: Text(
-            text.t('search_hint_conversations'),
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
+        child: _message(text.t('search_hint_conversations')),
       );
     }
 
@@ -144,22 +158,16 @@ class ChatSearchDelegate
 
           final results = snapshot.data ?? const <ChatSearchHit>[];
           if (results.isEmpty) {
-            return Center(
-              child: Text(
-                text.t('search_no_results'),
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            );
+            return _message(text.t('search_no_results'));
           }
 
           return ListView.separated(
             itemCount: results.length,
             separatorBuilder: (_, __) => Divider(
               height: 1,
-              indent: _tileDividerIndent,
-              endIndent: 16,
+              thickness: 0.5,
+              indent: ChatListRow.textStart(context),
+              endIndent: listSide(context),
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
             ),
             itemBuilder: (context, index) {
@@ -168,8 +176,9 @@ class ChatSearchDelegate
                 final row = ref.watch(chatRowProvider(result.target));
                 if (row == null) return const SizedBox.shrink();
                 return ListTile(
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  contentPadding: EdgeInsets.symmetric(
+                      horizontal: listSide(context), vertical: 6),
+                  horizontalTitleGap: 12,
                   leading: ChatAvatar(row: row),
                   title: Row(
                     children: [
@@ -185,9 +194,13 @@ class ChatSearchDelegate
                           row.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: isSonarSkin(context)
+                              ? TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: theme.colorScheme.onSurface)
+                              : theme.textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
@@ -196,9 +209,10 @@ class ChatSearchDelegate
                     result.snippet ?? row.preview,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                    style: TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: theme.colorScheme.onSurfaceVariant),
                   ),
                   onTap: () => close(context, result),
                 );

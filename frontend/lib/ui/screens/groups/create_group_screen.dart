@@ -8,7 +8,9 @@ import '../../../services/group_key_selfwrap_service.dart';
 import '../../../services/group_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
-import '../../theme/app_skin.dart';
+import '../../../platform/desktop_caps.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 
 class CreateGroupScreen extends ConsumerStatefulWidget {
   const CreateGroupScreen({super.key});
@@ -42,115 +44,104 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
     }
   }
 
+  InputDecoration _decoration(String label) {
+    final cs = Theme.of(context).colorScheme;
+    return InputDecoration(
+      labelText: label,
+      labelStyle: TextStyle(
+          fontSize: DesktopLayout.enabled ? 15 : 16,
+          color: cs.onSurfaceVariant),
+      errorStyle: TextStyle(fontSize: 13, color: cs.error),
+      counterText: '',
+      filled: false,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      errorBorder: InputBorder.none,
+      focusedErrorBorder: InputBorder.none,
+      contentPadding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final avatar = _selectedAvatar;
+    final fieldStyle = TextStyle(
+        fontSize: DesktopLayout.enabled ? 15 : 16, color: cs.onSurface);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('创建群组'),
-      ),
-      body: AppSkin.background(
-        child: Form(
-          key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: AppSkin.panelDecoration(context),
-                child: Column(
+    return Form(
+      key: _formKey,
+      child: SettingsPage(
+        title: '创建群组',
+        children: [
+          // 群组头像
+          Center(
+            child: Semantics(
+              button: true,
+              label: '群组头像',
+              child: GestureDetector(
+                onTap: _pickGroupAvatar,
+                child: Stack(
                   children: [
-                    // 群组头像
-                    Center(
-                      child: Stack(
-                        children: [
-                          CircleAvatar(
-                            radius: 50,
-                            backgroundColor: theme.colorScheme.primaryContainer,
-                            backgroundImage: _selectedAvatar != null
-                                ? FileImage(File(_selectedAvatar!.path))
-                                : null,
-                            child: _selectedAvatar == null
-                                ? Icon(
-                                    Icons.group,
-                                    size: 50,
-                                    color: theme.colorScheme.onPrimaryContainer,
-                                  )
-                                : null,
-                          ),
-                          Positioned(
-                            bottom: 0,
-                            right: 0,
-                            child: CircleAvatar(
-                              radius: 18,
-                              backgroundColor: theme.colorScheme.primary,
-                              child: IconButton(
-                                icon: Icon(
-                                  Icons.camera_alt,
-                                  size: 18,
-                                  color: theme.colorScheme.onPrimary,
-                                ),
-                                onPressed: _pickGroupAvatar,
-                              ),
-                            ),
-                          ),
-                        ],
+                    CircleAvatar(
+                      radius: 48,
+                      backgroundColor: cs.primary.withValues(alpha: 0.12),
+                      backgroundImage: avatar != null
+                          ? FileImage(File(avatar.path))
+                          : null,
+                      child: avatar == null
+                          ? Icon(Icons.group_rounded,
+                              size: 46, color: cs.primary)
+                          : null,
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: cs.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color: SettingsColors.background(context),
+                              width: 2.5),
+                        ),
+                        child: Icon(Icons.camera_alt_rounded,
+                            size: 15, color: cs.onPrimary),
                       ),
                     ),
-                    const SizedBox(height: 32),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-
-              // 群组名称
-              TextFormField(
-                controller: _groupNameController,
-                decoration: const InputDecoration(
-                  labelText: '群组名称',
-                  hintText: '请输入群组名称',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.group),
-                ),
-                maxLength: 100,
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return '请输入群组名称';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // 群组描述
-              TextFormField(
-                controller: _descriptionController,
-                decoration: const InputDecoration(
-                  labelText: '群组描述（可选）',
-                  hintText: '请输入群组描述',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.description),
-                ),
-                maxLines: 3,
-                maxLength: 500,
-              ),
-              const SizedBox(height: 16),
-
-              const SizedBox(height: 32),
-
-              // 创建按钮
-              FilledButton.icon(
-                onPressed: _createGroup,
-                icon: const Icon(Icons.check),
-                label: const Text('创建群组'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          const SizedBox(height: 24),
+          SettingsGroup(children: [
+            TextFormField(
+              controller: _groupNameController,
+              style: fieldStyle,
+              decoration: _decoration('群组名称'),
+              maxLength: 100,
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return '请输入群组名称';
+                }
+                return null;
+              },
+            ),
+            TextFormField(
+              controller: _descriptionController,
+              style: fieldStyle,
+              decoration: _decoration('群组描述（可选）'),
+              minLines: 1,
+              maxLines: 3,
+              maxLength: 500,
+            ),
+          ]),
+          SettingsPrimaryButton(label: '创建群组', onPressed: _createGroup),
+        ],
       ),
     );
   }

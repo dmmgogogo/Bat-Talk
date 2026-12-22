@@ -90,9 +90,13 @@ class SettingsPage extends StatelessWidget {
 
 /// 居中标题加圆形返回键。内容不是列表的页面可以单独用它。
 class SettingsAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const SettingsAppBar({super.key, required this.title, this.actions});
+  const SettingsAppBar(
+      {super.key, required this.title, this.actions, this.background});
 
   final String title;
+
+  /// 不给就用设置页的灰底。
+  final Color? background;
   final List<Widget>? actions;
 
   @override
@@ -101,7 +105,7 @@ class SettingsAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final background = SettingsColors.background(context);
+    final background = this.background ?? SettingsColors.background(context);
     return AppBar(
       toolbarHeight: 56,
       centerTitle: true,

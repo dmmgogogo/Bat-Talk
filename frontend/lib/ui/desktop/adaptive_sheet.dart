@@ -6,7 +6,8 @@ import '../../platform/desktop_caps.dart';
 
 /// 操作菜单（方案 1.6）。
 ///
-/// 手机：参数原样转给 showModalBottomSheet，[anchor] 不用。
+/// 手机：参数转给 showModalBottomSheet，[anchor] 不用；默认按圆角裁剪，
+/// 第一行按下时的底色不会露出圆角外。
 /// 桌面：在 [anchor]（全局坐标，右键位置）处弹出宽 260 的卡片，内容是同一个
 /// [builder]；[anchor] 为 null 时居中。卡片在根导航上，关闭要用 builder 给的
 /// context 调 Navigator.pop。点卡片外或按 Esc 关闭（[isDismissible] 为 false 时不关）。
@@ -51,12 +52,15 @@ Future<T?> showAdaptiveSheet<T>({
   }
   return showModalBottomSheet<T>(
     context: context,
-    builder: builder,
+    builder: (context) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: builder(context),
+    ),
     backgroundColor: backgroundColor,
     barrierLabel: barrierLabel,
     elevation: elevation,
     shape: shape,
-    clipBehavior: clipBehavior,
+    clipBehavior: clipBehavior ?? Clip.antiAlias,
     constraints: constraints,
     barrierColor: barrierColor,
     isScrollControlled: isScrollControlled,

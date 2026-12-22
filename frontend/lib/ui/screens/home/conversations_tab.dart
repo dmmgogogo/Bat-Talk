@@ -35,6 +35,7 @@ import '../../theme/app_skin.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/list_metrics.dart';
 import '../../widgets/swipe_action_row.dart';
 import '../../widgets/unread_badge.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
@@ -48,7 +49,6 @@ class ConversationsTab extends ConsumerStatefulWidget {
 }
 
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
-  static const double _tileDividerIndent = 90;
   static const double _searchBarHeight = 42;
 
   // 同一时刻只允许一行处于左滑展开状态。
@@ -709,27 +709,20 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Widget _archivedEntryRow(int count, AppText text) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final sonar = isSonarSkin(context);
+    final side = listSide(context);
     final unread = ref.watch(archivedUnreadProvider);
     return InkWell(
       onTap: () => _openArchived(),
-      child: Container(
+      child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: sonar && !DesktopLayout.enabled ? 24 : 16,
+          horizontal: side,
           vertical: DesktopLayout.enabled ? 10 : 14,
-        ),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: theme.dividerColor.withValues(alpha: 0.6),
-              width: 0.5,
-            ),
-          ),
         ),
         child: Row(
           children: [
             Icon(Icons.archive_outlined, size: 20, color: cs.onSurfaceVariant),
-            SizedBox(width: sonar ? 16 : 12),
+            // 文字和下面各行的名字对齐
+            SizedBox(width: ChatListRow.textStart(context) - side - 20),
             Expanded(
               child: Text(
                 text.t('conv_archived_title'),
@@ -829,7 +822,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Widget _sonarHeader(AppText text) {
     final cs = Theme.of(context).colorScheme;
     final desktop = DesktopLayout.enabled;
-    final side = desktop ? 16.0 : 24.0;
+    final side = listSide(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
           side, MediaQuery.paddingOf(context).top + 10, side, 0),
@@ -965,7 +958,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ChatFilter.all => EmptyState(
             icon: Icons.chat_bubble_rounded,
             title: text.t('empty_conversations'),
-            subtitle: text.t('start_chatting'),
+            subtitle: text.t('chats_empty_hint'),
             actionLabel: text.t('new_chat'),
             onAction: () => _showNewChatSheet(text),
             topOffset: 96,
@@ -1001,7 +994,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Widget _list(List<DetailTarget> targets, AppText text) {
     final theme = Theme.of(context);
     final sonar = isSonarSkin(context);
-    final desktop = DesktopLayout.enabled;
+    final side = listSide(context), indent = ChatListRow.textStart(context);
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
       itemCount: targets.length,
@@ -1009,15 +1002,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       separatorBuilder: (_, __) => sonar
           ? Divider(
               height: 1,
-              thickness: desktop ? 0.5 : 1,
-              indent: desktop ? 70 : 24,
-              endIndent: desktop ? 0 : 24,
+              thickness: 0.5,
+              indent: indent,
+              endIndent: side,
               color: theme.dividerColor,
             )
           : Divider(
               height: 1,
-              indent: _tileDividerIndent,
-              endIndent: 16,
+              indent: indent,
+              endIndent: side,
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
             ),
       itemBuilder: (_, index) => _row(targets[index], text),

@@ -10,6 +10,7 @@ import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/draft_preview.dart';
+import '../../widgets/list_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/unread_badge.dart';
@@ -32,7 +33,14 @@ class ChatListRow extends ConsumerWidget {
   final DetailTarget target;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  /// 行尾的图标按钮，尺寸用 [rowIconSize]、[rowIconDensity]。
   final Widget? trailing;
+
+  static double get avatarSize => DesktopLayout.enabled ? 46 : 54;
+
+  /// 名字的起点，分隔线从这里开始。
+  static double textStart(BuildContext context) =>
+      listSide(context) + avatarSize + 12;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -44,6 +52,7 @@ class ChatListRow extends ConsumerWidget {
     final cs = theme.colorScheme;
     final sonar = isSonarSkin(context);
     final desktop = DesktopLayout.enabled;
+    final side = listSide(context);
 
     final nameStyle = sonar
         ? TextStyle(
@@ -73,9 +82,8 @@ class ChatListRow extends ConsumerWidget {
       onLongPress: onLongPress,
       child: Container(
         color: row.pinned ? cs.primaryContainer.withValues(alpha: 0.15) : null,
-        padding: desktop
-            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
-            : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: EdgeInsets.fromLTRB(side, desktop ? 8 : 12,
+            trailing == null ? side : side - rowIconInset, desktop ? 8 : 12),
         child: Row(
           children: [
             ChatAvatar(row: row),
@@ -161,7 +169,7 @@ class ChatAvatar extends StatelessWidget {
     final label = row.name.isNotEmpty
         ? row.name.characters.first.toUpperCase()
         : '#';
-    final size = DesktopLayout.enabled ? 46.0 : 54.0;
+    final size = ChatListRow.avatarSize;
     // 声呐皮肤用渐变头像，色板和 CircleAvatar 的不同
     if (isSonarSkin(context)) {
       return SkinAvatar(

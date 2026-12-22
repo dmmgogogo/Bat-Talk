@@ -50,6 +50,7 @@ import 'package:bat_talk/ui/desktop/chat_drop_region.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/exceptions.dart';
+import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -2277,7 +2278,7 @@ void main() {
     await settle(tester);
     expect(
         tester
-            .getSize(find.widgetWithText(FilledButton, t.t('group_edit_info')))
+            .getSize(find.widgetWithText(SettingsRow, t.t('group_edit_info')))
             .width,
         lessThanOrEqualTo(560),
         reason: '右栏很宽时不拉满');

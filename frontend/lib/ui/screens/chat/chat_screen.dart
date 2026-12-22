@@ -1512,8 +1512,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
             if (!isMine)
               ListTile(
-                leading: const Icon(Icons.flag, color: Colors.orange),
-                title: Text(text.t('report_message')),
+                leading: const Icon(Icons.flag, color: Colors.red),
+                title: Text(text.t('report_message'),
+                    style: const TextStyle(color: Colors.red)),
                 onTap: () {
                   Navigator.pop(sheetCtx);
                   _showReportDialog(

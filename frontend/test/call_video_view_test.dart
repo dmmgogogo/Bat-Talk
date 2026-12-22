@@ -357,4 +357,65 @@ void main() {
       expect(log, ['静音', '挂断', '展开']);
     }
   });
+
+  for (final (name, size) in [
+    ('手机竖屏', const Size(390, 844)),
+    ('手机横屏', const Size(844, 390)),
+    ('电脑浮层', const Size(760, 720)),
+  ]) {
+    testWidgets('$name：纯白画面上，顶部文字和按钮文字的对比度够 4.5', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const text = AppText(AppLanguage.zh);
+      await tester.pumpWidget(MaterialApp(
+        home: CallVideoView(
+          text: text,
+          state: const CallViewState(
+            contactId: 7,
+            contactName: 'Bob',
+            callState: CallState.connected,
+            statusText: '03:27',
+            security: CallSecurity(
+                CallSecurityPhase.emojiReady, ['1', '2', '3', '4']),
+            remoteCameraOn: true,
+          ),
+          actions: CallViewActions(onHangup: () {}, onToggleMute: () {}),
+          remoteVideo: const ColoredBox(color: Colors.white),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      double contrast(String scrim, Finder label, {required bool top}) {
+        final box = find.byKey(ValueKey(scrim));
+        final gradient = (tester.widget<Container>(box).decoration!
+            as BoxDecoration)
+            .gradient! as LinearGradient;
+        final area = tester.getRect(box), at = tester.getRect(label);
+        // 离屏幕边最远、暗角最浅的那一侧
+        final t = top
+            ? (at.bottom - area.top) / area.height
+            : (area.bottom - at.top) / area.height;
+        final stops = gradient.stops!;
+        final i = stops.lastIndexWhere((s) => s <= t).clamp(0, 2);
+        final color = Color.lerp(gradient.colors[i], gradient.colors[i + 1],
+            (t - stops[i]) / (stops[i + 1] - stops[i]))!;
+        final behind = Color.alphaBlend(color, Colors.white);
+        return 1.05 / (behind.computeLuminance() + 0.05);
+      }
+
+      for (final s in ['Bob', '03:27', text.t('sonar_sas_hint')]) {
+        expect(contrast('call_scrim_top', find.text(s), top: true),
+            greaterThanOrEqualTo(4.5),
+            reason: s);
+      }
+      if (size.height > 480) {
+        expect(
+            contrast('call_scrim_bottom', find.text(text.t('call_hangup')),
+                top: false),
+            greaterThanOrEqualTo(4.5));
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }

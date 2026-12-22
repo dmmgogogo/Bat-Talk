@@ -56,6 +56,9 @@ import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/widgets/voice_recorder_button.dart';
 import '../chat/widgets/voice_message_bubble.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
+import '../../widgets/settings/settings_people.dart';
 import '../security/contact_security_screen.dart';
 import 'invite_friends_screen.dart';
 import 'pending_members_screen.dart';
@@ -2101,8 +2104,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               ),
             if (!isMe)
               ListTile(
-                leading: const Icon(Icons.flag, color: Colors.orange),
-                title: Text(_text.t('report_message')),
+                leading: const Icon(Icons.flag, color: Colors.red),
+                title: Text(_text.t('report_message'),
+                    style: const TextStyle(color: Colors.red)),
                 onTap: () => Navigator.pop(ctx, 'report'),
               ),
           ],
@@ -2447,6 +2451,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     }
     final name =
         displayFileName(payload.name, fallback: _text.t('unknown_file'));
+    // 和文字气泡、私聊的文件气泡同一套颜色
+    final cs = theme.colorScheme;
+    final meta = theme.extension<ChatBubbleMeta>();
+    final foreground = meta != null
+        ? (isMe ? meta.sentTextColor : meta.receivedTextColor)
+        : (isMe ? cs.onSecondary : cs.onSurface);
+    final secondary = meta != null
+        ? (isMe ? meta.sentMetaColor : meta.receivedMetaColor)
+        : (isMe ? cs.onSecondary : cs.onSurfaceVariant).withValues(alpha: 0.7);
+    final tint = meta != null || isMe ? foreground : cs.primary;
 
     return ChatComposerStyle.clickable(GestureDetector(
       onTap: () {
@@ -2455,31 +2469,33 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       child: Container(
         padding: const EdgeInsets.all(12),
         constraints: const BoxConstraints(maxWidth: 260),
-        decoration: BoxDecoration(
-          gradient: isMe
-              ? LinearGradient(colors: [
-                  theme.colorScheme.secondary,
-                  theme.colorScheme.primary,
-                ])
-              : null,
-          color: isMe
-              ? null
-              : theme.colorScheme.surfaceContainerHighest
-                  .withValues(alpha: 0.9),
-          border: Border.all(
-            color: isMe
-                ? theme.colorScheme.secondary.withValues(alpha: 0.12)
-                : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-          ),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft:
-                isMe ? const Radius.circular(18) : const Radius.circular(4),
-            bottomRight:
-                isMe ? const Radius.circular(4) : const Radius.circular(18),
-          ),
-        ),
+        decoration: meta != null
+            ? _metaBubbleDecoration(meta, isMe)
+            : BoxDecoration(
+              gradient: isMe
+                  ? LinearGradient(colors: [
+                      theme.colorScheme.secondary,
+                      theme.colorScheme.primary,
+                    ])
+                  : null,
+              color: isMe
+                  ? null
+                  : theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.9),
+              border: Border.all(
+                color: isMe
+                    ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+              ),
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(18),
+                topRight: const Radius.circular(18),
+                bottomLeft:
+                    isMe ? const Radius.circular(18) : const Radius.circular(4),
+                bottomRight:
+                    isMe ? const Radius.circular(4) : const Radius.circular(18),
+              ),
+            ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2487,17 +2503,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: (isMe
-                        ? theme.colorScheme.onPrimary
-                        : theme.colorScheme.primary)
-                    .withValues(alpha: 0.15),
+                color: tint.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
                 _getFileIcon(name),
-                color: isMe
-                    ? theme.colorScheme.onSecondary
-                    : theme.colorScheme.primary,
+                color: tint,
                 size: 24,
               ),
             ),
@@ -2509,9 +2520,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   Text(
                     name,
                     style: TextStyle(
-                      color: isMe
-                          ? theme.colorScheme.onSecondary
-                          : theme.colorScheme.onSurface,
+                      color: foreground,
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                     ),
@@ -2521,10 +2530,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   Text(
                     _formatFileSize(payload.size),
                     style: TextStyle(
-                      color: (isMe
-                              ? theme.colorScheme.onSecondary
-                              : theme.colorScheme.onSurfaceVariant)
-                          .withValues(alpha: 0.7),
+                      color: secondary,
                       fontSize: 12,
                     ),
                   ),
@@ -2538,16 +2544,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     height: 20,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: isMe
-                          ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
-                          : theme.colorScheme.primary,
+                      color: tint.withValues(alpha: 0.75),
                     ),
                   )
                 : Icon(
                     Icons.download_rounded,
-                    color: isMe
-                        ? theme.colorScheme.onSecondary.withValues(alpha: 0.7)
-                        : theme.colorScheme.primary,
+                    color: tint.withValues(alpha: 0.75),
                     size: 20,
                   ),
           ],
@@ -2798,95 +2800,98 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       ? const BoxConstraints(maxWidth: kDesktopContentWidth)
       : null;
 
+  /// 灰底、圆角、带拖动条的弹层，里面放设置页那样的卡片。
+  void _showCardSheet(BuildContext screenContext,
+          {required WidgetBuilder builder}) =>
+      showModalBottomSheet(
+        context: screenContext,
+        isScrollControlled: true,
+        constraints: _sheetConstraints,
+        backgroundColor: SettingsColors.background(screenContext),
+        showDragHandle: true,
+        clipBehavior: Clip.antiAlias,
+        // 夜间弹层和后面的页面都是黑的，靠细边分开
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          side: BorderSide(
+              color: SettingsColors.separator(screenContext), width: 0.5),
+        ),
+        builder: builder,
+      );
+
   void _showGroupInfoDialog(BuildContext screenContext) {
     final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
     if (group == null) return;
     final canEdit = _canEditGroup(ref);
     final theme = Theme.of(screenContext);
-    final avatarUrl = (group.avatar != null && group.avatar!.isNotEmpty)
-        ? AppConfig.resolveFileUrl(group.avatar!)
-        : null;
 
-    showModalBottomSheet(
-      context: screenContext,
-      isScrollControlled: true,
-      constraints: _sheetConstraints,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    _showCardSheet(
+      screenContext,
       builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.55,
         minChildSize: 0.3,
         maxChildSize: 0.85,
         expand: false,
-        builder: (_, scrollController) => SingleChildScrollView(
+        builder: (_, scrollController) => ListView(
           controller: scrollController,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          child: Column(
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withAlpha(80),
-                  borderRadius: BorderRadius.circular(2),
-                ),
+          padding: EdgeInsets.fromLTRB(
+              16, 0, 16, MediaQuery.paddingOf(ctx).bottom + 16),
+          children: [
+            Center(
+              child: SkinAvatar(
+                seed: 'group-${group.id}-${group.groupName}',
+                label: group.groupName.isEmpty
+                    ? '#'
+                    : group.groupName.characters.first.toUpperCase(),
+                size: 88,
+                avatarUrl: group.avatar,
               ),
-              const SizedBox(height: 20),
-              CircleAvatar(
-                radius: 48,
-                backgroundColor: theme.colorScheme.primaryContainer,
-                backgroundImage:
-                    avatarUrl != null ? NetworkImage(avatarUrl) : null,
-                child: avatarUrl == null
-                    ? Icon(Icons.group,
-                        size: 48, color: theme.colorScheme.onPrimaryContainer)
-                    : null,
+            ),
+            const SizedBox(height: 14),
+            Text(group.groupName,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 22,
+                    height: 1.25,
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface)),
+            const SizedBox(height: 4),
+            Text(
+              _text
+                  .t('groups_people_count')
+                  .replaceAll('{count}', group.memberCount.toString()),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 14, color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 22),
+            if (group.description != null && group.description!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 22),
+                child: SettingsTextCard(group.description!),
               ),
-              const SizedBox(height: 16),
-              Text(group.groupName, style: theme.textTheme.headlineSmall),
-              const SizedBox(height: 4),
-              Text(
-                _text
-                    .t('groups_people_count')
-                    .replaceAll('{count}', group.memberCount.toString()),
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
-              if (group.description != null &&
-                  group.description!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(group.description!,
-                    style: theme.textTheme.bodyMedium,
-                    textAlign: TextAlign.center),
-              ],
-              const SizedBox(height: 24),
-              if (canEdit) ...[
-                FilledButton.icon(
-                  onPressed: () {
+            if (canEdit)
+              SettingsGroup(children: [
+                SettingsRow(
+                  icon: Icons.edit_rounded,
+                  iconColor: SettingsIconColors.blue,
+                  title: _text.t('group_edit_info'),
+                  onTap: () {
                     Navigator.pop(ctx);
                     _showEditGroupDialog(screenContext);
                   },
-                  icon: const Icon(Icons.edit, size: 18),
-                  label: Text(_text.t('group_edit_info')),
-                  style: FilledButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 48)),
                 ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () {
+                SettingsRow(
+                  icon: Icons.photo_camera_rounded,
+                  iconColor: SettingsIconColors.green,
+                  title: _text.t('group_set_avatar'),
+                  onTap: () {
                     Navigator.pop(ctx);
                     _pickAndSetGroupAvatar(screenContext);
                   },
-                  icon: const Icon(Icons.image, size: 18),
-                  label: Text(_text.t('group_set_avatar')),
-                  style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 48)),
                 ),
-              ],
-              const SizedBox(height: 16),
-            ],
-          ),
+              ]),
+          ],
         ),
       ),
     );
@@ -3104,10 +3109,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final isAdmin = _canEditGroup(ref);
     final currentUserId = AuthService().getCurrentUserId();
 
-    showModalBottomSheet(
-      context: screenContext,
-      isScrollControlled: true,
-      constraints: _sheetConstraints,
+    _showCardSheet(
+      screenContext,
       builder: (sheetContext) => Consumer(
         builder: (consumerContext, ref, _) {
           final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
@@ -3121,15 +3124,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 data: (members) => Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
+                          // 和右边的关闭按钮一样宽，标题才居中
+                          const SizedBox(width: 40),
+                          Expanded(
+                            child: Text(
                               _text.t('group_members_count').replaceAll(
                                   '{count}', members.length.toString()),
-                              style:
-                                  Theme.of(dragContext).textTheme.titleLarge),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.w600),
+                            ),
+                          ),
                           IconButton(
                             icon: const Icon(Icons.close),
                             onPressed: () => Navigator.pop(sheetContext),
@@ -3140,47 +3148,44 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     Expanded(
                       child: ListView.builder(
                         controller: scrollController,
+                        padding: EdgeInsets.fromLTRB(16, 0, 16,
+                            MediaQuery.paddingOf(dragContext).bottom + 16),
                         itemCount: members.length,
                         itemBuilder: (listContext, index) {
                           final member = members[index];
-                          final avatarUrl = (member.avatar != null &&
-                                  member.avatar!.isNotEmpty)
-                              ? AppConfig.resolveFileUrl(member.avatar!)
-                              : null;
                           final canKick = isAdmin &&
                               member.userId != currentUserId &&
                               member.role != GroupRole.owner;
-                          return ListTile(
-                            leading: CircleAvatar(
-                              backgroundImage: avatarUrl != null
-                                  ? NetworkImage(avatarUrl)
-                                  : null,
-                              child: (member.avatar == null ||
-                                      member.avatar!.isEmpty)
-                                  ? Text(
-                                      member.displayName[0].toUpperCase(),
-                                      style: AppSkin.avatarMonogramStyle(),
+                          return SettingsListItem(
+                            index: index,
+                            count: members.length,
+                            child: SettingsPersonRow(
+                              seed: '${member.userId}-${member.displayName}',
+                              name: member.displayName,
+                              avatarUrl: member.avatar,
+                              subtitle: member.role.displayName,
+                              trailing: canKick
+                                  ? IconButton(
+                                      icon: Icon(Icons.remove_circle_outline,
+                                          size: 22,
+                                          color: Theme.of(listContext)
+                                              .colorScheme
+                                              .error),
+                                      tooltip: _text.t('kick_member'),
+                                      onPressed: () => _confirmKickMember(
+                                        screenContext,
+                                        sheetContext,
+                                        member,
+                                        ref,
+                                      ),
                                     )
-                                  : null,
+                                  : member.isMuted
+                                      ? const Padding(
+                                          padding: EdgeInsets.only(right: 10),
+                                          child: Icon(Icons.mic_off, size: 16),
+                                        )
+                                      : null,
                             ),
-                            title: Text(member.displayName),
-                            subtitle: Text(member.role.displayName),
-                            trailing: canKick
-                                ? IconButton(
-                                    icon: const Icon(
-                                        Icons.remove_circle_outline,
-                                        color: Colors.redAccent),
-                                    tooltip: _text.t('kick_member'),
-                                    onPressed: () => _confirmKickMember(
-                                      screenContext,
-                                      sheetContext,
-                                      member,
-                                      ref,
-                                    ),
-                                  )
-                                : member.isMuted
-                                    ? const Icon(Icons.mic_off, size: 16)
-                                    : null,
                           );
                         },
                       ),
