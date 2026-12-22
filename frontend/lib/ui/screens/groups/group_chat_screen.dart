@@ -93,6 +93,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   // dispose 里不能再用 ref，先取出来
   late final GroupService _groupService;
   late final SyncCoordinator _sync;
+  late final GroupListNotifier _groupList;
 
   bool _isSending = false;
   bool _isUploading = false;
@@ -124,6 +125,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     super.initState();
     _groupService = ref.read(groupServiceProvider);
     _sync = ref.read(syncCoordinatorProvider);
+    // 保持监听：autoDispose 的 provider 没人监听会重建，取到的就作废了
+    ref.listenManual(groupListProvider, (_, __) {});
+    _groupList = ref.read(groupListProvider.notifier);
     WebSocketService().activeGroupId = widget.groupId;
     WebSocketService().activeContactId = null;
     const MethodChannel('secure_chat/push')
@@ -231,10 +235,24 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Timer? _readReport;
 
   /// 不能同步（只读、已登出）时不上报。
-  void _reportRead() {
+  Future<void> _reportRead() async {
     _readReport?.cancel();
     _readReport = null;
-    if (_sync.canSync) _groupService.markAllGroupMessagesRead(widget.groupId);
+    if (_sync.canSync) {
+      await _groupService.markAllGroupMessagesRead(widget.groupId);
+    }
+  }
+
+  /// 离开时先发出待上报的已读，再刷新群列表，未读数才会归零。
+  Future<void> _refreshListOnLeave() async {
+    // 页面还在拆除，这时改 provider 会报错
+    await Future<void>.value();
+    try {
+      if (_readReport != null) await _reportRead();
+      if (_groupList.mounted) await _groupList.refreshQuietly();
+    } catch (e) {
+      debugPrint('离开群聊后刷新群列表失败: $e');
+    }
   }
 
   void _listenGroupMessages() {
@@ -273,52 +291,41 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             final newUserIdsRaw = wsMsg.metadata?['new_user_ids'];
             final singleUidRaw = wsMsg.metadata?['new_user_id'];
 
-            String memberNames = '';
+            var names = <String>[];
             if (newUsername.isNotEmpty) {
-              memberNames = newUsername;
+              names = [newUsername];
             } else if (newUsernamesRaw is Map &&
                 newUsernamesRaw.isNotEmpty &&
                 newUserIdsRaw is List) {
               // 按 new_user_ids 顺序取名字，保证顺序稳定
-              final separator =
-                  ref.read(appLanguageProvider) == AppLanguage.zh ? '、' : ', ';
-              final ordered = <String>[];
-              for (final uid in newUserIdsRaw) {
-                final key = uid.toString();
-                final name = newUsernamesRaw[key]?.toString() ??
-                    newUsernamesRaw[uid]?.toString() ??
-                    key;
-                ordered.add(name);
-              }
-              memberNames = ordered.join(separator);
+              names = [
+                for (final uid in newUserIdsRaw)
+                  newUsernamesRaw[uid.toString()]?.toString() ??
+                      newUsernamesRaw[uid]?.toString() ??
+                      uid.toString()
+              ];
             }
             // 兜底：用户名查询失败时用 ID 显示，避免通知丢失
-            if (memberNames.isEmpty) {
+            if (names.isEmpty) {
               if (singleUidRaw != null) {
-                memberNames = singleUidRaw.toString();
-              } else if (newUserIdsRaw is List && newUserIdsRaw.isNotEmpty) {
-                final separator =
-                    ref.read(appLanguageProvider) == AppLanguage.zh
-                        ? '、'
-                        : ', ';
-                memberNames =
-                    newUserIdsRaw.map((v) => v.toString()).join(separator);
+                names = [singleUidRaw.toString()];
+              } else if (newUserIdsRaw is List) {
+                names = [for (final v in newUserIdsRaw) v.toString()];
               }
             }
 
-            if (memberNames.isNotEmpty) {
-              final String noticeText;
-              if (joinReason == 'invited' && inviterUsername.isNotEmpty) {
-                noticeText = _text
-                    .t('group_notice_invited')
-                    .replaceAll('{name}', memberNames)
-                    .replaceAll('{inviter}', inviterUsername);
-              } else {
-                noticeText = _text
-                    .t('group_notice_joined')
-                    .replaceAll('{name}', memberNames);
-              }
-              _insertSystemNotice(noticeText, wsMsg.timestamp);
+            if (names.isNotEmpty) {
+              final separator =
+                  ref.read(appLanguageProvider) == AppLanguage.zh ? '、' : ', ';
+              _insertSystemNotice(
+                  joinReason == 'invited' && inviterUsername.isNotEmpty
+                      ? {
+                          'action': 'invited',
+                          'names': names,
+                          'inviter': inviterUsername,
+                        }
+                      : {'action': 'joined', 'name': names.join(separator)},
+                  wsMsg.timestamp);
             }
 
             _checkWaitingMembers();
@@ -345,20 +352,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             final name = removedUsername.isNotEmpty
                 ? removedUsername
                 : (removedUid != null ? removedUid.toString() : '?');
-            final String noticeText;
-            if (reason == 'kicked') {
-              final op = operatorUsername.isNotEmpty
-                  ? operatorUsername
-                  : _text.t('group_admin');
-              noticeText = _text
-                  .t('group_notice_kicked')
-                  .replaceAll('{name}', name)
-                  .replaceAll('{operator}', op);
-            } else {
-              noticeText =
-                  _text.t('group_notice_left').replaceAll('{name}', name);
-            }
-            _insertSystemNotice(noticeText, wsMsg.timestamp);
+            _insertSystemNotice(
+                reason == 'kicked'
+                    ? {
+                        'action': 'kicked',
+                        'name': name,
+                        if (operatorUsername.isNotEmpty)
+                          'operator': operatorUsername,
+                      }
+                    : {'action': 'left', 'name': name},
+                wsMsg.timestamp);
           }
         }
         return;
@@ -469,7 +472,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 向消息列表插入一条系统通知（如成员加入/离开）
-  void _insertSystemNotice(String text, int timestamp) {
+  /// [data] 与服务器持久化的通知格式相同，服务器那条到了才认得出是同一件事
+  void _insertSystemNotice(Map<String, Object> data, int timestamp) {
     final notice = GroupMessage(
       id: -DateTime.now().millisecondsSinceEpoch,
       groupId: widget.groupId,
@@ -480,14 +484,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       messageKey: 'system_${DateTime.now().millisecondsSinceEpoch}',
       isRecalled: false,
       sentAt: JsonUtils.dateFromSeconds(timestamp),
-      systemNotice: text,
+      systemNotice: jsonEncode(data),
     );
     ref.read(groupMessagesProvider(widget.groupId).notifier).addMessage(notice);
   }
 
   @override
   void dispose() {
-    if (_readReport != null) _reportRead();
+    unawaited(_refreshListOnLeave());
     WebSocketService().activeGroupId = null;
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveGroup', null);
@@ -497,8 +501,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
-    // 退出时同步触发刷新，确保 API 未读数归零（ref 在 dispose 时仍可读）
-    ref.read(groupListProvider.notifier).refresh();
     super.dispose();
   }
 

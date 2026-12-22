@@ -21,6 +21,7 @@ import '../../../models/sticker.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/attachment_service.dart';
+import '../../../services/chat_local_state.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/sync/sync_coordinator.dart';
@@ -41,7 +42,6 @@ import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
 import '../call/call_screen.dart';
-import 'package:hive/hive.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
@@ -125,7 +125,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         setState(() => _pinnedMessage = null);
       }
     });
-    _loadLocalMessageState();
+    _local = ChatLocalState();
+    _loadLocalMessageState().catchError(
+        (Object e) => _logger.w('读取置顶和隐藏记录失败: $e'));
 
     // 标记当前正在查看的联系人
     _wsService.activeContactId = widget.contactId;
@@ -1070,15 +1072,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // ==================== 长按消息菜单 ====================
 
-  String get _hiveBoxName => 'chat_local_state';
+  late final ChatLocalState _local;
   String get _chatLocalKey => widget.conversationId != null
       ? 'conv_${widget.conversationId}'
       : 'contact_${widget.contactId}';
-  String get _pinnedKey => 'pinned_msg_$_chatLocalKey';
-  String get _hiddenKey => 'hidden_msgs_$_chatLocalKey';
+  String get _pinnedKey => _local.pinnedMessage(_chatLocalKey);
+  String get _hiddenKey => _local.hiddenMessages(_chatLocalKey);
 
   Future<void> _loadLocalMessageState() async {
-    final box = await Hive.openBox(_hiveBoxName);
+    final box = await _local.open();
     final pinnedJson = box.get(_pinnedKey);
     final hiddenList = box.get(_hiddenKey);
     if (mounted) {
@@ -1104,7 +1106,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _savePinnedMessage(Message? msg) async {
-    final box = await Hive.openBox(_hiveBoxName);
+    final box = await _local.open();
     if (msg == null) {
       await box.delete(_pinnedKey);
     } else {
@@ -1121,7 +1123,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _saveHiddenKeys() async {
-    final box = await Hive.openBox(_hiveBoxName);
+    final box = await _local.open();
     await box.put(_hiddenKey, _hiddenMessageKeys.toList());
   }
 

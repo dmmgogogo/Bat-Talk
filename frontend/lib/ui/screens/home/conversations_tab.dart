@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart';
 import 'package:intl/intl.dart';
 import '../../../config/app_config.dart';
 import '../../../models/conversation_model.dart';
@@ -10,6 +9,7 @@ import '../../../models/friend_model.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
+import '../../../services/chat_local_state.dart';
 import '../../../services/message_cache_service.dart';
 import '../../../services/message_service.dart';
 import '../../../utils/truncate_preview.dart';
@@ -36,7 +36,7 @@ class ConversationsTab extends ConsumerStatefulWidget {
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   static const double _tileDividerIndent = 90;
   static const double _searchBarHeight = 42;
-  static const String _hiveBoxName = 'chat_local_state';
+  final _local = ChatLocalState();
 
   Set<int> _pinnedConversationIds = {};
 
@@ -73,9 +73,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     Set<int> pinned;
     Set<int> archived;
     try {
-      final box = await Hive.openBox(_hiveBoxName);
-      pinned = _readIdList(box.get('pinned_conversations'));
-      archived = _readIdList(box.get('archived_conversations'));
+      final box = await _local.open();
+      pinned = _readIdList(box.get(_local.pinnedConversations));
+      archived = _readIdList(box.get(_local.archivedConversations));
     } catch (e) {
       debugPrint('读取本机会话状态失败: $e');
       return;
@@ -101,10 +101,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   /// 置顶 + 归档一次性写盘。没成功读出过就不写，避免覆盖真实数据。
   Future<void> _saveLocalConversationState() async {
     if (!_localStateLoaded) return;
-    final box = await Hive.openBox(_hiveBoxName);
+    final box = await _local.open();
     await box.putAll({
-      'pinned_conversations': _pinnedConversationIds.toList(),
-      'archived_conversations': _archivedConversationIds.toList(),
+      _local.pinnedConversations: _pinnedConversationIds.toList(),
+      _local.archivedConversations: _archivedConversationIds.toList(),
     });
   }
 

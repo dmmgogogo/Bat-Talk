@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show setEquals;
+
 import '../../models/group_model.dart';
 import '../../models/message_model.dart';
 import '../message_id_ledger.dart';
@@ -114,6 +118,57 @@ class GroupMessageRules extends MessageRules<GroupMessage> {
       b.id);
   @override
   GroupMessage combine(GroupMessage local, GroupMessage fetched) => fetched;
+
+  /// 本机插入的系统通知，服务器下发了对应的那条之后去掉。
   @override
-  List<GroupMessage> dedupe(List<GroupMessage> messages) => [...messages];
+  List<GroupMessage> dedupe(List<GroupMessage> messages) {
+    if (!messages.any(isLocalOnly)) return [...messages];
+    final server = [
+      for (final m in messages)
+        if (serverIdOf(m) != null) m
+    ];
+    return [
+      for (final m in messages)
+        if (!isLocalOnly(m) || !_coveredByServer(m, server)) m
+    ];
+  }
+
+  /// 服务器写通知和推送几乎同时。
+  static const _noticeWindow = Duration(seconds: 10);
+
+  static bool _coveredByServer(GroupMessage local, List<GroupMessage> server) {
+    final notice = _parseNotice(local);
+    if (notice == null) {
+      // 旧版存的是拼好的文字，认不出对应哪条：这个时间服务器已经有消息就以服务器为准
+      return server.any((m) => !m.sentAt.isAfter(local.sentAt)) &&
+          server.any((m) => !m.sentAt.isBefore(local.sentAt));
+    }
+    return server.any((m) =>
+        m.sentAt.difference(local.sentAt).abs() <= _noticeWindow &&
+        _sameNotice(notice, _parseNotice(m)));
+  }
+
+  static Map<String, dynamic>? _parseNotice(GroupMessage m) {
+    try {
+      final data = jsonDecode(m.systemNotice ?? '');
+      return data is Map<String, dynamic> && data['action'] is String
+          ? data
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static bool _sameNotice(Map<String, dynamic> a, Map<String, dynamic>? b) {
+    if (b == null || a['action'] != b['action']) return false;
+    // 被移除的人，通知里可能是群昵称、推送里是全局昵称，只比操作者
+    if (a['action'] == 'kicked') return a['operator'] == b['operator'];
+    Set<String> names(Map<String, dynamic> n) => {
+          if (n['names'] case final List list)
+            for (final v in list) '$v'
+          else
+            '${n['name']}'
+        };
+    return setEquals(names(a), names(b));
+  }
 }

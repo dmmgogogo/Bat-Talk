@@ -9,6 +9,7 @@ import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/sync/message_rules.dart';
@@ -318,6 +319,50 @@ void main() {
       expect(await ids(), {-5, 3});
     });
 
+    test('群系统通知：服务器下发了同一件事就去掉本机那条，对不上的留下', () {
+      GroupMessage at(int id, int second, String notice) =>
+          GroupMessage.fromJson({
+            ...groupMsg(1).toJson(),
+            'id': id,
+            'message_key': 'n$id',
+            'sent_at': second,
+            'system_notice': notice,
+          });
+      List<int> kept(List<GroupMessage> local, List<GroupMessage> server) => [
+            for (final m in const GroupMessageRules().merge(local, server)) m.id
+          ];
+      const joined = '{"action":"joined","name":"bob"}';
+      expect(kept([at(-1, 100, joined)], [at(5, 101, joined)]), [5]);
+      // 先拉到服务器的，推送后到，也一样
+      expect(kept([at(5, 101, joined)], [at(-1, 100, joined)]), [5]);
+      expect(kept([at(-1, 100, joined)], [at(5, 200, joined)]), [5, -1],
+          reason: '时间差得远，是另一次加入');
+      expect(
+          kept([at(-1, 100, joined)],
+              [at(5, 101, '{"action":"joined","name":"carol"}')]),
+          [5, -1]);
+      expect(
+          kept([at(-1, 100, joined)],
+              [at(5, 101, '{"action":"left","name":"bob"}')]),
+          [5, -1]);
+      expect(
+          kept([
+            at(-1, 100, '{"action":"invited","names":["a","b"],"inviter":"x"}')
+          ], [
+            at(5, 100, '{"action":"invited","names":["b","a"],"inviter":"x"}')
+          ]),
+          [5]);
+      expect(
+          kept([at(-1, 100, '{"action":"kicked","name":"昵称","operator":"x"}')],
+              [at(5, 100, '{"action":"kicked","name":"群昵称","operator":"x"}')]),
+          [5]);
+      // 旧版存的文字：服务器消息覆盖到这个时间才去掉
+      expect(kept([at(-1, 1500, 'bob 加入了群聊')], [groupMsg(1), groupMsg(900)]),
+          [900, 1]);
+      expect(kept([at(-1, 3000, 'bob 加入了群聊')], [groupMsg(1), groupMsg(900)]),
+          [-1, 900, 1]);
+    });
+
     test('拉取途中收到的消息保留', () async {
       server.private[_conv] = range(1, 3);
       final chat = MessagesNotifier(MessageService(), _conv, _bob, sync: sync);
@@ -359,7 +404,7 @@ void main() {
   group('事件', () {
     Future<Box> pin(int id) async {
       final box = await Hive.openBox('chat_local_state');
-      await box.put('pinned_msg_conv_$_conv',
+      await box.put('dev_u42_pinned_msg_conv_$_conv',
           {'id': id, 'message_key': 'k$id', 'sender_user_id': _bob, 'text': 't'});
       return box;
     }
@@ -407,11 +452,11 @@ void main() {
           {'conversation_id': _conv, 'up_to_message_id': 3});
       await pull();
       expect(shown(chat), [4]);
-      expect(box.get('pinned_msg_conv_$_conv'), isNull);
+      expect(box.get('dev_u42_pinned_msg_conv_$_conv'), isNull);
       expect(removed, [_conv]);
       await pin(4);
       await pull();
-      expect(box.get('pinned_msg_conv_$_conv'), isNotNull);
+      expect(box.get('dev_u42_pinned_msg_conv_$_conv'), isNotNull);
     });
 
     test('已读只刷新未读数，不把我发的标成对方已读', () async {
@@ -627,6 +672,33 @@ void main() {
       expect(await other.getChatMessages(_conv), hasLength(3));
       await syncConv(reconcile: true);
       expect(await cached(), isEmpty);
+    });
+
+    test('旧的本机状态：隐藏记录归升级后第一个登录的账号，其余删掉', () async {
+      final box = await Hive.openBox('chat_local_state');
+      await box.putAll({
+        'pinned_conversations': [1],
+        'archived_conversations': [2],
+        'pinned_msg_conv_5': {'text': '明文'},
+        'pinned_msg_contact_900': {'text': '明文'},
+        'hidden_msgs_conv_5': ['a', 'b'],
+        'hidden_msgs_contact_900': ['c'],
+        'dev_u42_hidden_msgs_conv_5': ['b', 'x'],
+        'muted_groups_42': [7],
+        'group_cleared_before_42_7': 3,
+      });
+      final mine = ChatLocalState(), other = ChatLocalState(account: 'dev_u43_');
+      await Future.wait([mine.open(), mine.open()]);
+      await other.open();
+      expect(box.toMap(), {
+        'dev_u42_hidden_msgs_conv_5': ['a', 'b', 'x'],
+        'dev_u42_hidden_msgs_contact_900': ['c'],
+        'muted_groups_42': [7],
+        'group_cleared_before_42_7': 3,
+      });
+      expect(box.get(other.hiddenMessages('conv_5')), isNull);
+      MessageCacheService.debugAccount = null;
+      await expectLater(ChatLocalState().open(), throwsStateError);
     });
 
     test('不分账号的旧缓存文件：只删它们，只做一次，出错不抛', () async {

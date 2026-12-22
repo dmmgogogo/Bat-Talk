@@ -1,0 +1,61 @@
+import 'package:flutter/foundation.dart';
+import 'package:hive/hive.dart';
+
+import 'message_cache_service.dart';
+
+/// 聊天的本机状态（置顶消息、「仅为我删除」的记录、会话置顶和归档）的键，带环境和账号前缀：
+/// 同一台手机先后登录互相聊天的两个账号，会话 id 是相同的。
+///
+/// 同一个 box 里群聊和表情面板的键本来就带用户 id，不经过这里。
+class ChatLocalState {
+  /// [account] 默认当前账号，创建时取定；没有登录时 [key] 和 [open] 抛 [StateError]。
+  ChatLocalState({String? account})
+      : _account = account ?? MessageCacheService.currentAccount;
+
+  static const String boxName = 'chat_local_state';
+  static const String _hidden = 'hidden_msgs_';
+
+  final String? _account;
+
+  String key(String name) =>
+      '${_account ?? (throw StateError('没有登录，不能读写聊天的本机状态'))}$name';
+
+  String get pinnedConversations => key('pinned_conversations');
+  String get archivedConversations => key('archived_conversations');
+
+  /// [chat] 是 `conv_<会话 id>`，还没有会话时是 `contact_<联系人 id>`。
+  String pinnedMessage(String chat) => key('pinned_msg_$chat');
+  String hiddenMessages(String chat) => key('$_hidden$chat');
+
+  /// 打开 box，并处理升级前不分账号的旧数据：「仅为我删除」的记录归当前账号，
+  /// 否则删掉的消息会重新出现；其余的直接删，置顶消息里有明文。
+  Future<Box> open() async {
+    key('');
+    final box = await Hive.openBox(boxName);
+    try {
+      final legacy = [
+        for (final k in box.keys)
+          if (k is String &&
+              (k == 'pinned_conversations' ||
+                  k == 'archived_conversations' ||
+                  k.startsWith('pinned_msg_') ||
+                  k.startsWith(_hidden)))
+            k
+      ];
+      if (legacy.isEmpty) return box;
+      await box.putAll({
+        for (final k in legacy)
+          if (k.startsWith(_hidden))
+            if (box.get(k) case final List old)
+              key(k): {
+                ...old,
+                if (box.get(key(k)) case final List current) ...current,
+              }.toList()
+      });
+      await box.deleteAll(legacy);
+    } catch (e) {
+      debugPrint('处理旧的聊天本机状态失败，下次再试: $e');
+    }
+    return box;
+  }
+}

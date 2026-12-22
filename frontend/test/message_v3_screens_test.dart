@@ -64,7 +64,13 @@ class _Groups extends GroupService {
         createdAt: DateTime(2026),
       );
   @override
-  Future<List<Group>> getUserGroups() async => [];
+  Future<List<Group>> getUserGroups() async {
+    listLoads.add(readReports);
+    return [];
+  }
+
+  /// 每次拉群列表时已经上报过几次已读
+  final listLoads = <int>[];
   @override
   Future<List<GroupMember>> getGroupMembers(int groupId) async => [];
   @override
@@ -237,8 +243,7 @@ void main() {
   Future<void> close(WidgetTester tester) async {
     WebSocketService().disconnect();
     await tester.pumpWidget(const SizedBox());
-    // 群聊页 dispose 里读 ref 会抛错，是改动前就有的
-    tester.takeException();
+    expect(tester.takeException(), isNull);
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(seconds: 10));
     }
@@ -693,8 +698,18 @@ void main() {
     expect(groups.readReports, opened + 1);
     await push(6);
     expect(groups.readReports, opened + 1);
-    await close(tester);
+    // 首页平时一直开着，列表不会随群聊页释放
+    final list = ProviderScope.containerOf(
+            tester.element(find.byType(GroupChatScreen)))
+        .listen(groupListProvider, (_, __) {});
+    groups.listLoads.clear();
+    unawaited(tester.state<NavigatorState>(find.byType(Navigator)).pushReplacement(
+        MaterialPageRoute<void>(builder: (_) => const SizedBox())));
+    await settle(tester);
     expect(groups.readReports, opened + 2);
+    expect(groups.listLoads, [opened + 2], reason: '先上报已读，再刷新群列表');
+    list.close();
+    await close(tester);
   });
 
   testWidgets('首页一挂载就开始同步公钥记录，不等 WebSocket；只读时不做', (tester) async {

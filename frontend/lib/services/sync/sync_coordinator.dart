@@ -7,6 +7,7 @@ import '../../config/app_config.dart';
 import '../../models/group_model.dart';
 import '../../models/message_model.dart';
 import '../../utils/debug_log_buffer.dart';
+import '../chat_local_state.dart';
 import '../device_identity.dart';
 import '../message_cache_service.dart';
 import '../message_id_ledger.dart';
@@ -551,9 +552,10 @@ class SyncCoordinator {
           ];
         });
         // 置顶的消息以明文单独存着（见 ChatScreen._pinnedKey），一并删掉
-        final local = await Hive.openBox('chat_local_state');
+        final keys = ChatLocalState(account: account.prefix);
+        final local = await keys.open();
         check();
-        final key = 'pinned_msg_conv_$conversationId';
+        final key = keys.pinnedMessage('conv_$conversationId');
         final pinned = local.get(key);
         if (pinned is Map &&
             (hit(SyncEvent.asInt(pinned['id']) ?? 0,
@@ -580,8 +582,8 @@ class SyncCoordinator {
         if (isPrivate) {
           // 会话的置顶也一起清掉：它可能已被删除，无从核对
           if (!_live.containsKey(key)) await cache.clearChatMessages(id);
-          final local = await Hive.openBox('chat_local_state');
-          await local.delete('pinned_msg_conv_$id');
+          final keys = ChatLocalState(account: account.prefix);
+          await (await keys.open()).delete(keys.pinnedMessage('conv_$id'));
           _pinChanges.add(id);
         } else if (!_live.containsKey(key)) {
           await cache.clearGroupMessages(id);
