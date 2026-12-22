@@ -59,7 +59,7 @@ class AuthService {
     if (!isLoggedIn() || _loggingOut) return;
     _logger.w('这台设备已被移除，退出登录');
     // 通话页会随路由一起关掉，不挂断的话麦克风还开着
-    if (CallService().state != CallState.idle) CallService().hangup();
+    CallService().endForDeviceRemoval();
     await logout(notifyServer: false);
     final navigator = navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) return;

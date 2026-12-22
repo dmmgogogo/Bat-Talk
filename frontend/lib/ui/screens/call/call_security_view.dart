@@ -14,6 +14,7 @@ String callNoticeText(CallNotice notice, AppText text) =>
       CallNotice.peerUpgradeRequired => 'call_notice_peer_upgrade',
       CallNotice.selfUpgradeRequired => 'call_notice_self_upgrade',
       CallNotice.securityCheckFailed => 'call_notice_security',
+      CallNotice.answeredElsewhere => 'md_call_answered_elsewhere',
     });
 
 /// 来电没有响铃就被拒绝时的提示。名字最后替换，里面有占位符也不会被展开。

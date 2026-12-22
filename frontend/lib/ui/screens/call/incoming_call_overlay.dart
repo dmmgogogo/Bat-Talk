@@ -29,6 +29,9 @@ class IncomingCallManager {
   StreamSubscription<RefusedCall>? _noticeSub;
   bool _isShowing = false;
 
+  /// 点了接听、通话页还没推入。
+  bool _openingCallScreen = false;
+
   static GlobalKey<NavigatorState>? navigatorKey;
   static final Map<int, String> _friendNameCache = {};
   static final Map<int, String?> _friendAvatarCache = {};
@@ -75,15 +78,18 @@ class IncomingCallManager {
 
   /// 来电没有响铃就被拒绝，用提示条说明原因。
   void _showNotice(RefusedCall call) {
+    final text = AppText(AppLanguageNotifier.currentLanguage());
+    _showSnackBar(refusedCallText(call, getFriendName(call.fromUserId), text));
+  }
+
+  void _showSnackBar(String message) {
     final context = navigatorKey?.currentContext;
     if (context == null) return;
-    final text = AppText(AppLanguageNotifier.currentLanguage());
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(refusedCallText(
-              call, getFriendName(call.fromUserId), text)),
+          content: Text(message),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -93,6 +99,13 @@ class IncomingCallManager {
     // 来电 → 立即弹窗（不用 addPostFrameCallback，避免延迟丢失来电）
     if (event.state == CallState.incoming && !_isShowing) {
       _showIncomingCallDialog(event.remoteUserId ?? 0);
+    }
+    // 通话页已经推入时由它提示
+    if (event.state == CallState.ended &&
+        event.notice == CallNotice.answeredElsewhere &&
+        (_isShowing || _openingCallScreen)) {
+      _showSnackBar(callNoticeText(CallNotice.answeredElsewhere,
+          AppText(AppLanguageNotifier.currentLanguage())));
     }
   }
 
@@ -117,6 +130,7 @@ class IncomingCallManager {
           // 1. 停铃声
           _ringtoneService.stopRingtone();
           _isShowing = false;
+          _openingCallScreen = true;
 
           // 用 addPostFrameCallback 确保 pop 不会在导航锁期间执行
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -127,6 +141,10 @@ class IncomingCallManager {
 
             // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
             WidgetsBinding.instance.addPostFrameCallback((_) {
+              _openingCallScreen = false;
+              // 这两帧里来电已经结束（其他设备接听、对方挂断）：
+              // 通话页收不到结束事件，推出来就关不掉
+              if (_callService.state != CallState.incoming) return;
               final route = MaterialPageRoute<void>(
                 builder: (_) => CallScreen(
                   contactId: callerUserId,

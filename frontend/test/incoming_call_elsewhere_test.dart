@@ -1,0 +1,197 @@
+// 来电弹窗：在其他设备接听后关掉弹窗并提示；通话页推入前来电已结束，就不再推入。
+// 走真实的单例，信令从假的 WebSocket 通道进来。
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/auth_service.dart';
+import 'package:bat_talk/services/call_service.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/screens/call/incoming_call_overlay.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'contact_key_test_helpers.dart';
+
+class _Sink implements WebSocketSink {
+  final List<Map<String, dynamic>> sent;
+  _Sink(this.sent);
+  @override
+  void add(dynamic event) =>
+      sent.add(jsonDecode(event as String) as Map<String, dynamic>);
+  @override
+  Future close([int? closeCode, String? closeReason]) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Channel implements WebSocketChannel {
+  final incoming = StreamController<dynamic>(sync: true);
+  final List<Map<String, dynamic>> sent = [];
+  @override
+  Stream get stream => incoming.stream;
+  @override
+  late final WebSocketSink sink = _Sink(sent);
+  @override
+  Future<void> get ready => Future.value();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// just_audio 会起一个本机 HTTP 服务放铃声，它的空闲定时器会留到测试结束之后。
+final class _NoServer extends IOOverrides {
+  @override
+  Future<ServerSocket> serverSocketBind(dynamic address, int port,
+          {int backlog = 0, bool v6Only = false, bool shared = false}) =>
+      Completer<ServerSocket>().future;
+}
+
+String _jwt() {
+  String seg(Map<String, dynamic> m) =>
+      base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
+  final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400 * 365;
+  return '${seg({'alg': 'none'})}.${seg({'exp': exp, 'user_id': 2})}.sig';
+}
+
+void main() {
+  final navigatorKey = GlobalKey<NavigatorState>();
+  late _Channel channel;
+  late AppText t;
+
+  setUpAll(() {
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    IOOverrides.global = _NoServer();
+    // 播放器的初始化停住不返回，铃声就不会真的去放
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('com.ryanheise.just_audio.methods'),
+        (call) async => call.method == 'init'
+            ? await Completer<Object?>().future
+            : <String, dynamic>{});
+    for (final name in [
+      'com.ryanheise.audio_session',
+      'com.ryanheise.av_audio_session',
+      'com.ryanheise.android_audio_manager',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+  });
+  setUp(() async {
+    // 测试字体是等宽方块，英文文案会超出弹窗宽度
+    final settings = await openMemoryBox(AppConfig.settingsBox);
+    await settings.put('app_language', AppLanguage.zh.code);
+    await openMemoryBox(AppConfig.keysBox);
+    await openMemoryBox(AppConfig.sessionsBox);
+    final user = await openMemoryBox(AppConfig.userBox);
+    await user.put('token', _jwt());
+    WebSocketService().resetForTest();
+    await SignalProtocolService().initialize(userId: 2, deviceId: 'test');
+    t = AppText(AppLanguageNotifier.currentLanguage());
+  });
+  tearDown(Hive.close);
+  tearDownAll(() => IOOverrides.global = null);
+
+  // 诊断上传和铃声的本地服务都会留下周期定时器，放在真实时区里，不算测试的残留
+  Future<void> deliver(
+          WidgetTester tester, String type, Map<String, dynamic> metadata,
+          [String? content]) =>
+      tester.runAsync(() async {
+        channel.incoming.add(jsonEncode({
+          'type': type,
+          'from_user_id': 1,
+          'to_user_id': 2,
+          'ciphertext': content,
+          'metadata': metadata,
+          'timestamp': 0,
+        }));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+
+  Future<void> ring(WidgetTester tester, String callId) async {
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        navigatorKey: navigatorKey,
+        home: const Scaffold(body: Text('home')),
+      ),
+    ));
+    channel = _Channel();
+    final ws = WebSocketService()..channelFactory = (_) => channel;
+    await tester.runAsync(() async {
+      await ws.connect();
+      CallService().initialize();
+      IncomingCallManager().initialize(navigatorKey);
+    });
+    await deliver(tester, 'call_offer', {'call_id': callId},
+        jsonEncode({'sdp': 'x', 'type': 'offer'}));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byIcon(Icons.call_end), findsOneWidget);
+  }
+
+  Future<void> finish(WidgetTester tester) async {
+    CallService().hangup();
+    WebSocketService().disconnect();
+    IncomingCallManager().dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+  }
+
+  for (final (reason, shown) in [
+    ('answered', true),
+    ('rejected', false),
+    ('timeout', false),
+  ]) {
+    testWidgets('$reason：弹窗关闭，${shown ? '有' : '没有'}「已在其他设备接听」', (tester) async {
+      await ring(tester, reason);
+      channel.sent.clear();
+      await deliver(tester, 'call_handled_elsewhere',
+          {'call_id': reason, 'reason': reason});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byIcon(Icons.call_end), findsNothing);
+      expect(find.text('home'), findsOneWidget);
+      expect(find.text(t.t('md_call_answered_elsewhere')),
+          shown ? findsOneWidget : findsNothing);
+      expect(channel.sent, isEmpty);
+      await finish(tester);
+    });
+  }
+
+  testWidgets('响铃时设备被移除：弹窗关闭，不发任何通话信令', (tester) async {
+    AuthService();
+    await ring(tester, 'removed');
+    channel.sent.clear();
+    await deliver(tester, 'device_removed', {});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(CallService().state, CallState.idle);
+    expect(find.byIcon(Icons.call_end), findsNothing);
+    expect(channel.sent, isEmpty);
+    await finish(tester);
+  });
+
+  testWidgets('点了接听、通话页还没推入时被抢先：不推入通话页，照样提示', (tester) async {
+    await ring(tester, 'race');
+    await tester.tap(find.byIcon(Icons.call).last);
+    await deliver(tester, 'call_handled_elsewhere',
+        {'call_id': 'race', 'reason': 'answered'});
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.byType(CallScreen), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(find.text(t.t('md_call_answered_elsewhere')), findsOneWidget);
+    await finish(tester);
+  });
+}
