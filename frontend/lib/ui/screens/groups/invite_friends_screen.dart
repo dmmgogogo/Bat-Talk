@@ -4,9 +4,11 @@ import '../../../config/app_config.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
-import '../../../services/group_service.dart';
+import '../../../providers/contact_key_provider.dart';
+import '../../../services/group_key_distributor.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -128,6 +130,13 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
 
   Widget _buildFriendTile(
       Friend friend, bool isAlreadyMember, bool isSelected, ThemeData theme) {
+    // 公钥有未确认的变更时不能给他群密钥，所以先不让邀请
+    final keyBlocked =
+        ref.watch(contactKeyStateProvider(friend.userId)).blocked;
+    if (keyBlocked) {
+      isSelected = false;
+      _selectedUserIds.remove(friend.userId);
+    }
     final avatarUrl = friend.avatar != null && friend.avatar!.isNotEmpty
         ? AppConfig.resolveFileUrl(friend.avatar!)
         : null;
@@ -151,11 +160,15 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
         subtitle: Text(
           isAlreadyMember
               ? _text.t('already_in_group')
-              : '@${friend.username}',
+              : keyBlocked
+                  ? _text.t('group_key_changed_member')
+                  : '@${friend.username}',
           style: TextStyle(
             color: isAlreadyMember
                 ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5)
-                : null,
+                : keyBlocked
+                    ? theme.colorScheme.error
+                    : null,
           ),
         ),
         trailing: isAlreadyMember
@@ -163,7 +176,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
                 color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.3))
             : Checkbox(
                 value: isSelected,
-                onChanged: (value) {
+                onChanged: keyBlocked ? null : (value) {
                   setState(() {
                     if (value == true) {
                       _selectedUserIds.add(friend.userId);
@@ -173,7 +186,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
                   });
                 },
               ),
-        onTap: isAlreadyMember
+        onTap: isAlreadyMember || keyBlocked
             ? null
             : () {
                 setState(() {
@@ -184,7 +197,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
                   }
                 });
               },
-        enabled: !isAlreadyMember,
+        enabled: !isAlreadyMember && !keyBlocked,
       ),
     );
   }
@@ -200,42 +213,28 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
       // 先判断再邀请：下面逐人加密失败不会报错，会邀请进来却没分发密钥
       SignalProtocolService().ensureIdentityWritable();
 
+      // 等待期间勾选可能变化，全程用提交时的名单
+      final invited = {..._selectedUserIds};
+
       // 1. 调用后端邀请 API
-      await GroupService().inviteMember(
+      final service = ref.read(groupServiceProvider);
+      await service.inviteMember(
         groupId: widget.groupId,
-        userIds: _selectedUserIds.toList(),
+        userIds: invited.toList(),
       );
 
-      // 2. 分发群密钥给新成员
-      final crypto = SignalProtocolService();
-      final groupKey = await crypto.getGroupKey(widget.groupId);
-      if (groupKey != null) {
-        final keyVersion =
-            await crypto.getGroupKeyVersion(widget.groupId);
-        final keys = <Map<String, dynamic>>[];
-
-        for (final userId in _selectedUserIds) {
-          try {
-            final encryptedKey = await crypto.encryptGroupKeyForMember(
-              groupKey: groupKey,
-              memberUserId: userId,
-            );
-            keys.add({
-              'user_id': userId,
-              'encrypted_key': encryptedKey,
-            });
-          } catch (e) {
-            debugPrint('加密群密钥失败: user=$userId, err=$e');
-          }
-        }
-
-        if (keys.isNotEmpty) {
-          await GroupService().distributeGroupKey(
-            groupId: widget.groupId,
-            keyVersion: keyVersion,
-            keys: keys,
-          );
-        }
+      // 2. 给刚才选的人分发群密钥。只按自己勾选的名单，不看服务器返回的
+      var withoutKey = invited.length;
+      try {
+        final failures = await GroupKeyDistributor(service).distribute(
+          groupId: widget.groupId,
+          memberIds: invited,
+          requireVerified: false,
+        );
+        withoutKey = failures.length;
+      } catch (e) {
+        // 已经邀请进群了，不能报「邀请失败」。没拿到密钥的人会出现在待确认成员里
+        debugPrint('分发群密钥失败: $e');
       }
 
       if (mounted) {
@@ -243,15 +242,19 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
         Navigator.pop(context); // 返回群聊
         showSnackBar(
           context,
-          _text
-              .t('invite_success')
-              .replaceAll('{count}', '${_selectedUserIds.length}'),
+          withoutKey == 0
+              ? _text
+                  .t('invite_success')
+                  .replaceAll('{count}', '${invited.length}')
+              : _text
+                  .t('group_key_partial')
+                  .replaceAll('{count}', '$withoutKey'),
         );
       }
     } catch (e) {
       if (mounted) {
         Navigator.pop(context); // 关闭 loading
-        showErrorDialog(context, _text.t('invite_failed'), e.toString());
+        showErrorDialog(context, _text.t('invite_failed'), sendErrorText(e, _text));
       }
     } finally {
       if (mounted) setState(() => _isInviting = false);

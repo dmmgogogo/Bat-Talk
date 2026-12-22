@@ -1,0 +1,127 @@
+import '../models/group_model.dart';
+import '../utils/debug_log_buffer.dart';
+import 'contact_key_service.dart';
+import 'group_service.dart';
+import 'signal_protocol_service.dart';
+
+/// 本机能把群密钥分发给谁（docs/e2ee-hardening-implementation.md 1.3「群密钥分发」）。
+enum GroupKeyGrant {
+  /// 没有群密钥，不能分发。
+  none,
+
+  /// 普通持钥成员：只能给自己已验证的联系人。
+  verifiedOnly,
+
+  /// 群主和管理员：可以给待确认成员，由用户逐个勾选。
+  anyMember;
+
+  static GroupKeyGrant of({required GroupRole? myRole, required bool hasKey}) {
+    if (!hasKey) return none;
+    return myRole == GroupRole.owner || myRole == GroupRole.admin
+        ? anyMember
+        : verifiedOnly;
+  }
+
+  /// 能否勾选公钥状态为 [status] 的成员。公钥有未确认的变更时一律不能。
+  bool allows(ContactKeyStatus status) => switch (status) {
+        ContactKeyStatus.changed || ContactKeyStatus.unreadable => false,
+        ContactKeyStatus.verified => this != none,
+        ContactKeyStatus.unknown ||
+        ContactKeyStatus.unverified =>
+          this == anyMember,
+      };
+}
+
+/// 从服务器领取群密钥的结果。
+enum GroupKeyReceipt {
+  /// 本机已经有了，或刚领取并保存。
+  ready,
+
+  /// 服务器上还没有给我的包裹：等群主、管理员或认识我的成员确认。
+  waiting,
+}
+
+/// 群密钥的分发和领取。所有分发都经过这里，而且只在用户主动选择后调用，
+/// 不得由服务器事件触发。
+class GroupKeyDistributor {
+  GroupKeyDistributor(this._groups, {SignalProtocolService? signal})
+      : _signal = signal ?? SignalProtocolService();
+
+  final GroupService _groups;
+  final SignalProtocolService _signal;
+  final _logger = createLogger();
+
+  /// 把本机最高版本的群密钥分发给 [memberIds]，返回没有分发成功的成员和原因。
+  ///
+  /// [memberIds] 必须是用户亲手选的，不能取自服务器的响应或推送。
+  /// [requireVerified]：成员现在不是已验证就不分发。
+  /// 单个成员失败不影响其他人；上传失败抛异常。
+  Future<Map<int, Object>> distribute({
+    required int groupId,
+    required Set<int> memberIds,
+    required bool requireVerified,
+  }) async {
+    final groupKey = await _signal.currentGroupKey(groupId);
+    if (groupKey == null) throw StateError('本机没有这个群的密钥');
+    final failures = <int, Object>{};
+    final keys = <Map<String, dynamic>>[];
+    for (final id in memberIds) {
+      // 自己的密钥不上传服务器
+      if (id == _signal.currentUserId) continue;
+      try {
+        keys.add({
+          'user_id': id,
+          'encrypted_key': await _signal.encryptGroupKeyForMember(
+            groupKey: groupKey.key,
+            memberUserId: id,
+            requireVerified: requireVerified,
+          ),
+        });
+      } catch (e) {
+        _logger.w('群密钥没有分发: group=$groupId, user=$id, err=$e');
+        failures[id] = e;
+      }
+    }
+    if (keys.isNotEmpty) {
+      await _groups.distributeGroupKey(
+        groupId: groupId,
+        keyVersion: groupKey.version,
+        keys: keys,
+      );
+    }
+    return failures;
+  }
+
+  /// 本机没有群密钥时，从服务器领取并保存。
+  ///
+  /// 解不开抛 [GroupKeyUnwrapFailedException] 或 [GroupKeyDistributorChangedException]，
+  /// 与其他群的密钥相同抛 [GroupKeyReusedException]。
+  Future<GroupKeyReceipt> receive(int groupId) async {
+    if (await _signal.currentGroupKey(groupId) != null) {
+      return GroupKeyReceipt.ready;
+    }
+    final data = await _groups.fetchGroupKey(groupId);
+    if (data == null) return GroupKeyReceipt.waiting;
+    final groupKey = await _signal.decryptGroupKey(
+      encryptedGroupKey: data['encrypted_key'] as String,
+      distributorUserId: (data['distributor_user_id'] as num).toInt(),
+    );
+    await _signal.saveGroupKey(
+        groupId, groupKey, (data['key_version'] as num).toInt());
+    return GroupKeyReceipt.ready;
+  }
+
+  /// 还没有群密钥的成员 ID。名单来自服务器，只用来显示，不能据此直接分发。
+  /// 不含自己和群主：群主的密钥只存在他本机，服务器上本来就没有记录。
+  Future<Set<int>> membersWaiting(int groupId, {required int ownerId}) async {
+    final status = await _groups.getGroupKeyStatus(groupId);
+    final raw = status['members_without_key'];
+    if (raw is! List) return {};
+    return {
+      for (final v in raw)
+        if (v is int ? v : int.tryParse('$v') case final int id
+            when id > 0 && id != ownerId && id != _signal.currentUserId)
+          id,
+    };
+  }
+}

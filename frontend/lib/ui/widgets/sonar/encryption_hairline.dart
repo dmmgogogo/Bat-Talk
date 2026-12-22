@@ -13,6 +13,9 @@ class EncryptionHairline extends StatelessWidget {
   final bool divider;
   final EdgeInsetsGeometry padding;
 
+  /// 行尾的附加内容（会话页放验证状态）。
+  final Widget? trailing;
+
   const EncryptionHairline({
     super.key,
     required this.text,
@@ -20,6 +23,7 @@ class EncryptionHairline extends StatelessWidget {
     this.waveformSeed = '',
     this.divider = true,
     this.padding = const EdgeInsets.only(bottom: 11),
+    this.trailing,
   });
 
   @override
@@ -57,6 +61,7 @@ class EncryptionHairline extends StatelessWidget {
               ),
             ),
           ],
+          if (trailing != null) ...[const SizedBox(width: 10), trailing!],
         ],
       ),
     );

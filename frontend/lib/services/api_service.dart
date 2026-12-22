@@ -8,6 +8,18 @@ import '../main.dart'; // 导入全局导航键
 import '../ui/i18n/app_language_provider.dart';
 import 'websocket_service.dart';
 
+/// 写日志用：返回去掉 token、refresh_token 的副本，不改动 [data]。
+Object? redactTokens(Object? data) => switch (data) {
+      Map() => {
+          for (final e in data.entries)
+            e.key: e.key == 'token' || e.key == 'refresh_token'
+                ? '***'
+                : redactTokens(e.value),
+        },
+      List() => [for (final e in data) redactTokens(e)],
+      _ => data,
+    };
+
 /// API 服务
 ///
 /// 后端 API 规范：
@@ -63,7 +75,7 @@ class ApiService {
         // 调试日志
         _logger
             .d('✅ 响应: ${response.statusCode} ${response.requestOptions.uri}');
-        _logger.d('   数据: ${response.data}');
+        _logger.d('   数据: ${redactTokens(response.data)}');
 
         // 检查业务层错误（后端统一返回格式：HTTP 200 + code 字段）
         // code == 200 表示成功，code != 200 表示失败
@@ -95,7 +107,7 @@ class ApiService {
         // 调试日志
         _logger.e(
             '❌ 错误: ${error.response?.statusCode} ${error.requestOptions.uri}');
-        _logger.e('   信息: ${error.response?.data}');
+        _logger.e('   信息: ${redactTokens(error.response?.data)}');
 
         final statusCode = error.response?.statusCode;
         final shouldHandleByRefresh = statusCode == 401 ||
@@ -280,13 +292,13 @@ class ApiService {
       );
 
       if (resp.data is! Map || resp.data['code'] != 200) {
-        _logger.w('续期失败: ${resp.data}');
+        _logger.w('续期失败: ${redactTokens(resp.data)}');
         return false;
       }
 
       final data = resp.data['data'];
       if (data is! Map || data['token'] == null) {
-        _logger.w('续期响应缺少 token: ${resp.data}');
+        _logger.w('续期响应缺少 token: ${redactTokens(resp.data)}');
         return false;
       }
 

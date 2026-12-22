@@ -21,6 +21,7 @@ import '../../../models/sticker.dart';
 import '../../../providers/group_provider.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
 import '../../../services/auth_service.dart';
+import '../../../services/group_key_distributor.dart';
 import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -43,7 +44,24 @@ import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/widgets/voice_recorder_button.dart';
 import '../chat/widgets/voice_message_bubble.dart';
 import '../../widgets/empty_state.dart';
+import '../security/contact_security_screen.dart';
 import 'invite_friends_screen.dart';
+import 'pending_members_screen.dart';
+
+/// 本机没有群密钥的原因。
+enum _GroupKeyIssue {
+  /// 网络等原因，可以重试
+  unavailable,
+
+  /// 服务器上还没有给我的包裹，等群主或管理员确认
+  waiting,
+
+  /// 服务器有给我的群密钥包裹，但本机身份钥解不开（多半是换过手机没迁移）
+  wrongIdentity,
+
+  /// 分发者的公钥有未确认的变更，核对后可以重试
+  distributorChanged,
+}
 
 class GroupChatScreen extends ConsumerStatefulWidget {
   final int groupId;
@@ -75,11 +93,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   bool _isDissolving = false;
   bool _isRecording = false;
   bool _isLoadingGroupKeys = true;
-  bool _groupKeyError = false;
+  _GroupKeyIssue? _groupKeyIssue;
+  int? _changedDistributorId;
+  StreamSubscription<int>? _contactKeySubscription;
 
-  /// 服务器有给我的群密钥包裹，但本机身份钥解不开（多半是换过手机没迁移）
-  bool _groupKeyWrongIdentity = false;
-  bool _backfilling = false;
+  /// 在等群密钥、而且本机可以分发给他们的成员（见待确认成员页）
+  Set<int> _waitingMembers = const {};
   Uint8List? _groupKey;
   List<Uint8List> _allGroupKeys = [];
 
@@ -99,7 +118,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       ref.read(groupListProvider.notifier).clearUnreadCount(widget.groupId);
     });
     GroupService().markAllGroupMessagesRead(widget.groupId);
-    _loadGroupKey(triggerBackfill: true);
+    _loadGroupKey().then((_) => _checkWaitingMembers());
+    // 用户核对了分发者的新公钥后，重新领取群密钥
+    _contactKeySubscription =
+        _cryptoService.contactKeys.changes.listen((contactId) {
+      if (mounted && contactId == _changedDistributorId) _loadGroupKey();
+    });
     _listenGroupMessages();
     // 断线重连成功后，补拉断线期间漏掉的群消息
     _reconnectSubscription = WebSocketService().onReconnected.listen((_) {
@@ -116,133 +140,63 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   }
 
   /// 加载群组密钥（先查本地缓存，再尝试从服务器获取）
-  Future<void> _loadGroupKey({bool triggerBackfill = false}) async {
-    if (mounted) {
-      setState(() {
-        _isLoadingGroupKeys = true;
-        _groupKeyError = false;
-        _groupKeyWrongIdentity = false;
-      });
-    }
+  Future<void> _loadGroupKey() async {
+    if (mounted) setState(() => _isLoadingGroupKeys = true);
+    _GroupKeyIssue? issue;
+    int? changedDistributorId;
     try {
-      // 先查本地缓存
+      final receipt = await GroupKeyDistributor(ref.read(groupServiceProvider))
+          .receive(widget.groupId);
+      if (receipt == GroupKeyReceipt.waiting) issue = _GroupKeyIssue.waiting;
       _groupKey = await _cryptoService.getGroupKey(widget.groupId);
-      if (_groupKey == null) {
-        // 本地没有，从服务器获取
-        final keyData = await GroupService().fetchGroupKey(widget.groupId);
-        if (keyData != null) {
-          final encryptedKey = keyData['encrypted_key'] as String;
-          final distributorUserId =
-              (keyData['distributor_user_id'] as num).toInt();
-          final keyVersion = (keyData['key_version'] as num).toInt();
-
-          final decrypted = await _cryptoService.decryptGroupKey(
-            encryptedGroupKey: encryptedKey,
-            distributorUserId: distributorUserId,
-          );
-          await _cryptoService.saveGroupKey(
-              widget.groupId, decrypted, keyVersion);
-          _groupKey = decrypted;
-        }
-      }
       // 加载所有版本密钥（用于解密新旧消息）
       _allGroupKeys = await _cryptoService.getAllGroupKeys(widget.groupId);
-      // 持钥人打开群聊时补发，给"还没拿到密钥"的成员；只在 initState 触发，
-      // 避免被 WS 密钥分发通知 / 重试反复触发造成级联分发
-      if (_groupKey != null && triggerBackfill) {
-        unawaited(_backfillMissingMemberKeys());
-      }
-    } on GroupKeyUnwrapFailedException catch (e) {
-      debugPrint('加载群密钥失败: $e');
-      _groupKeyWrongIdentity = true;
+    } on GroupKeyUnwrapFailedException {
+      issue = _GroupKeyIssue.wrongIdentity;
+    } on GroupKeyDistributorChangedException catch (e) {
+      issue = _GroupKeyIssue.distributorChanged;
+      changedDistributorId = e.distributorUserId;
     } catch (e) {
       debugPrint('加载群密钥失败: $e');
+      issue = _GroupKeyIssue.unavailable;
     } finally {
       // 无论成功失败都结束加载状态，避免永久 loading
+      _changedDistributorId = changedDistributorId;
       if (mounted) {
         setState(() {
           _isLoadingGroupKeys = false;
-          _groupKeyError = _groupKey == null;
+          _groupKeyIssue = issue;
         });
       }
     }
   }
 
-  /// 给"还没拿到密钥"的成员补发群密钥（持钥人打开群聊时触发一次）。
-  ///
-  /// 仅分发已有群密钥的 ECDH 包裹密文，服务器解不开，绝不上传任何个人/私钥。
-  /// 必须排除当前用户自己 + 群主：群主按设计在服务端没有密钥记录、也不做换机恢复
-  /// （单人单机、密钥只存本地），给自己或群主分发都会把其密钥写上服务端，违反
-  /// "密钥永不上服务器"。即使补发者不是群主，也不能给群主写记录。
-  Future<void> _backfillMissingMemberKeys() async {
-    if (_groupKey == null || _backfilling) return;
-    _backfilling = true;
+  /// 查有没有在等群密钥、且我可以分发的成员，只用来显示提示。
+  /// 不自动分发：名单由服务器给，可能混进假成员，要用户在待确认成员页勾选。
+  Future<void> _checkWaitingMembers() async {
+    if (!mounted || _groupKey == null) return;
     try {
-      final myId = AuthService().getCurrentUserId();
-      // 拿不到自己身份时不分发，避免把自己算进补发目标（绝不给自己分发密钥）
-      if (myId == null) return;
-
-      // 群主按设计在服务端没有密钥记录、也不做换机恢复，必须从补发目标里排除；
-      // 否则非群主持钥人补发时会给群主写服务端密钥，违反"密钥永不上服务器"。
+      final service = ref.read(groupServiceProvider);
       final group = await ref.read(groupDetailProvider(widget.groupId).future);
-      final ownerId = group.ownerId;
-
-      final status = await GroupService().getGroupKeyStatus(widget.groupId);
-      final raw = status['members_without_key'];
-      if (raw is! List) return;
-
-      final keyVersion =
-          await _cryptoService.getGroupKeyVersion(widget.groupId);
-      final keys = <Map<String, dynamic>>[];
-      for (final v in raw) {
-        final id = v is int ? v : int.tryParse(v.toString()) ?? 0;
-        if (id <= 0 || id == myId || id == ownerId) continue;
-        try {
-          final encryptedKey = await _cryptoService.encryptGroupKeyForMember(
-            groupKey: _groupKey!,
-            memberUserId: id,
-          );
-          keys.add({'user_id': id, 'encrypted_key': encryptedKey});
-        } catch (e) {
-          debugPrint('补发-成员密钥加密失败: user=$id, err=$e');
-        }
-      }
-      if (keys.isEmpty) return;
-
-      // 一次性批量分发，避免逐个请求造成的分发风暴
-      await GroupService().distributeGroupKey(
-        groupId: widget.groupId,
-        keyVersion: keyVersion,
-        keys: keys,
-      );
-      debugPrint('群密钥补发完成: group=${widget.groupId}, count=${keys.length}');
+      final waiting = await GroupKeyDistributor(service)
+          .membersWaiting(widget.groupId, ownerId: group.ownerId);
+      final grant = GroupKeyGrant.of(myRole: group.myRole, hasKey: true);
+      final keys = _cryptoService.contactKeys;
+      if (!mounted) return;
+      setState(() => _waitingMembers = {
+            for (final id in waiting)
+              if (grant.allows(keys.stateOf(id).status)) id,
+          });
     } catch (e) {
-      debugPrint('群密钥补发失败: group=${widget.groupId}, err=$e');
-    } finally {
-      _backfilling = false;
+      debugPrint('查询待确认成员失败: $e');
     }
   }
 
-  /// 自动分发群密钥给新成员
-  Future<void> _distributeKeyToMember(int userId) async {
-    if (_groupKey == null) return;
-    try {
-      final keyVersion =
-          await _cryptoService.getGroupKeyVersion(widget.groupId);
-      final encryptedKey = await _cryptoService.encryptGroupKeyForMember(
-        groupKey: _groupKey!,
-        memberUserId: userId,
-      );
-      await GroupService().distributeGroupKey(
-        groupId: widget.groupId,
-        keyVersion: keyVersion,
-        keys: [
-          {'user_id': userId, 'encrypted_key': encryptedKey},
-        ],
-      );
-    } catch (e) {
-      debugPrint('自动分发群密钥失败: user=$userId, err=$e');
-    }
+  Future<void> _openPendingMembers() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PendingMembersScreen(groupId: widget.groupId),
+    ));
+    await _checkWaitingMembers();
   }
 
   void _listenGroupMessages() {
@@ -259,7 +213,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         return;
       }
 
-      // 新成员加入 → 刷新成员列表 + 如果自己有群密钥，自动分发给新成员
+      // 新成员加入 → 刷新成员列表和待确认成员提示，不自动分发群密钥
       if (wsMsg.type == WsMessageType.groupMemberJoined) {
         final gid = wsMsg.metadata?['group_id'];
         if (gid != null) {
@@ -327,23 +281,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               _insertSystemNotice(noticeText, wsMsg.timestamp);
             }
 
-            if (_groupKey != null) {
-              final newUserIds = wsMsg.metadata?['new_user_ids'];
-              if (newUserIds is List) {
-                for (final uid in newUserIds) {
-                  final id =
-                      uid is int ? uid : int.tryParse(uid.toString()) ?? 0;
-                  if (id > 0) _distributeKeyToMember(id);
-                }
-              }
-              final singleUid = wsMsg.metadata?['new_user_id'];
-              if (singleUid != null) {
-                final id = singleUid is int
-                    ? singleUid
-                    : int.tryParse(singleUid.toString()) ?? 0;
-                if (id > 0) _distributeKeyToMember(id);
-              }
-            }
+            _checkWaitingMembers();
           }
         }
         return;
@@ -508,6 +446,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         .invokeMethod('setActiveGroup', null);
     _wsSubscription?.cancel();
     _reconnectSubscription?.cancel();
+    _contactKeySubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -1150,7 +1089,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     // 参照 Telegram（iOS 26）：不铺整条顶栏，圆形返回键、群名胶囊、群头像都以玻璃底浮在消息上；
     // 点群名看群信息，点群头像出群菜单。消息可以滚到顶栏下面，所以列表顶部要留出顶栏高度。
     const headerRowHeight = 52.0;
-    final topInset = MediaQuery.paddingOf(context).top + headerRowHeight;
+    const noticeRowHeight = 32.0;
+    final topInset = MediaQuery.paddingOf(context).top +
+        headerRowHeight +
+        noticeRowHeight * (_waitingMembers.isEmpty ? 1 : 2);
     final header = Padding(
       padding:
           EdgeInsets.fromLTRB(10, MediaQuery.paddingOf(context).top + 4, 10, 4),
@@ -1341,7 +1283,35 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                         ),
                       ),
                     ),
-                    Positioned(top: 0, left: 0, right: 0, child: header),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: Column(
+                        children: [
+                          header,
+                          _buildNotice(
+                            theme,
+                            height: noticeRowHeight,
+                            icon: Icons.info_outline,
+                            label: text.t(_isSelfJoinable(groupAsync.valueOrNull)
+                                ? 'group_roster_notice'
+                                : 'group_security_upgrade_notice'),
+                            onTap: _showGroupSecurityDialog,
+                          ),
+                          if (_waitingMembers.isNotEmpty)
+                            _buildNotice(
+                              theme,
+                              height: noticeRowHeight,
+                              icon: Icons.person_add_alt,
+                              label: text.t('group_pending_banner').replaceAll(
+                                  '{count}', '${_waitingMembers.length}'),
+                              onTap: _openPendingMembers,
+                              highlight: true,
+                            ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1361,6 +1331,133 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         ),
       ),
     );
+  }
+
+  /// 能不经邀请自行加入：公开群可以凭群号，有邀请码的群可以凭码。
+  bool _isSelfJoinable(Group? group) =>
+      group != null &&
+      (!group.isPrivate || (group.inviteCode?.isNotEmpty ?? false));
+
+  /// 群名下面的一行小提示，高度固定，消息列表据此留白。
+  Widget _buildNotice(
+    ThemeData theme, {
+    required double height,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool highlight = false,
+  }) {
+    final color = highlight
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurfaceVariant;
+    return Container(
+      height: height,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+      alignment: Alignment.center,
+      child: GestureDetector(
+        onTap: onTap,
+        child: GlassSurface(
+          radius: 14,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 13, color: color),
+                  const SizedBox(width: 5),
+                  Text(label, style: TextStyle(fontSize: 11.5, color: color)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showGroupSecurityDialog() {
+    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
+    final text = _text;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.t('group_security_title')),
+        content: SingleChildScrollView(
+          child: Text([
+            if (_isSelfJoinable(group)) text.t('group_security_roster_body'),
+            text.t('group_security_upgrade_body'),
+          ].join('\n\n')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(text.t('close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 没有群密钥时的说明。点击：核对分发者，或重试领取。
+  Widget _buildGroupKeyIssue(
+      ThemeData theme, AppText text, _GroupKeyIssue issue) {
+    // 群主的密钥只存在本机，服务器上不会有给他的包裹，不能让他「等群主确认」
+    final shown = issue == _GroupKeyIssue.waiting && _isGroupOwner(ref)
+        ? _GroupKeyIssue.unavailable
+        : issue;
+    final color = shown == _GroupKeyIssue.waiting
+        ? theme.colorScheme.onSurfaceVariant
+        : theme.colorScheme.error;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        onTap: switch (shown) {
+          // 解不开别人发给我的包裹时重试无用，不给点
+          _GroupKeyIssue.wrongIdentity => null,
+          _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
+          _ => _loadGroupKey,
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+                shown == _GroupKeyIssue.waiting
+                    ? Icons.hourglass_empty
+                    : Icons.lock_outline,
+                size: 16,
+                color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                text.t(switch (shown) {
+                  _GroupKeyIssue.unavailable => 'group_key_unavailable',
+                  _GroupKeyIssue.waiting => 'group_key_waiting',
+                  _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
+                  _GroupKeyIssue.distributorChanged =>
+                    'group_key_distributor_changed',
+                }),
+                style: TextStyle(color: color, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openDistributorSecurity() {
+    final id = _changedDistributorId;
+    if (id == null) return;
+    var name = '$id';
+    for (final m in ref.read(groupMembersProvider(widget.groupId)).valueOrNull ??
+        const <GroupMember>[]) {
+      if (m.userId == id) name = m.displayName;
+    }
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ContactSecurityScreen(contactId: id, contactName: name),
+    ));
   }
 
   /// 输入区域（与私聊同款）
@@ -1387,31 +1484,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_groupKeyError && !_isLoadingGroupKeys)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: InkWell(
-                  // 解不开别人发给我的包裹时重试无用（已用当前公钥重算过），不给点
-                  onTap: _groupKeyWrongIdentity ? null : _loadGroupKey,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.lock_outline,
-                          size: 16, color: theme.colorScheme.error),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          text.t(_groupKeyWrongIdentity
-                              ? 'group_key_wrong_identity'
-                              : 'group_key_unavailable'),
-                          style: TextStyle(
-                              color: theme.colorScheme.error, fontSize: 13),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            if (_groupKeyIssue != null &&
+                _groupKey == null &&
+                !_isLoadingGroupKeys)
+              _buildGroupKeyIssue(theme, text, _groupKeyIssue!),
             if (_isUploading)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -2557,6 +2633,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               );
             },
           ),
+          if (_groupKey != null)
+            ListTile(
+              leading: const Icon(Icons.how_to_reg_outlined),
+              title: Text(_text.t('group_pending_title')),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _openPendingMembers();
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.share),
             title: Text(_text.t('group_share_invite_code')),

@@ -47,6 +47,10 @@ import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
+import '../../../providers/contact_key_provider.dart';
+import '../../../services/contact_key_service.dart';
+import '../../contact_key_text.dart';
+import '../security/contact_security_screen.dart';
 
 /// 非文字消息在置顶栏显示的占位文案 key；文字消息返回 null。
 /// 只有返回 null 的消息才能长按「复制」、在置顶栏显示原文：
@@ -292,7 +296,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             messageType: msgType,
             isPreKeyMessage: wsMsg.isPreKey ?? false,
             sentAt: wsMsg.timestamp,
-            decryptedContent: decrypted,
+            decryptedContent: decrypted.text,
+            unconfirmedKey: decrypted.unconfirmedKey,
           );
 
           if (widget.conversationId != null && mounted) {
@@ -327,9 +332,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // ============= 发送消息 =============
 
+  /// 联系人公钥有未确认的变更时提示并返回 true：不必先上传附件再失败。
+  /// 真正的拦截在加密入口，这里只看本机记录。
+  bool _blockedByContactKey() {
+    final status = _signalService.contactKeys.stateOf(widget.contactId).status;
+    final key = switch (status) {
+      ContactKeyStatus.changed => 'contact_key_changed_error',
+      ContactKeyStatus.unreadable => 'contact_key_unreadable_error',
+      _ => null,
+    };
+    if (key == null) return false;
+    showSnackBar(context, _text.t(key));
+    return true;
+  }
+
+  void _openContactSecurity() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ContactSecurityScreen(
+        contactId: widget.contactId,
+        contactName: widget.contactName,
+      ),
+    ));
+  }
+
+  /// 点了「使用未确认的密钥加密」的消息：先说明，再由用户决定去核对还是查看。
+  Future<void> _askViewUnconfirmed(Message message) async {
+    final text = _text;
+    final view = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.t('msg_unconfirmed_key')),
+        content: Text(text
+            .t('msg_unconfirmed_body')
+            .replaceAll('{name}', widget.contactName)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(text.t('msg_unconfirmed_view')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(text.t('safety_title')),
+          ),
+        ],
+      ),
+    );
+    if (view == null || !mounted) return;
+    if (!view) {
+      _openContactSecurity();
+      return;
+    }
+    try {
+      await ref.read(messagesProvider(_chatKey).notifier).viewUnconfirmed(message);
+    } catch (e) {
+      _logger.w('查看未确认密钥的消息失败: $e');
+      if (mounted) showSnackBar(context, text.t('msg_unconfirmed_view_failed'));
+    }
+  }
+
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
-    if (text.isEmpty || _isSending) return;
+    if (text.isEmpty || _isSending || _blockedByContactKey()) return;
 
     setState(() => _isSending = true);
 
@@ -367,7 +430,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_text.t('send_failed')}: ${e.toString()}')),
+          SnackBar(content: Text('${_text.t('send_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
     } finally {
@@ -378,7 +441,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样端到端加密。
   /// 返回是否发出去了。
   Future<bool> _sendSticker(StickerRef sticker) async {
-    if (_isSending) return false;
+    if (_isSending || _blockedByContactKey()) return false;
     setState(() => _isSending = true);
     final plaintext = StickerCodec.encode(sticker);
     try {
@@ -408,7 +471,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_text.t('send_failed')}: ${e.toString()}')),
+          SnackBar(content: Text('${_text.t('send_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
       return false;
@@ -419,6 +482,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
+    if (_blockedByContactKey()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -475,7 +539,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content:
-                  Text('${_text.t('send_image_failed')}: ${e.toString()}')),
+                  Text('${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
     } finally {
@@ -488,6 +552,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
+    if (_blockedByContactKey()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -543,7 +608,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text('${_text.t('send_file_failed')}: ${e.toString()}')),
+              content: Text('${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
     } finally {
@@ -556,6 +621,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult record) async {
+    if (_blockedByContactKey()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -630,7 +696,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content:
-                  Text('${_text.t('send_voice_failed')}: ${e.toString()}')),
+                  Text('${_text.t('send_voice_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
     } finally {
@@ -1129,7 +1195,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         'sender_user_id': msg.senderUserId,
         'message_type': msg.messageType,
         'sent_at': msg.sentAt,
-        'text': msg.decryptedContent,
+        // 来源未确认的内容不落盘
+        'text': msg.unconfirmedKey ? null : msg.decryptedContent,
       });
     }
   }
@@ -1309,7 +1376,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final previewKey = nonTextPreviewKey(pinned.messageType);
     final preview = previewKey != null
         ? _text.t(previewKey)
-        : pinned.decryptedContent ?? '';
+        : pinned.unconfirmedKey
+            ? _text.t('msg_unconfirmed_key')
+            : pinned.decryptedContent ?? _text.t('preview_encrypted_message');
     return GlassSurface(
       radius: 16,
       child: Padding(
@@ -1575,21 +1644,71 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 0),
               child: _buildPinnedBar(theme),
             ),
-          // 加密状态行 + 身份波形，做成 Telegram 置顶条那样的玻璃胶囊（两套皮肤都显示）。
+          // 加密状态行做成 Telegram 置顶条那样的玻璃胶囊（两套皮肤都显示）。
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
-            child: GlassSurface(
-              radius: 16,
-              child: EncryptionHairline(
-                text: text
-                    .t('sonar_chat_e2ee')
-                    .replaceAll('{name}', widget.contactName),
-                divider: false,
-                padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
-              ),
-            ),
+            child: _buildSecurityBar(theme, text),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 加密状态和验证状态，点击进安全码页。公钥有未确认的变更时换成阻断横幅。
+  Widget _buildSecurityBar(ThemeData theme, AppText text) {
+    final colors = theme.colorScheme;
+    final state = ref.watch(contactKeyStateProvider(widget.contactId));
+    if (state.blocked) {
+      return Material(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _openContactSecurity,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_maybe_outlined,
+                    size: 20, color: colors.onErrorContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    text
+                        .t(state.unreadable
+                            ? 'contact_key_unreadable_banner'
+                            : 'contact_key_changed_banner')
+                        .replaceAll('{name}', widget.contactName),
+                    style: TextStyle(
+                        fontSize: 13, color: colors.onErrorContainer),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    final verified = state.status == ContactKeyStatus.verified;
+    return GestureDetector(
+      onTap: _openContactSecurity,
+      behavior: HitTestBehavior.opaque,
+      child: GlassSurface(
+        radius: 16,
+        child: EncryptionHairline(
+          text: text
+              .t('sonar_chat_e2ee')
+              .replaceAll('{name}', widget.contactName),
+          divider: false,
+          padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+          trailing: Text(
+            contactKeyStatusText(state.status, text),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: verified ? colors.primary : colors.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1694,13 +1813,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
           ),
           const SizedBox(width: 10),
-          // 语音通话、拉黑、举报已移到输入栏「+」菜单，头像只做展示
-          DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: ChatComposerStyle.shadow(theme),
+          // 语音通话、拉黑、举报在输入栏「+」菜单，点头像看联系人的安全码
+          GestureDetector(
+            onTap: _openContactSecurity,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: ChatComposerStyle.shadow(theme),
+              ),
+              child: avatar,
             ),
-            child: avatar,
           ),
         ],
       ),
@@ -1830,6 +1952,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             ),
                     onLongPress: (msg, mine) =>
                         _showMessageActionMenu(context, msg, mine),
+                    onViewUnconfirmed: _askViewUnconfirmed,
                   );
                   if (olderDate != null &&
                       DateUtils.isSameDay(sentDate, olderDate)) {
@@ -1971,6 +2094,7 @@ class _MessageBubble extends StatefulWidget {
   final AppText text;
   final VoidCallback? onReport;
   final void Function(Message message, bool isMine)? onLongPress;
+  final void Function(Message message)? onViewUnconfirmed;
 
   const _MessageBubble({
     super.key,
@@ -1982,6 +2106,7 @@ class _MessageBubble extends StatefulWidget {
     required this.text,
     this.onReport,
     this.onLongPress,
+    this.onViewUnconfirmed,
   });
 
   @override
@@ -2163,6 +2288,18 @@ class _MessageBubbleState extends State<_MessageBubble>
                         constraints: const BoxConstraints(maxWidth: 300),
                         child: _buildContent(context, Theme.of(context)),
                       ),
+                      if (widget.message.unconfirmedKey &&
+                          widget.message.decryptedContent != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
+                          child: Text(
+                            widget.text.t('msg_unconfirmed_label'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -2204,6 +2341,14 @@ class _MessageBubbleState extends State<_MessageBubble>
   }
 
   Widget _buildContent(BuildContext context, ThemeData theme) {
+    if (widget.message.unconfirmedKey &&
+        widget.message.decryptedContent == null) {
+      return GestureDetector(
+        onTap: () => widget.onViewUnconfirmed?.call(widget.message),
+        child: _buildTextContent(context, theme,
+            placeholder: widget.text.t('msg_unconfirmed_key')),
+      );
+    }
     switch (widget.message.messageType) {
       case AppConfig.messageTypeImage:
         return _buildImageContent(context, theme);

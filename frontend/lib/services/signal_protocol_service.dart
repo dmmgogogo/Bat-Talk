@@ -13,6 +13,8 @@ import '../utils/sas_emoji.dart';
 import '../config/app_config.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
+import 'contact_key_service.dart';
+import 'e2ee/e2ee_exceptions.dart';
 import 'key_service.dart';
 
 /// 在后台 Isolate 中生成 PreKey 密钥对（CPU 密集型，避免阻塞 UI 线程导致 ANR）
@@ -56,6 +58,53 @@ class GroupKeyUnwrapFailedException implements Exception {
 
   @override
   String toString() => 'Group key wrapped for a different identity key';
+}
+
+/// 群密钥包裹解不开，而且分发者的公钥有未确认的变更：确认后可以重试。
+class GroupKeyDistributorChangedException implements Exception {
+  final int distributorUserId;
+
+  const GroupKeyDistributorChangedException(this.distributorUserId);
+
+  @override
+  String toString() => 'Distributor identity key changed';
+}
+
+/// 收到的群密钥与本机另一个群的相同：多半是把甲群的包裹重放到了乙群，拒绝保存。
+class GroupKeyReusedException implements Exception {
+  const GroupKeyReusedException();
+
+  @override
+  String toString() => 'Group key already belongs to another group';
+}
+
+/// 要求对方已验证，但他现在不是（见 [SignalProtocolService.encryptGroupKeyForMember]）。
+class ContactNotVerifiedException implements Exception {
+  const ContactNotVerifiedException();
+
+  @override
+  String toString() => 'Contact is not verified';
+}
+
+/// 消息的密钥指纹与联系人已记录的公钥都对不上，本机没有自动解密。
+///
+/// 用户主动查看时用 [SignalProtocolService.decryptWithUnconfirmedKey]。
+class UnconfirmedKeyException implements Exception {
+  const UnconfirmedKeyException();
+
+  @override
+  String toString() => 'Message encrypted with an unconfirmed key';
+}
+
+/// 私聊消息的解密结果。
+class DecryptedMessage {
+  final String text;
+
+  /// 用不在公钥记录里的钥解开的（升级前的缓存，或用户主动查看）。
+  /// 显示时必须一直标注「密钥未经确认」。
+  final bool unconfirmedKey;
+
+  const DecryptedMessage(this.text, {this.unconfirmedKey = false});
 }
 
 /// 本机身份钥当前不能用来发送（见 [SignalProtocolService.identityReadOnly]）。
@@ -121,8 +170,8 @@ class PendingIdentityUpload {
 ///
 /// 标准 ECDH 密钥交换流程：
 /// 1. 每个用户生成 X25519 密钥对，私钥保存本地，公钥上传服务器
-/// 2. 加密时：获取对方公钥 → X25519(我的私钥, 对方公钥) → HKDF → AES-256 密钥
-/// 3. 解密时：获取对方公钥 → X25519(我的私钥, 对方公钥) → HKDF → 相同的 AES-256 密钥
+/// 2. 会话密钥 = HKDF(X25519(我的私钥, 对方公钥))，双方算出的相同
+/// 3. 对方公钥只用本机已记录的（见 [ContactKeyService]），服务器换钥要用户确认
 ///
 /// 数学保证：X25519(A_priv, B_pub) == X25519(B_priv, A_pub)
 /// 密钥永远不离开设备，服务器只存储公钥
@@ -154,6 +203,13 @@ class SignalProtocolService {
     return '${env}_u${_userId}_';
   }
 
+  /// 联系人公钥记录和会话密钥。取会话密钥只能走这里。
+  late final ContactKeyService contactKeys = ContactKeyService(
+    currentUserId: () => _userId,
+    storagePrefix: () => _keyPrefix,
+    loadKeyPair: loadKeyPair,
+  );
+
   static final SignalProtocolService _instance =
       SignalProtocolService._internal();
   factory SignalProtocolService() => _instance;
@@ -166,27 +222,24 @@ class SignalProtocolService {
   }) async {
     _userId = userId;
     _cachedKeyPair = null;
+    contactKeys.clearMemoryCache();
     identityMismatchNotifier.value = identityMismatch;
     _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=$_keyPrefix');
   }
 
   /// 加密消息（AES-256-GCM + 密钥指纹）
   ///
-  /// v2 格式在密文中嵌入双方密钥指纹 (sfp/rfp)，
-  /// 解密时可据此查找历史密钥，解决对方换密钥后旧消息无法解密的问题。
+  /// v2 格式在密文中嵌入双方密钥指纹 (sfp/rfp)，解密时据此找对应的公钥。
+  /// 联系人公钥有未确认的变更时抛 [IdentityKeyChangedException]。
   Future<String> encryptMessage({
     required String plaintext,
     required int recipientUserId,
-    String? recipientDeviceId,
   }) async {
     ensureIdentityWritable();
     try {
-      final deviceId = recipientDeviceId ?? AppConfig.defaultDeviceId;
-      final ecdhResult = await _performECDHWithFingerprints(
-        recipientUserId, deviceId,
-      );
+      final session = await contactKeys.sessionForSending(recipientUserId);
 
-      final key = encrypt_lib.Key(ecdhResult.sessionKey);
+      final key = encrypt_lib.Key(session.sessionKey);
       final iv = encrypt_lib.IV.fromSecureRandom(16);
       final encrypter = encrypt_lib.Encrypter(
           encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
@@ -197,8 +250,8 @@ class SignalProtocolService {
         'v': 2,
         'iv': iv.base64,
         'ciphertext': encrypted.base64,
-        'sfp': ecdhResult.myFingerprint,
-        'rfp': ecdhResult.theirFingerprint,
+        'sfp': session.myKey.fingerprint,
+        'rfp': session.contactKey.fingerprint,
       };
 
       return base64Encode(utf8.encode(jsonEncode(result)));
@@ -210,104 +263,93 @@ class SignalProtocolService {
 
   /// 解密消息（AES-256-GCM）
   ///
-  /// 支持两种格式：
-  /// - v2（有 sfp/rfp）: 根据密钥指纹查找正确的公钥，精确解密
-  /// - v1（无指纹）: 向后兼容，使用对方当前公钥尝试解密
+  /// - v2（有 sfp/rfp）: 按指纹在已记录的公钥里找
+  /// - v1（无指纹）: 逐把试已记录的公钥
+  ///
+  /// 有公钥记录就不联网；没有记录、旧缓存也解不开时，才联网做首次记录
+  /// （[localOnly] 为 true 时不联网，直接抛异常）。
+  /// 指纹对不上任何已记录的公钥抛 [UnconfirmedKeyException]。
   ///
   /// [contactUserId] 必须是聊天对方的 userId（不是消息的 senderUserId）
-  Future<String> decryptMessage({
+  Future<DecryptedMessage> decryptMessage({
     required String encryptedContent,
     required int contactUserId,
-    String? contactDeviceId,
+    bool localOnly = false,
   }) async {
-    if (encryptedContent.isEmpty) {
-      throw ArgumentError('加密内容为空，无法解密');
-    }
-
-    final Map<String, dynamic> decoded;
-    try {
-      decoded = jsonDecode(utf8.decode(base64Decode(encryptedContent)))
-          as Map<String, dynamic>;
-    } catch (e) {
-      throw FormatException('加密内容格式无效，Base64/JSON 解析失败: $e');
-    }
-
-    final ivBase64 = decoded['iv'] as String?;
-    final ciphertextBase64 = decoded['ciphertext'] as String?;
-
-    if (ivBase64 == null || ciphertextBase64 == null) {
-      throw const FormatException('加密数据缺少必要字段');
-    }
-
-    final deviceId = contactDeviceId ?? AppConfig.defaultDeviceId;
-    final version = decoded['v'] as int? ?? 1;
-
-    if (version >= 2) {
-      // v2: 使用指纹精确查找密钥
-      return _decryptWithFingerprint(
-        decoded, contactUserId, deviceId, ivBase64, ciphertextBase64,
-      );
-    }
-
-    // v1 向后兼容：使用对方当前公钥
-    final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
-    try {
-      return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
-    } catch (e) {
-      _logger.w('v1 解密失败，重试: contact=$contactUserId, error=$e');
-      await _deleteSessionKey(contactUserId, deviceId);
-      final freshKey = await _performECDH(contactUserId, deviceId);
-      await _saveSessionKey(contactUserId, deviceId, freshKey);
-      return _doDecrypt(freshKey, ivBase64, ciphertextBase64);
-    }
-  }
-
-  /// v2 解密：根据指纹查找对方在加密时使用的公钥
-  Future<String> _decryptWithFingerprint(
-    Map<String, dynamic> decoded,
-    int contactUserId,
-    String deviceId,
-    String ivBase64,
-    String ciphertextBase64,
-  ) async {
-    final sfp = decoded['sfp'] as String?;
-    final rfp = decoded['rfp'] as String?;
-
-    if (sfp == null || rfp == null) {
-      throw const FormatException('v2 消息缺少指纹字段');
-    }
-
-    // 判断对方的指纹：我的指纹匹配 sfp 则对方是 rfp，反之亦然
+    final message = _LegacyMessage.parse(encryptedContent);
     final myFingerprint = await _getMyKeyFingerprint();
-    String contactFingerprint;
-    if (sfp == myFingerprint) {
-      contactFingerprint = rfp;
-    } else if (rfp == myFingerprint) {
-      contactFingerprint = sfp;
+    final hasRecord = contactKeys.hasRecord(contactUserId);
+
+    final String? fingerprint;
+    final Uint8List? legacyKey;
+    if (message.hasFingerprints) {
+      fingerprint = message.contactFingerprint(myFingerprint);
+      if (fingerprint == null) {
+        // 双方指纹都不是我当前的钥：是发给我以前的钥的，解不开
+        throw const E2eeAuthenticationException();
+      }
+      legacyKey =
+          contactKeys.legacySessionByFingerprint(contactUserId, fingerprint);
     } else {
-      // 都不匹配 → 我自己的密钥也变了，只能用当前密钥兜底
-      _logger.w('v2 解密: 双方指纹均不匹配我的当前指纹, 尝试兜底');
-      final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
-      return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+      fingerprint = null;
+      legacyKey = contactKeys.legacySession(contactUserId);
     }
 
-    // 按指纹查找对应的 session key
-    final cacheKey = '${contactUserId}_${deviceId}_$contactFingerprint';
-    final cachedKey = await _getFingerprintSessionKey(cacheKey);
-    if (cachedKey != null) {
-      try {
-        return _doDecrypt(cachedKey, ivBase64, ciphertextBase64);
-      } catch (_) {
-        await _deleteFingerprintSessionKey(cacheKey);
+    String? tryLegacy() =>
+        legacyKey == null ? null : _tryDecrypt(legacyKey, message);
+
+    if (!hasRecord) {
+      final text = tryLegacy();
+      if (text != null) return DecryptedMessage(text);
+      if (localOnly) throw StateError('没有联系人公钥记录');
+    }
+
+    if (fingerprint != null) {
+      final session =
+          await contactKeys.findRecordedSession(contactUserId, fingerprint);
+      if (session != null) {
+        return DecryptedMessage(
+            _doDecrypt(session.sessionKey, message.iv, message.ciphertext));
+      }
+    } else {
+      for (final session in await contactKeys.recordedSessions(contactUserId)) {
+        final text = _tryDecrypt(session.sessionKey, message);
+        if (text != null) return DecryptedMessage(text);
       }
     }
 
-    // 缓存未命中或失败：按指纹从服务器获取对方公钥 → ECDH
-    final sessionKey = await _performECDHByFingerprint(
-      contactUserId, deviceId, contactFingerprint,
+    final text = tryLegacy();
+    if (text != null) return DecryptedMessage(text, unconfirmedKey: true);
+    throw fingerprint != null
+        ? const UnconfirmedKeyException()
+        : const E2eeAuthenticationException();
+  }
+
+  /// 用户主动查看用未确认的公钥加密的消息：向服务器取回那把公钥来解密。
+  /// 结果只用于显示，必须一直标注「密钥未经确认」，不落盘。
+  Future<DecryptedMessage> decryptWithUnconfirmedKey({
+    required String encryptedContent,
+    required int contactUserId,
+  }) async {
+    final message = _LegacyMessage.parse(encryptedContent);
+    final fingerprint = message.hasFingerprints
+        ? message.contactFingerprint(await _getMyKeyFingerprint())
+        : null;
+    if (fingerprint == null) throw const E2eeAuthenticationException();
+    final session = await contactKeys.fetchUnconfirmedSession(
+        contactUserId, fingerprint);
+    return DecryptedMessage(
+      _doDecrypt(session.sessionKey, message.iv, message.ciphertext),
+      unconfirmedKey: true,
     );
-    await _saveFingerprintSessionKey(cacheKey, sessionKey);
-    return _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
+  }
+
+  String? _tryDecrypt(Uint8List sessionKey, _LegacyMessage message) {
+    try {
+      return _doDecrypt(sessionKey, message.iv, message.ciphertext);
+    } catch (_) {
+      return null;
+    }
   }
 
   // ============= 群组密钥加密 =============
@@ -322,18 +364,22 @@ class SignalProtocolService {
 
   /// 加密群组密钥（用 ECDH 为指定成员加密）
   /// 返回 Base64 编码的加密密钥
+  ///
+  /// 只能给用户主动选择的成员调用，见 GroupKeyDistributor。成员公钥有未确认的变更时抛
+  /// [IdentityKeyChangedException]；[requireVerified] 时，成员没有验证过就抛
+  /// [ContactNotVerifiedException]。
   Future<String> encryptGroupKeyForMember({
     required Uint8List groupKey,
     required int memberUserId,
-    String? memberDeviceId,
+    bool requireVerified = false,
   }) async {
     ensureIdentityWritable();
-    final sessionKey = await _getOrCreateSessionKey(
-      memberUserId,
-      memberDeviceId ?? AppConfig.defaultDeviceId,
-    );
+    final session = await contactKeys.sessionForSending(memberUserId);
+    if (requireVerified && !session.verified) {
+      throw const ContactNotVerifiedException();
+    }
 
-    final key = encrypt_lib.Key(sessionKey);
+    final key = encrypt_lib.Key(session.sessionKey);
     final iv = encrypt_lib.IV.fromSecureRandom(16);
     final encrypter = encrypt_lib.Encrypter(
         encrypt_lib.AES(key, mode: encrypt_lib.AESMode.gcm));
@@ -352,40 +398,30 @@ class SignalProtocolService {
 
   /// 解密群组密钥（用 ECDH 从分发者处解密）
   /// 返回 AES-256 群密钥（32 字节）
+  ///
+  /// 只接受分发者已记录的公钥（当前或历史）能解开的包裹。解不开时核对一次分发者的公钥：
+  /// 有变更抛 [GroupKeyDistributorChangedException]，等用户确认，不会用新公钥去解；
+  /// 没有变更抛 [GroupKeyUnwrapFailedException]。
   Future<Uint8List> decryptGroupKey({
     required String encryptedGroupKey,
     required int distributorUserId,
-    String? distributorDeviceId,
   }) async {
-    final decoded = jsonDecode(
-      utf8.decode(base64Decode(encryptedGroupKey)),
-    ) as Map<String, dynamic>;
-
-    final ivBase64 = decoded['iv'] as String;
-    final ciphertextBase64 = decoded['ciphertext'] as String;
-
-    final deviceId = distributorDeviceId ?? AppConfig.defaultDeviceId;
-    final sessionKey = await _getOrCreateSessionKey(distributorUserId, deviceId);
-
-    String decrypted;
-    try {
-      decrypted = _doDecrypt(sessionKey, ivBase64, ciphertextBase64);
-    } catch (e) {
-      // 缓存的会话密钥可能是按分发者旧公钥算的：删掉、按当前公钥重算再试一次
-      // （和 v1 消息解密一样）。重算时的网络错误照常抛出，不算「解不开」
-      _logger.w('群密钥包裹解密失败，重算会话密钥后重试: distributor=$distributorUserId, error=$e');
-      await _deleteSessionKey(distributorUserId, deviceId);
-      final freshKey = await _performECDH(distributorUserId, deviceId);
-      await _saveSessionKey(distributorUserId, deviceId, freshKey);
-      try {
-        decrypted = _doDecrypt(freshKey, ivBase64, ciphertextBase64);
-      } catch (_) {
-        // 用分发者当前公钥重算后仍解不开：这份包裹是给另一把身份钥的
-        // （我换过手机没迁移，或分发者包裹时用的钥已经换掉）。单独抛类型，界面据此说明
-        throw const GroupKeyUnwrapFailedException();
+    final wrapped = _LegacyMessage.parse(encryptedGroupKey);
+    final sessions = await contactKeys.recordedSessions(distributorUserId);
+    for (final session in sessions) {
+      final text = _tryDecrypt(session.sessionKey, wrapped);
+      if (text == null) continue;
+      final groupKey = base64Decode(text);
+      if (groupKey.length != 32) {
+        throw const E2eeMalformedException('群密钥长度不对');
       }
+      return groupKey;
     }
-    return Uint8List.fromList(base64Decode(decrypted));
+    _logger.w('群密钥包裹解不开: distributor=$distributorUserId');
+    final state = await contactKeys.refresh(distributorUserId);
+    throw state.blocked
+        ? GroupKeyDistributorChangedException(distributorUserId)
+        : const GroupKeyUnwrapFailedException();
   }
 
   /// 使用群密钥加密消息（AES-256-GCM）
@@ -433,81 +469,119 @@ class SignalProtocolService {
   }
 
   /// 保存群密钥到本地 Hive
-  Future<void> saveGroupKey(int groupId, Uint8List groupKey, int keyVersion) async {
+  ///
+  /// 本机已有的（群, 版本）不会被覆盖，要用的密钥在保存后用 [currentGroupKey] 重新读。
+  /// 与本机另一个群的密钥相同时抛 [GroupKeyReusedException]，不保存。
+  Future<void> saveGroupKey(
+      int groupId, Uint8List groupKey, int keyVersion) async {
     final box = Hive.box(AppConfig.keysBox);
+    final keyBase64 = base64Encode(groupKey);
+    final stored = _storedGroupKeys(groupId);
 
-    // 保存到版本列表（保留所有版本用于解密旧消息）
-    final listKey = '${_keyPrefix}group_keys_$groupId';
-    final stored = box.get(listKey);
-    List<dynamic> keyList = [];
-    if (stored != null) {
-      keyList = List<dynamic>.from(jsonDecode(stored) as List);
+    // 旧数据里同一版本可能有两把（旧代码会改写「当前」），以先记下的为准
+    final sameVersion = stored.where((k) => k.version == keyVersion);
+    if (sameVersion.isNotEmpty) {
+      if (sameVersion.first.key != keyBase64) {
+        _logger.w('本机已有这个版本的群密钥，不覆盖: groupId=$groupId, version=$keyVersion');
+      }
+      return;
     }
-    // 去重：如果该版本已存在则跳过
-    final exists = keyList.any((e) => (e as Map<String, dynamic>)['version'] == keyVersion);
-    if (!exists) {
-      keyList.add({
-        'key': base64Encode(groupKey),
-        'version': keyVersion,
-        'created_at': DateTime.now().toIso8601String(),
-      });
-      await box.put(listKey, jsonEncode(keyList));
+    if (_isKeyOfAnotherGroup(groupId, keyBase64)) {
+      _logger.e('收到的群密钥与另一个群相同，拒绝: groupId=$groupId, version=$keyVersion');
+      throw const GroupKeyReusedException();
     }
 
-    // 保存当前（最新）密钥，用于加密新消息
-    final currentKey = '${_keyPrefix}group_key_$groupId';
-    await box.put(
-      currentKey,
-      jsonEncode({
-        'key': base64Encode(groupKey),
-        'version': keyVersion,
-        'created_at': DateTime.now().toIso8601String(),
-      }),
-    );
+    // 保留所有版本，用于解密旧消息
+    final keys = [
+      ...stored,
+      (
+        key: keyBase64,
+        version: keyVersion,
+        createdAt: DateTime.now().toIso8601String(),
+      ),
+    ];
+    Map<String, dynamic> encode(_StoredGroupKey k) =>
+        {'key': k.key, 'version': k.version, 'created_at': k.createdAt};
+    await box.putAll({
+      '${_keyPrefix}group_keys_$groupId':
+          jsonEncode([for (final k in keys) encode(k)]),
+      '${_keyPrefix}group_key_$groupId': jsonEncode(encode(_highest(keys)!)),
+    });
     _logger.i('群密钥已保存: groupId=$groupId, version=$keyVersion');
   }
 
-  /// 获取当前（最新）群密钥，用于加密新消息
-  Future<Uint8List?> getGroupKey(int groupId) async {
+  /// 本机记下的全部群密钥：版本列表在前，再加上只在「当前」里的（旧数据）。
+  List<_StoredGroupKey> _storedGroupKeys(int groupId) {
     final box = Hive.box(AppConfig.keysBox);
-    final key = '${_keyPrefix}group_key_$groupId';
-    final stored = box.get(key);
-    if (stored == null) return null;
+    _StoredGroupKey decode(dynamic e) {
+      final data = e as Map<String, dynamic>;
+      return (
+        key: data['key'] as String,
+        version: (data['version'] as num?)?.toInt() ?? 0,
+        createdAt: data['created_at'] as String?,
+      );
+    }
 
-    final data = jsonDecode(stored) as Map<String, dynamic>;
-    final keyStr = data['key'] as String?;
-    if (keyStr == null) return null;
-
-    return Uint8List.fromList(base64Decode(keyStr));
+    final list = box.get('${_keyPrefix}group_keys_$groupId');
+    final current = box.get('${_keyPrefix}group_key_$groupId');
+    final keys = [
+      if (list != null) ...(jsonDecode(list) as List).map(decode),
+    ];
+    if (current != null) {
+      final key = decode(jsonDecode(current));
+      if (!keys.any((k) => k.key == key.key && k.version == key.version)) {
+        keys.add(key);
+      }
+    }
+    return keys;
   }
+
+  /// 版本最高的一把；同一版本以先记下的为准。
+  static _StoredGroupKey? _highest(List<_StoredGroupKey> keys) {
+    _StoredGroupKey? best;
+    for (final k in keys) {
+      if (best == null || k.version > best.version) best = k;
+    }
+    return best;
+  }
+
+  bool _isKeyOfAnotherGroup(int groupId, String keyBase64) {
+    final pattern = RegExp('^${RegExp.escape(_keyPrefix)}group_keys?_(\\d+)\$');
+    final otherIds = <int>{
+      for (final k in Hive.box(AppConfig.keysBox).keys)
+        if (pattern.firstMatch(k.toString()) case final match?)
+          int.parse(match.group(1)!),
+    }..remove(groupId);
+    return otherIds.any((id) {
+      try {
+        return _storedGroupKeys(id).any((k) => k.key == keyBase64);
+      } catch (e) {
+        // 别的群数据损坏，不影响这个群
+        _logger.w('读取群密钥失败，跳过比较: groupId=$id');
+        return false;
+      }
+    });
+  }
+
+  /// 发送用的群密钥：本机见过的最高版本，不听服务器降版本。没有返回 null。
+  Future<({Uint8List key, int version})?> currentGroupKey(int groupId) async {
+    final best = _highest(_storedGroupKeys(groupId));
+    return best == null
+        ? null
+        : (key: base64Decode(best.key), version: best.version);
+  }
+
+  /// 获取当前（最新）群密钥，用于加密新消息
+  Future<Uint8List?> getGroupKey(int groupId) async =>
+      (await currentGroupKey(groupId))?.key;
 
   /// 获取所有版本的群密钥（用于解密新旧消息）
-  Future<List<Uint8List>> getAllGroupKeys(int groupId) async {
-    final box = Hive.box(AppConfig.keysBox);
-    final listKey = '${_keyPrefix}group_keys_$groupId';
-    final stored = box.get(listKey);
-    if (stored == null) {
-      // 兼容旧数据：只有单个 key
-      final single = await getGroupKey(groupId);
-      return single != null ? [single] : [];
-    }
-    final keyList = List<dynamic>.from(jsonDecode(stored) as List);
-    return keyList.map((e) {
-      final data = e as Map<String, dynamic>;
-      return Uint8List.fromList(base64Decode(data['key'] as String));
-    }).toList();
-  }
+  Future<List<Uint8List>> getAllGroupKeys(int groupId) async =>
+      [for (final k in _storedGroupKeys(groupId)) base64Decode(k.key)];
 
   /// 获取群密钥版本
-  Future<int> getGroupKeyVersion(int groupId) async {
-    final box = Hive.box(AppConfig.keysBox);
-    final key = '${_keyPrefix}group_key_$groupId';
-    final stored = box.get(key);
-    if (stored == null) return 0;
-
-    final data = jsonDecode(stored) as Map<String, dynamic>;
-    return (data['version'] as num?)?.toInt() ?? 0;
-  }
+  Future<int> getGroupKeyVersion(int groupId) async =>
+      (await currentGroupKey(groupId))?.version ?? 0;
 
   /// 删除群密钥（退群时调用）
   Future<void> deleteGroupKey(int groupId) async {
@@ -517,194 +591,28 @@ class SignalProtocolService {
     _logger.i('群密钥已删除: groupId=$groupId');
   }
 
-  // ============= 核心 ECDH 密钥交换 =============
-
-  /// 获取或创建会话密钥
-  ///
-  /// 流程: 本地缓存 → ECDH 本地派生
-  /// 密钥永远不上传到服务器
-  Future<Uint8List> _getOrCreateSessionKey(
-      int contactUserId, String contactDeviceId) async {
-    // 1. 从本地缓存获取
-    final localKey = await _getSessionKey(contactUserId, contactDeviceId);
-    if (localKey != null) {
-      return localKey;
-    }
-
-    // 2. 通过 X25519 ECDH 本地派生
-    final sessionKey = await _performECDH(contactUserId, contactDeviceId);
-
-    // 3. 缓存到本地（加速后续使用）
-    await _saveSessionKey(contactUserId, contactDeviceId, sessionKey);
-
-    return sessionKey;
-  }
-
   /// 安全校验短码（SAS）：从两端相同的 session_key 派生一串校验 emoji。
   ///
   /// 两端各自本地计算，显示一致 → 双方的密钥协商未被中间人替换（可当面/口头核对）。
   /// 域分隔：digest = SHA-256("BatTalk-SAS-v1" ‖ session_key)——不直接裸哈希加密密钥；
   /// 原始 session_key 只在本方法内使用、不外泄，仅返回派生出的 emoji（单向、不可逆）。
-  /// 取不到共享密钥（如离线且无缓存）时返回 null。
+  /// 取不到共享密钥（离线且没有公钥记录）、或公钥有未确认的变更时返回 null。
   Future<List<String>?> verificationEmoji(
     int contactUserId, {
-    String? contactDeviceId,
     int count = 6,
   }) async {
     try {
-      final deviceId = contactDeviceId ?? AppConfig.defaultDeviceId;
-      final sessionKey = await _getOrCreateSessionKey(contactUserId, deviceId);
-      final input = <int>[...utf8.encode('BatTalk-SAS-v1'), ...sessionKey];
+      final session = await contactKeys.currentSession(contactUserId);
+      final input = <int>[
+        ...utf8.encode('BatTalk-SAS-v1'),
+        ...session.sessionKey,
+      ];
       final digest = crypto.sha256.convert(input).bytes;
       return sasEmojiFromDigest(digest, count: count);
     } catch (e) {
       _logger.w('SAS 校验 emoji 派生失败: $e');
       return null;
     }
-  }
-
-  /// 执行标准 X25519 ECDH 密钥交换
-  ///
-  /// shared_secret = X25519(my_private_key, their_public_key)
-  /// session_key = HKDF-SHA256(shared_secret, info="SecureChat-v1")
-  ///
-  /// 数学保证：X25519(A_priv, B_pub) == X25519(B_priv, A_pub)
-  /// 所以 A 和 B 独立计算出完全相同的 session_key
-  Future<Uint8List> _performECDH(
-      int contactUserId, String contactDeviceId) async {
-    try {
-      // 获取我的 X25519 密钥对（私钥只存在本地）
-      final myKeyPair = await loadKeyPair();
-
-      // 获取对方的 X25519 公钥（从服务器获取，公钥可安全传输）
-      final bundle = await _keyService.getPreKeyBundle(
-        contactUserId,
-        deviceId: contactDeviceId,
-      );
-      final theirPublicKeyBytes =
-          base64Decode(bundle['identity_key'] as String);
-      final theirPublicKey =
-          SimplePublicKey(theirPublicKeyBytes, type: KeyPairType.x25519);
-
-      // X25519 ECDH：计算共享密钥
-      // shared = X25519(my_private, their_public)
-      final sharedSecret = await _x25519.sharedSecretKey(
-        keyPair: myKeyPair,
-        remotePublicKey: theirPublicKey,
-      );
-
-      // HKDF-SHA256：从共享密钥派生 AES-256 会话密钥
-      final hkdf = Hkdf(
-        hmac: Hmac.sha256(),
-        outputLength: 32, // AES-256 = 32 bytes
-      );
-
-      final derivedKey = await hkdf.deriveKey(
-        secretKey: sharedSecret,
-        nonce: <int>[], // HKDF salt（空 salt 也可以）
-        info: utf8.encode('SecureChat-SessionKey-v1'),
-      );
-
-      final keyBytes = await derivedKey.extractBytes();
-      _logger.i('ECDH 密钥交换完成: contactUser=$contactUserId');
-
-      return Uint8List.fromList(keyBytes);
-    } catch (e) {
-      _logger.e('ECDH 密钥交换失败', error: e);
-      rethrow;
-    }
-  }
-
-  /// 执行 ECDH 并返回双方指纹（加密时使用）
-  Future<_ECDHResult> _performECDHWithFingerprints(
-      int contactUserId, String contactDeviceId) async {
-    final myKeyPair = await loadKeyPair();
-    final myPublicKey = await myKeyPair.extractPublicKey();
-    final myFingerprint = _computeFingerprint(myPublicKey.bytes);
-
-    final bundle = await _keyService.getPreKeyBundle(
-      contactUserId,
-      deviceId: contactDeviceId,
-    );
-    final theirPublicKeyBytes =
-        base64Decode(bundle['identity_key'] as String);
-    final theirFingerprint =
-        (bundle['key_fingerprint'] as String?) ??
-        _computeFingerprint(theirPublicKeyBytes);
-    final theirPublicKey =
-        SimplePublicKey(theirPublicKeyBytes, type: KeyPairType.x25519);
-
-    final sharedSecret = await _x25519.sharedSecretKey(
-      keyPair: myKeyPair,
-      remotePublicKey: theirPublicKey,
-    );
-
-    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
-    final derivedKey = await hkdf.deriveKey(
-      secretKey: sharedSecret,
-      nonce: <int>[],
-      info: utf8.encode('SecureChat-SessionKey-v1'),
-    );
-
-    final keyBytes = Uint8List.fromList(await derivedKey.extractBytes());
-
-    // 同时更新常规 session key 缓存
-    await _saveSessionKey(contactUserId, contactDeviceId, keyBytes);
-
-    return _ECDHResult(
-      sessionKey: keyBytes,
-      myFingerprint: myFingerprint,
-      theirFingerprint: theirFingerprint,
-    );
-  }
-
-  /// 按指纹执行 ECDH（解密历史消息时使用）
-  Future<Uint8List> _performECDHByFingerprint(
-      int contactUserId, String contactDeviceId, String fingerprint) async {
-    final myKeyPair = await loadKeyPair();
-
-    // 先尝试当前公钥
-    try {
-      final bundle = await _keyService.getPreKeyBundle(
-        contactUserId,
-        deviceId: contactDeviceId,
-      );
-      final currentFp =
-          (bundle['key_fingerprint'] as String?) ??
-          _computeFingerprint(base64Decode(bundle['identity_key'] as String));
-
-      if (currentFp == fingerprint) {
-        _logger.d('指纹匹配当前密钥: contact=$contactUserId, fp=$fingerprint');
-        return _doECDH(myKeyPair, base64Decode(bundle['identity_key'] as String));
-      }
-    } catch (e) {
-      _logger.w('获取当前 bundle 失败，跳过: $e');
-    }
-
-    // 当前密钥不匹配 → 从服务器查询历史密钥
-    _logger.i('按指纹查找历史密钥: contact=$contactUserId, fp=$fingerprint');
-    final identityKeyBase64 = await _keyService.getIdentityKeyByFingerprint(
-      contactUserId,
-      fingerprint: fingerprint,
-    );
-    return _doECDH(myKeyPair, base64Decode(identityKeyBase64));
-  }
-
-  /// 纯 ECDH 计算（给定我的密钥对和对方公钥字节）
-  Future<Uint8List> _doECDH(SimpleKeyPair myKeyPair, List<int> theirPublicKeyBytes) async {
-    final theirPublicKey =
-        SimplePublicKey(theirPublicKeyBytes, type: KeyPairType.x25519);
-    final sharedSecret = await _x25519.sharedSecretKey(
-      keyPair: myKeyPair,
-      remotePublicKey: theirPublicKey,
-    );
-    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
-    final derivedKey = await hkdf.deriveKey(
-      secretKey: sharedSecret,
-      nonce: <int>[],
-      info: utf8.encode('SecureChat-SessionKey-v1'),
-    );
-    return Uint8List.fromList(await derivedKey.extractBytes());
   }
 
   /// 计算公钥指纹：SHA-256 前 8 字节的 hex（与后端 ComputeKeyFingerprint 一致）
@@ -721,88 +629,10 @@ class SignalProtocolService {
     return _computeFingerprint(publicKey.bytes);
   }
 
-  // ============= 指纹 Session Key 缓存 =============
-
-  /// 按指纹缓存的 session key（用于解密历史消息）
-  Future<Uint8List?> _getFingerprintSessionKey(String cacheKey) async {
-    final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${_keyPrefix}fp_$cacheKey';
-    final data = box.get(key);
-    if (data == null) return null;
-    final parsed = jsonDecode(data) as Map<String, dynamic>;
-    final keyStr = parsed['sessionKey'] as String?;
-    if (keyStr == null) return null;
-    final keyBytes = base64Decode(keyStr);
-    return keyBytes.length == 32 ? Uint8List.fromList(keyBytes) : null;
-  }
-
-  Future<void> _saveFingerprintSessionKey(String cacheKey, Uint8List sessionKey) async {
-    final box = Hive.box(AppConfig.sessionsBox);
-    final key = '${_keyPrefix}fp_$cacheKey';
-    await box.put(key, jsonEncode({
-      'sessionKey': base64Encode(sessionKey),
-      'created_at': DateTime.now().toIso8601String(),
-    }));
-  }
-
-  Future<void> _deleteFingerprintSessionKey(String cacheKey) async {
-    final box = Hive.box(AppConfig.sessionsBox);
-    await box.delete('${_keyPrefix}fp_$cacheKey');
-  }
-
-  // ============= 本地密钥缓存 =============
-
-  /// 从本地获取缓存的会话密钥（按 userId 隔离）
-  Future<Uint8List?> _getSessionKey(
-      int contactUserId, String contactDeviceId) async {
-    final box = Hive.box(AppConfig.sessionsBox);
-    final key = '$_keyPrefix${contactUserId}_$contactDeviceId';
-    final sessionData = box.get(key);
-
-    if (sessionData == null) {
-      _logger.d('Session key 缓存未命中: $key (box有${box.length}条)');
-      return null;
-    }
-
-    final data = jsonDecode(sessionData) as Map<String, dynamic>;
-    if (!data.containsKey('sessionKey')) return null;
-
-    final sessionKeyStr = data['sessionKey'] as String;
-    final keyBytes = base64Decode(sessionKeyStr);
-
-    if (keyBytes.length != 32) {
-      _logger.w('本地缓存的 session key 长度错误，清除并重新派生');
-      await box.delete(key);
-      return null;
-    }
-
-    _logger.d('Session key 缓存命中: $key');
-    return Uint8List.fromList(keyBytes);
-  }
-
-  /// 缓存会话密钥到本地（按 userId 隔离）
-  Future<void> _saveSessionKey(
-      int contactUserId, String contactDeviceId, Uint8List sessionKey) async {
-    final box = Hive.box(AppConfig.sessionsBox);
-    final key = '$_keyPrefix${contactUserId}_$contactDeviceId';
-    await box.put(
-        key,
-        jsonEncode({
-          'sessionKey': base64Encode(sessionKey),
-          'created_at': DateTime.now().toIso8601String(),
-        }));
-  }
-
-  /// 删除指定联系人的 session key 缓存
-  Future<void> _deleteSessionKey(
-      int contactUserId, String contactDeviceId) async {
-    final box = Hive.box(AppConfig.sessionsBox);
-    final key = '$_keyPrefix${contactUserId}_$contactDeviceId';
-    await box.delete(key);
-  }
-
-  /// 清除当前用户的常规 session key 缓存（不清除指纹缓存）
-  /// 登录时调用，确保下次通信使用最新的 ECDH 派生
+  /// 清除当前用户升级前留下的常规 session key 缓存（不清除指纹缓存）。
+  ///
+  /// 只在本机身份钥换掉时调用：这份缓存是按旧私钥算的，已经没有意义。
+  /// 其他时候不能清：升级后第一次记录联系人公钥时要拿它比对，清掉就等于静默接受新公钥。
   /// 指纹缓存 (fp_ 前缀) 保留，用于解密历史消息
   Future<void> _clearUserSessionCache() async {
     final box = Hive.box(AppConfig.sessionsBox);
@@ -904,12 +734,10 @@ class SignalProtocolService {
   String computeKeyFingerprint(List<int> publicKeyBytes) =>
       _computeFingerprint(publicKeyBytes);
 
-  /// 清除内存中的身份密钥缓存和当前用户的常规 session key 缓存
-  /// （指纹缓存保留，用于解密历史消息）。
-  /// 本机身份密钥及其标记被改写后调用。
+  /// 清除内存中的身份密钥缓存。本机身份密钥及其标记被改写后调用。
   Future<void> invalidateIdentityKeyCaches() async {
     _cachedKeyPair = null;
-    await _clearUserSessionCache();
+    contactKeys.clearMemoryCache();
   }
 
   // ============= X25519 密钥对管理 =============
@@ -1095,10 +923,14 @@ class SignalProtocolService {
       Future<void> Function(Box box, String prefix) action) {
     return runWithKeyWriteLock(() async {
       if (_userId != userId) throw const IdentityAccountChangedException();
+      final box = Hive.box(AppConfig.keysBox);
+      final keyPairKey = '$_keyPrefix$_localKeyPairSuffix';
+      final before = box.get(keyPairKey);
       try {
-        await action(Hive.box(AppConfig.keysBox), _keyPrefix);
+        await action(box, _keyPrefix);
       } finally {
         await invalidateIdentityKeyCaches();
+        if (box.get(keyPairKey) != before) await _clearUserSessionCache();
         identityMismatchNotifier.value = identityMismatch;
       }
     });
@@ -1188,16 +1020,49 @@ class SignalProtocolService {
   }
 }
 
-/// ECDH 结果（包含 session key 和双方指纹）
-class _ECDHResult {
-  final Uint8List sessionKey;
-  final String myFingerprint;
-  final String theirFingerprint;
+typedef _StoredGroupKey = ({String key, int version, String? createdAt});
 
-  _ECDHResult({
-    required this.sessionKey,
-    required this.myFingerprint,
-    required this.theirFingerprint,
-  });
+/// 旧格式（v1、v2）私聊消息和群密钥包裹的外层。
+class _LegacyMessage {
+  final String iv;
+  final String ciphertext;
+  final bool hasFingerprints;
+  final String? senderFingerprint;
+  final String? recipientFingerprint;
+
+  _LegacyMessage._(this.iv, this.ciphertext, this.hasFingerprints,
+      this.senderFingerprint, this.recipientFingerprint);
+
+  factory _LegacyMessage.parse(String content) {
+    if (content.isEmpty) {
+      throw ArgumentError('加密内容为空，无法解密');
+    }
+    final Map<String, dynamic> decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(base64Decode(content)))
+          as Map<String, dynamic>;
+    } catch (e) {
+      throw const FormatException('加密内容格式无效，Base64/JSON 解析失败');
+    }
+    final iv = decoded['iv'];
+    final ciphertext = decoded['ciphertext'];
+    if (iv is! String || ciphertext is! String) {
+      throw const FormatException('加密数据缺少必要字段');
+    }
+    final version = decoded['v'] as int? ?? 1;
+    final sfp = decoded['sfp'];
+    final rfp = decoded['rfp'];
+    if (version >= 2 && (sfp is! String || rfp is! String)) {
+      throw const FormatException('v2 消息缺少指纹字段');
+    }
+    return _LegacyMessage._(iv, ciphertext, version >= 2,
+        sfp is String ? sfp : null, rfp is String ? rfp : null);
+  }
+
+  /// 对方的指纹：我的指纹是 sfp 则对方是 rfp，反之亦然。都不是我的返回 null。
+  String? contactFingerprint(String mine) => senderFingerprint == mine
+      ? recipientFingerprint
+      : recipientFingerprint == mine
+          ? senderFingerprint
+          : null;
 }
-

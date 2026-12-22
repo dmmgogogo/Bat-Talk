@@ -199,7 +199,8 @@ void main() {
           _cipher(sessionKey, '同一把钥', sfp: peerFp, rfp: myFp),
       contactUserId: contactId,
     );
-    expect(plaintext, '同一把钥');
+    expect(plaintext.text, '同一把钥');
+    expect(plaintext.unconfirmedKey, isFalse);
 
     final loaded = await service.loadKeyPair();
     expect((await loaded.extractPublicKey()).bytes, myPublicKey.bytes);

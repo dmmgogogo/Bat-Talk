@@ -6,6 +6,7 @@ import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../../utils/last_seen.dart';
+import '../security/contact_security_screen.dart';
 import '../chat/chat_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -445,6 +446,16 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           },
           trailing: PopupMenuButton(
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'security',
+                child: Row(
+                  children: [
+                    const Icon(Icons.shield_outlined),
+                    const SizedBox(width: 8),
+                    Text(text.t('safety_title')),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'delete',
                 child: Row(
@@ -894,7 +905,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     );
   }
 
-  /// sonar 好友行动作表：删除 / 屏蔽（复用 _handleFriendAction）。
+  /// sonar 好友行动作表：安全码 / 删除 / 屏蔽（复用 _handleFriendAction）。
   void _sonarFriendActionsSheet(Friend friend, AppText text) {
     showModalBottomSheet(
       context: context,
@@ -902,6 +913,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: const Icon(Icons.shield_outlined),
+              title: Text(text.t('safety_title')),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _handleFriendAction('security', friend);
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.person_remove),
               title: Text(text.t('friends_delete')),
@@ -1402,7 +1421,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   /// 处理好友操作
   Future<void> _handleFriendAction(String action, Friend friend) async {
     final text = AppText(ref.read(appLanguageProvider));
-    if (action == 'delete') {
+    if (action == 'security') {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ContactSecurityScreen(
+          contactId: friend.userId,
+          contactName: friend.displayName,
+        ),
+      ));
+    } else if (action == 'delete') {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(

@@ -38,6 +38,11 @@ class Message {
   @HiveField(10)
   final String? decryptedContent; // 解密后的内容（本地缓存）
 
+  /// 密钥指纹对不上联系人已记录的公钥。[decryptedContent] 为空时还没有解开；
+  /// 不为空时内容来源没有确认，必须一直标注。
+  /// 只在内存里：不落盘，解开的内容也不落盘，免得重新加载后丢了标注。
+  final bool unconfirmedKey;
+
   Message({
     required this.id,
     required this.messageKey,
@@ -50,6 +55,7 @@ class Message {
     this.deliveredAt,
     this.readAt,
     this.decryptedContent,
+    this.unconfirmedKey = false,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
@@ -80,7 +86,8 @@ class Message {
       'sent_at': sentAt,
       'delivered_at': deliveredAt,
       'read_at': readAt,
-      if (decryptedContent != null) 'decrypted_content': decryptedContent,
+      if (decryptedContent != null && !unconfirmedKey)
+        'decrypted_content': decryptedContent,
     };
   }
 
@@ -96,6 +103,7 @@ class Message {
     int? deliveredAt,
     int? readAt,
     String? decryptedContent,
+    bool? unconfirmedKey,
   }) {
     return Message(
       id: id ?? this.id,
@@ -109,6 +117,7 @@ class Message {
       deliveredAt: deliveredAt ?? this.deliveredAt,
       readAt: readAt ?? this.readAt,
       decryptedContent: decryptedContent ?? this.decryptedContent,
+      unconfirmedKey: unconfirmedKey ?? this.unconfirmedKey,
     );
   }
 

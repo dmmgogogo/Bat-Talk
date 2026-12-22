@@ -1,0 +1,396 @@
+// 联系人公钥固定（规格 1.3）：服务器换公钥、旧缓存、记录损坏、离线、升级比对。
+// 公钥来源是假的，整个文件不联网。
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/api_service.dart';
+import 'package:bat_talk/services/contact_key_service.dart';
+import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
+import 'package:bat_talk/services/e2ee/identity_key_record.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+
+import 'contact_key_test_helpers.dart';
+
+void main() {
+  const bobId = 900;
+  final signal = SignalProtocolService();
+  final contacts = signal.contactKeys;
+  final changed = throwsA(isA<IdentityKeyChangedException>());
+  final unconfirmed = throwsA(isA<UnconfirmedKeyException>());
+  late Box keys, sessions;
+  late FakeKeySource server;
+  late Person me, bob, mallory;
+  var uid = 5000;
+
+  setUpAll(() async {
+    Hive.init((await Directory.systemTemp.createTemp('contact_keys')).path);
+    keys = await Hive.openBox(AppConfig.keysBox);
+    sessions = await Hive.openBox(AppConfig.sessionsBox);
+  });
+
+  Future<void> login(int userId, Person person) async {
+    await keys.put('${prefixOf(userId)}local_keypair', await person.storedJson());
+    await signal.initialize(
+        userId: userId, deviceId: AppConfig.defaultDeviceId);
+  }
+
+  setUp(() async {
+    await keys.clear();
+    await sessions.clear();
+    uid++;
+    me = await Person.create();
+    bob = await Person.create();
+    mallory = await Person.create();
+    server = FakeKeySource()..current[bobId] = bob.key.base64;
+    contacts.source = server;
+    await login(uid, me);
+  });
+
+  IdentityKeyRecord stored() =>
+      IdentityKeyRecord.fromJson(keys.get(recordKey(uid, bobId)) as String);
+  Future<String> encrypt([String text = 'hi']) =>
+      signal.encryptMessage(plaintext: text, recipientUserId: bobId);
+  Future<DecryptedMessage> decrypt(String content, {bool localOnly = false}) =>
+      signal.decryptMessage(
+          encryptedContent: content, contactUserId: bobId, localOnly: localOnly);
+  Future<String> wrap({bool requireVerified = false}) =>
+      signal.encryptGroupKeyForMember(
+          groupKey: Uint8List(32),
+          memberUserId: bobId,
+          requireVerified: requireVerified);
+
+  group('发送', () {
+    test('第一次见到：记下完整公钥，对方能解开，格式不变', () async {
+      final content = await encrypt('你好');
+      expect(await bob.openFrom(me.key, content), '你好');
+      final json = jsonDecode(utf8.decode(base64Decode(content))) as Map;
+      expect(json.keys, ['v', 'iv', 'ciphertext', 'sfp', 'rfp']);
+      expect((json['v'], json['sfp'], json['rfp']), (2, me.fp, bob.fp));
+      expect(stored().current, bob.key);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+    });
+
+    test('服务器换公钥：不加密、不包裹群密钥，抛异常时 pending 已落盘', () async {
+      await encrypt();
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+      expect(stored().current, bob.key);
+      expect(stored().pending, mallory.key);
+      await expectLater(wrap(), changed);
+      await expectLater(contacts.currentSession(bobId), changed);
+      expect(await signal.verificationEmoji(bobId), isNull);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.changed);
+    });
+
+    test('第一次就包裹群密钥之后换公钥，同样停止', () async {
+      final wrapped = await wrap();
+      expect(await bob.openFrom(me.key, wrapped), base64Encode(Uint8List(32)));
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(wrap(), changed);
+    });
+
+    test('服务器换回原来的公钥：恢复发送，保留曾变更的提示', () async {
+      await encrypt();
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+      server.current[bobId] = bob.key.base64;
+      expect(await bob.openFrom(me.key, await encrypt('ok')), 'ok');
+      expect(stored().pending, isNull);
+      expect(stored().changeSeen, isTrue);
+    });
+
+    test('旧会话密钥缓存不能绕过记录', () async {
+      await encrypt();
+      await sessions.put(legacyKey(uid, bobId),
+          legacyCache(await me.sessionWith(mallory.key)));
+      await sessions.put(legacyFpKey(uid, bobId, bob.fp),
+          legacyCache(await me.sessionWith(mallory.key)));
+      expect(await bob.openFrom(me.key, await encrypt('x')), 'x');
+      expect(await bob.openFrom(me.key, await wrap()), isNotEmpty);
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+    });
+
+    test('新的会话密钥不写进旧缓存', () async {
+      await encrypt();
+      await decrypt(await bob.sealTo(me.key, 'a'));
+      await wrap();
+      expect(sessions.toMap(), isEmpty);
+    });
+
+    test('全零共享密钥的公钥被拒绝，不进记录', () async {
+      for (final low in [Uint8List(32), Uint8List(32)..[0] = 1]) {
+        server.current[bobId] = base64Encode(low);
+        await expectLater(encrypt(), throwsA(isA<E2eeMalformedException>()));
+        expect(keys.get(recordKey(uid, bobId)), isNull);
+      }
+      server.current[bobId] = bob.key.base64;
+      await encrypt();
+      server.current[bobId] = base64Encode(Uint8List(32));
+      await expectLater(encrypt(), throwsA(isA<E2eeMalformedException>()));
+      expect(stored().pending, isNull);
+    });
+
+    test('查不到公钥时不用记录里的盲发', () async {
+      await encrypt();
+      server.offline = true;
+      await expectLater(encrypt(), throwsException);
+    });
+
+    test('并发的首次记录看到两把钥：后一把进 pending，不会互相覆盖', () async {
+      final replies = [bob.key.base64, mallory.key.base64];
+      server.onCurrent = (_) async => replies.removeAt(0);
+      final a = contacts.sessionForSending(bobId);
+      final b = contacts.sessionForSending(bobId);
+      final results = await Future.wait([
+        a.then<Object>((s) => s, onError: (Object e) => e),
+        b.then<Object>((s) => s, onError: (Object e) => e),
+      ]);
+      expect(results.whereType<IdentityKeyChangedException>(), hasLength(1));
+      expect(stored().pending, isNotNull);
+      expect(stored().current, isNot(stored().pending));
+    });
+
+    test('取公钥期间切换账号：中止，两个账号都不写', () async {
+      final alice = await Person.create();
+      server.onCurrent = (_) async {
+        await login(uid + 100000, alice);
+        return bob.key.base64;
+      };
+      await expectLater(
+          encrypt(), throwsA(isA<IdentityAccountChangedException>()));
+      expect(keys.keys.where((k) => '$k'.contains('contact_identity')), isEmpty);
+    });
+  });
+
+  group('记录损坏', () {
+    for (final raw in <Object>['', 'not json', '{}', '{"v":2}', 7]) {
+      test('$raw：拒绝，不当成第一次见到，也不用旧缓存', () async {
+        await keys.put(recordKey(uid, bobId), raw);
+        final session = legacyCache(await me.sessionWith(bob.key));
+        await sessions.put(legacyFpKey(uid, bobId, bob.fp), session);
+        final e2ee = throwsA(isA<E2eeException>());
+        await expectLater(encrypt(), e2ee);
+        await expectLater(wrap(), e2ee);
+        await expectLater(decrypt(await bob.sealTo(me.key, 'a')), e2ee);
+        expect(keys.get(recordKey(uid, bobId)), raw);
+        expect(contacts.stateOf(bobId).status, ContactKeyStatus.unreadable);
+        expect(contacts.stateOf(bobId).blocked, isTrue);
+      });
+    }
+
+    test('用户重建后仍要再确认一次', () async {
+      await keys.put(recordKey(uid, bobId), 'broken');
+      await contacts.rebuildUnreadableRecord(bobId);
+      await expectLater(encrypt(), changed);
+      await contacts.confirmChange(bobId, shownKey: bob.key);
+      await encrypt();
+    });
+
+    test('没有损坏时重建不起作用', () async {
+      await encrypt();
+      server.current[bobId] = mallory.key.base64;
+      final before = keys.get(recordKey(uid, bobId));
+      await contacts.rebuildUnreadableRecord(bobId);
+      expect(keys.get(recordKey(uid, bobId)), before);
+    });
+  });
+
+  group('确认和验证', () {
+    test('确认时公钥又变了：拒绝，记录不变', () async {
+      await encrypt();
+      server.current[bobId] = mallory.key.base64;
+      await contacts.refresh(bobId);
+      final shown = contacts.stateOf(bobId).record!.pending!;
+      final third = await Person.create();
+      server.current[bobId] = third.key.base64;
+      await contacts.refresh(bobId);
+      await expectLater(contacts.confirmChange(bobId, shownKey: shown),
+          throwsA(isA<IdentityKeyMismatchException>()));
+      expect(stored().pending, third.key);
+      expect(stored().current, bob.key);
+    });
+
+    test('确认后用新钥发送，旧钥进历史，验证失效', () async {
+      await encrypt();
+      await contacts.markVerified(bobId, verifiedKey: bob.key);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.verified);
+      expect((await contacts.sessionForSending(bobId)).verified, isTrue);
+      server.current[bobId] = mallory.key.base64;
+      await contacts.refresh(bobId);
+      // 有待确认的变更时绝不显示为已验证
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.changed);
+      await expectLater(contacts.markVerified(bobId, verifiedKey: bob.key),
+          throwsA(isA<IdentityKeyMismatchException>()));
+
+      await contacts.confirmChange(bobId, shownKey: mallory.key);
+      expect(stored().history, [bob.key]);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+      expect(await mallory.openFrom(me.key, await encrypt('new')), 'new');
+      expect((await decrypt(await bob.sealTo(me.key, 'old'))).text, 'old');
+    });
+
+    test('要求已验证时，未验证的不包裹群密钥', () async {
+      await expectLater(wrap(requireVerified: true),
+          throwsA(isA<ContactNotVerifiedException>()));
+      await contacts.markVerified(bobId, verifiedKey: bob.key);
+      await wrap(requireVerified: true);
+    });
+
+    test('相同的公钥不重复写盘、不重复通知', () async {
+      await encrypt();
+      server.current[bobId] = mallory.key.base64;
+      await contacts.refresh(bobId);
+      final events = <int>[];
+      final sub = contacts.changes.listen(events.add);
+      await contacts.refresh(bobId);
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isEmpty);
+      await sub.cancel();
+    });
+  });
+
+  group('解密', () {
+    test('有记录时离线解密 v2、v1 和自己发的，不联网', () async {
+      final mine = await encrypt('mine');
+      server
+        ..offline = true
+        ..currentCalls.clear();
+      await signal.initialize(userId: uid, deviceId: AppConfig.defaultDeviceId);
+      expect((await decrypt(await bob.sealTo(me.key, 'v2'))).text, 'v2');
+      expect(
+          (await decrypt(await bob.sealTo(me.key, 'v1', v2: false))).text, 'v1');
+      expect((await decrypt(mine)).text, 'mine');
+      expect(await signal.verificationEmoji(bobId), hasLength(6));
+      expect(server.calls, 0);
+    });
+
+    test('指纹对不上记录：不联网、不自动解开；主动查看只解这条，不改记录', () async {
+      await encrypt();
+      server
+        ..currentCalls.clear()
+        ..byFingerprint[mallory.fp] = mallory.key.base64;
+      final content = await mallory.sealTo(me.key, 'who?');
+      final before = keys.get(recordKey(uid, bobId));
+      await expectLater(decrypt(content), unconfirmed);
+      expect(server.calls, 0);
+
+      final viewed = await signal.decryptWithUnconfirmedKey(
+          encryptedContent: content, contactUserId: bobId);
+      expect((viewed.text, viewed.unconfirmedKey), ('who?', true));
+      expect(server.fingerprintCalls, [mallory.fp]);
+      expect(keys.get(recordKey(uid, bobId)), before);
+      // 看过之后仍不算已记录
+      await expectLater(decrypt(content), unconfirmed);
+      expect(await bob.openFrom(me.key, await encrypt('x')), 'x');
+    });
+
+    test('待确认的公钥不算已记录；确认后能解开', () async {
+      await encrypt();
+      server.current[bobId] = mallory.key.base64;
+      await contacts.refresh(bobId);
+      final content = await mallory.sealTo(me.key, 'new key');
+      await expectLater(decrypt(content), unconfirmed);
+      await contacts.confirmChange(bobId, shownKey: mallory.key);
+      expect((await decrypt(content)).unconfirmedKey, isFalse);
+    });
+
+    test('服务器按指纹给了别的公钥：拒绝', () async {
+      await encrypt();
+      final content = await mallory.sealTo(me.key, 'x');
+      server.byFingerprint[mallory.fp] = bob.key.base64;
+      await expectLater(
+          signal.decryptWithUnconfirmedKey(
+              encryptedContent: content, contactUserId: bobId),
+          throwsA(isA<E2eeMalformedException>()));
+    });
+
+    test('没有记录：首次记录后解开；localOnly 时不联网', () async {
+      final content = await bob.sealTo(me.key, 'first');
+      await expectLater(decrypt(content, localOnly: true), throwsStateError);
+      expect(server.calls, 0);
+      expect((await decrypt(content)).text, 'first');
+      expect(stored().current, bob.key);
+    });
+
+    test('旧的指纹缓存只解旧消息：离线可用；有记录却对不上时带标记', () async {
+      await sessions.put(legacyFpKey(uid, bobId, mallory.fp),
+          legacyCache(await me.sessionWith(mallory.key)));
+      final content = await mallory.sealTo(me.key, 'old');
+      server.offline = true;
+      expect((await decrypt(content)).unconfirmedKey, isFalse);
+      expect(keys.get(recordKey(uid, bobId)), isNull);
+
+      server.offline = false;
+      await encrypt();
+      final again = await decrypt(content);
+      expect((again.text, again.unconfirmedKey), ('old', true));
+    });
+  });
+
+  group('升级后第一次记录', () {
+    Future<void> seedLegacy(Person person) async => sessions.put(
+        legacyKey(uid, bobId), legacyCache(await me.sessionWith(person.key)));
+
+    test('与旧缓存一致：直接记为当前钥', () async {
+      await seedLegacy(bob);
+      await encrypt();
+      expect(stored().current, bob.key);
+    });
+
+    test('与旧缓存不一致：直接待确认，不能发送', () async {
+      await seedLegacy(bob);
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+      expect(stored().current, isNull);
+      expect(stored().pending, mallory.key);
+      // 升级前的 v1 消息仍能看，但带标记
+      final old = await decrypt(await bob.sealTo(me.key, 'v1', v2: false));
+      expect((old.text, old.unconfirmedKey), ('v1', true));
+    });
+
+    test('旧缓存读不出来：按不一致处理', () async {
+      await sessions.put(legacyKey(uid, bobId), 'broken');
+      await expectLater(encrypt(), changed);
+    });
+
+    test('服务器谎报一次指纹再改回来，不能清掉用来比对的旧缓存', () async {
+      await seedLegacy(bob);
+      await signal.markIdentityMismatch(userId: uid, localFingerprint: me.fp);
+      await signal.confirmIdentityKeyOnServer(
+          userId: uid, localFingerprint: me.fp);
+      await signal.invalidateIdentityKeyCaches();
+      server.current[bobId] = mallory.key.base64;
+      await expectLater(encrypt(), changed);
+    });
+
+    test('本机身份钥真的换掉时，旧缓存清掉', () async {
+      await seedLegacy(bob);
+      await signal.archiveIdentityKey(userId: uid);
+      expect(sessions.toMap(), isEmpty);
+    });
+  });
+
+  test('日志去掉 token，不改原数据', () {
+    final data = {
+      'code': 200,
+      'data': {
+        'token': 'aaa',
+        'refresh_token': 'bbb',
+        'list': [
+          {'token': 'ccc', 'name': 'n'}
+        ],
+      },
+    };
+    final text = '${redactTokens(data)}';
+    for (final secret in ['aaa', 'bbb', 'ccc']) {
+      expect(text, isNot(contains(secret)));
+    }
+    expect(text, contains('name: n'));
+    expect((data['data'] as Map)['token'], 'aaa');
+  });
+}

@@ -227,12 +227,18 @@ class MessageService {
               continue;
             }
             try {
-              final plaintext = await _signalService.decryptMessage(
+              final result = await _signalService.decryptMessage(
                 encryptedContent: conv.lastMessage,
                 contactUserId: conv.contactUserId,
               );
-              final preview = messagePreview(plaintext, conv.lastMessageType);
+              // 预览里放不下「未经确认」的标注，所以不显示内容
+              if (result.unconfirmedKey) throw const UnconfirmedKeyException();
+              final preview = messagePreview(result.text, conv.lastMessageType);
               decrypted.add(conv.copyWith(lastMessage: preview));
+            } on UnconfirmedKeyException {
+              decrypted.add(conv.copyWith(
+                  lastMessage: AppText(AppLanguageNotifier.currentLanguage())
+                      .t('msg_unconfirmed_key')));
             } catch (e) {
               // 解密失败，显示占位符而非密文
               decrypted.add(conv.copyWith(lastMessage: '[加密消息]'));
@@ -295,17 +301,14 @@ class MessageService {
         // 解密消息
         final messages = <Message>[];
         for (var json in messagesList) {
-          final message = Message.fromJson(json);
+          // 明文只能来自本机解密，不采用响应里的
+          final message = Message.fromJson({...json, 'decrypted_content': null});
 
           // 解密时使用 contactUserId（对方的 ID），而非 senderUserId
           // ECDH: X25519(我的私钥, 对方公钥) → 会话密钥
           // 无论消息是我发的还是对方发的，会话密钥都是同一个
           try {
-            final decrypted = await _signalService.decryptMessage(
-              encryptedContent: message.encryptedContent,
-              contactUserId: contactUserId,
-            );
-            messages.add(message.copyWith(decryptedContent: decrypted));
+            messages.add(await _decrypt(message, contactUserId));
           } catch (e) {
             _logger.e('解密消息 ${message.id} 失败 (contact=$contactUserId, sender=${message.senderUserId}): $e');
             // 解密失败的消息仍加入列表，UI 层会显示加密原文
@@ -322,6 +325,48 @@ class MessageService {
       _logger.e('获取消息历史失败', error: e);
       throw Exception(_handleError(e));
     }
+  }
+
+  /// 解密一条消息。密钥未确认时不抛异常，返回带标记、没有内容的消息。
+  Future<Message> _decrypt(Message message, int contactUserId,
+      {bool localOnly = false}) async {
+    try {
+      final result = await _signalService.decryptMessage(
+        encryptedContent: message.encryptedContent,
+        contactUserId: contactUserId,
+        localOnly: localOnly,
+      );
+      return message.copyWith(
+        decryptedContent: result.text,
+        unconfirmedKey: result.unconfirmedKey,
+      );
+    } on UnconfirmedKeyException {
+      return message.copyWith(unconfirmedKey: true);
+    }
+  }
+
+  /// 联系人公钥记录有变化的通知（联系人 ID）。
+  Stream<int> get contactKeyChanges => _signalService.contactKeys.changes;
+
+  /// 只用本机的钥重试解密（从缓存读出、或公钥记录变化之后），不联网。
+  /// 仍解不开时返回原消息。
+  Future<Message> redecryptLocally(Message message, int contactUserId) async {
+    try {
+      return await _decrypt(message, contactUserId, localOnly: true);
+    } catch (_) {
+      return message;
+    }
+  }
+
+  /// 用户主动查看用未确认的密钥加密的消息，返回的消息一直带标记。
+  Future<Message> viewWithUnconfirmedKey(
+      Message message, int contactUserId) async {
+    final result = await _signalService.decryptWithUnconfirmedKey(
+      encryptedContent: message.encryptedContent,
+      contactUserId: contactUserId,
+    );
+    return message.copyWith(
+        decryptedContent: result.text, unconfirmedKey: true);
   }
 
   /// 取会话最近 [limit] 条消息的已读时间（秒），键为 message_key（为空时用 `id_<消息ID>`）。
@@ -432,15 +477,12 @@ class MessageService {
         // 解密消息
         final messages = <Message>[];
         for (var json in messagesList) {
-          final message = Message.fromJson(json);
+          // 明文只能来自本机解密，不采用响应里的
+          final message = Message.fromJson({...json, 'decrypted_content': null});
 
           // 拉取的消息发送者就是联系人
           try {
-            final decrypted = await _signalService.decryptMessage(
-              encryptedContent: message.encryptedContent,
-              contactUserId: message.senderUserId,
-            );
-            messages.add(message.copyWith(decryptedContent: decrypted));
+            messages.add(await _decrypt(message, message.senderUserId));
           } catch (e) {
             _logger.e('解密消息 ${message.id} 失败: $e');
             // 解密失败的消息仍加入列表，UI 层会显示加密原文

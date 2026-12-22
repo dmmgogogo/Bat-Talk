@@ -192,12 +192,8 @@ class IdentityKeyGate {
     void Function(Object error)? onBackgroundError,
   }) {
     final userId = _requireInitialized();
-    return _serialized(() async {
-      // 联系人可能换过钥：重新登录后不沿用旧的会话密钥缓存
-      await _signal.invalidateIdentityKeyCaches();
-      return _evaluate(userId,
-          isRegistration: isRegistration, onError: onBackgroundError);
-    });
+    return _serialized(() => _evaluate(userId,
+        isRegistration: isRegistration, onError: onBackgroundError));
   }
 
   /// 冷启动、已登录时调用（[SignalProtocolService.initialize] 已调用）。

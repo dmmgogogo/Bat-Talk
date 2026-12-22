@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/conversation_model.dart';
@@ -148,9 +150,66 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   /// 同步进行中收到「对话被清空」时先记下，等这次同步结束再整份重拉，否则这次通知就丢了
   bool _reloadPending = false;
 
+  late final StreamSubscription<int> _keyChanges;
+
   MessagesNotifier(this._messageService, this.conversationId, this.contactUserId)
       : super(const AsyncValue.loading()) {
+    // 公钥记录变化后（例如用户确认了新密钥），原来解不开的消息可能能解开了
+    _keyChanges = _messageService.contactKeyChanges
+        .where((id) => id == contactUserId)
+        .listen((_) => _retryUndecrypted());
     _loadWithCache();
+  }
+
+  @override
+  void dispose() {
+    _keyChanges.cancel();
+    super.dispose();
+  }
+
+  static String _messageId(Message m) =>
+      m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
+
+  /// 重试没有解开、或密钥未确认的消息。只用本机的钥，不联网。
+  Future<void> _retryUndecrypted() async {
+    final current = state;
+    if (current is! AsyncData<List<Message>>) return;
+    final updated = <String, Message>{};
+    for (final m in current.value) {
+      if (m.decryptedContent != null && !m.unconfirmedKey) continue;
+      final result = await _messageService.redecryptLocally(m, contactUserId);
+      if (result.decryptedContent != m.decryptedContent ||
+          result.unconfirmedKey != m.unconfirmedKey) {
+        updated[_messageId(m)] = result;
+      }
+    }
+    _applyDecrypted(updated);
+  }
+
+  /// 用户主动查看用未确认的密钥加密的消息。内容只留在内存里，一直带标记。
+  Future<void> viewUnconfirmed(Message message) async {
+    final result =
+        await _messageService.viewWithUnconfirmedKey(message, contactUserId);
+    _applyDecrypted({_messageId(message): result});
+  }
+
+  void _applyDecrypted(Map<String, Message> updated) {
+    final live = state;
+    if (!mounted || updated.isEmpty || live is! AsyncData<List<Message>>) {
+      return;
+    }
+    final messages = [
+      for (final m in live.value)
+        if (updated[_messageId(m)] case final d?)
+          m.copyWith(
+            decryptedContent: d.decryptedContent,
+            unconfirmedKey: d.unconfirmedKey,
+          )
+        else
+          m,
+    ];
+    state = AsyncValue.data(messages);
+    _persistToCache(messages);
   }
 
   Future<void> _loadWithCache() async {
@@ -160,6 +219,8 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
         final messages = cached.map((j) => Message.fromJson(j)).toList();
         messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
         state = AsyncValue.data(messages);
+        await _retryUndecrypted();
+        if (!mounted) return;
         _syncNewMessages();
       } else {
         await _fullLoad();

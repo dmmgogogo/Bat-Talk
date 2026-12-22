@@ -20,6 +20,7 @@ import '../../../services/message_cache_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../services/group_key_distributor.dart';
 import '../../../services/group_service.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
@@ -380,27 +381,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     '{group_name}', groupName));
           }
           _logger.i('收到入群通知，已刷新群组列表: $groupName');
-        } else if (!isSelfAdded) {
-          // 别人加入 → 如果本地有该群密钥，为新成员分发
-          final gid = wsMsg.metadata?['group_id'];
-          if (gid != null) {
-            final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
-            if (groupId > 0) {
-              final newUserIds = wsMsg.metadata?['new_user_ids'];
-              if (newUserIds is List) {
-                for (final uid in newUserIds) {
-                  final id = uid is int ? uid : int.tryParse(uid.toString()) ?? 0;
-                  if (id > 0) _tryDistributeKeyToMember(groupId, id);
-                }
-              }
-              final singleUid = wsMsg.metadata?['new_user_id'];
-              if (singleUid != null) {
-                final id = singleUid is int ? singleUid : int.tryParse(singleUid.toString()) ?? 0;
-                if (id > 0) _tryDistributeKeyToMember(groupId, id);
-              }
-            }
-          }
         }
+        // 别人加入时不自动分发群密钥：成员名单由服务器给，要用户确认（见 GroupKeyDistributor）
         return;
       }
 
@@ -506,9 +488,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               encryptedContent: wsMsg.ciphertext!,
               contactUserId: wsMsg.fromUserId!,
             );
-            preview = decrypted.length > 30
-                ? '${decrypted.substring(0, 30)}...'
-                : decrypted;
+            // 预览里放不下「未经确认」的标注，所以不显示内容
+            if (decrypted.unconfirmedKey) throw const UnconfirmedKeyException();
+            preview = decrypted.text.length > 30
+                ? '${decrypted.text.substring(0, 30)}...'
+                : decrypted.text;
+          } on UnconfirmedKeyException {
+            preview = text.t('msg_unconfirmed_key');
           } catch (e) {
             _logger.w('解密消息预览失败: $e');
             preview = text.t('preview_encrypted_message');
@@ -529,46 +515,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
-  /// 为新成员分发群密钥（本地有密钥时才执行）
-  Future<void> _tryDistributeKeyToMember(int groupId, int userId) async {
-    try {
-      final groupKey = await _signalService.getGroupKey(groupId);
-      if (groupKey == null) return;
-      final keyVersion = await _signalService.getGroupKeyVersion(groupId);
-      final encryptedKey = await _signalService.encryptGroupKeyForMember(
-        groupKey: groupKey,
-        memberUserId: userId,
-      );
-      await GroupService().distributeGroupKey(
-        groupId: groupId,
-        keyVersion: keyVersion,
-        keys: [
-          {'user_id': userId, 'encrypted_key': encryptedKey},
-        ],
-      );
-      _logger.i('已为新成员分发群密钥: group=$groupId, user=$userId');
-    } catch (e) {
-      _logger.w('分发群密钥失败: group=$groupId, user=$userId, err=$e');
-    }
-  }
-
   /// 从服务端拉取群密钥并保存到本地（本地已有时跳过）
   Future<void> _tryFetchGroupKey(int groupId) async {
     try {
-      final existing = await _signalService.getGroupKey(groupId);
-      if (existing != null) return;
-      final keyData = await GroupService().fetchGroupKey(groupId);
-      if (keyData != null) {
-        final encryptedKey = keyData['encrypted_key'] as String;
-        final distributorUserId = (keyData['distributor_user_id'] as num).toInt();
-        final keyVersion = (keyData['key_version'] as num).toInt();
-        final decrypted = await _signalService.decryptGroupKey(
-          encryptedGroupKey: encryptedKey,
-          distributorUserId: distributorUserId,
-        );
-        await _signalService.saveGroupKey(groupId, decrypted, keyVersion);
-        _logger.i('已从服务端拉取并保存群密钥: group=$groupId, v=$keyVersion');
-      }
+      await GroupKeyDistributor(GroupService()).receive(groupId);
     } catch (e) {
       _logger.w('拉取群密钥失败: group=$groupId, err=$e');
     }

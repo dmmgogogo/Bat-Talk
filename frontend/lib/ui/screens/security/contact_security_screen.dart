@@ -1,0 +1,409 @@
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import '../../../providers/contact_key_provider.dart';
+import '../../../services/contact_key_service.dart';
+import '../../../services/e2ee/e2ee_exceptions.dart';
+import '../../../services/e2ee/identity_key_record.dart';
+import '../../../services/e2ee/safety_number.dart';
+import '../../../services/signal_protocol_service.dart';
+import '../../../utils/dialogs.dart';
+import '../../contact_key_text.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
+import '../../theme/app_skin.dart';
+import '../../widgets/sonar/sonar_support.dart';
+import 'safety_scan_screen.dart';
+
+String _computeDigits((SafetyParty, SafetyParty) parties) =>
+    computeSafetyNumber(parties.$1, parties.$2);
+
+/// 界面上正在显示的内容。确认和标记只能用这里面的公钥，不能重新去读记录。
+class _Shown {
+  final ContactKeyState state;
+
+  /// 正在显示安全码的那把公钥：有待确认的变更时是新公钥，否则是当前钥。
+  final IdentityPublicKey? key;
+  final SafetyParty? me;
+  final SafetyParty? contact;
+  final String? digits;
+
+  const _Shown(this.state, {this.key, this.me, this.contact, this.digits});
+}
+
+/// 联系人的安全码：60 位数字、二维码、扫码比对、标记已核对，以及公钥变更的确认。
+///
+/// 从聊天页顶栏和好友列表的菜单进入。
+class ContactSecurityScreen extends ConsumerStatefulWidget {
+  final int contactId;
+  final String contactName;
+
+  const ContactSecurityScreen({
+    super.key,
+    required this.contactId,
+    required this.contactName,
+  });
+
+  @override
+  ConsumerState<ContactSecurityScreen> createState() =>
+      _ContactSecurityScreenState();
+}
+
+class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
+  final SignalProtocolService _signal = SignalProtocolService();
+  ContactKeyService get _keys => _signal.contactKeys;
+
+  _Shown? _shown;
+  bool _busy = false;
+  bool _offline = false;
+  int _generation = 0;
+
+  AppText get _text => AppText(ref.read(appLanguageProvider));
+  String _named(String key) =>
+      _text.t(key).replaceAll('{name}', widget.contactName);
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  /// 先显示本机记录，再向服务器核对一次。
+  Future<void> _refresh() async {
+    setState(() => _busy = true);
+    try {
+      await _show();
+      if (!_keys.stateOf(widget.contactId).unreadable) {
+        await _keys.refresh(widget.contactId);
+      }
+      _offline = false;
+    } catch (_) {
+      _offline = true;
+    }
+    await _show();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  /// 按本机记录重新算出要显示的内容。只用记录里的公钥和本机公钥，不用服务器现取的。
+  Future<void> _show() async {
+    final generation = ++_generation;
+    final state = _keys.stateOf(widget.contactId);
+    final key = state.record?.pending ?? state.record?.current;
+    var shown = _Shown(state);
+    if (key != null) {
+      try {
+        final myKey = await _keys.myPublicKey();
+        final me = SafetyParty(
+            userId: _signal.currentUserId!, publicKey: myKey.bytes);
+        final contact =
+            SafetyParty(userId: widget.contactId, publicKey: key.bytes);
+        shown = _Shown(
+          state,
+          key: key,
+          me: me,
+          contact: contact,
+          digits: await compute(_computeDigits, (me, contact)),
+        );
+      } catch (_) {
+        // 算不出安全码时只显示状态，不给确认和标记的按钮
+      }
+    }
+    if (!mounted || generation != _generation) return;
+    setState(() => _shown = shown);
+  }
+
+  /// 记录在显示期间变了。
+  void _onRecordChanged(ContactKeyState next) {
+    final shownPending = _shown?.state.record?.pending;
+    final nextPending = next.record?.pending;
+    // 正在核对的新公钥又被换掉：不悄悄换掉屏幕上的数字，点确认时会报错并重新显示
+    if (shownPending != null &&
+        nextPending != null &&
+        shownPending != nextPending) {
+      return;
+    }
+    _show();
+  }
+
+  Future<void> _run(Future<void> Function() action, String doneText) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    String message;
+    try {
+      _signal.ensureIdentityWritable();
+      await action();
+      message = doneText;
+    } on IdentityKeyMismatchException {
+      message = _text.t('safety_changed_again');
+    } on IdentityReadOnlyException catch (e) {
+      message = e.toString();
+    } catch (_) {
+      message = _text.t('safety_failed');
+    }
+    await _show();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (message.isNotEmpty) showSnackBar(context, message);
+  }
+
+  Future<bool> _ask(String title, String body) async =>
+      await showConfirmDialog(
+        context,
+        title,
+        body,
+        confirmText: _text.t('confirm'),
+        cancelText: _text.t('cancel'),
+      ) ==
+      true;
+
+  Future<void> _confirmChange(IdentityPublicKey shownKey) async {
+    if (!await _ask(_text.t('safety_confirm_change'),
+        _named('safety_confirm_change_body'))) {
+      return;
+    }
+    await _run(
+        () => _keys.confirmChange(widget.contactId, shownKey: shownKey),
+        _text.t('safety_confirmed'));
+  }
+
+  Future<void> _markVerified(IdentityPublicKey shownKey) async {
+    if (!await _ask(
+        _text.t('safety_mark_verified'), _text.t('safety_mark_confirm'))) {
+      return;
+    }
+    await _run(
+        () => _keys.markVerified(widget.contactId, verifiedKey: shownKey),
+        _text.t('safety_mark_done'));
+  }
+
+  Future<void> _scan(_Shown shown) async {
+    final raw = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const SafetyScanScreen()),
+    );
+    if (raw == null || !mounted) return;
+    final SafetyQrResult result;
+    try {
+      result = compareSafetyQr(raw, shown.me!, shown.contact!);
+    } on E2eeException {
+      showSnackBar(context, _text.t('safety_scan_invalid'));
+      return;
+    }
+    switch (result) {
+      case SafetyQrResult.match:
+        await _run(
+            () => _keys.markVerified(widget.contactId, verifiedKey: shown.key!),
+            _text.t('safety_scan_match'));
+      case SafetyQrResult.differentUsers:
+        showSnackBar(context, _named('safety_scan_wrong_person'));
+      case SafetyQrResult.keyMismatch:
+        showErrorDialog(context, _text.t('safety_scan_mismatch_title'),
+            _text.t('safety_scan_mismatch'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(contactKeyStateProvider(widget.contactId),
+        (_, next) => _onRecordChanged(next));
+    final theme = Theme.of(context);
+    final text = AppText(ref.watch(appLanguageProvider));
+    final shown = _shown;
+
+    return Scaffold(
+      appBar: AppBar(title: Text(text.t('safety_title'))),
+      body: AppSkin.background(
+        child: SafeArea(
+          child: shown == null
+              ? const Center(child: CircularProgressIndicator())
+              : Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      padding: const EdgeInsets.all(20),
+                      decoration: AppSkin.panelDecoration(context),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: _buildContent(theme, text, shown),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildContent(ThemeData theme, AppText text, _Shown shown) {
+    final status = shown.state.status;
+    final colors = theme.colorScheme;
+    final (icon, color, body) = switch (status) {
+      ContactKeyStatus.verified => (
+          Icons.verified_user_outlined,
+          colors.primary,
+          'safety_verified_body'
+        ),
+      ContactKeyStatus.changed => (
+          Icons.gpp_maybe_outlined,
+          colors.error,
+          'safety_changed_body'
+        ),
+      ContactKeyStatus.unreadable => (
+          Icons.gpp_bad_outlined,
+          colors.error,
+          'safety_unreadable_body'
+        ),
+      ContactKeyStatus.unverified => (
+          Icons.shield_outlined,
+          colors.onSurfaceVariant,
+          'safety_unverified_body'
+        ),
+      ContactKeyStatus.unknown => (
+          Icons.shield_outlined,
+          colors.onSurfaceVariant,
+          'safety_unknown_body'
+        ),
+    };
+    final hint = theme.textTheme.bodyMedium
+        ?.copyWith(color: colors.onSurfaceVariant);
+    final key = shown.key;
+    final digits = shown.digits;
+
+    return [
+      Icon(icon, size: 40, color: color),
+      const SizedBox(height: 10),
+      Text(widget.contactName,
+          textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
+      const SizedBox(height: 2),
+      Text(contactKeyStatusText(status, text),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(color: color)),
+      const SizedBox(height: 14),
+      Text(text.t(body).replaceAll('{name}', widget.contactName), style: hint),
+      if (status == ContactKeyStatus.unverified &&
+          shown.state.record!.changeSeen) ...[
+        const SizedBox(height: 10),
+        Text(text.t('safety_change_seen'),
+            style: hint?.copyWith(color: colors.error)),
+      ],
+      if (_offline && key != null) ...[
+        const SizedBox(height: 10),
+        Text(text.t('safety_offline'), style: hint),
+      ],
+      if (digits != null) ...[
+        const SizedBox(height: 18),
+        _SafetyDigits(digits),
+      ],
+      const SizedBox(height: 18),
+      if (_busy)
+        const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ...switch (status) {
+        ContactKeyStatus.changed => [
+            if (digits != null)
+              FilledButton(
+                onPressed: _busy ? null : () => _confirmChange(key!),
+                child: Text(text.t('safety_confirm_change')),
+              ),
+          ],
+        ContactKeyStatus.unreadable => [
+            FilledButton(
+              onPressed: _busy
+                  ? null
+                  : () => _run(
+                      () => _keys.rebuildUnreadableRecord(widget.contactId),
+                      ''),
+              child: Text(text.t('safety_rebuild')),
+            ),
+          ],
+        ContactKeyStatus.unknown => [
+            OutlinedButton(
+              onPressed: _busy ? null : _refresh,
+              child: Text(text.t('retry')),
+            ),
+          ],
+        ContactKeyStatus.verified || ContactKeyStatus.unverified => [
+            if (digits != null) ...[
+              if (status == ContactKeyStatus.unverified) ...[
+                FilledButton(
+                  onPressed: _busy ? null : () => _markVerified(key!),
+                  child: Text(text.t('safety_mark_verified')),
+                ),
+                const SizedBox(height: 8),
+              ],
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _scan(shown),
+                icon: const Icon(Icons.qr_code_scanner, size: 18),
+                label: Text(text.t('safety_scan')),
+              ),
+              const SizedBox(height: 20),
+              // 二维码固定白底黑码，任何皮肤下都能被扫
+              Center(
+                child: Container(
+                  width: 200,
+                  color: Colors.white,
+                  padding: const EdgeInsets.all(12),
+                  child: QrImageView(
+                    data: encodeSafetyQr(shown.me!, shown.contact!),
+                    backgroundColor: Colors.white,
+                    padding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                text
+                    .t('safety_qr_hint')
+                    .replaceAll('{name}', widget.contactName),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ],
+          ],
+      },
+    ];
+  }
+}
+
+/// 60 位数字，每 5 位一组，3 列 4 行，方便逐组对照。
+class _SafetyDigits extends StatelessWidget {
+  final String digits;
+
+  const _SafetyDigits(this.digits);
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = formatSafetyNumber(digits).split(' ');
+    final style = Theme.of(context).textTheme.titleLarge?.copyWith(
+      fontFamily: isSonarSkin(context) ? kSonarMono : null,
+      letterSpacing: 1.5,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Column(
+      children: [
+        for (var row = 0; row < groups.length; row += 3)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                for (final group in groups.skip(row).take(3))
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(group, style: style),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}

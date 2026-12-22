@@ -486,7 +486,7 @@ void main() {
       final uid = await freshUser();
       final id = await _newIdentity();
       await seedIdentity(uid, id);
-      // 群 9：列表有 v3、v5，当前指针停在 v3（saveGroupKey 先收到 v5、后收到 v3 会这样）
+      // 群 9：列表有 v3、v5，当前指针停在 v3（旧版 saveGroupKey 先收到 v5、后收到 v3 会这样）
       await seedGroup(uid, 9, {3: _key(3), 5: _key(5)}, withCurrent: false);
       await putCurrent(uid, 9, 3, _key(3));
       // 群 10：指针 v1，载荷带 v2
@@ -505,8 +505,10 @@ void main() {
           ]);
       await service.importPayload(payload,
           currentUserId: uid, fetchServerFingerprint: () async => id.fp);
-      expect(await signal.getGroupKeyVersion(9), 3);
-      expect(await signal.getGroupKey(9), _key(3));
+      // 导入不改指针；发送时不看指针，用列表里的最高版本
+      expect(jsonDecode(keys.get(_curKey(uid, 9)) as String)['version'], 3);
+      expect(await signal.getGroupKeyVersion(9), 5);
+      expect(await signal.getGroupKey(9), _key(5));
       expect(await signal.getAllGroupKeys(9), [_key(3), _key(5), _key(11)]);
       expect(await signal.getGroupKeyVersion(10), 2);
       expect(await signal.getGroupKey(10), _key(12));
