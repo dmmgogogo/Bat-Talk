@@ -99,22 +99,26 @@ void main() {
     addTearDown(service.dispose);
   });
 
-  Future<_Row> sealed(int version, SyncedIdentityRecords records) async => (
+  Future<_Row> sealed(int version, SyncedIdentityRecords records,
+          {Set<int> owned = const {}}) async =>
+      (
         version: version,
         identityFp: me.fp,
         blob: await encryptIdentityRecords(
-            records: records,
+            data: (contacts: records, ownedGroups: owned),
             privateKey: priv,
             userId: uid,
             version: version,
             identityFingerprint: me.fp),
       );
-  Future<SyncedIdentityRecords> onServer() => decryptIdentityRecords(
+  Future<SyncedIdentityData> onServerData() => decryptIdentityRecords(
       blob: server.row.blob,
       privateKey: priv,
       userId: uid,
       version: server.row.version,
       identityFingerprint: me.fp);
+  Future<SyncedIdentityRecords> onServer() async =>
+      (await onServerData()).contacts;
   SyncedIdentityRecord rec(Person p,
           {List<Person> history = const [],
           bool verified = false,
@@ -234,6 +238,42 @@ void main() {
     expect(contacts.stateOf(bobId).conflictsWithOtherDevice, isFalse);
   });
 
+  test('冲突时保留本机的：清冲突、恢复发送并上传；拒绝过的那把再出现要确认', () async {
+    await contacts.refresh(bobId);
+    server.row = await sealed(3, {bobId: rec(mallory)});
+    await service.sync();
+    await contacts.keepCurrentKey(bobId,
+        shownKey: bob.key, rejectedKey: mallory.key);
+    await settle();
+    expect((await onServer())[bobId], rec(bob, history: [mallory], gen: 1));
+    expect((await contacts.sessionForSending(bobId)).contactKey, bob.key);
+    source.current[bobId] = mallory.key.base64;
+    await expectLater(contacts.sessionForSending(bobId),
+        throwsA(isA<IdentityKeyChangedException>()));
+  });
+
+  test('自己的群：取并集，本机新记下的触发上传，采用别的设备的不再上传', () async {
+    await signal.markOwnGroup(9);
+    server.row = await sealed(1, {bobId: rec(bob)}, owned: {5});
+    await service.sync();
+    expect(signal.isOwnGroup(5), isTrue);
+    expect((await onServerData()).ownedGroups, {5, 9});
+    expect(server.uploads, [2]);
+    await settle();
+    expect(server.uploads, [2]);
+
+    await signal.markOwnGroup(3);
+    await signal.markOwnGroup(3);
+    await settle();
+    expect(server.uploads, [2, 3]);
+    expect((await onServerData()).ownedGroups, {3, 5, 9});
+    // 远端少了也不删本机的，数据异常时照样带上
+    server.row = await sealed(1, {});
+    await service.sync();
+    expect(signal.ownGroups, {3, 5, 9});
+    expect((await onServerData()).ownedGroups, {3, 5, 9});
+  });
+
   test('读不出来的本机记录：不动它，远端那条保留，其他照常', () async {
     await keys.put(recordKey(uid, bobId), 'broken');
     await contacts.refresh(carolId);
@@ -342,11 +382,13 @@ void main() {
   test('授权载荷：导出再导入，新设备以它为起点，能发现服务器给旧版本', () async {
     await contacts.refresh(bobId);
     await contacts.markVerified(bobId, verifiedKey: bob.key);
+    await signal.markOwnGroup(12);
     await service.sync();
     await contacts.refresh(carolId);
     await service.sync();
     final json = (await service.exportRecords()).toJson();
     expect(json['ikr_version'], 2);
+    expect(json['owned_groups'], [12]);
     expect(json['ikr_hash'], identityBlobHash(server.row.blob));
     service.dispose();
 
@@ -360,6 +402,7 @@ void main() {
     await service.importRecords(data, userId: uid);
     expect(contacts.stateOf(bobId).status, ContactKeyStatus.verified);
     expect(contacts.hasRecord(carolId), isTrue);
+    expect(signal.ownGroups, {12});
     expect(seen(), 2);
     server.row = await sealed(1, {bobId: rec(mallory)});
     await service.sync();
@@ -372,6 +415,7 @@ void main() {
       {'ikr_hash': ''},
       {'ikr_hash': 'X' * 64},
       {'identity_records': null},
+      {'owned_groups': 1},
     ]) {
       expect(() => IdentityRecordsExport.fromJson({...json, ...bad}),
           throwsA(isA<E2eeMalformedException>()),

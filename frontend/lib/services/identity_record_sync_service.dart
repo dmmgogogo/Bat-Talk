@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show mapEquals, visibleForTesting;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals, visibleForTesting;
 import 'package:hive/hive.dart';
 
 import '../config/app_config.dart';
@@ -12,6 +12,7 @@ import '../utils/debug_log_buffer.dart';
 import '../utils/dialogs.dart';
 import 'device_identity.dart';
 import 'e2ee/e2ee_exceptions.dart';
+import 'e2ee/identity_key_record.dart';
 import 'e2ee/identity_record_sync_codec.dart';
 import 'key_service.dart';
 import 'signal_protocol_service.dart';
@@ -49,9 +50,12 @@ typedef _Identity = ({
   Uint8List privateKey
 });
 
-/// 扫码授权载荷里与公钥记录有关的三个字段（规格 6.3），键名见 [toJson]。
+/// 扫码授权载荷里与公钥记录有关的四个字段（规格 6.3），键名见 [toJson]。
 class IdentityRecordsExport {
   final SyncedIdentityRecords records;
+
+  /// 自己创建的群。
+  final Set<int> ownedGroups;
 
   /// 本机见过的最高版本，没有时为 0。
   final int version;
@@ -59,11 +63,16 @@ class IdentityRecordsExport {
   /// 该版本 `blob` 的 SHA-256，没有时为空串。
   final String hash;
 
-  const IdentityRecordsExport(
-      {required this.records, required this.version, required this.hash});
+  const IdentityRecordsExport({
+    required this.records,
+    required this.ownedGroups,
+    required this.version,
+    required this.hash,
+  });
 
   Map<String, Object?> toJson() => {
         'identity_records': identityRecordsToJson(records),
+        'owned_groups': ownedGroupsToJson(ownedGroups),
         'ikr_version': version,
         'ikr_hash': hash,
       };
@@ -80,6 +89,7 @@ class IdentityRecordsExport {
     }
     return IdentityRecordsExport(
       records: identityRecordsFromJson(payload['identity_records']),
+      ownedGroups: ownedGroupsFromJson(payload['owned_groups']),
       version: version,
       hash: hash,
     );
@@ -120,7 +130,7 @@ class IdentityRecordSyncService {
 
   final _signal = SignalProtocolService();
   final _logger = createLogger();
-  StreamSubscription<void>? _localChanges;
+  List<StreamSubscription<void>>? _localChanges;
   Timer? _uploadTimer;
   Future<void>? _running;
   bool _again = false;
@@ -142,17 +152,24 @@ class IdentityRecordSyncService {
 
   void _attach() {
     if (_localChanges != null) return;
-    _localChanges = _signal.contactKeys.localChanges.listen((_) {
+    void scheduleUpload(void _) {
       _uploadTimer?.cancel();
       _uploadTimer = Timer(_uploadDelay, sync);
-    });
+    }
+
+    _localChanges = [
+      _signal.contactKeys.localChanges.listen(scheduleUpload),
+      _signal.ownGroupChanges.listen(scheduleUpload),
+    ];
     _signal.contactKeys.beforeFirstRecord = _beforeFirstRecord;
   }
 
   @visibleForTesting
   void dispose() {
     _uploadTimer?.cancel();
-    _localChanges?.cancel();
+    for (final sub in _localChanges ?? const <StreamSubscription<void>>[]) {
+      sub.cancel();
+    }
     _localChanges = null;
     _signal.contactKeys.beforeFirstRecord = null;
   }
@@ -192,24 +209,34 @@ class IdentityRecordSyncService {
       final remote = await _network.fetch();
       _requireSame(me);
       final seen = _seenVersion(me);
-      final SyncedIdentityRecords upload;
+      final SyncedIdentityData upload;
       final accepted = await _open(me, remote);
       if (accepted != null) {
         if (remote.version > 0) {
           await _saveSeen(me, remote.version, identityBlobHash(remote.blob));
         }
-        upload = await _signal.contactKeys
-            .mergeRemoteRecords(accepted, asUserId: me.userId);
-        if (mapEquals(upload, accepted)) return;
+        final contacts = await _signal.contactKeys
+            .mergeRemoteRecords(accepted.contacts, asUserId: me.userId);
+        _requireSame(me);
+        await _signal.adoptOwnGroups(accepted.ownedGroups);
+        _requireSame(me);
+        upload = (contacts: contacts, ownedGroups: _signal.ownGroups);
+        if (mapEquals(contacts, accepted.contacts) &&
+            setEquals(upload.ownedGroups, accepted.ownedGroups)) {
+          return;
+        }
       } else {
         _logger.e('服务器返回的公钥记录异常: version=${remote.version}, seen=$seen');
         if (!reported) _onServerDataInvalid();
         reported = true;
-        upload = _signal.contactKeys.uploadableRecords();
+        upload = (
+          contacts: _signal.contactKeys.uploadableRecords(),
+          ownedGroups: _signal.ownGroups,
+        );
       }
       final version = (seen > remote.version ? seen : remote.version) + 1;
       final blob = await encryptIdentityRecords(
-        records: upload,
+        data: upload,
         privateKey: me.privateKey,
         userId: me.userId,
         version: version,
@@ -235,11 +262,13 @@ class IdentityRecordSyncService {
   }
 
   /// 防回滚检查（规格 5.5）和解密。任何一项不通过返回 null。
-  Future<SyncedIdentityRecords?> _open(_Identity me,
+  Future<SyncedIdentityData?> _open(_Identity me,
       ({int version, String identityFp, String blob}) remote) async {
     final seen = _seenVersion(me);
     if (remote.version < seen) return null;
-    if (remote.version == 0) return {};
+    if (remote.version == 0) {
+      return (contacts: <int, SyncedIdentityRecord>{}, ownedGroups: <int>{});
+    }
     try {
       if (remote.identityFp != me.fingerprint ||
           (remote.version == seen &&
@@ -268,6 +297,7 @@ class IdentityRecordSyncService {
     if (me == null) throw StateError('当前不能导出公钥记录');
     return IdentityRecordsExport(
       records: _signal.contactKeys.exportRecords(),
+      ownedGroups: _signal.ownGroups,
       version: _seenVersion(me),
       hash: _seenHash(me),
     );
@@ -286,6 +316,10 @@ class IdentityRecordSyncService {
     if (fingerprint == null) throw NoIdentityKeyException(userId: userId);
     await _signal.contactKeys
         .mergeRemoteRecords(data.records, asUserId: userId);
+    if (_signal.currentUserId != userId) {
+      throw const IdentityAccountChangedException();
+    }
+    await _signal.adoptOwnGroups(data.ownedGroups);
     final seen = box.get(_seenKey(prefix, fingerprint)) as int? ?? 0;
     if (data.version > seen) {
       await box.putAll({

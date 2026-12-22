@@ -62,6 +62,7 @@ void main() {
       '${p}group_keys_7':
           '[${groupKeyJson(1, group1)},${groupKeyJson(2, group2)}]',
       '${p}group_key_7': groupKeyJson(2, group2),
+      '${p}gk_owner_7': true,
       '${p}ikr_seen_${me.fp}': 5,
       '${p}ikr_hash_${me.fp}': 'ab' * 32,
     });
@@ -161,6 +162,7 @@ void main() {
         [(7, 1, 11), (7, 2, 12)]);
     expect(jsonDecode(keys.get('${p}group_key_7') as String)['version'], 2);
     expect(signal.contactKeys.hasRecord(900), isTrue);
+    expect(signal.ownGroups, {7});
     expect(keys.get('${p}ikr_seen_${me.fp}'), 5);
     expect(keys.get('${p}ikr_hash_${me.fp}'), 'ab' * 32);
 

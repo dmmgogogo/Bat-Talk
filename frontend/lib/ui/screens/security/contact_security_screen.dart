@@ -29,7 +29,17 @@ class _Shown {
   final SafetyParty? contact;
   final String? digits;
 
-  const _Shown(this.state, {this.key, this.me, this.contact, this.digits});
+  /// 与另一台设备冲突时，本机当前钥和它的安全码；[key] 是另一台设备的那把。
+  final IdentityPublicKey? localKey;
+  final String? localDigits;
+
+  const _Shown(this.state,
+      {this.key,
+      this.me,
+      this.contact,
+      this.digits,
+      this.localKey,
+      this.localDigits});
 }
 
 /// 联系人的安全码：60 位数字、二维码、扫码比对、标记已验证，以及公钥变更的确认。
@@ -125,12 +135,22 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
             userId: _signal.currentUserId!, publicKey: myKey.bytes);
         final contact =
             SafetyParty(userId: widget.contactId, publicKey: key.bytes);
+        final localKey =
+            state.conflictsWithOtherDevice ? state.record!.current : null;
         shown = _Shown(
           state,
           key: key,
           me: me,
           contact: contact,
           digits: await compute(_computeDigits, (me, contact)),
+          localKey: localKey,
+          localDigits: localKey == null
+              ? null
+              : await compute(_computeDigits, (
+                  me,
+                  SafetyParty(
+                      userId: widget.contactId, publicKey: localKey.bytes)
+                )),
         );
       } catch (_) {
         // 算不出安全码时只显示状态，不给确认和标记的按钮
@@ -190,6 +210,18 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
     await _run(
         () => _keys.confirmChange(widget.contactId, shownKey: shownKey),
         _text.t('safety_confirmed'));
+  }
+
+  Future<void> _keepLocal(
+      IdentityPublicKey localKey, IdentityPublicKey rejectedKey) async {
+    if (!await _ask(
+        _text.t('md_record_keep_local'), _named('md_record_keep_local_body'))) {
+      return;
+    }
+    await _run(
+        () => _keys.keepCurrentKey(widget.contactId,
+            shownKey: localKey, rejectedKey: rejectedKey),
+        _text.t('md_record_kept'));
   }
 
   Future<void> _markVerified(IdentityPublicKey shownKey) async {
@@ -350,12 +382,19 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
             ),
           ),
       ],
+      if (shown.localKey != null) ...[
+        const SizedBox(height: 10),
+        Text(_named('md_record_conflict_choose'), style: hint),
+      ],
       if (_offline && key != null) ...[
         const SizedBox(height: 10),
         Text(text.t('safety_offline'), style: hint),
       ],
       if (digits != null) ...[
         const SizedBox(height: 18),
+        if (shown.localKey != null)
+          Text(text.t('md_record_other_key'),
+              textAlign: TextAlign.center, style: theme.textTheme.titleSmall),
         _SafetyDigits(digits),
       ],
       const SizedBox(height: 18),
@@ -372,8 +411,24 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
             if (digits != null)
               FilledButton(
                 onPressed: _busy ? null : () => _confirmChange(key!),
-                child: Text(text.t('safety_confirm_change')),
+                child: Text(text.t(shown.localKey != null
+                    ? 'md_record_use_other'
+                    : 'safety_confirm_change')),
               ),
+            if (shown.localDigits != null) ...[
+              const SizedBox(height: 28),
+              Text(text.t('md_record_local_key'),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleSmall),
+              _SafetyDigits(shown.localDigits!),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: _busy
+                    ? null
+                    : () => _keepLocal(shown.localKey!, key!),
+                child: Text(text.t('md_record_keep_local')),
+              ),
+            ],
           ],
         ContactKeyStatus.unreadable => [
             FilledButton(

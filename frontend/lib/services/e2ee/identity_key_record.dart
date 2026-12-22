@@ -306,6 +306,33 @@ IdentityKeyRecord confirmIdentityKeyChange(
   );
 }
 
+/// 与另一台设备冲突时，用户决定保留本机的当前钥。[shownKey] 是界面上显示的当前钥，
+/// [rejectedKey] 是另一台设备的那把，有一把对不上就抛 [IdentityKeyMismatchException]。
+///
+/// 另一把进 history、gen 加一：合并时按继承关系，两台设备都会采用本机这把。
+/// 不改变是否已验证。
+IdentityKeyRecord keepCurrentIdentityKey(
+  IdentityKeyRecord record, {
+  required IdentityPublicKey shownKey,
+  required IdentityPublicKey rejectedKey,
+}) {
+  if (record.current != shownKey ||
+      record.syncConflict != rejectedKey ||
+      record.pending != rejectedKey) {
+    throw const IdentityKeyMismatchException('要保留的公钥已经变化');
+  }
+  return IdentityKeyRecord._(
+    current: record.current,
+    history: [
+      for (final key in record.history)
+        if (key != rejectedKey) key,
+      rejectedKey,
+    ],
+    verifiedKey: record._verifiedKey,
+    gen: record.gen + 1,
+  );
+}
+
 /// 标记已验证。[verifiedKey] 是核对安全码时用的那把公钥，必须等于当前钥，
 /// 且没有未确认的变更，否则抛 [IdentityKeyMismatchException]。
 /// 同时清除 changeSeen：核对过的就是当前钥，之前的变更提示不再需要。

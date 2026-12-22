@@ -242,7 +242,7 @@ class PairingPayload {
   final Uint8List publicKey;
   final List<MigrationGroup> groups;
 
-  /// `identity_records`、`ikr_version`、`ikr_hash`，由 IdentityRecordsExport 解析。
+  /// `identity_records`、`owned_groups`、`ikr_version`、`ikr_hash`，由 IdentityRecordsExport 解析。
   final Map<String, dynamic> records;
 
   const PairingPayload({
@@ -253,7 +253,12 @@ class PairingPayload {
     required this.records,
   });
 
-  static const _recordFields = ['identity_records', 'ikr_version', 'ikr_hash'];
+  static const _recordFields = [
+    'identity_records',
+    'owned_groups',
+    'ikr_version',
+    'ikr_hash',
+  ];
 
   String get fingerprint => identityKeyFingerprint(publicKey);
 

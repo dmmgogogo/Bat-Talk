@@ -21,9 +21,10 @@ contacts = {
     '7': {'current': b64(k1), 'history': [], 'verified': False, 'gen': 0},
     '1002': {'current': b64(k3), 'history': [b64(k1), b64(k2)], 'verified': True, 'gen': 2},
 }
+owned = [5, 70000]
 key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=s('BT-IKR-v1') + u64(UID)).derive(priv)
 aad = s('BT-IKR-v1') + u64(UID) + u64(VERSION) + s(FP)
-raw = compact({'v': 1, 'iv': b64(iv), 'ct': b64(AESGCM(key).encrypt(iv, compact({'contacts': contacts}), aad))})
-json.dump(dict(uid=UID, version=VERSION, priv=b64(priv), fp=FP, iv=b64(iv), contacts=contacts,
+raw = compact({'v': 1, 'iv': b64(iv), 'ct': b64(AESGCM(key).encrypt(iv, compact({'contacts': contacts, 'owned_groups': owned}), aad))})
+json.dump(dict(uid=UID, version=VERSION, priv=b64(priv), fp=FP, iv=b64(iv), contacts=contacts, owned_groups=owned,
                blob=b64(raw), hash=hashlib.sha256(raw).hexdigest()),
           open(sys.argv[1], 'w'), ensure_ascii=False, indent=1)

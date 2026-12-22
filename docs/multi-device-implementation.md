@@ -419,7 +419,7 @@ CREATE TABLE IF NOT EXISTS identity_record_sync (
 - 密钥：`HKDF-SHA256(身份私钥 32 字节, info = "BT-IKR-v1" | uid(8))`。
 - `blob` 是 Base64 的 `{"v":1,"iv","ct"}`，AES-256-GCM，`iv` 12 字节随机。
 - 附加认证数据：`"BT-IKR-v1" | uid(8) | version(8) | identity_fp`。版本号在认证范围内，服务器不能把旧密文标成新版本。
-- 明文：`{"contacts":{"<uid>":{"current":"<公钥>","history":["<公钥>"],"verified":true,"gen":0}}}`。`gen` 是这个联系人已确认的换钥次数；`verified` 绑定 `current`。`pending` 是本机状态，不同步。
+- 明文：`{"contacts":{"<uid>":{"current":"<公钥>","history":["<公钥>"],"verified":true,"gen":0}},"owned_groups":[1]}`。`owned_groups` 是自己创建的群的 id，升序去重，缺失按空处理。`gen` 是这个联系人已确认的换钥次数；`verified` 绑定 `current`。`pending` 是本机状态，不同步。
 - 记录在 `contact_key_service.dart` 和 `e2ee/identity_key_record.dart`，`gen` 是本批新加的字段：用户确认换钥时加 1，已有的记录记 0。
 
 ### 5.3 合并规则
@@ -438,6 +438,8 @@ CREATE TABLE IF NOT EXISTS identity_record_sync (
 - **冲突**：本机 `current` 不变，把 R 的 `current` 写入 `pending`，停止向该联系人发送和分发，提示「你的另一台设备记录了不同的密钥」，走批一规格 1.3 的确认流程。
 - 合并后 `current` 等于本机的 `pending` 时，清掉 `pending`（另一台设备已经替用户确认过了）。
 - 处于冲突的联系人，上传时原样保留远端那一条，也不参与「是否与远端不同」的比较。否则两台设备会轮流用自己的记录覆盖对方。用户确认后 `gen` 加 1，按正常规则上传。
+- 冲突时用户也可以保留本机的 `current`：R 的 `current` 进 `history`，`gen` 加 1，`verified` 不变，清掉 `pending`，按正常规则上传。界面同时列出两把钥的安全码，让用户核对后选。
+- **自己的群**（`owned_groups`）取并集，只增不减（群主不能转让），另一台设备据此写本机标记 `gk_owner_<gid>`。有标记的群一律按群主的规则接收群密钥，不听服务器的。标记的来源：本机建群时；服务器说我是群主、并且自包已验证能解开或刚由本机上传时（存量群）；其他设备同步或授权载荷带来时。
 - 合并结果与远端不同才上传，上传的版本号取 `max(本机见过的最高版本, 远端版本) + 1`。返回冲突就重新拉取、合并、再传，最多 3 次。
 
 ### 5.4 时机
@@ -531,9 +533,11 @@ waiting ──payload──▶ delivered ──received──▶ acknowledged �
  "identity":{"priv":"<32 字节>","pub":"<32 字节>"},
  "group_keys":[{"gid":1,"kv":1,"key":"<32 字节>"}],
  "identity_records":{"<uid>":{"current":"","history":[],"verified":false,"gen":0}},
+ "owned_groups":[1],
  "ikr_version":0,"ikr_hash":"<十六进制，没有时为空串>"}
 ```
 
+- `owned_groups` 与 5.2 的相同，缺失按空处理。
 - 群密钥带本机全部群、全部版本。不带归档的旧身份钥。
 - 大小估算：200 个群加 500 个联系人约 100KB，上限 1MB。
 

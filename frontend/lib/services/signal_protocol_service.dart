@@ -1066,15 +1066,40 @@ class SignalProtocolService {
   Future<int> getGroupKeyVersion(int groupId) async =>
       (await currentGroupKey(groupId))?.version ?? 0;
 
-  String _ownGroupKey(int groupId) => '${_keyPrefix}gk_owner_$groupId';
+  String get _ownGroupPrefix => '${_keyPrefix}gk_owner_';
 
-  /// 这个群是不是在本机创建的。群主不能转让，所以一直有效；不依赖服务器。
+  final _ownGroupChanges = StreamController<void>.broadcast();
+
+  /// 本机新记下了一个自己的群，要同步给其他设备。
+  Stream<void> get ownGroupChanges => _ownGroupChanges.stream;
+
+  /// 这个群是不是自己的。群主不能转让，所以一直有效；记下之后不再听服务器的。
   bool isOwnGroup(int groupId) =>
-      Hive.box(AppConfig.keysBox).get(_ownGroupKey(groupId)) == true;
+      Hive.box(AppConfig.keysBox).get('$_ownGroupPrefix$groupId') == true;
 
-  /// 本机建群成功后调用。
-  Future<void> markOwnGroup(int groupId) =>
-      Hive.box(AppConfig.keysBox).put(_ownGroupKey(groupId), true);
+  /// 全部记为自己的群。
+  Set<int> get ownGroups {
+    final prefix = _ownGroupPrefix;
+    return {
+      for (final key in Hive.box(AppConfig.keysBox).keys)
+        if (key is String && key.startsWith(prefix))
+          if (int.tryParse(key.substring(prefix.length)) case final id?) id,
+    };
+  }
+
+  /// 本机建群成功，或服务器说我是群主、而且自包解得开时调用。
+  Future<void> markOwnGroup(int groupId) async {
+    if (isOwnGroup(groupId)) return;
+    await Hive.box(AppConfig.keysBox).put('$_ownGroupPrefix$groupId', true);
+    _ownGroupChanges.add(null);
+  }
+
+  /// 采用自己的其他设备记下的群。只增不减。
+  Future<void> adoptOwnGroups(Set<int> groupIds) =>
+      Hive.box(AppConfig.keysBox).putAll({
+        for (final id in groupIds)
+          if (!isOwnGroup(id)) '$_ownGroupPrefix$id': true,
+      });
 
   /// 删除群密钥（退群时调用）
   Future<void> deleteGroupKey(int groupId) async {

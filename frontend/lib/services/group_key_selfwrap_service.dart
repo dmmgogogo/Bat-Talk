@@ -89,6 +89,7 @@ class GroupKeySelfWrapService {
         final known = pending.contains(id);
         if (!known &&
             _box.get(_doneKey(me.prefix, me.fingerprint, id)) == true) {
+          if (_identity() == me) await _signal.markOwnGroup(id);
           continue;
         }
         if (_identity() != me) return;
@@ -148,7 +149,9 @@ class GroupKeySelfWrapService {
     await _markDone(me, groupId);
   }
 
+  /// 自包已在服务器上，而且这个群是本机建的、或服务器说我是群主：记为自己的群。
   Future<void> _markDone(_Identity me, int groupId) async {
+    if (_identity() == me) await _signal.markOwnGroup(groupId);
     await _box.put(_doneKey(me.prefix, me.fingerprint, groupId), true);
     await _box.delete('${_pendingPrefix(me.prefix)}$groupId');
   }

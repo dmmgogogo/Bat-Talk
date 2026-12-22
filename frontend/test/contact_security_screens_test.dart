@@ -204,28 +204,43 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('另一台设备记录了不同的密钥：说明原因，核对的是那一把，确认后生效',
-      (tester) async {
-    await prepare(tester);
-    await tester.runAsync(() async {
-      await contacts.refresh(bobId);
-      await contacts.mergeRemoteRecords(
-          {bobId: SyncedIdentityRecord(current: mallory.key)},
-          asUserId: uid);
+  for (final keepLocal in [true, false]) {
+    testWidgets('另一台设备记录了不同的密钥：列出两把，选${keepLocal ? '保留本机' : '另一台设备'}的，一次生效',
+        (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await contacts.mergeRemoteRecords(
+            {bobId: SyncedIdentityRecord(current: mallory.key)},
+            asUserId: uid);
+      });
+      // 三种语言都放得下；服务器给的仍是本机当前钥，打开页面时核对一次也不解除
+      for (final language in [AppLanguage.en, AppLanguage.ja, AppLanguage.zh]) {
+        await tester
+            .runAsync(() => settings.put('app_language', language.code));
+        await show(tester,
+            const ContactSecurityScreen(contactId: bobId, contactName: 'Bob'));
+        expect(tester.takeException(), isNull);
+        expect(find.text(AppText(language).t('md_record_conflict')),
+            findsOneWidget);
+      }
+      expectDigits(mallory);
+      expectDigits(bob);
+      final button = find.text(
+          t.t(keepLocal ? 'md_record_keep_local' : 'md_record_use_other'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await settle(tester);
+      expect(contacts.stateOf(bobId).blocked, isTrue, reason: '还没确认');
+      await tester.tap(find.text(t.t('confirm')));
+      await settle(tester);
+      final record = contacts.stateOf(bobId).record!;
+      expect(record.current, keepLocal ? bob.key : mallory.key);
+      expect((record.gen, record.pending), (1, null));
+      expect(find.text(t.t('md_record_conflict')), findsNothing);
+      await close(tester);
     });
-    // 服务器给的仍是本机当前钥，打开页面时核对一次也不解除
-    await show(tester,
-        const ContactSecurityScreen(contactId: bobId, contactName: 'Bob'));
-    expect(find.text(t.t('md_record_conflict')), findsOneWidget);
-    expectDigits(mallory);
-    await tester.tap(find.text(t.t('safety_confirm_change')));
-    await settle(tester);
-    await tester.tap(find.text(t.t('confirm')));
-    await settle(tester);
-    expect(contacts.stateOf(bobId).record!.current, mallory.key);
-    expect(find.text(t.t('md_record_conflict')), findsNothing);
-    await close(tester);
-  });
+  }
 
   testWidgets('查看期间待确认的公钥又变了：收起数字和按钮，点了重新核对才换', (tester) async {
     await prepare(tester);

@@ -521,6 +521,8 @@ void main() {
         expect(await signal.getGroupKey(_gid), groupKey);
         expect(contacts.hasRecord(uid), isFalse);
         expect(server.calls, 0);
+        // 解开了自包：以后服务器改口说我不是群主也没用
+        expect(signal.isOwnGroup(_gid), isTrue);
       });
     }
 
@@ -544,6 +546,22 @@ void main() {
       expect(await distributor.receive(_gid), GroupKeyReceipt.waiting);
       // 没有标记的群按普通成员的规则
       expect(await distributor.receive(_gid + 1), GroupKeyReceipt.ready);
+    });
+
+    test('另一台设备同步来的自己的群：没有密钥时服务器谎称我不是群主，也只认自包', () async {
+      await verifyBob();
+      await signal.adoptOwnGroups({_gid});
+      groups
+        ..ownerId = 1
+        ..myKey = await wrappedBy(bob);
+      expect(await distributor.receive(_gid), GroupKeyReceipt.waiting);
+      expect(await signal.getGroupKey(_gid), isNull);
+    });
+
+    test('服务器说我是群主、但自包解不开：不记为自己的群', () async {
+      groups.myKey = await wrappedBy(bob);
+      await distributor.receive(_gid);
+      expect(signal.ownGroups, isEmpty);
     });
 
     test('查不到谁是群主：不接受，也不按普通成员处理', () async {
@@ -594,9 +612,11 @@ void main() {
       groups.myKey = served(content: await own(Uint8List(32)));
       await selfWrap.run();
       expect((groups.uploads.length, mark(done(_gid))), (0, null));
+      expect(signal.ownGroups, isEmpty);
       groups.myKey = served(content: await own(groupKey));
       await selfWrap.run();
       expect((groups.uploads.length, mark(done(_gid))), (0, true));
+      expect(signal.ownGroups, {_gid});
     });
 
     test('不处理：不是群主、本机没有密钥、没有正式登录、只读', () async {
