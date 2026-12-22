@@ -16,7 +16,7 @@
                 <li><a href="/">首页</a></li>
                 <li><a href="/privacy" class="active">隐私</a></li>
                 <li><a href="/terms">条款</a></li>
-                <li><a href="#" class="nav-download" id="navDownloadBtn">下载</a></li>
+                <li><a href="https://chat.example.com/" class="nav-download">下载</a></li>
             </ul>
         </div>
     </nav>
@@ -134,61 +134,5 @@
             </div>
         </div>
     </footer>
-    <!-- Download Modal -->
-    <div class="modal-overlay" id="downloadModal">
-        <div class="modal-box">
-            <div class="modal-header">
-                <span class="modal-title">下载 Bat Talk</span>
-                <button class="modal-close" id="modalClose">&times;</button>
-            </div>
-            <div class="modal-body">
-                <a href="https://apps.apple.com/sg/app/bat-talk/id6758876134" target="_blank" class="modal-dl-item">
-                    <div class="modal-dl-icon modal-dl-icon-ios">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>
-                    </div>
-                    <div class="modal-dl-info">
-                        <div class="modal-dl-name">iOS 下载</div>
-                        <div class="modal-dl-desc">App Store · iPhone / iPad</div>
-                    </div>
-                    <svg class="modal-dl-arrow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M9 18l6-6-6-6"/></svg>
-                </a>
-                <a href="https://bat-talk.example.com/static/apk/app-release.apk" target="_blank" class="modal-dl-item">
-                    <div class="modal-dl-icon modal-dl-icon-android">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="28" height="28"><path d="M17.523 0.073l-1.5 2.6a6.99 6.99 0 0 0-3.023-.673 6.99 6.99 0 0 0-3.023.673l-1.5-2.6a.25.25 0 0 0-.433.25l1.47 2.547A7 7 0 0 0 5 9h14a7 7 0 0 0-4.514-6.177L15.956.323a.25.25 0 0 0-.433-.25zM9 6.5a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm6 0a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zM2 10a1 1 0 0 0-1 1v6a1 1 0 0 0 2 0v-6a1 1 0 0 0-1-1zm20 0a1 1 0 0 0-1 1v6a1 1 0 0 0 2 0v-6a1 1 0 0 0-1-1zM5 10v9.5A1.5 1.5 0 0 0 6.5 21H8v2a1 1 0 0 0 2 0v-2h4v2a1 1 0 0 0 2 0v-2h1.5A1.5 1.5 0 0 0 19 19.5V10H5z"/></svg>
-                    </div>
-                    <div class="modal-dl-info">
-                        <div class="modal-dl-name">Android 下载</div>
-                        <div class="modal-dl-desc">APK · 直接安装</div>
-                    </div>
-                    <svg class="modal-dl-arrow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M9 18l6-6-6-6"/></svg>
-                </a>
-            </div>
-        </div>
-    </div>
-
-    <script>
-        const btn = document.getElementById('navDownloadBtn');
-        const modal = document.getElementById('downloadModal');
-        const closeBtn = document.getElementById('modalClose');
-
-        btn.addEventListener('click', function(e) {
-            e.preventDefault();
-            modal.classList.add('modal-visible');
-        });
-
-        closeBtn.addEventListener('click', function() {
-            modal.classList.remove('modal-visible');
-        });
-
-        modal.addEventListener('click', function(e) {
-            if (e.target === modal) {
-                modal.classList.remove('modal-visible');
-            }
-        });
-
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') modal.classList.remove('modal-visible');
-        });
-    </script>
 </body>
 </html>

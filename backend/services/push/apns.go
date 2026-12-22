@@ -4,8 +4,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -103,6 +105,8 @@ func (s *APNsService) SendNotification(deviceToken, title, body string, data map
 	// 发送推送
 	res, err := s.client.Push(notification)
 	if err != nil {
+		// 网络错误的文本里带请求地址，地址末尾是完整的推送 token
+		err = errors.New(strings.ReplaceAll(err.Error(), deviceToken, "<token>"))
 		logs.Error("[APNs] 发送推送失败: %v", err)
 		return err
 	}
