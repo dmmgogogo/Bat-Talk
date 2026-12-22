@@ -19,7 +19,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       with: flutterViewController.registrar(forPlugin: "NonInteractiveSecureStorage"))
     NativeBridge.register(
       with: flutterViewController.registrar(forPlugin: "NativeBridge"))
-    SparkleUpdater.shared.start()
+    MainActor.assumeIsolated { SparkleUpdater.shared.start() }
 
     delegate = self
     restoreFrame()
