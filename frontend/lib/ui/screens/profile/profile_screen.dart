@@ -40,11 +40,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     with ProfileActions, SupportSheet {
   final AuthService _authService = AuthService();
 
+  /// 电脑上切到设置标签时把焦点放到列表上，按 Tab 就能走到各行；两栏的焦点范围是分开的，
+  /// 不这样做焦点会一直停在右栏。
+  final _listFocus = FocusNode(debugLabel: '设置列表', skipTraversal: true);
+  bool _wasVisible = false;
+
   @override
   void initState() {
     super.initState();
     Future.microtask(
         () => ref.read(userProfileProvider.notifier).loadProfile());
+  }
+
+  @override
+  void dispose() {
+    _listFocus.dispose();
+    super.dispose();
   }
 
   /// 没有密码的老账号进首页前会被要求先设，断网查不到时才会放进来；
@@ -65,6 +76,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   @override
   Widget build(BuildContext context) {
     final sidebar = DesktopNav.isWide(context);
+    // 首页的四个标签同时挂载，不在当前标签时不可见
+    final visible = Visibility.of(context);
+    if (sidebar && visible && !_wasVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _listFocus.requestFocus();
+      });
+    }
+    _wasVisible = visible;
     final list = ValueListenableBuilder<String?>(
       valueListenable: DesktopNav.settingsPage,
       builder: (context, page, _) => _buildList(sidebar ? page : null),
@@ -80,7 +99,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
         ),
-        body: SettingsSidebar(child: list),
+        body: SettingsSidebar(
+            child: Focus(focusNode: _listFocus, child: list)),
       );
     }
     return Scaffold(

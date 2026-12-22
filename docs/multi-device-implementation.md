@@ -208,7 +208,7 @@ ALTER TABLE devices ADD UNIQUE KEY uk_user_device_type (user_id, device_type);
 - 事务内：`session_version` 自增，`push_token` 置空，`is_active` 置 0，`identity_fp` 清空。提交后删会话版本缓存，给该设备的连接发 `device_removed` 再断开（Hub 的 `DisconnectDevice(userID, deviceID)`）。
 - 被移除的设备下一次请求得到 token 无效，走现有的登出流程。它重新登录后 `dv` 取新值，得到待授权 token：本机还有钥的（手机）自动走 1.5 的挑战转正，用户无感；没有钥的（桌面被移除时已清除）要扫码授权。移除不是拉黑。
 
-界面：「我的 → 登录设备」。
+界面：「设置 → 所有设备」。
 
 - 列表显示名称、类型、是否在线、最后活跃时间，本机标「本机」，`authorized` 为假的标「待授权」。
 - 移除前弹确认：「下线后这台设备需要重新登录。它已经保存的密钥和聊天记录无法远程清除。」
@@ -554,7 +554,7 @@ waiting ──payload──▶ delivered ──received──▶ acknowledged �
 
 ### 6.5 流程
 
-**O（「我的 → 登录设备 → 授权新设备」）**
+**O（「设置 → 所有设备 → 授权新设备」）**
 
 1. 页面先显示警告：「授权后，这台新设备可以永久读取你的消息，无法远程收回。不要扫描别人发给你的二维码。」确认后才打开扫码。只在这个页面里扫；系统相机扫到的内容不触发任何动作，不注册链接协议。
 2. 校验前缀、版本、长度，`uid` 等于本机账号。

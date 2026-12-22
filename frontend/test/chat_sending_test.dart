@@ -42,6 +42,7 @@ import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
+import 'package:bat_talk/ui/screens/profile/appearance_screen.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/desktop/chat_drop_region.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -1335,6 +1336,37 @@ void main() {
       await close(tester);
     });
   }
+
+  testWidgets('桌面开着设置子页面时，刚才那个会话来消息照计未读', (tester) async {
+    // 不在看的会话来消息会响提示音，测试环境没有播放器：一直不返回，由服务自己超时
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.ryanheise.just_audio.methods'),
+        (_) => Completer<Object?>().future);
+    await showDesktop(tester);
+    int unread() => container(tester)
+        .read(conversationsProvider)
+        .value!
+        .firstWhere((c) => c.contactUserId == _bob)
+        .unreadCount;
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    lifecycle(tester, [AppLifecycleState.resumed]);
+    await press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.comma);
+    await tester.tap(find.text(t.t('appearance_settings')));
+    await settle(tester);
+    expect(find.byType(AppearanceScreen), findsOneWidget);
+    expect(find.byType(ChatScreen), findsNothing);
+    expect(DesktopNav.current.value, isNull);
+    expect(WebSocketService().activeContactId, isNull);
+
+    messages.reads = 0;
+    private.add(received(1));
+    await pushFrom(tester, _bob, 1);
+    await tester.pump(const Duration(seconds: 3));
+    expect(unread(), 1);
+    expect(messages.reads, 0);
+    await close(tester);
+  });
 
   final back = find.byIcon(Icons.arrow_back_ios_new_rounded);
   bool composerFocused(WidgetTester tester) => tester

@@ -97,6 +97,9 @@ class ProfileUnavailable extends ConsumerWidget {
             data: (_) => Text(text.t('not_logged_in')),
             error: (error, _) => Column(children: [
               Text('${text.t('load_failed')}: ${errorText(error)}',
+                  // 下面还有整张设置列表，错误再长也不能把它挤出屏幕
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center),
               TextButton(
                 onPressed: () =>
