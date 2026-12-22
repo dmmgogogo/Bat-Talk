@@ -55,7 +55,7 @@ Future<void> logoutFromKeyGate(BuildContext context, WidgetRef ref) async {
   if (confirmed != true || !context.mounted) return;
 
   // 账号正在另一台手机上使用：不停用设备，否则停掉的是那台手机的推送
-  await AuthService().logout(deactivateDevice: false);
+  await AuthService().logout(deactivateDevice: false, wipeKeys: true);
   if (!context.mounted) return;
   ref.read(currentUserProvider.notifier).state = null;
   Navigator.of(context, rootNavigator: true)

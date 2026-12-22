@@ -1,9 +1,9 @@
 import 'package:dio/dio.dart';
-import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
+import 'local_store.dart';
 
 /// 上传身份公钥失败。[code] 是后端业务错误码，网络失败时为 null。
 class IdentityKeyUploadException implements Exception {
@@ -261,7 +261,7 @@ class KeyService {
     required int registrationId,
     required String deviceId,
   }) async {
-    final box = await Hive.openBox(AppConfig.keysBox);
+    final box = await LocalStore.openBox(AppConfig.keysBox);
     final prefix = 'u${userId}_';
     await box.put('${prefix}identity_key_pair', identityKeyPair);
     await box.put('${prefix}registration_id', registrationId);
@@ -271,7 +271,7 @@ class KeyService {
 
   /// 从本地获取密钥（按 userId 隔离）
   Future<Map<String, dynamic>?> getLocalKeys({required int userId}) async {
-    final box = await Hive.openBox(AppConfig.keysBox);
+    final box = await LocalStore.openBox(AppConfig.keysBox);
     final prefix = 'u${userId}_';
     final identityKeyPair = box.get('${prefix}identity_key_pair');
     final registrationId = box.get('${prefix}registration_id');

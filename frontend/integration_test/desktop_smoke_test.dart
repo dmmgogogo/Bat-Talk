@@ -18,6 +18,7 @@ import 'package:bat_talk/main.dart';
 import 'package:bat_talk/services/audio_service.dart';
 import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
+import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
@@ -57,13 +58,14 @@ void main() {
     debugPrint('冒烟输出目录: ${dir.path}');
     // 数据放临时目录，不动本机已登录的账号
     Hive.init('${dir.path}/hive');
+    await LocalStore.init();
     for (final box in [
       AppConfig.userBox,
       AppConfig.settingsBox,
       AppConfig.keysBox,
       AppConfig.sessionsBox,
     ]) {
-      await Hive.openBox(box);
+      await LocalStore.openBox(box);
     }
     await initializeDateFormatting('en_US', null);
 

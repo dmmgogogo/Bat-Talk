@@ -27,6 +27,7 @@ import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 import '../main.dart' show navigatorKey;
+import '../platform/desktop_caps.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import '../ui/screens/auth/identity_mismatch_screen.dart';
@@ -62,7 +63,7 @@ class AuthService {
     _logger.w('这台设备已被移除，退出登录');
     // 通话页会随路由一起关掉，不挂断的话麦克风还开着
     CallService().endForDeviceRemoval();
-    await logout(notifyServer: false);
+    await logout(notifyServer: false, wipeKeys: true);
     final navigator = navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) return;
     navigator.pushNamedAndRemoveUntil('/login', (route) => false);
@@ -207,8 +208,9 @@ class AuthService {
     return true;
   }
 
-  /// 能不能上报设备和推送：待授权的设备不上报。
+  /// 能不能上报设备和推送：待授权的设备不上报，桌面没有远程推送也不上报。
   bool get _canReportDevice =>
+      DesktopCaps.remotePush &&
       isLoggedIn() && !_loggingOut && AuthSession.isAuthorized;
 
   /// WebSocket 连上后比对身份钥指纹，发现在其他设备上重置过就打开说明页。
@@ -404,6 +406,7 @@ class AuthService {
   /// 验证口算答案并完成注册（仅 API + 存 token，重服务在后台执行）
   Future<User> verifySMS(String phoneNumber, int answer, String mathToken,
       String username, String password) async {
+    await _finishLastLogout();
     try {
       final response = await _apiService.post(
         '/auth/verify-sms',
@@ -438,6 +441,7 @@ class AuthService {
   /// 登录（仅 API + 存 token，重服务在后台执行）
   Future<User> login(String phoneNumber, int answer, String mathToken,
       String password) async {
+    await _finishLastLogout();
     try {
       final response = await _apiService.post(
         '/auth/login',
@@ -465,6 +469,16 @@ class AuthService {
     } on DioException catch (e) {
       _logger.e('登录失败', error: e);
       throw Exception(_handleError(e));
+    }
+  }
+
+  /// 桌面上次登出的清除必须在登录之前做完，见 [LocalContentCleaner.finishWipeEverything]。
+  Future<void> _finishLastLogout() async {
+    try {
+      await LocalContentCleaner.finishWipeEverything();
+    } catch (e) {
+      _logger.w('上次退出的清除没有完成，不能登录: $e');
+      throw Exception('上次退出时的数据还没有清除干净，请重启应用后再试');
     }
   }
 
@@ -514,8 +528,11 @@ class AuthService {
     try {
       final wsService = WebSocketService();
       await wsService.connect();
-      CallService().initialize();
-      IncomingCallManager().initialize(navigatorKey);
+      // 桌面不支持通话：不初始化就不会订阅来电信令，也不会弹出来电界面
+      if (DesktopCaps.calls) {
+        CallService().initialize();
+        IncomingCallManager().initialize(navigatorKey);
+      }
       _logger.i('WebSocket + 通话服务已初始化');
     } catch (e) {
       _logger.w('WebSocket 连接失败: $e');
@@ -529,8 +546,12 @@ class AuthService {
   /// 登出
   ///
   /// 本机的消息、图片、语音、附件等可读内容一并删掉，见 [LocalContentCleaner]。
-  /// 密钥按 userId 隔离存储（keysBox / sessionsBox），永不删除。
+  /// 密钥按 userId 隔离存储（keysBox / sessionsBox），手机上永不删除。
   /// 切换账号后重新登录会自动读取对应用户的密钥。
+  ///
+  /// [wipeKeys] 只对桌面有效（方案 3.3）：连同本机全部账号的密钥一起清除，之后要用手机
+  /// 重新授权。可能删掉最后一份密钥，界面上主动登出必须先用 `desktop_logout_confirm`
+  /// 让用户确认，再传 true；不传时密钥仍以密文留在本机。
   ///
   /// [notifyServer] 为 true 时先请求后端停用本设备（并清掉 push_token），再清本地数据。
   /// push_token 是设备级凭据：留在后端的话，本账号的推送会继续投到这台手机，
@@ -548,7 +569,9 @@ class AuthService {
   Future<void> logout({
     bool notifyServer = true,
     bool deactivateDevice = true,
+    bool wipeKeys = false,
   }) async {
+    final wipeEverything = wipeKeys && DesktopCaps.isDesktop;
     _loggingOut = true;
     // 下面的请求可能触发 token 失效处理，把 user_id 清掉，要先取出来
     final userId = getCurrentUserId();
@@ -564,6 +587,8 @@ class AuthService {
       _pendingPushToken = null;
       _pendingPushProvider = null;
       _pushReportRetry = 0;
+      // 在下面可能清掉登录态的请求之前记下，中途退出也能补做
+      if (wipeEverything) await LocalContentCleaner.markWipeEverything();
 
       // 通知后端的两件事都必须在清 Hive 之前发——token 一清就没法鉴权。
       // 两件事各自 try/catch：停用设备失败不能连带着让凭据作废不掉，反之亦然。
@@ -626,14 +651,18 @@ class AuthService {
       if (userId != null) _signalService.endSession(userId);
 
       // 登录态清掉之后再删：进行中的同步核对账号后会中止，不会把消息写回来。
-      // ⚠️ 不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
-      if (userId != null) {
-        await LocalContentCleaner.wipe(
-                MessageCacheService.accountPrefix(userId))
+      // ⚠️ 手机不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
+      final account =
+          userId == null ? null : MessageCacheService.accountPrefix(userId);
+      if (wipeEverything) {
+        await LocalContentCleaner.wipeEverything(account)
+            .timeout(_cleanTimeout, onTimeout: () {});
+      } else if (account != null) {
+        await LocalContentCleaner.wipe(account)
             .timeout(_cleanTimeout, onTimeout: () {});
       }
 
-      _logger.i('用户已登出（密钥按用户隔离保留）');
+      _logger.i(wipeEverything ? '用户已登出（本机密钥一并清除）' : '用户已登出（密钥按用户隔离保留）');
     } finally {
       // 必须复位，否则下次登录后 push token 一条都上报不出去
       _loggingOut = false;
@@ -651,6 +680,7 @@ class AuthService {
       if (response.data['code'] == 200) {
         // 删除成功，清除本地数据。
         // 服务端注销时已停用全部设备，不要再发停用请求（token 已失效，会触发 401 跳转）。
+        // 不清密钥：全部清除是整台电脑的，会连带删掉本机其他账号的
         await logout(notifyServer: false);
         _logger.i('账号已删除');
       } else {

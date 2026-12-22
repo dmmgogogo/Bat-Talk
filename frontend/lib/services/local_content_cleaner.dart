@@ -2,17 +2,23 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
-import 'package:flutter/material.dart' show PaintingBinding, ScaffoldMessenger;
+import 'package:emoji_picker_flutter/emoji_picker_flutter.dart'
+    show EmojiPickerUtils;
+import 'package:flutter/material.dart'
+    show GlobalKey, PaintingBinding, ScaffoldMessenger;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../config/app_config.dart';
 import '../main.dart' show navigatorKey;
+import '../platform/desktop_caps.dart';
 import '../ui/screens/chat/widgets/encrypted_image.dart';
 import '../utils/debug_log_buffer.dart';
 import 'chat_local_state.dart';
+import 'desktop_notifier.dart';
 import 'device_identity.dart';
+import 'local_store.dart';
 import 'message_cache_service.dart';
 import 'sync/sync_state_store.dart';
 
@@ -23,10 +29,15 @@ import 'sync/sync_state_store.dart';
 /// 清除历史的记录（删了的话，删过的消息重新登录后又会出现）。
 ///
 /// 图片、语音、附件缓存不分账号，会全部删掉；其他账号再看时重新下载。
+///
+/// 桌面主动登出、被其他设备移除时不用上面这种，用 [wipeEverything]：连密钥一起清。
 class LocalContentCleaner {
   LocalContentCleaner._();
 
   static const String _pendingKey = 'content_wipe_pending';
+
+  /// 桌面的全部清除还没做完。存在期间不能登录，见 [finishWipeEverything]。
+  static const String _everythingKey = 'full_wipe_pending';
   static final Logger _logger = createLogger();
 
   static int _epoch = 0;
@@ -54,6 +65,8 @@ class LocalContentCleaner {
   /// 登录 [account] 成功后、使用它的缓存之前调用：等进行中的清理结束，太久就中止它，
   /// 不与新会话重叠。上次没删干净的也不再补删，否则下次启动会删掉新的缓存。
   static Future<void> beginSession(String account) async {
+    // 登录请求之前已经清完。还留着就不能继续：之后补删会删掉这次拿到的密钥
+    if (_everythingPending) throw StateError('上次退出的清除还没有完成');
     await _running.timeout(waitLimit, onTimeout: _abort);
     await _unmark(account);
   }
@@ -75,22 +88,109 @@ class LocalContentCleaner {
   /// [account] 是账号前缀，见 [MessageCacheService.accountPrefix]。不抛异常。
   /// 没删干净的记下来，下次启动由 [resume] 再删。
   static Future<void> wipe(String account) {
-    _epoch++;
-    MessageCacheService.revoke(account);
-    // 发送失败的提示里有原文，不能留到登录页上
-    final context = navigatorKey.currentContext;
-    if (context != null) {
-      ScaffoldMessenger.maybeOf(context)?.clearMaterialBanners();
-    }
+    _leave(account);
     // 现在就记下，前面的清理卡住时也能在下次启动补删
     unawaited(_save(_pendingKey, {..._pending, account}.toList()));
     final run = _run;
     return _running = _running.then((_) => _wipe(account, () => run != _run));
   }
 
+  /// 退出时马上要做的：旧页面不能再写缓存，界面、通知里不留内容。
+  static void _leave(String? account) {
+    _epoch++;
+    if (account != null) MessageCacheService.revoke(account);
+    // 发送失败的提示里有原文，不能留到登录页上
+    final context = navigatorKey.currentContext;
+    if (context != null) {
+      ScaffoldMessenger.maybeOf(context)?.clearMaterialBanners();
+    }
+    if (DesktopCaps.isDesktop) unawaited(DesktopNotifier.instance.reset());
+  }
+
+  // ============= 桌面的全部清除 =============
+
+  static bool get _everythingPending =>
+      DesktopCaps.isDesktop &&
+      Hive.box(AppConfig.settingsBox).get(_everythingKey) == true;
+
+  /// 正在进行的全部清除。同一时刻只有一次，后来的等它：排队再清一次会删掉期间的新登录。
+  static Future<void>? _everything;
+
+  /// 决定要全部清除时、清登录态之前调用：之后任何时候退出，下次启动都会补做。
+  static Future<void> markWipeEverything() async {
+    if (!DesktopCaps.isDesktop) return;
+    try {
+      final settings = Hive.box(AppConfig.settingsBox);
+      await settings.put(_everythingKey, true);
+      await settings.flush();
+    } catch (e) {
+      _logger.w('保存清理记录失败: $e');
+    }
+  }
+
+  /// 桌面主动登出、被其他设备移除时调用，登录态已经清掉（方案 3.3）：删掉本机全部账号的
+  /// 密钥和内容，只留设置。不抛异常；没删干净的由下次启动或下次登录之前补做。
+  /// 手机不得调用。
+  static Future<void> wipeEverything(String? account) async {
+    _leave(account);
+    try {
+      await _startWipeEverything();
+    } catch (e) {
+      _logger.w('全部清除没有完成: $e');
+    }
+  }
+
+  /// 发登录请求之前调用：等全部清除做完，没做完就再做一次，仍不成就抛异常。
+  /// 不能登录之后再补：那时密钥可能是刚用手机授权拿回来的。
+  static Future<void> finishWipeEverything() async {
+    if (!DesktopCaps.isDesktop) return;
+    if (_everything == null && !_everythingPending) return;
+    await _startWipeEverything().timeout(waitLimit);
+  }
+
+  static Future<void> _startWipeEverything() => _everything ??=
+      _wipeEverything().whenComplete(() => _everything = null);
+
+  static Future<void> _wipeEverything() async {
+    await markWipeEverything();
+    // 按账号的清理会重新建出它要清的 box，先等它结束
+    await _running.timeout(waitLimit, onTimeout: _abort);
+    _clearImageMemory();
+    try {
+      await EmojiPickerUtils().clearRecentEmojis(key: GlobalKey());
+    } catch (e) {
+      _logger.w('清除最近使用的表情失败: $e');
+    }
+    await LocalStore.wipeAllExceptSettings();
+    final settings = Hive.box(AppConfig.settingsBox);
+    await settings.deleteAll([_everythingKey, _pendingKey]);
+    await settings.flush();
+  }
+
+  static Future<void> _resumeDesktop() async {
+    // 上次异常退出可能留下解密后的文件
+    try {
+      await deleteDecryptedFiles().timeout(waitLimit);
+    } catch (e) {
+      _logger.w('清理附件缓存失败: $e');
+    }
+    if (!_everythingPending) return;
+    if (AuthSession.token.isNotEmpty) {
+      // 清登录态之前就退出了，等于没有登出。登录着的账号的密钥不能在这里删
+      await Hive.box(AppConfig.settingsBox).delete(_everythingKey);
+      return;
+    }
+    try {
+      await _startWipeEverything().timeout(waitLimit);
+    } catch (e) {
+      _logger.w('补做全部清除没有完成: $e');
+    }
+  }
+
   /// 启动时、使用缓存之前调用：补做上次没完成的清理。
   /// 跳过登录着的账号：标记是上次退出时留下的，现在的缓存是重新登录后的。
   static Future<void> resume() async {
+    if (DesktopCaps.isDesktop) await _resumeDesktop();
     final userId = AuthSession.userId;
     if (userId != null) {
       await _unmark(MessageCacheService.accountPrefix(userId));
@@ -134,14 +234,18 @@ class LocalContentCleaner {
       await Hive.deleteBoxFromDisk(AppConfig.conversationsBox);
     });
     if (stopped()) return;
+    _clearImageMemory();
+    if (!kIsWeb) await step('附件缓存', () => _deleteFiles(stopped));
+    if (!failed && !stopped()) await _unmark(account);
+  }
+
+  static void _clearImageMemory() {
     EncryptedImage.clearMemory();
     try {
       PaintingBinding.instance.imageCache.clear();
     } catch (_) {
       // 界面还没有初始化，没有图片可清
     }
-    if (!kIsWeb) await step('附件缓存', () => _deleteFiles(stopped));
-    if (!failed && !stopped()) await _unmark(account);
   }
 
   /// 临时目录里的内容。本应用写的：图片、收到的语音、本机录音、打开过的附件。
@@ -162,6 +266,9 @@ class LocalContentCleaner {
 
   @visibleForTesting
   static bool? debugIsIOS;
+
+  /// 删掉解密后落在临时目录里的全部图片、语音、附件。有删不掉的，删完其余的再抛异常。
+  static Future<void> deleteDecryptedFiles() => _deleteFiles(() => false);
 
   static Future<void> _deleteFiles(bool Function() stopped) async {
     Object? error;

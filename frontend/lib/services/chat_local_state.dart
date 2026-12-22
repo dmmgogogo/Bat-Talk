@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 
+import 'local_store.dart';
 import 'message_cache_service.dart';
 
 /// 聊天的本机状态（置顶消息、「仅为我删除」的记录、会话置顶和归档）的键，带环境和账号前缀：
@@ -55,7 +56,7 @@ class ChatLocalState {
   /// 归当前账号；置顶消息里有明文，直接删。
   Future<Box> open() async {
     key('');
-    final box = await Hive.openBox(boxName);
+    final box = await LocalStore.openBox(boxName);
     try {
       final legacy = [
         for (final k in box.keys)

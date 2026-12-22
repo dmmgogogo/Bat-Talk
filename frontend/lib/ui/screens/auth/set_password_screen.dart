@@ -129,7 +129,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    await _authService.logout();
+    await _authService.logout(wipeKeys: true);
     if (!mounted) return;
     ref.read(currentUserProvider.notifier).state = null;
     Navigator.of(context, rootNavigator: true)

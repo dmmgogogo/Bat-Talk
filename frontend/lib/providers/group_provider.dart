@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive/hive.dart';
 import '../models/group_model.dart';
 import '../services/auth_service.dart';
 import '../services/group_service.dart';
+import '../services/local_store.dart';
 import '../services/message_cache_service.dart';
 import '../services/message_id_ledger.dart';
 import '../services/signal_protocol_service.dart';
@@ -147,7 +147,7 @@ class LocalGroupSetNotifier extends StateNotifier<Set<int>> {
     final key = _key;
     if (key == null) return;
     try {
-      final v = (await Hive.openBox(_box)).get(key);
+      final v = (await LocalStore.openBox(_box)).get(key);
       if (v is List && mounted && !_changed) {
         state = v.whereType<int>().toSet();
       }
@@ -165,7 +165,7 @@ class LocalGroupSetNotifier extends StateNotifier<Set<int>> {
     final key = _key;
     if (key == null) return;
     try {
-      await (await Hive.openBox(_box)).put(key, next.toList());
+      await (await LocalStore.openBox(_box)).put(key, next.toList());
     } catch (e) {
       debugPrint('保存本机群设置失败($_prefix): $e');
     }
@@ -379,7 +379,7 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
   Future<void> _loadClearedBefore() async {
     final key = _clearedKey;
     if (key == null) return;
-    final v = (await Hive.openBox(_localStateBox)).get(key);
+    final v = (await LocalStore.openBox(_localStateBox)).get(key);
     if (v is int && v > _clearedBefore) _clearedBefore = v;
   }
 
@@ -427,7 +427,7 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       if (serverChecked) return; // 服务端确认群里没有消息，没有可清的
       throw Exception('无法获取群消息，清除失败');
     }
-    final box = await Hive.openBox(_localStateBox);
+    final box = await LocalStore.openBox(_localStateBox);
     // 只升不降：别的实例刚写入的更大锚点不能被覆盖回去
     final stored = box.get(key);
     if (stored is int && stored > anchor) anchor = stored;
