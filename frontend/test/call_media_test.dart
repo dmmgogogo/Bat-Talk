@@ -14,12 +14,21 @@ class _Fake {
 }
 
 class FakeTrack extends _Fake implements MediaStreamTrack {
-  FakeTrack(this.log, this.id, {this.kind = 'video'});
+  FakeTrack(this.log, this.id, {this.kind = 'video', this.deviceId});
+  final String? deviceId;
+  Object? stopError;
   final List<String> log;
   @override
   final String id;
   @override
   final String kind;
+  @override
+  Map<String, dynamic> getSettings() => {'deviceId': deviceId};
+  @override
+  Future<void> stop() async {
+    log.add('stop $id');
+    if (stopError != null) throw stopError!;
+  }
 }
 
 class FakeStream extends _Fake implements MediaStream {
@@ -176,6 +185,62 @@ class FakePlatform extends CallMediaPlatform {
   final List<FakeRenderer> renderers = [];
   final List<FakeStream> created = [];
   Completer<void>? rendererGate;
+
+  bool desktop = false;
+  @override
+  bool get isDesktop => desktop;
+
+  final List<Map<String, dynamic>> constraints = [];
+  final List<FakeStream> captures = [];
+  Completer<void>? cameraGate;
+  Object? cameraError;
+  bool emptyCapture = false;
+  int get running =>
+      captures.where((s) => !log.contains('stop ${s.id}-track')).length;
+
+  @override
+  Future<MediaStream> getUserMedia(Map<String, dynamic> constraints) async {
+    this.constraints.add(constraints);
+    await cameraGate?.future;
+    if (cameraError != null) throw cameraError!;
+    final id = 'cam${captures.length + 1}';
+    log.add('open $id');
+    final video = constraints['video'] as Map;
+    final stream = FakeStream(log, id, [
+      if (!emptyCapture)
+        FakeTrack(log, '$id-track',
+            deviceId: video['deviceId'] as String? ?? 'default-cam'),
+    ]);
+    if (!emptyCapture) captures.add(stream);
+    return stream;
+  }
+
+  Future<bool> Function()? onSwitch;
+  @override
+  Future<bool> switchCamera(MediaStreamTrack track) {
+    log.add('switch ${track.id}');
+    return onSwitch!();
+  }
+
+  List<MediaDeviceInfo> devices = [];
+  @override
+  Future<List<MediaDeviceInfo>> enumerateDevices() async => devices;
+  Object? selectError;
+  @override
+  Future<void> selectAudioInput(String deviceId) async {
+    if (selectError != null) throw selectError!;
+    log.add('mic $deviceId');
+  }
+
+  @override
+  Future<void> selectAudioOutput(String deviceId) async =>
+      log.add('speaker $deviceId');
+  void Function()? deviceChanged;
+  @override
+  void Function() listenDeviceChanges(void Function() onChange) {
+    deviceChanged = onChange;
+    return () => deviceChanged = null;
+  }
 
   @override
   Future<MediaStream> createStream(String label) async {
@@ -489,6 +554,415 @@ void main() {
       await settle();
       expect(side.platform.renderers.single.disposed, isTrue);
       expect(side.media.remoteView.value, isNull);
+    });
+  });
+
+  group('摄像头', () {
+    test('通话中开关：对方先收到关闭，再卸轨，真的停止采集并释放', () async {
+      final side = await Side.readyCaller(intent: CallMedia.voice);
+      expect(await side.media.setCameraEnabled(true), CallCameraResult.ok);
+      expect(side.state.localCamera, CallCameraState.on);
+      expect(side.state.isVideoCall, isTrue);
+      expect(
+          side.media.localView.value!.srcObject, side.platform.captures.single);
+      expect(side.log, ['open cam1', 'replace cam1-track', 'send $camOn']);
+      side.log.clear();
+      expect(await side.media.setCameraEnabled(false), CallCameraResult.ok);
+      expect(side.log, [
+        'send $camOff',
+        'replace null',
+        'stop cam1-track',
+        'dispose cam1',
+      ]);
+      expect(side.state.localCamera, CallCameraState.off);
+      expect(side.media.localView.value, isNull);
+    });
+
+    test('反复开关三次，每次都重新采集，不留下没停的', () async {
+      final side = await Side.readyCaller();
+      for (var i = 0; i < 3; i++) {
+        await side.media.setCameraEnabled(true);
+        expect(side.platform.running, 1);
+        await side.media.setCameraEnabled(false);
+        expect(side.platform.running, 0);
+      }
+      expect(side.platform.captures, hasLength(3));
+      expect(side.platform.renderers, hasLength(1));
+    });
+
+    test('通知、卸轨、停轨出错，后面的步骤照样做', () async {
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      side.pc.created!.sendError = 'closed';
+      (side.platform.captures.single.tracks.single as FakeTrack).stopError =
+          'x';
+      await side.media.setCameraEnabled(false);
+      expect(side.log.reversed.take(3),
+          ['dispose cam1', 'stop cam1-track', 'replace null']);
+    });
+
+    test('主叫拨视频：接通前只预览不发，控制通道打开后自动发', () async {
+      final side = Side();
+      expect(await side.media.setCameraEnabled(true), CallCameraResult.ok);
+      expect(side.state.localCamera, CallCameraState.starting);
+      expect(side.media.localView.value, isNotNull);
+      await side.media.prepareOffer(side.pc);
+      side.media.peerAnswered(supportsVideo: true);
+      await settle();
+      expect(side.log.where((l) => l.startsWith('replace')), isEmpty);
+      side.pc.created!.open();
+      await settle();
+      expect(side.state.localCamera, CallCameraState.on);
+      expect(side.log.reversed.take(2), ['send $camOn', 'replace cam1-track']);
+      expect(side.platform.captures, hasLength(1));
+    });
+
+    test('对方不支持视频：停止预览，从来没有挂过轨', () async {
+      final side = Side();
+      await side.media.setCameraEnabled(true);
+      await side.media.prepareOffer(side.pc);
+      side.media.peerAnswered(supportsVideo: false);
+      side.pc.created!.open();
+      await settle();
+      expect(side.platform.running, 0);
+      expect(side.log.where((l) => l.startsWith('replace')), isEmpty);
+      expect(side.state.localCamera, CallCameraState.off);
+      expect(await side.media.setCameraEnabled(true),
+          CallCameraResult.unavailable);
+    });
+
+    test('不能开的时候不碰摄像头', () async {
+      final plain = Side(encrypted: false);
+      final voice = Side(intent: CallMedia.voice);
+      final callee = await Side.callee();
+      for (final side in [plain, voice, callee]) {
+        expect(await side.media.setCameraEnabled(true),
+            CallCameraResult.unavailable);
+        expect(side.platform.constraints, isEmpty);
+      }
+    });
+
+    test('被叫：接听后摄像头关着，对方开了也不会打开', () async {
+      final side = await Side.callee();
+      side.deliver().receive(camOn);
+      await settle();
+      expect(side.state.remoteCamera, isTrue);
+      expect(side.state.localCamera, CallCameraState.off);
+      expect(side.platform.constraints, isEmpty);
+    });
+
+    test('等权限框时关掉：马上返回，之后拿到的摄像头当场停掉', () async {
+      final side = await Side.readyCaller();
+      side.platform.cameraGate = Completer();
+      final opening = side.media.setCameraEnabled(true);
+      await settle();
+      expect(side.state.localCamera, CallCameraState.starting);
+      await side.media.setCameraEnabled(false);
+      expect(side.state.localCamera, CallCameraState.off);
+      side.platform.cameraGate!.complete();
+      expect(await opening, CallCameraResult.cancelled);
+      expect(side.log, ['open cam1', 'stop cam1-track', 'dispose cam1']);
+    });
+
+    test('等权限框时挂断：之后拿到的摄像头当场停掉', () async {
+      final side = await Side.readyCaller();
+      side.platform.cameraGate = Completer();
+      final opening = side.media.setCameraEnabled(true);
+      await settle();
+      await side.media.dispose();
+      side.platform.cameraGate!.complete();
+      expect(await opening, CallCameraResult.cancelled);
+      expect(side.platform.running, 0);
+      expect(side.media.localView.value, isNull);
+    });
+
+    test('换轨途中关掉：不通知打开，最后停在空轨', () async {
+      final side = await Side.readyCaller();
+      side.sender.replaceGate = Completer();
+      final opening = side.media.setCameraEnabled(true);
+      await settle();
+      final closing = side.media.setCameraEnabled(false);
+      await settle();
+      side.sender.replaceGate!.complete();
+      expect(await opening, CallCameraResult.cancelled);
+      await closing;
+      expect(side.log.where((l) => l.contains('"on":true')), isEmpty);
+      expect(
+          side.log.lastWhere((l) => l.startsWith('replace')), 'replace null');
+      expect(side.state.localCamera, CallCameraState.off);
+      expect(side.platform.running, 0);
+    });
+
+    test('关掉后马上再开：等关完才开，最后是开着的', () async {
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      side.log.clear();
+      final closing = side.media.setCameraEnabled(false);
+      final opening = side.media.setCameraEnabled(true);
+      await closing;
+      expect(await opening, CallCameraResult.ok);
+      expect(side.log, [
+        'send $camOff',
+        'replace null',
+        'stop cam1-track',
+        'dispose cam1',
+        'open cam2',
+        'replace cam2-track',
+        'send {"t":"cam","on":true,"n":3}',
+      ]);
+      expect(side.state.localCamera, CallCameraState.on);
+    });
+
+    test('连点两次打开只采集一次', () async {
+      final side = await Side.readyCaller();
+      final results = await Future.wait([
+        side.media.setCameraEnabled(true),
+        side.media.setCameraEnabled(true),
+      ]);
+      expect(results, [CallCameraResult.ok, CallCameraResult.ok]);
+      expect(side.platform.captures, hasLength(1));
+    });
+
+    test('权限被拒、没有摄像头、换轨失败', () async {
+      final side = await Side.readyCaller();
+      side.platform.cameraError =
+          'Unable to getUserMedia: DOMException, NotAllowedError';
+      expect(await side.media.setCameraEnabled(true),
+          CallCameraResult.permissionDenied);
+      side.platform.cameraError = 'OverconstrainedError';
+      expect(await side.media.setCameraEnabled(true), CallCameraResult.failed);
+      side.platform
+        ..cameraError = null
+        ..emptyCapture = true;
+      expect(await side.media.setCameraEnabled(true), CallCameraResult.failed);
+      expect(side.log.last, 'dispose cam1');
+      side.platform.emptyCapture = false;
+      side.sender.replaceError = 'x';
+      expect(await side.media.setCameraEnabled(true), CallCameraResult.failed);
+      expect(side.platform.running, 0);
+      expect(side.state.localCamera, CallCameraState.off);
+    });
+
+    test('拨视频时被拒：改拨语音', () async {
+      final side = Side()..platform.cameraError = 'NotAllowedError';
+      expect(await side.media.setCameraEnabled(true),
+          CallCameraResult.permissionDenied);
+      side.media.downgradeToVoice();
+      expect(side.state.intent, CallMedia.voice);
+      expect(side.state.isVideoCall, isFalse);
+    });
+
+    test('控制通道断开：停止采集', () async {
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      side.pc.created!.change(RTCDataChannelState.RTCDataChannelClosing);
+      await settle();
+      expect(side.platform.running, 0);
+      expect(side.log.contains('replace null'), isTrue);
+    });
+
+    test('挂断：停止采集并释放本机画面', () async {
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      await side.media.dispose();
+      expect(side.platform.running, 0);
+      expect(side.log.last, 'dispose cam1');
+      expect(side.platform.renderers.single.disposed, isTrue);
+      expect(side.media.localView.value, isNull);
+    });
+
+    test('采集参数：手机按前后，电脑不写前后', () async {
+      const size = {'minWidth': 640, 'minHeight': 480, 'minFrameRate': 24};
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      expect(side.platform.constraints.single, {
+        'audio': false,
+        'video': {'facingMode': 'user', 'mandatory': size},
+      });
+      final mac = await Side.readyCaller();
+      mac.platform.desktop = true;
+      await mac.media.setCameraEnabled(true);
+      expect(mac.platform.constraints.single, {
+        'audio': false,
+        'video': {'mandatory': size},
+      });
+    });
+
+    test('翻转：按插件返回的方向；失败不变；关着时下次生效；电脑不支持', () async {
+      final side = await Side.readyCaller();
+      await side.media.setCameraEnabled(true);
+      side.platform.onSwitch = () async => false;
+      expect(await side.media.switchCamera(), CallCameraResult.ok);
+      expect(side.state.cameraFacing, CallCameraFacing.back);
+      side.platform.onSwitch = () async => throw 'x';
+      expect(await side.media.switchCamera(), CallCameraResult.failed);
+      expect(side.state.cameraFacing, CallCameraFacing.back);
+      await side.media.setCameraEnabled(false);
+      await side.media.setCameraEnabled(true);
+      expect((side.platform.constraints.last['video'] as Map)['facingMode'],
+          'environment');
+      await side.media.setCameraEnabled(false);
+      expect(await side.media.switchCamera(), CallCameraResult.ok);
+      expect(side.state.cameraFacing, CallCameraFacing.front);
+      side.platform.desktop = true;
+      expect(await side.media.switchCamera(), CallCameraResult.unavailable);
+    });
+
+    test('翻转没有返回：5 秒后放弃，之后还能关', () {
+      fakeAsync((async) {
+        late Side side;
+        Side.readyCaller().then((s) => side = s);
+        async.flushMicrotasks();
+        side.media.setCameraEnabled(true);
+        async.flushMicrotasks();
+        side.platform.onSwitch = () => Completer<bool>().future;
+        CallCameraResult? result;
+        side.media.switchCamera().then((r) => result = r);
+        async.elapse(const Duration(seconds: 5));
+        expect(result, CallCameraResult.failed);
+        side.media.switchCamera();
+        async.flushMicrotasks();
+        // 翻转还卡着，关闭也不等它
+        side.media.setCameraEnabled(false);
+        async.flushMicrotasks();
+        expect(side.platform.running, 0);
+        async.elapse(const Duration(seconds: 5));
+      });
+    });
+  });
+
+  group('设备（Mac）', () {
+    MediaDeviceInfo device(String kind, String id) =>
+        MediaDeviceInfo(kind: kind, deviceId: id, label: id);
+    final all = [
+      device('audioinput', 'mic1'),
+      device('audioinput', 'mic2'),
+      device('audiooutput', 'spk1'),
+      device('audiooutput', 'spk2'),
+      device('videoinput', 'default-cam'),
+      device('videoinput', 'usb'),
+    ];
+    Future<Side> mac() async {
+      final side = await Side.readyCaller();
+      side.platform
+        ..desktop = true
+        ..devices = all;
+      await side.media.watchDevices();
+      return side;
+    }
+
+    CallDevices devices(Side side) => side.media.devices.value;
+
+    test('按类别列出，切换后记下；切换失败不记', () async {
+      final side = await mac();
+      expect(
+          devices(side).microphones.map((d) => d.deviceId), ['mic1', 'mic2']);
+      expect(devices(side).speakers.map((d) => d.deviceId), ['spk1', 'spk2']);
+      expect(devices(side).cameras, hasLength(2));
+      expect(await side.media.selectMicrophone('mic2'), isTrue);
+      expect(await side.media.selectSpeaker('spk2'), isTrue);
+      expect(side.log, ['mic mic2', 'speaker spk2']);
+      expect(devices(side).microphoneId, 'mic2');
+      expect(devices(side).speakerId, 'spk2');
+      side.platform.selectError = 'x';
+      expect(await side.media.selectMicrophone('mic1'), isFalse);
+      expect(devices(side).microphoneId, 'mic2');
+    });
+
+    test('拔掉选中的音频设备：换到剩下的第一个；没选过的不动', () async {
+      final side = await mac();
+      await side.media.selectMicrophone('mic2');
+      side.log.clear();
+      side.platform.devices = all
+          .where((d) => d.deviceId != 'mic2' && d.deviceId != 'spk2')
+          .toList();
+      side.platform.deviceChanged!();
+      await settle();
+      expect(side.log, ['mic mic1']);
+      expect(devices(side).microphoneId, 'mic1');
+      expect(devices(side).speakerId, isNull);
+    });
+
+    test('拔掉正在用的摄像头：关闭并告诉对方；拔别的不影响', () async {
+      final side = await mac();
+      await side.media.setCameraEnabled(true);
+      side.platform.devices = all.where((d) => d.deviceId != 'usb').toList();
+      side.platform.deviceChanged!();
+      await settle();
+      expect(side.state.localCamera, CallCameraState.on);
+      side.platform.devices =
+          all.where((d) => d.deviceId != 'default-cam').toList();
+      side.platform.deviceChanged!();
+      await settle();
+      expect(side.state.localCamera, CallCameraState.off);
+      expect(side.log, contains('send $camOff'));
+      expect(side.platform.running, 0);
+    });
+
+    test('换摄像头：重新采集、换轨，再停掉旧的，不通知对方关闭', () async {
+      final side = await mac();
+      await side.media.setCameraEnabled(true);
+      side.log.clear();
+      expect(await side.media.selectCamera('usb'), CallCameraResult.ok);
+      expect(side.log, [
+        'open cam2',
+        'replace cam2-track',
+        'stop cam1-track',
+        'dispose cam1',
+      ]);
+      expect(
+          (side.platform.constraints.last['video'] as Map)['deviceId'], 'usb');
+      expect(
+          side.media.localView.value!.srcObject, side.platform.captures.last);
+      expect(side.state.localCamera, CallCameraState.on);
+      expect(devices(side).cameraId, 'usb');
+    });
+
+    test('换摄像头失败：继续用原来的', () async {
+      final side = await mac();
+      await side.media.setCameraEnabled(true);
+      side.platform.cameraError = 'x';
+      expect(await side.media.selectCamera('usb'), CallCameraResult.failed);
+      expect(side.state.localCamera, CallCameraState.on);
+      expect(side.platform.running, 1);
+      expect(devices(side).cameraId, isNull);
+    });
+
+    test('换摄像头途中关掉：新旧都停', () async {
+      final side = await mac();
+      await side.media.setCameraEnabled(true);
+      side.platform.cameraGate = Completer();
+      final switching = side.media.selectCamera('usb');
+      await settle();
+      await side.media.setCameraEnabled(false);
+      expect(side.platform.running, 0);
+      side.platform.cameraGate!.complete();
+      expect(await switching, CallCameraResult.cancelled);
+      expect(side.platform.captures, hasLength(2));
+      expect(side.platform.running, 0);
+    });
+
+    test('关着时选摄像头：不采集，下次打开用它', () async {
+      final side = await mac();
+      expect(await side.media.selectCamera('usb'), CallCameraResult.ok);
+      expect(side.platform.constraints, isEmpty);
+      await side.media.setCameraEnabled(true);
+      expect((side.platform.constraints.single['video'] as Map)['deviceId'],
+          'usb');
+    });
+
+    test('手机上不列设备；通话结束不再监听', () async {
+      final phone = await Side.readyCaller();
+      phone.platform.devices = all;
+      await phone.media.watchDevices();
+      expect(devices(phone).cameras, isEmpty);
+      expect(phone.platform.deviceChanged, isNull);
+      expect(
+          await phone.media.selectCamera('usb'), CallCameraResult.unavailable);
+      expect(await phone.media.selectMicrophone('mic1'), isFalse);
+      final side = await mac();
+      await side.media.dispose();
+      expect(side.platform.deviceChanged, isNull);
     });
   });
 
