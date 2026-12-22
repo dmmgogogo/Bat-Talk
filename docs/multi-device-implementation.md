@@ -268,7 +268,7 @@ ALTER TABLE devices ADD UNIQUE KEY uk_user_device_type (user_id, device_type);
 | `gc_<群 id>` | 群聊游标 |
 | `ev` | 同步事件游标 |
 | `<上面的键>_init` | 是否已初始化。游标本身可以是 0，不能用「有没有值」「是不是 0」来判断 |
-| `ikr_seen_<指纹>`、`ikr_hash_<指纹>` | 见第 5 节 |
+| `ikr_seen_<指纹>`、`ikr_hash_<指纹>` | 见第 5 节，实际存在 keys box |
 
 - 游标只由拉取结果推进。本机发送成功、WebSocket 推送都不动它。现在两处取「本地最大服务端 id」当游标的代码（`message_provider.dart`、`group_provider.dart`）都换掉。
 - **初始化**（没有 `_init` 标记：老用户升级或新设备）：拉最近 200 条（两页），用结果整体替换这个会话的缓存，只保留本机还没发出去的消息；群聊替换时继续套用本机的 `_clearedBefore` 过滤。游标设为第一页的 `next_after_id`，没有这个字段就设 0。然后写 `_init`。更早的历史仍靠上滑分页。
