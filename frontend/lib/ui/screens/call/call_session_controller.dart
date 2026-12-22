@@ -3,26 +3,34 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show RTCVideoRenderer;
 
 import '../../../config/app_config.dart';
+import '../../../platform/desktop_caps.dart';
+import '../../../services/call_control.dart';
+import '../../../services/call_media.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
+import '../../../services/keep_awake.dart';
 import '../../../services/message_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../i18n/app_text.dart';
 import 'call_security_view.dart';
 
-/// 一通电话的界面逻辑：铃声、计时、静音和扬声器、结束提示、通话记录。
+/// 一通电话的界面逻辑：铃声、计时、按钮、视频和提示、亮屏、通话记录。
 ///
 /// 不依赖页面，手机整页和电脑浮层共用。一个控制器只管一通，结束后不再理会别的来电。
 /// 浮层收起、展开时要留着同一个控制器；[dispose] 不会挂断电话。
 class CallSessionController extends ChangeNotifier {
+  /// 视频提示停留多久。
+  static const noticeDuration = Duration(seconds: 6);
+
   final int contactId;
   final bool isOutgoing;
 
-  /// 拨出时要不要开视频，来电不看这个。
-  final bool video;
+  /// 拨出时要不要开视频，来电不看这个。通话中的状态见 [video]。
+  final bool startsWithVideo;
 
   /// 刚结束时调用一次，用来显示提示，文字见 [endMessage]。
   final void Function(CallStateEvent event)? onEnded;
@@ -38,13 +46,29 @@ class CallSessionController extends ChangeNotifier {
   final RingtoneService _ringtoneService;
   final bool _playsRingback;
   final Future<void> Function(int userId, String content) _sendRecord;
+  final Future<void> Function(bool on) _keepAwake;
+
+  /// 服务里会变、界面要跟着变的几项。
+  late final Listenable _serviceState = Listenable.merge([
+    _callService.security,
+    _callService.audioState,
+    _callService.videoState,
+    _callService.localVideo,
+    _callService.remoteVideo,
+    _callService.videoNotice,
+  ]);
 
   CallState _state = CallState.idle;
-  bool _isMuted = false;
-  bool _isSpeakerOn = false;
   int _duration = 0;
   Timer? _durationTimer;
   Timer? _closeTimer;
+
+  /// 正在显示的提示和上次看到的服务提示。
+  CallVideoNotice? _notice;
+  CallVideoNotice? _seenNotice;
+  CallCameraResult? _cameraError;
+  Timer? _noticeTimer;
+  bool _awake = false;
   StreamSubscription<CallStateEvent>? _stateSub;
 
   /// 这通电话已经结束，之后的状态都属于别的来电。
@@ -54,7 +78,7 @@ class CallSessionController extends ChangeNotifier {
   CallSessionController({
     required this.contactId,
     required this.isOutgoing,
-    this.video = false,
+    bool video = false,
     this.onEnded,
     this.onClose,
     this.onRecordSent,
@@ -62,21 +86,33 @@ class CallSessionController extends ChangeNotifier {
     RingtoneService? ringtoneService,
     bool? playsRingback,
     Future<void> Function(int userId, String content)? sendRecord,
-  })  : _callService = callService ?? CallService(),
+    Future<void> Function(bool on)? keepAwake,
+  })  : startsWithVideo = video,
+        _keepAwake = keepAwake ?? KeepAwake.set,
+        _callService = callService ?? CallService(),
         _ringtoneService = ringtoneService ?? RingtoneService(),
         // iOS 上 just_audio 回铃音可能覆盖 WebRTC 通话会话，导致接通后无声/单向
         _playsRingback = playsRingback ?? !(Platform.isIOS && !kIsWeb),
         _sendRecord = sendRecord ?? _sendRecordMessage;
 
   CallState get state => _state;
-  bool get isMuted => _isMuted;
-  bool get isSpeakerOn => _isSpeakerOn;
   bool get ended => _ended;
+
+  // 以下都直接读服务，不另存一份。结束后服务里的是下一通的，不能再读。
+  bool get isMuted => !_ended && _callService.audioState.value.muted;
+  bool get isSpeakerOn => !_ended && _callService.audioState.value.speakerOn;
+  CallSecurity get security => _ended
+      ? const CallSecurity(CallSecurityPhase.none)
+      : _callService.security.value;
+  CallVideoState get video =>
+      _ended ? CallVideoState.none : _callService.videoState.value;
+  RTCVideoRenderer? get localVideo =>
+      _ended ? null : _callService.localVideo.value;
+  RTCVideoRenderer? get remoteVideo =>
+      _ended ? null : _callService.remoteVideo.value;
 
   /// 接通后的秒数。
   int get duration => _duration;
-
-  ValueListenable<CallSecurity> get security => _callService.security;
 
   Future<double?> readAudioLevel() => _callService.readAudioLevel();
 
@@ -85,9 +121,50 @@ class CallSessionController extends ChangeNotifier {
     assert(_stateSub == null && !_ended);
     _stateSub = _callService.stateStream.listen(_onStateChanged);
     if (isOutgoing) {
-      _callService.makeCall(contactId, video: video);
+      _callService.makeCall(contactId, video: startsWithVideo);
       if (_playsRingback) _ringtoneService.playRingback();
     }
+    // 拨出时服务的状态已经同步变过，放在后面免得在页面初始化时就通知
+    _serviceState.addListener(_onServiceChanged);
+    _syncNotice();
+    _syncAwake();
+  }
+
+  void _onServiceChanged() {
+    if (_disposed || _ended) return;
+    _syncNotice();
+    _syncAwake();
+    notifyListeners();
+  }
+
+  /// 摄像头开着或在看对方画面时不熄屏。
+  void _syncAwake() {
+    final on = !_disposed &&
+        (video.localCamera != CallCameraState.off || video.remoteCamera);
+    if (on == _awake) return;
+    _awake = on;
+    unawaited(_keepAwake(on));
+  }
+
+  /// 提示停几秒就收起。「可能不支持」等服务自己撤掉，那时才有结论。
+  void _syncNotice() {
+    final notice = _callService.videoNotice.value;
+    if (notice == _seenNotice) return;
+    _seenNotice = notice;
+    _show(notice: notice, stays: notice == CallVideoNotice.peerMayNotSupport);
+  }
+
+  void _show(
+      {CallVideoNotice? notice, CallCameraResult? error, bool stays = false}) {
+    _noticeTimer?.cancel();
+    _notice = notice;
+    _cameraError = error;
+    if (stays || (notice == null && error == null)) return;
+    _noticeTimer = Timer(noticeDuration, () {
+      _notice = null;
+      _cameraError = null;
+      notifyListeners();
+    });
   }
 
   @override
@@ -98,13 +175,20 @@ class CallSessionController extends ChangeNotifier {
     _stateSub?.cancel();
     _durationTimer?.cancel();
     _closeTimer?.cancel();
+    _noticeTimer?.cancel();
+    _serviceState.removeListener(_onServiceChanged);
+    _syncAwake();
     super.dispose();
   }
 
   void _onStateChanged(CallStateEvent event) {
     if (_disposed || _ended) return;
     _state = event.state;
-    if (event.state == CallState.ended) _ended = true;
+    if (event.state == CallState.ended) {
+      _ended = true;
+      _noticeTimer?.cancel();
+      _syncAwake();
+    }
     notifyListeners();
 
     if (event.state == CallState.connected) {
@@ -154,16 +238,62 @@ class CallSessionController extends ChangeNotifier {
   void toggleMute() {
     if (_ended) return;
     _callService.toggleMute();
-    _isMuted = !_isMuted;
-    notifyListeners();
   }
 
   void toggleSpeaker() {
     if (_ended) return;
     _callService.toggleSpeaker();
-    _isSpeakerOn = !_isSpeakerOn;
+  }
+
+  /// 开关自己的摄像头，只能由用户的点击触发。打开之前界面要先弹过说明。
+  Future<void> toggleCamera() async {
+    if (_ended || _disposed) return;
+    _onCameraResult(await _callService
+        .setCameraEnabled(video.localCamera == CallCameraState.off));
+  }
+
+  Future<void> flipCamera() async {
+    if (_ended) return;
+    _onCameraResult(await _callService.switchCamera());
+  }
+
+  void _onCameraResult(CallCameraResult result) {
+    if (_ended ||
+        _disposed ||
+        result == CallCameraResult.ok ||
+        result == CallCameraResult.cancelled) {
+      return;
+    }
+    _show(error: result);
     notifyListeners();
   }
+
+  /// 按钮上方的提示，没有时为 null。
+  String? noticeText(AppText text) {
+    if (_ended) return null;
+    final denied =
+        text.t(_desktop ? 'call_camera_denied_desktop' : 'call_camera_denied');
+    return switch (_cameraError) {
+      CallCameraResult.permissionDenied => denied,
+      CallCameraResult.failed => text.t('call_camera_failed'),
+      CallCameraResult.unavailable => text.t('call_video_unavailable'),
+      _ => switch (_notice) {
+          null => null,
+          CallVideoNotice.cameraDenied =>
+            '${text.t('call_video_to_voice_no_camera')}\n$denied',
+          CallVideoNotice.cameraFailed =>
+            text.t('call_video_to_voice_no_camera'),
+          CallVideoNotice.peerMayNotSupport =>
+            text.t('call_video_maybe_unsupported'),
+          CallVideoNotice.peerUnsupported =>
+            text.t('call_video_unsupported_to_voice'),
+          CallVideoNotice.cameraClosedOnHide =>
+            text.t('call_camera_turned_off'),
+        },
+    };
+  }
+
+  static bool get _desktop => DesktopLayout.enabled;
 
   /// 状态一行字，接通后是时长。
   String statusText(AppText text) => switch (_state) {
@@ -189,6 +319,19 @@ class CallSessionController extends ChangeNotifier {
         duration: const Duration(seconds: 4),
       );
     }
+    if (event.failure == CallFailure.setupTimeout) {
+      return (
+        message: text.t('call_setup_timeout'),
+        duration: const Duration(seconds: 4),
+      );
+    }
+    // 接通之后出错又没有别的原因，就是断线太久没恢复
+    if (event.endReason == CallEndReason.error && event.wasConnected == true) {
+      return (
+        message: text.t('call_network_lost'),
+        duration: const Duration(seconds: 4),
+      );
+    }
     final key = switch (event.endReason) {
       CallEndReason.offline => 'call_offline',
       CallEndReason.busy => 'call_busy',
@@ -209,6 +352,8 @@ class CallSessionController extends ChangeNotifier {
           'duration': event.durationSeconds ?? 0,
           'reason': event.endReason?.name ?? 'unknown',
           'connected': event.wasConnected ?? false,
+          // 语音不加，旧版本只认前面三项
+          if (event.isVideoCall) 'media': 'video',
         }),
       );
       onRecordSent?.call();

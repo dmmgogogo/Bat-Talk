@@ -37,7 +37,6 @@ void main() {
         ),
       ));
       await tester.pump();
-      final ready = t.t(name == '声呐' ? 'sonar_call_p2p' : 'call_e2e_encrypted');
       final neutral = t.t('call_e2e_encrypted');
       Color? colorOf(String label) =>
           tester.widget<Text>(find.text(label)).style?.color;
@@ -46,34 +45,31 @@ void main() {
         await tester.pump();
       }
 
-      // 还没有校验码：只说加密，不用已核对的口吻和颜色
+      // 还没有校验码：只说加密，不用已核对的锁
       expect(find.text(neutral), findsOneWidget);
-      expect(find.text(t.t('sonar_call_p2p')), findsNothing);
       expect(find.text(t.t('call_sas_missing')), findsNothing);
-      final neutralColor = colorOf(neutral);
+      expect(find.byIcon(Icons.lock_outline), findsOneWidget);
 
       await show(const CallSecurity(CallSecurityPhase.emojiReady, emoji));
       for (final e in emoji) {
         expect(find.text(e), findsOneWidget);
       }
-      expect(colorOf(ready), isNot(neutralColor));
+      expect(find.byIcon(Icons.lock), findsOneWidget);
+      expect(find.byIcon(Icons.lock_outline), findsNothing);
 
       await show(const CallSecurity(CallSecurityPhase.sasMissing));
       expect(find.text(t.t('call_sas_missing')), findsOneWidget);
       expect(colorOf(t.t('call_unverified')), Colors.orange);
-      expect(find.text(ready), findsNothing);
       expect(find.text(neutral), findsNothing);
       expect(find.text(emoji.first), findsNothing);
 
       await show(const CallSecurity(CallSecurityPhase.plain));
       expect(colorOf(t.t('call_signal_plain')), Colors.orange);
-      expect(find.text(ready), findsNothing);
       expect(find.text(neutral), findsNothing);
       expect(find.text(emoji.first), findsNothing);
 
       // 通话已结束：可能是明文通话，不能标成加密
       await show(const CallSecurity(CallSecurityPhase.none));
-      expect(find.text(ready), findsNothing);
       expect(find.text(neutral), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
