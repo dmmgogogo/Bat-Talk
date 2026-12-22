@@ -391,7 +391,7 @@ CREATE TABLE IF NOT EXISTS identity_record_sync (
     user_id     BIGINT      NOT NULL PRIMARY KEY,
     version     BIGINT      NOT NULL,
     identity_fp VARCHAR(16) NOT NULL COMMENT '这份数据属于哪一把身份钥',
-    blob        MEDIUMTEXT  NOT NULL,
+    `blob`        MEDIUMTEXT  NOT NULL,
     updated_at  DATETIME    NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ```
@@ -470,7 +470,7 @@ CREATE TABLE IF NOT EXISTS identity_record_sync (
 
 | 接口 | 谁调 | 作用 |
 |---|---|---|
-| `POST /pairing/sessions` | N | 建会话，返回 `pairing_id`（服务器生成 16 字节，十六进制）和 `expires_in: 120`。同一设备建新的会作废旧的；每个账号每小时最多 10 次 |
+| `POST /pairing/sessions` | N | 建会话，返回 `pairing_id`（服务器生成 16 字节，十六进制）和 `expires_in: 120`。同一设备建新的会作废旧的；每个账号每小时最多 60 次（二维码每 120 秒自动换一张，10 次约 20 分钟就会用完） |
 | `GET /pairing/sessions/:id` | N | 轮询，每 2 秒。返回 `status`；`delivered` 之后带 `eph_pub_o` 和 `ciphertext` |
 | `POST /pairing/sessions/:id/received` | N | 请求 `{nonce}`，16 字节随机数。只接受一次 |
 | `POST /pairing/sessions/:id/complete` | N | 请求 `{confirm}`。服务器删掉密文 |
