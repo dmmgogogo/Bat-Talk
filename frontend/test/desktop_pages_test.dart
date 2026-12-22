@@ -1,4 +1,4 @@
-// 桌面的「我的」页、登录闸门页：页面在左栏的嵌套导航里时，命名路由和关弹窗都走
+// 桌面的设置页、登录闸门页：页面在左栏的嵌套导航里时，命名路由和关弹窗都走
 // 根导航；赞助、拍照、重置身份不显示；左栏宽 340 排得下。
 import 'dart:async';
 import 'dart:io';
@@ -20,7 +20,9 @@ import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_authorize_screen.dart';
 import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/help/help_feedback_screen.dart';
-import 'package:bat_talk/ui/screens/migration/export_migration_screen.dart';
+import 'package:bat_talk/ui/screens/profile/appearance_screen.dart';
+import 'package:bat_talk/ui/screens/profile/language_screen.dart';
+import 'package:bat_talk/ui/screens/profile/my_profile_screen.dart';
 import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/update_tile.dart';
@@ -34,6 +36,10 @@ import 'package:hive/hive.dart';
 import 'contact_key_test_helpers.dart';
 
 class _Profile extends UserProfileNotifier {
+  _Profile() {
+    loadProfile();
+  }
+
   @override
   Future<void> loadProfile() async => state = AsyncValue.data(UserProfile(
         userId: 1,
@@ -46,12 +52,7 @@ class _Profile extends UserProfileNotifier {
       ));
 
   @override
-  Future<void> updateProfile({
-    String? nickname,
-    String? avatarUrl,
-    String? emojiStatus,
-    bool? notificationPreview,
-  }) async {}
+  Future<void> updateProfile({String? nickname, String? avatarUrl}) async {}
 }
 
 class _Devices extends DeviceListApi {
@@ -201,43 +202,53 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('在左栏里保存昵称：关掉的是加载框，不是本页', (tester) async {
-    await show(tester, const ProfileScreen());
-    await tester.tap(find.byIcon(Icons.edit_outlined));
+  testWidgets('保存昵称：关掉的是加载框，不是本页', (tester) async {
+    await show(tester, const MyProfileScreen());
+    await tester.tap(find.text('昵称'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('确定'));
+    await tester.tap(find.text('保存'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.byType(ProfileScreen), findsOneWidget);
+    expect(find.text(zh.t('nickname_updated')), findsOneWidget);
+    expect(find.byType(MyProfileScreen), findsOneWidget);
     await close(tester);
   });
 
   for (final desktop in [true, false]) {
     for (final (name, theme) in [
-      ('声呐', AppSkin.classicBlueTheme()),
+      ('经典蓝', AppSkin.classicBlueTheme()),
       ('现代商务', AppSkin.modernBusinessLightTheme()),
+      ('声呐', AppSkin.sonarDarkTheme()),
     ]) {
-      testWidgets('我的页 ${desktop ? '桌面' : '手机'} $name：赞助、拍照、关于、检查更新',
+      testWidgets('设置页 ${desktop ? '桌面' : '手机'} $name：赞助、换头像、检查更新',
           (tester) async {
         DesktopLayout.debugOverride = desktop;
         await show(tester, const ProfileScreen(), theme: theme);
-        final onPhone = desktop ? findsNothing : findsAtLeastNWidgets(1);
-        expect(find.text(zh.t('support_me')), onPhone);
-        expect(find.byIcon(Icons.bolt), onPhone);
+        expect(find.text(zh.t('support_me')),
+            desktop ? findsNothing : findsOneWidget);
         expect(find.text(zh.t('help_feedback')), findsOneWidget);
         expect(find.byType(UpdateTile, skipOffstage: false), findsOneWidget);
-        expect(find.text(zh.t('about_version')),
-            desktop ? findsOneWidget : findsNothing);
 
-        await tester.tap(name == '声呐'
-            ? find.text('名字很长很长很长很长很长很长很长很长'.substring(0, 1))
-            : find.byIcon(Icons.camera_alt));
+        final picks = <Object?>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/image_picker'),
+            (call) async {
+          picks.add((call.arguments as Map)['source']);
+          return null;
+        });
+        await tester.tap(find.byIcon(Icons.photo_camera));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
-        expect(find.text(zh.t('pick_from_gallery')), findsOneWidget);
-        expect(find.text(zh.t('take_photo')),
-            desktop ? findsNothing : findsOneWidget);
+        // 电脑没有拍照，只剩一种来源，不再多问一次
+        final asks = desktop ? findsNothing : findsOneWidget;
+        expect(find.text(zh.t('pick_from_gallery')), asks);
+        expect(find.text(zh.t('take_photo')), asks);
+        if (!desktop) {
+          await tester.tap(find.text(zh.t('pick_from_gallery')));
+          await tester.pumpAndSettle();
+        }
+        expect(picks, [1], reason: '从相册选');
         expect(tester.takeException(), isNull);
         await close(tester);
       });
@@ -290,7 +301,7 @@ void main() {
     }
   }
 
-  testWidgets('左栏 280 到 460 宽：注册时间、最后登录完整显示，字号不变', (tester) async {
+  testWidgets('280 到 460 宽：注册时间、最后登录完整显示，字号不变', (tester) async {
     await tester.runAsync(loadLatinFont);
     await tester.runAsync(() => SignalProtocolService()
         .initialize(userId: 1, deviceId: AppConfig.defaultDeviceId));
@@ -313,7 +324,7 @@ void main() {
             overrides: [
               userProfileProvider.overrideWith((ref) => _Profile())
             ],
-            child: MaterialApp(theme: skin, home: const ProfileScreen()),
+            child: MaterialApp(theme: skin, home: const MyProfileScreen()),
           ));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 100));
@@ -356,7 +367,9 @@ void main() {
       '授权新设备': () => const PairingAuthorizeScreen(),
       '建群': () => const CreateGroupScreen(),
       '调试日志': () => const DebugLogScreen(),
-      '迁移': () => const ExportMigrationScreen(),
+      '我的资料': () => const MyProfileScreen(),
+      '外观': () => const AppearanceScreen(),
+      '语言': () => const LanguageScreen(),
       '帮助': () => const HelpFeedbackScreen(),
       '询问页': () => const MigrationPromptScreen(),
       '登出确认': () => Builder(builder: (context) {
@@ -375,7 +388,8 @@ void main() {
       ]) {
         for (final (page, width) in [
           for (final page in pages.entries)
-            for (final width in [280.0, 340.0, 460.0]) (page, width),
+            for (final width in [280.0, 320.0, 340.0, 430.0, 460.0])
+              (page, width),
         ]) {
           await show(tester, page.value(),
               theme: theme, width: width, height: 560);
@@ -427,6 +441,6 @@ void main() {
       }
     }
     expect(bad, isEmpty);
-    expect(checked, greaterThanOrEqualTo(10));
+    expect(checked, greaterThanOrEqualTo(9));
   });
 }

@@ -1,4 +1,4 @@
-// 「我的」页：各行右侧的文字、箭头、开关都贴着同一条右边线。
+// 设置页：各行右侧的文字、箭头、开关都贴着同一条右边线。
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/providers/user_provider.dart';
@@ -31,14 +31,11 @@ void main() {
   });
   tearDown(Hive.close);
 
-  for (final (name, theme, icon) in [
-    ('现代商务', AppSkin.modernBusinessLightTheme(), 20.0),
-    ('声呐', AppSkin.sonarDarkTheme(), 18.0),
+  for (final (name, theme) in [
+    ('现代商务', AppSkin.modernBusinessLightTheme()),
+    ('经典蓝', AppSkin.classicBlueTheme()),
   ]) {
-    for (final (lang, change) in [
-      ('zh', '修改密码'),
-      ('en', 'Change Password'),
-    ]) {
+    for (final lang in ['zh', 'en', 'ja']) {
       testWidgets('$name $lang：右侧对齐，没有溢出', (tester) async {
         await tester.runAsync(
             () => Hive.box(AppConfig.settingsBox).put('app_language', lang));
@@ -53,24 +50,22 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        final arrows = find.byWidgetPredicate((w) =>
-            w is Icon && w.icon == Icons.chevron_right && w.size == icon);
-        expect(arrows, findsAtLeastNWidgets(5));
-        final rights = {
-          for (final e in arrows.evaluate())
-            tester.getRect(find.byWidget(e.widget)).right
-        };
-        expect(rights, hasLength(1), reason: '箭头：$rights');
-        final right = rights.single;
-        if (name == '声呐') {
-          // 没有箭头的行，文字自己贴右边
-          final value = find.textContaining('2023-11-1').first;
-          expect(tester.getRect(value).right, moreOrLessEquals(right));
-          expect(tester.widget<Text>(value).textAlign, TextAlign.right);
-        } else {
-          expect(tester.getRect(find.text(change)).right,
-              moreOrLessEquals(right));
-        }
+        final arrows = find.byIcon(Icons.chevron_right_rounded);
+        expect(arrows, findsAtLeastNWidgets(7));
+        Set<double> rightsOf(Finder f) => {
+              for (final e in f.evaluate())
+                tester.getRect(find.byWidget(e.widget)).right
+            };
+        expect(rightsOf(arrows), hasLength(1));
+        // 右侧的值都贴着箭头左边
+        final language = {'zh': '简体中文', 'en': 'English', 'ja': '日本語'}[lang]!;
+        final value = tester.getRect(find.text(language)).right;
+        expect(value, moreOrLessEquals(rightsOf(arrows).single - 24));
+        expect(
+            tester
+                .getRect(find.text(AppConfig.appVersion.split('+').first))
+                .right,
+            moreOrLessEquals(value));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 10));

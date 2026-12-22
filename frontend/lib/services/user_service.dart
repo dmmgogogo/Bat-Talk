@@ -17,14 +17,10 @@ class UserService {
   Future<Map<String, dynamic>> updateProfile({
     String? nickname,
     String? avatarUrl,
-    String? emojiStatus,
-    bool? notificationPreview,
   }) async {
     final data = <String, dynamic>{};
     if (nickname != null) data['nickname'] = nickname;
     if (avatarUrl != null) data['avatar_url'] = avatarUrl;
-    if (emojiStatus != null) data['emoji_status'] = emojiStatus;
-    if (notificationPreview != null) data['notification_preview'] = notificationPreview;
 
     final response = await _apiService.put('/auth/profile', data: data);
     // 后端返回格式: {code: 200, data: {...}, msg: "success"}
