@@ -644,6 +644,14 @@ func TestDistributeGroupKey_Checks(t *testing.T) {
 		e.expectSelfSync(t, map[int64]selfSyncCall{member: {member, syncDevice, map[string]interface{}{"kind": "group_key", "group_id": syncGroup}}})
 	})
 
+	t.Run("只分发给别人，也通知自己的其他设备", func(t *testing.T) {
+		e := setup(t)
+		if r := e.distribute(t, admin, 1, member); r.Code != conf.SUCCESS {
+			t.Fatalf("code got %d", r.Code)
+		}
+		e.expectSelfSync(t, map[int64]selfSyncCall{admin: {admin, syncDevice, map[string]interface{}{"kind": "group_key", "group_id": syncGroup}}})
+	})
+
 	t.Run("全部被拒才报错", func(t *testing.T) {
 		e := setup(t)
 		for _, from := range []int64{admin, member} { // 管理员也不能写群主的包裹

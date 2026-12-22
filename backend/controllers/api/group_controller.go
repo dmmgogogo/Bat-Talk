@@ -1650,11 +1650,6 @@ func (c *GroupController) DistributeGroupKey() {
 		}
 		resp.Saved = append(resp.Saved, k.UserID)
 
-		// 给自己写的包裹，让自己的其他设备来取
-		if k.UserID == userID {
-			notifySelfSync(userID, deviceID, map[string]interface{}{"kind": "group_key", "group_id": req.GroupID})
-		}
-
 		// 通过 WebSocket 通知对方密钥已就绪
 		hub := websocket.GetHub()
 		if hub != nil {
@@ -1680,6 +1675,8 @@ func (c *GroupController) DistributeGroupKey() {
 		c.Error(conf.GROUP_KEY_FORBIDDEN)
 		return
 	}
+	// 自己的其他设备：有自己的包裹就来取，停在群聊页的刷新「等待群密钥」提示
+	notifySelfSync(userID, deviceID, map[string]interface{}{"kind": "group_key", "group_id": req.GroupID})
 	resp.DistributedCount = len(resp.Saved)
 	c.Success(resp)
 }
