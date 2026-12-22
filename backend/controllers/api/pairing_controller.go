@@ -48,7 +48,7 @@ var (
 	pairingDoneTTL      = 60
 )
 
-const pairingSessionMaxPerHour = 10
+const pairingSessionMaxPerHour = 60
 
 var pairingSessionLimiter = ratelimit.New(pairingSessionMaxPerHour, time.Hour)
 

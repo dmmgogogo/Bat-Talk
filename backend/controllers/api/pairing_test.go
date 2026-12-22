@@ -407,12 +407,12 @@ func TestPairing_CreateReplacesOldAndLimits(t *testing.T) {
 	p.id = thirdID
 	p.want("get", third, conf.SUCCESS)
 
-	// 已建 7 次，每小时 10 次按账号累计
+	// 已建 7 次，上限按账号累计
 	for range 3 {
 		p.create(third)
 	}
 	if r := b5Call(h, "POST", "/pairing/sessions", p.n, nil); r.Code != conf.SMS_SEND_TOO_FREQUENT {
-		t.Fatalf("第 11 次: code got %d", r.Code)
+		t.Fatalf("超出上限: code got %d", r.Code)
 	}
 
 	sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, b5Other)
