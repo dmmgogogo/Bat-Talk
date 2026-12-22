@@ -17,20 +17,20 @@ class UserService {
   Future<Map<String, dynamic>> updateProfile({
     String? nickname,
     String? avatarUrl,
-    String? emojiStatus,
-    bool? notificationPreview,
   }) async {
     final data = <String, dynamic>{};
     if (nickname != null) data['nickname'] = nickname;
     if (avatarUrl != null) data['avatar_url'] = avatarUrl;
-    if (emojiStatus != null) data['emoji_status'] = emojiStatus;
-    if (notificationPreview != null) data['notification_preview'] = notificationPreview;
 
     final response = await _apiService.put('/auth/profile', data: data);
     // 后端返回格式: {code: 200, data: {...}, msg: "success"}
     final result = response.data as Map<String, dynamic>;
     return result['data'] as Map<String, dynamic>;
   }
+
+  /// 让服务器发的推送只写「您收到一条新消息」，不带发送者名字。
+  Future<void> hidePushSender() =>
+      _apiService.put('/auth/profile', data: {'notification_preview': false});
 
   /// 上传头像文件
   Future<String> uploadAvatar(XFile file) async {

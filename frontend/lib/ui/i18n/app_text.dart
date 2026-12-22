@@ -116,6 +116,12 @@ class AppText {
     'register_time': 'Registered At',
     'last_login': 'Last Login',
     'never_logged_in': 'Never logged in',
+    // 设置页
+    'settings_my_profile': 'My Profile',
+    'settings_change_photo': 'Change Photo',
+    'settings_chat_preview': 'Chat preview',
+    'settings_preview_theirs': 'Want to go hiking this weekend?',
+    'settings_preview_mine': 'Sure! What time do we leave?',
     'appearance_settings': 'Appearance',
     'theme_style': 'Theme',
     'theme_modern_business': 'Modern Business',
@@ -130,9 +136,6 @@ class AppText {
     'sonar_filter_all': 'All',
     'sonar_filter_unread': 'Unread',
     'sonar_chat_e2ee': 'End-to-end encrypted',
-    'sonar_my_safety_code': 'My identity waveform',
-    'sonar_safety_hint':
-        'This waveform is generated from your account identity — a visual signature unique to this account.',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
     'sonar_login_privacy': 'Private keys stay on your devices',
     'sonar_groups_e2ee': 'All groups are encrypted',
@@ -142,7 +145,6 @@ class AppText {
     'sonar_sas_hint': "Same emoji on both phones = your contact's keys match",
     'thanks': 'Thanks',
     'support_me': 'Support',
-    'support_card_subtitle': 'A free project — your sponsorship keeps it alive',
     'support_title': 'Super Thanks',
     'support_subtitle': 'Support this project server.',
     'support_drag_amount': 'Drag to choose amount',
@@ -159,17 +161,11 @@ class AppText {
     'support_level_3': 'Strategic Shareholder',
     'support_level_4': 'Core Investor',
     'support_level_5': 'Board Member',
-    'notification_preview': 'Message Preview',
-    'notification_preview_hint': 'Show message content in push notifications',
-    'language_settings': 'Language',
     'language': 'Language',
     'language_english': 'English',
-    'language_chinese': 'Chinese',
+    'language_chinese': 'Chinese (Simplified)',
     'language_japanese': 'Japanese',
     'edit_nickname': 'Edit Nickname',
-    'emoji_status': 'Emoji Status',
-    'emoji_status_hint': 'Set your mood',
-    'emoji_clear': 'Clear',
     'nickname_hint': 'Enter nickname',
     'cancel': 'Cancel',
     'confirm': 'Confirm',
@@ -363,7 +359,6 @@ class AppText {
     'migration_prompt_heading': 'This phone does not have your key yet',
     'migration_prompt_body':
         'You can authorize this phone with a device that is already logged in, or move your key over from an old phone. Your old chats and groups can then be decrypted on this phone.\n\nIf you no longer have any of those devices, you can reset your identity. This phone will create a new key, and earlier encrypted messages cannot be recovered on this phone.',
-    'migration_prompt_migrate': 'Migrate from old phone',
     'migration_prompt_reset': 'Reset identity',
     'identity_read_only':
         'Your identity was reset on another device. This phone is read-only.',
@@ -394,31 +389,8 @@ class AppText {
     'reset_identity_err_password': 'Incorrect password. Please try again.',
     'reset_identity_err_too_frequent': 'Too many attempts. Please try again later.',
     'reset_identity_err_generic': 'Reset failed. Please try again.',
-    'migration_export_title': 'Migrate to new phone',
-    'migration_export_heading': 'Move your key to a new phone',
-    'migration_export_steps': 'On the new phone, sign in to this account and choose "Migrate from old phone". Then tap the button below and scan the code with the new phone, and enter the PIN shown here.',
-    'migration_export_included': '{count} groups will be moved with your key.',
-    'migration_export_owner_loss_warning': 'Some groups you own cannot be included. The new phone may not be able to read messages in these groups.',
-    'migration_export_not_included_title': 'Not included',
-    'migration_reason_owner_lost': 'you are the owner, the new phone may not be able to read it',
-    'migration_reason_member_maybe': 'usually recoverable from the server after you open it on the new phone; may fail if the person who shared the key changed phones',
-    'migration_reason_skipped_owner': 'data on this phone is damaged, you are the owner, the new phone may not be able to read it',
-    'migration_reason_skipped': 'data on this phone is damaged',
-    'migration_export_two_phones_notice': 'Both phones can stay signed in to this account.',
-    'migration_export_expired': 'The code has expired. Generate a new one.',
-    'migration_export_load_failed': 'Could not load your groups. Check your connection and try again.',
-    'migration_export_generate_failed': 'Could not generate the code. Please try again.',
-    'migration_export_generating': 'Generating…',
-    'migration_export_generate': 'Show migration code',
-    'migration_export_regenerate': 'Generate a new code',
-    'migration_export_scan_hint': 'Scan this code with the new phone, then enter the PIN below on the new phone. Do not let anyone else see this screen.',
-    'migration_export_pin_label': 'PIN',
-    'migration_export_countdown': 'Expires in {seconds} s',
-    'migration_export_after_notice': 'This phone keeps its key after migrating. If you stop using this phone, sign out here first, then delete the app.',
-    'migration_export_cancel_code': 'Hide code',
-    'migration_group_fallback': 'Group #{id}',
     'migration_import_title': 'Migrate from old phone',
-    'migration_import_scan_hint': 'On the old phone, open Me → Migrate to new phone and show the code. Then scan it here.',
+    'migration_import_scan_hint': 'For old phones on version 1.9 or earlier: open Me → Migrate to new phone there, show the code, then scan it here. If the old phone is already updated, go back and choose to authorize with a logged-in device.',
     'migration_import_pin_title': 'Code scanned',
     'migration_import_pin_hint': 'Enter the 6-digit PIN shown on the old phone.',
     'migration_import_pin_label': 'PIN',
@@ -451,9 +423,6 @@ class AppText {
     'eula_must_accept':
         'Please agree to the Terms of Service and Privacy Policy',
     // Profile sections (sonar skin)
-    'section_account': 'Account',
-    'section_preferences': 'Preferences',
-    'section_support': 'Support & Help',
     // Help & feedback
     'help_feedback': 'Help & Feedback',
     'help_feedback_intro':
@@ -645,7 +614,7 @@ class AppText {
         'Older app versions share the group key automatically with anyone on the server list. Until every member has updated, treat the key as possibly exposed.',
     // ---- 多设备（docs/multi-device-implementation.md）----
     // 登录设备列表（2.3）。{time} 最后活跃时间
-    'md_list_title': 'Logged-in Devices',
+    'md_list_title': 'Devices',
     'md_list_current': 'This device',
     'md_list_pending': 'Pending authorization',
     'md_list_online': 'Online',
@@ -689,7 +658,7 @@ class AppText {
     // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
     'md_pair_title': 'Authorize with a logged-in device',
     'md_pair_qr_hint':
-        'On a logged-in device, open Me → Logged-in Devices → Authorize New Device and scan this QR code.',
+        'On a logged-in device, open Settings → Devices → Authorize New Device and scan this QR code.',
     'md_pair_code_title': 'Enter pairing code',
     'md_pair_code_hint': 'Enter the 6 digits shown on the logged-in device',
     'md_pair_code_format': 'Enter 6 digits',
@@ -795,14 +764,12 @@ class AppText {
     'upgrade_keep_app':
         'Install over the current app. Do not uninstall it first, or the keys and messages on this device will be lost. If the system says the signatures do not match, stop installing.',
     'upgrade_recheck_failed': 'Cannot verify the new version right now. Please try again later.',
-    // 「我的」页：检查更新行和关于里的版本号（4.6）
+    // 设置页：检查更新行和补丁号（4.6）
     'update_check': 'Check for Updates',
     'update_checking': 'Checking…',
     'update_latest': 'You are on the latest version',
     'update_check_failed':
         'Could not check for updates. Please try again later.',
-    'about_title': 'About',
-    'about_version': 'Version',
     'about_patch': 'Patch',
     // 电脑上用的说法：键名是原键加 _desktop，t() 在桌面优先取它
     'migration_prompt_heading_desktop':
@@ -815,14 +782,6 @@ class AppText {
         'According to the server, the key on this computer is no longer the current key of your account. You can still read earlier chats, but you cannot send messages or share group keys.\n\nTo keep using this account here, continue and authorize this computer with the other device.\n\nIf you did not do this, change your password.',
     'identity_mismatch_continue_body_desktop':
         'If you continue, private messages from before the reset can no longer be viewed on this computer. Group chats are not affected.',
-    'migration_reason_skipped_owner_desktop':
-        'data on this computer is damaged, you are the owner, the new phone may not be able to read it',
-    'migration_reason_skipped_desktop':
-        'data on this computer is damaged',
-    'migration_export_two_phones_notice_desktop':
-        'This computer and the new phone can both stay signed in to this account.',
-    'migration_export_after_notice_desktop':
-        'This computer keeps its key after migrating. If you stop using this computer, sign out here first, then delete the app.',
     'migration_err_no_local_key_desktop':
         'This computer has no encryption key to move.',
     'group_key_wrong_identity_desktop':
@@ -897,7 +856,13 @@ class AppText {
     'register_time': '登録日時',
     'last_login': '最終ログイン',
     'never_logged_in': 'ログイン履歴なし',
-    'appearance_settings': '表示設定',
+    // 设置页
+    'settings_my_profile': 'マイプロフィール',
+    'settings_change_photo': '写真を変更',
+    'settings_chat_preview': 'チャットのプレビュー',
+    'settings_preview_theirs': '週末、一緒に山に登らない？',
+    'settings_preview_mine': 'いいね！何時に出発する？',
+    'appearance_settings': '外観',
     'theme_style': 'テーマ',
     'theme_modern_business': 'モダンビジネス',
     'theme_cream': 'クリーム',
@@ -917,8 +882,6 @@ class AppText {
     'sonar_filter_all': 'すべて',
     'sonar_filter_unread': '未読',
     'sonar_chat_e2ee': 'エンドツーエンド暗号化',
-    'sonar_my_safety_code': '私のアイデンティティ波形',
-    'sonar_safety_hint': 'この波形はあなたのアカウント識別子から生成される、このアカウント固有の視覚的な印です。',
     'sonar_login_tagline': 'エコーでつながり、静寂に消える',
     'sonar_login_privacy': '秘密鍵はあなたの端末だけにあり、サーバーには渡りません',
     'sonar_groups_e2ee': 'すべてのグループは暗号化済み',
@@ -928,7 +891,6 @@ class AppText {
     'sonar_sas_hint': '両端の絵文字が同じなら、相手の鍵は差し替えられていません',
     'thanks': 'ありがとう',
     'support_me': 'サポート',
-    'support_card_subtitle': '無料プロジェクトです。支援が継続の力になります',
     'support_title': 'スーパーサンクス',
     'support_subtitle': 'このプロジェクトのサーバーを支援します。',
     'support_drag_amount': '金額をスライドで選択',
@@ -945,17 +907,11 @@ class AppText {
     'support_level_3': '戦略株主',
     'support_level_4': 'コア投資家',
     'support_level_5': '取締役会メンバー',
-    'notification_preview': 'メッセージプレビュー',
-    'notification_preview_hint': 'プッシュ通知にメッセージ内容を表示',
-    'language_settings': '言語設定',
     'language': '言語',
     'language_english': '英語',
-    'language_chinese': '中国語',
+    'language_chinese': '中国語（簡体字）',
     'language_japanese': '日本語',
     'edit_nickname': 'ニックネームを編集',
-    'emoji_status': '絵文字ステータス',
-    'emoji_status_hint': '気分を設定',
-    'emoji_clear': 'クリア',
     'nickname_hint': 'ニックネームを入力',
     'cancel': 'キャンセル',
     'confirm': '確認',
@@ -1146,7 +1102,6 @@ class AppText {
     'migration_prompt_heading': 'この端末にはまだあなたの鍵がありません',
     'migration_prompt_body':
         'ログイン済みの端末でこの端末を承認するか、古い端末から鍵を移行できます。完了すると、以前のチャットやグループをこの端末で復号できます。\n\nどの端末も手元にない場合は、暗号化IDをリセットできます。この端末で新しい鍵を作成し、以前の暗号化メッセージはこの端末では復元できません。',
-    'migration_prompt_migrate': '古い端末から移行',
     'migration_prompt_reset': '暗号化IDをリセット',
     'identity_read_only': '暗号化IDが別の端末でリセットされました。この端末は閲覧のみです。',
     'identity_mismatch_heading': 'サーバーによると、暗号化IDが別の端末でリセットされました',
@@ -1171,31 +1126,8 @@ class AppText {
     'reset_identity_err_password': 'パスワードが正しくありません。もう一度お試しください。',
     'reset_identity_err_too_frequent': '操作が多すぎます。しばらくしてからお試しください。',
     'reset_identity_err_generic': 'リセットに失敗しました。もう一度お試しください。',
-    'migration_export_title': '新しい端末へ移行',
-    'migration_export_heading': '鍵を新しい端末へ移す',
-    'migration_export_steps': '新しい端末でこのアカウントにログインし、「古い端末から移行」を選んでください。次に下のボタンを押し、新しい端末でコードを読み取って、ここに表示される PIN を入力します。',
-    'migration_export_included': '{count} 件のグループを鍵と一緒に移行します。',
-    'migration_export_owner_loss_warning': 'あなたがオーナーのグループの一部を含められません。新しい端末ではこれらのグループのメッセージを読めない可能性があります。',
-    'migration_export_not_included_title': '含まれないグループ',
-    'migration_reason_owner_lost': 'あなたがオーナーです。新しい端末では読めない可能性があります',
-    'migration_reason_member_maybe': '新しい端末で開くと通常はサーバーから取り戻せます。鍵を配った人が端末を変えていた場合は取り戻せないことがあります',
-    'migration_reason_skipped_owner': 'この端末のデータが壊れています。あなたがオーナーです。新しい端末では読めない可能性があります',
-    'migration_reason_skipped': 'この端末のデータが壊れています',
-    'migration_export_two_phones_notice': '2 台とも、このアカウントにログインしたままで使えます。',
-    'migration_export_expired': 'コードの有効期限が切れました。新しいコードを作成してください。',
-    'migration_export_load_failed': 'グループを読み込めませんでした。接続を確認してもう一度お試しください。',
-    'migration_export_generate_failed': 'コードを作成できませんでした。もう一度お試しください。',
-    'migration_export_generating': '作成中…',
-    'migration_export_generate': '移行コードを表示',
-    'migration_export_regenerate': '新しいコードを作成',
-    'migration_export_scan_hint': '新しい端末でこのコードを読み取り、下の PIN を新しい端末に入力してください。この画面をほかの人に見せないでください。',
-    'migration_export_pin_label': 'PIN',
-    'migration_export_countdown': 'あと {seconds} 秒で無効になります',
-    'migration_export_after_notice': '移行後もこの端末の鍵は残ります。この端末を使わなくなったら、先にログアウトしてからアプリを削除してください。',
-    'migration_export_cancel_code': 'コードを隠す',
-    'migration_group_fallback': 'グループ #{id}',
     'migration_import_title': '古い端末から移行',
-    'migration_import_scan_hint': '古い端末で「マイページ → 新しい端末へ移行」を開いてコードを表示し、ここで読み取ってください。',
+    'migration_import_scan_hint': '以前の端末のアプリが 1.9 以前の場合：「マイページ → 新しい端末へ移行」でコードを表示し、ここで読み取ってください。更新済みの場合は、前の画面に戻り、ログイン済みの端末で承認してください。',
     'migration_import_pin_title': 'コードを読み取りました',
     'migration_import_pin_hint': '古い端末に表示された 6 桁の PIN を入力してください。',
     'migration_import_pin_label': 'PIN',
@@ -1227,9 +1159,6 @@ class AppText {
     'eula_privacy': 'プライバシーポリシー',
     'eula_must_accept': '利用規約とプライバシーポリシーに同意してください',
     // Profile sections (sonar skin)
-    'section_account': 'アカウント',
-    'section_preferences': '設定',
-    'section_support': 'サポートとヘルプ',
     // Help & feedback
     'help_feedback': 'ヘルプとフィードバック',
     'help_feedback_intro': '公式アカウントを追加して、不具合の報告やご意見をお送りください。',
@@ -1443,7 +1372,7 @@ class AppText {
     // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
     'md_pair_title': 'ログイン済みの端末で承認',
     'md_pair_qr_hint':
-        'ログイン済みの端末で「マイページ → ログイン中の端末 → 新しい端末を承認」を開き、このQRコードをスキャンしてください',
+        'ログイン済みの端末で「設定 → ログイン中の端末 → 新しい端末を承認」を開き、このQRコードをスキャンしてください',
     'md_pair_code_title': 'ペアリングコードを入力',
     'md_pair_code_hint': 'ログイン済みの端末に表示された6桁の数字を入力してください',
     'md_pair_code_format': '6桁の数字を入力してください',
@@ -1527,13 +1456,11 @@ class AppText {
     'upgrade_keep_app':
         '先にアンインストールせず、そのまま上書きインストールしてください。アンインストールすると、この端末の鍵とメッセージが失われます。署名が一致しないと表示された場合は、インストールを中止してください。',
     'upgrade_recheck_failed': '現在、新しいバージョンを確認できません。しばらくしてから再試行してください',
-    // 「我的」页：检查更新行和关于里的版本号（4.6）
+    // 设置页：检查更新行和补丁号（4.6）
     'update_check': 'アップデートを確認',
     'update_checking': '確認中…',
     'update_latest': '最新バージョンです',
     'update_check_failed': 'アップデートを確認できませんでした。しばらくしてから再試行してください',
-    'about_title': 'このアプリについて',
-    'about_version': 'バージョン',
     'about_patch': 'パッチ番号',
     // 电脑上用的说法：键名是原键加 _desktop，t() 在桌面优先取它
     'migration_prompt_heading_desktop':
@@ -1546,14 +1473,6 @@ class AppText {
         'サーバーによると、このパソコンの鍵はアカウントの現在の鍵ではありません。以前のチャットは閲覧できますが、メッセージの送信とグループ鍵の配布はできません。\n\nこのパソコンで使い続けるには、続行して別の端末でこのパソコンを承認してください。\n\n心当たりがない場合は、パスワードを変更してください。',
     'identity_mismatch_continue_body_desktop':
         '続けると、リセット前の個人チャットのメッセージはこのパソコンで表示できなくなります。グループチャットには影響しません。',
-    'migration_reason_skipped_owner_desktop':
-        'このパソコンのデータが壊れています。あなたがオーナーです。新しい端末では読めない可能性があります',
-    'migration_reason_skipped_desktop':
-        'このパソコンのデータが壊れています',
-    'migration_export_two_phones_notice_desktop':
-        'このパソコンと新しい端末は、どちらもこのアカウントにログインしたままで使えます。',
-    'migration_export_after_notice_desktop':
-        '移行後もこのパソコンの鍵は残ります。このパソコンを使わなくなったら、先にログアウトしてからアプリを削除してください。',
     'migration_err_no_local_key_desktop':
         'このパソコンには移行できる暗号鍵がありません。',
     'group_key_wrong_identity_desktop':
@@ -1672,8 +1591,14 @@ class AppText {
     'register_time': '注册时间',
     'last_login': '最后登录',
     'never_logged_in': '从未登录',
-    'appearance_settings': '界面设置',
-    'theme_style': '界面风格',
+    // 设置页
+    'settings_my_profile': '我的资料',
+    'settings_change_photo': '更换头像',
+    'settings_chat_preview': '聊天预览',
+    'settings_preview_theirs': '周末一起去爬山吗？',
+    'settings_preview_mine': '好啊，几点出发？',
+    'appearance_settings': '外观',
+    'theme_style': '主题',
     'theme_modern_business': '极简商务',
     'theme_cream': '奶油',
     'theme_graphite_purple': '石墨宝紫',
@@ -1686,8 +1611,6 @@ class AppText {
     'sonar_filter_all': '全部',
     'sonar_filter_unread': '未读',
     'sonar_chat_e2ee': '端到端加密',
-    'sonar_my_safety_code': '我的身份波形',
-    'sonar_safety_hint': '这段波形由你的账号身份生成，是这个账号独有的视觉标记。',
     'sonar_login_tagline': '回声交流，静默消失',
     'sonar_login_privacy': '私钥只在你自己的设备上，服务器拿不到',
     'sonar_groups_e2ee': '群组均已加密',
@@ -1697,7 +1620,6 @@ class AppText {
     'sonar_sas_hint': '两端表情一致，说明对方的密钥没被替换',
     'thanks': '感谢',
     'support_me': '支持一下',
-    'support_card_subtitle': '这是免费项目，你的赞助让它继续',
     'support_title': '超级感谢',
     'support_subtitle': '为这个项目的服务器提供支持。',
     'support_drag_amount': '拖动选择赞助金额',
@@ -1714,17 +1636,11 @@ class AppText {
     'support_level_3': '战略股东',
     'support_level_4': '核心投资人',
     'support_level_5': '董事会成员',
-    'notification_preview': '消息预览',
-    'notification_preview_hint': '在推送通知中显示消息内容',
-    'language_settings': '语言设置',
     'language': '语言',
-    'language_english': '英文',
-    'language_chinese': '中文',
-    'language_japanese': '日文',
+    'language_english': '英语',
+    'language_chinese': '简体中文',
+    'language_japanese': '日语',
     'edit_nickname': '编辑昵称',
-    'emoji_status': '心情状态',
-    'emoji_status_hint': '设置你的心情',
-    'emoji_clear': '清除',
     'nickname_hint': '请输入昵称',
     'cancel': '取消',
     'confirm': '确定',
@@ -1914,7 +1830,6 @@ class AppText {
     'migration_prompt_heading': '这台手机还没有你的密钥',
     'migration_prompt_body':
         '可以用已登录的设备授权这台手机，或者从旧手机把密钥迁移过来。完成后，旧的聊天记录和群就能在这台手机上解开。\n\n如果这些设备都不在了，可以重置身份：这台手机会生成新的密钥，以前的加密消息无法在本机恢复。',
-    'migration_prompt_migrate': '从旧手机迁移',
     'migration_prompt_reset': '重置身份',
     'identity_read_only': '你的身份已在其他设备上重置，本机只能查看',
     'identity_mismatch_heading': '服务器显示你的身份已在其他设备上重置',
@@ -1937,31 +1852,8 @@ class AppText {
     'reset_identity_err_password': '密码不正确，请重新输入。',
     'reset_identity_err_too_frequent': '操作过于频繁，请稍后再试。',
     'reset_identity_err_generic': '重置失败，请重试。',
-    'migration_export_title': '迁移到新手机',
-    'migration_export_heading': '把密钥迁移到新手机',
-    'migration_export_steps': '先在新手机上登录这个账号，选「从旧手机迁移」。再点下面的按钮，用新手机扫码，并输入这里显示的 PIN。',
-    'migration_export_included': '将随密钥一起迁移 {count} 个群。',
-    'migration_export_owner_loss_warning': '有你是群主的群带不上。新手机可能读不了这些群的消息。',
-    'migration_export_not_included_title': '带不上的群',
-    'migration_reason_owner_lost': '你是群主，新手机可能读不了',
-    'migration_reason_member_maybe': '新手机进群后通常能从服务器拉回；分发密钥的人换过手机的可能拉不回',
-    'migration_reason_skipped_owner': '本机数据异常，你是群主，新手机可能读不了',
-    'migration_reason_skipped': '本机数据异常',
-    'migration_export_two_phones_notice': '两台手机可以同时登录这个账号。',
-    'migration_export_expired': '迁移码已失效，请重新生成。',
-    'migration_export_load_failed': '群列表加载失败，请检查网络后重试。',
-    'migration_export_generate_failed': '迁移码生成失败，请重试。',
-    'migration_export_generating': '正在生成…',
-    'migration_export_generate': '生成迁移码',
-    'migration_export_regenerate': '重新生成迁移码',
-    'migration_export_scan_hint': '用新手机扫这个码，再在新手机上输入下面的 PIN。不要让别人看到这个页面。',
-    'migration_export_pin_label': 'PIN',
-    'migration_export_countdown': '{seconds} 秒后失效',
-    'migration_export_after_notice': '迁移后这台手机上的密钥仍然保留。以后不再用这台手机时，请先退出登录，再删除 App。',
-    'migration_export_cancel_code': '收起迁移码',
-    'migration_group_fallback': '群 #{id}',
     'migration_import_title': '从旧手机迁移',
-    'migration_import_scan_hint': '在旧手机上打开「我的 → 迁移到新手机」显示迁移码，然后在这里扫码。',
+    'migration_import_scan_hint': '适用于 1.9 及更早版本的旧手机：在旧手机上打开「我的 → 迁移到新手机」显示迁移码，然后在这里扫码。旧手机已经更新的，请返回上一页，改用已登录的设备授权。',
     'migration_import_pin_title': '已扫到迁移码',
     'migration_import_pin_hint': '输入旧手机上显示的 6 位 PIN。',
     'migration_import_pin_label': 'PIN',
@@ -1993,9 +1885,6 @@ class AppText {
     'eula_privacy': '隐私政策',
     'eula_must_accept': '请先同意服务条款和隐私政策',
     // Profile sections (sonar skin)
-    'section_account': '账号',
-    'section_preferences': '偏好设置',
-    'section_support': '支持与帮助',
     // Help & feedback
     'help_feedback': '帮助与反馈',
     'help_feedback_intro': '添加官方账号，反馈问题、提建议或寻求帮助。',
@@ -2160,7 +2049,7 @@ class AppText {
     'group_security_upgrade_body': '旧版本会按服务器名单自动分发群密钥。在所有成员都升级之前，请把群密钥视为可能已经泄露。',
     // ---- 多设备（docs/multi-device-implementation.md）----
     // 登录设备列表（2.3）。{time} 最后活跃时间
-    'md_list_title': '登录设备',
+    'md_list_title': '所有设备',
     'md_list_current': '本机',
     'md_list_pending': '待授权',
     'md_list_online': '在线',
@@ -2196,7 +2085,7 @@ class AppText {
     'md_auth_failed': '授权失败，请重试',
     // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
     'md_pair_title': '用已登录的设备授权',
-    'md_pair_qr_hint': '在已登录的设备上打开「我的 → 登录设备 → 授权新设备」，扫描这个二维码',
+    'md_pair_qr_hint': '在已登录的设备上打开「设置 → 所有设备 → 授权新设备」，扫描这个二维码',
     'md_pair_code_title': '输入配对码',
     'md_pair_code_hint': '输入已登录的设备上显示的 6 位数字',
     'md_pair_code_format': '请输入 6 位数字',
@@ -2279,13 +2168,11 @@ class AppText {
     'upgrade_keep_app':
         '请直接覆盖安装，不要先卸载，否则本机的密钥和消息会丢失。如果系统提示签名不一致，请停止安装。',
     'upgrade_recheck_failed': '暂时无法核对新版本，请稍后再试',
-    // 「我的」页：检查更新行和关于里的版本号（4.6）
+    // 设置页：检查更新行和补丁号（4.6）
     'update_check': '检查更新',
     'update_checking': '正在检查…',
     'update_latest': '已是最新版本',
     'update_check_failed': '检查更新失败，请稍后再试',
-    'about_title': '关于',
-    'about_version': '当前版本',
     'about_patch': '补丁号',
     // 电脑上用的说法：键名是原键加 _desktop，t() 在桌面优先取它
     'migration_prompt_heading_desktop':
@@ -2298,14 +2185,6 @@ class AppText {
         '服务器显示，这台电脑上的密钥已经不是账号当前的密钥。你仍可以查看以前的聊天记录，但不能发送消息或分发群密钥。\n\n要在这台电脑上继续使用，请点「继续」，然后用另一台设备授权这台电脑。\n\n如果不是你本人操作，请尽快修改密码。',
     'identity_mismatch_continue_body_desktop':
         '继续后，这台电脑上重置之前的私聊消息将无法再查看，群聊不受影响。',
-    'migration_reason_skipped_owner_desktop':
-        '这台电脑上的数据异常，你是群主，新手机可能读不了',
-    'migration_reason_skipped_desktop':
-        '这台电脑上的数据异常',
-    'migration_export_two_phones_notice_desktop':
-        '这台电脑和新手机可以同时登录这个账号。',
-    'migration_export_after_notice_desktop':
-        '迁移后这台电脑上的密钥仍然保留。以后不再用这台电脑时，请先退出登录，再删除 App。',
     'migration_err_no_local_key_desktop':
         '这台电脑上没有可以迁移的密钥。',
     'group_key_wrong_identity_desktop':

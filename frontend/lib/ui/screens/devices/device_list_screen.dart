@@ -21,7 +21,7 @@ class DeviceListApi {
       DeviceService().removeDevice(deviceId);
 }
 
-/// 「我的 → 登录设备」（规格 2.3）。
+/// 「设置 → 所有设备」（规格 2.3）。
 class DeviceListScreen extends ConsumerStatefulWidget {
   const DeviceListScreen(
       {super.key, @visibleForTesting this.api = const DeviceListApi()});

@@ -65,6 +65,10 @@ class DesktopNav {
   /// 右栏当前会话，没有时为 null。列表选中态、通知是否弹出都读它。手机恒为 null。
   static final ValueNotifier<DetailTarget?> current = ValueNotifier(null);
 
+  /// 右栏当前打开的设置子页面（见 [openSettingsRoute]），设置列表的高亮读它。
+  /// 与 [current] 不会同时有值。手机和单栏恒为 null。
+  static final ValueNotifier<String?> settingsPage = ValueNotifier(null);
+
   /// 各标签列表当前的显示顺序，切换上一个 / 下一个会话时用。消息标签和群标签在
   /// build 里写入自己那一项。四个标签同时挂载，所以按标签分开存。只存值，不触发重建。
   static final Map<DesktopTab, List<DetailTarget>> visibleOrder = {};
@@ -96,12 +100,15 @@ class DesktopNav {
     _shell = null;
     visibleOrder.clear();
     current.value = null;
+    settingsPage.value = null;
   }
 
-  /// 右栏的栈变化后调用：回到空状态时清掉当前会话。
+  /// 右栏的栈变化后调用：回到空状态时清掉当前会话和设置子页面。
   static void syncCurrent(Object shell) {
     if (_shell != shell) return;
-    if (!(_detailKey.currentState?.canPop() ?? false)) current.value = null;
+    if (_detailKey.currentState?.canPop() ?? false) return;
+    current.value = null;
+    settingsPage.value = null;
   }
 }
 
@@ -117,9 +124,9 @@ class DesktopPaneScope extends InheritedWidget {
       oldWidget.isWide != isWide;
 }
 
-/// 右栏的聊天页：直接切换，没有动画，也没有边缘滑动返回。
+/// 右栏的聊天页和设置子页面：直接切换，没有动画，也没有边缘滑动返回。
 class _DetailRoute<T> extends MaterialPageRoute<T> {
-  _DetailRoute({required super.builder});
+  _DetailRoute({required super.builder, super.settings});
 
   @override
   Duration get transitionDuration => Duration.zero;
@@ -164,4 +171,39 @@ Future<T?> openChatRoute<T>(
       context != null ? Navigator.of(context) : navigatorKey.currentState;
   if (navigator == null) return Future<T?>.value();
   return navigator.push<T>(MaterialPageRoute<T>(builder: builder));
+}
+
+/// 从设置列表打开子页面，[page] 是这一行的标识，列表用 [DesktopNav.settingsPage] 高亮。
+///
+/// 手机和桌面单栏：在 [context] 所在的导航里整页推入，有返回键。
+/// 桌面双栏：在右栏打开，替换掉原来的内容。[DesktopNav.current] 保持为 null、聊天页已经
+/// 关掉，所以这时来的消息照常弹通知、计未读。子页面里再推入用普通的
+/// Navigator.of(context).push，会留在右栏；再点同一行回到该子页面的第一层。
+///
+/// 切到别的标签时子页面留在右栏（授权新设备、改密码不会被打断），点开任一会话就换成聊天。
+/// 窗口变窄时右栏的子页面先隐藏，变宽后还在；单栏里再打开子页面时才关掉它。
+Future<T?> openSettingsRoute<T>(
+  BuildContext context, {
+  required String page,
+  required WidgetBuilder builder,
+}) {
+  // 在点击回调里读，不能建立依赖
+  final wide =
+      context.getInheritedWidgetOfExactType<DesktopPaneScope>()?.isWide ??
+          false;
+  final detail = wide ? DesktopNav.detailKey.currentState : null;
+  if (detail == null) {
+    if (DesktopNav.settingsPage.value != null) DesktopNav.closeDetail();
+    return Navigator.of(context)
+        .push<T>(MaterialPageRoute<T>(builder: builder));
+  }
+  final name = 'settings/$page';
+  if (page == DesktopNav.settingsPage.value) {
+    detail.popUntil((route) => route.isFirst || route.settings.name == name);
+    return Future<T?>.value();
+  }
+  detail.popUntil((route) => route.isFirst);
+  DesktopNav.settingsPage.value = page;
+  return detail.push<T>(
+      _DetailRoute<T>(builder: builder, settings: RouteSettings(name: name)));
 }
