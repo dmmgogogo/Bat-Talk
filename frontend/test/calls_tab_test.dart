@@ -158,6 +158,81 @@ void main() {
       expect(n.state.records.first.incoming, isFalse);
     });
 
+    group('读完关掉缓存', () {
+      String box(int conv) => 'chat_msg_${prefixOf(_me)}$conv';
+      // 每条用没出现过的会话 id：打开过的会一直开着
+      Future<void> onDisk(int conv) async {
+        final b = await Hive.openBox(box(conv));
+        await b.put('messages', [_msg(1, _plain(false, 'timeout')).toJson()]);
+        await b.close();
+      }
+
+      Future<int> read(int conv) async =>
+          (await MessageCacheService().loadChatCalls(conv, _me)).calls.length;
+
+      test('原本没打开的关掉，打开着的不动；关了还能照常读写', () async {
+        await onDisk(101);
+        await onDisk(102);
+        await MessageCacheService().getChatMessages(102);
+        final n = open();
+        await settle();
+        expect(n.state.records, hasLength(2));
+        expect(Hive.isBoxOpen(box(101)), isFalse);
+        expect(Hive.isBoxOpen(box(102)), isTrue);
+        await _save([_msg(5, 'hi', type: 1)], conv: 101);
+        await settle();
+        expect(Hive.isBoxOpen(box(101)), isTrue, reason: '写入方打开的不关');
+        expect(await MessageCacheService().getChatMessages(101), hasLength(1));
+      });
+
+      test('读的各个阶段有人写入、打开、再读：都不丢、不报错', () async {
+        for (var i = 0; i < 40; i++) {
+          final conv = 200 + i;
+          await onDisk(conv);
+          final cache = MessageCacheService();
+          final first = read(conv);
+          final second = read(conv);
+          // 错开不同的时间，覆盖打开途中、关闭途中
+          for (var j = 0; j < i; j++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          await cache.updateChatMessages(
+              conv, (all) => [_msg(2, 'new', type: 1).toJson(), ...all]);
+          expect(await first, 1);
+          expect(await second, 1);
+          await Hive.box(box(conv)).close();
+          expect(await cache.getChatMessages(conv), hasLength(2),
+              reason: '第 $i 次：重新打开后还在');
+        }
+      });
+
+      test('别人先开始打开、还没打开完：不关', () async {
+        await onDisk(301);
+        final loading = MessageCacheService().getChatMessages(301);
+        expect(await read(301), 1);
+        expect(await loading, hasLength(1));
+        expect(Hive.isBoxOpen(box(301)), isTrue);
+      });
+
+      test('读的途中删除：文件删干净；账号作废后不再打开', () async {
+        for (var i = 0; i < 20; i++) {
+          final conv = 400 + i;
+          await onDisk(conv);
+          final reading = read(conv);
+          for (var j = 0; j < i; j++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          await MessageCacheService().clearChatMessages(conv);
+          await reading;
+          expect(await Hive.boxExists(box(conv)), isFalse, reason: '第 $i 次');
+        }
+        await onDisk(450);
+        final cache = MessageCacheService();
+        MessageCacheService.revoke(prefixOf(_me));
+        expect((await cache.loadChatCalls(450, _me)).calls, isEmpty);
+      });
+    });
+
     test('未接：呼入且没接通才算；自己拒接、呼出没人接、解不开的不算', () async {
       bool missed(String? text, {bool incoming = true}) => CallRecord.parse(
               text,

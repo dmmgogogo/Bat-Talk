@@ -16,6 +16,7 @@ import 'package:hive/src/hive_impl.dart' show HiveImpl;
 import '../config/app_config.dart';
 import '../platform/desktop_caps.dart';
 import 'local_content_cleaner.dart';
+import 'message_cache_service.dart';
 
 /// 取不到本地数据的主钥。[reason] 只进日志，不含密钥内容，不直接显示给用户。
 class LocalStoreUnavailable implements Exception {
@@ -289,7 +290,7 @@ class LocalStore {
     for (final name in await _boxNames(dir, withLocks: true)) {
       if (!own.hasMatch(name)) continue;
       await step(() async {
-        await Hive.deleteBoxFromDisk(name);
+        await MessageCacheService.deleteBox(name);
         final compacted = File('${dir.path}/$name.hivec');
         if (await compacted.exists()) await compacted.delete();
       });

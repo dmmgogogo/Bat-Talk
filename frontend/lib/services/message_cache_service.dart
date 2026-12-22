@@ -143,7 +143,7 @@ class MessageCacheService {
     for (final name in names) {
       if (stopped()) return;
       try {
-        await Hive.deleteBoxFromDisk(name);
+        await deleteBox(name);
       } catch (e) {
         error = e;
       }
@@ -151,8 +151,39 @@ class MessageCacheService {
     if (error != null) throw error;
   }
 
+  /// 读通话记录以外打开过的 box，一直开着；只为读通话记录打开的读完就关。
+  static final _kept = <String>{};
+
+  /// 正在读通话记录（从打开到关闭完成）或正在删除的 box。
+  static final _busy = <String, Future<void>>{};
+
+  /// 独占 [name]。Hive 关闭途中取到的 box 不能用，这时重新打开或删除会和它争同一个文件。
+  static Future<T> _exclusive<T>(
+      String name, Future<T> Function() action) async {
+    // 等完要马上占住，中间不能有 await
+    while (_busy[name] != null) {
+      await _busy[name];
+    }
+    final done = Completer<void>();
+    _busy[name] = done.future;
+    try {
+      return await action();
+    } finally {
+      _busy.remove(name);
+      done.complete();
+    }
+  }
+
+  /// 从磁盘删掉一个消息缓存 box。
+  static Future<void> deleteBox(String name) =>
+      _exclusive(name, () => Hive.deleteBoxFromDisk(name));
+
   /// 打开或获取 box（懒加载）
   Future<Box> _openBox(String name) async {
+    _kept.add(name); // 在第一个 await 之前，正在读通话记录的看到就不关了
+    while (_busy[name] != null) {
+      await _busy[name];
+    }
     if (Hive.isBoxOpen(name)) {
       return Hive.box(name);
     }
@@ -256,21 +287,32 @@ class MessageCacheService {
   Future<({List<Map<String, dynamic>> calls, int? contactId})> loadChatCalls(
       int conversationId, int myUserId) async {
     final name = _chatBox(conversationId);
-    final calls = <Map<String, dynamic>>[];
-    int? contactId;
-    if (!Hive.isBoxOpen(name) && !await Hive.boxExists(name)) {
-      return (calls: calls, contactId: null);
-    }
-    final box = await _openBox(name);
-    for (final m in box.get('messages') as List? ?? const []) {
-      if (m is! Map) continue;
-      final sender = m['sender_user_id'];
-      if (sender is int && sender > 0 && sender != myUserId) contactId ??= sender;
-      if (m['message_type'] == AppConfig.messageTypeCall) {
-        calls.add(Map<String, dynamic>.from(m));
+    return _exclusive(name, () async {
+      final calls = <Map<String, dynamic>>[];
+      int? contactId;
+      final wasOpen = Hive.isBoxOpen(name);
+      // 作废之后文件正在删，不能再打开
+      if (!wasOpen && (_revoked || !await Hive.boxExists(name))) {
+        return (calls: calls, contactId: null);
       }
-    }
-    return (calls: calls, contactId: contactId);
+      final box = await LocalStore.openBox(name);
+      try {
+        for (final m in box.get('messages') as List? ?? const []) {
+          if (m is! Map) continue;
+          final sender = m['sender_user_id'];
+          if (sender is int && sender > 0 && sender != myUserId) {
+            contactId ??= sender;
+          }
+          if (m['message_type'] == AppConfig.messageTypeCall) {
+            calls.add(Map<String, dynamic>.from(m));
+          }
+        }
+      } finally {
+        // 每个打开的 box 占三个文件句柄，还把全部消息留在内存里
+        if (!wasOpen && !_kept.contains(name)) await box.close();
+      }
+      return (calls: calls, contactId: contactId);
+    });
   }
 
   /// 写入私聊缓存消息（整体替换，已按 newest first 排序）
@@ -290,12 +332,12 @@ class MessageCacheService {
 
   /// 清空私聊本地缓存（会话被删除时调用，避免下次进入仍读到旧消息）。
   ///
-  /// 只调 deleteBoxFromDisk：它自己会处理 box 已打开的情况。
+  /// 只调 [deleteBox]：它自己会处理 box 已打开的情况。
   /// 手动 open/clear/close 会把别的调用方正拿着的单例 box 关掉，
   /// 导致它们的读写抛 "Box has already been closed" 并被静默吞掉。
   Future<void> clearChatMessages(int conversationId) async {
     try {
-      await Hive.deleteBoxFromDisk(_chatBox(conversationId));
+      await deleteBox(_chatBox(conversationId));
     } catch (e) {
       debugPrint('清空私聊缓存失败: $e');
     }
