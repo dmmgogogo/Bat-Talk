@@ -69,6 +69,17 @@ void main() {
           isFalse);
     });
 
+    test('call_handled_elsewhere：发送方和 call_id 都必须对上，缺一侧也不行', () {
+      const type = WsMessageType.callHandledElsewhere;
+      expect(check(type, from: peer, theirs: callId), isTrue);
+      expect(check(type, from: peer, theirs: 'other-call'), isFalse);
+      expect(check(type, from: peer), isFalse);
+      expect(check(type, from: peer, theirs: callId, mine: null), isFalse);
+      expect(check(type, from: peer, mine: null), isFalse);
+      expect(check(type, from: 999, theirs: callId), isFalse);
+      expect(check(type, theirs: callId), isFalse);
+    });
+
     test('服务端发来的忙线带了别的 call_id', () {
       expect(check(WsMessageType.callBusy, theirs: 'other-call'), isFalse);
     });

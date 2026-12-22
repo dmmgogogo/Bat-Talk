@@ -47,6 +47,21 @@ enum CallNotice {
   peerUpgradeRequired, // 对方版本太旧
   selfUpgradeRequired, // 本机版本太旧
   securityCheckFailed, // 承诺不符、DTLS 指纹不合规等
+  answeredElsewhere, // 来电已在本账号的另一台设备上接听
+}
+
+/// 自动回绝来电时 `call_reject` 的 metadata.reason。服务器只看有没有：
+/// 没有就当成用户手动拒接，会让这个账号的所有设备停止响铃。
+abstract final class CallRejectReason {
+  static const clockSkew = 'clock_skew';
+  static const upgradeRequired = 'upgrade_required';
+  static const contactKeyChanged = 'contact_key_changed';
+  static const contactKeyUnreadable = 'contact_key_unreadable';
+  static const securityCheckFailed = 'security_check_failed';
+  static const timeout = 'timeout';
+
+  /// 麦克风等本机故障，接不起来。
+  static const deviceError = 'device_error';
 }
 
 /// 没有响铃就被拒绝的来电。
@@ -230,7 +245,8 @@ class CallService {
   /// - 带发送方的：发送方必须是当前通话的对端；
   /// - 不带发送方的：只可能是服务端自己发的忙线 / 振铃，其它类型一律丢弃；
   /// - 信令和本地都带 call_id 时两者必须相等。
-  ///   客户端回的忙线、服务端发的信令、旧版客户端的信令都可能不带 call_id，缺一侧时不比。
+  ///   客户端回的忙线、服务端发的信令、旧版客户端的信令都可能不带 call_id，缺一侧时不比，
+  ///   只有 call_handled_elsewhere 必须两侧都有且相等。
   static bool shouldHandleCallSignal({
     required String type,
     required int? fromUserId,
@@ -252,6 +268,10 @@ class CallService {
 
     final theirs = (signalCallId ?? '').trim();
     final mine = (currentCallId ?? '').trim();
+    // 缺一侧也不行：迟到的通知可能属于同一个人的上一通来电
+    if (type == WsMessageType.callHandledElsewhere) {
+      return theirs.isNotEmpty && theirs == mine;
+    }
     if (theirs.isNotEmpty && mine.isNotEmpty && theirs != mine) return false;
 
     return true;
@@ -302,6 +322,9 @@ class CallService {
         break;
       case WsMessageType.callReject:
         _handleRejected(msg);
+        break;
+      case WsMessageType.callHandledElsewhere:
+        _handleHandledElsewhere(msg);
         break;
     }
   }
@@ -458,14 +481,20 @@ class CallService {
     }
     _logger.e(call.isOutgoing ? '发起通话失败' : '接听通话失败', error: error);
     final notice = _noticeFor(error);
-    // 接不了要告诉对方，免得一直响：安全原因是拒接，麦克风等故障是挂断。
-    // 身份只读时不回：账号已在另一台设备上使用，那台可能正在响铃
+    // 接不了要告诉对方，免得一直响。身份只读时不回：账号已在另一台设备上使用，那台可能正在响铃
     if (!call.isOutgoing && notice != CallNotice.identityReadOnly) {
-      _sendSignal(
-          call,
-          notice == null
-              ? WsMessageType.callHangup
-              : WsMessageType.callReject);
+      if (_state == CallState.incoming) {
+        // 只代表这台接不了。发挂断的话服务器会当成用户拒接，其他设备也停止响铃
+        _sendReject(call.remoteUserId, call.callId, switch (notice) {
+          CallNotice.contactKeyChanged => CallRejectReason.contactKeyChanged,
+          CallNotice.contactKeyUnreadable =>
+            CallRejectReason.contactKeyUnreadable,
+          null => CallRejectReason.deviceError,
+          _ => CallRejectReason.securityCheckFailed,
+        });
+      } else {
+        _sendSignal(call, WsMessageType.callHangup);
+      }
     }
     _endCall(CallEndReason.error, notice: notice);
   }
@@ -521,6 +550,16 @@ class CallService {
             _recentOffers.contains(_senderKey(from), callId) ||
             _handledCalls.contains(from, callId))) {
       _logger.w('[Call] 忽略重复的来电: from=$from');
+      // 服务器没收到这台的回应时，重连后会补投，要让它知道已经收到。
+      // 还在解密的不用回，解完会回；身份只读时什么都不回
+      if (!_openingOffers.containsKey('$from|$callId') &&
+          !_signalService.identityReadOnly) {
+        _wsService.sendCallSignal(
+          type: WsMessageType.callRinging,
+          toUserId: from,
+          metadata: {'call_id': callId},
+        );
+      }
       return;
     }
 
@@ -551,7 +590,7 @@ class CallService {
     }
     if (_sendEncryptedCall) {
       _refuseOffer(from, callId, CallNotice.peerUpgradeRequired,
-          reason: 'upgrade_required');
+          reason: CallRejectReason.upgradeRequired);
       return;
     }
     final blocked = _signalService.contactKeys.stateOf(from);
@@ -561,7 +600,10 @@ class CallService {
           callId,
           blocked.unreadable
               ? CallNotice.contactKeyUnreadable
-              : CallNotice.contactKeyChanged);
+              : CallNotice.contactKeyChanged,
+          reason: blocked.unreadable
+              ? CallRejectReason.contactKeyUnreadable
+              : CallRejectReason.contactKeyChanged);
       return;
     }
     _ring(CallSignaling.incomingPlain(
@@ -581,8 +623,7 @@ class CallService {
     final key = '$from|$callId';
     final opening = _openingOffers[key] = OpeningOffer(from, callId);
     CallSignaling? call;
-    CallNotice? refusal;
-    String? reason;
+    (CallNotice, String)? refusal;
     var authenticated = true;
     var undecryptable = false;
     try {
@@ -600,15 +641,18 @@ class CallService {
         contactFingerprint: session.contactKey.fingerprint,
       );
     } on E2eeOfferFromFutureException {
-      refusal = CallNotice.clockSkew;
-      reason = 'clock_skew';
+      refusal = (CallNotice.clockSkew, CallRejectReason.clockSkew);
     } on E2eeOfferExpiredException {
       _logger.w('[Call] 来电已过期，丢弃: from=$from');
     } on IdentityKeyChangedException {
-      refusal = CallNotice.contactKeyChanged;
+      refusal =
+          (CallNotice.contactKeyChanged, CallRejectReason.contactKeyChanged);
       authenticated = false; // 还没有解密
     } on E2eeDtlsFingerprintException {
-      refusal = CallNotice.securityCheckFailed;
+      refusal = (
+        CallNotice.securityCheckFailed,
+        CallRejectReason.securityCheckFailed
+      );
     } on E2eeAuthenticationException {
       _logger.w('[Call] 来电解不开: from=$from');
       undecryptable = true;
@@ -628,7 +672,8 @@ class CallService {
       return;
     }
     if (refusal != null) {
-      _refuseOffer(from, callId, refusal,
+      final (notice, reason) = refusal;
+      _refuseOffer(from, callId, notice,
           reason: reason, authenticated: authenticated);
       return;
     }
@@ -658,7 +703,8 @@ class CallService {
           _signalService.identityReadOnly) {
         return;
       }
-      _refuseOffer(from, callId, CallNotice.contactKeyChanged);
+      _refuseOffer(from, callId, CallNotice.contactKeyChanged,
+          reason: CallRejectReason.contactKeyChanged);
     } catch (e) {
       _logger.w('[Call] 核对对方公钥失败: $e');
     } finally {
@@ -666,7 +712,7 @@ class CallService {
     }
   }
 
-  /// 来电还在解密时，同一通的 ICE 先存着，挂断则作废。返回 true 表示已处理。
+  /// 来电还在解密时，同一通的 ICE 先存着，挂断或已在其他设备处理则作废。返回 true 表示已处理。
   bool _routeToOpeningOffer(WsMessage msg) {
     if (_openingOffers.isEmpty) return false;
     final callId = (msg.metadata?['call_id'] ?? '').toString().trim();
@@ -677,7 +723,8 @@ class CallService {
       if (content != null) opening.addIce(content);
       return true;
     }
-    if (msg.type == WsMessageType.callHangup) {
+    if (msg.type == WsMessageType.callHangup ||
+        msg.type == WsMessageType.callHandledElsewhere) {
       opening.cancelled = true;
       return true;
     }
@@ -686,17 +733,10 @@ class CallService {
 
   /// 不响铃，直接拒绝并提示本机用户。[authenticated] 表示 offer 已通过解密认证。
   void _refuseOffer(int from, String callId, CallNotice notice,
-      {String? reason, bool authenticated = false}) {
+      {required String reason, bool authenticated = false}) {
     _logger.w('[Call] 拒绝来电: from=$from, ${notice.name}');
     _markHandled(from, callId, authenticated: authenticated);
-    _wsService.sendCallSignal(
-      type: WsMessageType.callReject,
-      toUserId: from,
-      metadata: {
-        if (callId.isNotEmpty) 'call_id': callId,
-        if (reason != null) 'reason': reason,
-      },
-    );
+    _sendReject(from, callId, reason);
 
     final now = DateTime.now();
     _refusalNoticedAt.removeWhere(
@@ -704,6 +744,18 @@ class CallService {
     if (_refusalNoticedAt.containsKey(_senderKey(from))) return;
     _refusalNoticedAt[_senderKey(from)] = now;
     _noticeController.add(RefusedCall(from, notice));
+  }
+
+  /// 自动回绝，用户手动拒接走 [rejectCall]。[reason] 见 [CallRejectReason]。
+  void _sendReject(int to, String callId, String reason) {
+    _wsService.sendCallSignal(
+      type: WsMessageType.callReject,
+      toUserId: to,
+      metadata: {
+        if (callId.isNotEmpty) 'call_id': callId,
+        'reason': reason,
+      },
+    );
   }
 
   String _senderKey(int from) => '${_signalService.currentUserId}|$from';
@@ -715,14 +767,16 @@ class CallService {
       _recentOffers.add(_senderKey(from), callId);
       return;
     }
-    unawaited(_handledCalls.add(from, callId).catchError((Object e) {
+    unawaited(Future.sync(() => _handledCalls.add(from, callId))
+        .catchError((Object e) {
       _logger.w('[Call] 保存已处理的来电失败: $e');
     }));
   }
 
   void _ring(CallSignaling call) {
-    _markHandled(call.remoteUserId, call.callId,
-        authenticated: call.encrypted);
+    // 响铃期间只记在内存，接听或结束时才落盘（见 [_markRungHandled]）：
+    // 响铃时 App 被杀掉，重启连上后补投的 offer 还要能响
+    _markHandled(call.remoteUserId, call.callId, authenticated: false);
     _beginCall(call);
     _diagService.startCallSession(
       callId: call.callId,
@@ -741,11 +795,23 @@ class CallService {
     _logger.i('收到来电: from=${call.remoteUserId}');
   }
 
+  /// 响过铃的密文来电已经接听或结束，落盘。
+  void _markRungHandled(CallSignaling call) {
+    // 账号已经切换的话，会写到另一个账号名下
+    if (call.isOutgoing ||
+        !call.encrypted ||
+        _signalService.currentUserId != call.localUserId) {
+      return;
+    }
+    _markHandled(call.remoteUserId, call.callId, authenticated: true);
+  }
+
   /// 接听通话
   Future<void> answerCall() async {
     final call = _call;
     if (_state != CallState.incoming || call == null || _answering) return;
     _answering = true;
+    _markRungHandled(call);
 
     try {
       _ringTimer?.cancel();
@@ -1107,6 +1173,34 @@ class CallService {
     };
     _endCall(CallEndReason.rejected, notice: notice);
     _logger.i('对方拒接');
+  }
+
+  /// 来电已由本账号的其他设备处理，或已超时：停止响铃，不回任何信令。
+  /// call_id 已由 [shouldHandleCallSignal] 核对。
+  void _handleHandledElsewhere(WsMessage msg) {
+    // 本机已经接听的不受影响，迟到或伪造的通知不能挂断正在进行的通话。
+    // 点了接听但 answer 还没发出时仍是来电中，照样停下
+    if (_state != CallState.incoming) {
+      _logger.w('[Call] 不在响铃，忽略 call_handled_elsewhere');
+      return;
+    }
+    final reason = msg.metadata?['reason'];
+    _recordDiag(
+      event: 'handled_elsewhere',
+      stage: 'signaling',
+      important: true,
+      payload: {'reason': reason},
+    );
+    switch (reason) {
+      case 'answered':
+        _endCall(CallEndReason.hangup, notice: CallNotice.answeredElsewhere);
+      case 'timeout':
+        _endCall(CallEndReason.timeout);
+      default:
+        // 在其他设备上拒接。不用 rejected：它的提示是「对方拒接」
+        _endCall(CallEndReason.hangup);
+    }
+    _logger.i('来电已在其他设备处理: reason=$reason');
   }
 
   // ============= 内部方法 =============
@@ -1479,7 +1573,9 @@ class CallService {
           hangup();
           _endCall(CallEndReason.timeout);
         } else if (_state == CallState.incoming) {
-          rejectCall();
+          // 没人接，不是用户拒接
+          _sendReject(_remoteUserId!, _callId ?? '', CallRejectReason.timeout);
+          _endCall(CallEndReason.timeout);
         }
       },
     );
@@ -1495,6 +1591,8 @@ class CallService {
       return;
     }
 
+    final call = _call;
+    if (call != null) _markRungHandled(call);
     _call = null;
     _security.value = const CallSecurity(CallSecurityPhase.none);
     _ringTimer?.cancel();

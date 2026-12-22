@@ -515,6 +515,8 @@ void main() {
       await settle();
       expect(bob.rang, isFalse);
       expect(bob.notices, [CallNotice.securityCheckFailed]);
+      expect(server.sent('call_reject').single.metadata!['reason'],
+          CallRejectReason.securityCheckFailed);
 
       await alice.call.makeCall(bobId);
       await settle();
@@ -637,6 +639,9 @@ void main() {
       final (session, offer) = await craftOffer();
       server.deliver(offer);
       await settle();
+      expect(stored(), isNull, reason: '还在响铃，不算已处理');
+      bob.call.rejectCall();
+      await settle();
       expect(stored(), contains(session.callId));
     });
 
@@ -752,8 +757,221 @@ void main() {
     gate.completeError(StateError('没有麦克风权限'));
     await settle();
     expect(bob.call.state, CallState.idle);
-    expect(server.sent('call_hangup', from: bobId), hasLength(1));
+    // 不能发挂断：服务器会当成用户拒接，其他设备也停止响铃
+    expect(server.sent('call_hangup', from: bobId), isEmpty);
+    expect(server.sent('call_reject', from: bobId).single.metadata!['reason'],
+        CallRejectReason.deviceError);
     expect(alice.call.state, CallState.idle);
+  });
+
+  group('多设备来电', () {
+    /// 服务器发给 Bob 的 call_handled_elsewhere，发送者填主叫。
+    void elsewhere(String? callId, String? reason) => server.deliver(WsMessage(
+        type: WsMessageType.callHandledElsewhere,
+        fromUserId: aliceId,
+        toUserId: bobId,
+        metadata: {
+          if (callId != null) 'call_id': callId,
+          if (reason != null) 'reason': reason,
+        },
+        timestamp: 0));
+    List<String> bobSent() =>
+        [for (final m in server.log) if (m.fromUserId == bobId) m.type];
+
+    for (final (reason, endReason, notice) in [
+      ('answered', CallEndReason.hangup, CallNotice.answeredElsewhere),
+      ('rejected', CallEndReason.hangup, null),
+      ('timeout', CallEndReason.timeout, null),
+      (null, CallEndReason.hangup, null),
+    ]) {
+      test('响铃时收到 $reason：停止响铃，不回信令，重放不再响', () async {
+        connect();
+        final (session, offer) = await craftOffer();
+        server.deliver(offer);
+        await settle();
+        expect(bob.call.state, CallState.incoming);
+        server.log.clear();
+        elsewhere(session.callId, reason);
+        await settle();
+        expect(bob.call.state, CallState.idle);
+        final ended = bob.events.last;
+        expect(ended.state, CallState.ended);
+        expect(ended.endReason, endReason);
+        expect(ended.notice, notice);
+        expect(ended.isOutgoing, isFalse, reason: '通话页据此不发通话记录');
+        expect(server.log, isEmpty);
+
+        bob.events.clear();
+        server.deliver(offer);
+        await settle();
+        expect(bob.rang, isFalse);
+      });
+    }
+
+    test('call_id 不符或没有：继续响铃', () async {
+      connect();
+      await alice.call.makeCall(bobId);
+      await settle();
+      for (final id in ['other', '', null]) {
+        elsewhere(id, 'answered');
+      }
+      await settle();
+      expect(bob.call.state, CallState.incoming);
+    });
+
+    test('本机已接听：迟到的通知不影响通话', () async {
+      connect();
+      await callThrough();
+      final id = server.sent('call_offer').single.metadata!['call_id'];
+      for (final reason in ['answered', 'rejected', 'timeout']) {
+        elsewhere(id as String, reason);
+      }
+      await settle();
+      expectConnected();
+    });
+
+    test('点了接听还在准备时被其他设备抢先：停下，不发 answer', () async {
+      connect();
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      final gate = bob.hold('mic');
+      unawaited(bob.call.answerCall());
+      await settle();
+      server.log.clear();
+      elsewhere(session.callId, 'answered');
+      await settle();
+      gate.complete();
+      await settle();
+      expect(bob.call.state, CallState.idle);
+      expect(bob.streams.single.track.stopped, isTrue);
+      expect(server.log, isEmpty);
+    });
+
+    test('来电还在解密时已在其他设备处理：不响铃也不回应', () async {
+      connect();
+      final gate = Completer<String>();
+      keys.onCurrent = (_) => gate.future;
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      elsewhere(session.callId, 'answered');
+      gate.complete(alicePerson.key.base64);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(server.log, isEmpty);
+    });
+
+    test('补投：正在响铃的不重复响，回 call_ringing，仍能接通', () async {
+      connect();
+      await alice.call.makeCall(bobId);
+      await settle();
+      final offer = server.sent('call_offer').single;
+      server.deliver(offer);
+      await settle();
+      expect(bob.events.where((e) => e.state == CallState.incoming),
+          hasLength(1));
+      final ringing = server.sent('call_ringing', from: bobId);
+      expect(ringing, hasLength(2));
+      expect(ringing.last.metadata, offer.metadata);
+      await bob.call.answerCall();
+      await settle();
+      expectConnected();
+    });
+
+    test('补投：已拒接的不再响，只回 call_ringing；身份只读时不回', () async {
+      connect();
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      bob.call.rejectCall();
+      await settle();
+      expect(server.sent('call_reject').single.metadata,
+          {'call_id': session.callId}, reason: '手动拒接不带 reason');
+      bob.events.clear();
+      server.log.clear();
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(bobSent(), ['call_ringing']);
+      expect(server.log.single.metadata, {'call_id': session.callId});
+
+      bob.signal.readOnly = true;
+      server.log.clear();
+      server.deliver(offer);
+      await settle();
+      expect(server.log, isEmpty);
+    });
+
+    test('响铃时 App 被杀，重启后补投还能响；接听后重启就不再响', () async {
+      connect();
+      await alice.call.makeCall(bobId);
+      await settle();
+      final offer = server.sent('call_offer').single;
+      final killed = bob.call;
+      bob.start(true);
+      bob.events.clear();
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isTrue);
+      await bob.call.answerCall();
+      await settle();
+      expect(bob.call.state, CallState.connected);
+
+      final answered = bob.call;
+      bob.start(true);
+      bob.events.clear();
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+      killed.hangup();
+      answered.hangup();
+    });
+
+    test('响铃超时：自动拒接带 reason', () {
+      fakeAsync((async) {
+        connect(a: false, b: false);
+        server.deliver(WsMessage(
+            type: 'call_offer',
+            fromUserId: aliceId,
+            toUserId: bobId,
+            ciphertext: jsonEncode({'sdp': sdpA, 'type': 'offer'}),
+            metadata: {'call_id': 't1'},
+            timestamp: 0));
+        async.flushMicrotasks();
+        expect(bob.call.state, CallState.incoming);
+        async.elapse(const Duration(seconds: AppConfig.callRingTimeout));
+        expect(bob.call.state, CallState.idle);
+        expect(server.sent('call_reject').single.metadata,
+            {'call_id': 't1', 'reason': CallRejectReason.timeout});
+        expect(bob.events.last.endReason, CallEndReason.timeout);
+      });
+    });
+
+    test('主叫接通后，其他设备迟到的 answer、忙线、拒接都无效', () async {
+      connect();
+      await callThrough();
+      final answer = server.sent('call_answer').single;
+      // 另一台设备对同一条 offer 的有效应答
+      final offer = server.sent('call_offer').single;
+      server.deliver(edited(answer,
+          ciphertext: await encryptCallAnswer(
+            sdp: sdpB,
+            offerCiphertext: offer.ciphertext!,
+            calleeRandom: newCallSasRandom(),
+            sessionKey: sessionKey,
+            callId: offer.metadata!['call_id'] as String,
+            fromUserId: bobId,
+            toUserId: aliceId,
+          )));
+      for (final type in ['call_answer', 'call_busy', 'call_reject']) {
+        server.deliver(edited(answer, type: type));
+      }
+      await settle();
+      expectConnected();
+      expect(alice.pcs.single.remoteCalls, 1);
+      expect(server.sent('call_sas'), hasLength(1));
+    });
   });
 
   group('时间', () {
@@ -936,12 +1154,16 @@ void main() {
         expect(bob.pcs, isEmpty);
         expect(bob.endNotice, CallNotice.contactKeyChanged);
         expect(alice.call.state, CallState.idle);
+        expect(server.sent('call_reject').single.metadata!['reason'],
+            CallRejectReason.contactKeyChanged);
 
         bob.events.clear();
         await alice.call.makeCall(bobId);
         await settle();
         expect(bob.rang, isFalse);
         expect(bob.notices, [CallNotice.contactKeyChanged]);
+        expect(server.sent('call_reject').last.metadata!['reason'],
+            CallRejectReason.contactKeyChanged);
       });
     }
 
@@ -1031,6 +1253,8 @@ void main() {
       await settle();
       expect(bob.rang, isFalse);
       expect(bob.notices, [CallNotice.contactKeyChanged]);
+      expect(server.sent('call_reject').single.metadata!['reason'],
+          CallRejectReason.contactKeyChanged);
     });
 
     test('身份只读：不能拨打；来电不响也不回；响铃后变只读不能接听', () async {
