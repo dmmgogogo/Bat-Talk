@@ -14,6 +14,7 @@ class ChatLocalState {
 
   static const String boxName = 'chat_local_state';
   static const String _hidden = 'hidden_msgs_';
+  static const String _legacyPinnedMessage = 'pinned_msg_';
 
   final String? _account;
 
@@ -27,8 +28,8 @@ class ChatLocalState {
   String pinnedMessage(String chat) => key('pinned_msg_$chat');
   String hiddenMessages(String chat) => key('$_hidden$chat');
 
-  /// 打开 box，并处理升级前不分账号的旧数据：「仅为我删除」的记录归当前账号，
-  /// 否则删掉的消息会重新出现；其余的直接删，置顶消息里有明文。
+  /// 打开 box，并处理升级前不分账号的旧数据：「仅为我删除」的记录、会话置顶和归档
+  /// 归当前账号；置顶消息里有明文，直接删。
   Future<Box> open() async {
     key('');
     final box = await Hive.openBox(boxName);
@@ -38,14 +39,14 @@ class ChatLocalState {
           if (k is String &&
               (k == 'pinned_conversations' ||
                   k == 'archived_conversations' ||
-                  k.startsWith('pinned_msg_') ||
+                  k.startsWith(_legacyPinnedMessage) ||
                   k.startsWith(_hidden)))
             k
       ];
       if (legacy.isEmpty) return box;
       await box.putAll({
         for (final k in legacy)
-          if (k.startsWith(_hidden))
+          if (!k.startsWith(_legacyPinnedMessage))
             if (box.get(k) case final List old)
               key(k): {
                 ...old,

@@ -652,7 +652,7 @@ void main() {
       expect(await cached(), isEmpty);
     });
 
-    test('旧的本机状态：隐藏记录归升级后第一个登录的账号，其余删掉', () async {
+    test('旧的本机状态：隐藏记录、会话置顶和归档归升级后第一个登录的账号，置顶消息删掉', () async {
       final box = await Hive.openBox('chat_local_state');
       await box.putAll({
         'pinned_conversations': [1],
@@ -669,12 +669,16 @@ void main() {
       await Future.wait([mine.open(), mine.open()]);
       await other.open();
       expect(box.toMap(), {
+        'dev_u42_pinned_conversations': [1],
+        'dev_u42_archived_conversations': [2],
         'dev_u42_hidden_msgs_conv_5': ['a', 'b', 'x'],
         'dev_u42_hidden_msgs_contact_900': ['c'],
         'muted_groups_42': [7],
         'group_cleared_before_42_7': 3,
       });
       expect(box.get(other.hiddenMessages('conv_5')), isNull);
+      expect(box.get(other.pinnedConversations), isNull);
+      expect(box.get(other.archivedConversations), isNull);
       MessageCacheService.debugAccount = null;
       await expectLater(ChatLocalState().open(), throwsStateError);
     });
