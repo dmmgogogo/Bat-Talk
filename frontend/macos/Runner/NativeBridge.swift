@@ -1,5 +1,5 @@
 import Cocoa
-import FlutterMacOS
+@preconcurrency import FlutterMacOS
 import ImageIO
 import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
@@ -28,7 +28,7 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
   /// 同时保留访问权的剪贴板文件数
   private static let maxScopedURLs = 200
 
-  private var channel: FlutterMethodChannel?
+  var channel: FlutterMethodChannel?
 
   /// Dart 能处理 onNotificationTap 之前的点击（点通知启动应用）先存着，
   /// 由 getInitialNotificationTap 取走
@@ -184,7 +184,7 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
     return values
   }
 
-  private func openTap(_ payload: [String: Any]) {
+  func openTap(_ payload: [String: Any]) {
     (NSApp.delegate as? AppDelegate)?.showMainWindow()
     if dartReady {
       channel?.invokeMethod("onNotificationTap", arguments: payload)

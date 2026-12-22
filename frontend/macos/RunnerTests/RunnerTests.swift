@@ -5,6 +5,22 @@ import XCTest
 
 @testable import Bat_Talk
 
+/// 记下原生发给 Dart 的调用。
+private final class FakeMessenger: NSObject, FlutterBinaryMessenger {
+  var sent: [FlutterMethodCall] = []
+
+  func send(onChannel channel: String, message: Data?) {
+    if let message { sent.append(FlutterStandardMethodCodec.sharedInstance().decodeMethodCall(message)) }
+  }
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
+    send(onChannel: channel, message: message)
+  }
+  func setMessageHandlerOnChannel(
+    _ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?
+  ) -> FlutterBinaryMessengerConnection { 0 }
+  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
+}
+
 /// 原生桥（docs/desktop-and-distribution-plan.md 2.1）。跑在真的应用进程里，带沙盒。
 /// 剪贴板用独立的一份，不动用户正在用的内容。
 @MainActor
@@ -77,6 +93,27 @@ final class NativeBridgeTests: XCTestCase {
       XCTAssertNil(call("setBadge", count))
       XCTAssertEqual(NSApp.dockTile.badgeLabel ?? "", label ?? "")
     }
+  }
+
+  /// Dart 就绪前的点击存着等它来取，之后的直接发过去；都要把窗口显示出来。
+  func testNotificationTap() {
+    let messenger = FakeMessenger()
+    bridge.channel = FlutterMethodChannel(name: "secure_chat/push", binaryMessenger: messenger)
+    let window = (NSApp.delegate as! AppDelegate).mainFlutterWindow!
+    window.orderOut(nil)
+
+    bridge.openTap(["type": "message", "from_user_id": 7])
+    XCTAssertTrue(window.isVisible)
+    XCTAssertTrue(messenger.sent.isEmpty)
+    let first = call("getInitialNotificationTap") as? [String: Any]
+    XCTAssertEqual(first?["from_user_id"] as? Int, 7)
+    XCTAssertNil(call("getInitialNotificationTap"), "只能取一次")
+
+    bridge.openTap(["type": "group_message", "group_id": 9])
+    bridge.sendMenuCommand("settings")
+    XCTAssertEqual(messenger.sent.map(\.method), ["onNotificationTap", "onMenuCommand"])
+    XCTAssertEqual((messenger.sent[0].arguments as? [String: Any])?["group_id"] as? Int, 9)
+    XCTAssertEqual(messenger.sent[1].arguments as? String, "settings")
   }
 
   func testPayloadKeepsOnlyPlainValues() {
