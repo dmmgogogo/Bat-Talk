@@ -162,7 +162,7 @@ func TestGetUserGroups_JoinPreservesOrderAndFields(t *testing.T) {
 		t.Fatal("结果中缺少 group 2")
 	}
 	if g2.GroupName != "G2" || g2.Description != "desc2" || g2.Avatar != "av2" ||
-		g2.OwnerID != 10 || g2.MaxMembers != 300 || !g2.IsPrivate || g2.InviteCode != "ic2" {
+		g2.OwnerID != 10 || g2.MaxMembers != 300 || !g2.IsPrivate {
 		t.Fatalf("group 2 字段不匹配: %+v", g2)
 	}
 

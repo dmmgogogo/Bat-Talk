@@ -60,7 +60,7 @@ class GlassSurface extends StatelessWidget {
 }
 
 /// 单聊 / 群聊共用的输入栏样式（参照 Telegram）：
-/// 不铺整条底栏，左侧圆形附件按钮、中间胶囊输入框、右侧圆形语音/发送按钮，
+/// 不铺整条底栏，左侧圆形附件按钮、中间胶囊输入框（表情在框内右侧）、右侧圆形语音/发送按钮，
 /// 都以玻璃底浮在聊天背景上。
 class ChatComposerStyle {
   static const double buttonSize = 44;
@@ -122,8 +122,6 @@ class ChatComposerStyle {
     required bool showEmojiPicker,
     required VoidCallback onToggleEmoji,
     required VoidCallback onSubmitted,
-    // 私聊把表情按钮放到输入框外面，这里传 false 不在框内画
-    bool showEmojiButton = true,
     String recipient = '',
     SendLocalFiles? onFiles,
   }) {
@@ -146,8 +144,7 @@ class ChatComposerStyle {
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   isDense: true,
-                  contentPadding:
-                      EdgeInsets.fromLTRB(16, 12, showEmojiButton ? 4 : 16, 12),
+                  contentPadding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
                 ),
                 minLines: 1,
                 maxLines: desktop ? 8 : 5,
@@ -158,8 +155,11 @@ class ChatComposerStyle {
                 onTapOutside: desktop ? (_) {} : null,
               ),
             ),
-            if (showEmojiButton)
-              IconButton(
+            // 固定成按钮高度，否则默认的 48 会把输入框撑得比两边的按钮高
+            SizedBox.square(
+              dimension: buttonSize,
+              child: IconButton(
+                padding: EdgeInsets.zero,
                 icon: Icon(
                   showEmojiPicker
                       ? Icons.keyboard
@@ -168,6 +168,7 @@ class ChatComposerStyle {
                 ),
                 onPressed: onToggleEmoji,
               ),
+            ),
           ],
         ),
       ),

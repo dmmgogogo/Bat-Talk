@@ -1604,11 +1604,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   EdgeInsets get _sideInset => EdgeInsets.symmetric(
       horizontal: ChatComposerStyle.sideInset(context));
 
-  /// 能不经邀请自行加入：公开群可以凭群号，有邀请码的群可以凭码。
-  bool _isSelfJoinable(Group? group) =>
-      group != null &&
-      (!group.isPrivate || (group.inviteCode?.isNotEmpty ?? false));
-
   /// 群名下面的一行小提示，高度固定，消息列表据此留白。
   Widget _buildNotice(
     ThemeData theme, {
@@ -1649,7 +1644,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   void _showGroupSecurityDialog() {
-    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
     final text = _text;
     showDialog(
       context: context,
@@ -1657,7 +1651,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         title: Text(text.t('group_security_title')),
         content: SingleChildScrollView(
           child: Text([
-            if (_isSelfJoinable(group)) text.t('group_security_roster_body'),
+            text.t('group_security_roster_body'),
             text.t('group_security_upgrade_body'),
           ].join('\n\n')),
         ),
@@ -1888,16 +1882,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // 语音录制按钮（最左侧）
-                if (DesktopCaps.voiceRecord) ...[
-                  VoiceRecorderButton(
-                    onTap: () {
-                      if (_blockedFromSending()) return;
-                      setState(() => _isRecording = true);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
+                // 附件（最左侧）
+                ComposerCircleButton(
+                  icon: Icons.attach_file_rounded,
+                  onPressed: _isUploading ? null : _showAttachmentMenu,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1909,20 +1899,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     onSubmitted: _sendMessage,
                     recipient: _recipientName,
                     onFiles: sendLocalFiles,
-                    showEmojiButton: false,
                   ),
                 ),
                 const SizedBox(width: 8),
-                // 表情 / 键盘切换
-                ComposerCircleButton(
-                  icon: _showEmojiPicker
-                      ? Icons.keyboard
-                      : Icons.emoji_emotions_outlined,
-                  onPressed: _toggleEmojiPicker,
-                ),
-                const SizedBox(width: 8),
-                // 发送按钮 / 「+」附件菜单
-                _buildSendOrMoreButton(theme),
+                // 语音（最右侧），有文字时换成发送
+                _buildSendOrVoiceButton(),
               ],
             ),
           ],
@@ -1931,24 +1912,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
-  /// 根据输入框内容切换发送按钮 / 「+」附件菜单按钮
-  Widget _buildSendOrMoreButton(ThemeData theme) {
+  /// 输入框有文字时是发送按钮，没有时是语音按钮
+  Widget _buildSendOrVoiceButton() {
     return ListenableBuilder(
       listenable: _messageController,
       builder: (context, _) {
         final hasText = _messageController.text.trim().isNotEmpty;
-
-        if (hasText || _isSending) {
+        if (hasText || _isSending || !DesktopCaps.voiceRecord) {
           return ComposerSendButton(
             isSending: _isSending && !hasText,
             onPressed: _sendMessage,
           );
         }
-
-        // 无文字时显示「+」：拍照、相册、文件
-        return ComposerCircleButton(
-          icon: Icons.add_rounded,
-          onPressed: _isUploading ? null : _showAttachmentMenu,
+        return VoiceRecorderButton(
+          onTap: () {
+            if (_blockedFromSending()) return;
+            setState(() => _isRecording = true);
+          },
         );
       },
     );
@@ -2914,20 +2894,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     style: theme.textTheme.bodyMedium,
                     textAlign: TextAlign.center),
               ],
-              if (group.inviteCode != null && group.inviteCode!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.link,
-                        size: 16, color: theme.colorScheme.primary),
-                    const SizedBox(width: 4),
-                    SelectableText(group.inviteCode!,
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: theme.colorScheme.primary)),
-                  ],
-                ),
-              ],
               const SizedBox(height: 24),
               if (canEdit) ...[
                 FilledButton.icon(
@@ -3096,14 +3062,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             },
           ),
           ListTile(
-            leading: const Icon(Icons.share),
-            title: Text(_text.t('group_share_invite_code')),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              _showInviteDialog();
-            },
-          ),
-          ListTile(
             leading: const Icon(Icons.cleaning_services_outlined),
             title: Text(_text.t('group_clear_history')),
             onTap: () {
@@ -3173,72 +3131,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         ],
       ),
     );
-  }
-
-  void _showInviteDialog() {
-    final groupAsync = ref.read(groupDetailProvider(widget.groupId));
-    groupAsync.whenData((group) {
-      final inviteCode = group.inviteCode ?? _text.t('group_no_invite_code');
-      showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(_text.t('group_invite')),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                  _text
-                      .t('group_name_label')
-                      .replaceAll('{name}', group.groupName),
-                  style: Theme.of(context).textTheme.bodyLarge),
-              const SizedBox(height: 16),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: Theme.of(context).colorScheme.outlineVariant),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(inviteCode,
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineSmall
-                            ?.copyWith(
-                                fontWeight: FontWeight.bold, letterSpacing: 2)),
-                    const SizedBox(width: 12),
-                    IconButton(
-                      icon: const Icon(Icons.copy),
-                      tooltip: _text.t('group_copy_invite_code'),
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: inviteCode));
-                        showSnackBar(
-                            context, _text.t('group_invite_code_copied'));
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(_text.t('group_invite_tip'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  textAlign: TextAlign.center),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(_text.t('close')),
-            ),
-          ],
-        ),
-      );
-    });
   }
 
   void _showGroupMembers() {

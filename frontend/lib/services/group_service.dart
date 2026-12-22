@@ -188,54 +188,6 @@ class GroupService {
     }
   }
 
-  /// 加入群组
-  Future<void> joinGroup({
-    required int groupId,
-    String? inviteCode,
-  }) async {
-    try {
-      final response = await _apiService.post(
-        '/groups/join',
-        data: {
-          'group_id': groupId,
-          if (inviteCode != null) 'invite_code': inviteCode,
-        },
-      );
-
-      if (response.data['code'] == 200) {
-        _logger.i('加入群组成功');
-      } else {
-        throw Exception(response.data['msg'] ?? '加入群组失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('加入群组失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
-  /// 通过邀请码加入群组
-  Future<void> joinGroupByInviteCode({
-    required String inviteCode,
-  }) async {
-    try {
-      final response = await _apiService.post(
-        '/groups/join',
-        data: {
-          'invite_code': inviteCode,
-        },
-      );
-
-      if (response.data['code'] == 200) {
-        _logger.i('通过邀请码加入群组成功');
-      } else {
-        throw Exception(response.data['msg'] ?? '加入群组失败');
-      }
-    } on DioException catch (e) {
-      _logger.e('通过邀请码加入群组失败', error: e);
-      throw Exception(_handleError(e));
-    }
-  }
-
   /// 退出群组
   Future<void> leaveGroup(int groupId) async {
     try {

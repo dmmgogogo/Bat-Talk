@@ -73,12 +73,6 @@ type UpdateGroupReq struct {
 	Avatar      string `json:"avatar" valid:"MaxSize(500)"`
 }
 
-// JoinGroupReq 加入群组请求
-type JoinGroupReq struct {
-	GroupID    int64  `json:"group_id" valid:"Required"`
-	InviteCode string `json:"invite_code"` // 私密群组需要
-}
-
 // InviteMemberReq 邀请成员请求
 type InviteMemberReq struct {
 	GroupID int64   `json:"group_id" valid:"Required"`
@@ -115,7 +109,6 @@ type GroupInfo struct {
 	MemberCount int    `json:"member_count"`
 	MaxMembers  int    `json:"max_members"`
 	IsPrivate   bool   `json:"is_private"`
-	InviteCode  string `json:"invite_code,omitempty"`
 	MyRole      string `json:"my_role,omitempty"`      // 当前用户的角色
 	IsMuted     bool   `json:"is_muted,omitempty"`     // 当前用户是否被禁言
 	UnreadCount int64  `json:"unread_count,omitempty"` // 未读消息数

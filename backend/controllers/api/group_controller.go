@@ -127,7 +127,6 @@ func (c *GroupController) GetGroup() {
 		"member_count": social.GetGroupMemberCount(group.ID),
 		"max_members":  group.MaxMembers,
 		"is_private":   group.IsPrivate,
-		"invite_code":  group.InviteCode,
 		"my_role":      myRole,
 		"created_at":   group.CreatedAt,
 		"updated_at":   group.UpdatedAt,
@@ -398,7 +397,6 @@ func (c *GroupController) GetUserGroups() {
 			"member_count": memberCounts[group.ID],
 			"max_members":  group.MaxMembers,
 			"is_private":   group.IsPrivate,
-			"invite_code":  group.InviteCode,
 			"unread_count": unreadCounts[group.ID],
 			"created_at":   group.CreatedAt,
 			"updated_at":   group.UpdatedAt,
@@ -417,166 +415,13 @@ func (c *GroupController) GetUserGroups() {
 	})
 }
 
-// JoinGroup 加入群组
-// @Title 加入群组
-// @Description 通过邀请码加入群组
-// @Param body body object true "请求参数 {invite_code: string} 或 {group_id: int64}"
-// @Success 200 {object} map[string]interface{} "加入成功"
-// @Failure 400 {object} map[string]interface{} "参数错误"
-// @Failure 500 {object} map[string]interface{} "服务器错误"
+// JoinGroup 自行加入群组（已停用）
+// @Title 自行加入群组（已停用）
+// @Description 进群只能由群成员邀请自己的好友。保留路由只为让旧版客户端看到提示，任何参数都不会入群
+// @Failure 2502 {object} map[string]interface{} "请让群成员邀请你进群"
 // @router /api/v1/groups/join [post]
 func (c *GroupController) JoinGroup() {
-	var req struct {
-		GroupID    int64  `json:"group_id"`
-		InviteCode string `json:"invite_code"`
-	}
-
-	if err := c.ParseJson(&req); err != nil {
-		c.Error(conf.PARAMS_ERROR, "参数解析失败")
-		return
-	}
-
-	userID := c.GetCurrentUserID()
-	if userID == 0 {
-		c.Error(conf.UNAUTHORIZED, "请先登录")
-		return
-	}
-
-	// 优先通过邀请码查找群组
-	groupID := req.GroupID
-	usedInviteCode := false
-	if req.InviteCode != "" {
-		group, err := social.GetGroupByInviteCode(req.InviteCode)
-		if err != nil {
-			logs.Error("[GroupController] 通过邀请码查询群组失败: %v", err)
-			c.Error(conf.SERVER_ERROR, "查询群组失败")
-			return
-		}
-		if group == nil {
-			c.Error(conf.PARAMS_ERROR, "邀请码无效，找不到对应群组")
-			return
-		}
-		groupID = group.ID
-		usedInviteCode = true // 邀请码本身即授权，可加入私有群
-	}
-
-	if groupID == 0 {
-		c.Error(conf.PARAMS_ERROR, "请提供邀请码或群组ID")
-		return
-	}
-
-	// 检查是否已是群成员
-	if social.IsGroupMember(groupID, userID) {
-		c.Success(map[string]interface{}{
-			"msg":      "你已经是该群成员",
-			"group_id": groupID,
-		})
-		return
-	}
-
-	// 未通过有效邀请码（即凭 group_id 直接加入）时，私有群必须凭邀请码，禁止潜入
-	if !usedInviteCode {
-		joinable, err := social.IsGroupPubliclyJoinable(groupID)
-		if err != nil {
-			c.Error(conf.GROUP_NOT_FOUND, "群组不存在")
-			return
-		}
-		if !joinable {
-			c.Error(conf.GROUP_PERMISSION_DENIED, "私有群需要邀请码才能加入")
-			return
-		}
-	}
-
-	// 添加成员
-	err := social.AddGroupMember(groupID, userID, social.RoleMember, "")
-	if err != nil {
-		logs.Error("[GroupController] 加入群组失败: %v", err)
-		c.Error(conf.SERVER_ERROR, "加入群组失败")
-		return
-	}
-
-	// 持久化系统通知到群消息历史
-	utils.SafeGo("GroupController.joinGroup.systemNotice", func() {
-		// 优先从成员列表取 DisplayName（群昵称 > 全局昵称 > username）
-		displayName := ""
-		if members, mErr := social.GetGroupMembers(groupID); mErr == nil {
-			for _, m := range members {
-				if m.UserID == userID {
-					displayName = m.DisplayName
-					break
-				}
-			}
-		}
-		if displayName == "" {
-			if u, uErr := auth.GetUserByID(userID); uErr == nil {
-				if u.Nickname != "" {
-					displayName = u.Nickname
-				} else {
-					displayName = u.Username
-				}
-			}
-		}
-		noticeJSON, _ := json.Marshal(map[string]interface{}{
-			"action": "joined",
-			"name":   displayName,
-		})
-		_ = social.CreateSystemNotice(groupID, string(noticeJSON))
-	})
-
-	// 通知所有在线群成员（含加入者本人）：有新成员加入
-	utils.SafeGo("GroupController.joinGroup.memberNotify", func() {
-		hub := websocket.GetHub()
-		if hub == nil {
-			return
-		}
-		members, mErr := social.GetGroupMembers(groupID)
-		if mErr != nil {
-			return
-		}
-		// 从成员列表取加入者的显示名（群昵称 > 全局昵称 > username）
-		newDisplayName := ""
-		for _, m := range members {
-			if m.UserID == userID {
-				newDisplayName = m.DisplayName
-				break
-			}
-		}
-		if newDisplayName == "" {
-			if u, uErr := auth.GetUserByID(userID); uErr == nil {
-				if u.Nickname != "" {
-					newDisplayName = u.Nickname
-				} else {
-					newDisplayName = u.Username
-				}
-			}
-		}
-		groupName := ""
-		if g, gErr := social.GetGroupByID(groupID); gErr == nil {
-			groupName = g.GroupName
-		}
-		for _, member := range members {
-			wsMsg := &websocket.WebSocketMessage{
-				Type:       websocket.MessageTypeGroupMemberJoined,
-				ToUserID:   member.UserID,
-				FromUserID: userID,
-				Timestamp:  time.Now().Unix(),
-				Metadata: map[string]interface{}{
-					"group_id":      groupID,
-					"group_name":    groupName,
-					"new_user_id":   userID,
-					"new_username":  newDisplayName,
-					"is_self_added": member.UserID == userID,
-					"join_reason":   "self",
-				},
-			}
-			hub.SendToUser(wsMsg)
-		}
-	})
-
-	c.Success(map[string]interface{}{
-		"msg":      "已加入群组",
-		"group_id": groupID,
-	})
+	c.Error(conf.GROUP_PERMISSION_DENIED, "不能再凭邀请码加入，请让群成员邀请你进群")
 }
 
 // LeaveGroup 退出群组
@@ -715,13 +560,36 @@ func (c *GroupController) GetGroupMembers() {
 	})
 }
 
+// notInvitableMessage 说明哪些人不能邀请。只写出邀请人自己好友列表里的人，其余的不透露名字
+func notInvitableMessage(inviterID int64, ids []int64, invitable map[int64]bool) string {
+	var names []string
+	for _, id := range ids {
+		if invitable[id] || !social.IsFriend(inviterID, id) {
+			continue
+		}
+		if u, err := auth.GetUserByID(id); err == nil {
+			name := u.Nickname
+			if name == "" {
+				name = u.Username
+			}
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "只能邀请互为好友的人进群"
+	}
+	return "只能邀请互为好友的人进群，请去掉：" + strings.Join(names, "、")
+}
+
 // InviteMember 邀请成员加入群组
 // @Title 邀请成员
-// @Description 邀请用户加入群组
-// @Param body body object true "请求参数 {group_id: int64, user_id: int64}"
+// @Description 群成员邀请自己的好友进群。被邀请人必须与邀请人互为好友且未注销，有一人不符合就整单拒绝；已在群里的人跳过
+// @Param body body object true "请求参数 {group_id: int64, user_ids: []int64}，单个邀请可用 user_id"
 // @Success 200 {object} map[string]interface{} "邀请成功"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 403 {object} map[string]interface{} "无权限"
+// @Failure 2502 {object} map[string]interface{} "只能邀请互为好友的人"
+// @Failure 2504 {object} map[string]interface{} "群组已满"
 // @Failure 500 {object} map[string]interface{} "服务器错误"
 // @router /api/v1/groups/invite [post]
 func (c *GroupController) InviteMember() {
@@ -757,12 +625,35 @@ func (c *GroupController) InviteMember() {
 		return
 	}
 
-	successCount := 0
-	var addedUserIDs []int64
-	for _, inviteeID := range inviteIDs {
-		if social.IsGroupMember(req.GroupID, inviteeID) {
+	// 已在群里的人跳过、照常返回成功：响应丢失后的重试不能报失败，否则客户端不会接着分发群密钥
+	var pendingIDs []int64
+	seen := make(map[int64]bool, len(inviteIDs))
+	for _, id := range inviteIDs {
+		if seen[id] || social.IsGroupMember(req.GroupID, id) {
 			continue
 		}
+		seen[id] = true
+		pendingIDs = append(pendingIDs, id)
+	}
+
+	// 有一人不符合就整单拒绝：客户端按勾选的名单分发密钥，只加一部分会让它误报
+	invitable, err := social.GetInvitableFriends(userID, pendingIDs)
+	if err != nil {
+		c.Error(conf.SERVER_ERROR, "查询好友关系失败")
+		return
+	}
+	if len(invitable) < len(pendingIDs) {
+		c.Error(conf.GROUP_PERMISSION_DENIED, notInvitableMessage(userID, pendingIDs, invitable))
+		return
+	}
+	if free := social.GroupMaxMembers - social.GetGroupMemberCount(req.GroupID); len(pendingIDs) > free {
+		c.Error(conf.GROUP_FULL, fmt.Sprintf("群成员最多 %d 人，还能加 %d 人", social.GroupMaxMembers, max(free, 0)))
+		return
+	}
+
+	successCount := 0
+	var addedUserIDs []int64
+	for _, inviteeID := range pendingIDs {
 		err := social.AddGroupMember(req.GroupID, inviteeID, social.RoleMember, "")
 		if err != nil {
 			logs.Error("[GroupController] 邀请成员失败: user=%d, err=%v", inviteeID, err)
@@ -770,6 +661,10 @@ func (c *GroupController) InviteMember() {
 		}
 		successCount++
 		addedUserIDs = append(addedUserIDs, inviteeID)
+	}
+	if len(pendingIDs) > 0 && successCount == 0 {
+		c.Error(conf.SERVER_ERROR, "邀请成员失败")
+		return
 	}
 
 	// 持久化系统通知到群消息历史
