@@ -328,7 +328,8 @@ class LocalStore {
       await box.compact();
       if (box.keys.any(ours)) throw const FileSystemException('还有没删掉的');
     } finally {
-      // 关掉之后，还拿着旧 box 的写入会失败，不会把密钥写回来
+      // 关掉之后，拿着旧 box 实例的写入会失败。下面马上重开的两个，用 Hive.box() 按名字
+      // 现取的写入仍会成功，这里没有挡
       await box.close();
       if (wasOpen &&
           (name == AppConfig.keysBox || name == AppConfig.sessionsBox)) {

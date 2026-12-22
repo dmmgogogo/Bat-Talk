@@ -39,6 +39,9 @@ class LocalContentCleaner {
 
   /// 桌面连密钥一起清、还没做完的账号。存在期间不能登录，见 [finishAccountWipe]。
   static const String _accountWipeKey = 'account_wipe_pending';
+
+  /// 桌面：不分账号的内容没删干净，下次启动再删。不影响登录，见 [_wipeShared]。
+  static const String _sharedWipeKey = 'shared_wipe_pending';
   static final Logger _logger = createLogger();
 
   static int _epoch = 0;
@@ -80,7 +83,7 @@ class LocalContentCleaner {
     await _save(_pendingKey, pending);
   }
 
-  static Future<void> _save(String key, List<String> value) async {
+  static Future<void> _save(String key, Object value) async {
     try {
       await Hive.box(AppConfig.settingsBox).put(key, value);
     } catch (e) {
@@ -134,7 +137,7 @@ class LocalContentCleaner {
 
   /// 桌面主动登出、被其他设备移除、注销账号时调用，登录态已经清掉（方案 3.3）：
   /// 删掉 [account] 在本机的密钥和内容，其他账号的保留。不抛异常；没删干净的由下次启动
-  /// 或下次登录之前补做。手机不得调用。
+  /// 或下次登录之前补做，不分账号的只在下次启动补做。手机不得调用。
   static Future<void> wipeAccount(String account) async {
     _leave(account);
     try {
@@ -160,16 +163,6 @@ class LocalContentCleaner {
   static Future<void> _wipeAccounts() async {
     // 按账号的清理会重新建出它要清的 box，先等它结束
     await _running.timeout(waitLimit, onTimeout: _abort);
-    Object? error;
-    Future<void> step(Future<void> Function() action) async {
-      try {
-        await action();
-      } catch (e) {
-        error = e;
-      }
-    }
-
-    // 下面几样不分账号，也留不住别的账号要用的东西：图片等再看时重新下载
     DebugLogBuffer.instance.clear();
     _clearImageMemory();
     try {
@@ -178,26 +171,57 @@ class LocalContentCleaner {
     } catch (e) {
       _logger.w('清除剪贴板或最近使用的表情失败: $e');
     }
-    await step(deleteDecryptedFiles);
-    await step(() async {
-      await Hive.deleteBoxFromDisk(AppConfig.messagesBox);
-      await Hive.deleteBoxFromDisk(AppConfig.conversationsBox);
-    });
-    // 登录态只有一份。有账号登录着时不能动
-    if (AuthSession.token.isEmpty) {
-      await step(() => Hive.box(AppConfig.userBox).clear());
-    }
+    await _wipeShared();
 
+    Object? error;
     for (final account in _accountsToWipe) {
       // 登录着的账号的密钥不能在这里删，由用户决定，见 [unfinishedLogout]
       if (AuthSession.token.isNotEmpty &&
           (_currentAccount == null || account == _currentAccount)) {
         continue;
       }
-      await step(() => LocalStore.wipeAccount(account));
-      if (error == null) await _unmarkAccountWipe(account);
+      try {
+        await LocalStore.wipeAccount(account);
+        await _unmarkAccountWipe(account);
+      } catch (e) {
+        error = e;
+      }
     }
-    if (error != null) throw error!;
+    if (error != null) throw error;
+  }
+
+  /// 删掉不分账号的内容：已退出的登录态、解密缓存和旧版的 box。不抛异常，没删干净的记下来，下次启动再删。
+  ///
+  /// 留着也不会让别的账号读到，所以不挡登录：解密缓存的文件名由地址、附件密钥和 IV
+  /// 算出（见 attachmentCacheKey），没有收到过同一条消息就算不出来，应用也不列目录；
+  /// 旧版的 box 已经没有代码读；登录态在登录时覆盖。
+  static Future<void> _wipeShared() async {
+    await _save(_sharedWipeKey, true); // 先记下，中途退出也能补做
+    try {
+      // 卡住时给后面按账号的清除留出时间，登录最多等 [waitLimit]
+      await _deleteShared().timeout(waitLimit ~/ 2);
+      await _save(_sharedWipeKey, false);
+    } catch (e) {
+      _logger.w('不分账号的内容没有删干净，下次启动再删: $e');
+    }
+  }
+
+  static Future<void> _deleteShared() async {
+    Object? error;
+    for (final action in [
+      // 登录态只有一份。有账号登录着时不能动
+      if (AuthSession.token.isEmpty) () => Hive.box(AppConfig.userBox).clear(),
+      deleteDecryptedFiles,
+      () => Hive.deleteBoxFromDisk(AppConfig.messagesBox),
+      () => Hive.deleteBoxFromDisk(AppConfig.conversationsBox),
+    ]) {
+      try {
+        await action();
+      } catch (e) {
+        error = e;
+      }
+    }
+    if (error != null) throw error;
   }
 
   static Future<void> _unmarkAccountWipe(String account) async {
@@ -225,11 +249,15 @@ class LocalContentCleaner {
   }
 
   static Future<void> _resumeDesktop() async {
-    // 上次异常退出可能留下解密后的文件
-    try {
-      await deleteDecryptedFiles().timeout(waitLimit);
-    } catch (e) {
-      _logger.w('清理附件缓存失败: $e');
+    if (Hive.box(AppConfig.settingsBox).get(_sharedWipeKey) == true) {
+      await _wipeShared();
+    } else {
+      // 上次异常退出可能留下解密后的文件
+      try {
+        await deleteDecryptedFiles().timeout(waitLimit);
+      } catch (e) {
+        _logger.w('清理附件缓存失败: $e');
+      }
     }
     if (_accountsToWipe.every((a) => a == _currentAccount)) return;
     try {

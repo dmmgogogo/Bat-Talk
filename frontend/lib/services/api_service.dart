@@ -64,6 +64,20 @@ class ApiService {
   /// 桌面离线期间被移除，之后才从续期接口得知时调用，由 AuthService 设置。
   static void Function()? onDeviceRemoved;
 
+  /// 不经过拦截器的续期（WebSocket 重连）被拒时调用。桌面被移除时和 HTTP 请求得知的一样
+  /// 处理，返回 true；续期途中换过登录态的不算。
+  static bool handleDeviceRemoved(Object? code, String usedRefreshToken) {
+    final removed = onDeviceRemoved;
+    if (code != _codeDeviceRemoved ||
+        !DesktopCaps.isDesktop ||
+        removed == null ||
+        usedRefreshToken != AuthSession.refreshToken) {
+      return false;
+    }
+    removed();
+    return true;
+  }
+
   /// 服务器说因设备被移除而拒绝的 refresh token。之后换过登录态就不再相符。
   String? _removedRefreshToken;
 
