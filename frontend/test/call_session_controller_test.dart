@@ -429,7 +429,19 @@ void main() {
   test('结束提示：断线、准备超时和一般失败分得开', () {
     String? message(CallStateEvent e) =>
         CallSessionController.endMessage(e, text)?.message;
-    expect(message(ended(reason: CallEndReason.error)), '网络中断，通话已结束');
+    expect(message(ended(reason: CallEndReason.error)), '通话失败');
+    expect(
+        message(ended(
+            reason: CallEndReason.error, failure: CallFailure.networkLost)),
+        '网络中断，通话已结束');
+    // 真实的事件同时带「没有麦克风权限」，不能显示成那个
+    expect(
+        message(CallStateEvent(
+            state: CallState.ended,
+            endReason: CallEndReason.error,
+            notice: CallNotice.microphoneDenied,
+            failure: CallFailure.microphoneTimeout)),
+        '麦克风没有响应，请重试');
     expect(message(ended(reason: CallEndReason.error, connected: false)),
         '通话失败');
     expect(

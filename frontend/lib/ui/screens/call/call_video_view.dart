@@ -664,8 +664,9 @@ class _CallVideoViewState extends State<CallVideoView> {
         button(
           cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
           'call_camera',
-          // 开着的随时能关；开着才能在等待时预览
-          cameraOn || s.video == CallViewVideo.available
+          // 开着或正在打开的随时能关；开着才能在等待时预览
+          s.localCamera != CallViewCamera.off ||
+                  s.video == CallViewVideo.available
               ? a.onToggleCamera
               : null,
           active: cameraOn,
@@ -766,7 +767,7 @@ class CallRoundButton extends StatelessWidget {
             : onVideo
                 ? const Color(0x73303642)
                 : const Color(0x38FFFFFF));
-    final enabled = onTap != null && !busy;
+    final enabled = onTap != null;
     final circle = Material(
       color: fill,
       shape: const CircleBorder(),

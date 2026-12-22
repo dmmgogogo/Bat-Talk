@@ -11,6 +11,7 @@ import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/screens/call/call_video_view.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -142,6 +143,31 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('开启摄像头？'), findsNothing);
     expect(service.cameraCalls, [true, false]);
+    await close(tester);
+  });
+
+  testWidgets('正在打开时也能点关闭；暂不可用时置灰，恢复后要自己再点', (tester) async {
+    service.videoState.value =
+        ready.localCameraChanged(CallCameraState.starting);
+    await open(tester);
+    await tester.tapAt(tester.getCenter(find
+        .ancestor(
+            of: find.text('摄像头'), matching: find.byType(CallRoundButton))
+        .first));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(service.cameraCalls, isNotEmpty);
+    expect(service.cameraCalls, everyElement(isFalse));
+
+    service.cameraCalls.clear();
+    service.videoState.value = ready.channelClosed();
+    await tester.pump();
+    expect(find.text('视频暂不可用'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.videocam_off_rounded));
+    await tester.pump(const Duration(milliseconds: 300));
+    service.videoState.value = ready;
+    await tester.pump();
+    expect(service.cameraCalls, isEmpty);
+    expect(find.text('开启摄像头？'), findsNothing);
     await close(tester);
   });
 

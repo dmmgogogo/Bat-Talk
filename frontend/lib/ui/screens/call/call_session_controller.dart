@@ -312,25 +312,22 @@ class CallSessionController extends ChangeNotifier {
   /// 结束时要提示的话和停留时间；正常挂断没有。
   static ({String message, Duration duration})? endMessage(
       CallStateEvent event, AppText text) {
+    const long = Duration(seconds: 4);
+    // 更具体的原因先看：麦克风没有响应时服务同时会带「没有权限」的提示
+    final failure = event.failure;
+    if (failure != null) {
+      return (
+        message: text.t(switch (failure) {
+          CallFailure.microphoneTimeout => 'call_microphone_timeout',
+          CallFailure.setupTimeout => 'call_setup_timeout',
+          CallFailure.networkLost => 'call_network_lost',
+        }),
+        duration: long,
+      );
+    }
     final notice = event.notice;
     if (notice != null) {
-      return (
-        message: callNoticeText(notice, text),
-        duration: const Duration(seconds: 4),
-      );
-    }
-    if (event.failure == CallFailure.setupTimeout) {
-      return (
-        message: text.t('call_setup_timeout'),
-        duration: const Duration(seconds: 4),
-      );
-    }
-    // 接通之后出错又没有别的原因，就是断线太久没恢复
-    if (event.endReason == CallEndReason.error && event.wasConnected == true) {
-      return (
-        message: text.t('call_network_lost'),
-        duration: const Duration(seconds: 4),
-      );
+      return (message: callNoticeText(notice, text), duration: long);
     }
     final key = switch (event.endReason) {
       CallEndReason.offline => 'call_offline',
