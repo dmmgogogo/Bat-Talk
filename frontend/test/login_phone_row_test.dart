@@ -38,11 +38,14 @@ void main() {
     expect(tester.widget<Text>(code).textAlign, TextAlign.center);
 
     final phone = find.byType(TextField).first;
-    final field = tester.renderObject<RenderBox>(
-        find.descendant(of: phone, matching: find.byType(InputDecorator)));
+    // InputDecorator 会被外层撑到 52，要量真正画出来的边框
+    final border = tester.getSize(find.descendant(
+        of: phone,
+        matching: find.byWidgetPredicate(
+            (w) => w.runtimeType.toString() == '_BorderContainer')));
     final codeBox = tester.getSize(
         find.ancestor(of: code, matching: find.byType(InkWell)).first);
-    expect(field.size.height, closeTo(codeBox.height, 1));
+    expect(border.height, closeTo(codeBox.height, 1));
 
     await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
   });
