@@ -113,7 +113,7 @@ class ChatComposerStyle {
   /// 胶囊输入框：外层负责底色和投影，TextField 自身去掉主题里的填充和描边。
   ///
   /// 桌面：回车发送，Shift+回车换行，Esc 先收表情面板再关会话，⌘V 有文件或图片时
-  /// 走发送确认，确认的交给 [onFiles]（不传就只粘贴文字）。
+  /// 走发送确认，标题写明发给 [recipient]，确认的交给 [onFiles]（不传就只粘贴文字）。
   static Widget inputPill({
     required ThemeData theme,
     required TextEditingController controller,
@@ -124,6 +124,7 @@ class ChatComposerStyle {
     required VoidCallback onSubmitted,
     // 私聊把表情按钮放到输入框外面，这里传 false 不在框内画
     bool showEmojiButton = true,
+    String recipient = '',
     SendLocalFiles? onFiles,
   }) {
     final desktop = DesktopLayout.enabled;
@@ -177,6 +178,7 @@ class ChatComposerStyle {
       focusNode: focusNode,
       onSubmitted: onSubmitted,
       onEscape: showEmojiPicker ? onToggleEmoji : DesktopNav.closeDetail,
+      recipient: recipient,
       onFiles: onFiles,
       child: pill,
     );
@@ -190,6 +192,7 @@ class _DesktopComposerKeys extends StatefulWidget {
     required this.focusNode,
     required this.onSubmitted,
     required this.onEscape,
+    required this.recipient,
     required this.onFiles,
     required this.child,
   });
@@ -198,6 +201,7 @@ class _DesktopComposerKeys extends StatefulWidget {
   final FocusNode focusNode;
   final VoidCallback onSubmitted;
   final VoidCallback onEscape;
+  final String recipient;
   final SendLocalFiles? onFiles;
   final Widget child;
 
@@ -263,7 +267,7 @@ class _DesktopComposerKeysState extends State<_DesktopComposerKeys> {
     try {
       // 弹出确认框之后就能再粘贴，不等发完
       if (await pasteClipboardFiles(context, onFiles,
-          onRead: () => _reading = false)) {
+          recipient: widget.recipient, onRead: () => _reading = false)) {
         return;
       }
     } finally {

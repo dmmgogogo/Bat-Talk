@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../platform/desktop_caps.dart';
 import '../../../../services/device_identity.dart';
 import '../../../../services/signal_protocol_service.dart';
 import '../../../../services/unsent_messages.dart';
@@ -54,6 +55,12 @@ class ReadReporter {
   int? _seen;
   bool _missed = false;
 
+  /// 应用在前台。桌面上窗口隐藏、最小化或失去焦点都不算；还没收到过状态时按在前台处理。
+  static bool get inForeground {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+
   /// 列表变化时调用，[ids] 是对方消息的服务端 id，加载失败传 null。
   /// 第一次加载出来的不报：进入页面时已经报过。
   void onList(Iterable<int>? ids) {
@@ -69,13 +76,17 @@ class ReadReporter {
   }
 
   void schedule() {
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+    if (!inForeground) {
       _missed = true;
       return;
     }
     _timer ??= Timer(const Duration(seconds: 2), () {
       _timer = null;
+      // 这 2 秒里窗口切走了，之后来的还没看到
+      if (DesktopLayout.enabled && !inForeground) {
+        _missed = true;
+        return;
+      }
       _report();
     });
   }

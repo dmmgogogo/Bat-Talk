@@ -759,8 +759,8 @@ class AppText {
     'desktop_empty_detail': 'Select a chat to start messaging',
     // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
     'desktop_drop_hint': 'Release to send',
-    'desktop_send_files_title': 'Send Files',
-    'desktop_send_images_title': 'Send Images',
+    'desktop_send_files_title': 'Send Files to {name}',
+    'desktop_send_images_title': 'Send Images to {name}',
     'desktop_send_total': '{count} item(s), {size}',
     'desktop_send_too_large': 'Over 50 MB, will not be sent',
     'desktop_send_confirm': 'Send',
@@ -1518,8 +1518,8 @@ class AppText {
     'desktop_empty_detail': 'チャットを選んで会話を始めましょう',
     // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
     'desktop_drop_hint': 'ドロップして送信',
-    'desktop_send_files_title': 'ファイルを送信',
-    'desktop_send_images_title': '画像を送信',
+    'desktop_send_files_title': '{name} にファイルを送信',
+    'desktop_send_images_title': '{name} に画像を送信',
     'desktop_send_total': '{count} 件、{size}',
     'desktop_send_too_large': '50MB を超えているため送信されません',
     'desktop_send_confirm': '送信',
@@ -2291,8 +2291,8 @@ class AppText {
     'desktop_empty_detail': '选择一个会话开始聊天',
     // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
     'desktop_drop_hint': '松开发送',
-    'desktop_send_files_title': '发送文件',
-    'desktop_send_images_title': '发送图片',
+    'desktop_send_files_title': '发送文件给 {name}',
+    'desktop_send_images_title': '发送图片给 {name}',
     'desktop_send_total': '共 {count} 个，{size}',
     'desktop_send_too_large': '超过 50MB，不会发送',
     'desktop_send_confirm': '发送',

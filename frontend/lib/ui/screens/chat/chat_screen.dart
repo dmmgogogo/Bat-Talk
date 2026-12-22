@@ -246,7 +246,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .invokeMethod('setActiveGroup', null);
 
     // 进入聊天时，清除该会话的未读数并上报已读
-    Future.microtask(_markCurrentConversationRead);
+    if (DesktopLayout.enabled && !ReadReporter.inForeground) {
+      _reads.schedule(); // 窗口不在前台时自动换的页，回来才算看到
+    } else {
+      Future.microtask(_markCurrentConversationRead);
+    }
 
     // 断线后补拉到的消息也要标为已读
     if (widget.conversationId != null) {
@@ -263,6 +267,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       // 断网时打开的，进入时那次没报上去
       _connectedSubscription =
           _wsService.onConnected.listen((_) => _reads.schedule());
+    } else if (DesktopLayout.enabled) {
+      // 从通知打开时列表里可能还没有这个会话，消息已经到了，不会再有推送来触发
+      _connectedSubscription =
+          _wsService.onConnected.listen((_) => _openConversationFromServer());
+      Future.microtask(_openConversationFromServer);
     }
 
     // 监听焦点变化：键盘弹出时关闭表情面板。桌面没有软键盘，两者同时在
@@ -1041,10 +1050,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   bool _openingConversation = false;
 
+  /// 查询途中又来了消息：正在查的那次可能看不到它的会话，查完再查一次
+  bool _openConversationAgain = false;
+
   /// 本页还没有会话 id 时，从服务端会话列表按联系人找出会话，换成带 id 的聊天页。
   /// 刚收到对方消息时这个会话一定在最近更新的第一页里。
   Future<void> _openConversationFromServer() async {
-    if (_openingConversation) return;
+    if (_openingConversation) {
+      _openConversationAgain = true;
+      return;
+    }
     _openingConversation = true;
     try {
       final conversations = await _messageService.getConversations();
@@ -1057,6 +1072,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
       }
       if (conversationId == null) return;
+      _openConversationAgain = false;
       ref.invalidate(conversationsProvider);
       _newConversationId = conversationId;
       _openNewConversation();
@@ -1064,6 +1080,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       debugPrint('查找会话失败: $e');
     } finally {
       _openingConversation = false;
+      if (_openConversationAgain && mounted) {
+        _openConversationAgain = false;
+        unawaited(_openConversationFromServer());
+      }
     }
   }
 
@@ -1805,6 +1825,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    recipient: widget.contactName,
                     onFiles: sendLocalFiles,
                     showEmojiButton: false,
                   ),
@@ -2272,6 +2293,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ? SystemUiOverlayStyle.light
           : SystemUiOverlayStyle.dark,
       child: ChatDropRegion(
+        recipient: widget.contactName,
         onFiles: sendLocalFiles,
         child: AppSkin.background(
           child: Column(

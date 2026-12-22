@@ -33,6 +33,7 @@ import '../../../utils/truncate_preview.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_shell.dart';
 import '../../widgets/sonar/sonar_support.dart';
+import '../chat/widgets/composer_sending.dart' show ReadReporter;
 import '../../widgets/sonar/sonar_bottom_nav.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 
@@ -261,6 +262,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   DateTime? _lastResumeSyncAt;
   bool _resumeSyncRunning = false;
 
+  /// 打开着的会话算不算正在看。桌面窗口隐藏或失焦时不算，照常计未读，回到前台由聊天页
+  /// 补报已读时清掉。手机恒为 true。
+  static bool get _isViewing =>
+      !DesktopLayout.enabled || ReadReporter.inForeground;
+
   /// 全局监听 WebSocket 消息，更新会话列表未读数
   void _listenWebSocket() {
     final wsService = WebSocketService();
@@ -381,11 +387,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   .read(groupMessagesProvider(gid).notifier)
                   .addMessage(newMessage);
             } catch (_) {}
-          } else {
+          } else if (!ref.read(groupMuteProvider).contains(gid)) {
             // 本机静音的群不响提示音（未读照记，列表里灰色显示，不计入底栏角标）
-            if (!ref.read(groupMuteProvider).contains(gid)) {
-              MessageSoundService().playReceiveSound();
-            }
+            MessageSoundService().playReceiveSound();
+          }
+          if (wsService.activeGroupId != gid || !_isViewing) {
             ref
                 .read(groupUnreadProvider.notifier)
                 .increment(gid, messageId: mid);
@@ -548,7 +554,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               fromUserId: wsMsg.fromUserId!,
               lastMessage: preview,
               timestamp: wsMsg.timestamp,
-              countUnread: !isActiveChat,
+              countUnread: !isActiveChat || !_isViewing,
             );
 
         // 更新总未读数
@@ -593,7 +599,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       unread[g.id] = (unread[g.id] ?? 0) + (g.unreadCount ?? 0);
     }
     // 正开着的群当场就读了
-    unread.remove(WebSocketService().activeGroupId);
+    if (_isViewing) unread.remove(WebSocketService().activeGroupId);
     final total = _unmutedGroupUnread(unread, ref.read(groupMuteProvider));
     if (total != _groupTotalUnread && mounted) {
       setState(() {

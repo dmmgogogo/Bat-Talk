@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/main.dart' show debugOpenNotification, navigatorKey;
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/friend_model.dart';
@@ -118,6 +119,13 @@ class _Messages implements MessageService {
   @override
   Future<void> markConversationRead(int conversationId) async => reads++;
   int reads = 0;
+
+  /// 服务器上的会话列表，每次查询取走一个结果；没有设置时查询失败。
+  final conversations = <Future<List<Conversation>>>[];
+  @override
+  Future<List<Conversation>> getConversations(
+          {int page = 1, int pageSize = 20}) =>
+      conversations.removeAt(0);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -161,8 +169,10 @@ class _Groups extends GroupService {
         maxMembers: 500,
         isPrivate: false,
         myRole: role,
+        unreadCount: unread,
         createdAt: DateTime(2026),
       );
+  int unread = 0;
   GroupRole role = GroupRole.admin;
   @override
   Future<Group> getGroup(int groupId) async =>
@@ -258,7 +268,11 @@ class _Groups extends GroupService {
   }
 
   @override
-  Future<void> markAllGroupMessagesRead(int groupId) async => reads++;
+  Future<void> markAllGroupMessagesRead(int groupId) async {
+    reads++;
+    unread = 0;
+  }
+
   int reads = 0;
   bool offline = false;
 }
@@ -414,7 +428,11 @@ void main() {
         ref.listen(conversationsProvider, (_, __) {});
         ref.listen(groupListProvider, (_, __) {});
         return child!;
-      }, child: MaterialApp(theme: AppSkin.classicBlueTheme(), home: screen)),
+      },
+          child: MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: AppSkin.classicBlueTheme(),
+              home: screen)),
     ));
     await settle(tester);
   }
@@ -1145,6 +1163,29 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('手机切到后台时，开着的会话来消息和以前一样不计未读', (tester) async {
+    await show(tester, const HomeScreen());
+    unawaited(navigatorKeyOf(tester)
+        .push(MaterialPageRoute<void>(builder: (_) => chat)));
+    await settle(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.message,
+      'from_user_id': _bob,
+      'ciphertext': 'x',
+      'message_key': 'r1',
+      'chat_message_type': 1,
+      'timestamp': 1700000000,
+    }));
+    await settle(tester);
+    final list = container(tester).read(conversationsProvider).value!;
+    expect(list.first.contactUserId, _bob, reason: '预览和排序照常更新');
+    expect(list.first.unreadCount, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    await close(tester);
+  });
+
   testWidgets('群聊开着时补拉到消息：上报一次已读，系统通知不报', (tester) async {
     await show(tester, group);
     Future<int> syncIn(int id, int from, {String? notice}) async {
@@ -1193,6 +1234,78 @@ void main() {
       return reply?.call(call);
     });
     return calls;
+  }
+
+  /// 发送确认框的标题
+  Finder sendTitle(String title, String name) =>
+      find.text(title.replaceAll('{name}', name));
+
+  /// 对方发来一条，内容解不开，聊天页会改从服务器取。
+  Future<void> pushFrom(WidgetTester tester, int from, int id) async {
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.message,
+      'from_user_id': from,
+      'ciphertext': 'x',
+      'message_key': 'r$id',
+      'chat_message_type': 1,
+      'timestamp': 1700000000,
+      'metadata': {'message_id': id},
+    }));
+    await settle(tester);
+  }
+
+  void lifecycle(WidgetTester tester, List<AppLifecycleState> states) {
+    for (final s in states) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+  }
+
+  const blur = [AppLifecycleState.inactive];
+  const hide = [AppLifecycleState.inactive, AppLifecycleState.hidden];
+
+  for (final (name, away, back) in [
+    ('失焦', blur, [AppLifecycleState.resumed]),
+    ('隐藏', hide, [AppLifecycleState.inactive, AppLifecycleState.resumed]),
+  ]) {
+    testWidgets('桌面窗口$name时，开着的私聊来消息照计未读和角标，回来后清掉', (tester) async {
+      await showDesktop(tester);
+      final native = recordNative(tester);
+      Object? badge() => native
+          .where((c) => c.method == 'setBadge')
+          .lastOrNull
+          ?.arguments;
+      int unread() => container(tester)
+          .read(conversationsProvider)
+          .value!
+          .firstWhere((c) => c.contactUserId == _bob)
+          .unreadCount;
+      await tester.tap(inList('U$_bob'));
+      await settle(tester);
+      lifecycle(tester, [AppLifecycleState.resumed]);
+      await settle(tester);
+      private.add(received(1));
+      await pushFrom(tester, _bob, 1);
+      expect(unread(), 0, reason: '在前台看着');
+      await tester.pump(const Duration(seconds: 3));
+
+      lifecycle(tester, away);
+      messages.reads = 0;
+      private.add(received(2));
+      await pushFrom(tester, _bob, 2);
+      await tester.pump(const Duration(seconds: 3));
+      expect(unread(), 1);
+      expect(badge(), 1);
+      expect(messages.reads, 0);
+
+      lifecycle(tester, back);
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      expect(unread(), 0);
+      expect(badge(), 0);
+      expect(messages.reads, greaterThan(0));
+      await close(tester);
+    });
   }
 
   final back = find.byIcon(Icons.arrow_back_ios_new_rounded);
@@ -1551,7 +1664,7 @@ void main() {
     Future<void> paste() =>
         press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyV);
     await paste();
-    expect(find.text(t.t('desktop_send_images_title')), findsOneWidget);
+    expect(sendTitle(t.t('desktop_send_images_title'), 'U$_bob'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     expect(send, findsNothing);
@@ -1575,7 +1688,7 @@ void main() {
       'files': [notes.path]
     };
     await paste();
-    expect(find.text(t.t('desktop_send_files_title')), findsOneWidget);
+    expect(sendTitle(t.t('desktop_send_files_title'), 'U$_bob'), findsOneWidget);
     expect(find.text('笔记.txt'), findsOneWidget);
     await tester.tap(send);
     await settle(tester);
@@ -1695,6 +1808,97 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('桌面发送确认框开着时换了会话：确认框关掉，不发给任何人', (tester) async {
+    final dir = useTempDir(tester);
+    final notes = File('${dir.path}/a.txt')..writeAsStringSync('x');
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    await dragCall(tester, 'entered', [700.0, 400.0]);
+    await drop(tester, [notes]);
+    final title = sendTitle(t.t('desktop_send_files_title'), 'U$_bob');
+    expect(title, findsOneWidget);
+    debugOpenNotification({
+      'type': 'message',
+      'from_user_id': _carol,
+      'from_display_name': 'U$_carol',
+      'conversation_id': 54,
+    });
+    await settle(tester);
+    expect(tester.widget<ChatScreen>(find.byType(ChatScreen)).contactId, _carol);
+    expect(title, findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(messages.uploads, isEmpty);
+    expect(messages.requests, isEmpty);
+
+    // 之后还能照常拖
+    await dragCall(tester, 'entered', [700.0, 400.0]);
+    await drop(tester, [notes]);
+    expect(sendTitle(t.t('desktop_send_files_title'), 'U$_carol'),
+        findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    await close(tester);
+  });
+
+  Conversation withBob() => Conversation(
+        id: _conv,
+        contactUserId: _bob,
+        contactUsername: 'u',
+        contactDisplayName: 'U$_bob',
+        lastMessage: '',
+        lastMessageType: 1,
+        lastActiveAt: 1,
+        unreadCount: 1,
+      );
+  ChatScreen shownChat(WidgetTester tester) =>
+      tester.widget<ChatScreen>(find.byType(ChatScreen));
+  const tapped = {'type': 'message', 'from_user_id': _bob};
+
+  testWidgets('点通知时没带会话 id：列表里已经有了就直接用', (tester) async {
+    private = [received(1)];
+    await showDesktop(tester);
+    debugOpenNotification(tapped);
+    await tester.pump();
+    await tester.pump();
+    expect(shownChat(tester).conversationId, _conv);
+    await settle(tester);
+    expect(find.text('在吗'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('点通知时列表里还没有这个会话：去服务器查，显示刚收到的那条', (tester) async {
+    _Conversations.hidden = true;
+    addTearDown(() => _Conversations.hidden = false);
+    private = [received(1)];
+    await showDesktop(tester);
+    messages.conversations.add(Future.value([withBob()]));
+    debugOpenNotification(tapped);
+    await settle(tester);
+    expect(shownChat(tester).conversationId, _conv);
+    expect(find.text('在吗'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('没有会话的聊天页正在查询时来了第一条消息：查完再查一次', (tester) async {
+    _Conversations.hidden = true;
+    addTearDown(() => _Conversations.hidden = false);
+    await showDesktop(tester);
+    final first = Completer<List<Conversation>>();
+    messages.conversations
+        .addAll([first.future, Future.value([withBob()])]);
+    debugOpenNotification(tapped);
+    await settle(tester);
+    expect(shownChat(tester).conversationId, isNull);
+    private.add(received(1));
+    await pushFrom(tester, _bob, 1);
+    first.complete([]);
+    await settle(tester);
+    expect(shownChat(tester).conversationId, _conv);
+    expect(find.text('在吗'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('新会话里一次拖入两个文件：发完才换页面', (tester) async {
     final dir = useTempDir(tester);
     await showDesktop(tester);
@@ -1764,6 +1968,57 @@ void main() {
         builder: (_) => GroupChatScreen(groupId: id)));
     await settle(tester);
   }
+
+  testWidgets('桌面窗口失焦时，开着的群来消息照计未读和角标，回来后清掉', (tester) async {
+    // 群聊页会响提示音，测试环境没有播放器：一直不返回，由服务自己超时
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.ryanheise.just_audio.methods'),
+        (_) => Completer<Object?>().future);
+    await showDesktop(tester);
+    final native = recordNative(tester);
+    Object? badge() =>
+        native.where((c) => c.method == 'setBadge').lastOrNull?.arguments;
+    await openGroup(tester);
+    lifecycle(tester, [AppLifecycleState.resumed]);
+    await settle(tester);
+    Future<void> receive(int id) async {
+      groups.messages.add({
+        'id': id,
+        'group_id': _gid,
+        'from_user_id': _bob,
+        'message_type': 1,
+        'ciphertext': 'x',
+        'message_key': 'g$id',
+        'sent_at': 1700000000 + id,
+      });
+      groups.unread++;
+      await push(tester, WsMessageType.groupMessage,
+          {'group_id': _gid, 'message_id': id, 'from_username': 'bob'});
+      await settle(tester);
+    }
+
+    await receive(1);
+    expect(badge() ?? 0, 0, reason: '在前台看着');
+    await tester.pump(const Duration(seconds: 3));
+
+    lifecycle(tester, blur);
+    groups.reads = 0;
+    await receive(2);
+    await tester.pump(const Duration(seconds: 3));
+    expect(badge(), 1);
+    expect(groups.reads, 0);
+
+    lifecycle(tester, [AppLifecycleState.resumed]);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(groups.reads, 1);
+    expect(badge(), 0);
+    expect(container(tester).read(groupUnreadProvider)[_gid] ?? 0, 0);
+    expect(container(tester).read(groupListProvider).value!.first.unreadCount,
+        0);
+    await close(tester);
+  });
 
   final menuButton = find.byIcon(Icons.more_horiz_rounded);
 
@@ -2128,7 +2383,7 @@ void main() {
             call.method == 'readClipboard' ? {'imagePng': png} : null);
     await openGroup(tester);
     await press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyV);
-    expect(find.text(t.t('desktop_send_images_title')), findsOneWidget);
+    expect(sendTitle(t.t('desktop_send_images_title'), 'G'), findsOneWidget);
     expect(messages.uploads, isEmpty);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await settle(tester);

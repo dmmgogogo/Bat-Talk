@@ -308,6 +308,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   /// 不能同步（只读、已登出）时不上报。
   Future<void> _reportRead() async {
     _reads.cancel();
+    // 桌面窗口不在前台时来的已经计了未读
+    if (mounted && DesktopLayout.enabled) {
+      ref.read(groupUnreadProvider.notifier).clear(widget.groupId);
+      _groupList.clearUnreadCount(widget.groupId);
+    }
     if (_sync.canSync) {
       await _groupService.markAllGroupMessagesRead(widget.groupId);
     }
@@ -1414,6 +1419,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             ? SystemUiOverlayStyle.light
             : SystemUiOverlayStyle.dark,
         child: ChatDropRegion(
+          recipient: _recipientName,
           onFiles: sendLocalFiles,
           child: AppSkin.background(
             child: Column(
@@ -1769,6 +1775,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   /// 群名，不在群列表里（例如已经退出）时用编号。
+  /// 发送确认框里写的群名
+  String get _recipientName =>
+      ref.read(groupDetailProvider(widget.groupId)).valueOrNull?.groupName ??
+      _groupName(widget.groupId);
+
   String _groupName(int groupId) {
     for (final g
         in ref.read(groupListProvider).valueOrNull ?? const <Group>[]) {
@@ -1896,6 +1907,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    recipient: _recipientName,
                     onFiles: sendLocalFiles,
                     showEmojiButton: false,
                   ),

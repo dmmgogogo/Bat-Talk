@@ -43,6 +43,11 @@ import 'utils/debug_log_buffer.dart';
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 final _pushTapRouter = _PushTapRouter();
 
+/// 和点了一条通知一样。
+@visibleForTesting
+void debugOpenNotification(Map<String, dynamic> payload) =>
+    _pushTapRouter.openFromPayload(payload);
+
 class _PushTapRouter {
   static const MethodChannel _channel = MethodChannel('secure_chat/push');
   bool _initialized = false;
@@ -218,7 +223,9 @@ class _PushTapRouter {
     final contactId = _asInt(payload['from_user_id']);
     if (contactId == null || contactId <= 0) return false;
 
-    final conversationId = _asInt(payload['conversation_id']);
+    // 新会话的第一条消息到达时，列表里还没有它
+    final conversationId =
+        _asInt(payload['conversation_id']) ?? _conversationIdOf(contactId);
     final fromDisplayName = payload['from_display_name']?.toString().trim() ?? '';
     final fromUsername = payload['from_username']?.toString().trim() ?? '';
     final contactName = fromDisplayName.isNotEmpty
@@ -237,6 +244,17 @@ class _PushTapRouter {
       ),
     );
     return true;
+  }
+
+  int? _conversationIdOf(int contactId) {
+    final context = navigatorKey.currentContext;
+    if (context == null) return null;
+    try {
+      return DesktopNotifier.conversationIdOf(
+          ProviderScope.containerOf(context, listen: false), contactId);
+    } catch (_) {
+      return null; // 聊天页会自己查
+    }
   }
 
   int? _asInt(dynamic value) {

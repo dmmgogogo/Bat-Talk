@@ -104,7 +104,7 @@ class DesktopNotifier {
         if (isGroup)
           'group_id': id
         else
-          'conversation_id': _conversation(container, from)?.id,
+          'conversation_id': conversationIdOf(container, from),
       },
     );
   }
@@ -121,6 +121,10 @@ class DesktopNotifier {
   }
 
   // 下面几个列表没人用时会销毁，用 exists 避免为了一个名字重新请求一次
+
+  /// 和 [contactId] 的会话 id。会话列表没加载好或里面还没有时为 null。
+  static int? conversationIdOf(ProviderContainer container, int contactId) =>
+      _conversation(container, contactId)?.id;
 
   static Conversation? _conversation(ProviderContainer container, int contactId) {
     if (!container.exists(conversationsProvider)) return null;
