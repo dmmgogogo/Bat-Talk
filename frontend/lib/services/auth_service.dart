@@ -106,7 +106,7 @@ class AuthService {
     return previous.then((_) => action()).whenComplete(done.complete);
   }
 
-  /// 本次启动的换证，只试一次，失败等下次启动。
+  /// 本次启动的换证。成功后不再做；失败会清空，下次连接 WebSocket 时再试。
   Future<void>? _deviceSession;
 
   static const Duration _deviceSessionTimeout = Duration(seconds: 10);
@@ -126,7 +126,8 @@ class AuthService {
       try {
         await _requestDeviceSession();
       } catch (e) {
-        _logger.w('换设备号失败，下次启动再试: $e');
+        _logger.w('换设备号失败，下次连接再试: $e');
+        _deviceSession = null;
       }
     });
   }

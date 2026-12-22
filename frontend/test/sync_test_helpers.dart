@@ -53,10 +53,12 @@ class GroupServiceSyncApi extends SyncApi {
   }
 }
 
-SyncCoordinator groupSync(GroupService service, {int userId = 42}) =>
+SyncCoordinator groupSync(GroupService service,
+        {int userId = 42, String? prefix}) =>
     SyncCoordinator.test(
       api: GroupServiceSyncApi(service),
-      currentAccount: () => (prefix: 'dev_u${userId}_', userId: userId),
+      currentAccount: () => 
+          (prefix: prefix ?? 'dev_u${userId}_', userId: userId),
     );
 
 /// 完整的假服务器。

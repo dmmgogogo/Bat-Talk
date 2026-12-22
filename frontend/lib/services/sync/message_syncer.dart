@@ -80,10 +80,10 @@ class MessageSyncer<T> {
     }
     await store.update((current) {
       _check();
-      // 旧缓存整体替换；拉取期间刚收到或刚发出的保留
+      // 旧缓存整体替换；拉取期间刚收到或刚发出的，以及只在本机有的系统通知保留
       final arrived = [
         for (final m in current)
-          if (!before.any((b) => same(b, m))) m
+          if (rules.isLocalOnly(m) || !before.any((b) => same(b, m))) m
       ];
       return rules.merge(arrived, fetched);
     });

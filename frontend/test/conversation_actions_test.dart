@@ -14,7 +14,10 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/message_service.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
+
+import 'sync_test_helpers.dart';
 
 Conversation _conversation({
   required int id,
@@ -83,6 +86,7 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
 void main() {
   late Directory hiveDir;
   late _FakeConversationsNotifier notifier;
+  late FakeSyncServer server;
 
   setUp(() async {
     hiveDir = await Directory.systemTemp.createTemp('bat_talk_test');
@@ -93,6 +97,8 @@ void main() {
     // 本机状态 box（置顶/归档/置顶消息）在真实异步里先打开：列表页在 widget 测试的假时钟里
     // 发起的 openBox 永远完成不了，删除、归档时的落盘也会跟着卡住。
     await Hive.openBox('chat_local_state');
+    server = FakeSyncServer();
+    await Hive.openBox('sync_state');
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),
       _conversation(id: 2, name: 'Bob'),
@@ -109,6 +115,9 @@ void main() {
       ProviderScope(
         overrides: [
           conversationsProvider.overrideWith((ref) => notifier),
+          syncCoordinatorProvider.overrideWithValue(SyncCoordinator.test(
+              api: server,
+              currentAccount: () => (prefix: 'dev_u42_', userId: 42))),
         ],
         child: const MaterialApp(home: ConversationsTab()),
       ),
@@ -176,6 +185,9 @@ void main() {
     await deleteForMeOnly(tester);
 
     expect(notifier.serverClearCalls, 1);
+    // 在途的同步可能把删掉的消息写回来，要按事件再删一次
+    await tester.pump(SyncCoordinator.mergeWindow);
+    expect(server.calls, contains(startsWith('events')));
     // 不勾选不能删到对方那边
     expect(notifier.serverDeleteCalls, 0);
     expect(find.text('已删除对话'), findsOneWidget);

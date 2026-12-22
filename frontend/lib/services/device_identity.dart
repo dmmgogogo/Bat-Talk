@@ -235,6 +235,7 @@ class AuthSession {
       _tokenKey: token,
       if (expiresIn != null) _expiresInKey: expiresIn,
     });
+    await _box.flush();
     return true;
   }
 

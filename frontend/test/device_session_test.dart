@@ -366,7 +366,7 @@ void main() {
           '推送 token 报到新设备号');
     });
 
-    test('请求没到或被拒：旧的一对原样，照常连接，本次启动不再试；下次启动用同一个设备号重试',
+    test('请求没到或被拒：旧的一对原样，照常连接；下次重连用同一个设备号重试，成功后不再换',
         () async {
       for (final reply in [
         null,
@@ -383,18 +383,21 @@ void main() {
         await ws.connect();
         expectOldPairKept();
         expect(sockets.single.queryParameters['token'], oldToken);
+        // 下次重连再试
         ws.disconnect();
         await ws.connect();
-        expect(to('/auth/device-session').length, 1);
+        expect(to('/auth/device-session').length, 2);
       }
       // 服务器已建好设备行、响应丢失，也是这样恢复
-      final firstId = to('/auth/device-session').single.body['device_id'];
-      auth.debugResetDeviceSession();
+      final firstId = to('/auth/device-session').last.body['device_id'];
       ws.disconnect();
       respond = defaults;
       await ws.connect();
       expectNewPair();
       expect(to('/auth/device-session').last.body['device_id'], firstId);
+      ws.disconnect();
+      await ws.connect();
+      expect(to('/auth/device-session').length, 3, reason: '成功后不再换');
     });
 
     test('保存后、作废前中断：新的一对有效，下次启动不再换', () async {
@@ -410,6 +413,17 @@ void main() {
       expect(to('/auth/device-session').length, 1);
       expect(to('/auth/logout').where((r) => r.auth != 'Bearer $oldToken'),
           isEmpty);
+    });
+
+    test('续期得到的 token 返回前已写进文件', () async {
+      await newLogin();
+      final renewed = _jwt('renewed');
+      expect(
+          await AuthSession.saveRefreshed(
+              usedRefreshToken: 'new-refresh', token: renewed),
+          isTrue);
+      final bytes = File(user.path!).readAsBytesSync();
+      expect(latin1.decode(bytes), contains(renewed));
     });
 
     test('换证期间登出：不会把登录态写回来', () async {

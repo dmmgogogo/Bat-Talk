@@ -193,13 +193,13 @@ void main() {
     await (await openMemoryBox(AppConfig.settingsBox)).put('app_language', 'zh');
     await (await openMemoryBox(AppConfig.userBox)).put('token', _jwt());
     await openMemoryBox('chat_local_state');
-    await openMemoryBox('group_msg_$_gid');
   });
 
   Future<void> prepare() async {
     await keys.clear();
     await sessions.clear();
     uid++;
+    await openMemoryBox('group_msg_${prefixOf(uid)}$_gid');
     me = await Person.create();
     bob = await Person.create();
     mallory = await Person.create();

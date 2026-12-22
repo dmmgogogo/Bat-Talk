@@ -86,12 +86,10 @@ class SyncCoordinator {
   static const int _maxFailures = 3;
 
   final _logger = createLogger();
-  final _cache = MessageCacheService();
   final SyncApi _api;
   final Future<SyncState> Function(SyncAccount account) _openState;
 
   /// 当前可以同步的账号，不能同步时为 null。
-  @visibleForTesting
   SyncAccount? Function() currentAccount;
 
   SyncHost? _host;
@@ -324,11 +322,11 @@ class SyncCoordinator {
       _enqueue(
         privateCursorKey(conversationId),
         reconcile,
-        (state, isActive) => MessageSyncer<Message>(
+        (account, state, isActive) => MessageSyncer<Message>(
           cursorKey: privateCursorKey(conversationId),
           state: state,
           fetcher: _PrivateFetcher(_api, conversationId, contactUserId),
-          store: _privateStore(conversationId),
+          store: _privateStore(account, conversationId),
           rules: const PrivateMessageRules(),
           isActive: isActive,
         ),
@@ -338,11 +336,11 @@ class SyncCoordinator {
   Future<void> syncGroup(int groupId, {bool reconcile = false}) => _enqueue(
         groupCursorKey(groupId),
         reconcile,
-        (state, isActive) => MessageSyncer<GroupMessage>(
+        (account, state, isActive) => MessageSyncer<GroupMessage>(
           cursorKey: groupCursorKey(groupId),
           state: state,
           fetcher: _GroupFetcher(_api, groupId),
-          store: _groupStore(groupId),
+          store: _groupStore(account, groupId),
           rules: const GroupMessageRules(),
           isActive: isActive,
           // 群接口一页最多 200 条，一次拉完，不用按偏移翻页（翻页途中有新消息会错位）
@@ -355,7 +353,8 @@ class SyncCoordinator {
   Future<void> _enqueue<T>(
       String key,
       bool reconcile,
-      MessageSyncer<T> Function(SyncState state, bool Function() isActive)
+      MessageSyncer<T> Function(
+              SyncAccount account, SyncState state, bool Function() isActive)
           build) async {
     final account = currentAccount();
     final isActive = _session();
@@ -378,7 +377,7 @@ class SyncCoordinator {
         await runExclusive(key, () async {
           if (identical(_queued[key], entry)) _queued.remove(key);
           final state = await _openState(account);
-          await build(state, isActive).run(
+          await build(account, state, isActive).run(
             reconcile: entry.reconcile,
             canInitialize: state.cursorOf(eventCursorKey) != null,
           );
@@ -402,26 +401,29 @@ class SyncCoordinator {
     });
   }
 
-  MessageStore<Message> _privateStore(int conversationId) => _ResolvingStore(
+  MessageStore<Message> _privateStore(
+          SyncAccount account, int conversationId) =>
+      _ResolvingStore(
         () => _live[privateCursorKey(conversationId)] as MessageStore<Message>?,
         _CacheStore<Message>(
-          (change) => _cache.updateChatMessages(conversationId, change),
+          (change) => MessageCacheService(account: account.prefix)
+              .updateChatMessages(conversationId, change),
           Message.fromJson,
           (m) => m.toJson(),
         ),
       );
 
-  MessageStore<GroupMessage> _groupStore(int groupId) {
-    final account = currentAccount();
+  MessageStore<GroupMessage> _groupStore(SyncAccount account, int groupId) {
     return _ResolvingStore(
       () => _live[groupCursorKey(groupId)] as MessageStore<GroupMessage>?,
       _CacheStore<GroupMessage>(
         (change) async {
           // 本机「清除历史记录」的锚点，见 GroupMessagesNotifier
           final local = await Hive.openBox('chat_local_state');
-          await _cache.updateGroupMessages(groupId, (current) {
+          await MessageCacheService(account: account.prefix)
+              .updateGroupMessages(groupId, (current) {
             final v =
-                local.get('group_cleared_before_${account?.userId}_$groupId');
+                local.get('group_cleared_before_${account.userId}_$groupId');
             final cleared = v is int ? v : 0;
             return change(current)
                 ?.where((m) =>
@@ -439,13 +441,14 @@ class SyncCoordinator {
 
   static const String _eventsLock = 'events';
 
-  EventSyncer _eventSyncer(SyncState state, bool Function() isActive,
+  EventSyncer _eventSyncer(
+          SyncAccount account, SyncState state, bool Function() isActive,
           {Future<void> Function(SyncEvent)? apply}) =>
       EventSyncer(
         state: state,
         fetch: _api.events,
         apply: apply ?? (_) async {},
-        rebuild: () => _rebuild(state, isActive),
+        rebuild: () => _rebuild(account, state, isActive),
         isActive: isActive,
       );
 
@@ -455,7 +458,7 @@ class SyncCoordinator {
     final state = await _openState(account);
     if (state.cursorOf(eventCursorKey) != null) return;
     await runExclusive(
-        _eventsLock, () => _eventSyncer(state, isActive).ensureInitialized());
+        _eventsLock, () => _eventSyncer(account, state, isActive).ensureInitialized());
   }
 
   /// [syncAll] 随后会刷新列表、同步各会话，传 [refreshLists] = false。
@@ -465,8 +468,8 @@ class SyncCoordinator {
     var conversationsChanged = false, groupsChanged = false;
     final rebuilt = await runExclusive(_eventsLock, () async {
       final state = await _openState(account!);
-      return _eventSyncer(state, isActive, apply: (event) async {
-        await _apply(event, isActive);
+      return _eventSyncer(account, state, isActive, apply: (event) async {
+        await _apply(account, event, isActive);
         event.type.startsWith('group_')
             ? groupsChanged = true
             : conversationsChanged = true;
@@ -483,7 +486,8 @@ class SyncCoordinator {
   }
 
   /// 字段不全的事件和不认识的类型跳过，不能让它挡住后面的。
-  Future<void> _apply(SyncEvent event, bool Function() isActive) async {
+  Future<void> _apply(SyncAccount account, SyncEvent event,
+      bool Function() isActive) async {
     final conversationId = event.intOf('conversation_id');
     final groupId = event.intOf('group_id');
     final messageId = event.intOf('message_id');
@@ -491,20 +495,23 @@ class SyncCoordinator {
     switch (event.type) {
       case 'message_deleted' when conversationId != null && messageId != null:
         await _removePrivate(
+            account,
             conversationId, (id, sender) => id == messageId, isActive);
       case 'conversation_deleted' when conversationId != null && upTo != null:
         final from = event.intOf('from_user_id') ?? 0;
         await _removePrivate(
+            account,
             conversationId,
             (id, sender) => id <= upTo && (from == 0 || sender == from),
             isActive);
       case 'conversation_cleared' when conversationId != null && upTo != null:
         await _removePrivate(
+            account,
             conversationId, (id, sender) => id <= upTo, isActive);
       case 'group_message_recalled' when groupId != null && messageId != null:
         await runExclusive(
             groupCursorKey(groupId),
-            () => _groupStore(groupId).update((current) {
+            () => _groupStore(account, groupId).update((current) {
                   if (!isActive()) throw const SyncAbortedException();
                   return [
                     for (final m in current)
@@ -520,7 +527,7 @@ class SyncCoordinator {
     }
   }
 
-  Future<void> _removePrivate(int conversationId,
+  Future<void> _removePrivate(SyncAccount account, int conversationId,
           bool Function(int id, int sender) matches, bool Function() isActive) =>
       runExclusive(privateCursorKey(conversationId), () async {
         void check() {
@@ -530,7 +537,7 @@ class SyncCoordinator {
         bool hit(int id, int sender) =>
             serverMessageId(id) != null && matches(id, sender);
         final removedKeys = <String>{};
-        await _privateStore(conversationId).update((current) {
+        await _privateStore(account, conversationId).update((current) {
           check();
           return [
             for (final m in current)
@@ -559,7 +566,9 @@ class SyncCoordinator {
 
   /// 离线超过事件保留期：中间的删除已经查不到了，全部消息缓存和会话游标作废。
   /// 打开着的会话先留着旧列表，重新初始化时整体替换。
-  Future<void> _rebuild(SyncState state, bool Function() isActive) async {
+  Future<void> _rebuild(SyncAccount account, SyncState state,
+      bool Function() isActive) async {
+    final cache = MessageCacheService(account: account.prefix);
     _logger.w('同步事件游标已过期，重建消息缓存');
     for (final key in state.initializedKeys.toList()) {
       final id = int.tryParse(key.substring(key.indexOf('_') + 1));
@@ -570,12 +579,12 @@ class SyncCoordinator {
         if (!isActive()) throw const SyncAbortedException();
         if (isPrivate) {
           // 会话的置顶也一起清掉：它可能已被删除，无从核对
-          if (!_live.containsKey(key)) await _cache.clearChatMessages(id);
+          if (!_live.containsKey(key)) await cache.clearChatMessages(id);
           final local = await Hive.openBox('chat_local_state');
           await local.delete('pinned_msg_conv_$id');
           _pinChanges.add(id);
         } else if (!_live.containsKey(key)) {
-          await _cache.clearGroupMessages(id);
+          await cache.clearGroupMessages(id);
         }
         await state.reset([key]);
       });

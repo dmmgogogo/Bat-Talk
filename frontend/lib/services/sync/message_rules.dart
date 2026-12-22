@@ -19,6 +19,9 @@ abstract class MessageRules<T> {
 
   List<T> dedupe(List<T> messages);
 
+  /// 本机插入、服务器上没有的（群聊页的系统通知）。
+  bool isLocalOnly(T m) => idOf(m) < 0;
+
   int? serverIdOf(T m) => serverMessageId(idOf(m));
 
   /// 把 [incoming] 合并进 [local]。都有服务端 id 的按 id 认，否则按 message_key 认

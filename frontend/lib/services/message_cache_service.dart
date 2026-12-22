@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:hive/hive.dart';
 import 'package:flutter/foundation.dart';
+
+import '../config/app_config.dart';
+import 'signal_protocol_service.dart';
 
 /// 消息本地缓存服务（基于 Hive）
 ///
@@ -7,18 +12,67 @@ import 'package:flutter/foundation.dart';
 /// - 读取缓存实现秒开（不再等 loading）
 /// - 写入新消息到本地
 /// - 同步时原子地修改（增量同步的游标见 services/sync）
+///
+/// 每个账号各存一份：同一台手机先后登录互相聊天的两个账号，会话 id 是相同的。
+/// 账号在创建时取定，之后切换账号，手里的实例也不会写到新账号里。
 class MessageCacheService {
-  static final MessageCacheService _instance = MessageCacheService._internal();
-  factory MessageCacheService() => _instance;
-  MessageCacheService._internal();
+  /// [account] 是环境加账号的前缀（如 `prod_u1_`，与游标、密钥相同），默认当前账号。
+  MessageCacheService({String? account}) : _account = account ?? _current();
+
+  final String? _account;
+
+  static String? _current() {
+    final signal = SignalProtocolService();
+    return signal.currentUserId == null
+        ? debugAccount
+        : signal.keyStoragePrefix;
+  }
+
+  /// 测试里没有初始化加密服务时用的账号。
+  @visibleForTesting
+  static String? debugAccount;
+
+  String get _prefix =>
+      _account ?? (throw StateError('没有登录，不能读写消息缓存'));
 
   static const int _maxCachedMessages = 200;
 
   /// 私聊 box name
-  static String _chatBoxName(int conversationId) => 'chat_msg_$conversationId';
+  String _chatBox(int conversationId) => 'chat_msg_$_prefix$conversationId';
 
   /// 群聊 box name
-  static String _groupBoxName(int groupId) => 'group_msg_$groupId';
+  String _groupBox(int groupId) => 'group_msg_$_prefix$groupId';
+
+  static const String _legacyRemovedKey = 'legacy_message_cache_removed';
+  static final RegExp _legacyFile =
+      RegExp(r'^(chat|group)_msg_\d+\.(hive|hivec|lock)$');
+
+  /// 删掉旧版不分账号的缓存文件（里面有明文），只做一次；没删干净的下次启动再删。
+  /// 不抛异常。
+  static Future<void> removeLegacyBoxes() async {
+    if (kIsWeb) return;
+    try {
+      final settings = Hive.box(AppConfig.settingsBox);
+      final path = settings.path;
+      if (path == null || settings.get(_legacyRemovedKey) == true) return;
+      var failed = false;
+      await for (final file in File(path).parent.list()) {
+        if (file is! File ||
+            !_legacyFile.hasMatch(file.uri.pathSegments.last)) {
+          continue;
+        }
+        try {
+          await file.delete();
+        } catch (e) {
+          failed = true;
+          debugPrint('删除旧消息缓存失败: $e');
+        }
+      }
+      if (!failed) await settings.put(_legacyRemovedKey, true);
+    } catch (e) {
+      debugPrint('清理旧消息缓存失败: $e');
+    }
+  }
 
   /// 打开或获取 box（懒加载）
   Future<Box> _openBox(String name) async {
@@ -44,12 +98,12 @@ class MessageCacheService {
   /// 聊天页在回调里接管这个会话，中间不会漏掉别处对缓存的修改。
   Future<void> loadChat(int conversationId,
           void Function(List<Map<String, dynamic>>) onLoaded) async =>
-      onLoaded(_decode(await _openBox(_chatBoxName(conversationId))));
+      onLoaded(_decode(await _openBox(_chatBox(conversationId))));
 
   /// 同 [loadChat]，群聊用。
   Future<void> loadGroup(
           int groupId, void Function(List<Map<String, dynamic>>) onLoaded) async =>
-      onLoaded(_decode(await _openBox(_groupBoxName(groupId))));
+      onLoaded(_decode(await _openBox(_groupBox(groupId))));
 
   /// 修改私聊缓存，写盘失败抛异常（同步要等写成功才能推进游标）。
   /// [change] 返回 null 表示不写。读取、[change]、写入之间没有 await。
@@ -57,14 +111,14 @@ class MessageCacheService {
           int conversationId,
           List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
               change) =>
-      _update(_chatBoxName(conversationId), change);
+      _update(_chatBox(conversationId), change);
 
   /// 同 [updateChatMessages]，群聊用。
   Future<void> updateGroupMessages(
           int groupId,
           List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
               change) =>
-      _update(_groupBoxName(groupId), change);
+      _update(_groupBox(groupId), change);
 
   Future<void> _update(
       String name,
@@ -77,18 +131,20 @@ class MessageCacheService {
     await box.put('messages', messages.take(_maxCachedMessages).toList());
   }
 
-  /// 清空群聊本地缓存
-  Future<void> clearGroupMessages(int groupId) async {
-    final box = await _openBox(_groupBoxName(groupId));
-    await box.delete('messages');
-  }
+  /// 清空群聊本地缓存，只留下本机插入的系统通知（负数 id）：服务器没有，清了拉不回来
+  Future<void> clearGroupMessages(int groupId) => updateGroupMessages(
+      groupId,
+      (current) => [
+            for (final m in current)
+              if (m['id'] case final int id when id < 0) m
+          ]);
 
   // ==================== 私聊 ====================
 
   /// 读取私聊缓存消息（返回 JSON list，newest first）
   Future<List<Map<String, dynamic>>> getChatMessages(int conversationId) async {
     try {
-      final box = await _openBox(_chatBoxName(conversationId));
+      final box = await _openBox(_chatBox(conversationId));
       final raw = box.get('messages');
       if (raw == null) return [];
       return (raw as List).cast<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
@@ -101,7 +157,7 @@ class MessageCacheService {
   /// 写入私聊缓存消息（整体替换，已按 newest first 排序）
   Future<void> saveChatMessages(int conversationId, List<Map<String, dynamic>> messages) async {
     try {
-      final box = await _openBox(_chatBoxName(conversationId));
+      final box = await _openBox(_chatBox(conversationId));
       final trimmed = messages.length > _maxCachedMessages
           ? messages.sublist(0, _maxCachedMessages)
           : messages;
@@ -118,7 +174,7 @@ class MessageCacheService {
   /// 导致它们的读写抛 "Box has already been closed" 并被静默吞掉。
   Future<void> clearChatMessages(int conversationId) async {
     try {
-      await Hive.deleteBoxFromDisk(_chatBoxName(conversationId));
+      await Hive.deleteBoxFromDisk(_chatBox(conversationId));
     } catch (e) {
       debugPrint('清空私聊缓存失败: $e');
     }
@@ -139,7 +195,7 @@ class MessageCacheService {
   /// 读取群聊缓存消息（返回 JSON list，newest first）
   Future<List<Map<String, dynamic>>> getGroupMessages(int groupId) async {
     try {
-      final box = await _openBox(_groupBoxName(groupId));
+      final box = await _openBox(_groupBox(groupId));
       final raw = box.get('messages');
       if (raw == null) return [];
       return (raw as List).cast<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
@@ -152,7 +208,7 @@ class MessageCacheService {
   /// 写入群聊缓存消息（整体替换，已按 newest first 排序）
   Future<void> saveGroupMessages(int groupId, List<Map<String, dynamic>> messages) async {
     try {
-      final box = await _openBox(_groupBoxName(groupId));
+      final box = await _openBox(_groupBox(groupId));
       final trimmed = messages.length > _maxCachedMessages
           ? messages.sublist(0, _maxCachedMessages)
           : messages;
