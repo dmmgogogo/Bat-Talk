@@ -117,6 +117,23 @@ class _Sink implements WebSocketSink {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// 搜索用：返回固定的历史消息。
+class _History implements MessageService {
+  _History(this.messages);
+  final List<Message> messages;
+
+  @override
+  Future<List<Message>> getMessages(
+          {required int conversationId,
+          required int contactUserId,
+          int? beforeMessageId,
+          int? afterMessageId,
+          int limit = 20}) async =>
+      messages;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   final signal = SignalProtocolService();
   const t = AppText(AppLanguage.zh);
@@ -178,7 +195,8 @@ void main() {
     }
   }
 
-  Future<void> show(WidgetTester tester, Widget screen) async {
+  Future<void> show(WidgetTester tester, Widget screen,
+      {List<Override> overrides = const []}) async {
     mockPlugins();
     tester.view.physicalSize = const Size(400, 1600);
     tester.view.devicePixelRatio = 1;
@@ -190,6 +208,7 @@ void main() {
         friendServiceProvider.overrideWithValue(_NoFriends()),
         conversationsProvider
             .overrideWith((ref) => conversations = _Conversations()),
+        ...overrides,
       ],
       child: MaterialApp(theme: AppSkin.classicBlueTheme(), home: screen),
     ));
@@ -363,6 +382,46 @@ void main() {
     final third = (await tester.runAsync(() => seal('第三条')))!;
     c = await push(third, 'd', type: 2);
     expect(c.lastMessage, t.t('preview_encrypted_message'));
+
+    // 旧缓存能解开、但密钥对不上记录：不显示内容
+    final unconfirmed = (await tester.runAsync(() async {
+      final stranger = await Person.create();
+      await Hive.box(AppConfig.sessionsBox).put(
+          legacyFpKey(uid, _bob, stranger.fp),
+          legacyCache(await me.sessionWith(stranger.key)));
+      return stranger.sealTo(me.key, 'secret');
+    }))!;
+    c = await push(unconfirmed, 'e');
+    expect(c.lastMessage, t.t('msg_unconfirmed_key'));
+    await close(tester);
+  });
+
+  testWidgets('搜索：密钥未确认的消息不出现在结果里', (tester) async {
+    await prepare(tester);
+    Message msg(int id, String text, {bool unconfirmed = false}) => Message(
+          id: id,
+          messageKey: 'k$id',
+          senderUserId: _bob,
+          senderDeviceId: 'd',
+          encryptedContent: 'c',
+          messageType: 1,
+          isPreKeyMessage: false,
+          sentAt: id,
+          decryptedContent: text,
+          unconfirmedKey: unconfirmed,
+        );
+    await show(tester, const HomeScreen(), overrides: [
+      messageServiceProvider.overrideWithValue(_History(
+          [msg(1, 'needle one'), msg(2, 'needle two', unconfirmed: true)])),
+    ]);
+    await tester.tap(find.text(t.t('search')).first);
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).last, 'needle');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await settle(tester);
+    Finder hit(String s) => find.textContaining(s, findRichText: true);
+    expect(hit('needle one'), findsOneWidget);
+    expect(hit('needle two'), findsNothing);
     await close(tester);
   });
 }

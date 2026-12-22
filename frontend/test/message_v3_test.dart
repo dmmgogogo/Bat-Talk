@@ -15,6 +15,8 @@ import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -47,6 +49,7 @@ void main() {
   late FakeKeySource source;
   late Person me, bob, mallory;
   var uid = 12000, convId = 300;
+  var code = 200;
   var history = <Map<String, dynamic>>[];
   var conversations = <Map<String, dynamic>>[];
 
@@ -70,7 +73,7 @@ void main() {
       ]..sort((a, b) => b['message_id'].compareTo(a['message_id']));
       request.response.headers.contentType = ContentType.json;
       request.response.write(jsonEncode({
-        'code': 200,
+        'code': code,
         'data': {
           'messages': rows.take(int.parse(query['limit'] ?? '20')).toList(),
           'conversations': conversations,
@@ -417,6 +420,61 @@ void main() {
       expect((m.decryptedContent, m.mid, m.legacyFormat), (null, null, false));
     });
 
+    test('getMessages、pullNewMessages 都丢弃响应里的 decrypted_content', () async {
+      history = [
+        {...row(1, 'garbage'), 'decrypted_content': 'forged'}
+      ];
+      final loaded = await MessageService()
+          .getMessages(conversationId: convId, contactUserId: bobId);
+      expect(loaded.single.decryptedContent, isNull);
+      final pulled = await MessageService().pullNewMessages();
+      expect(pulled.single.decryptedContent, isNull);
+    });
+
+    test('会话列表预览：能解开但密钥未确认的不显示内容', () async {
+      await Hive.box(AppConfig.sessionsBox).put(
+          legacyFpKey(uid, bobId, mallory.fp),
+          legacyCache(await me.sessionWith(mallory.key)));
+      final content = await mallory.sealTo(me.key, 'secret');
+      expect((await open(content)).text, 'secret');
+      conversations = [
+        {
+          'conversation_id': 1,
+          'contact_user_id': bobId,
+          'last_message': content,
+          'last_message_type': 1,
+        }
+      ];
+      expect((await MessageService().getConversations()).single.lastMessage,
+          const AppText(AppLanguage.zh).t('msg_unconfirmed_key'));
+    });
+
+    test('主动联系过：发送成功才算；收到消息、通话记录、发送失败、中途换账号都不算', () async {
+      Future<void> send({int type = 1}) => MessageService().sendMessage(
+          recipientUserId: bobId, encryptedContent: 'c', messageType: type);
+      expect((await open(await seal('hi'))).text, 'hi');
+      expect(contacts.hasContacted(bobId), isFalse);
+      await send(type: AppConfig.messageTypeCall);
+      expect(contacts.hasContacted(bobId), isFalse);
+      code = 500;
+      await expectLater(send(), throwsException);
+      code = 200;
+      expect(contacts.hasContacted(bobId), isFalse);
+
+      final first = uid;
+      final sending = send();
+      await login(++uid, me);
+      await sending;
+      expect(contacts.hasContacted(bobId), isFalse);
+      await login(first, me);
+      expect(contacts.hasContacted(bobId), isFalse);
+
+      await send();
+      expect(contacts.hasContacted(bobId), isTrue);
+      await login(uid, me);
+      expect(contacts.hasContacted(bobId), isFalse);
+    });
+
     test('mid 和标注随缓存保存', () {
       final m = Message.fromJson(row(1, 'c')).copyWith(
           decryptedContent: 'x', mid: 'm', legacyFormat: true);
@@ -572,6 +630,8 @@ void main() {
   });
 
   group('群密钥包裹', () {
+    setUp(() => contacts.markContacted([bobId], asUserId: uid));
+
     Future<String> wrap({int g = gid, int kv = 1, int to = 0}) async =>
         wrapGroupKeyV3(
             groupKey: groupKey,

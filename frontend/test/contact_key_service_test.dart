@@ -261,6 +261,41 @@ void main() {
     });
   });
 
+  group('清除「曾出现过变更」', () {
+    setUp(() async {
+      await contacts.refresh(bobId);
+      await contacts.markVerified(bobId, verifiedKey: bob.key);
+      server.current[bobId] = mallory.key.base64;
+      await contacts.refresh(bobId);
+    });
+    final mismatch = throwsA(isA<IdentityKeyMismatchException>());
+
+    test('只清提示，仍是已验证，其他不变', () async {
+      server.current[bobId] = bob.key.base64;
+      await contacts.refresh(bobId);
+      expect(stored().changeSeen, isTrue);
+      await contacts.dismissChangeSeen(bobId, shownKey: bob.key);
+      expect(stored().changeSeen, isFalse);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.verified);
+      expect(stored().current, bob.key);
+    });
+
+    test('有未确认的变更、钥对不上、没有验证过：都不清', () async {
+      await expectLater(
+          contacts.dismissChangeSeen(bobId, shownKey: bob.key), mismatch);
+      server.current[bobId] = bob.key.base64;
+      await contacts.refresh(bobId);
+      await expectLater(
+          contacts.dismissChangeSeen(bobId, shownKey: mallory.key), mismatch);
+      final json = jsonDecode(stored().toJson()) as Map;
+      await keys.put(
+          recordKey(uid, bobId), jsonEncode({...json, 'verified': null}));
+      await expectLater(
+          contacts.dismissChangeSeen(bobId, shownKey: bob.key), mismatch);
+      expect(stored().changeSeen, isTrue);
+    });
+  });
+
   group('解密', () {
     test('有记录时离线解密 v2、v1 和自己发的，不联网', () async {
       final mine = await encrypt('mine');
@@ -323,12 +358,25 @@ void main() {
       expect(stored().current, bob.key);
     });
 
-    test('旧的指纹缓存只解旧消息：离线可用；有记录却对不上时带标记', () async {
+    test('没有记录、有旧缓存：能取到公钥就先记录，与记录一致的不带标记', () async {
+      await sessions.put(legacyFpKey(uid, bobId, bob.fp),
+          legacyCache(await me.sessionWith(bob.key)));
+      final content = await bob.sealTo(me.key, 'old');
+      final local = await decrypt(content, localOnly: true);
+      expect((local.text, local.unconfirmedKey), ('old', true));
+      expect(server.calls, 0);
+      final m = await decrypt(content);
+      expect((m.text, m.unconfirmedKey), ('old', false));
+      expect(stored().current, bob.key);
+    });
+
+    test('旧的指纹缓存只解旧消息：离线可用；只要对不上记录就带标记', () async {
       await sessions.put(legacyFpKey(uid, bobId, mallory.fp),
           legacyCache(await me.sessionWith(mallory.key)));
       final content = await mallory.sealTo(me.key, 'old');
       server.offline = true;
-      expect((await decrypt(content)).unconfirmedKey, isFalse);
+      final offline = await decrypt(content);
+      expect((offline.text, offline.unconfirmedKey), ('old', true));
       expect(keys.get(recordKey(uid, bobId)), isNull);
 
       server.offline = false;

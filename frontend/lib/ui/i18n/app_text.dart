@@ -585,6 +585,7 @@ class AppText {
         'The key record for {name} on this phone is damaged, so messages are blocked. You can fetch the key again, then check and confirm it.',
     'safety_change_seen':
         'This key changed at some point and then changed back. Verify again to be sure.',
+    'safety_change_dismiss': 'Got it',
     'safety_offline':
         "Couldn't reach the server. Showing the key saved on this phone.",
     'safety_qr_hint': 'Or let {name} scan this code from your screen',
@@ -617,12 +618,20 @@ class AppText {
         '{name} gave you the group key. Trust them? Tap to decide.',
     'group_key_trust_title': 'Trust this group key?',
     'group_key_trust_body':
-        "{name} (ID {id}) gave you the key for this group. This phone has no key on record for them, and the name comes from the server.\n\nWhoever provides the key can read this group's messages. Trust it only if you know this person is in the group.",
+        "{name} (ID {id}) gave you the key for this group. You haven't verified them or messaged them from this phone, and the name comes from the server.\n\nWhoever provides the key can read this group's messages. Trust it only if you know this person is in the group.",
     'group_key_trust': 'Trust',
     'group_key_trust_later': 'Not now',
     'group_key_trust_stale':
         "This person's key has changed. Please check again.",
     'group_key_needs_trust': 'Group key waiting for your confirmation',
+    'group_key_reused':
+        "This group's key is the same as another group's on this phone. The two keys may have been swapped, so sending is paused.",
+    'group_key_reused_banner':
+        "This group's key is the same as another group's on this phone. The two keys may have been swapped, so sending is paused. Tap for details.",
+    'group_key_reused_title': 'Group keys may have been swapped',
+    'group_key_reused_body':
+        'The key received later for "{later}" is the same one "{earlier}" already has. Two groups should never share a key. The server may have swapped the keys or sent one again.\n\nIf you continue, the key received for "{later}" is discarded and requested again. "{earlier}" keeps its key and its history, and can send again.\n\nIf the new key is still the same, "{later}" stays paused. Contact its owner another way.',
+    'group_key_reused_discard': 'Discard and request again',
     'group_pending_title': 'Members to confirm',
     'group_pending_banner': '{count} waiting for the group key',
     'group_pending_hint_admin':
@@ -1155,6 +1164,7 @@ class AppText {
     'safety_unreadable_body':
         'この端末に保存された{name}さんの鍵の記録が破損しているため、送信を停止しています。鍵を取得し直し、照合してから確認してください。',
     'safety_change_seen': 'この鍵は一度変更され、その後元に戻りました。もう一度照合することをおすすめします。',
+    'safety_change_dismiss': '了解',
     'safety_offline': 'サーバーに接続できません。この端末に記録された鍵を表示しています。',
     'safety_qr_hint': 'または{name}さんにこのコードをカメラで読み取ってもらってください',
     'safety_scan': '相手の画面のコードを読み取る',
@@ -1180,11 +1190,19 @@ class AppText {
     'group_key_untrusted': '{name}さんからグループ鍵が届きました。信頼しますか？タップして確認',
     'group_key_trust_title': 'このグループ鍵を信頼しますか？',
     'group_key_trust_body':
-        '{name}さん（ID {id}）からこのグループの鍵が届きました。この端末には相手の鍵の記録がなく、名前はサーバーから取得したものです。\n\n鍵を渡した人はこのグループのメッセージを読めます。グループのメンバーだと確認できる場合だけ信頼してください。',
+        '{name}さん（ID {id}）からこのグループの鍵が届きました。この端末では相手を検証しておらず、こちらからメッセージを送ったこともありません。名前はサーバーから取得したものです。\n\n鍵を渡した人はこのグループのメッセージを読めます。グループのメンバーだと確認できる場合だけ信頼してください。',
     'group_key_trust': '信頼する',
     'group_key_trust_later': '今はしない',
     'group_key_trust_stale': '相手の鍵が変わりました。もう一度確認してください',
     'group_key_needs_trust': 'グループ鍵の確認待ち',
+    'group_key_reused':
+        'このグループの鍵は、この端末にある別のグループの鍵と同じです。2つの鍵が入れ替えられた可能性があるため、送信を停止しています。',
+    'group_key_reused_banner':
+        'このグループの鍵は、この端末にある別のグループの鍵と同じです。2つの鍵が入れ替えられた可能性があるため、送信を停止しています。タップして対処',
+    'group_key_reused_title': 'グループ鍵が入れ替えられた可能性があります',
+    'group_key_reused_body':
+        '「{later}」に後から届いた鍵は、「{earlier}」がすでに持っている鍵と同じです。通常、2つのグループの鍵が同じになることはありません。サーバーが鍵を入れ替えたか、送り直した可能性があります。\n\n続けると、「{later}」に届いた鍵を破棄して取得し直します。「{earlier}」は今の鍵と履歴を残したまま、送信を再開します。\n\n取得し直しても同じ鍵だった場合、「{later}」の送信は停止したままです。別の方法でオーナーに連絡してください。',
+    'group_key_reused_discard': '破棄して取得し直す',
     'group_pending_title': '確認待ちのメンバー',
     'group_pending_banner': '{count}人がグループ鍵を待っています',
     'group_pending_hint_admin': 'これらのメンバーは参加済みですが、まだメッセージを読めません。知っている人だけを選んでください。',
@@ -1752,6 +1770,7 @@ class AppText {
         '{name} 的加密密钥变了。对方换手机重置身份会这样，但也可能是有人在截取你们的聊天。请先通过其他渠道问对方，并核对下面的新安全码，再确认。',
     'safety_unreadable_body': '本机保存的 {name} 的密钥记录已损坏，所以暂停发送。可以重新获取密钥，核对后再确认。',
     'safety_change_seen': '这个密钥曾出现过变更，后来又换了回来，建议重新核对。',
+    'safety_change_dismiss': '知道了',
     'safety_offline': '连不上服务器，显示的是本机记录的密钥。',
     'safety_qr_hint': '也可以让 {name} 用相机扫这个二维码',
     'safety_scan': '扫描对方屏幕上的二维码',
@@ -1776,11 +1795,18 @@ class AppText {
     'group_key_untrusted': '{name} 给了你群密钥，是否信任？点此处理',
     'group_key_trust_title': '信任这个群密钥吗？',
     'group_key_trust_body':
-        '{name}（ID {id}）给了你这个群的密钥。本机没有对方的密钥记录，名字由服务器提供。\n\n提供密钥的人能读到这个群的消息。请确认对方确实是群里你认识的人，再选择信任。',
+        '{name}（ID {id}）给了你这个群的密钥。你没有验证过对方，也没有在这台手机上主动联系过对方，名字由服务器提供。\n\n提供密钥的人能读到这个群的消息。请确认对方确实是群里你认识的人，再选择信任。',
     'group_key_trust': '信任',
     'group_key_trust_later': '暂不',
     'group_key_trust_stale': '对方的密钥已变化，请重新查看',
     'group_key_needs_trust': '群密钥等待你确认',
+    'group_key_reused': '这个群的密钥和本机另一个群的相同，两个群的密钥可能被调换过，已暂停发送。',
+    'group_key_reused_banner':
+        '这个群的密钥和本机另一个群的相同，两个群的密钥可能被调换过，已暂停发送。点此处理',
+    'group_key_reused_title': '群密钥可能被调换过',
+    'group_key_reused_body':
+        '「{later}」后收到的密钥，和「{earlier}」已有的相同。正常情况下两个群的密钥不会相同，可能是服务器调换或重发了密钥。\n\n继续后，会丢弃「{later}」收到的密钥并重新领取；「{earlier}」保留现有密钥和历史消息，恢复发送。\n\n如果重新领取的仍然相同，「{later}」会继续暂停发送，请通过其他渠道联系群主。',
+    'group_key_reused_discard': '丢弃并重新领取',
     'group_pending_title': '待确认成员',
     'group_pending_banner': '{count} 位成员在等待群密钥',
     'group_pending_hint_admin': '这些成员已入群，但还读不了消息。只勾选你确实认识的人。',

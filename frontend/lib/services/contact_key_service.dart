@@ -256,10 +256,11 @@ class ContactKeyService {
 
   // ============= 记录 =============
 
-  /// 用户同意信任一个还没有记录的人。[shownKey] 是询问时用的那把公钥，不再联网取，
-  /// 服务器在询问期间换钥不起作用。
+  /// 用户同意信任一个人给的群密钥。[shownKey] 是询问时用的那把公钥，不再联网取，
+  /// 服务器在询问期间换钥不起作用。还没有记录时用它做首次记录。
   ///
-  /// 期间已经有了记录、且当前钥不是 [shownKey]，抛 [IdentityKeyMismatchException]；
+  /// 已有记录、但当前钥和历史钥都不是 [shownKey]，抛 [IdentityKeyMismatchException]；
+  /// 有未确认的变更抛 [IdentityKeyChangedException]；
   /// 与升级前的缓存不一致时记为待确认，抛 [IdentityKeyChangedException]。
   Future<void> trustFirstKey(int contactUserId,
       {required IdentityPublicKey shownKey}) async {
@@ -268,7 +269,10 @@ class ContactKeyService {
     await _serialized(local, () async {
       final existing = _read(local.prefix, contactUserId);
       if (existing != null) {
-        if (existing.requireUsableKey() == shownKey) return;
+        if (existing.requireUsableKey() == shownKey ||
+            existing.history.contains(shownKey)) {
+          return;
+        }
         throw const IdentityKeyMismatchException('公钥记录已经变化');
       }
       final (record, _) = observeIdentityKey(null, shownKey,
@@ -319,6 +323,48 @@ class ContactKeyService {
           contactUserId,
           (record) =>
               markIdentityKeyVerified(record, verifiedKey: verifiedKey));
+
+  /// 用户看过「曾出现过变更」的提示后清除它，不影响验证状态。[shownKey] 是界面上
+  /// 显示的那把公钥；不是已验证、有未确认的变更或钥对不上时抛
+  /// [IdentityKeyMismatchException]，记录不变。
+  Future<void> dismissChangeSeen(int contactUserId,
+          {required IdentityPublicKey shownKey}) =>
+      _update(contactUserId, (record) {
+        if (!record.verified ||
+            record.pending != null ||
+            record.current != shownKey) {
+          throw const IdentityKeyMismatchException('公钥记录已经变化');
+        }
+        final json = jsonDecode(record.toJson()) as Map<String, dynamic>;
+        return IdentityKeyRecord.fromJson(
+            jsonEncode({...json, 'change_seen': false}));
+      });
+
+  // ============= 主动联系过 =============
+
+  /// 本机主动给这个人发过消息、邀请过他或给他分发过群密钥。
+  /// 只由本机操作写入：收到他的消息、服务器说有过会话都不算。
+  bool hasContacted(int contactUserId) =>
+      _box.get(_contactedKey(_storagePrefix(), contactUserId)) == true;
+
+  /// 用户主动操作成功后调用。[asUserId] 是操作开始时的账号，期间切换了账号就不写。
+  /// 写失败只记日志：操作本身已经成功，最多以后多问一次。
+  Future<void> markContacted(Iterable<int> contactUserIds,
+      {required int? asUserId}) async {
+    if (asUserId == null || _currentUserId() != asUserId) return;
+    try {
+      final prefix = _storagePrefix();
+      await _box.putAll({
+        for (final id in contactUserIds)
+          if (id != asUserId) _contactedKey(prefix, id): true,
+      });
+    } catch (e) {
+      _logger.w('记录主动联系过失败: $e');
+    }
+  }
+
+  static String _contactedKey(String prefix, int contactUserId) =>
+      '${prefix}contacted_$contactUserId';
 
   /// 记录损坏时，由用户主动重建：服务器当前的公钥进「待确认」，仍要用户再确认一次。
   /// 记录没有损坏时什么都不做。

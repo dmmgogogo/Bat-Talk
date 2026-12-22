@@ -230,6 +230,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   size: 16, color: theme.colorScheme.error),
             ),
           ],
+          if (ref.watch(groupKeyConflictProvider).contains(group.id)) ...[
+            const SizedBox(width: 4),
+            Tooltip(
+              message: text.t('group_key_reused'),
+              child: Icon(Icons.gpp_maybe_outlined,
+                  size: 16, color: theme.colorScheme.error),
+            ),
+          ],
           if (muted) ...[
             const SizedBox(width: 4),
             Icon(Icons.volume_off,
@@ -414,6 +422,16 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                           message: text.t('group_key_needs_trust'),
                           child:
                               Icon(Icons.key_off, size: 14, color: cs.error),
+                        ),
+                      ],
+                      if (ref
+                          .watch(groupKeyConflictProvider)
+                          .contains(group.id)) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: text.t('group_key_reused'),
+                          child: Icon(Icons.gpp_maybe_outlined,
+                              size: 14, color: cs.error),
                         ),
                       ],
                       if (muted) ...[

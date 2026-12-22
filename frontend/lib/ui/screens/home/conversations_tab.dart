@@ -598,6 +598,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   }
 
   String _getSearchableContent(Message message) {
+    // 搜索结果里放不下「未经确认」的标注，所以不搜也不显示内容
+    if (message.unconfirmedKey) return '';
     switch (message.messageType) {
       case AppConfig.messageTypeText:
         return message.decryptedContent?.trim() ?? '';

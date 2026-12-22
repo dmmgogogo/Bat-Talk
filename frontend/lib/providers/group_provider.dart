@@ -5,6 +5,7 @@ import '../models/group_model.dart';
 import '../services/auth_service.dart';
 import '../services/group_service.dart';
 import '../services/message_cache_service.dart';
+import '../services/signal_protocol_service.dart';
 
 // GroupService 实例
 final groupServiceProvider = Provider((ref) => GroupService());
@@ -75,6 +76,15 @@ void markGroupKeyNeedsTrust(WidgetRef ref, int groupId, bool needsTrust) {
     if (needsTrust) groupId,
   };
 }
+
+/// 密钥与本机另一个群相同、停止发送的群，用来在群列表上标记。
+final groupKeyConflictProvider = Provider.autoDispose<Set<int>>((ref) {
+  final signal = SignalProtocolService();
+  final sub =
+      signal.groupKeyConflictChanges.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return signal.groupKeyConflicts;
+});
 
 /// 本机置顶的群（只在这台手机生效），群列表里排在最上面。
 final groupPinProvider =

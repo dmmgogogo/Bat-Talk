@@ -59,8 +59,11 @@ enum _GroupKeyIssue {
   /// 分发者的公钥有未确认的变更，核对后可以重试
   distributorChanged,
 
-  /// 分发者还没有公钥记录，要用户决定是否信任
+  /// 没有验证过、也没有主动联系过分发者，要用户决定是否信任
   distributorUntrusted,
+
+  /// 密钥与本机另一个群的相同，两个群都停止发送，等用户处理
+  reused,
 }
 
 class GroupChatScreen extends ConsumerStatefulWidget {
@@ -97,6 +100,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   int? _changedDistributorId;
   GroupKeyOffer? _groupKeyOffer;
   StreamSubscription<int>? _contactKeySubscription;
+  StreamSubscription<void>? _keyConflictSubscription;
 
   /// 在等群密钥、而且本机可以分发给他们的成员（见待确认成员页）
   Set<int> _waitingMembers = const {};
@@ -132,6 +136,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         _cryptoService.contactKeys.changes.listen((contactId) {
       if (mounted && contactId == _changedDistributorId) _loadGroupKey();
     });
+    // 另一个群收到了和这个群相同的密钥，或用户在那边处理过了
+    _keyConflictSubscription =
+        _cryptoService.groupKeyConflictChanges.listen((_) {
+      if (mounted) _loadGroupKey();
+    });
     _listenGroupMessages();
     // 断线重连成功后，补拉断线期间漏掉的群消息
     _reconnectSubscription = WebSocketService().onReconnected.listen((_) {
@@ -166,6 +175,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     } on GroupKeyNeedsTrustException catch (e) {
       issue = _GroupKeyIssue.distributorUntrusted;
       offer = e.offer;
+    } on GroupKeyReusedException {
+      issue = _GroupKeyIssue.reused;
+      _groupKey = null;
     } catch (e) {
       debugPrint('加载群密钥失败: $e');
       issue = _GroupKeyIssue.unavailable;
@@ -461,6 +473,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     _wsSubscription?.cancel();
     _reconnectSubscription?.cancel();
     _contactKeySubscription?.cancel();
+    _keyConflictSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -483,8 +496,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (_groupKey == null) {
         // 密钥未就绪：恢复用户输入、给出明确提示并后台重试加载，而不是静默失败
         _messageController.text = text;
-        showSnackBar(context, _text.t('group_key_unavailable'));
-        unawaited(_loadGroupKey());
+        _reportMissingKey();
         return;
       }
       final encoded = await _cryptoService.encryptGroupMessage(
@@ -520,8 +532,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   Future<bool> _sendSticker(StickerRef sticker) async {
     if (_isSending) return false;
     if (_groupKey == null) {
-      showSnackBar(context, _text.t('group_key_unavailable'));
-      unawaited(_loadGroupKey());
+      _reportMissingKey();
       return false;
     }
     setState(() => _isSending = true);
@@ -551,6 +562,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
+  /// 没有可用的群密钥时提示，并在后台重试领取；密钥与另一个群相同时重试没有用。
+  void _reportMissingKey() {
+    final reused = _groupKeyIssue == _GroupKeyIssue.reused;
+    showSnackBar(context,
+        _text.t(reused ? 'group_key_reused' : 'group_key_unavailable'));
+    if (!reused) unawaited(_loadGroupKey());
+  }
+
   /// 加密 payload 字符串（AES-256-GCM），无密钥时抛异常
   Future<String> _encryptPayload(String plaintext, int messageType) async {
     if (_groupKey == null) throw Exception('群密钥未就绪');
@@ -563,7 +582,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送图片消息
   Future<void> _sendImageMessage(XFile imageFile) async {
-    if (_blockedByReadOnly()) return;
+    if (_blockedFromSending()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -610,7 +629,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送文件消息
   Future<void> _sendFileMessage(XFile file) async {
-    if (_blockedByReadOnly()) return;
+    if (_blockedFromSending()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -657,7 +676,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 发送语音消息
   Future<void> _sendVoiceMessage(VoiceRecordResult result) async {
-    if (_blockedByReadOnly()) return;
+    if (_blockedFromSending()) return;
     setState(() {
       _isUploading = true;
       _uploadProgress = 0.0;
@@ -723,15 +742,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   // ============= 附件选择 =============
 
-  /// 身份钥只读时提示并返回 true。附件要在选择和上传之前就拦下。
-  bool _blockedByReadOnly() {
+  /// 身份钥只读、或群密钥与另一个群相同时，提示并返回 true。
+  /// 附件要在选择和上传之前就拦下。
+  bool _blockedFromSending() {
+    if (_groupKeyIssue == _GroupKeyIssue.reused) {
+      _reportMissingKey();
+      return true;
+    }
     if (!_cryptoService.identityReadOnly) return false;
     showSnackBar(context, _text.t('identity_read_only'));
     return true;
   }
 
   void _showAttachmentMenu() {
-    if (_blockedByReadOnly()) return;
+    if (_blockedFromSending()) return;
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -1373,6 +1397,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           _GroupKeyIssue.wrongIdentity => null,
           _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
           _GroupKeyIssue.distributorUntrusted => _askTrustDistributor,
+          _GroupKeyIssue.reused => _resolveKeyConflict,
           _ => _loadGroupKey,
         },
         child: Row(
@@ -1394,6 +1419,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   _GroupKeyIssue.distributorChanged =>
                     'group_key_distributor_changed',
                   _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
+                  _GroupKeyIssue.reused => 'group_key_reused_banner',
                 }).replaceAll('{name}',
                     _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
                 style: TextStyle(color: color, fontSize: 13),
@@ -1423,7 +1449,47 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     return '$userId';
   }
 
-  /// 没有公钥记录的人给了群密钥：问用户是否信任。同意时只用弹窗打开那一刻的 [offer]，
+  /// 群名，不在群列表里（例如已经退出）时用编号。
+  String _groupName(int groupId) {
+    for (final g
+        in ref.read(groupListProvider).valueOrNull ?? const <Group>[]) {
+      if (g.id == groupId) return g.groupName;
+    }
+    return '$groupId';
+  }
+
+  /// 两个群的密钥相同：说明情况，用户同意后丢弃后来那个群的密钥并重新领取，
+  /// 先有密钥的群恢复发送。后来的群已经退出、领取失败时，先有的群照样恢复。
+  Future<void> _resolveKeyConflict() async {
+    final conflict = _cryptoService.groupKeyConflictOf(widget.groupId);
+    if (conflict == null) return _loadGroupKey();
+    final text = _text;
+    final confirmed = await showConfirmDialog(
+      context,
+      text.t('group_key_reused_title'),
+      text
+          .t('group_key_reused_body')
+          .replaceAll('{later}', _groupName(conflict.later))
+          .replaceAll('{earlier}', conflict.earlier.map(_groupName).join(' / ')),
+      confirmText: text.t('group_key_reused_discard'),
+      cancelText: text.t('cancel'),
+    );
+    if (confirmed != true || !mounted) return;
+    final distributor = GroupKeyDistributor(ref.read(groupServiceProvider));
+    await _cryptoService.discardLaterGroupKey(conflict.later);
+    if (conflict.later != widget.groupId) {
+      try {
+        await distributor.receive(conflict.later);
+      } on GroupKeyNeedsTrustException {
+        if (mounted) markGroupKeyNeedsTrust(ref, conflict.later, true);
+      } catch (e) {
+        debugPrint('重新领取群密钥失败: group=${conflict.later}, err=$e');
+      }
+    }
+    if (mounted) await _loadGroupKey();
+  }
+
+  /// 没有验证过、也没有主动联系过的人给了群密钥：问用户是否信任。同意时只用弹窗打开那一刻的 [offer]，
   /// 期间服务器换人、换钥都不影响；不同意就保持没有密钥，提示仍在，可以再点。
   Future<void> _askTrustDistributor() async {
     final offer = _groupKeyOffer;
@@ -1492,7 +1558,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 // 语音录制按钮（最左侧）
                 VoiceRecorderButton(
                   onTap: () {
-                    if (_blockedByReadOnly()) return;
+                    if (_blockedFromSending()) return;
                     setState(() => _isRecording = true);
                   },
                 ),

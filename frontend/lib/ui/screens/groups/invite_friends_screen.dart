@@ -218,10 +218,13 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
 
       // 1. 调用后端邀请 API
       final service = ref.read(groupServiceProvider);
+      final signal = SignalProtocolService();
+      final myId = signal.currentUserId;
       await service.inviteMember(
         groupId: widget.groupId,
         userIds: invited.toList(),
       );
+      await signal.contactKeys.markContacted(invited, asUserId: myId);
 
       // 2. 给刚才选的人分发群密钥。只按自己勾选的名单，不看服务器返回的
       var withoutKey = invited.length;

@@ -43,6 +43,7 @@ class _FakeGroups extends GroupService {
   GroupRole role = GroupRole.owner;
   List<int> withoutKey = [];
   Map<String, dynamic>? myKey;
+  int fetches = 0;
   final List<Map<String, dynamic>> uploads = [];
   int version = 0;
   final List<List<int>> invites = [];
@@ -93,7 +94,10 @@ class _FakeGroups extends GroupService {
       {'key_version': 1, 'members_without_key': withoutKey};
 
   @override
-  Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async => myKey;
+  Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async {
+    fetches++;
+    return myKey;
+  }
 
   @override
   Future<int> distributeGroupKey({
@@ -198,10 +202,13 @@ void main() {
     await contacts.markVerified(_bob, verifiedKey: bob.key);
   }
 
-  Future<Map<String, dynamic>> wrappedBy(Person person, {int from = _bob}) async =>
+  Future<void> contactBob() => contacts.markContacted([_bob], asUserId: uid);
+
+  Future<Map<String, dynamic>> wrappedBy(Person person,
+          {int from = _bob, Uint8List? key}) async =>
       {
-        'encrypted_key': await person.sealTo(me.key, base64Encode(groupKey),
-            v2: false),
+        'encrypted_key': await person
+            .sealTo(me.key, base64Encode(key ?? groupKey), v2: false),
         'distributor_user_id': from,
         'key_version': 1,
       };
@@ -236,6 +243,7 @@ void main() {
           groupId: _gid, memberIds: {_bob, uid}, requireVerified: false);
       expect(failures, isEmpty);
       expect(groups.recipients, [_bob]);
+      expect(contacts.hasContacted(_bob), isTrue);
       expect(groups.version, 1);
       final wrapped = groups.uploads.single['encrypted_key'] as String;
       expect(await bob.openFrom(me.key, wrapped), base64Encode(groupKey));
@@ -249,6 +257,7 @@ void main() {
       final failures = await distributor.distribute(
           groupId: _gid, memberIds: {_bob, _fake}, requireVerified: false);
       expect(failures[_bob], isA<IdentityKeyChangedException>());
+      expect(contacts.hasContacted(_bob), isFalse);
       expect(groups.recipients, [_fake]);
     });
 
@@ -265,7 +274,10 @@ void main() {
   });
 
   group('领取', () {
-    setUp(prepare);
+    setUp(() async {
+      await prepare();
+      await contactBob();
+    });
 
     test('还没有包裹：等待；有了就保存', () async {
       await contacts.refresh(_bob);
@@ -315,17 +327,171 @@ void main() {
     });
   });
 
+  Future<GroupKeyOffer> offer([int groupId = _gid]) async {
+    try {
+      await distributor.receive(groupId);
+    } on GroupKeyNeedsTrustException catch (e) {
+      return e.offer;
+    }
+    fail('没有要求确认');
+  }
+
+  group('分发者有公钥记录', () {
+    setUp(() async {
+      await prepare();
+      await contacts.refresh(_bob);
+      groups.myKey = await wrappedBy(bob);
+      server.currentCalls.clear();
+    });
+    final changed = throwsA(isA<GroupKeyDistributorChangedException>());
+
+    test('没验证也没主动联系过：要询问，用记录里的钥，不联网；只对这个群有效', () async {
+      final o = await offer();
+      expect((o.distributorUserId, o.distributorKey), (_bob, bob.key));
+      expect(await signal.getGroupKey(_gid), isNull);
+      await distributor.acceptOffer(o);
+      expect(await signal.getGroupKey(_gid), groupKey);
+      expect(server.calls, 0);
+      expect(contacts.hasContacted(_bob), isFalse);
+      groups.myKey = await wrappedBy(bob, key: Uint8List(32)..[0] = 5);
+      await offer(_gid + 1);
+    });
+
+    test('已验证的不询问', () async {
+      await verifyBob();
+      expect(await distributor.receive(_gid), GroupKeyReceipt.ready);
+    });
+
+    test('主动联系过的不询问，但只对当时的账号有效', () async {
+      await contacts.markContacted([_bob], asUserId: uid + 1);
+      await offer();
+      final record = keys.get(recordKey(uid, _bob));
+      await contactBob();
+      await keys.put('${prefixOf(uid + 1)}local_keypair', await me.storedJson());
+      await signal.initialize(
+          userId: uid + 1, deviceId: AppConfig.defaultDeviceId);
+      await keys.put(recordKey(uid + 1, _bob), record);
+      await offer();
+      await signal.initialize(userId: uid, deviceId: AppConfig.defaultDeviceId);
+      expect(await distributor.receive(_gid), GroupKeyReceipt.ready);
+    });
+
+    test('已验证的是新钥，包裹用以前的钥：要询问，同意后能解开', () async {
+      server.current[_bob] = mallory.key.base64;
+      await contacts.refresh(_bob);
+      await contacts.confirmChange(_bob, shownKey: mallory.key);
+      await contacts.markVerified(_bob, verifiedKey: mallory.key);
+      final o = await offer();
+      expect(o.distributorKey, bob.key);
+      await distributor.acceptOffer(o);
+      expect(await signal.getGroupKey(_gid), groupKey);
+      expect(contacts.stateOf(_bob).record!.current, mallory.key);
+    });
+
+    test('有未确认的变更：按变更处理，已经在询问的也不接受', () async {
+      final o = await offer();
+      server.current[_bob] = mallory.key.base64;
+      await contacts.refresh(_bob);
+      await expectLater(distributor.receive(_gid), changed);
+      await expectLater(distributor.acceptOffer(o),
+          throwsA(isA<IdentityKeyChangedException>()));
+      expect(await signal.getGroupKey(_gid), isNull);
+    });
+  });
+
+  group('不接受的包裹', () {
+    setUp(prepare);
+    final rejected = throwsA(isA<GroupKeyRejectedException>());
+
+    test('分发者写成我自己：不询问、不联网、不建记录', () async {
+      server.current[uid] = me.key.base64;
+      groups.myKey = await wrappedBy(me, from: uid);
+      final before = keys.toMap();
+      await expectLater(distributor.receive(_gid), rejected);
+      expect(keys.toMap(), before);
+      expect(server.calls, 0);
+    });
+
+    test('版本不是 1：认识的人给的也拒绝，不保存', () async {
+      await verifyBob();
+      await contactBob();
+      final before = keys.toMap();
+      for (final version in [0, 2, 99]) {
+        groups.myKey = {...await wrappedBy(bob), 'key_version': version};
+        await expectLater(distributor.receive(_gid), rejected);
+      }
+      expect(keys.toMap(), before);
+    });
+  });
+
+  group('两个群的密钥相同', () {
+    const a = _gid, b = _gid + 1;
+    final reused = throwsA(isA<GroupKeyReusedException>());
+    final other = Uint8List(32)..[0] = 5;
+    Future<String> send(int groupId) => signal.encryptGroupMessage(
+        plaintext: 'x', groupId: groupId, messageType: 1);
+
+    setUp(() async {
+      await prepare();
+      await contacts.refresh(_bob);
+      await contactBob();
+      await signal.saveGroupKey(a, groupKey, 1);
+      groups.myKey = await wrappedBy(bob);
+      await expectLater(distributor.receive(b), reused);
+    });
+
+    test('两个群都停止发送和分发，不再自动领取；历史仍能读；按账号隔离', () async {
+      expect(signal.groupKeyConflicts, {a, b});
+      await expectLater(send(a), reused);
+      await expectLater(
+          distributor.distribute(
+              groupId: a, memberIds: {_bob}, requireVerified: false),
+          reused);
+      expect(groups.uploads, isEmpty);
+      groups
+        ..myKey = await wrappedBy(bob, key: other)
+        ..fetches = 0;
+      await expectLater(distributor.receive(b), reused);
+      await expectLater(distributor.receive(a), reused);
+      expect(groups.fetches, 0);
+      expect(await signal.getGroupKey(a), groupKey);
+      final another = ++uid;
+      await keys.put('${prefixOf(another)}local_keypair', await me.storedJson());
+      await signal.initialize(
+          userId: another, deviceId: AppConfig.defaultDeviceId);
+      expect(signal.groupKeyConflicts, isEmpty);
+    });
+
+    test('处理后：先有的群恢复；后来的群再收到同一把仍拒绝，且不再连累先有的群', () async {
+      expect(signal.groupKeyConflictOf(a)!.later, b);
+      await signal.discardLaterGroupKey(b);
+      expect(await signal.getGroupKey(a), groupKey);
+      await send(a);
+      await expectLater(distributor.receive(b), reused);
+      expect(await signal.getGroupKey(b), isNull);
+      await send(a);
+      groups.myKey = await wrappedBy(bob, key: other);
+      expect(await distributor.receive(b), GroupKeyReceipt.ready);
+      await send(b);
+    });
+
+    test('期间后来的群有了自己的密钥（迁移）：处理时不清', () async {
+      await signal.saveGroupKey(b, other, 1);
+      await signal.discardLaterGroupKey(b);
+      expect(await signal.getGroupKey(b), other);
+    });
+
+    test('后来的群存着同一把密钥：处理时清掉', () async {
+      await keys.put('${prefixOf(uid)}group_key_$b',
+          jsonEncode({'key': base64Encode(groupKey), 'version': 1}));
+      await signal.discardLaterGroupKey(b);
+      expect(await signal.getGroupKey(b), isNull);
+      expect(await signal.getGroupKey(a), groupKey);
+    });
+  });
+
   group('分发者没有公钥记录', () {
     setUp(prepare);
-
-    Future<GroupKeyOffer> offer() async {
-      try {
-        await distributor.receive(_gid);
-      } on GroupKeyNeedsTrustException catch (e) {
-        return e.offer;
-      }
-      fail('没有要求确认');
-    }
 
     test('不自动记录、不保存，重复领取也一样；同意后才记录、解开并保存', () async {
       groups.myKey = await wrappedBy(mallory, from: _fake);
@@ -568,6 +734,64 @@ void main() {
       expect(contacts.hasRecord(_bob), isFalse);
       expect(await signal.getGroupKey(_gid), groupKey);
       expect(find.text(untrusted), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('群聊页：另一个群收到相同的密钥后停止发送，没有重试；用户处理后恢复',
+        (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() async {
+        await contacts.refresh(_bob);
+        await contactBob();
+        await signal.saveGroupKey(_gid, groupKey, 1);
+        groups.myKey = await wrappedBy(bob);
+      });
+      final banner = find.text(t.t('group_key_reused_banner'));
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      expect(banner, findsNothing);
+      unawaited(distributor
+          .receive(78)
+          .then<void>((_) {}, onError: (Object _) {}));
+      await settle(tester);
+      expect(banner, findsOneWidget);
+      expect(find.text(t.t('group_key_unavailable')), findsNothing);
+
+      DebugLogBuffer.instance.clear();
+      await tester.tap(find.byIcon(Icons.add_rounded));
+      await settle(tester);
+      expect(find.text(t.t('attach_file')), findsNothing);
+
+      groups.fetches = 0;
+      await tester.tap(banner);
+      await settle(tester);
+      expect(groups.fetches, 0);
+      expect(find.textContaining('78'), findsWidgets);
+      await tester.tap(find.text(t.t('group_key_reused_discard')));
+      await settle(tester);
+      expect(groups.fetches, 1);
+      expect(banner, findsNothing);
+      expect(signal.groupKeyConflicts, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('群列表：密钥相同的群有标记', (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() async {
+        await contacts.refresh(_bob);
+        await contactBob();
+        await signal.saveGroupKey(_gid, groupKey, 1);
+        groups.myKey = await wrappedBy(bob);
+      });
+      await connect(tester);
+      await show(tester, const HomeScreen());
+      final mark = find.byIcon(Icons.gpp_maybe_outlined, skipOffstage: false);
+      expect(mark, findsNothing);
+      unawaited(distributor
+          .receive(78)
+          .then<void>((_) {}, onError: (Object _) {}));
+      await settle(tester);
+      expect(mark, findsOneWidget);
       await close(tester);
     });
 
@@ -847,6 +1071,19 @@ void main() {
         [901]
       ]);
       expect(groups.recipients, [901]);
+      await close(tester);
+    });
+
+    testWidgets('邀请好友：没能分发密钥，也算主动联系过', (tester) async {
+      await tester.runAsync(prepare);
+      await show(tester, const InviteFriendsScreen(groupId: 78));
+      await tester.tap(find.text('Carol'));
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.check));
+      await settle(tester);
+      expect(groups.recipients, isEmpty);
+      expect(contacts.hasContacted(901), isTrue);
+      tester.takeException();
       await close(tester);
     });
   });

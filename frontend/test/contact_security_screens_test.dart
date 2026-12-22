@@ -325,6 +325,12 @@ void main() {
     await settle(tester);
     expect(find.text(t.t('contact_verified')), findsOneWidget);
     expect(find.text(t.t('safety_change_seen')), findsOneWidget);
+
+    await tester.tap(find.text(t.t('safety_change_dismiss')));
+    await settle(tester);
+    expect(find.text(t.t('safety_change_seen')), findsNothing);
+    expect(find.text(t.t('contact_verified')), findsOneWidget);
+    expect(contacts.stateOf(bobId).record!.changeSeen, isFalse);
     await close(tester);
   });
 

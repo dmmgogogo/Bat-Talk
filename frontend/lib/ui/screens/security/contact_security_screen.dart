@@ -202,6 +202,9 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
         _text.t('safety_mark_done'));
   }
 
+  Future<void> _dismissChangeSeen(IdentityPublicKey shownKey) => _run(
+      () => _keys.dismissChangeSeen(widget.contactId, shownKey: shownKey), '');
+
   Future<void> _scan(_Shown shown) async {
     final raw = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const SafetyScanScreen()),
@@ -335,6 +338,15 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
         const SizedBox(height: 10),
         Text(text.t('safety_change_seen'),
             style: hint?.copyWith(color: colors.error)),
+        // 未验证的要核对安全码才能清除
+        if (status == ContactKeyStatus.verified && key != null)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: _busy ? null : () => _dismissChangeSeen(key),
+              child: Text(text.t('safety_change_dismiss')),
+            ),
+          ),
       ],
       if (_offline && key != null) ...[
         const SizedBox(height: 10),

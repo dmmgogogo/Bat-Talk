@@ -16,6 +16,7 @@ import '../ui/i18n/app_text.dart';
 import 'contact_key_service.dart';
 import 'e2ee/e2ee_exceptions.dart';
 import 'e2ee/e2ee_flags.dart';
+import 'e2ee/identity_key_record.dart';
 import 'e2ee/message_codec_v3.dart';
 import 'key_service.dart';
 import 'message_id_ledger.dart';
@@ -73,22 +74,30 @@ class GroupKeyDistributorChangedException implements Exception {
   String toString() => 'Distributor identity key changed';
 }
 
-/// 群密钥的分发者还没有公钥记录：不能自动记录和接受，要用户先确认。
+/// 群密钥的分发者既不是已验证的联系人，本机也没有主动联系过他：不能自动接受，
+/// 要用户先确认。
 class GroupKeyDistributorUnknownException implements Exception {
   final int distributorUserId;
 
-  const GroupKeyDistributorUnknownException(this.distributorUserId);
+  /// 已有公钥记录时，记录里解开了包裹的那把公钥；没有记录时为 null。
+  final IdentityPublicKey? recordedKey;
+
+  const GroupKeyDistributorUnknownException(this.distributorUserId,
+      {this.recordedKey});
 
   @override
-  String toString() => 'Distributor has no recorded identity key';
+  String toString() => 'Distributor is not trusted yet';
 }
 
-/// 收到的群密钥与本机另一个群的相同：多半是把甲群的包裹重放到了乙群，拒绝保存。
+/// 收到的群密钥与本机另一个群的相同：可能是把甲群的包裹重放到了乙群，也可能两个群的
+/// 密钥被调换过。拒绝保存，两个群都停止发送，等用户处理
+/// （见 [SignalProtocolService.discardLaterGroupKey]）。
 class GroupKeyReusedException implements Exception {
   const GroupKeyReusedException();
 
   @override
-  String toString() => 'Group key already belongs to another group';
+  // 发送失败提示条会直接拼接 toString()，所以这里返回当前语言的文案
+  String toString() => _localizedText('group_key_reused');
 }
 
 /// 要求对方已验证，但他现在不是（见 [SignalProtocolService.encryptGroupKeyForMember]）。
@@ -178,13 +187,15 @@ class IdentityReadOnlyException implements Exception {
 
   @override
   // 发送失败提示条会直接拼接 toString()，所以这里返回当前语言的文案
-  String toString() {
-    var language = AppLanguage.en;
-    if (Hive.isBoxOpen(AppConfig.settingsBox)) {
-      language = AppLanguageNotifier.currentLanguage();
-    }
-    return AppText(language).t('identity_read_only');
+  String toString() => _localizedText('identity_read_only');
+}
+
+String _localizedText(String key) {
+  var language = AppLanguage.en;
+  if (Hive.isBoxOpen(AppConfig.settingsBox)) {
+    language = AppLanguageNotifier.currentLanguage();
   }
+  return AppText(language).t(key);
 }
 
 /// 身份钥操作进行中切换了账号或退出了登录，操作已中止。
@@ -382,8 +393,8 @@ class SignalProtocolService {
   /// - v2（有 sfp/rfp）: 按指纹在已记录的公钥里找
   /// - v1（无指纹）: 逐把试已记录的公钥
   ///
-  /// 有公钥记录就不联网；没有记录、旧缓存也解不开时，才联网做首次记录
-  /// （[localOnly] 为 true 时不联网，直接抛异常）。
+  /// 有公钥记录就不联网；没有记录时先联网做首次记录。取不到公钥（或 [localOnly]
+  /// 为 true，不联网）时，旧缓存能解开的照样解开，但标为密钥未确认，解不开就抛异常。
   /// 指纹对不上任何已记录的公钥抛 [UnconfirmedKeyException]。
   Future<DecryptedMessage> decryptMessage({
     required String encryptedContent,
@@ -503,9 +514,14 @@ class SignalProtocolService {
         legacyKey == null ? null : _tryDecrypt(legacyKey, message);
 
     if (!hasRecord) {
-      final text = tryLegacy();
-      if (text != null) return DecryptedMessage(text);
-      if (localOnly) throw StateError('没有联系人公钥记录');
+      try {
+        if (localOnly) throw StateError('没有联系人公钥记录');
+        await contactKeys.recordedSessions(contactUserId);
+      } catch (_) {
+        final text = tryLegacy();
+        if (text == null) rethrow;
+        return DecryptedMessage(text, unconfirmedKey: true);
+      }
     }
 
     if (fingerprint != null) {
@@ -630,13 +646,16 @@ class SignalProtocolService {
   /// 只接受分发者已记录的公钥（当前或历史）能解开的包裹。解不开时核对一次分发者的公钥：
   /// 有变更抛 [GroupKeyDistributorChangedException]，等用户确认，不会用新公钥去解；
   /// 没有变更抛 [GroupKeyUnwrapFailedException]。
-  /// 分发者还没有公钥记录时抛 [GroupKeyDistributorUnknownException]，不做首次记录。
+  /// 只有解开包裹的那把公钥已验证、或本机主动联系过分发者，才自动接受；否则抛
+  /// [GroupKeyDistributorUnknownException]，不做首次记录。[confirmedKey] 是用户刚同意
+  /// 信任的那把公钥：只用它解，不再询问。
   /// [sendV3] 打开后，版本 1 以外的旧格式包裹抛 [GroupKeyLegacyWrapException]。
   Future<Uint8List> decryptGroupKey({
     required String encryptedGroupKey,
     required int distributorUserId,
     required int groupId,
     required int keyVersion,
+    IdentityPublicKey? confirmedKey,
   }) async {
     await loadKeyPair(); // 本机无钥时先报无钥
     if (sendV3 && keyVersion != 1 && !isV3(encryptedGroupKey)) {
@@ -647,11 +666,21 @@ class SignalProtocolService {
     }
     final sessions = await contactKeys.recordedSessions(distributorUserId);
     for (final session in sessions) {
+      if (confirmedKey != null && session.contactKey != confirmedKey) continue;
       final groupKey = await unwrapGroupKey(encryptedGroupKey, session,
           distributorUserId: distributorUserId,
           groupId: groupId,
           keyVersion: keyVersion);
-      if (groupKey != null) return groupKey;
+      if (groupKey == null) continue;
+      if (confirmedKey == null &&
+          !session.verified &&
+          !contactKeys.hasContacted(distributorUserId)) {
+        throw contactKeys.stateOf(distributorUserId).blocked
+            ? GroupKeyDistributorChangedException(distributorUserId)
+            : GroupKeyDistributorUnknownException(distributorUserId,
+                recordedKey: session.contactKey);
+      }
+      return groupKey;
     }
     _logger.w('群密钥包裹解不开: distributor=$distributorUserId');
     final state = await contactKeys.refresh(distributorUserId);
@@ -693,12 +722,14 @@ class SignalProtocolService {
   }
 
   /// 用本机见过的最高版本群密钥加密群消息。[messageType] 必须与发给服务器的一致。
+  /// 密钥与另一个群相同、用户还没处理时抛 [GroupKeyReusedException]。
   Future<String> encryptGroupMessage({
     required String plaintext,
     required int groupId,
     required int messageType,
   }) async {
     ensureIdentityWritable();
+    ensureNoGroupKeyConflict(groupId);
     final prefix = _keyPrefix;
     final myId = _userId!;
     final groupKey = await currentGroupKey(groupId);
@@ -823,7 +854,7 @@ class SignalProtocolService {
   /// 保存群密钥到本地 Hive
   ///
   /// 本机已有的（群, 版本）不会被覆盖，要用的密钥在保存后用 [currentGroupKey] 重新读。
-  /// 与本机另一个群的密钥相同时抛 [GroupKeyReusedException]，不保存。
+  /// 与本机另一个群的密钥相同时不保存，两个群都做标记，抛 [GroupKeyReusedException]。
   Future<void> saveGroupKey(
       int groupId, Uint8List groupKey, int keyVersion) async {
     final box = Hive.box(AppConfig.keysBox);
@@ -838,7 +869,9 @@ class SignalProtocolService {
       }
       return;
     }
-    if (_isKeyOfAnotherGroup(groupId, keyBase64)) {
+    final sameKeyGroups = _otherGroupsWithKey(groupId, keyBase64);
+    if (sameKeyGroups.isNotEmpty) {
+      await _addKeyConflicts(groupId, sameKeyGroups);
       _logger.e('收到的群密钥与另一个群相同，拒绝: groupId=$groupId, version=$keyVersion');
       throw const GroupKeyReusedException();
     }
@@ -897,14 +930,14 @@ class SignalProtocolService {
     return best;
   }
 
-  bool _isKeyOfAnotherGroup(int groupId, String keyBase64) {
+  Set<int> _otherGroupsWithKey(int groupId, String keyBase64) {
     final pattern = RegExp('^${RegExp.escape(_keyPrefix)}group_keys?_(\\d+)\$');
     final otherIds = <int>{
       for (final k in Hive.box(AppConfig.keysBox).keys)
         if (pattern.firstMatch(k.toString()) case final match?)
           int.parse(match.group(1)!),
     }..remove(groupId);
-    return otherIds.any((id) {
+    return otherIds.where((id) {
       try {
         return _storedGroupKeys(id).any((k) => k.key == keyBase64);
       } catch (e) {
@@ -912,7 +945,103 @@ class SignalProtocolService {
         _logger.w('读取群密钥失败，跳过比较: groupId=$id');
         return false;
       }
-    });
+    }).toSet();
+  }
+
+  // ============= 两个群的密钥相同 =============
+
+  final _keyConflictChanges = StreamController<void>.broadcast();
+
+  /// [groupKeyConflicts] 有变化。
+  Stream<void> get groupKeyConflictChanges => _keyConflictChanges.stream;
+
+  String get _keyConflictsKey => '${_keyPrefix}shared_group_keys';
+
+  List<_GroupKeyConflict> _keyConflicts() {
+    if (_userId == null || !Hive.isBoxOpen(AppConfig.keysBox)) return const [];
+    final raw = Hive.box(AppConfig.keysBox).get(_keyConflictsKey);
+    return [
+      if (raw != null)
+        for (final e in jsonDecode(raw as String) as List)
+          (
+            later: e['later'] as int,
+            earlier: e['earlier'] as int,
+            resolved: e['resolved'] as bool,
+          ),
+    ];
+  }
+
+  Future<void> _saveKeyConflicts(List<_GroupKeyConflict> conflicts) async {
+    await Hive.box(AppConfig.keysBox).put(
+        _keyConflictsKey,
+        jsonEncode([
+          for (final c in conflicts)
+            {'later': c.later, 'earlier': c.earlier, 'resolved': c.resolved},
+        ]));
+    _keyConflictChanges.add(null);
+  }
+
+  /// 已经记过的不再记：用户处理过之后，服务器再重放同一份包裹，不能让先有密钥的群
+  /// 又停止发送（后来的群本来就没有密钥）。
+  Future<void> _addKeyConflicts(int later, Set<int> earlier) async {
+    final conflicts = _keyConflicts();
+    final added = [
+      for (final id in earlier)
+        if (!conflicts.any((c) => c.later == later && c.earlier == id))
+          (later: later, earlier: id, resolved: false),
+    ];
+    if (added.isNotEmpty) await _saveKeyConflicts([...conflicts, ...added]);
+  }
+
+  /// 密钥与另一个群相同、用户还没处理的群：停止发送和分发，也不再自动领取。
+  Set<int> get groupKeyConflicts => {
+        for (final c in _keyConflicts())
+          if (!c.resolved) ...[c.later, c.earlier],
+      };
+
+  void ensureNoGroupKeyConflict(int groupId) {
+    if (groupKeyConflicts.contains(groupId)) {
+      throw const GroupKeyReusedException();
+    }
+  }
+
+  /// 与 [groupId] 有关的一组相同密钥：[later] 是后收到的群，[earlier] 是先有这把密钥的群。
+  ({int later, Set<int> earlier})? groupKeyConflictOf(int groupId) {
+    final conflicts = _keyConflicts();
+    final later = conflicts.any((c) => c.later == groupId)
+        ? groupId
+        : conflicts
+            .where((c) => !c.resolved && c.earlier == groupId)
+            .firstOrNull
+            ?.later;
+    if (later == null) return null;
+    return (
+      later: later,
+      earlier: {
+        for (final c in conflicts)
+          if (c.later == later) c.earlier,
+      },
+    );
+  }
+
+  /// 用户决定丢弃后来的群 [later] 收到的密钥，之后可以重新领取；先有密钥的群恢复发送。
+  ///
+  /// 清后来的、不清先有的：先有的那把可能是本机建群时生成的，或已用来读过历史消息，
+  /// 清掉就再也读不了；而且清掉之后，同一把钥就能存进后来的群了。
+  Future<void> discardLaterGroupKey(int later) async {
+    // 被拒的密钥没有保存过。期间从旧手机迁移来的不同密钥是好的，不能清
+    if (_storedGroupKeys(later)
+        .any((k) => _otherGroupsWithKey(later, k.key).isNotEmpty)) {
+      await deleteGroupKey(later);
+    }
+    final conflicts = _keyConflicts();
+    if (!conflicts.any((c) => c.later == later && !c.resolved)) return;
+    await _saveKeyConflicts([
+      for (final c in conflicts)
+        c.later == later
+            ? (later: c.later, earlier: c.earlier, resolved: true)
+            : c,
+    ]);
   }
 
   /// 发送用的群密钥：本机见过的最高版本，不听服务器降版本。没有返回 null。
@@ -1347,6 +1476,8 @@ class SignalProtocolService {
     return base64Encode(crypto.sha256.convert(data).bytes);
   }
 }
+
+typedef _GroupKeyConflict = ({int later, int earlier, bool resolved});
 
 typedef _StoredGroupKey = ({String key, int version, String? createdAt});
 

@@ -26,7 +26,7 @@ class MessageService {
   factory MessageService() => _instance;
   MessageService._internal();
 
-  /// 发送消息
+  /// 发送消息。成功后记为本机主动联系过对方；通话记录是通话结束后自动发的，不算。
   Future<Map<String, dynamic>> sendMessage({
     required int recipientUserId,
     required String encryptedContent,
@@ -34,6 +34,7 @@ class MessageService {
     String? recipientDeviceId,
     bool isPreKeyMessage = false,
   }) async {
+    final myId = _signalService.currentUserId;
     try {
       final response = await _apiService.post(
         '/messages/send',
@@ -49,6 +50,10 @@ class MessageService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
         _logger.i('消息发送成功: ${data['message_id']}');
+        if (messageType != AppConfig.messageTypeCall) {
+          await _signalService.contactKeys
+              .markContacted([recipientUserId], asUserId: myId);
+        }
         return data;
       } else {
         throw Exception(response.data['msg'] ?? '发送失败');

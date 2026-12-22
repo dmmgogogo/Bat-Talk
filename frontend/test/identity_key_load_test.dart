@@ -206,9 +206,11 @@ void main() {
           messageType: 1,
           messageId: 1,
           messageKey: 'k',
+      localOnly: true,
     );
     expect(plaintext.text, '同一把钥');
-    expect(plaintext.unconfirmedKey, isFalse);
+    // 没有公钥记录，只靠旧缓存解开的
+    expect(plaintext.unconfirmedKey, isTrue);
 
     final loaded = await service.loadKeyPair();
     expect((await loaded.extractPublicKey()).bytes, myPublicKey.bytes);
