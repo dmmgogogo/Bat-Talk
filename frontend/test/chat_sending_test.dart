@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/friend_model.dart';
 import 'package:bat_talk/models/group_model.dart';
@@ -27,10 +28,12 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
+import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/exceptions.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -717,6 +720,162 @@ void main() {
         ]),
         1);
     await close(tester);
+  });
+
+  testWidgets('手机首页：打开聊天在当前导航推入一层 MaterialPageRoute，长按是底部弹层',
+      (tester) async {
+    await show(tester, const HomeScreen());
+    await tester.longPress(find.text('U$_bob'));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(find.text('U$_bob'));
+    await settle(tester);
+    final page = tester.element(find.byType(ChatScreen));
+    expect(ModalRoute.of(page), isA<MaterialPageRoute<dynamic>>());
+    expect(DesktopNav.current.value, isNull);
+    Navigator.of(page).pop();
+    await settle(tester);
+    expect(Navigator.of(tester.element(find.byType(HomeScreen))).canPop(),
+        isFalse, reason: '只推入了一层');
+    await close(tester);
+  });
+
+  Future<void> showDesktop(WidgetTester tester) async {
+    DesktopLayout.debugOverride = true;
+    addTearDown(() => DesktopLayout.debugOverride = null);
+    await show(tester, const HomeScreen());
+    tester.view.physicalSize = const Size(1080, 900);
+    await settle(tester);
+  }
+
+  // 右栏的标题里也有同样的名字，只在左栏里找
+  // 头像首字母可能与名字相同，取后面的名字
+  Finder inList(String s) => find
+      .descendant(
+          of: find.byKey(DesktopNav.masterKey), matching: find.text(s))
+      .last;
+  bool selected(WidgetTester tester, String name) {
+    final color = tester
+        .widget<Material>(find
+            .ancestor(of: inList(name), matching: find.byType(Material))
+            .first)
+        .color;
+    return color != null && color.a > 0 && color.a < 0.5;
+  }
+
+  Future<void> rightClick(WidgetTester tester, Finder row) async {
+    await tester.tapAt(tester.getCenter(row), buttons: kSecondaryButton);
+    await settle(tester);
+  }
+
+  Future<void> press(WidgetTester tester, LogicalKeyboardKey modifier,
+      LogicalKeyboardKey key) async {
+    await tester.sendKeyDownEvent(modifier);
+    await tester.sendKeyEvent(key);
+    await tester.sendKeyUpEvent(modifier);
+    await settle(tester);
+  }
+
+  testWidgets('桌面首页：点会话只进右栏，选中态跟随；快捷键按列表顺序切换；⌘F 打开搜索', (tester) async {
+    await showDesktop(tester);
+    expect(find.byType(DesktopShell), findsOneWidget);
+    await tester.tap(inList('U$_carol'));
+    await settle(tester);
+    ChatScreen shown() => tester.widget<ChatScreen>(find.byType(ChatScreen));
+    expect(shown().contactId, _carol);
+    expect(DesktopNav.masterKey.currentState!.canPop(), isFalse);
+    expect(selected(tester, 'U$_carol'), isTrue);
+    expect(selected(tester, 'U$_bob'), isFalse);
+
+    await press(
+        tester, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.tab);
+    expect(shown().contactId, _bob);
+    expect(selected(tester, 'U$_carol'), isFalse);
+    expect(selected(tester, 'U$_bob'), isTrue);
+    // 已经是最后一个，停住
+    await press(
+        tester, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.tab);
+    expect(shown().contactId, _bob);
+
+    await press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyF);
+    expect(find.text(t.t('search_hint_conversations')), findsWidgets);
+    expect(shown().contactId, _bob, reason: '搜索在左栏，聊天不动');
+
+    await press(
+        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
+    await tester.tap(inList('G'));
+    await settle(tester);
+    expect(find.byType(ChatScreen), findsNothing);
+    expect(find.byType(GroupChatScreen), findsOneWidget);
+    expect(selected(tester, 'G'), isTrue);
+    await close(tester);
+  });
+
+  testWidgets('桌面首页：右键和长按是同一个菜单：弹成卡片，置顶后切换顺序跟着变', (tester) async {
+    await showDesktop(tester);
+    const carol = DetailTarget.chat(_carol), bob = DetailTarget.chat(_bob);
+    expect(DesktopNav.visibleOrder[DesktopTab.messages], [carol, bob]);
+    await tester.longPress(inList('U$_bob'));
+    await settle(tester);
+    expect(find.text(t.t('conv_pin')), findsOneWidget);
+    await tester.tapAt(const Offset(1070, 890));
+    await settle(tester);
+
+    await rightClick(tester, inList('U$_bob'));
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.tap(find.text(t.t('conv_pin')));
+    await settle(tester);
+    expect(DesktopNav.visibleOrder[DesktopTab.messages], [bob, carol]);
+    expect(find.byType(ChatScreen), findsNothing, reason: '右键不打开会话');
+
+    // 置顶写进了共用的 box，还原
+    await rightClick(tester, inList('U$_bob'));
+    await tester.tap(find.text(t.t('conv_unpin')));
+    await settle(tester);
+
+    await press(
+        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
+    await rightClick(tester, inList('G'));
+    expect(find.text(t.t('group_pin')), findsOneWidget);
+    await tester.tapAt(const Offset(1070, 890));
+    await settle(tester);
+    await close(tester);
+  });
+
+  testWidgets('桌面首页：退群失败：只关掉等待框，左栏的首页还在', (tester) async {
+    await showDesktop(tester);
+    await press(
+        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
+    await tester.drag(inList('G'), const Offset(-300, 0));
+    await settle(tester);
+    await tester.tap(find.text(t.t('group_leave')));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+    await settle(tester);
+    expect(find.text(t.t('group_leaving')), findsNothing);
+    expect(find.text(t.t('group_leave_failed')), findsOneWidget);
+    await tester.tap(find.text('确定'));
+    await settle(tester);
+    expect(inList('G'), findsOneWidget);
+    await close(tester);
+  });
+
+  test('聊天页只经 openChatRoute 打开', () {
+    final direct = RegExp(
+        r'(MaterialPageRoute|PageRouteBuilder)(<\w+>)?\(\s*builder: \(\w+\) =>\s*(const )?(Group)?ChatScreen\(');
+    for (final f in Directory('lib').listSync(recursive: true)) {
+      // 私聊页发出第一条后用 pushReplacement 换掉自己，不走入口
+      if (f is! File ||
+          !f.path.endsWith('.dart') ||
+          f.path.endsWith('/chat_screen.dart')) {
+        continue;
+      }
+      expect(direct.hasMatch(f.readAsStringSync()), isFalse, reason: f.path);
+    }
   });
 
   testWidgets('断网时打开没进过的群：不报错、能返回；重连后加载出群信息', (tester) async {

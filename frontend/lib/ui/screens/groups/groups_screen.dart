@@ -6,6 +6,10 @@ import '../../../providers/group_provider.dart';
 import '../../../utils/dialogs.dart';
 import 'group_chat_screen.dart';
 import 'create_group_screen.dart';
+import '../../../platform/desktop_caps.dart';
+import '../../desktop/adaptive_sheet.dart';
+import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -83,6 +87,11 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         g.groupName.toLowerCase().contains(_searchQuery))
                     .toList()
                 : allGroups;
+            if (DesktopLayout.enabled) {
+              DesktopNav.visibleOrder[DesktopTab.groups] = [
+                for (final g in groups) DetailTarget.group(g.id),
+              ];
+            }
 
             // 无群组，或搜索无匹配结果（后者只在 sonar 下可能出现）。
             if (allGroups.isEmpty || groups.isEmpty) {
@@ -109,9 +118,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 separatorBuilder: (_, __) => sonar
                     ? Divider(
                         height: 1,
-                        thickness: 1,
-                        indent: 24,
-                        endIndent: 24,
+                        thickness: DesktopLayout.enabled ? 0.5 : 1,
+                        indent: DesktopLayout.enabled ? 70 : 24,
+                        endIndent: DesktopLayout.enabled ? 0 : 24,
                         color: Theme.of(context).dividerColor,
                       )
                     : Divider(
@@ -274,11 +283,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       onTap: () {
         // 清除该群组的本地未读数
         ref.read(groupUnreadProvider.notifier).clear(group.id);
-        Navigator.push(
+        openChatRoute(
           context,
-          MaterialPageRoute(
-            builder: (context) => GroupChatScreen(groupId: group.id),
-          ),
+          target: DetailTarget.group(group.id),
+          builder: (context) => GroupChatScreen(groupId: group.id),
         );
       },
     );
@@ -290,9 +298,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   Widget _sonarGroupsHeader(
       BuildContext context, WidgetRef ref, AppText text) {
     final cs = Theme.of(context).colorScheme;
+    final side = DesktopLayout.enabled ? 16.0 : 24.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-          24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+          side, MediaQuery.paddingOf(context).top + 10, side, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -302,9 +311,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 child: Text(
                   text.t('groups_title'),
                   style: TextStyle(
-                    fontSize: 32,
+                    fontSize: DesktopLayout.enabled ? 22 : 32,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: -0.9,
+                    letterSpacing: DesktopLayout.enabled ? -0.3 : -0.9,
                     color: cs.onSurface,
                   ),
                 ),
@@ -367,15 +376,16 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
       onTap: () {
         // 清除该群组的本地未读数
         ref.read(groupUnreadProvider.notifier).clear(group.id);
-        Navigator.push(
+        openChatRoute(
           context,
-          MaterialPageRoute(
-            builder: (context) => GroupChatScreen(groupId: group.id),
-          ),
+          target: DetailTarget.group(group.id),
+          builder: (context) => GroupChatScreen(groupId: group.id),
         );
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: DesktopLayout.enabled
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
             // 群头像：有图铺图，无图用群名首字母 + 按群 seed 取色（参照 Telegram）。
@@ -384,7 +394,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               label: group.groupName.isNotEmpty
                   ? group.groupName[0].toUpperCase()
                   : '#',
-              size: 54,
+              size: DesktopLayout.enabled ? 46 : 54,
               avatarUrl: group.avatar,
             ),
             const SizedBox(width: 12),
@@ -459,7 +469,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       ],
                     ],
                   ),
-                  const SizedBox(height: 7),
+                  SizedBox(height: DesktopLayout.enabled ? 3 : 7),
                   Text.rich(
                     TextSpan(
                       children: [
@@ -517,15 +527,20 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             onTap: () => _confirmLeaveGroup(group, text),
           ),
       ],
-      child: child,
+      child: desktopRow(
+        target: DetailTarget.group(group.id),
+        onMenu: (anchor) => _showGroupMenu(group, text, anchor: anchor),
+        child: child,
+      ),
     );
   }
 
-  /// 长按群：置顶 / 取消置顶（参照私聊列表的长按菜单）
-  void _showGroupMenu(Group group, AppText text) {
+  /// 长按群：置顶 / 取消置顶（参照私聊列表的长按菜单）。桌面右键共用，[anchor] 是右键位置。
+  void _showGroupMenu(Group group, AppText text, {Offset? anchor}) {
     final pinned = ref.read(groupPinProvider).contains(group.id);
-    showModalBottomSheet(
+    showAdaptiveSheet(
       context: context,
+      anchor: anchor,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -581,12 +596,12 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         });
       }
       if (!mounted) return;
-      Navigator.pop(context); // 关掉 loading
+      Navigator.of(context, rootNavigator: true).pop(); // 关掉 loading
       showSnackBar(context, text.t('group_history_cleared'));
     } catch (e) {
       debugPrint('清除群聊历史失败: $e');
       if (!mounted) return;
-      Navigator.pop(context); // 关掉 loading
+      Navigator.of(context, rootNavigator: true).pop(); // 关掉 loading
       showSnackBar(context, text.t('operation_failed'));
     } finally {
       sub.close();
@@ -617,12 +632,16 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     showLoadingDialog(context, message: text.t('group_leaving'));
     try {
       await ref.read(groupListProvider.notifier).leaveGroup(group.id);
+      // 桌面右栏可能正开着这个群
+      if (DesktopNav.current.value == DetailTarget.group(group.id)) {
+        DesktopNav.closeDetail();
+      }
       if (!mounted) return;
-      Navigator.pop(context); // 关掉 loading
+      Navigator.of(context, rootNavigator: true).pop(); // 关掉 loading
       showSnackBar(context, text.t('group_left_success'));
     } catch (e) {
       if (!mounted) return;
-      Navigator.pop(context); // 关掉 loading
+      Navigator.of(context, rootNavigator: true).pop(); // 关掉 loading
       showErrorDialog(context, text.t('group_leave_failed'), e.toString());
     }
   }
@@ -737,12 +756,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                     );
 
                 if (parentContext.mounted) {
-                  Navigator.pop(parentContext); // 关闭 loading
+                  Navigator.of(parentContext, rootNavigator: true)
+                      .pop(); // 关闭 loading
                   showSnackBar(parentContext, text.t('groups_join_success'));
                 }
               } catch (e) {
                 if (parentContext.mounted) {
-                  Navigator.pop(parentContext); // 关闭 loading
+                  Navigator.of(parentContext, rootNavigator: true)
+                      .pop(); // 关闭 loading
                   showErrorDialog(parentContext, text.t('groups_join_failed'),
                       e.toString());
                 }

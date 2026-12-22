@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../models/conversation_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../models/message_model.dart';
@@ -17,6 +18,9 @@ import '../../../utils/truncate_preview.dart';
 import '../../../utils/json_utils.dart';
 import '../chat/chat_screen.dart';
 import 'archived_conversations_screen.dart';
+import '../../desktop/adaptive_sheet.dart';
+import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -58,15 +62,22 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   void initState() {
     super.initState();
     _loadLocalConversationState();
+    DesktopCommands.search.addListener(_onSearchCommand);
     Future.microtask(
         () => ref.read(conversationsProvider.notifier).loadConversations());
   }
 
   @override
   void dispose() {
+    DesktopCommands.search.removeListener(_onSearchCommand);
     _openSwipeRowId.dispose();
     super.dispose();
   }
+
+  /// ⌘F、⌘K。搜索范围与点搜索框一致，含已归档的会话。
+  void _onSearchCommand() => _openConversationSearch(
+      ref.read(conversationsProvider).valueOrNull ?? const [],
+      AppText(ref.read(appLanguageProvider)));
 
   /// 读取置顶 / 归档。「删除对话」不勾选「为我和对方删除」的水位线由 ConversationsNotifier
   /// 自己读写，不在这里维护第二份。
@@ -256,11 +267,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 
-  void _showConversationMenu(BuildContext ctx, Conversation conversation, AppText text) {
+  /// 长按和桌面右键共用。[anchor] 是右键位置。
+  void _showConversationMenu(
+      BuildContext ctx, Conversation conversation, AppText text,
+      {Offset? anchor}) {
     final isPinned = _pinnedConversationIds.contains(conversation.id);
     final isArchived = _isArchived(conversation);
-    showModalBottomSheet(
+    showAdaptiveSheet(
       context: ctx,
+      anchor: anchor,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -460,6 +475,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       if (mounted) _showToast(text.t('msg_delete_failed'));
       return;
     }
+    // 桌面右栏可能正开着这个会话
+    final target = DetailTarget.chat(conversation.contactUserId);
+    if (DesktopNav.current.value == target) DesktopNav.closeDetail();
     // 服务端已经删掉；下面的本机清理失败只记日志，不能再报「删除失败」
     if (mounted) {
       _showToast(text.t(
@@ -504,15 +522,27 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     }
 
     Navigator.pop(context); // 关闭好友选择弹窗
-    Navigator.push(
+    openChatRoute(
       context,
-      MaterialPageRoute(
-        builder: (context) => ChatScreen(
-          conversationId: conversationId,
-          contactId: friend.userId,
-          contactName: friend.displayName,
-          contactAvatar: friend.avatar,
-        ),
+      target: DetailTarget.chat(friend.userId),
+      builder: (context) => ChatScreen(
+        conversationId: conversationId,
+        contactId: friend.userId,
+        contactName: friend.displayName,
+        contactAvatar: friend.avatar,
+      ),
+    );
+  }
+
+  void _openConversation(Conversation conversation) {
+    openChatRoute(
+      context,
+      target: DetailTarget.chat(conversation.contactUserId),
+      builder: (context) => ChatScreen(
+        conversationId: conversation.id,
+        contactId: conversation.contactUserId,
+        contactName: _preferredConversationName(conversation),
+        contactAvatar: conversation.contactAvatar,
       ),
     );
   }
@@ -537,17 +567,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     if (result == null || !mounted) return;
     final conversation = result.conversation;
 
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ChatScreen(
-          conversationId: conversation.id,
-          contactId: conversation.contactUserId,
-          contactName: _preferredConversationName(conversation),
-          contactAvatar: conversation.contactAvatar,
-        ),
-      ),
-    );
+    _openConversation(conversation);
   }
 
   Future<List<_ConversationSearchHit>> _searchConversationMessages({
@@ -658,7 +678,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           onTap: () => _setConversationArchived(conversation, true, text),
         ),
       ],
-      child: child,
+      child: desktopRow(
+        target: DetailTarget.chat(conversation.contactUserId),
+        onMenu: (anchor) =>
+            _showConversationMenu(context, conversation, text, anchor: anchor),
+        child: child,
+      ),
     );
   }
 
@@ -673,8 +698,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       onTap: () => _openArchivedConversations(text),
       child: Container(
         padding: EdgeInsets.symmetric(
-          horizontal: sonar ? 24 : 16,
-          vertical: 14,
+          horizontal: sonar && !DesktopLayout.enabled ? 24 : 16,
+          vertical: DesktopLayout.enabled ? 10 : 14,
         ),
         decoration: BoxDecoration(
           border: Border(
@@ -732,9 +757,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final unreadConvos = visible.where((c) => c.unreadCount > 0).length;
+    final side = DesktopLayout.enabled ? 16.0 : 24.0;
     return Padding(
       padding: EdgeInsets.fromLTRB(
-          24, MediaQuery.paddingOf(context).top + 10, 24, 0),
+          side, MediaQuery.paddingOf(context).top + 10, side, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -744,9 +770,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 child: Text(
                   text.t('messages'),
                   style: TextStyle(
-                    fontSize: 32,
+                    fontSize: DesktopLayout.enabled ? 22 : 32,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: -0.9,
+                    letterSpacing: DesktopLayout.enabled ? -0.3 : -0.9,
                     color: cs.onSurface,
                   ),
                 ),
@@ -755,14 +781,16 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
               GestureDetector(
                 onTap: () => _showNewChatSheet(text),
                 child: Container(
-                  width: 38,
-                  height: 38,
+                  width: DesktopLayout.enabled ? 28 : 38,
+                  height: DesktopLayout.enabled ? 28 : 38,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: cs.primary,
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(Icons.add, size: 24, color: cs.onPrimary),
+                  child: Icon(Icons.add,
+                      size: DesktopLayout.enabled ? 18 : 24,
+                      color: cs.onPrimary),
                 ),
               ),
             ],
@@ -836,29 +864,19 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         '${conversation.contactUserId}-${conversation.contactUsername}';
     final unread = conversation.unreadCount;
     return InkWell(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ChatScreen(
-              conversationId: conversation.id,
-              contactId: conversation.contactUserId,
-              contactName: name,
-              contactAvatar: conversation.contactAvatar,
-            ),
-          ),
-        );
-      },
+      onTap: () => _openConversation(conversation),
       onLongPress: () => _showConversationMenu(context, conversation, text),
       child: Container(
         color: isPinned ? cs.primaryContainer.withValues(alpha: 0.15) : null,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: DesktopLayout.enabled
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
             SkinAvatar(
               seed: seed,
               label: name.isNotEmpty ? name[0].toUpperCase() : 'U',
-              size: 54,
+              size: DesktopLayout.enabled ? 46 : 54,
               avatarUrl: conversation.contactAvatar,
             ),
             const SizedBox(width: 12),
@@ -896,7 +914,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 7),
+                  SizedBox(height: DesktopLayout.enabled ? 3 : 7),
                   Row(
                     children: [
                       Expanded(
@@ -1001,6 +1019,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             final conversations = (sonar && _sonarUnreadOnly)
                 ? sorted.where((c) => c.unreadCount > 0).toList()
                 : sorted;
+            if (DesktopLayout.enabled) {
+              DesktopNav.visibleOrder[DesktopTab.messages] = [
+                for (final c in conversations)
+                  DetailTarget.chat(c.contactUserId),
+              ];
+            }
             final archivedEntry =
                 archived.isEmpty ? null : _archivedEntryRow(archived, text);
             // 无会话，或「未读」筛选后为空（后者只在 sonar 下可能出现）。
@@ -1043,9 +1067,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                 separatorBuilder: (_, __) => sonar
                     ? Divider(
                         height: 1,
-                        thickness: 1,
-                        indent: 24,
-                        endIndent: 24,
+                        thickness: DesktopLayout.enabled ? 0.5 : 1,
+                        indent: DesktopLayout.enabled ? 70 : 24,
+                        endIndent: DesktopLayout.enabled ? 0 : 24,
                         color: theme.dividerColor,
                       )
                     : Divider(
@@ -1173,19 +1197,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                               ],
                             ),
                             onLongPress: () => _showConversationMenu(context, conversation, text),
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => ChatScreen(
-                                    conversationId: conversation.id,
-                                    contactId: conversation.contactUserId,
-                                    contactName: contactDisplayName,
-                                    contactAvatar: conversation.contactAvatar,
-                                  ),
-                                ),
-                              );
-                            },
+                            onTap: () => _openConversation(conversation),
                           ),
                         ),
                         if (conversations.length == 1)
