@@ -188,6 +188,85 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   });
 
+  // 以下两条固定拆分之前的外观和提示，页面换实现时不能变
+  testWidgets('结束提示：文字、停留时间和原来一致', (tester) async {
+    await openCall(tester, AppSkin.modernBusinessLightTheme());
+    for (final (reason, notice, message) in [
+      (CallEndReason.offline, null, '对方不在线'),
+      (CallEndReason.busy, null, '对方忙线中'),
+      (CallEndReason.rejected, null, '对方已拒绝'),
+      (CallEndReason.timeout, null, '无人接听'),
+      (CallEndReason.error, null, '通话失败'),
+      (CallEndReason.hangup, null, null),
+      (CallEndReason.error, CallNotice.answeredElsewhere, '已在其他设备接听'),
+    ]) {
+      await pushCall(tester, 'Bob');
+      CallService().debugEmit(CallStateEvent(
+          state: CallState.ended, endReason: reason, notice: notice));
+      await tester.idle();
+      await tester.pump();
+      expect(find.text('通话已结束'), findsOneWidget);
+      if (message == null) {
+        expect(find.byType(SnackBar), findsNothing);
+      } else {
+        final bar = tester.widget<SnackBar>(find.byType(SnackBar).first);
+        expect((bar.content as Text).data, message);
+        expect(bar.duration, Duration(seconds: notice == null ? 2 : 4));
+        expect(bar.behavior, SnackBarBehavior.floating);
+      }
+      await tester.pump(const Duration(milliseconds: 1400));
+      expect(find.byType(CallScreen), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(CallScreen), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(seconds: 1));
+    }
+  });
+
+  testWidgets('按钮和状态文字和原来一致；结束后点挂断立刻关掉', (tester) async {
+    await openCall(tester, AppSkin.modernBusinessLightTheme());
+    await pushCall(tester, 'Bob');
+    expect(find.text('准备中...'), findsOneWidget);
+    for (final (state, label) in [
+      (CallState.outgoing, '正在呼叫...'),
+      (CallState.ringing, '对方振铃中...'),
+      (CallState.incoming, '来电...'),
+      (CallState.connected, '00:00'),
+    ]) {
+      emit(state);
+      await tester.idle();
+      await tester.pump();
+      expect(find.text(label), findsOneWidget);
+      expect(find.text('接听'),
+          state == CallState.incoming ? findsOneWidget : findsNothing);
+    }
+    expect(find.byIcon(Icons.volume_down), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.mic));
+    await tester.tap(find.byIcon(Icons.volume_down));
+    await tester.pump();
+    expect(CallService().isMuted, isTrue);
+    expect(find.byIcon(Icons.mic_off), findsOneWidget);
+    expect(find.byIcon(Icons.volume_up), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.mic_off));
+    await tester.tap(find.byIcon(Icons.volume_up));
+    await tester.pump();
+    expect(CallService().isMuted, isFalse);
+
+    emit(CallState.ended, CallEndReason.hangup);
+    await tester.idle();
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.mic));
+    await tester.pump();
+    expect(CallService().isMuted, isFalse, reason: '结束后按钮不再起作用');
+    await tester.tap(find.byIcon(Icons.call_end));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(CallScreen), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('home'), findsOneWidget);
+  });
+
   testWidgets('afterNextFrame 会请求一帧', (tester) async {
     await tester.pumpWidget(const SizedBox());
     expect(tester.binding.hasScheduledFrame, isFalse);
