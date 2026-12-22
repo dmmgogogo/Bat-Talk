@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"secure-chat/conf"
+	"secure-chat/dto"
 	"secure-chat/models/auth"
 	"secure-chat/utils"
 
@@ -172,6 +173,76 @@ func TestRemoveDevice(t *testing.T) {
 	}
 	if _, err := ValidateTokenFully(tokenB); err == nil {
 		t.Error("旧 token 不应复活")
+	}
+}
+
+// 被移除的设备重新登录只能拿到待授权 token；其他设备不受影响。
+func TestRemoveDevice_ReloginNeedsActivation(t *testing.T) {
+	o, h := setupSessionTest(t)
+	stubHub(t, nil, nil, nil)
+	fp := seedServerKey(t, o)
+	for _, id := range []string{keyTestDeviceID, sessionDeviceB} {
+		login(t, h, deviceBody(id))
+		sessionExec(t, o, `UPDATE devices SET identity_fp = ? WHERE user_id = ? AND install_id = ?`, fp, keyTestUserID, id)
+	}
+	caller, _ := tokenClaims(t, login(t, h, deviceBody(sessionDeviceB)), "token")
+	if got := loginAuthState(t, h, keyTestDeviceID); got != dto.AuthStateFull {
+		t.Fatalf("移除前应是正式, got %s", got)
+	}
+	if got := remove(t, h, caller, keyTestDeviceID); got != conf.SUCCESS {
+		t.Fatalf("移除失败, got %d", got)
+	}
+	if got := loginAuthState(t, h, keyTestDeviceID); got != dto.AuthStatePending {
+		t.Errorf("被移除后重新登录应是待授权, got %s", got)
+	}
+	if got := loginAuthState(t, h, sessionDeviceB); got != dto.AuthStateFull {
+		t.Errorf("其他设备不应受影响, got %s", got)
+	}
+}
+
+func loginAuthState(t *testing.T, h http.Handler, device string) string {
+	t.Helper()
+	r := login(t, h, deviceBody(device))
+	if r.Code != conf.SUCCESS {
+		t.Fatalf("登录失败, got %d", r.Code)
+	}
+	state, _ := r.Data["auth_state"].(string)
+	return state
+}
+
+// 登出带 forget_identity 时，重新登录要重新授权；不带时行为不变。
+// 待授权、会话版本不符的 token 不能清掉设备行的授权。
+func TestLogout_ForgetIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		params utils.TokenParams
+		body   map[string]interface{}
+		want   string
+	}{
+		{"带标志", utils.TokenParams{}, map[string]interface{}{"forget_identity": true}, dto.AuthStatePending},
+		{"不带", utils.TokenParams{}, nil, dto.AuthStateFull},
+		{"明确不清", utils.TokenParams{}, map[string]interface{}{"forget_identity": false}, dto.AuthStateFull},
+		{"待授权 token", utils.TokenParams{State: utils.TokenStatePending}, map[string]interface{}{"forget_identity": true}, dto.AuthStateFull},
+		{"会话版本不符", utils.TokenParams{DeviceVersion: 9}, map[string]interface{}{"forget_identity": true}, dto.AuthStateFull},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, h := setupSessionTest(t)
+			stubHub(t, nil, nil, nil)
+			fp := seedServerKey(t, o)
+			login(t, h, deviceBody(sessionDeviceB))
+			sessionExec(t, o, `UPDATE devices SET identity_fp = ? WHERE user_id = ?`, fp, keyTestUserID)
+			tc.params.DeviceID = keyTestDeviceID
+			access, _ := signFor(t, tc.params)
+			if r := post(t, h, "/auth/logout", access, tc.body); r.Code != conf.SUCCESS {
+				t.Fatalf("登出应成功, got %d", r.Code)
+			}
+			if got := loginAuthState(t, h, keyTestDeviceID); got != tc.want {
+				t.Errorf("auth_state got %s, want %s", got, tc.want)
+			}
+			if got := loginAuthState(t, h, sessionDeviceB); got != dto.AuthStateFull {
+				t.Errorf("另一台不应受影响, got %s", got)
+			}
+		})
 	}
 }
 

@@ -478,7 +478,8 @@ class AuthService {
       await LocalContentCleaner.finishWipeEverything();
     } catch (e) {
       _logger.w('上次退出的清除没有完成，不能登录: $e');
-      throw Exception('上次退出时的数据还没有清除干净，请重启应用后再试');
+      throw Exception(AppText(AppLanguageNotifier.currentLanguage())
+          .t('desktop_wipe_unfinished'));
     }
   }
 
@@ -638,7 +639,11 @@ class AuthService {
           // 带设备号的没有上一步，停用设备行也靠这个请求，给 5 秒。
           await _apiService.post(
             '/auth/logout',
-            data: {'refresh_token': refreshToken},
+            data: {
+              'refresh_token': refreshToken,
+              // 本机的钥会删掉，重新登录不能再直接拿到正式会话
+              if (wipeEverything) 'forget_identity': true,
+            },
           ).timeout(Duration(seconds: legacyDevice ? 3 : 5));
         } catch (e) {
           // 同样不能阻塞登出。代价是这次的 token 会一直有效到自然过期——

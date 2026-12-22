@@ -606,7 +606,7 @@ func (c *AuthController) Logout() {
 	utils.RevokeSessionTokens(accessToken, req.RefreshToken)
 
 	for _, d := range devices {
-		deactivated, err := auth.DeactivateInstallDevice(d.UserID, d.DeviceID, d.DeviceVersion)
+		deactivated, err := auth.DeactivateInstallDevice(d.UserID, d.DeviceID, d.DeviceVersion, req.ForgetIdentity)
 		if err != nil {
 			logs.Error("[Logout] 停用设备失败，该设备可能继续收到推送: userID=%d error=%v", d.UserID, err)
 		}

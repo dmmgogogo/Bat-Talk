@@ -46,6 +46,10 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('注册、首页、收发文字、图片、文件、语音播放', (tester) async {
+    // 本机有程序在用辅助功能接口时，macOS 会在中途要求 App 开启语义，Flutter 为此一直持有
+    // 一个 SemanticsHandle，测试框架会当成泄漏报错。这里不响应系统的要求
+    tester.platformDispatcher.semanticsEnabledTestValue = false;
+    addTearDown(tester.platformDispatcher.clearSemanticsEnabledTestValue);
     if (AppConfig.isProduction) {
       fail('当前是正式环境，这个测试会注册账号，只能连本机测试后端');
     }

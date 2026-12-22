@@ -67,7 +67,7 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(calls, 2);
-    expect(find.text('Still cannot be read. Please try again later.'),
+    expect(find.text('Still cannot be read. Please quit and reopen the app.'),
         findsOneWidget);
     expect(dir.listSync(), isEmpty);
 

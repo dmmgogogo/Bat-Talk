@@ -148,6 +148,29 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('强制设密码页登出：桌面写明会清密钥并保留原有警告，手机照旧', (tester) async {
+    final warning = find.text(zh.t('set_password_logout_warning_body'));
+    final wipes = find.text(zh.t('desktop_logout_confirm'));
+    DesktopLayout.debugOverride = false;
+    await show(tester, const SetPasswordScreen(isForced: true));
+    await tester.tap(find.text('退出登录'));
+    await tester.pumpAndSettle();
+    expect(warning, findsOneWidget);
+    expect(wipes, findsNothing);
+
+    DesktopLayout.debugOverride = true;
+    await show(tester, const SetPasswordScreen(isForced: true));
+    await tester.tap(find.text('退出登录'));
+    await tester.pumpAndSettle();
+    expect(warning, findsOneWidget);
+    expect(wipes, findsOneWidget);
+    await tester.tap(find.text('清除并退出'));
+    await waitFor(tester, find.text('LOGIN'));
+    await tester.pumpAndSettle();
+    expect(find.text('LOGIN'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('在左栏里保存昵称：关掉的是加载框，不是本页', (tester) async {
     await show(tester, const ProfileScreen());
     await tester.tap(find.byIcon(Icons.edit_outlined));

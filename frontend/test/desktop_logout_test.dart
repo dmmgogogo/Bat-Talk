@@ -17,6 +17,8 @@ import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
@@ -90,6 +92,7 @@ void main() {
   late File image;
   late _FakeChannel channel;
   final requests = <String>[];
+  final logoutBodies = <Object?>[];
   final native = <String>[];
   late FutureOr<Object?> Function(String path) respond;
 
@@ -173,10 +176,16 @@ void main() {
     backend = await HttpServer.bind('127.0.0.1', 0);
     HttpOverrides.global = _LocalOnly(backend.port);
     backend.listen((req) async {
-      await req.drain<void>();
+      final text = await utf8.decoder.bind(req).join();
       final path = req.uri.path.replaceFirst('/api/v1', '');
       requests.add(path);
+      if (path == '/auth/logout') logoutBodies.add(jsonDecode(text));
       final reply = await respond(path);
+      if (reply == null) {
+        // 模拟断网
+        (await req.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode(reply));
       await req.response.close();
@@ -233,6 +242,7 @@ void main() {
     ws.channelFactory = (_) => channel = _FakeChannel();
     auth.debugResetDeviceSession();
     requests.clear();
+    logoutBodies.clear();
     DebugLogBuffer.instance.clear();
   });
   tearDown(() async {
@@ -275,7 +285,9 @@ void main() {
     expect(box(AppConfig.settingsBox).get(DeviceIdentity.installIdKey), _mac);
     expect(box(AppConfig.settingsBox).containsKey(everything), isFalse);
     expect(hasKey(account) || hasKey(other), isFalse);
-    expect(requests, contains('/auth/logout'));
+    expect(logoutBodies, [
+      {'refresh_token': 'full-refresh', 'forget_identity': true}
+    ]);
     expect((await SharedPreferences.getInstance()).getString('recent'),
         '[]',
         reason: '最近使用的表情');
@@ -288,6 +300,16 @@ void main() {
     for (final s in secrets) {
       expect(log, isNot(contains(s)));
     }
+  });
+
+  test('登出请求失败：本机照样全清', () async {
+    final secrets = [await privateKey(), fullToken, _secret];
+    respond = (path) => path == '/auth/logout' ? null : defaults(path);
+    await auth.logout(wipeKeys: true);
+    expect(logoutBodies, isNotEmpty);
+    expect(AuthSession.token, isEmpty);
+    expect(hasKey(account) || hasKey(other), isFalse);
+    expectOnlySettings(secrets);
   });
 
   test('被其他设备移除：同样全清，不再请求服务器', () async {
@@ -385,13 +407,16 @@ void main() {
 
   test('没有传 wipeKeys 的登出只清内容，密钥保留', () async {
     await auth.logout();
+    expect(logoutBodies, [
+      {'refresh_token': 'full-refresh'}
+    ]);
     expect(AuthSession.token, isEmpty);
     expect(hasKey(account), isTrue);
     expect(image.existsSync(), isFalse);
   });
 
-  test('手机：传了 wipeKeys 也保留密钥，不留标记', () async {
-    // 换成手机后按明文写，和加密的 box 不能混用
+  /// 换成手机后按明文写，和加密的 box 不能混用。
+  Future<void> switchToPhone() async {
     await Hive.close();
     for (final f in dir.listSync()) {
       f.deleteSync();
@@ -399,9 +424,50 @@ void main() {
     DesktopLayout.debugOverride = null;
     LocalStore.debugReset();
     await start();
+  }
+
+  test('手机被其他设备移除：密钥保留，重新登录自动挑战转正；断网时可以重试', () async {
+    await switchToPhone();
+    DeviceIdentity.debugDeviceType = 'ios';
+    await box(AppConfig.settingsBox).put(DeviceIdentity.installIdKey, _mac);
+    await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
+    await signal.generateIdentityKey(
+        userId: 42, expectedFingerprint: '', reset: false);
+    await signal.confirmIdentityKeyOnServer(
+        userId: 42, localFingerprint: signal.localIdentityFingerprint()!);
+    final fingerprint = signal.localIdentityFingerprint();
+    await saveFull();
+    await ws.connect();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    channel.incoming.add(jsonEncode({'type': 'device_removed'}));
+    await until(() => AuthSession.token.isEmpty, '清登录态');
+    await LocalContentCleaner.idle;
+    expect(hasKey(account), isTrue);
+
+    respond = (path) =>
+        path == '/auth/activate/challenge' ? null : defaults(path);
+    final user = await auth.login('+6512345678', 1, 'm', 'p');
+    expect(AuthSession.isAuthorized, isFalse);
+    expect(
+        await auth.prepareIdentityKeyAfterAuth(user.id, isRegistration: false),
+        KeyGateResult.needsActivation);
+    expect(AuthSession.isAuthorized, isFalse);
+
+    // 「正在验证设备」页的重试就是再过一遍闸门
+    respond = defaults;
+    expect(await IdentityKeyGate().onColdStart(), KeyGateResult.ready);
+    expect(AuthSession.isAuthorized, isTrue);
+    expect(signal.localIdentityFingerprint(), fingerprint);
+  });
+
+  test('手机：传了 wipeKeys 也保留密钥，不留标记', () async {
+    await switchToPhone();
     await box(AppConfig.keysBox).put('${account}local_keypair', 'k');
     await saveFull();
     await auth.logout(wipeKeys: true);
+    expect(logoutBodies, [
+      {'refresh_token': 'full-refresh'}
+    ]);
     expect(AuthSession.token, isEmpty);
     expect(hasKey(account), isTrue);
     expect(image.existsSync(), isFalse, reason: '内容照旧清掉');
@@ -418,7 +484,9 @@ void main() {
 
       requests.clear();
       await expectLater(auth.login('+6512345678', 1, 'm', 'p'),
-          throwsA(isA<Exception>()));
+          throwsA(predicate((e) => '$e'.contains(
+              AppText(AppLanguageNotifier.currentLanguage())
+                  .t('desktop_wipe_unfinished')))));
       expect(requests, isEmpty, reason: '登录请求都不能发');
       await expectLater(
           LocalContentCleaner.beginSession(account), throwsStateError);
