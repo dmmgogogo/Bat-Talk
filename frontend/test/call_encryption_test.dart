@@ -1,0 +1,1031 @@
+// 通话信令加密接入（规格 1.5）：两个 CallService 经假服务器互通。
+// 假 PeerConnection 记录每一份 SDP 和 ICE，服务器可以改、扣、重放任意信令。
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/api_service.dart';
+import 'package:bat_talk/services/call_diagnostics_service.dart';
+import 'package:bat_talk/services/call_service.dart';
+import 'package:bat_talk/services/call_signaling.dart';
+import 'package:bat_talk/services/contact_key_service.dart';
+import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/websocket_service.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:hive/hive.dart';
+
+import 'contact_key_test_helpers.dart';
+import 'e2ee/e2ee_test_helpers.dart';
+
+const aliceId = 1, bobId = 2;
+final sdpA = vectors['sdpA'] as String;
+final sdpB = vectors['sdpB'] as String;
+
+class _Fake {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class FakeApi extends _Fake implements ApiService {}
+
+class FakeDiag extends _Fake implements CallDiagnosticsService {
+  @override
+  Future<void> flushNow() async {}
+}
+
+class FakeWs extends _Fake implements WebSocketService {
+  final Server server;
+  final int userId;
+  final incoming = StreamController<WsMessage>.broadcast(sync: true);
+  FakeWs(this.server, this.userId);
+
+  @override
+  Stream<WsMessage> get messageStream => incoming.stream;
+
+  @override
+  void sendCallSignal({
+    required String type,
+    required int toUserId,
+    String? ciphertext,
+    Map<String, dynamic>? metadata,
+  }) =>
+      server.onSend(WsMessage(
+        type: type,
+        fromUserId: userId,
+        toUserId: toUserId,
+        ciphertext: ciphertext,
+        metadata: metadata,
+        timestamp: 0,
+      ));
+}
+
+/// 假服务器：记下全部信令。[intercept] 返回要实际投递的内容。
+class Server {
+  final Map<int, FakeWs> online = {};
+  final List<WsMessage> log = [];
+  List<WsMessage> Function(WsMessage msg)? intercept;
+
+  void onSend(WsMessage msg) {
+    log.add(msg);
+    for (final m in intercept?.call(msg) ?? [msg]) {
+      scheduleMicrotask(() => deliver(m));
+    }
+  }
+
+  void deliver(WsMessage msg) => online[msg.toUserId]?.incoming.add(msg);
+
+  List<WsMessage> sent(String type, {int? from}) => log
+      .where((m) => m.type == type && (from == null || m.fromUserId == from))
+      .toList();
+}
+
+WsMessage edited(WsMessage m, {String? ciphertext, String? type}) => WsMessage(
+      type: type ?? m.type,
+      fromUserId: m.fromUserId,
+      toUserId: m.toUserId,
+      ciphertext: ciphertext ?? m.ciphertext,
+      metadata: m.metadata,
+      timestamp: 0,
+    );
+
+class FakeSignal extends _Fake implements SignalProtocolService {
+  FakeSignal(this.userId, this.person, this.source);
+  int userId;
+  final Person person;
+  final FakeKeySource source;
+  bool readOnly = false;
+
+  @override
+  late final ContactKeyService contactKeys = ContactKeyService(
+    currentUserId: () => userId,
+    storagePrefix: () => keyStoragePrefix,
+    loadKeyPair: () async => person.pair,
+    source: source,
+  );
+  @override
+  int? get currentUserId => userId;
+  @override
+  String get keyStoragePrefix => prefixOf(userId);
+  @override
+  bool get identityReadOnly => readOnly;
+  @override
+  void ensureIdentityWritable() {
+    if (readOnly) throw const IdentityReadOnlyException();
+  }
+}
+
+class FakeTrack extends _Fake implements MediaStreamTrack {
+  bool stopped = false;
+  @override
+  bool enabled = false;
+  @override
+  String? get id => 'mic';
+  @override
+  Future<void> stop() async => stopped = true;
+}
+
+class FakeStream extends _Fake implements MediaStream {
+  final track = FakeTrack();
+  @override
+  List<MediaStreamTrack> getTracks() => [track];
+  @override
+  List<MediaStreamTrack> getAudioTracks() => [track];
+  @override
+  Future<void> dispose() async {}
+}
+
+class FakePc extends _Fake implements RTCPeerConnection {
+  final Phone phone;
+  FakePc(this.phone);
+  RTCSessionDescription? local, remote;
+  final List<String> candidates = [];
+  bool closed = false;
+
+  @override
+  Function(RTCIceCandidate candidate)? onIceCandidate;
+
+  @override
+  Future<RTCSessionDescription> createOffer([Map? constraints]) async {
+    await phone.gate('createOffer');
+    return RTCSessionDescription(phone.sdp, 'offer');
+  }
+
+  @override
+  Future<RTCSessionDescription> createAnswer([Map? constraints]) async {
+    await phone.gate('createAnswer');
+    return RTCSessionDescription(phone.sdp, 'answer');
+  }
+
+  @override
+  Future<void> setLocalDescription(RTCSessionDescription description) async {
+    local = description;
+    // 真实实现也是从这里开始收集，早于 offer / answer 发出
+    for (var i = 1; i <= 2; i++) {
+      onIceCandidate?.call(RTCIceCandidate(phone.candidate(i), '0', 0));
+    }
+    await phone.gate('setLocal');
+  }
+
+  @override
+  Future<void> setRemoteDescription(RTCSessionDescription description) async {
+    await phone.gate('setRemote');
+    remote = description;
+  }
+
+  @override
+  Future<RTCSessionDescription?> getRemoteDescription() async => remote;
+  @override
+  Future<void> addCandidate(RTCIceCandidate candidate) async =>
+      candidates.add(candidate.candidate!);
+  @override
+  Future<RTCRtpSender> addTrack(MediaStreamTrack track,
+          [MediaStream? stream]) async =>
+      FakeSender();
+  @override
+  Future<void> close() async => closed = true;
+}
+
+class FakeSender extends _Fake implements RTCRtpSender {}
+
+/// 一台手机。
+class Phone {
+  final Server server;
+  final int userId;
+  final FakeSignal signal;
+  String sdp;
+  final List<FakePc> pcs = [];
+  final List<FakeStream> streams = [];
+  final List<CallStateEvent> events = [];
+  final List<CallNotice> notices = [];
+  late CallService call;
+
+  /// 停在哪一步，放行前一直等。
+  final Map<String, Completer<void>> gates = {};
+  Future<void> gate(String step) => gates[step]?.future ?? Future.value();
+  Completer<void> hold(String step) => gates[step] = Completer<void>();
+
+  Phone(this.server, this.userId, this.signal, this.sdp, bool encrypted) {
+    start(encrypted);
+  }
+
+  /// 重新启动 App：新的服务对象，落盘的数据还在。
+  void start(bool encrypted) {
+    final ws = server.online[userId] = FakeWs(server, userId);
+    call = CallService.withDependencies(
+      wsService: ws,
+      apiService: FakeApi(),
+      diagService: FakeDiag(),
+      signalService: signal,
+      peerConnection: (_) async {
+        await gate('pc');
+        final pc = FakePc(this);
+        pcs.add(pc);
+        return pc;
+      },
+      userMedia: (_) async {
+        await gate('mic');
+        final stream = FakeStream();
+        streams.add(stream);
+        return stream;
+      },
+      sendEncryptedCall: encrypted,
+    )..initialize();
+    call.stateStream.listen(events.add);
+    call.noticeStream.listen(notices.add);
+  }
+
+  String candidate(int i) => 'candidate:$userId-$i typ host';
+  bool get rang => events.any((e) => e.state == CallState.incoming);
+  CallNotice? get endNotice =>
+      events.lastWhere((e) => e.state == CallState.ended).notice;
+  CallSecurityPhase get phase => call.security.value.phase;
+}
+
+Future<void> settle() async {
+  for (var i = 0; i < 30; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Server server;
+  late FakeKeySource keys;
+  late Person alicePerson, bobPerson, mallory;
+  late Phone alice, bob;
+  late Box box;
+  late Uint8List sessionKey;
+
+  setUpAll(() {
+    // 音频插件直接应答，不用等真实的事件循环，假时钟里才走得动
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final name in [
+      'com.ryanheise.audio_session',
+      'com.ryanheise.av_audio_session',
+      'com.ryanheise.android_audio_manager',
+      'FlutterWebRTC.Method',
+    ]) {
+      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+    }
+  });
+  setUp(() async {
+    box = await openMemoryBox(AppConfig.keysBox);
+    await openMemoryBox(AppConfig.sessionsBox);
+    server = Server();
+    alicePerson = await Person.create();
+    bobPerson = await Person.create();
+    mallory = await Person.create();
+    sessionKey = await alicePerson.sessionWith(bobPerson.key);
+    keys = FakeKeySource()
+      ..current[aliceId] = alicePerson.key.base64
+      ..current[bobId] = bobPerson.key.base64;
+  });
+  tearDown(() async {
+    alice.call.hangup();
+    bob.call.hangup();
+    await settle();
+    await box.clear();
+    await Hive.close();
+  });
+
+  void connect({bool a = true, bool b = true}) {
+    alice = Phone(server, aliceId, FakeSignal(aliceId, alicePerson, keys), sdpA, a);
+    bob = Phone(server, bobId, FakeSignal(bobId, bobPerson, keys), sdpB, b);
+  }
+
+  /// 打通到双方接通。
+  Future<void> callThrough() async {
+    await alice.call.makeCall(bobId);
+    await settle();
+    expect(bob.call.state, CallState.incoming);
+    await bob.call.answerCall();
+    await settle();
+  }
+
+  void expectConnected() {
+    expect(alice.call.state, CallState.connected);
+    expect(bob.call.state, CallState.connected);
+    // 双方 PeerConnection 拿到的就是对方交给 setLocalDescription 的那一份
+    expect(bob.pcs.single.remote!.sdp, alice.pcs.single.local!.sdp);
+    expect(alice.pcs.single.remote!.sdp, bob.pcs.single.local!.sdp);
+    expect(alice.pcs.single.candidates, [bob.candidate(1), bob.candidate(2)]);
+    expect(bob.pcs.single.candidates, [alice.candidate(1), alice.candidate(2)]);
+  }
+
+  /// 以 Alice 的身份造一条 offer。
+  Future<(CallerCallSession, WsMessage)> craftOffer(
+      {DateTime? now, String? sdp, Uint8List? key}) async {
+    final session = CallerCallSession(
+        sessionKey: key ?? sessionKey,
+        callerUserId: aliceId,
+        calleeUserId: bobId);
+    final content = await session.createOffer(sdp ?? sdpA, now: now);
+    return (
+      session,
+      WsMessage(
+        type: WsMessageType.callOffer,
+        fromUserId: aliceId,
+        toUserId: bobId,
+        ciphertext: content,
+        metadata: {'call_id': session.callId},
+        timestamp: 0,
+      )
+    );
+  }
+
+  group('明文、密文互通', () {
+    test('都是第一版：明文接通，双方标「未加密」，没有 emoji', () async {
+      connect(a: false, b: false);
+      await callThrough();
+      expectConnected();
+      expect(isPlainCallSignal(server.sent('call_offer').single.ciphertext!),
+          isTrue);
+      expect(server.sent('call_sas'), isEmpty);
+      for (final p in [alice, bob]) {
+        expect(p.phase, CallSecurityPhase.plain);
+        expect(p.call.security.value.emoji, isEmpty);
+      }
+    });
+
+    for (final b in [false, true]) {
+      test('主叫第二版、被叫${b ? "第二版" : "第一版"}：全程密文，emoji 一致', () async {
+        connect(a: true, b: b);
+        await callThrough();
+        expectConnected();
+        for (final m in server.log.where((m) => m.ciphertext != null)) {
+          expect(isPlainCallSignal(m.ciphertext!), isFalse, reason: m.type);
+        }
+        expect(alice.phase, CallSecurityPhase.emojiReady);
+        expect(bob.phase, CallSecurityPhase.emojiReady);
+        expect(alice.call.security.value.emoji, hasLength(6));
+        expect(alice.call.security.value.emoji, bob.call.security.value.emoji);
+      });
+    }
+
+    test('主叫第一版、被叫第二版：不响铃，双方都有升级提示', () async {
+      connect(a: false, b: true);
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(server.sent('call_reject').single.metadata!['reason'],
+          'upgrade_required');
+      expect(alice.endNotice, CallNotice.selfUpgradeRequired);
+      expect(bob.notices, [CallNotice.peerUpgradeRequired]);
+    });
+
+    test('密文通话收到明文 answer：挂断并提示对方升级', () async {
+      connect();
+      server.intercept = (m) => [
+            m.type == 'call_answer'
+                ? edited(m, ciphertext: jsonEncode({'sdp': sdpB, 'type': 'answer'}))
+                : m
+          ];
+      await callThrough();
+      expect(alice.endNotice, CallNotice.peerUpgradeRequired);
+      expect(alice.pcs.single.remote, isNull);
+      expect(server.sent('call_hangup', from: aliceId), hasLength(1));
+      expect(bob.call.state, CallState.idle);
+    });
+
+    test('明文通话收到密文 answer、密文通话收到明文 ICE：忽略', () async {
+      connect(a: false, b: false);
+      await alice.call.makeCall(bobId);
+      await settle();
+      final (_, offer) = await craftOffer();
+      final callId = server.sent('call_offer').single.metadata;
+      server.deliver(WsMessage(
+          type: 'call_answer',
+          fromUserId: bobId,
+          toUserId: aliceId,
+          ciphertext: offer.ciphertext,
+          metadata: callId,
+          timestamp: 0));
+      await settle();
+      expect(alice.call.state, CallState.ringing);
+      alice.call.hangup();
+      await settle();
+
+      alice.start(true);
+      alice.pcs.clear();
+      bob.pcs.clear();
+      await callThrough();
+      final before = [...bob.pcs.single.candidates];
+      server.deliver(edited(server.sent('call_ice', from: aliceId).last,
+          ciphertext: jsonEncode({
+            'candidate': 'candidate:evil typ relay',
+            'sdpMid': '0',
+            'sdpMLineIndex': 0
+          })));
+      await settle();
+      expect(bob.pcs.single.candidates, before);
+    });
+  });
+
+  group('服务器改动信令', () {
+    test('改密文 offer：不响铃也不回应', () async {
+      connect();
+      server.intercept = (m) => [
+            m.type == 'call_offer'
+                ? edited(m,
+                    ciphertext: editEnvelope(
+                        m.ciphertext!, (j) => flipByte(j, 'ct', 5)))
+                : m
+          ];
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(bob.notices, isEmpty);
+      expect(server.sent('call_reject'), isEmpty);
+    });
+
+    test('第一版被叫：把密文 offer 换成明文，主叫不会接通', () async {
+      connect(a: true, b: false);
+      server.intercept = (m) => [
+            m.type == 'call_offer'
+                ? edited(m, ciphertext: jsonEncode({'sdp': sdpA, 'type': 'offer'}))
+                : m
+          ];
+      await callThrough();
+      expect(alice.pcs.single.remote, isNull);
+      expect(alice.endNotice, CallNotice.peerUpgradeRequired);
+      expect(bob.phase, CallSecurityPhase.plain);
+    });
+
+    test('改过的 answer 被忽略，真的到了照样接通', () async {
+      connect();
+      server.intercept = (m) => [
+            if (m.type == 'call_answer')
+              edited(m,
+                  ciphertext:
+                      editEnvelope(m.ciphertext!, (j) => flipByte(j, 'ct', 5))),
+            m,
+          ];
+      await callThrough();
+      expectConnected();
+    });
+
+    test('承诺不符：被叫挂断', () async {
+      connect();
+      server.intercept = (m) => m.type == 'call_sas' ? [] : [m];
+      await callThrough();
+      final reveal = server.sent('call_sas').single;
+      server.deliver(edited(reveal,
+          ciphertext: await encryptCallSas(
+            callerRandom: newCallSasRandom(),
+            sessionKey: sessionKey,
+            callId: reveal.metadata!['call_id'] as String,
+            fromUserId: aliceId,
+            toUserId: bobId,
+          )));
+      await settle();
+      expect(bob.call.state, CallState.idle);
+      expect(bob.endNotice, CallNotice.securityCheckFailed);
+      expect(server.sent('call_hangup', from: bobId), hasLength(1));
+    });
+
+    test('指纹不合规：offer 里的不响铃，answer 里的挂断', () async {
+      connect();
+      // 状态对象不肯生成这样的 offer，直接用底层函数造
+      final twoPrints = '$sdpA\r\n${sdpB.split('\n').firstWhere((l) => l.contains('a=fingerprint')).trim()}\r\n';
+      final callId = newCallId();
+      server.deliver(WsMessage(
+        type: 'call_offer',
+        fromUserId: aliceId,
+        toUserId: bobId,
+        ciphertext: await encryptCallOffer(
+          sdp: twoPrints,
+          callerRandom: newCallSasRandom(),
+          sessionKey: sessionKey,
+          callId: callId,
+          fromUserId: aliceId,
+          toUserId: bobId,
+        ),
+        metadata: {'call_id': callId},
+        timestamp: 0,
+      ));
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(bob.notices, [CallNotice.securityCheckFailed]);
+
+      await alice.call.makeCall(bobId);
+      await settle();
+      final offer = server.sent('call_offer').last;
+      server.deliver(WsMessage(
+        type: 'call_answer',
+        fromUserId: bobId,
+        toUserId: aliceId,
+        ciphertext: await encryptCallAnswer(
+          sdp: twoPrints,
+          offerCiphertext: offer.ciphertext!,
+          calleeRandom: newCallSasRandom(),
+          sessionKey: sessionKey,
+          callId: offer.metadata!['call_id'] as String,
+          fromUserId: bobId,
+          toUserId: aliceId,
+        ),
+        metadata: offer.metadata,
+        timestamp: 0,
+      ));
+      await settle();
+      expect(alice.pcs.single.remote, isNull);
+      expect(alice.endNotice, CallNotice.securityCheckFailed);
+    });
+  });
+
+  group('重放', () {
+    test('当前通话的 offer：不回忙线；结束后、重启后重放都不再响铃', () async {
+      connect();
+      await alice.call.makeCall(bobId);
+      await settle();
+      final offer = server.sent('call_offer').single;
+      server.deliver(offer);
+      await settle();
+      expect(server.sent('call_busy'), isEmpty);
+      expect(alice.call.state, CallState.ringing);
+
+      alice.call.hangup();
+      await settle();
+      bob.events.clear();
+      server.deliver(offer);
+      await settle();
+      bob.start(true);
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+    });
+
+    test('同一条 offer 几乎同时到两次：只响一次', () async {
+      connect();
+      server.intercept = (m) => m.type == 'call_offer' ? [m, m] : [m];
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.events.where((e) => e.state == CallState.incoming),
+          hasLength(1));
+      expect(server.sent('call_busy'), isEmpty);
+    });
+
+    test('answer、call_sas、ICE：各只生效一次，通话不受影响', () async {
+      connect();
+      server.intercept = (m) => m.type == 'call_offer' ? [m] : [m, m];
+      await callThrough();
+      expectConnected();
+      final emoji = bob.call.security.value.emoji;
+      for (final type in ['call_answer', 'call_sas', 'call_ice']) {
+        server.sent(type).forEach(server.deliver);
+      }
+      await settle();
+      expectConnected();
+      expect(server.sent('call_sas'), hasLength(1));
+      expect(bob.call.security.value.emoji, emoji);
+    });
+
+    test('上一通的 answer 不能用在下一通', () async {
+      connect();
+      await callThrough();
+      final old = server.sent('call_answer').single;
+      alice.call.hangup();
+      await settle();
+      alice.pcs.clear();
+      await alice.call.makeCall(bobId);
+      await settle();
+      server.deliver(WsMessage(
+          type: old.type,
+          fromUserId: bobId,
+          toUserId: aliceId,
+          ciphertext: old.ciphertext,
+          metadata: server.sent('call_offer').last.metadata,
+          timestamp: 0));
+      await settle();
+      expect(alice.call.state, CallState.ringing);
+      expect(alice.pcs.single.remote, isNull);
+    });
+  });
+
+  group('时间', () {
+    test('晚于本机：拒绝，双方提示检查时间；重放不再打扰', () async {
+      connect();
+      final (_, offer) =
+          await craftOffer(now: DateTime.now().add(const Duration(minutes: 6)));
+      server.deliver(offer);
+      server.deliver(offer);
+      await settle();
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(bob.notices, [CallNotice.clockSkew]);
+      expect(server.sent('call_reject').single.metadata!['reason'],
+          'clock_skew');
+
+      await alice.call.makeCall(bobId);
+      await settle();
+      server.deliver(WsMessage(
+          type: 'call_reject',
+          fromUserId: bobId,
+          toUserId: aliceId,
+          metadata: {
+            ...server.sent('call_offer').last.metadata!,
+            'reason': 'clock_skew'
+          },
+          timestamp: 0));
+      await settle();
+      expect(alice.endNotice, CallNotice.clockSkew);
+    });
+
+    test('早于本机：只丢弃，不回应不提示', () async {
+      connect();
+      final (_, offer) = await craftOffer(
+          now: DateTime.now().subtract(const Duration(minutes: 6)));
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(bob.notices, isEmpty);
+      expect(server.log, isEmpty);
+    });
+  });
+
+  group('乱序', () {
+    test('来电还在解密时到的 ICE 不丢，数量有上限', () async {
+      connect();
+      final gate = Completer<String>();
+      keys.onCurrent = (id) =>
+          id == aliceId ? gate.future : Future.value(keys.current[id]);
+      server.intercept = (m) => m.type == 'call_ice' && m.fromUserId == aliceId
+          ? List.filled(kMaxPendingCallIce + 50, m)
+          : [m];
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.rang, isFalse);
+      gate.complete(alicePerson.key.base64);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      // 前 128 条都是第一个候选的重复，占满后第二个被丢掉
+      expect(bob.pcs.single.candidates, [alice.candidate(1)]);
+      expect(alice.call.state, CallState.connected);
+    });
+
+    test('响铃期间暂存的 ICE 有上限；同时解密的来电数有上限', () async {
+      connect();
+      final (session, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      for (var i = 1; i <= kMaxPendingCallIce + 5; i++) {
+        server.deliver(edited(offer,
+            type: 'call_ice',
+            ciphertext: await encryptCallIce(
+              candidate: CallIceCandidate(candidate: 'c$i'),
+              seq: i,
+              sessionKey: sessionKey,
+              callId: session.callId,
+              fromUserId: aliceId,
+              toUserId: bobId,
+            )));
+      }
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      expect(bob.pcs.single.candidates, hasLength(kMaxPendingCallIce));
+      bob.call.hangup();
+      await settle();
+
+      final never = Completer<String>();
+      keys.onCurrent = (_) => never.future;
+      keys.currentCalls.clear();
+      for (var from = 100; from < 120; from++) {
+        server.deliver(WsMessage(
+            type: 'call_offer',
+            fromUserId: from,
+            toUserId: bobId,
+            ciphertext: offer.ciphertext,
+            metadata: {'call_id': newCallId()},
+            timestamp: 0));
+      }
+      await settle();
+      expect(keys.currentCalls, hasLength(8));
+    });
+
+    test('来电还在解密时对方挂断：不响铃', () async {
+      connect();
+      final gate = Completer<String>();
+      keys.onCurrent = (id) =>
+          id == aliceId ? gate.future : Future.value(keys.current[id]);
+      await alice.call.makeCall(bobId);
+      await settle();
+      alice.call.hangup();
+      await settle();
+      gate.complete(alicePerson.key.base64);
+      await settle();
+      expect(bob.rang, isFalse);
+    });
+
+    test('ICE 先于 answer 到、call_sas 先于应答到', () async {
+      connect();
+      WsMessage? answer;
+      server.intercept = (m) {
+        if (m.type != 'call_answer') return [m];
+        answer = m;
+        return [];
+      };
+      await alice.call.makeCall(bobId);
+      await settle();
+      // 还没应答：顺序不对的 call_sas 只是被忽略
+      final offer = server.sent('call_offer').single;
+      server.deliver(edited(offer, type: 'call_sas'));
+      await bob.call.answerCall();
+      await settle();
+      expect(server.sent('call_ice', from: bobId), hasLength(2));
+      expect(alice.pcs.single.candidates, isEmpty);
+      server.deliver(answer!);
+      await settle();
+      expectConnected();
+      expect(bob.phase, CallSecurityPhase.emojiReady);
+    });
+
+    test('本机 ICE 不会先于 offer、answer 发出', () async {
+      connect();
+      await callThrough();
+      for (final (id, type) in [(aliceId, 'call_offer'), (bobId, 'call_answer')]) {
+        final types = [
+          for (final m in server.log)
+            if (m.fromUserId == id) m.type
+        ];
+        expect(types.indexOf(type), lessThan(types.indexOf('call_ice')));
+      }
+    });
+  });
+
+  group('公钥变更与身份只读', () {
+    for (final encrypted in [true, false]) {
+      final name = encrypted ? '密文' : '明文';
+      test('$name拨打：对方公钥有变更就不拨', () async {
+        connect(a: encrypted, b: encrypted);
+        await alice.signal.contactKeys.currentSession(bobId);
+        keys.current[bobId] = mallory.key.base64;
+        await alice.call.makeCall(bobId);
+        await settle();
+        expect(server.sent('call_offer'), isEmpty);
+        expect(alice.pcs, isEmpty);
+        expect(alice.endNotice, CallNotice.contactKeyChanged);
+      });
+
+      test('$name来电：已知有变更不响铃；响铃后才变更不能接听', () async {
+        connect(a: encrypted, b: encrypted);
+        await alice.call.makeCall(bobId);
+        await settle();
+        await bob.signal.contactKeys.currentSession(aliceId);
+        keys.current[aliceId] = mallory.key.base64;
+        await bob.signal.contactKeys.refresh(aliceId);
+        await bob.call.answerCall();
+        await settle();
+        expect(server.sent('call_answer'), isEmpty);
+        expect(bob.pcs, isEmpty);
+        expect(bob.endNotice, CallNotice.contactKeyChanged);
+        expect(alice.call.state, CallState.idle);
+
+        bob.events.clear();
+        await alice.call.makeCall(bobId);
+        await settle();
+        expect(bob.rang, isFalse);
+        expect(bob.notices, [CallNotice.contactKeyChanged]);
+      });
+    }
+
+    test('准备期间公钥变更或切换账号：offer、answer 都不发出', () async {
+      connect();
+      final gate = alice.hold('mic');
+      unawaited(alice.call.makeCall(bobId));
+      await settle();
+      keys.current[bobId] = mallory.key.base64;
+      await alice.signal.contactKeys.refresh(bobId);
+      gate.complete();
+      await settle();
+      expect(server.sent('call_offer'), isEmpty);
+      expect(alice.endNotice, CallNotice.contactKeyChanged);
+
+      final (_, offer) = await craftOffer();
+      server.deliver(offer);
+      await settle();
+      final answerGate = bob.hold('mic');
+      unawaited(bob.call.answerCall());
+      await settle();
+      bob.signal.userId = 77;
+      answerGate.complete();
+      await settle();
+      bob.signal.userId = bobId;
+      expect(server.sent('call_answer'), isEmpty);
+      expect(bob.call.state, CallState.idle);
+    });
+
+    test('对方换了钥来电：解不开后核对，提示变更', () async {
+      connect();
+      await bob.signal.contactKeys.currentSession(aliceId);
+      keys.current[aliceId] = mallory.key.base64;
+      final (_, offer) =
+          await craftOffer(key: await mallory.sessionWith(bobPerson.key));
+      server.deliver(offer);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(bob.notices, [CallNotice.contactKeyChanged]);
+    });
+
+    test('身份只读：不能拨打；来电不响也不回；响铃后变只读不能接听', () async {
+      connect();
+      alice.signal.readOnly = true;
+      await expectLater(alice.call.makeCall(bobId),
+          throwsA(isA<IdentityReadOnlyException>()));
+      expect(alice.call.state, CallState.idle);
+      alice.signal.readOnly = false;
+
+      bob.signal.readOnly = true;
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(server.log.where((m) => m.fromUserId == bobId), isEmpty);
+      alice.call.hangup();
+      await settle();
+
+      bob.signal.readOnly = false;
+      await alice.call.makeCall(bobId);
+      await settle();
+      bob.signal.readOnly = true;
+      await bob.call.answerCall();
+      await settle();
+      expect(server.sent('call_answer'), isEmpty);
+      expect(bob.endNotice, CallNotice.identityReadOnly);
+      expect(bob.streams, isEmpty, reason: '不能先开麦克风');
+    });
+
+    test('身份只读时明文来电也不响不回', () async {
+      connect(a: false, b: false);
+      bob.signal.readOnly = true;
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(bob.rang, isFalse);
+      expect(server.log.where((m) => m.fromUserId == bobId), isEmpty);
+    });
+  });
+
+  group('准备期间挂断', () {
+    for (final step in ['key', 'pc', 'mic', 'createOffer', 'setLocal']) {
+      test('拨打停在 $step：不发 offer，资源释放，不影响下一通', () async {
+        connect();
+        final keyGate = Completer<String>();
+        if (step == 'key') keys.onCurrent = (_) => keyGate.future;
+        final gate = alice.hold(step);
+        unawaited(alice.call.makeCall(bobId));
+        await settle();
+        alice.call.hangup();
+        // 旧的一通还卡着，新的一通已经打出
+        alice.gates.clear();
+        keys.onCurrent = null;
+        await alice.call.makeCall(bobId);
+        await settle();
+        expect(server.sent('call_offer'), hasLength(1));
+        final current = alice.pcs.last;
+
+        gate.complete();
+        keyGate.complete(bobPerson.key.base64);
+        await settle();
+        expect(server.sent('call_offer'), hasLength(1));
+        expect(alice.call.state, CallState.ringing);
+        expect(current.closed, isFalse);
+        expect(alice.pcs.where((pc) => !pc.closed), [current]);
+        expect(alice.streams.where((s) => !s.track.stopped), hasLength(1));
+        await bob.call.answerCall();
+        await settle();
+        expect(alice.call.state, CallState.connected);
+        expect(current.remote!.sdp, sdpB);
+      });
+    }
+
+    for (final step in ['pc', 'mic', 'setRemote', 'createAnswer', 'setLocal']) {
+      test('接听停在 $step：不发 answer，资源释放', () async {
+        connect();
+        await alice.call.makeCall(bobId);
+        await settle();
+        final gate = bob.hold(step);
+        unawaited(bob.call.answerCall());
+        await settle();
+        alice.call.hangup();
+        await settle();
+        expect(bob.call.state, CallState.idle);
+        gate.complete();
+        await settle();
+        expect(server.sent('call_answer'), isEmpty);
+        expect(bob.call.state, CallState.idle);
+        expect(bob.pcs.where((pc) => !pc.closed), isEmpty);
+        expect(bob.streams.where((s) => !s.track.stopped), isEmpty);
+      });
+    }
+
+    test('上一通的准备步骤迟到报错：不影响已经打出的下一通', () async {
+      connect();
+      final gate = alice.hold('createOffer');
+      unawaited(alice.call.makeCall(bobId));
+      await settle();
+      alice.call.hangup();
+      alice.gates.clear();
+      await alice.call.makeCall(bobId);
+      await settle();
+      gate.completeError(StateError('PeerConnection 已关闭'));
+      await settle();
+      expect(alice.call.state, CallState.ringing);
+      expect(bob.call.state, CallState.incoming);
+    });
+
+    test('主叫处理 answer 时挂断：不会变成接通', () async {
+      connect();
+      final gate = alice.hold('setRemote');
+      await callThrough();
+      alice.call.hangup();
+      gate.complete();
+      await settle();
+      expect(alice.call.state, CallState.idle);
+      expect(alice.events.map((e) => e.state),
+          isNot(contains(CallState.connected)));
+    });
+  });
+
+  test('接通 5 秒后仍没有 call_sas：提示无法核对；迟到的有效揭示仍然可用', () async {
+    connect();
+    server.intercept = (m) => m.type == 'call_sas' ? [] : [m];
+    await alice.call.makeCall(bobId);
+    await settle();
+    // 只有接听在假时钟里；主叫的监听注册在外面，仍走真时钟
+    fakeAsync((async) {
+      unawaited(bob.call.answerCall());
+      async.flushMicrotasks();
+      expect(bob.call.state, CallState.connected);
+      async.elapse(const Duration(milliseconds: 4900));
+      expect(bob.phase, CallSecurityPhase.pending);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(bob.phase, CallSecurityPhase.sasMissing);
+    });
+    await settle();
+    expect(alice.phase, CallSecurityPhase.emojiReady);
+    server.deliver(server.sent('call_sas').single);
+    await settle();
+    expect(bob.phase, CallSecurityPhase.emojiReady);
+    expect(bob.call.security.value.emoji, alice.call.security.value.emoji);
+  });
+
+  test('ICE 去重最多 512 项，超出忽略；伪造的不占序号', () async {
+    connect();
+    final caller = CallSignaling.outgoing(
+        encrypted: true, localUserId: aliceId, remoteUserId: bobId, callId: '')
+      ..useSessionKey(sessionKey);
+    final offer = await caller.createOffer(sdpA);
+    final callee = CallSignaling.incomingEncrypted(
+      session: await CalleeCallSession.receiveOffer(
+          ciphertext: offer,
+          sessionKey: sessionKey,
+          callId: caller.callId,
+          callerUserId: aliceId,
+          calleeUserId: bobId),
+      sessionKey: sessionKey,
+      contactFingerprint: '',
+    );
+    const ice = CallIceCandidate(candidate: 'c');
+    final first = await caller.sealIce(ice);
+    await expectLater(
+        callee.openIce(editEnvelope(first, (j) => flipByte(j, 'ct', 0))),
+        throwsA(anything));
+    expect(await callee.openIce(first), isNotNull);
+    expect(await callee.openIce(first), isNull);
+    for (var i = 2; i <= kMaxCallIceSeqs; i++) {
+      expect(await callee.openIce(await caller.sealIce(ice)), isNotNull);
+    }
+    expect(await callee.openIce(await caller.sealIce(ice)), isNull);
+  });
+
+  test('已处理的来电：按账号、发送者隔离，15 分钟后清掉', () async {
+    connect();
+    var prefix = 'u1_';
+    final log = HandledCallLog(box: () => box, storagePrefix: () => prefix);
+    int ago(int minutes) => DateTime.now()
+        .subtract(Duration(minutes: minutes))
+        .millisecondsSinceEpoch;
+    await box.put('u1_handled_call_ids',
+        jsonEncode({'9|old': ago(16), '9|recent': ago(14)}));
+    expect(log.contains(9, 'old'), isFalse);
+    expect(log.contains(9, 'recent'), isTrue);
+    expect(log.contains(8, 'recent'), isFalse);
+    await log.add(9, 'new');
+    expect((jsonDecode(box.get('u1_handled_call_ids') as String) as Map).keys,
+        ['9|recent', '9|new']);
+    prefix = 'u2_';
+    expect(log.contains(9, 'recent'), isFalse);
+    for (var i = 0; i <= HandledCallLog.maxEntries; i++) {
+      unawaited(log.add(9, '$i'));
+    }
+    expect(log.contains(9, '0'), isFalse);
+    expect(log.contains(9, '${HandledCallLog.maxEntries}'), isTrue);
+    await box.put('u2_handled_call_ids', '坏数据');
+    expect(log.contains(9, '1'), isFalse);
+  });
+}

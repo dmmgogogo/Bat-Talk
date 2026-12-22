@@ -36,6 +36,7 @@ class WsMessageType {
   static const String callOffer = 'call_offer';
   static const String callAnswer = 'call_answer';
   static const String callIce = 'call_ice';
+  static const String callSas = 'call_sas';
   static const String callHangup = 'call_hangup';
   static const String callRinging = 'call_ringing';
   static const String callBusy = 'call_busy';

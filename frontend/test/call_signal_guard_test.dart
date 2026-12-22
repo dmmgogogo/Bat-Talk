@@ -25,10 +25,11 @@ void main() {
     );
   }
 
-  // 除 offer 之外的六种通话信令
+  // 除 offer 之外的七种通话信令
   const inCallTypes = [
     WsMessageType.callAnswer,
     WsMessageType.callIce,
+    WsMessageType.callSas,
     WsMessageType.callHangup,
     WsMessageType.callRinging,
     WsMessageType.callBusy,
@@ -36,7 +37,7 @@ void main() {
   ];
 
   group('明确不匹配的信令要丢弃', () {
-    test('发送方不是当前通话的对端：六种信令都丢弃', () {
+    test('发送方不是当前通话的对端：七种信令都丢弃', () {
       for (final type in inCallTypes) {
         expect(check(type, from: 999, theirs: callId), isFalse, reason: type);
         // 即使对方干脆不带 call_id，也不能放行
@@ -55,6 +56,7 @@ void main() {
       for (final type in [
         WsMessageType.callAnswer,
         WsMessageType.callIce,
+        WsMessageType.callSas,
         WsMessageType.callHangup,
         WsMessageType.callReject,
       ]) {
@@ -73,7 +75,7 @@ void main() {
   });
 
   group('属于当前通话或无法判断的信令要放行', () {
-    test('对端发来、call_id 一致：六种信令都放行', () {
+    test('对端发来、call_id 一致：七种信令都放行', () {
       for (final type in inCallTypes) {
         expect(check(type, from: peer, theirs: callId), isTrue, reason: type);
       }

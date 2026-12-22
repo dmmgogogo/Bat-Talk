@@ -1,13 +1,19 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
 import 'call_diagnostics_service.dart';
+import 'call_signaling.dart';
+import 'contact_key_service.dart';
+import 'e2ee/call_signal_codec.dart';
+import 'e2ee/e2ee_exceptions.dart';
+import 'e2ee/e2ee_flags.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 
@@ -31,6 +37,18 @@ enum CallEndReason {
   offline, // 对方离线
 }
 
+/// 通话没能接通、或被中止时要给用户看的具体原因。
+/// 不放进 [CallEndReason]：它的 name 会写进通话记录消息，旧版本不认识新值。
+enum CallNotice {
+  contactKeyChanged, // 对方公钥有未确认的变更
+  contactKeyUnreadable, // 对方公钥记录损坏或不可用
+  identityReadOnly, // 本机身份只读
+  clockSkew, // 双方系统时间相差太多
+  peerUpgradeRequired, // 对方版本太旧
+  selfUpgradeRequired, // 本机版本太旧
+  securityCheckFailed, // 承诺不符、DTLS 指纹不合规等
+}
+
 /// 通话状态变化事件
 class CallStateEvent {
   final CallState state;
@@ -39,6 +57,7 @@ class CallStateEvent {
   final int? durationSeconds;
   final bool? wasConnected;
   final bool? isOutgoing;
+  final CallNotice? notice;
 
   CallStateEvent({
     required this.state,
@@ -47,6 +66,7 @@ class CallStateEvent {
     this.durationSeconds,
     this.wasConnected,
     this.isOutgoing,
+    this.notice,
   });
 }
 
@@ -55,11 +75,38 @@ class CallService {
   final Logger _logger = createLogger();
   static final CallService _instance = CallService._internal();
   factory CallService() => _instance;
-  CallService._internal();
+  CallService._internal() : this.withDependencies();
 
-  final WebSocketService _wsService = WebSocketService();
-  final ApiService _apiService = ApiService();
-  final CallDiagnosticsService _diagService = CallDiagnosticsService();
+  /// 测试里换掉网络、WebRTC 和版本开关。正式代码用 [CallService.new]。
+  @visibleForTesting
+  CallService.withDependencies({
+    WebSocketService? wsService,
+    ApiService? apiService,
+    CallDiagnosticsService? diagService,
+    SignalProtocolService? signalService,
+    Future<RTCPeerConnection> Function(Map<String, dynamic>)? peerConnection,
+    Future<MediaStream> Function(Map<String, dynamic>)? userMedia,
+    bool sendEncryptedCall = kSendEncryptedCall,
+  })  : _wsService = wsService ?? WebSocketService(),
+        _apiService = apiService ?? ApiService(),
+        _diagService = diagService ?? CallDiagnosticsService(),
+        _signalService = signalService ?? SignalProtocolService(),
+        _newPeerConnection = peerConnection ?? createPeerConnection,
+        _getUserMedia = userMedia ??
+            ((constraints) =>
+                navigator.mediaDevices.getUserMedia(constraints)),
+        _sendEncryptedCall = sendEncryptedCall;
+
+  final WebSocketService _wsService;
+  final ApiService _apiService;
+  final CallDiagnosticsService _diagService;
+  final SignalProtocolService _signalService;
+  final Future<RTCPeerConnection> Function(Map<String, dynamic>)
+      _newPeerConnection;
+  final Future<MediaStream> Function(Map<String, dynamic>) _getUserMedia;
+
+  /// 主动拨打用密文，同时拒绝明文信令。
+  final bool _sendEncryptedCall;
   final Random _random = Random();
 
   // WebRTC
@@ -67,6 +114,28 @@ class CallService {
   MediaStream? _localStream;
   MediaStream? _remoteStream;
   final List<RTCIceCandidate> _pendingRemoteCandidates = [];
+
+  /// setRemoteDescription 已完成。用同步的标志，不再异步查询：查询返回「还没有」之后、
+  /// 放进暂存之前，暂存可能刚好已经清过，候选就丢了。
+  bool _remoteDescriptionSet = false;
+
+  /// 当前这通电话的信令。每通新建一个，也用来在每个 await 之后确认仍是同一通：
+  /// `_call != call` 就说明已经挂断，或已经是另一通了。
+  CallSignaling? _call;
+
+  /// 正在解密、还没响铃的来电，键是「发送者|call_id」。
+  final Map<String, OpeningOffer> _openingOffers = {};
+  static const int _maxOpeningOffers = 8;
+  late final HandledCallLog _handledCalls = HandledCallLog(
+    box: () => Hive.box(AppConfig.keysBox),
+    storagePrefix: () => _signalService.keyStoragePrefix,
+  );
+
+  /// 本端 offer / answer 发出之前收集到的 ICE 先攒着，否则会比它先到，被对端丢掉。
+  final List<CallIceCandidate> _heldLocalCandidates = [];
+  bool _localSdpSent = false;
+  bool _answering = false;
+  Timer? _sasTimer;
 
   // 通话状态
   CallState _state = CallState.idle;
@@ -90,6 +159,16 @@ class CallService {
   // 流控制器
   final _stateController = StreamController<CallStateEvent>.broadcast();
   final _remoteStreamController = StreamController<MediaStream?>.broadcast();
+
+  final _noticeController = StreamController<CallNotice>.broadcast();
+
+  /// 来电没有响铃就被拒绝的原因，这时没有通话页可以显示。
+  Stream<CallNotice> get noticeStream => _noticeController.stream;
+
+  /// 当前（或刚结束的）通话的信令安全状态和校验 emoji。
+  ValueListenable<CallSecurity> get security => _security;
+  final ValueNotifier<CallSecurity> _security =
+      ValueNotifier(const CallSecurity(CallSecurityPhase.pending));
 
   /// 通话状态流
   Stream<CallStateEvent> get stateStream => _stateController.stream;
@@ -161,6 +240,7 @@ class CallService {
 
   /// 处理 WebSocket 中的通话信令
   void _handleWsMessage(WsMessage msg) {
+    if (_routeToOpeningOffer(msg)) return;
     if (!shouldHandleCallSignal(
       type: msg.type,
       fromUserId: msg.fromUserId,
@@ -189,6 +269,9 @@ class CallService {
       case WsMessageType.callIce:
         _handleIceCandidate(msg);
         break;
+      case WsMessageType.callSas:
+        _handleCallSas(msg);
+        break;
       case WsMessageType.callHangup:
         _handleRemoteHangup(msg);
         break;
@@ -213,84 +296,184 @@ class CallService {
       return;
     }
     // 通话信令不走加密入口，身份钥只读时要在这里单独拦
-    SignalProtocolService().ensureIdentityWritable();
+    _signalService.ensureIdentityWritable();
 
-    final callId = _newCallId();
+    final call = CallSignaling.outgoing(
+      encrypted: _sendEncryptedCall,
+      localUserId: _signalService.currentUserId ?? 0,
+      remoteUserId: recipientUserId,
+      callId: _newCallId(),
+    );
+    // 第一个 await 之前就占住，准备期间挂断才能生效
+    _beginCall(call);
+    _isSpeakerOn = true;
     try {
-      _callId = callId;
-      _callInitTime = DateTime.now();
-      _remoteUserId = recipientUserId;
-      _isOutgoing = true;
-      _isSpeakerOn = true;
-      _wasConnected = false;
-      _localCandidateTypeCounts.clear();
-      _remoteCandidateTypeCounts.clear();
+      if (call.encrypted) {
+        final session =
+            await _signalService.contactKeys.sessionForSending(recipientUserId);
+        if (_call != call) return;
+        call.useSessionKey(session.sessionKey);
+        _callId = call.callId;
+      } else {
+        await _requireUsableContactKey(recipientUserId);
+        if (_call != call) return;
+      }
       _diagService.startCallSession(
-        callId: _callId!,
+        callId: call.callId,
         direction: 'outgoing',
         remoteUserId: recipientUserId,
       );
-      _setState(CallState.outgoing);
 
-      // 1. 创建 PeerConnection
-      await _createPeerConnection();
-      await _configureCallAudioSession();
+      // 1. 创建 PeerConnection，打开麦克风
+      final pc = await _prepareMedia(call);
+      if (pc == null) return;
 
-      // 2. 获取本地音频流
-      _localStream = await navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': false,
-      });
-
-      // 3. 添加音频轨道到 PeerConnection
-      _localStream!.getAudioTracks().forEach((track) {
-        track.enabled = true;
-        _peerConnection!.addTrack(track, _localStream!);
-        _logger.i(
-            '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
-      });
-
-      // 4. 创建 Offer
-      final offer = await _peerConnection!.createOffer({
+      // 2. 创建 Offer。先加密再 setLocalDescription，用的是同一份 SDP
+      final offer = await pc.createOffer({
         'offerToReceiveAudio': true,
         'offerToReceiveVideo': false,
       });
-      await _peerConnection!.setLocalDescription(offer);
+      final content = await call.createOffer(offer.sdp!);
+      if (_call != call) return;
+      await pc.setLocalDescription(offer);
 
-      // 上面几步都是异步的（取 TURN 凭证、建连接、开麦克风）。期间用户点了挂断的话，
-      // _endCall 执行时这些资源还不存在，没被释放；这里再发 offer，对方会对着一通已取消的电话响铃。
-      if (_callId != callId) {
+      // 上面几步都是异步的，期间用户点了挂断的话，这里再发 offer，
+      // 对方会对着一通已取消的电话响铃。
+      if (_call != call) {
         _logger.i('[Call] 准备期间通话已结束，不再发起呼叫');
-        if (_state == CallState.idle) _releaseOrphanedSetup();
         return;
       }
+      _requireStillAllowed(call);
 
-      // 5. 通过 WebSocket 发送 Offer
-      _wsService.sendCallSignal(
-        type: WsMessageType.callOffer,
-        toUserId: recipientUserId,
-        ciphertext: jsonEncode({
-          'sdp': offer.sdp,
-          'type': offer.type,
-        }),
-        metadata: {
-          'call_id': _callId,
-        },
-      );
+      // 3. 通过 WebSocket 发送 Offer
+      _sendSignal(call, WsMessageType.callOffer, content);
+      _releaseLocalCandidates(call);
       _recordDiag(
         event: 'offer_sent',
         stage: 'signaling',
         important: true,
       );
 
-      // 6. 启动超时计时器
+      // 4. 启动超时计时器
       _startRingTimer();
 
       _logger.i('发起通话: to=$recipientUserId');
     } catch (e) {
-      _logger.e('发起通话失败', error: e);
-      _endCall(CallEndReason.error);
+      _handleSetupError(call, e);
     }
+  }
+
+  void _beginCall(CallSignaling call) {
+    _call = call;
+    _callId = call.callId;
+    _callInitTime = DateTime.now();
+    _remoteUserId = call.remoteUserId;
+    _isOutgoing = call.isOutgoing;
+    _wasConnected = false;
+    _localCandidateTypeCounts.clear();
+    _remoteCandidateTypeCounts.clear();
+    _security.value = CallSecurity(
+        call.encrypted ? CallSecurityPhase.pending : CallSecurityPhase.plain);
+    _setState(call.isOutgoing ? CallState.outgoing : CallState.incoming);
+  }
+
+  void _sendSignal(CallSignaling call, String type, [String? ciphertext]) {
+    _wsService.sendCallSignal(
+      type: type,
+      toUserId: call.remoteUserId,
+      ciphertext: ciphertext,
+      metadata: {'call_id': call.callId},
+    );
+  }
+
+  /// 明文通话也要拦住公钥变更。查不到服务器时按本机记录判断：
+  /// 明文信令本来就防不住服务器，不必因此打不了电话。
+  Future<void> _requireUsableContactKey(int contactUserId) async {
+    final keys = _signalService.contactKeys;
+    ContactKeyState state;
+    try {
+      state = await keys.refresh(contactUserId);
+    } on E2eeException {
+      rethrow;
+    } on IdentityAccountChangedException {
+      rethrow;
+    } catch (e) {
+      _logger.w('[Call] 核对对方公钥失败，按本机记录判断: $e');
+      state = keys.stateOf(contactUserId);
+    }
+    _requireNotBlocked(state);
+  }
+
+  void _requireNotBlocked(ContactKeyState state) {
+    if (state.status == ContactKeyStatus.changed) {
+      throw const IdentityKeyChangedException();
+    }
+    if (state.blocked) throw const E2eeMalformedException('公钥记录损坏');
+  }
+
+  /// 发出 offer / answer 前最后核对一次：准备期间账号、身份、对方公钥都可能变了。
+  void _requireStillAllowed(CallSignaling call) {
+    if ((_signalService.currentUserId ?? 0) != call.localUserId) {
+      throw const IdentityAccountChangedException();
+    }
+    _signalService.ensureIdentityWritable();
+    _requireNotBlocked(_signalService.contactKeys.stateOf(call.remoteUserId));
+  }
+
+  CallNotice? _noticeFor(Object error) => switch (error) {
+        IdentityReadOnlyException() => CallNotice.identityReadOnly,
+        IdentityKeyChangedException() => CallNotice.contactKeyChanged,
+        E2eeMalformedException() ||
+        E2eeUnsupportedVersionException() =>
+          CallNotice.contactKeyUnreadable,
+        E2eeException() => CallNotice.securityCheckFailed,
+        _ => null,
+      };
+
+  /// 拨打或接听的准备过程出错。
+  void _handleSetupError(CallSignaling call, Object error) {
+    if (_call != call) {
+      _logger.i('[Call] 准备期间通话已结束: $error');
+      if (_state == CallState.idle) _deactivateAudioSession();
+      return;
+    }
+    _logger.e(call.isOutgoing ? '发起通话失败' : '接听通话失败', error: error);
+    final notice = _noticeFor(error);
+    // 因安全原因不接听，要告诉对方。身份只读时不回：账号已在另一台设备上使用，
+    // 那台可能正在响铃
+    if (!call.isOutgoing &&
+        !_localSdpSent &&
+        notice != null &&
+        notice != CallNotice.identityReadOnly) {
+      _sendSignal(call, WsMessageType.callReject);
+    }
+    _endCall(CallEndReason.error, notice: notice);
+  }
+
+  /// 创建 PeerConnection 并接上麦克风。期间通话已结束时释放刚建出来的资源，返回 null。
+  Future<RTCPeerConnection?> _prepareMedia(CallSignaling call) async {
+    final pc = await _createPeerConnection(call);
+    if (pc == null) return null;
+    await _configureCallAudioSession();
+    final stream = _call == call
+        ? await _getUserMedia({'audio': true, 'video': false})
+        : null;
+    if (_call != call || stream == null) {
+      // pc 已经由 _endCall 关掉。可能已经是另一通电话，不能动它的字段
+      stream?.getTracks().forEach((track) => track.stop());
+      stream?.dispose();
+      if (_state == CallState.idle) _deactivateAudioSession();
+      return null;
+    }
+
+    _localStream = stream;
+    stream.getAudioTracks().forEach((track) {
+      track.enabled = true;
+      pc.addTrack(track, stream);
+      _logger.i(
+          '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
+    });
+    return pc;
   }
 
   // ============= 接听来电 =============
@@ -298,8 +481,19 @@ class CallService {
   /// 处理来电
   void _handleIncomingCall(WsMessage msg) {
     // 来电必须有发送方：没有的话后面回振铃、拒接都无从发起，状态会卡在来电中
-    if (msg.fromUserId == null) {
+    final from = msg.fromUserId;
+    if (from == null) {
       _logger.w('[Call] 忽略没有发送方的来电');
+      return;
+    }
+    final content = msg.ciphertext ?? '';
+    final callId = (msg.metadata?['call_id'] ?? '').toString().trim();
+
+    // 要在忙线之前：重放当前这通的 offer 时回忙线，会把对方那边的通话结束掉
+    if (callId.isNotEmpty &&
+        (_openingOffers.containsKey('$from|$callId') ||
+            _handledCalls.contains(from, callId))) {
+      _logger.w('[Call] 忽略重复的来电: from=$from');
       return;
     }
 
@@ -307,108 +501,231 @@ class CallService {
       // 忙线
       _wsService.sendCallSignal(
         type: WsMessageType.callBusy,
-        toUserId: msg.fromUserId!,
+        toUserId: from,
       );
       return;
     }
 
-    _callId = (msg.metadata?['call_id'] ?? '').toString().trim();
-    if (_callId == null || _callId!.isEmpty) {
-      _callId = _newCallId();
+    // 账号已在另一台设备上使用，那台会响铃。这里不响也不回，免得替它拒接
+    if (_signalService.identityReadOnly) {
+      _logger.w('[Call] 身份只读，忽略来电');
+      return;
     }
-    _callInitTime = DateTime.now();
-    _remoteUserId = msg.fromUserId;
-    _isOutgoing = false;
-    _wasConnected = false;
-    _localCandidateTypeCounts.clear();
-    _remoteCandidateTypeCounts.clear();
-    _diagService.startCallSession(
-      callId: _callId!,
-      direction: 'incoming',
-      remoteUserId: msg.fromUserId,
-    );
-    _setState(CallState.incoming);
 
-    // 保存 Offer 到 metadata
-    _pendingOffer = msg.ciphertext;
+    if (!isPlainCallSignal(content)) {
+      if (_openingOffers.length >= _maxOpeningOffers) {
+        _logger.w('[Call] 同时到达的来电太多，丢弃: from=$from');
+        return;
+      }
+      unawaited(_openEncryptedOffer(from, callId, content));
+      return;
+    }
+    if (_sendEncryptedCall) {
+      _refuseOffer(from, callId, CallNotice.peerUpgradeRequired,
+          reason: 'upgrade_required');
+      return;
+    }
+    final blocked = _signalService.contactKeys.stateOf(from);
+    if (blocked.blocked) {
+      _refuseOffer(
+          from,
+          callId,
+          blocked.unreadable
+              ? CallNotice.contactKeyUnreadable
+              : CallNotice.contactKeyChanged);
+      return;
+    }
+    _ring(CallSignaling.incomingPlain(
+      localUserId: _signalService.currentUserId ?? 0,
+      remoteUserId: from,
+      callId: callId.isEmpty ? _newCallId() : callId,
+      offer: content,
+    ));
+  }
+
+  /// 解密来电，全部检查通过才响铃。
+  Future<void> _openEncryptedOffer(
+      int from, String callId, String content) async {
+    final keys = _signalService.contactKeys;
+    final localUserId = _signalService.currentUserId;
+    if (localUserId == null) return;
+    final key = '$from|$callId';
+    final opening = _openingOffers[key] = OpeningOffer(from, callId);
+    CallSignaling? call;
+    CallNotice? refusal;
+    String? reason;
+    try {
+      // 解得开就说明对方持有已记录的那把钥，不必先联网核对，响铃不受影响
+      final session = await keys.currentSession(from);
+      call = CallSignaling.incomingEncrypted(
+        session: await CalleeCallSession.receiveOffer(
+          ciphertext: content,
+          sessionKey: session.sessionKey,
+          callId: callId,
+          callerUserId: from,
+          calleeUserId: localUserId,
+        ),
+        sessionKey: session.sessionKey,
+        contactFingerprint: session.contactKey.fingerprint,
+      );
+    } on E2eeOfferFromFutureException {
+      refusal = CallNotice.clockSkew;
+      reason = 'clock_skew';
+    } on E2eeOfferExpiredException {
+      _logger.w('[Call] 来电已过期，丢弃: from=$from');
+    } on IdentityKeyChangedException {
+      refusal = CallNotice.contactKeyChanged;
+    } on E2eeDtlsFingerprintException {
+      refusal = CallNotice.securityCheckFailed;
+    } on E2eeAuthenticationException {
+      // 可能是对方换了钥。核对后确有变更就提示，否则当作伪造的丢弃
+      _logger.w('[Call] 来电解不开: from=$from');
+      try {
+        if ((await keys.refresh(from)).blocked) {
+          refusal = CallNotice.contactKeyChanged;
+        }
+      } catch (e) {
+        _logger.w('[Call] 核对对方公钥失败: $e');
+      }
+    } catch (e) {
+      _logger.w('[Call] 来电无效，丢弃: from=$from, $e');
+    } finally {
+      _openingOffers.remove(key);
+    }
+
+    // 到函数结束都没有 await，下面的判断不会过时
+    if (opening.cancelled || _signalService.currentUserId != localUserId) {
+      return;
+    }
+    if (refusal != null) {
+      _refuseOffer(from, callId, refusal, reason: reason);
+      return;
+    }
+    if (call == null || _signalService.identityReadOnly) return;
+    if (_state != CallState.idle) {
+      _sendSignal(call, WsMessageType.callBusy);
+      return;
+    }
+    _ring(call);
+    for (final ice in opening.pendingIce) {
+      unawaited(_receiveIce(call, ice));
+    }
+  }
+
+  /// 来电还在解密时，同一通的 ICE 先存着，挂断则作废。返回 true 表示已处理。
+  bool _routeToOpeningOffer(WsMessage msg) {
+    if (_openingOffers.isEmpty) return false;
+    final callId = (msg.metadata?['call_id'] ?? '').toString().trim();
+    final opening = _openingOffers['${msg.fromUserId}|$callId'];
+    if (opening == null) return false;
+    if (msg.type == WsMessageType.callIce) {
+      final content = msg.ciphertext;
+      if (content != null) opening.addIce(content);
+      return true;
+    }
+    if (msg.type == WsMessageType.callHangup) {
+      opening.cancelled = true;
+      return true;
+    }
+    return false;
+  }
+
+  /// 不响铃，直接拒绝并提示本机用户。
+  void _refuseOffer(int from, String callId, CallNotice notice,
+      {String? reason}) {
+    _logger.w('[Call] 拒绝来电: from=$from, ${notice.name}');
+    if (callId.isNotEmpty) _markHandled(from, callId);
+    _wsService.sendCallSignal(
+      type: WsMessageType.callReject,
+      toUserId: from,
+      metadata: {
+        if (callId.isNotEmpty) 'call_id': callId,
+        if (reason != null) 'reason': reason,
+      },
+    );
+    _noticeController.add(notice);
+  }
+
+  void _markHandled(int from, String callId) {
+    unawaited(_handledCalls.add(from, callId).catchError((Object e) {
+      _logger.w('[Call] 保存已处理的来电失败: $e');
+    }));
+  }
+
+  void _ring(CallSignaling call) {
+    _markHandled(call.remoteUserId, call.callId);
+    _beginCall(call);
+    _diagService.startCallSession(
+      callId: call.callId,
+      direction: 'incoming',
+      remoteUserId: call.remoteUserId,
+    );
 
     // 通知对方振铃
-    _wsService.sendCallSignal(
-      type: WsMessageType.callRinging,
-      toUserId: msg.fromUserId!,
-      metadata: {'call_id': _callId},
-    );
+    _sendSignal(call, WsMessageType.callRinging);
     _recordDiag(
         event: 'incoming_offer_received', stage: 'signaling', important: true);
 
     // 超时自动挂断
     _startRingTimer();
 
-    _logger.i('收到来电: from=${msg.fromUserId}');
+    _logger.i('收到来电: from=${call.remoteUserId}');
   }
-
-  String? _pendingOffer;
 
   /// 接听通话
   Future<void> answerCall() async {
-    if (_state != CallState.incoming || _pendingOffer == null) return;
+    final call = _call;
+    if (_state != CallState.incoming || call == null || _answering) return;
+    _answering = true;
 
     try {
       _ringTimer?.cancel();
       _isSpeakerOn = true;
 
-      // 1. 创建 PeerConnection
-      await _createPeerConnection();
-      await _configureCallAudioSession();
+      _signalService.ensureIdentityWritable();
+      if (call.encrypted) {
+        // 响铃期间公钥可能有了变更，或用户已确认成另一把
+        final session =
+            await _signalService.contactKeys.currentSession(call.remoteUserId);
+        if (session.contactKey.fingerprint != call.contactFingerprint) {
+          throw const IdentityKeyChangedException();
+        }
+      } else {
+        await _requireUsableContactKey(call.remoteUserId);
+      }
+      if (_call != call) return;
 
-      // 2. 获取本地音频流
-      _localStream = await navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': false,
-      });
+      // 1. 创建 PeerConnection，打开麦克风
+      final pc = await _prepareMedia(call);
+      if (pc == null) return;
 
-      _localStream!.getAudioTracks().forEach((track) {
-        track.enabled = true;
-        _peerConnection!.addTrack(track, _localStream!);
-        _logger.i(
-            '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
-      });
+      // 2. 设置远程 Offer
+      await pc.setRemoteDescription(
+          RTCSessionDescription(call.offerSdp, 'offer'));
+      await _flushPendingIceCandidates(call);
+      if (_call != call) return;
 
-      // 3. 设置远程 Offer
-      final offerData = jsonDecode(_pendingOffer!) as Map<String, dynamic>;
-      final offer = RTCSessionDescription(
-        offerData['sdp'] as String,
-        offerData['type'] as String,
-      );
-      await _peerConnection!.setRemoteDescription(offer);
-      await _flushPendingIceCandidates();
-
-      // 4. 创建 Answer
-      final answer = await _peerConnection!.createAnswer({
+      // 3. 创建 Answer。先加密再 setLocalDescription，用的是同一份 SDP
+      final answer = await pc.createAnswer({
         'offerToReceiveAudio': true,
         'offerToReceiveVideo': false,
       });
-      await _peerConnection!.setLocalDescription(answer);
+      final content = await call.createAnswer(answer.sdp!);
+      if (_call != call) return;
+      await pc.setLocalDescription(answer);
+      if (_call != call) return;
+      _requireStillAllowed(call);
 
-      // 5. 发送 Answer
-      _wsService.sendCallSignal(
-        type: WsMessageType.callAnswer,
-        toUserId: _remoteUserId!,
-        ciphertext: jsonEncode({
-          'sdp': answer.sdp,
-          'type': answer.type,
-        }),
-        metadata: {'call_id': _callId},
-      );
+      // 4. 发送 Answer
+      _sendSignal(call, WsMessageType.callAnswer, content);
+      _releaseLocalCandidates(call);
       _recordDiag(event: 'answer_sent', stage: 'signaling', important: true);
 
-      await _onCallConnected();
-      _pendingOffer = null;
+      await _onCallConnected(call);
 
       _logger.i('已接听通话');
     } catch (e) {
-      _logger.e('接听通话失败', error: e);
-      _endCall(CallEndReason.error);
+      _handleSetupError(call, e);
     }
   }
 
@@ -459,44 +776,124 @@ class CallService {
   // ============= 信令处理 =============
 
   void _handleCallAnswer(WsMessage msg) async {
+    final call = _call;
+    final content = msg.ciphertext;
     // outgoing（还没振铃）或 ringing（对方已振铃）都可以接收 answer
-    if (_state != CallState.outgoing && _state != CallState.ringing) return;
+    if (call == null ||
+        content == null ||
+        (_state != CallState.outgoing && _state != CallState.ringing)) {
+      return;
+    }
 
     try {
+      final String sdp;
+      try {
+        sdp = await call.acceptAnswer(content);
+      } on CallSignalFormatException {
+        if (_call != call) return;
+        _logger.w('[Call] answer 的格式与本通电话不一致');
+        // 密文通话收到明文 answer：不能接通，也不退回明文。
+        // 明文通话收到密文 answer 不可能来自对方（对方跟随 offer），忽略
+        if (call.encrypted) _abortCall(call, CallNotice.peerUpgradeRequired);
+        return;
+      } on E2eeDtlsFingerprintException {
+        rethrow;
+      } on E2eeException catch (e) {
+        // 重复、伪造或答复的是别的 offer。忽略并继续等，否则塞一条垃圾就能打断呼叫
+        _logger.w('[Call] 忽略无效的 answer: $e');
+        return;
+      }
+      if (_call != call) return;
+      // 有效的 answer 才能停掉振铃超时
       _ringTimer?.cancel();
 
-      final answerData = jsonDecode(msg.ciphertext!) as Map<String, dynamic>;
-      final answer = RTCSessionDescription(
-        answerData['sdp'] as String,
-        answerData['type'] as String,
-      );
+      if (call.encrypted) {
+        final reveal = await call.createSasReveal();
+        if (_call != call) return;
+        _sendSignal(call, WsMessageType.callSas, reveal);
+        _security.value =
+            CallSecurity(CallSecurityPhase.emojiReady, call.emoji);
+      }
 
-      await _peerConnection!.setRemoteDescription(answer);
-      await _flushPendingIceCandidates();
+      await _peerConnection!
+          .setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+      await _flushPendingIceCandidates(call);
+      if (_call != call) return;
       _recordDiag(
           event: 'answer_received', stage: 'signaling', important: true);
 
-      await _onCallConnected();
+      await _onCallConnected(call);
 
       _logger.i('对方已接听');
     } catch (e) {
+      if (_call != call) return;
       _logger.e('处理 Answer 失败', error: e);
-      _endCall(CallEndReason.error);
+      final notice = _noticeFor(e);
+      if (notice != null) {
+        _abortCall(call, notice);
+      } else {
+        _endCall(CallEndReason.error);
+      }
     }
   }
 
-  void _handleIceCandidate(WsMessage msg) async {
-    if (msg.ciphertext == null) return;
+  /// 因安全原因中止：通知对方挂断，本机提示原因。
+  void _abortCall(CallSignaling call, CallNotice notice) {
+    _sendSignal(call, WsMessageType.callHangup);
+    _endCall(CallEndReason.error, notice: notice);
+  }
+
+  void _handleCallSas(WsMessage msg) async {
+    final call = _call;
+    final content = msg.ciphertext;
+    if (call == null || content == null) return;
 
     try {
-      final iceData = jsonDecode(msg.ciphertext!) as Map<String, dynamic>;
-      final sdpMLineIndexRaw = iceData['sdpMLineIndex'];
-      final candidateStr = iceData['candidate'] as String;
-      final candidate = RTCIceCandidate(
-        candidateStr,
-        iceData['sdpMid'] as String?,
-        sdpMLineIndexRaw is num ? sdpMLineIndexRaw.toInt() : null,
-      );
+      await call.acceptSas(content);
+    } on E2eeContextMismatchException catch (e) {
+      if (_call != call) return;
+      _logger.w('[Call] call_sas 核对失败: $e');
+      if (e.field == 'sas_commit') {
+        _abortCall(call, CallNotice.securityCheckFailed);
+      }
+      return;
+    } catch (e) {
+      // 重复、伪造、顺序不对或格式不同。一直没有有效的，由超时提示
+      _logger.w('[Call] 忽略无效的 call_sas: $e');
+      return;
+    }
+    if (_call != call) return;
+    _sasTimer?.cancel();
+    _security.value = CallSecurity(CallSecurityPhase.emojiReady, call.emoji);
+  }
+
+  void _handleIceCandidate(WsMessage msg) {
+    final call = _call;
+    final content = msg.ciphertext;
+    if (call == null || content == null) return;
+    unawaited(_receiveIce(call, content));
+  }
+
+  Future<void> _receiveIce(CallSignaling call, String content) async {
+    try {
+      final CallIceCandidate? ice;
+      try {
+        ice = await call.openIce(content);
+      } on CallSignalFormatException {
+        _logger.w('[Call] 忽略格式不一致的 ICE 候选');
+        return;
+      } on E2eeException catch (e) {
+        _logger.w('[Call] 忽略无效的 ICE 候选: $e');
+        return;
+      }
+      if (_call != call) return;
+      if (ice == null) {
+        _logger.d('[Call] 忽略重复或超出上限的 ICE 候选');
+        return;
+      }
+      final candidateStr = ice.candidate;
+      final candidate =
+          RTCIceCandidate(candidateStr, ice.sdpMid, ice.sdpMLineIndex);
 
       final typeMatch = RegExp(r'typ (\w+)').firstMatch(candidateStr);
       final candidateType = typeMatch?.group(1) ?? 'unknown';
@@ -505,23 +902,20 @@ class CallService {
       _logger.i('[ICE] 收到远程候选: type=$candidateType, candidate=$candidateStr');
 
       // PeerConnection 还未创建（被叫方来电振铃阶段），先缓存
-      if (_peerConnection == null) {
-        _pendingRemoteCandidates.add(candidate);
-        _logger.d(
-            '[Call] ICE candidate queued (PC not created yet), queue=${_pendingRemoteCandidates.length}');
+      final pc = _peerConnection;
+      if (pc == null) {
+        _queueRemoteCandidate(candidate, 'PC not created yet');
         return;
       }
 
-      final remoteDesc = await _peerConnection!.getRemoteDescription();
-      if (remoteDesc == null) {
-        _pendingRemoteCandidates.add(candidate);
-        _logger.d(
-            '[Call] ICE candidate queued (remote desc not ready), queue=${_pendingRemoteCandidates.length}');
+      if (!_remoteDescriptionSet) {
+        _queueRemoteCandidate(candidate, 'remote desc not ready');
         return;
       }
 
-      await _peerConnection!.addCandidate(candidate);
+      await pc.addCandidate(candidate);
     } catch (e) {
+      if (_call != call) return;
       _logger.e('添加 ICE 候选失败', error: e);
       _recordDiag(
         event: 'remote_candidate_add_failed',
@@ -532,23 +926,56 @@ class CallService {
     }
   }
 
-  Future<void> _flushPendingIceCandidates() async {
-    if (_peerConnection == null || _pendingRemoteCandidates.isEmpty) return;
+  void _queueRemoteCandidate(RTCIceCandidate candidate, String why) {
+    if (_pendingRemoteCandidates.length >= kMaxPendingCallIce) {
+      _logger.w('[Call] 暂存的 ICE 候选已满，丢弃');
+      return;
+    }
+    _pendingRemoteCandidates.add(candidate);
+    _logger.d(
+        '[Call] ICE candidate queued ($why), queue=${_pendingRemoteCandidates.length}');
+  }
 
-    final remoteDesc = await _peerConnection!.getRemoteDescription();
-    if (remoteDesc == null) return;
+  /// setRemoteDescription 完成后调用。
+  Future<void> _flushPendingIceCandidates(CallSignaling call) async {
+    final pc = _peerConnection;
+    if (_call != call || pc == null) return;
+    _remoteDescriptionSet = true;
+    if (_pendingRemoteCandidates.isEmpty) return;
 
     final pending = List<RTCIceCandidate>.from(_pendingRemoteCandidates);
     _pendingRemoteCandidates.clear();
 
     for (final candidate in pending) {
       try {
-        await _peerConnection!.addCandidate(candidate);
+        await pc.addCandidate(candidate);
       } catch (e) {
         _logger.w('[Call] flush ICE candidate failed: $e');
       }
+      if (_call != call) return;
     }
     _logger.d('[Call] flushed ${pending.length} queued ICE candidates');
+  }
+
+  /// 本端 offer / answer 已发出，放行攒着的 ICE。
+  void _releaseLocalCandidates(CallSignaling call) {
+    _localSdpSent = true;
+    final held = List<CallIceCandidate>.from(_heldLocalCandidates);
+    _heldLocalCandidates.clear();
+    for (final candidate in held) {
+      unawaited(_sendLocalCandidate(call, candidate));
+    }
+  }
+
+  Future<void> _sendLocalCandidate(
+      CallSignaling call, CallIceCandidate candidate) async {
+    try {
+      final content = await call.sealIce(candidate);
+      if (_call != call) return;
+      _sendSignal(call, WsMessageType.callIce, content);
+    } catch (e) {
+      _logger.w('[Call] 发送 ICE 候选失败: $e');
+    }
   }
 
   void _handleRemoteHangup(WsMessage msg) {
@@ -602,22 +1029,36 @@ class CallService {
       stage: 'signaling',
       important: true,
     );
-    _endCall(CallEndReason.rejected);
+    // 对方拒绝明文来电时才说明本机版本旧；密文通话里收到这个原因没有意义
+    final notice = switch (msg.metadata?['reason']) {
+      'clock_skew' => CallNotice.clockSkew,
+      'upgrade_required' when _call?.encrypted == false =>
+        CallNotice.selfUpgradeRequired,
+      _ => null,
+    };
+    _endCall(CallEndReason.rejected, notice: notice);
     _logger.i('对方拒接');
   }
 
   // ============= 内部方法 =============
 
-  Future<void> _createPeerConnection() async {
+  /// 期间通话已结束时返回 null，不碰当前通话的字段。
+  Future<RTCPeerConnection?> _createPeerConnection(CallSignaling call) async {
     _recordDiag(event: 'pc_create_start', stage: 'call_setup');
     final resolvedIceServers = await _resolveIceServers();
+    if (_call != call) return null;
     final config = {
       'iceServers': resolvedIceServers,
       'sdpSemantics': 'unified-plan',
       if (AppConfig.forceRelayOnly) 'iceTransportPolicy': 'relay',
     };
 
-    _peerConnection = await createPeerConnection(config);
+    final pc = await _newPeerConnection(config);
+    if (_call != call) {
+      await pc.close();
+      return null;
+    }
+    _peerConnection = pc;
     _recordDiag(
       event: 'pc_created',
       stage: 'call_setup',
@@ -630,7 +1071,8 @@ class CallService {
     _logger.i('[Call] force relay only: ${AppConfig.forceRelayOnly}');
 
     // 监听 ICE 候选
-    _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
+    pc.onIceCandidate = (RTCIceCandidate candidate) {
+      if (_call != call) return;
       final c = candidate.candidate ?? '';
       // 提取候选类型用于诊断（host / srflx / relay）
       final typeMatch = RegExp(r'typ (\w+)').firstMatch(c);
@@ -639,22 +1081,22 @@ class CallService {
           (_localCandidateTypeCounts[candidateType] ?? 0) + 1;
       _logger.i('[ICE] 本地候选: type=$candidateType, candidate=$c');
 
-      if (_remoteUserId != null) {
-        _wsService.sendCallSignal(
-          type: WsMessageType.callIce,
-          toUserId: _remoteUserId!,
-          ciphertext: jsonEncode({
-            'candidate': candidate.candidate,
-            'sdpMid': candidate.sdpMid,
-            'sdpMLineIndex': candidate.sdpMLineIndex,
-          }),
-          metadata: {'call_id': _callId},
-        );
+      if (c.isEmpty) return; // 收集结束的标记，对端用不到
+      final local = CallIceCandidate(
+        candidate: c,
+        sdpMid: candidate.sdpMid,
+        sdpMLineIndex: candidate.sdpMLineIndex,
+      );
+      if (_localSdpSent) {
+        unawaited(_sendLocalCandidate(call, local));
+      } else {
+        _heldLocalCandidates.add(local);
       }
     };
 
     // ICE 收集完毕
-    _peerConnection!.onIceGatheringState = (RTCIceGatheringState state) {
+    pc.onIceGatheringState = (RTCIceGatheringState state) {
+      if (_call != call) return;
       _logger.i('[ICE] gathering 状态: $state');
       final stateStr = state.toString();
       if (stateStr.contains('Gathering')) {
@@ -674,7 +1116,8 @@ class CallService {
     };
 
     // 监听远程媒体流
-    _peerConnection!.onTrack = (RTCTrackEvent event) {
+    pc.onTrack = (RTCTrackEvent event) {
+      if (_call != call) return;
       if (event.streams.isNotEmpty) {
         _remoteStream = event.streams[0];
         for (final t in _remoteStream!.getAudioTracks()) {
@@ -688,7 +1131,8 @@ class CallService {
     };
 
     // 监听连接状态
-    _peerConnection!.onConnectionState = (RTCPeerConnectionState state) {
+    pc.onConnectionState = (RTCPeerConnectionState state) {
+      if (_call != call) return;
       _logger.i('PeerConnection 状态: $state');
       _recordDiag(
         event: 'pc_state',
@@ -740,7 +1184,8 @@ class CallService {
       }
     };
 
-    _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
+    pc.onIceConnectionState = (RTCIceConnectionState state) {
+      if (_call != call) return;
       _logger.i('ICE 连接状态: $state');
       final stateStr = state.toString();
       if (stateStr.contains('Checking')) {
@@ -774,6 +1219,7 @@ class CallService {
         );
       }
     };
+    return pc;
   }
 
   Future<void> _logSelectedCandidatePair() async {
@@ -863,7 +1309,7 @@ class CallService {
     }
   }
 
-  Future<void> _onCallConnected() async {
+  Future<void> _onCallConnected(CallSignaling call) async {
     // 兜底取消振铃超时，避免已接通后被旧计时器误挂断
     _ringTimer?.cancel();
     _disconnectTimer?.cancel();
@@ -880,8 +1326,19 @@ class CallService {
         'setup_ms': _elapsedMs(_callInitTime),
       },
     );
+    if (call.encrypted && !call.isOutgoing) {
+      _sasTimer = Timer(kCallSasTimeout, () {
+        if (_call != call) return;
+        _logger.w('[Call] 没有收到有效的 call_sas');
+        _security.value = const CallSecurity(CallSecurityPhase.sasMissing);
+      });
+    }
     // 接通后再强制切一次通话音频会话，避免铃声播放器覆盖会话模式
     await _configureCallAudioSession();
+    if (_call != call) {
+      if (_state == CallState.idle) _deactivateAudioSession();
+      return;
+    }
     await _applyAudioRoute();
   }
 
@@ -936,18 +1393,6 @@ class CallService {
     return AppConfig.iceServers;
   }
 
-  /// 释放"通话已结束之后才建出来"的连接和麦克风，不改状态、不发事件。
-  /// 只在本端空闲时调用：如果用户已经又拨出了一通新的，这些字段可能属于新通话，不能动。
-  void _releaseOrphanedSetup() {
-    _peerConnection?.close();
-    _peerConnection = null;
-    _localStream?.getTracks().forEach((track) => track.stop());
-    _localStream?.dispose();
-    _localStream = null;
-    _pendingRemoteCandidates.clear();
-    _deactivateAudioSession();
-  }
-
   void _setState(CallState newState) {
     _state = newState;
     _stateController.add(CallStateEvent(
@@ -971,7 +1416,7 @@ class CallService {
     );
   }
 
-  void _endCall(CallEndReason reason) {
+  void _endCall(CallEndReason reason, {CallNotice? notice}) {
     final hadActiveCall = _state != CallState.idle ||
         _peerConnection != null ||
         _localStream != null ||
@@ -981,7 +1426,9 @@ class CallService {
       return;
     }
 
+    _call = null;
     _ringTimer?.cancel();
+    _sasTimer?.cancel();
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 
@@ -998,8 +1445,11 @@ class CallService {
     _remoteStream = null;
     _remoteStreamController.add(null);
 
-    _pendingOffer = null;
     _pendingRemoteCandidates.clear();
+    _heldLocalCandidates.clear();
+    _remoteDescriptionSet = false;
+    _localSdpSent = false;
+    _answering = false;
 
     final prevState = _state;
     final hadConnected = _wasConnected;
@@ -1019,6 +1469,7 @@ class CallService {
       durationSeconds: connectedSeconds,
       wasConnected: hadConnected,
       isOutgoing: outgoing,
+      notice: notice,
     ));
 
     _remoteUserId = null;
@@ -1085,6 +1536,7 @@ class CallService {
     unawaited(_diagService.flushNow());
     _stateController.close();
     _remoteStreamController.close();
+    _noticeController.close();
   }
 
   String _newCallId() {

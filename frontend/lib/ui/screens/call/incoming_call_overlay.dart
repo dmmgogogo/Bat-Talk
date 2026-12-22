@@ -4,6 +4,7 @@ import 'package:logger/logger.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../models/friend_model.dart';
 import '../../../services/call_service.dart';
+import '../../../services/call_signaling.dart';
 import '../../../services/friend_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
@@ -13,6 +14,7 @@ import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import 'call_screen.dart';
+import 'call_security_view.dart';
 
 /// 来电弹窗管理器
 class IncomingCallManager {
@@ -24,6 +26,7 @@ class IncomingCallManager {
   final RingtoneService _ringtoneService = RingtoneService();
   final Logger _logger = createLogger();
   StreamSubscription<CallStateEvent>? _sub;
+  StreamSubscription<CallNotice>? _noticeSub;
   bool _isShowing = false;
 
   static GlobalKey<NavigatorState>? navigatorKey;
@@ -55,6 +58,8 @@ class IncomingCallManager {
     navigatorKey = navKey;
     _sub?.cancel();
     _sub = _callService.stateStream.listen(_onCallState);
+    _noticeSub?.cancel();
+    _noticeSub = _callService.noticeStream.listen(_showNotice);
     _loadFriendCache();
   }
 
@@ -66,6 +71,21 @@ class IncomingCallManager {
     } catch (e) {
       _logger.w('来电管理器: 加载好友缓存失败: $e');
     }
+  }
+
+  /// 来电没有响铃就被拒绝，用提示条说明原因。
+  void _showNotice(CallNotice notice) {
+    final context = navigatorKey?.currentContext;
+    if (context == null) return;
+    final text = AppText(AppLanguageNotifier.currentLanguage());
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(text
+            .t('call_notice_missed')
+            .replaceAll('{reason}', callNoticeText(notice, text))),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   void _onCallState(CallStateEvent event) {
@@ -179,6 +199,7 @@ class IncomingCallManager {
 
   void dispose() {
     _sub?.cancel();
+    _noticeSub?.cancel();
     _ringtoneService.stopRingtone();
   }
 }
@@ -206,6 +227,10 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
   late AnimationController _anim;
   StreamSubscription<CallStateEvent>? _stateSub;
   bool _dismissed = false;
+
+  /// 明文来电不能标成「加密」。格式在响铃时已经定下，之后不变。
+  final bool _plain =
+      CallService().security.value.phase == CallSecurityPhase.plain;
 
   @override
   void initState() {
@@ -246,6 +271,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
     if (isSonarSkin(context)) {
       return _buildSonarDialog(theme, text);
     }
+    final badgeColor = _plain ? Colors.orange : Colors.greenAccent;
 
     return Center(
       child: Material(
@@ -274,15 +300,16 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    Icons.lock_outline,
+                    _plain ? Icons.lock_open : Icons.lock_outline,
                     size: 12,
-                    color: Colors.greenAccent.withValues(alpha: 0.7),
+                    color: badgeColor.withValues(alpha: 0.7),
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    text.t('call_encrypted_voice'),
+                    text.t(
+                        _plain ? 'call_signal_plain' : 'call_encrypted_voice'),
                     style: TextStyle(
-                      color: Colors.greenAccent.withValues(alpha: 0.7),
+                      color: badgeColor.withValues(alpha: 0.7),
                       fontSize: 11,
                     ),
                   ),
@@ -429,7 +456,8 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
             children: [
               // 呼吸绿点 + 加密来电（复用 EncryptionHairline 的呼吸点）
               EncryptionHairline(
-                text: text.t('sonar_incoming_encrypted'),
+                text: text.t(
+                    _plain ? 'call_signal_plain' : 'sonar_incoming_encrypted'),
                 divider: false,
                 padding: EdgeInsets.zero,
               ),

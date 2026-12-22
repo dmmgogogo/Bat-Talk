@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/call_service.dart';
+import '../../../services/call_signaling.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/ringtone_service.dart';
@@ -15,6 +16,7 @@ import '../../i18n/app_text.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
+import 'call_security_view.dart';
 
 /// 语音通话界面
 class CallScreen extends ConsumerStatefulWidget {
@@ -47,10 +49,6 @@ class _CallScreenState extends ConsumerState<CallScreen>
   StreamSubscription<CallStateEvent>? _stateSub;
   late AnimationController _pulseController;
   bool _isPopping = false; // 防止重复 pop
-
-  // 声呐皮肤：SAS 安全校验 emoji（从与对方的真实共享密钥派生，两端一致=对方密钥未被替换）。
-  List<String>? _sasEmoji;
-  bool _sasRequested = false;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
@@ -123,13 +121,15 @@ class _CallScreenState extends ConsumerState<CallScreen>
       } else if (reason == CallEndReason.error) {
         toastMsg = _text.t('call_error');
       }
+      final notice = event.notice;
+      if (notice != null) toastMsg = callNoticeText(notice, _text);
 
       if (toastMsg != null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(toastMsg),
             behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
+            duration: Duration(seconds: notice == null ? 2 : 4),
           ),
         );
       }
@@ -205,32 +205,23 @@ class _CallScreenState extends ConsumerState<CallScreen>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // 仅声呐皮肤展示 SAS emoji，其它皮肤不触发（避免无谓的 ECDH/网络与落盘缓存）。
-    // 放在这里而非 initState：此时才能安全读取主题。
-    if (!_sasRequested && isSonarSkin(context)) {
-      _sasRequested = true;
-      _loadSasEmoji();
-    }
-  }
-
-  /// 派生本次会话的 SAS 校验 emoji（失败/离线无缓存时保持 null，UI 回退到加密文案）。
-  Future<void> _loadSasEmoji() async {
-    final emoji =
-        await SignalProtocolService().verificationEmoji(widget.contactId);
-    if (mounted) setState(() => _sasEmoji = emoji);
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
-    // 声呐皮肤：结构化改造为端到端直连的极简通话页，其它皮肤原样。
-    if (isSonarSkin(context)) {
-      return _buildSonarScreen(theme, text);
-    }
+    return ValueListenableBuilder<CallSecurity>(
+      valueListenable: _callService.security,
+      // 声呐皮肤：结构化改造为端到端直连的极简通话页，其它皮肤原样。
+      builder: (context, security, _) => isSonarSkin(context)
+          ? _buildSonarScreen(theme, text, security)
+          : _buildDefaultScreen(theme, text, security),
+    );
+  }
+
+  Widget _buildDefaultScreen(
+      ThemeData theme, AppText text, CallSecurity security) {
+    final plain = security.phase == CallSecurityPhase.plain;
+    final badgeColor = plain ? Colors.orange : Colors.greenAccent;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0A1328),
@@ -245,15 +236,15 @@ class _CallScreenState extends ConsumerState<CallScreen>
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.lock_outline,
+                  plain ? Icons.lock_open : Icons.lock_outline,
                   size: 14,
-                  color: Colors.greenAccent.withValues(alpha: 0.7),
+                  color: badgeColor.withValues(alpha: 0.7),
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  text.t('call_e2e_encrypted'),
+                  text.t(plain ? 'call_signal_plain' : 'call_e2e_encrypted'),
                   style: TextStyle(
-                    color: Colors.greenAccent.withValues(alpha: 0.7),
+                    color: badgeColor.withValues(alpha: 0.7),
                     fontSize: 12,
                   ),
                 ),
@@ -330,6 +321,13 @@ class _CallScreenState extends ConsumerState<CallScreen>
                     : Colors.white70,
                 fontSize: 16,
               ),
+            ),
+
+            const SizedBox(height: 16),
+            CallSasView(
+              security: security,
+              text: text,
+              hintStyle: const TextStyle(color: Colors.white70, fontSize: 12),
             ),
 
             const Spacer(),
@@ -475,8 +473,11 @@ class _CallScreenState extends ConsumerState<CallScreen>
 
   /// 声呐皮肤下的通话页：端到端直连提示 + 声呐环头像 + 计时 + 身份波形 + 控制。
   /// 通话状态/计时/接听挂断等逻辑全部复用现有实现，这里只是视觉呈现。
-  Widget _buildSonarScreen(ThemeData theme, AppText text) {
+  Widget _buildSonarScreen(
+      ThemeData theme, AppText text, CallSecurity security) {
     final cs = theme.colorScheme;
+    final plain = security.phase == CallSecurityPhase.plain;
+    final badgeColor = plain ? Colors.orange : cs.primary;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -490,16 +491,17 @@ class _CallScreenState extends ConsumerState<CallScreen>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.lock, size: 14, color: cs.primary),
+                  Icon(plain ? Icons.lock_open : Icons.lock,
+                      size: 14, color: badgeColor),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      text.t('sonar_call_p2p'),
+                      text.t(plain ? 'call_signal_plain' : 'sonar_call_p2p'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: cs.primary,
+                        color: badgeColor,
                       ),
                     ),
                   ),
@@ -537,41 +539,19 @@ class _CallScreenState extends ConsumerState<CallScreen>
               ),
             ),
             const SizedBox(height: 12),
-            // SAS 校验 emoji：从与对方的真实共享密钥派生，两端一致 = 没有中间人。
-            // 取不到共享密钥（离线且无缓存）时回退到端到端加密文案。
-            if (_sasEmoji != null) ...[
-              // 放不下时整体等比缩小，避免窄屏/大字号/字形回退时横向溢出。
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final e in _sasEmoji!)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Text(e, style: const TextStyle(fontSize: 26)),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
-                child: Text(
-                  text.t('sonar_sas_hint'),
-                  textAlign: TextAlign.center,
-                  style: sonarMono(context,
-                      fontSize: 11, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ] else
+            // 校验 emoji：双方一致 = 没有中间人。还没得出时显示端到端加密文案。
+            if (security.phase == CallSecurityPhase.pending)
               Text(
                 text.t('sonar_code_verified'),
                 style: sonarMono(context,
                     fontSize: 12.5, fontWeight: FontWeight.w500),
+              )
+            else
+              CallSasView(
+                security: security,
+                text: text,
+                hintStyle: sonarMono(context,
+                    fontSize: 11, fontWeight: FontWeight.w500),
               ),
             const SizedBox(height: 18),
             // 身份波形，随心跳轻微 sweep（复用 _pulseController）
