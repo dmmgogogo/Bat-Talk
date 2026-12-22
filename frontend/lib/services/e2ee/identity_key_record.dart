@@ -1,0 +1,217 @@
+/// 联系人公钥记录的状态机（docs/e2ee-hardening-implementation.md 1.3「公钥记录」）。
+///
+/// 只有不可变数据和纯函数，存取由调用方负责。状态转移返回新记录，不抛
+/// [IdentityKeyChangedException]：调用方要**先保存新记录**（里面有 pending），
+/// 再用 [IdentityKeyRecord.requireUsableKey] 取钥，由它抛出。
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'e2ee_exceptions.dart';
+import 'e2ee_primitives.dart';
+
+const int _recordVersion = 1;
+
+/// 32 字节 X25519 公钥，不可变，按内容比较。
+class IdentityPublicKey {
+  /// 标准 Base64。
+  final String base64;
+
+  const IdentityPublicKey._(this.base64);
+
+  /// 长度不是 32 字节抛 [E2eeInvalidInputException]。
+  factory IdentityPublicKey(Uint8List bytes) {
+    requireLength(bytes, kE2eeKeyLength, '公钥');
+    return IdentityPublicKey._(base64Encode(bytes));
+  }
+
+  /// 解析 Base64 公钥（服务器返回或本机保存的）。不合法抛 [E2eeMalformedException]。
+  factory IdentityPublicKey.fromBase64(String text) {
+    if (strictBase64Decode(text, '公钥').length != kE2eeKeyLength) {
+      throw const E2eeMalformedException('公钥长度不对');
+    }
+    return IdentityPublicKey._(text);
+  }
+
+  Uint8List get bytes => base64Decode(base64);
+
+  String get fingerprint => identityKeyFingerprint(bytes);
+
+  @override
+  bool operator ==(Object other) =>
+      other is IdentityPublicKey && other.base64 == base64;
+
+  @override
+  int get hashCode => base64.hashCode;
+}
+
+/// 看到一把公钥之后的结果。
+enum IdentityKeyObservation {
+  /// 第一次见到，已记为当前钥，未验证。
+  firstSeen,
+
+  /// 与当前钥相同。
+  unchanged,
+
+  /// 服务器把钥换回了当前钥，待确认的变更已撤销。
+  restored,
+
+  /// 与当前钥不同（或升级时与旧缓存不一致），等用户确认。加密和分发必须停止。
+  changed,
+}
+
+/// 某个联系人的公钥记录。
+class IdentityKeyRecord {
+  /// 已接受的公钥。只有升级时与旧缓存不一致、还没确认过，才会为 null。
+  final IdentityPublicKey? current;
+
+  /// 用户确认换钥之前用过的公钥，从旧到新，不含 [current]。
+  final List<IdentityPublicKey> history;
+
+  /// 等待用户确认的新公钥。
+  final IdentityPublicKey? pending;
+
+  /// 用户核对过安全码的那把公钥。
+  final IdentityPublicKey? _verifiedKey;
+
+  /// 曾经出现过变更，但没有被确认（之后换回了旧钥，或仍在等待）。用户确认后清除。
+  final bool changeSeen;
+
+  IdentityKeyRecord._({
+    required this.current,
+    List<IdentityPublicKey> history = const [],
+    this.pending,
+    IdentityPublicKey? verifiedKey,
+    this.changeSeen = false,
+  })  : history = List.unmodifiable(history),
+        _verifiedKey = verifiedKey;
+
+  /// 当前钥是否已验证。验证绑定到具体那把公钥，换钥后自动失效。
+  bool get verified => _verifiedKey != null && _verifiedKey == current;
+
+  /// 可用于加密和分发的公钥。有未确认的变更时抛 [IdentityKeyChangedException]。
+  IdentityPublicKey requireUsableKey() {
+    final key = current;
+    if (key == null || pending != null) {
+      throw const IdentityKeyChangedException();
+    }
+    return key;
+  }
+
+  String toJson() => jsonEncode({
+        'v': _recordVersion,
+        'current': current?.base64,
+        'history': [for (final key in history) key.base64],
+        'pending': pending?.base64,
+        'verified': _verifiedKey?.base64,
+        'change_seen': changeSeen,
+      });
+
+  /// 内容不合法或自相矛盾抛 [E2eeMalformedException]。
+  /// 调用方不能把读不出来当成「第一次见到」，否则等于静默接受新公钥。
+  factory IdentityKeyRecord.fromJson(String text) {
+    final json = StrictJson.parse(text, '公钥记录')..requireVersion(_recordVersion);
+    IdentityPublicKey? read(String field) {
+      final value = json.stringOrNull(field);
+      return value == null ? null : IdentityPublicKey.fromBase64(value);
+    }
+
+    final current = read('current');
+    final pending = read('pending');
+    final verifiedKey = read('verified');
+    final history =
+        json.stringList('history').map(IdentityPublicKey.fromBase64).toList();
+    if ((current == null && (pending == null || history.isNotEmpty)) ||
+        (current != null && current == pending) ||
+        (verifiedKey != null && verifiedKey != current) ||
+        history.contains(current) ||
+        history.toSet().length != history.length) {
+      throw const E2eeMalformedException('公钥记录自相矛盾');
+    }
+    return IdentityKeyRecord._(
+      current: current,
+      history: history,
+      pending: pending,
+      verifiedKey: verifiedKey,
+      changeSeen: json.boolean('change_seen'),
+    );
+  }
+}
+
+/// 处理一把从服务器看到的公钥，返回新记录和结果。
+///
+/// [record] 为 null 表示还没有记录。[conflictsWithLegacyCache] 只在这时有意义：
+/// 用 [seen] 算出的会话密钥与本机旧缓存不一致时传 true，直接进 pending，要用户确认；
+/// 一致或没有缓存传 false。
+(IdentityKeyRecord, IdentityKeyObservation) observeIdentityKey(
+  IdentityKeyRecord? record,
+  IdentityPublicKey seen, {
+  bool conflictsWithLegacyCache = false,
+}) {
+  if (record == null) {
+    return conflictsWithLegacyCache
+        ? (
+            IdentityKeyRecord._(current: null, pending: seen, changeSeen: true),
+            IdentityKeyObservation.changed,
+          )
+        : (
+            IdentityKeyRecord._(current: seen),
+            IdentityKeyObservation.firstSeen,
+          );
+  }
+  final same = seen == record.current;
+  if (same && record.pending == null) {
+    return (record, IdentityKeyObservation.unchanged);
+  }
+  return (
+    IdentityKeyRecord._(
+      current: record.current,
+      history: record.history,
+      pending: same ? null : seen,
+      verifiedKey: record._verifiedKey,
+      changeSeen: true,
+    ),
+    same ? IdentityKeyObservation.restored : IdentityKeyObservation.changed,
+  );
+}
+
+/// 用户确认变更。[shownKey] 是界面上显示给用户的那把公钥，与 pending 不同就抛
+/// [IdentityKeyMismatchException]，记录不变。
+///
+/// 旧钥进 history，新钥未验证。
+IdentityKeyRecord confirmIdentityKeyChange(
+  IdentityKeyRecord record, {
+  required IdentityPublicKey shownKey,
+}) {
+  if (record.pending == null || record.pending != shownKey) {
+    throw const IdentityKeyMismatchException('要确认的公钥已经变化');
+  }
+  final old = record.current;
+  return IdentityKeyRecord._(
+    current: shownKey,
+    history: [
+      // 换回以前用过的钥时，把它从历史里移出来
+      for (final key in record.history)
+        if (key != shownKey) key,
+      if (old != null) old,
+    ],
+  );
+}
+
+/// 标记已验证。[verifiedKey] 是核对安全码时用的那把公钥，必须等于当前钥，
+/// 且没有未确认的变更，否则抛 [IdentityKeyMismatchException]。
+IdentityKeyRecord markIdentityKeyVerified(
+  IdentityKeyRecord record, {
+  required IdentityPublicKey verifiedKey,
+}) {
+  if (record.pending != null || record.current != verifiedKey) {
+    throw const IdentityKeyMismatchException('核对的公钥不是当前公钥');
+  }
+  return IdentityKeyRecord._(
+    current: record.current,
+    history: record.history,
+    verifiedKey: verifiedKey,
+    changeSeen: record.changeSeen,
+  );
+}
