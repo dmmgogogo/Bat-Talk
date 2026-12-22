@@ -12,6 +12,7 @@ import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/attachment_service.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
 import 'package:bat_talk/services/group_service.dart';
@@ -26,12 +27,15 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/chat/image_viewer_screen.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/exceptions.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
@@ -368,6 +372,9 @@ void main() {
   ProviderContainer container(WidgetTester tester) =>
       ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
 
+  NavigatorState navigatorKeyOf(WidgetTester tester) =>
+      tester.state<NavigatorState>(find.byType(Navigator).first);
+
   final input = find.byType(TextField);
   String typed(WidgetTester tester) =>
       tester.widget<TextField>(input).controller!.text;
@@ -474,7 +481,11 @@ void main() {
     expect(page().conversationId, _conv);
     expect(typed(tester), '正在写');
     expect(messages.requests, hasLength(2));
+    // 旧页在新页之后销毁，不能把新页的标记清掉
+    expect(WebSocketService().activeContactId, _bob);
+    expect(WebSocketService().activeConversationId, _conv);
     await close(tester);
+    expect(WebSocketService().activeContactId, isNull);
   });
 
   Future<void> leave(WidgetTester tester) async {
@@ -1085,6 +1096,237 @@ void main() {
     expect(find.text(t.t('copy')), findsOneWidget);
     expect(tester.testTextInput.log.map((c) => c.method),
         contains('TextInput.hide'));
+    await close(tester);
+  });
+
+  /// 记下发给原生的调用。要在 [show] 之后调用，它会重新登记替身。
+  List<MethodCall> recordNative(WidgetTester tester,
+      {Object? Function(MethodCall call)? reply}) {
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('secure_chat/push'), (call) async {
+      calls.add(call);
+      return reply?.call(call);
+    });
+    return calls;
+  }
+
+  final back = find.byIcon(Icons.arrow_back_ios_new_rounded);
+  bool composerFocused(WidgetTester tester) => tester
+      .widget<TextField>(find.descendant(
+          of: find.byType(ChatScreen), matching: find.byType(TextField)))
+      .focusNode!
+      .hasFocus;
+
+  testWidgets('桌面切换会话：正在查看的标记是新会话的，输入框有焦点；双栏没有返回键，单栏有', (tester) async {
+    await showDesktop(tester);
+    final native = recordNative(tester);
+    Object? marked() =>
+        native.lastWhere((c) => c.method == 'setActiveConversation').arguments;
+    await tester.tap(inList('U$_carol'));
+    await settle(tester);
+    expect(WebSocketService().activeContactId, _carol);
+    expect(composerFocused(tester), isTrue);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    expect(WebSocketService().activeContactId, _bob);
+    expect(WebSocketService().activeConversationId, _conv);
+    expect(marked(), _bob);
+    expect(composerFocused(tester), isTrue);
+    expect(back, findsNothing);
+    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx,
+        closeTo(341, 1));
+
+    // 点消息区、滚动之后仍可以接着打字
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pump();
+    expect(composerFocused(tester), isTrue);
+
+    // 盖着下级页时再点同一个会话：回到聊天，焦点给输入框
+    await tester.tap(find.byType(ChatDesktopHeader));
+    await settle(tester);
+    expect(DesktopNav.detailKey.currentState!.canPop(), isTrue);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    expect(composerFocused(tester), isTrue);
+
+    tester.view.physicalSize = const Size(460, 900);
+    await settle(tester);
+    expect(back, findsOneWidget);
+    await tester.tap(back);
+    await settle(tester);
+    expect(find.byType(ChatScreen), findsNothing);
+    expect(WebSocketService().activeContactId, isNull);
+    expect(marked(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('桌面发出第一条消息后换页：直接换、标记和选中态都在；开着弹窗就等它关了再换',
+      (tester) async {
+    await showDesktop(tester);
+    unawaited(openChatRoute<void>(null,
+        target: const DetailTarget.chat(_bob),
+        builder: (_) => const ChatScreen(contactId: _bob, contactName: 'Bob')));
+    await settle(tester);
+    ChatScreen page() => tester.widget(find.byType(ChatScreen));
+    final composer = find.descendant(
+        of: find.byType(ChatScreen), matching: find.byType(TextField));
+    await tester.enterText(composer, '一');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await settle(tester);
+    unawaited(showDialog<void>(
+        context: tester.element(composer),
+        builder: (_) => const AlertDialog(title: Text('弹窗'))));
+    await settle(tester);
+    messages.requests.single.done.complete(1);
+    await settle(tester);
+    expect(find.text('弹窗'), findsOneWidget);
+    expect(page().conversationId, isNull);
+    navigatorKeyOf(tester).pop();
+    await settle(tester);
+    expect(page().conversationId, _conv);
+    final route = ModalRoute.of(tester.element(find.byType(ChatScreen)))!;
+    expect((route as PageRoute).transitionDuration, Duration.zero);
+    expect(DesktopNav.current.value, const DetailTarget.chat(_bob));
+    expect(WebSocketService().activeContactId, _bob);
+    expect(composerFocused(tester), isTrue);
+    await close(tester);
+  });
+
+  final file = received(2,
+      text: jsonEncode({
+        'url': '/uploads/messages/a.bin',
+        'name': '合同.pdf',
+        'size': 3,
+      }),
+      type: AppConfig.messageTypeFile);
+
+  testWidgets('桌面右键消息：弹成卡片；复制可用；附件能在访达中显示，再点不重复保存', (tester) async {
+    final downloads = Directory.systemTemp.createTempSync('m6_downloads');
+    final fetch = AttachmentService.fetch;
+    final directory = AttachmentService.downloadsDirectory;
+    var fetched = 0;
+    AttachmentService.fetch = (_) async {
+      fetched++;
+      return Uint8List.fromList([1, 2, 3]);
+    };
+    AttachmentService.downloadsDirectory = () async => downloads;
+    addTearDown(() {
+      AttachmentService.fetch = fetch;
+      AttachmentService.downloadsDirectory = directory;
+      downloads.deleteSync(recursive: true);
+    });
+    private = [received(1), file];
+    await showDesktop(tester);
+    final native = recordNative(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+
+    await rightClick(tester, find.text('在吗'));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text(t.t('copy')), findsOneWidget);
+    expect(find.text(t.t('desktop_reveal_in_finder')), findsNothing);
+    await tester.tap(find.text(t.t('msg_pin')));
+    await settle(tester);
+    expect(find.text('在吗'), findsNWidgets(2), reason: '出现在置顶栏');
+    expect(composerFocused(tester), isTrue, reason: '菜单关掉后焦点回到输入框');
+
+    for (var i = 0; i < 2; i++) {
+      await rightClick(tester, find.text('合同.pdf'));
+      expect(find.text(t.t('copy')), findsNothing);
+      await tester.tap(find.text(t.t('desktop_reveal_in_finder')));
+      await settle(tester);
+    }
+    final path = '${downloads.path}/Bat Talk/合同.pdf';
+    expect([
+      for (final c in native)
+        if (c.method == 'revealInFinder') c.arguments
+    ], [path, path]);
+    expect(fetched, 1);
+    expect(File(path).readAsBytesSync(), [1, 2, 3]);
+
+    // 贴着窗口底边右键也不超出窗口
+    tester.view.physicalSize = const Size(1080, 560);
+    await settle(tester);
+    await rightClick(tester, find.text('合同.pdf'));
+    expect(tester.getRect(find.byType(ListTile).last).bottom, lessThan(560));
+    expect(tester.takeException(), isNull);
+    await tester.tapAt(const Offset(1070, 10));
+    await settle(tester);
+    await close(tester);
+  });
+
+  testWidgets('桌面没有拍照和通话入口，点通话记录只提示；手机都在', (tester) async {
+    final call = received(3,
+        text: '{"connected":false,"duration":0,"reason":"busy"}',
+        type: AppConfig.messageTypeCall);
+    private = [call, file];
+    await show(tester, chat);
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await settle(tester);
+    expect(find.text(t.t('take_photo')), findsOneWidget);
+    expect(find.text(t.t('voice_call')), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await tester.longPress(find.text('合同.pdf'));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text(t.t('desktop_reveal_in_finder')), findsNothing);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await close(tester);
+
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    await tester.tap(find.text('忙线未接'));
+    await settle(tester);
+    expect(find.text(t.t('desktop_call_unsupported')), findsOneWidget);
+    await waitForSnackBar(tester);
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await settle(tester);
+    expect(find.text(t.t('take_photo')), findsNothing);
+    expect(find.text(t.t('voice_call')), findsNothing);
+    // 剩下的四个排成一行
+    expect(
+        {
+          for (final k in [
+            'pick_from_gallery',
+            'attach_file',
+            'block_user',
+            'report_user'
+          ])
+            tester.getTopLeft(find.text(t.t(k))).dy
+        },
+        hasLength(1));
+    await tester.tap(find.text(t.t('report_user')));
+    await settle(tester);
+    expect(find.text(t.t('report_reason_label')), findsOneWidget);
+    await tester.tap(find.text(t.t('cancel')));
+    await settle(tester);
+    expect(find.byType(ChatScreen), findsOneWidget, reason: '关弹窗不关页面');
+    await close(tester);
+  });
+
+  testWidgets('桌面点图片：盖住整个窗口，Esc 只关图片', (tester) async {
+    private = [
+      received(4,
+          text: jsonEncode({'url': '/uploads/messages/b.bin', 'name': 'b.png'}),
+          type: AppConfig.messageTypeImage)
+    ];
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    openChatImage(tester.element(find.byType(ChatScreen)),
+        payload: AttachmentPayload.parse(private.single.decryptedContent)!,
+        heroTag: 'x');
+    await settle(tester);
+    expect(tester.getSize(find.byType(ImageViewerScreen)).width, 1080);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(find.byType(ImageViewerScreen), findsNothing);
+    expect(find.byType(ChatScreen), findsOneWidget);
     await close(tester);
   });
 

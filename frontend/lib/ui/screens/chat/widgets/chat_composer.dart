@@ -1,6 +1,9 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+
+import '../../../../platform/desktop_caps.dart';
 
 /// 参照 Telegram（iOS 26）的玻璃底：背景模糊 + 半透明白 + 细白描边 + 极淡投影。
 /// 聊天页的悬浮顶栏、加密提示条和输入栏控件共用。
@@ -58,6 +61,24 @@ class GlassSurface extends StatelessWidget {
 /// 都以玻璃底浮在聊天背景上。
 class ChatComposerStyle {
   static const double buttonSize = 44;
+
+  /// 桌面右栏里聊天内容的最大宽度，再宽就两边留白。
+  static const double _maxColumnWidth = 860;
+
+  /// 聊天内容（消息、顶栏、输入栏）两侧的留白，按所在一栏的宽度算。手机为 0。
+  static double sideInset(BuildContext context) => DesktopLayout.enabled
+      ? math.max(0, (MediaQuery.sizeOf(context).width - _maxColumnWidth) / 2)
+      : 0;
+
+  /// 消息气泡的最大宽度：手机 300，桌面随栏宽到 480。
+  static double bubbleMaxWidth(BuildContext context) => DesktopLayout.enabled
+      ? (MediaQuery.sizeOf(context).width * 0.7).clamp(300, 480)
+      : 300;
+
+  /// 桌面上鼠标移到可点的内容上显示手形。手机原样返回 [child]。
+  static Widget clickable(Widget child) => DesktopLayout.enabled
+      ? MouseRegion(cursor: SystemMouseCursors.click, child: child)
+      : child;
 
   static List<BoxShadow> shadow(ThemeData theme) => [
         BoxShadow(
@@ -196,6 +217,100 @@ class ComposerSendButton extends StatelessWidget {
               )
             : Icon(Icons.arrow_upward_rounded, color: cs.onPrimary, size: 24),
         onPressed: isSending ? null : onPressed,
+      ),
+    );
+  }
+}
+
+/// 桌面聊天页的顶栏：头像、名字和状态放在一个靠左的玻璃胶囊里，点击看资料。
+/// 单栏时左边多一个返回键。单聊、群聊共用。
+class ChatDesktopHeader extends StatelessWidget {
+  const ChatDesktopHeader({
+    super.key,
+    this.backButton,
+    required this.avatar,
+    required this.title,
+    required this.subtitle,
+    this.subtitleColor,
+    this.onTap,
+    this.actions = const [],
+  });
+
+  /// 传 null 不显示，见 DesktopNav.showBackButton。
+  final Widget? backButton;
+  final Widget avatar;
+  final String title;
+  final String subtitle;
+
+  /// 默认 onSurfaceVariant（在线时传主色）。
+  final Color? subtitleColor;
+  final VoidCallback? onTap;
+
+  /// 靠右的按钮。
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    const radius = ChatComposerStyle.buttonSize / 2;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Row(
+        children: [
+          if (backButton != null) ...[backButton!, const SizedBox(width: 10)],
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GlassSurface(
+                radius: radius,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(radius),
+                    canRequestFocus: false,
+                    onTap: onTap,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        avatar,
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.onSurface,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                subtitle,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: subtitleColor ?? cs.onSurfaceVariant,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 20),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          for (final action in actions) ...[const SizedBox(width: 8), action],
+        ],
       ),
     );
   }
