@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../../../providers/contact_avatar_seed.dart';
 import '../../../services/call_control.dart';
 import '../../../services/call_service.dart';
 import '../../i18n/app_text.dart';
@@ -11,6 +12,7 @@ import 'call_voice_wave.dart';
 
 /// 把 [call] 的状态变成 [CallVideoView] 和 [CallCompactBar] 要显示的内容。
 CallViewState callViewState(
+  BuildContext context,
   CallSessionController call,
   AppText text, {
   required String contactName,
@@ -22,6 +24,7 @@ CallViewState callViewState(
     contactId: call.contactId,
     contactName: contactName,
     contactAvatar: contactAvatar,
+    avatarSeed: contactAvatarSeedOf(context, call.contactId),
     callState: call.state,
     statusText: call.statusText(text),
     security: call.security,
@@ -104,6 +107,7 @@ class CallSessionView extends StatelessWidget {
           final local = call.localVideo, remote = call.remoteVideo;
           return CallVideoView(
             state: callViewState(
+              context,
               call,
               text,
               contactName: contactName,

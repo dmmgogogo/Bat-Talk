@@ -5,6 +5,7 @@ import '../../../platform/desktop_caps.dart';
 import '../../../utils/after_frame.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../models/friend_model.dart';
+import '../../../providers/contact_avatar_seed.dart';
 import '../../../services/call_control.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
@@ -12,7 +13,6 @@ import '../../../services/friend_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
 import 'call_video_view.dart';
@@ -44,7 +44,6 @@ class IncomingCallManager {
     for (final f in friends) {
       _friendNameCache[f.userId] = f.displayName;
       _friendAvatarCache[f.userId] = f.avatar;
-      contactAvatarSeed(f.userId, f.username);
     }
   }
 
@@ -283,7 +282,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog> {
               child: Container(
                 width: desktop ? 300 : 330,
                 padding: EdgeInsets.fromLTRB(
-                    24, desktop ? 44 : 52, 24, desktop ? 24 : 30),
+                    24, desktop ? 54 : 62, 24, desktop ? 24 : 30),
                 decoration: const BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
@@ -298,7 +297,7 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog> {
                       size: avatar,
                       pulsing: true,
                       child: SkinAvatar(
-                        seed: contactAvatarSeed(widget.callerId),
+                        seed: contactAvatarSeedOf(context, widget.callerId),
                         label: name.isEmpty
                             ? '?'
                             : name.characters.first.toUpperCase(),

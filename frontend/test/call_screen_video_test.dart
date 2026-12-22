@@ -2,11 +2,16 @@
 import 'dart:async';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/models/conversation_model.dart';
+import 'package:bat_talk/providers/contact_avatar_seed.dart';
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
+import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +51,22 @@ class _Service implements CallService {
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _Conversations extends ConversationsNotifier {
+  _Conversations() : super(MessageService());
+  @override
+  Future<List<Conversation>> fetchConversations() async => [
+        Conversation(
+            id: 1,
+            contactUserId: 9,
+            contactUsername: 'bob',
+            contactDisplayName: '备注名',
+            lastMessage: '',
+            lastMessageType: 1,
+            lastActiveAt: 0,
+            unreadCount: 0)
+      ];
 }
 
 void main() {
@@ -148,6 +169,31 @@ void main() {
     await tester.pump();
     view = tester.widget<RTCVideoView>(find.byType(RTCVideoView));
     expect(view.mirror, isFalse);
+    await close(tester);
+  });
+
+  testWidgets('头像颜色按用户名取，和聊天列表一致，与备注名无关', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        conversationsProvider.overrideWith((ref) => _Conversations())
+      ],
+      child: MaterialApp(
+        home: Consumer(builder: (context, ref, _) {
+          if (!ref.watch(conversationsProvider).hasValue) {
+            return const SizedBox();
+          }
+          return CallScreen(
+              contactId: 9,
+              contactName: '备注名',
+              isOutgoing: false,
+              callService: service);
+        }),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<SkinAvatar>(find.byType(SkinAvatar)).seed,
+        contactAvatarSeed(9, 'bob'));
     await close(tester);
   });
 }

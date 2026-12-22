@@ -237,10 +237,12 @@ void main() {
   ]) {
     for (final media in CallMedia.values) {
       testWidgets('$skin 来电框标明类型：${media.name}', (tester) async {
-        await tester.pumpWidget(MaterialApp(
-            navigatorKey: navigatorKey,
-            theme: theme,
-            home: const Scaffold(body: Text('home'))));
+        await tester.pumpWidget(ProviderScope(
+          child: MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: theme,
+              home: const Scaffold(body: Text('home'))),
+        ));
         await tester.runAsync(
             () async => IncomingCallManager().initialize(navigatorKey));
         security.value = const CallSecurity(CallSecurityPhase.pending);

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
 import '../../i18n/app_text.dart';
-import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
 
@@ -30,6 +29,9 @@ class CallViewState {
   final int contactId;
   final String contactName;
   final String? contactAvatar;
+
+  /// 字母头像的取色种子，见 contactAvatarSeedOf。
+  final String? avatarSeed;
   final CallState callState;
 
   /// 名字下面一行：「对方振铃中…」或通话时长。
@@ -51,6 +53,7 @@ class CallViewState {
     required this.contactId,
     required this.contactName,
     this.contactAvatar,
+    this.avatarSeed,
     required this.callState,
     required this.statusText,
     this.security = const CallSecurity(CallSecurityPhase.none),
@@ -395,7 +398,7 @@ class _CallVideoViewState extends State<CallVideoView> {
       size: m.avatar,
       pulsing: s._waiting,
       child: SkinAvatar(
-        seed: contactAvatarSeed(s.contactId),
+        seed: s.avatarSeed ?? '${s.contactId}-${s.contactName}',
         label: s.contactName.isEmpty
             ? '?'
             : s.contactName.characters.first.toUpperCase(),
@@ -949,7 +952,7 @@ class CallCompactBar extends StatelessWidget {
               child: Row(
                 children: [
                   SkinAvatar(
-                    seed: contactAvatarSeed(s.contactId),
+                    seed: s.avatarSeed ?? '${s.contactId}-${s.contactName}',
                     label: s.contactName.isEmpty
                         ? '?'
                         : s.contactName.characters.first.toUpperCase(),

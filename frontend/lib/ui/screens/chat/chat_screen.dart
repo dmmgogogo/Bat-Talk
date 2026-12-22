@@ -56,10 +56,10 @@ import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
 import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
-import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
+import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/contact_key_provider.dart';
 import '../../../services/contact_key_service.dart';
 import '../../contact_key_text.dart';
@@ -2023,7 +2023,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final online = isOnlineNow(lastSeenAt, online: isOnline);
     // 两套皮肤都用 SkinAvatar：有图铺图，无图按 seed 取色的字母头像。
     final avatar = SkinAvatar(
-      seed: contactAvatarSeed(widget.contactId),
+      seed: contactAvatarSeedOf(context, widget.contactId),
       label: widget.contactName[0].toUpperCase(),
       size: ChatComposerStyle.buttonSize,
       fontSize: 17,

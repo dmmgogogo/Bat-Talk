@@ -10,10 +10,10 @@ import '../ui/desktop/desktop_nav.dart' show DetailTarget;
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import '../utils/json_utils.dart';
+import 'contact_avatar_seed.dart';
 import 'group_preview_provider.dart';
 import 'group_provider.dart';
 import 'message_provider.dart';
-import '../ui/widgets/sonar/contact_avatar_seed.dart';
 
 /// 聊天列表把私聊和群聊合在一起。会话 id、联系人 id、群 id 是三套编号，会重复，
 /// 所以行一律用 [DetailTarget] 区分（私聊是联系人 id，群聊是群 id）。
