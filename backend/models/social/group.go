@@ -2,7 +2,6 @@ package social
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,7 +22,7 @@ const (
 	RoleMember MemberRole = "member" // 普通成员
 )
 
-// Group 群组模型
+// Group 群组模型。表里还留着已停用的 invite_code 列（有唯一索引），模型不带它，新群该列为 NULL
 type Group struct {
 	ID          int64     `orm:"pk;auto;column(id)" json:"id"`
 	GroupName   string    `orm:"column(group_name);size(100)" json:"group_name"`
@@ -32,7 +31,6 @@ type Group struct {
 	OwnerID     int64     `orm:"column(owner_id);index" json:"owner_id"`
 	MaxMembers  int       `orm:"column(max_members);default(500)" json:"max_members"`
 	IsPrivate   bool      `orm:"column(is_private);default(false)" json:"is_private"`
-	InviteCode  string    `orm:"column(invite_code);size(50);null;unique" json:"invite_code,omitempty"`
 	Settings    string    `orm:"column(settings);type(jsonb);null" json:"settings,omitempty"`
 	CreatedAt   time.Time `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
 	UpdatedAt   time.Time `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
@@ -84,33 +82,6 @@ func init() {
 // 辅助函数
 // ==========================================
 
-// randomCode 生成 8 位大小写字母+数字随机字符串（不检查唯一性）
-func randomCode() string {
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	code := make([]byte, 8)
-	randomBytes := make([]byte, 8)
-	rand.Read(randomBytes)
-	for i := 0; i < 8; i++ {
-		code[i] = charset[int(randomBytes[i])%len(charset)]
-	}
-	return string(code)
-}
-
-// generateInviteCode 生成全局唯一的 8 位随机邀请码（查库去重，最多重试 10 次）
-func generateInviteCode() string {
-	o := orm.NewOrm()
-	for i := 0; i < 10; i++ {
-		code := randomCode()
-		count, err := o.QueryTable(new(Group)).Filter("invite_code", code).Count()
-		if err != nil || count == 0 {
-			return code
-		}
-		logs.Warn("[Group] 邀请码冲突，重试: code=%s, attempt=%d", code, i+1)
-	}
-	// 极端情况：10 次都冲突，返回最后一次生成的（数据库 unique 约束兜底）
-	return randomCode()
-}
-
 // GetGroupMemberCount 获取群组成员数量
 func GetGroupMemberCount(groupID int64) int {
 	o := orm.NewOrm()
@@ -122,33 +93,6 @@ func GetGroupMemberCount(groupID int64) int {
 		return 0
 	}
 	return int(count)
-}
-
-// GetGroupByInviteCode 通过邀请码查询群组
-func GetGroupByInviteCode(inviteCode string) (*Group, error) {
-	o := orm.NewOrm()
-	group := &Group{}
-	err := o.QueryTable(new(Group)).
-		Filter("invite_code", inviteCode).
-		One(group)
-	if err != nil {
-		if err == orm.ErrNoRows {
-			return nil, nil
-		}
-		logs.Error("[Group] 通过邀请码查询群组失败: error=%v", err)
-		return nil, err
-	}
-	return group, nil
-}
-
-// isAlphanumeric 检查字符串是否只包含字母和数字
-func isAlphanumeric(s string) bool {
-	for _, c := range s {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
-			return false
-		}
-	}
-	return true
 }
 
 // ==========================================
@@ -169,9 +113,6 @@ func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate
 		OwnerID:     ownerID,
 		MaxMembers:  GroupMaxMembers,
 		IsPrivate:   isPrivate,
-		// groups.invite_code 上有唯一索引，MySQL 下空字符串会触发重复键冲突。
-		// 统一生成唯一邀请码，避免公开群写入空字符串导致创建失败。
-		InviteCode: generateInviteCode(),
 	}
 
 	// 群 + 群主成员两次写入用事务包裹：群主成员插入失败则整体回滚，避免留下孤儿群
@@ -202,16 +143,6 @@ func CreateGroup(ownerID int64, groupName, description, avatar string, isPrivate
 
 	logs.Info("[Group] 群组已创建: id=%d, name=%s, owner=%d", group.ID, groupName, ownerID)
 	return group, nil
-}
-
-// IsGroupPubliclyJoinable 是否允许不带邀请码、通过 group_id 直接加入。
-// 仅公开群（is_private=false）允许；私有群必须凭邀请码加入。群组不存在返回错误。
-func IsGroupPubliclyJoinable(groupID int64) (bool, error) {
-	group, err := GetGroupByID(groupID)
-	if err != nil {
-		return false, err
-	}
-	return !group.IsPrivate, nil
 }
 
 // GetGroupByID 根据 ID 获取群组
@@ -296,7 +227,7 @@ func GetUserGroups(userID int64) ([]*Group, error) {
 
 	var groups []*Group
 	_, err := o.Raw("SELECT g.id, g.group_name, g.description, g.avatar, g.owner_id, "+
-		"g.max_members, g.is_private, g.invite_code, g.settings, g.created_at, g.updated_at "+
+		"g.max_members, g.is_private, g.settings, g.created_at, g.updated_at "+
 		"FROM `groups` g "+
 		"JOIN group_members gm ON g.id = gm.group_id "+
 		"WHERE gm.user_id = ? AND gm.is_banned = false "+
