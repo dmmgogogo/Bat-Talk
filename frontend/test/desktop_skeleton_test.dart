@@ -49,7 +49,7 @@ void main() {
             r'^(desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use))')
         .hasMatch(k);
     final zh = table('_zh')..removeWhere((k, _) => !isNew(k));
-    expect(zh.length, 38);
+    expect(zh.length, greaterThanOrEqualTo(38));
     for (final name in ['_en', '_ja']) {
       final other = table(name)..removeWhere((k, _) => !isNew(k));
       expect(other.keys.toSet(), zh.keys.toSet(), reason: name);

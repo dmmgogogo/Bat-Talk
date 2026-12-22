@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
@@ -11,7 +12,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
+/// 打开 box 是真实的文件读写，轮询到应用显示出来为止。
+Future<void> waitForApp(WidgetTester tester) async {
+  for (var i = 0; i < 1500; i++) {
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    if (find.byType(SecureChatApp).evaluate().isNotEmpty) return;
+  }
+}
+
 void main() {
+  testWidgets('桌面分支在后续任务填写之前也能启动', (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('launch_desktop')))!;
+    Hive.init(dir.path);
+    DesktopLayout.debugOverride = true;
+    addTearDown(() async {
+      DesktopLayout.debugOverride = null;
+      await Hive.close();
+      await dir.delete(recursive: true);
+    });
+    await tester.runAsync(launchApp);
+    await waitForApp(tester);
+    expect(find.byType(SecureChatApp), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  });
+
   testWidgets('取不到主钥：显示错误页，不打开任何 box；重试成功后进入应用', (tester) async {
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('launch_app')))!;
@@ -43,18 +72,9 @@ void main() {
     expect(dir.listSync(), isEmpty);
 
     ready = true;
-    await tester.runAsync(() async {
-      await tester.tap(find.byType(FilledButton));
-      for (var i = 0; i < 100; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        if (Hive.isBoxOpen(AppConfig.keysBox) &&
-            Hive.isBoxOpen(AppConfig.sessionsBox)) {
-          break;
-        }
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
-    await tester.pump();
+    // 在 runAsync 里点，后续的文件读写才不会落进假时钟
+    await tester.runAsync(() => tester.tap(find.byType(FilledButton)));
+    await waitForApp(tester);
     expect(find.byType(SecureChatApp), findsOneWidget);
     expect(find.byType(LocalStoreErrorScreen), findsNothing);
     await tester.pumpWidget(const SizedBox());
