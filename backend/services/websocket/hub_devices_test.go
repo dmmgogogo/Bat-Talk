@@ -306,3 +306,25 @@ func TestRequeueToReplacingClient(t *testing.T) {
 		t.Fatalf("应转给新连接, got %v, 队列 %d", got, q.Count(user))
 	}
 }
+
+// 复核会查库，不能堵住 Hub 主循环；失效的断开，有效的保留。
+func TestSessionRecheck_OutsideRunLoop(t *testing.T) {
+	const user = int64(990302)
+	h := startTestHub(t, nil)
+	release := make(chan struct{})
+	slow := newTestClient(t, h, user, testDeviceID(1))
+	slow.SetSessionCheck(func() bool { <-release; return false })
+	h.Register <- slow
+	valid := newTestClient(t, h, user, testDeviceID(2))
+	valid.SetSessionCheck(func() bool { return true })
+	h.Register <- valid
+	waitFor(t, "复核没返回时另一台仍能登记", func() bool { return slices.Contains(h.snapshotDevices(user), valid) })
+	if !slow.isOpen() {
+		t.Error("复核没有结果前不应断开")
+	}
+	close(release)
+	waitFor(t, "失效的连接断开", slow.IsClosed)
+	if !valid.isOpen() {
+		t.Error("有效的连接不应断开")
+	}
+}

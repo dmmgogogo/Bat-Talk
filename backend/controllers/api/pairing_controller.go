@@ -251,7 +251,7 @@ func isCanonicalBase64(s string, min, max int) bool {
 
 // CreateSession 新建配对会话
 // @Title 新建配对会话
-// @Description N 调用。同一设备建新的会作废旧的，每个账号每小时最多 10 次
+// @Description N 调用。同一设备建新的会作废旧的，每个账号每小时最多 60 次
 // @Success 200 {object} dto.CreatePairingSessionResp "成功响应"
 // @Failure 400 {object} map[string]interface{} "旧版客户端（没有设备号）不能调用"
 // @Failure 2105 {object} map[string]interface{} "操作过于频繁"

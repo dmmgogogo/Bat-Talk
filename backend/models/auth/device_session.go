@@ -63,3 +63,32 @@ func RemoveInstallDevice(p RemoveInstallDeviceParams) error {
 		return err
 	})
 }
+
+// IsSessionCurrent 直接查库判断 token 的 token_version 和设备会话是否仍有效，用于 WebSocket 登记之后的复核。
+// 不能走缓存：变更后删掉的缓存可能被并发请求写回旧值，复核就看不到刚提交的变更。
+// 用户或设备行不存在算失效；查询出错返回 error，由调用方决定。
+func IsSessionCurrent(userID int64, tokenVersion int, deviceID string, deviceVersion int) (bool, error) {
+	o := orm.NewOrm()
+	var currentTV int
+	err := o.Raw("SELECT token_version FROM users WHERE id = ?", userID).QueryRow(&currentTV)
+	if err == orm.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if currentTV != tokenVersion {
+		return false, nil
+	}
+	if deviceID == utils.DefaultDeviceID {
+		return true, nil
+	}
+	device, err := getInstallDevice(o, userID, deviceID)
+	if err == ErrDeviceNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return device.SessionVersion == deviceVersion, nil
+}

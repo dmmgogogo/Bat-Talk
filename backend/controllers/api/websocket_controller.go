@@ -8,6 +8,7 @@ import (
 	"github.com/beego/beego/v2/server/web"
 	"github.com/gorilla/websocket"
 
+	"secure-chat/models/auth"
 	ws "secure-chat/services/websocket"
 	"secure-chat/utils"
 )
@@ -91,6 +92,7 @@ func (c *WebSocketController) Connect() {
 	// 5. 创建客户端
 	client := ws.NewClient(hub, conn, claims.UserID, claims.DeviceID)
 	client.SetCallCapable(c.GetString("call") != "0")
+	client.SetSessionCheck(newSessionCheck(claims))
 
 	// 6. 注册客户端
 	hub.Register <- client
@@ -104,6 +106,23 @@ func (c *WebSocketController) Connect() {
 
 	// 8. 阻止 Beego 尝试渲染响应（WebSocket 连接已接管）
 	c.StopRun()
+}
+
+// isSessionCurrent 测试缝，用途同 getUserTokenVersion
+var isSessionCurrent = auth.IsSessionCurrent
+
+// newSessionCheck 连接登记到 Hub 之后的会话复核，见 Client.SetSessionCheck。
+// 查询出错时放行，与 ValidateTokenFully 一致。
+func newSessionCheck(claims *utils.Claims) func() bool {
+	check := isSessionCurrent
+	return func() bool {
+		valid, err := check(claims.UserID, claims.TokenVersion, claims.DeviceID, claims.DeviceVersion)
+		if err != nil {
+			logs.Warn("[WebSocket] 复核会话失败，保守放行: user=%d, error=%v", claims.UserID, err)
+			return true
+		}
+		return valid
+	}
 }
 
 func (c *WebSocketController) writeHTTPError(status int, body string) {

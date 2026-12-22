@@ -174,6 +174,11 @@ func (h *Hub) removeClient(client *Client) (removed bool, lastDevice bool) {
 func (h *Hub) registerClient(client *Client) {
 	replaced := h.addClient(client)
 
+	// 必须在 addClient 之后：此前提交的变更由这次复核发现，此后的由 DisconnectUser、DisconnectDevice 断开
+	if client.sessionValid != nil {
+		utils.SafeGo("Client.recheckSession", client.recheckSession)
+	}
+
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
 		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
 

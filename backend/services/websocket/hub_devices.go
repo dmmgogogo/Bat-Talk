@@ -1,16 +1,12 @@
 package websocket
 
 import (
-	"errors"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
 )
 
 // 按设备收发的三个 Hub 方法，规格见 docs/multi-device-implementation.md 2.3、3.2、3.4。
-
-// ErrHubNotImplemented 三个方法都已实现，不再返回它。并行任务可能还引用着，合并完成后删除。
-var ErrHubNotImplemented = errors.New("websocket hub: 方法尚未实现")
 
 // 多设备新增的消息类型
 const (

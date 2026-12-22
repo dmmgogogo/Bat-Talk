@@ -21,7 +21,8 @@ type Client struct {
 	userID   int64
 	deviceID string
 
-	callCapable bool // 是否支持通话，注册之后不再改
+	callCapable  bool        // 是否支持通话，注册之后不再改
+	sessionValid func() bool // 登记后复核会话是否仍有效，nil 表示不复核，注册之后不再改
 
 	// 连接信息
 	connectedAt  time.Time
@@ -54,6 +55,23 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID int64, deviceID string) *C
 // SetCallCapable 设置这条连接是否支持通话，默认支持。必须在注册到 Hub 之前调用。
 func (c *Client) SetCallCapable(capable bool) {
 	c.callCapable = capable
+}
+
+// SetSessionCheck 设置登记到 Hub 之后的会话复核，返回 false 就断开。必须在注册到 Hub 之前调用。
+//
+// 移除设备、改密码、重置身份都是先提交变更，再断开连接表里已有的连接。握手时通过了校验、
+// 断开时却还没登记的连接会漏掉，所以登记之后要再查一次，而且必须读到已提交的新值，不能用缓存。
+func (c *Client) SetSessionCheck(valid func() bool) {
+	c.sessionValid = valid
+}
+
+// recheckSession 会查库，不能在 Hub 的 Run 协程里或持锁时调用
+func (c *Client) recheckSession() {
+	if c.sessionValid() {
+		return
+	}
+	logs.Warn("[WebSocket] 登记后发现会话已失效，断开: user=%d, device=%s", c.userID, c.deviceID)
+	c.Close()
 }
 
 // ReadPump 读取客户端消息（泵）

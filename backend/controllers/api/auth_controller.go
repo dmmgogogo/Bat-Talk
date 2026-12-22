@@ -606,8 +606,17 @@ func (c *AuthController) Logout() {
 	utils.RevokeSessionTokens(accessToken, req.RefreshToken)
 
 	for _, d := range devices {
-		if err := auth.DeactivateInstallDevice(d.UserID, d.DeviceID); err != nil {
+		deactivated, err := auth.DeactivateInstallDevice(d.UserID, d.DeviceID, d.DeviceVersion)
+		if err != nil {
 			logs.Error("[Logout] 停用设备失败，该设备可能继续收到推送: userID=%d error=%v", d.UserID, err)
+		}
+		// WebSocket 只在握手时校验 token，要主动断开。没有停用说明设备已经重新登录，
+		// 而断开是按设备号的，不能把新会话的连接断掉
+		if !deactivated {
+			continue
+		}
+		if _, err := disconnectDevice(d.UserID, d.DeviceID); err != nil {
+			logs.Warn("[Logout] 断开连接失败: userID=%d error=%v", d.UserID, err)
 		}
 	}
 
@@ -630,7 +639,7 @@ func logoutDevices(tokens ...string) []*utils.Claims {
 			continue
 		}
 		if !slices.ContainsFunc(devices, func(d *utils.Claims) bool {
-			return d.UserID == claims.UserID && d.DeviceID == claims.DeviceID
+			return d.UserID == claims.UserID && d.DeviceID == claims.DeviceID && d.DeviceVersion == claims.DeviceVersion
 		}) {
 			devices = append(devices, claims)
 		}
@@ -1263,6 +1272,13 @@ func (c *AuthController) DeleteAccount() {
 		logs.Error("[DeleteAccount] Failed to delete account for user %d: %v", userID, err)
 		c.Error(conf.SERVER_ERROR, "删除账号失败")
 		return
+	}
+
+	// token 已随注销作废，但已建立的 WebSocket 不会复检，必须主动断开，原因见 SetPassword
+	if hub := websocket.GetHub(); hub != nil {
+		hub.DisconnectUser(userID)
+	} else {
+		logs.Warn("[DeleteAccount] WebSocket Hub 未初始化，跳过断开旧连接: userID=%d", userID)
 	}
 
 	logs.Info("[DeleteAccount] User %d account deleted successfully", userID)

@@ -1079,6 +1079,13 @@ func (c *GroupController) UpdateMemberRole() {
 		return
 	}
 
+	// 目标是群主时拒绝，包括群主改自己：降级后群里没有群主，
+	// 群主密钥包裹「只能群主自己写」的检查也就失效了
+	if social.IsGroupOwner(req.GroupID, req.UserID) {
+		c.Error(conf.FORBIDDEN, "不能修改群主的角色")
+		return
+	}
+
 	// 更新成员角色
 	err := social.UpdateMemberRole(req.GroupID, req.UserID, role)
 	if err != nil {

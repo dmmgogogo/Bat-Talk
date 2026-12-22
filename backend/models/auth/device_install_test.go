@@ -194,10 +194,21 @@ func TestLegacyAndInstallRowsDoNotInterfere(t *testing.T) {
 	// 停用一台新版设备并作废它的会话，另一台不受影响
 	// Redis 连不上时缓存删不掉，不能算停用失败
 	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{"127.0.0.1:1"}, PoolSize: 1})
-	if err := DeactivateInstallDevice(100, installA); err != nil {
-		t.Fatal(err)
+	if ok, err := DeactivateInstallDevice(100, installA, 0); err != nil || !ok {
+		t.Fatalf("got %v %v", ok, err)
 	}
-	if d := readInstall(t, o, 100, installA); d.IsActive || d.PushToken != "" || d.SessionVersion != 1 {
+	// 重新登录后（dv 已是 1），拿旧 dv 的重复登出不能再停用
+	mustUpsert(t, 100, installA, "", "ios")
+	if ok, err := DeactivateInstallDevice(100, installA, 0); err != nil || ok {
+		t.Fatalf("旧 dv 不应停用, got %v %v", ok, err)
+	}
+	if d := readInstall(t, o, 100, installA); !d.IsActive || d.SessionVersion != 1 {
+		t.Fatalf("重新登录后的会话不应受影响, got %+v", d)
+	}
+	if ok, err := DeactivateInstallDevice(100, installA, 1); err != nil || !ok {
+		t.Fatalf("got %v %v", ok, err)
+	}
+	if d := readInstall(t, o, 100, installA); d.IsActive || d.PushToken != "" || d.SessionVersion != 2 {
 		t.Fatalf("got %+v", d)
 	}
 	if d := readInstall(t, o, 100, installB); !d.IsActive || d.PushToken != "tk-b" || d.SessionVersion != 0 {

@@ -2,13 +2,12 @@ package conf
 
 // 标准 HTTP 错误码
 const (
-	SUCCESS         int64 = 200 // 成功
-	PARAMS_ERROR    int64 = 400 // 参数错误
-	UNAUTHORIZED    int64 = 401 // 未授权
-	FORBIDDEN       int64 = 403 // 禁止访问
-	NOT_FOUND       int64 = 404 // 未找到
-	SERVER_ERROR    int64 = 500 // 服务器错误
-	NOT_IMPLEMENTED int64 = 501 // 接口尚未实现
+	SUCCESS      int64 = 200 // 成功
+	PARAMS_ERROR int64 = 400 // 参数错误
+	UNAUTHORIZED int64 = 401 // 未授权
+	FORBIDDEN    int64 = 403 // 禁止访问
+	NOT_FOUND    int64 = 404 // 未找到
+	SERVER_ERROR int64 = 500 // 服务器错误
 )
 
 // 业务错误码 (2000+)

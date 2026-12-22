@@ -118,8 +118,10 @@
 
 - 改密码：`token_version` 自增，全部设备下线，行为不变。其他设备重新登录时，设备行的 `identity_fp` 还在，直接拿到正式 token。
 - 重置身份：批一规格不变。其他设备重新登录后 `identity_fp` 不等于新指纹，拿到待授权 token；本机旧钥过不了挑战，进入批一 1.2 的说明页。
-- 登出（`/auth/logout`）：一律作废请求带来的一对 token。只有 token 是正式的、设备号不是 `default-device` 时，才同时停用这台设备的行（`is_active` 置 0）。待授权 token 和 `default-device` token 的登出不动设备行——1.4、1.5 里换证后作废旧 token 走的就是这条，不能把刚建好的设备行停掉。旧版客户端仍然自己调停用接口。
+- 登出（`/auth/logout`）：一律作废请求带来的一对 token。只有 token 是正式的、设备号不是 `default-device` 时，才同时停用这台设备的行（`is_active` 置 0，`session_version` 自增）并断开这台设备的连接；更新带条件 `session_version` 等于 token 的 `dv`，没有改到行就不断开，迟到的重复登出因此不会影响重新登录的会话。待授权 token 和 `default-device` token 的登出不动设备行——1.4、1.5 里换证后作废旧 token 走的就是这条，不能把刚建好的设备行停掉。旧版客户端仍然自己调停用接口。
 - 去掉每用户 5 个连接的上限（用户已确认不限设备数量）：删除 `MaxConnPerUser` 的判断和 `removeOldestDevice`。同一设备号重连仍然替换旧连接。
+- 注销账号：`token_version` 自增，提交后断开该用户的全部连接。
+- 连接登记到 Hub 之后再校验一次 `token_version` 和设备会话，直接查库、不走缓存，失效就断开。移除、改密码、重置身份、登出、注销都是先提交再断开已登记的连接，握手通过但还没登记的连接靠这一步发现。查库在单独的协程里做，不占用 Hub 主循环。
 - `last_seen_at` 改为只更新当前设备号那一行；`default-device` 的连接沿用旧行为。
 
 ## 2. 设备表
@@ -349,6 +351,7 @@ CREATE TABLE IF NOT EXISTS sync_events (
 
 - 响应：`{saved: [uid], rejected: [{user_id, reason}]}`。全部被拒才返回 `GROUP_KEY_FORBIDDEN`。
 - 保存成功的条目里，目标是分发者自己时，给他的其他设备发 `self_sync`（`kind=group_key`）。
+- `UpdateMemberRole` 的目标是群主时拒绝，包括群主改自己。否则群里没有群主，上面第 1 项检查失效。
 - 批一的重置身份事务里，删掉该用户在 `group_encrypted_keys` 里 `user_id` 等于自己的全部行。这些包裹是包给旧钥的，新钥解不开；删掉后他重新出现在各群的「待确认成员」里。
 - 群主在一台没有群密钥的手机上重置身份后，拿不回自己群的密钥，这些群对他不可读（已定：接受，与「重置后不找回历史」一致，不加机制；批四的群密钥更换上线后可以换一把新钥继续用）。界面在重置确认里写明「你创建的群将无法再读写」。
 

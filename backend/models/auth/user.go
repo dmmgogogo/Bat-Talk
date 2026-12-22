@@ -420,10 +420,10 @@ func SoftDeleteUser(userID int64) error {
 	}
 
 	now := time.Now()
-	ts := now.Unix()
 
 	// 匿名化个人数据
-	user.PhoneNumber = fmt.Sprintf("deleted_%d_%d", userID, ts)
+	// phone_number 只有 20 个字符，不能再拼时间戳：超长会让整条更新失败，账号注销不了。用户 ID 已经保证唯一
+	user.PhoneNumber = fmt.Sprintf("deleted_%d", userID)
 	user.Username = fmt.Sprintf("deleted_user_%d", userID)
 	user.Nickname = ""
 	user.EmojiStatus = ""
@@ -1129,19 +1129,23 @@ func DeactivateDevice(userID int64, deviceType string) error {
 // DeactivateInstallDevice 停用新版设备（按 user_id + install_id 定位），并清掉 push_token。
 // 同一条更新里 session_version 加一：停用的行不出现在登录设备列表里，它的 token 必须同时全部失效，
 // 否则设备能从列表里隐身却继续登录。重新登录时会按新的 session_version 签发 token。
-func DeactivateInstallDevice(userID int64, installID string) error {
+//
+// 只在 session_version 仍等于 deviceVersion（登出那个 token 的 dv）时才改，返回是否真的停用了。
+// 同一对 token 的两次登出可能都先通过校验，迟到的那次不能停用期间重新登录的会话。
+func DeactivateInstallDevice(userID int64, installID string, deviceVersion int) (bool, error) {
 	params := deactivateDeviceParams(time.Now())
 	params["session_version"] = orm.ColValue(orm.ColAdd, 1)
-	_, err := orm.NewOrm().QueryTable(new(Device).TableName()).
+	affected, err := orm.NewOrm().QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
 		Filter("install_id", installID).
+		Filter("session_version", deviceVersion).
 		Update(params)
-	if err != nil {
-		return err
+	if err != nil || affected == 0 {
+		return false, err
 	}
 	// 删除失败时函数内已告警，不算停用失败：库里已经改好，旧 token 最多再有效一个缓存 TTL
 	_ = InvalidateDeviceSessionCache(userID, installID)
-	return nil
+	return true, nil
 }
 
 // UpdateUserLastActiveAt 更新用户最后活跃时间（写入 last_login_at 字段）

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -137,7 +138,7 @@ func setupSyncTest(t *testing.T) *syncTestEnv {
 			t.Errorf("self_sync 只能带 id: %+v", msg)
 		}
 		e.calls <- selfSyncCall{userID, except, msg.Metadata}
-		return 0, websocket.ErrHubNotImplemented // 发送失败不能影响主流程
+		return 0, errors.New("test: 发送失败") // 发送失败不能影响主流程
 	}
 	t.Cleanup(func() { syncevent.Now, sendToUserExcept = originalNow, originalSend })
 
@@ -697,6 +698,13 @@ func TestUpdateMemberRole_OnlyAdminOrMember(t *testing.T) {
 			t.Errorf("role=%q: code got %d, 角色 got %s", tc.role, r.Code, got)
 		}
 	}
+	// 群主不能把自己降级
+	for _, role := range []string{"admin", "member"} {
+		r := e.call(t, syncAlice, "POST", "/groups/update-role", map[string]interface{}{"group_id": syncGroup, "user_id": syncAlice, "role": role})
+		if got := e.dump(t, fmt.Sprintf(`SELECT role FROM group_members WHERE user_id = %d`, syncAlice)); r.Code != conf.FORBIDDEN || got != "owner" {
+			t.Errorf("群主改自己为 %s: code got %d, 角色 got %s", role, r.Code, got)
+		}
+	}
 }
 
 func TestMarkGroupMessageAsRead_MembersOnly(t *testing.T) {
@@ -714,4 +722,6 @@ func TestMarkGroupMessageAsRead_MembersOnly(t *testing.T) {
 	if r := e.call(t, syncBob, "POST", "/groups/messages/mark-read", body); r.Code != conf.SUCCESS {
 		t.Errorf("成员: code got %d", r.Code)
 	}
+	// 通知在后台协程里发，要等它发完再结束，否则它会和测试缝的还原竞争
+	e.expectSelfSync(t, map[int64]selfSyncCall{syncBob: {syncBob, syncDevice, map[string]interface{}{"kind": "events"}}})
 }

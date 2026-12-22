@@ -325,9 +325,10 @@ func TestPairing_OnlyTheRightCaller(t *testing.T) {
 	if r := b5Call(h, "POST", "/pairing/sessions", legacy, nil); r.Code != conf.PARAMS_ERROR {
 		t.Errorf("default-device 建会话: code got %d", r.Code)
 	}
-	// 会话号不合法不进 Redis
+	// 会话号不合法不进 Redis。待授权 token 更早就被挡下：路径白名单只认 32 位十六进制的会话号
 	p.id = "*"
-	p.want("get", p.n, conf.PAIRING_NOT_FOUND)
+	p.want("get", b5Token(t, b5User, b5NewDevice, false), conf.PAIRING_NOT_FOUND)
+	p.want("get", p.n, conf.DEVICE_NOT_AUTHORIZED)
 }
 
 func TestPairing_Expiry(t *testing.T) {
