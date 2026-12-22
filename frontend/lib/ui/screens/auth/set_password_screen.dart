@@ -100,7 +100,8 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       showSnackBar(context, _text.t('set_password_success'));
 
       if (widget.isForced) {
-        Navigator.of(context).pushReplacementNamed('/home');
+        Navigator.of(context, rootNavigator: true)
+            .pushReplacementNamed('/home');
       } else {
         Navigator.of(context).pop();
       }
@@ -131,7 +132,8 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
     await _authService.logout();
     if (!mounted) return;
     ref.read(currentUserProvider.notifier).state = null;
-    Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+    Navigator.of(context, rootNavigator: true)
+        .pushNamedAndRemoveUntil('/login', (route) => false);
   }
 
   @override
