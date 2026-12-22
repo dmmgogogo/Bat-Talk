@@ -115,12 +115,38 @@ class DeviceIdentity {
     return null;
   }
 
-  static String get deviceName => switch (deviceType) {
-        'ios' => 'iPhone',
-        'macos' => 'Mac',
-        'windows' => 'Windows',
-        _ => 'Android',
-      };
+  /// 上报的设备名：平台名加系统版本或机型，好区分两台同类设备。
+  /// 不用用户给设备起的名字，里面常有真实姓名。
+  static final String deviceName = _deviceName();
+
+  static String _deviceName() {
+    // 测试指定了类型时，读到的是测试机的信息
+    if (debugDeviceType != null || kIsWeb) return describeDevice(deviceType);
+    String detail = '';
+    try {
+      detail = Platform.isAndroid
+          ? Process.runSync('/system/bin/getprop', ['ro.product.model'])
+              .stdout
+              .toString()
+          : Platform.operatingSystemVersion;
+    } catch (e) {
+      createLogger().w('读不到机型或系统版本: ${e.runtimeType}');
+    }
+    return describeDevice(deviceType, detail);
+  }
+
+  /// [detail] 在 Android 上是机型，其余平台是系统版本的原文，认不出就不带。
+  @visibleForTesting
+  static String describeDevice(String? type, [String detail = '']) {
+    final version = RegExp(r'\d+(\.\d+)*').stringMatch(detail);
+    final model = detail.trim();
+    return switch (type) {
+      'ios' => version == null ? 'iPhone' : 'iPhone (iOS $version)',
+      'macos' => version == null ? 'Mac' : 'Mac (macOS $version)',
+      'windows' => 'Windows',
+      _ => model.isEmpty || model.length > 40 ? 'Android' : 'Android ($model)',
+    };
+  }
 
   /// 登录、注册、`/auth/device-session` 请求里的设备字段。不支持多端的平台为空。
   static Future<Map<String, String>> requestFields() async {

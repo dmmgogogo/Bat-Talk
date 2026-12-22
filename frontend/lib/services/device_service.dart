@@ -3,6 +3,45 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import 'api_service.dart';
 
+/// 登录设备列表里的一项（规格 2.3）。
+class LoginDevice {
+  /// 旧版设备为空串。
+  final String deviceId;
+
+  /// 由那台设备自报，显示前要去掉控制字符。
+  final String name;
+  final String type;
+  final bool isCurrent;
+  final bool isOnline;
+
+  /// 旧版客户端，不能单独下线。
+  final bool isLegacy;
+  final bool authorized;
+  final DateTime? lastSeenAt;
+
+  const LoginDevice({
+    required this.deviceId,
+    required this.name,
+    required this.type,
+    required this.isCurrent,
+    required this.isOnline,
+    required this.isLegacy,
+    required this.authorized,
+    this.lastSeenAt,
+  });
+
+  factory LoginDevice.fromJson(Map<String, dynamic> json) => LoginDevice(
+        deviceId: json['device_id'] as String? ?? '',
+        name: json['device_name'] as String? ?? '',
+        type: json['device_type'] as String? ?? '',
+        isCurrent: json['is_current'] == true,
+        isOnline: json['is_online'] == true,
+        isLegacy: json['is_legacy'] == true,
+        authorized: json['authorized'] == true,
+        lastSeenAt: DateTime.tryParse(json['last_seen_at'] as String? ?? ''),
+      );
+}
+
 /// 设备管理服务
 class DeviceService {
   final ApiService _apiService = ApiService();
@@ -94,6 +133,25 @@ class DeviceService {
       }
     } on DioException catch (e) {
       _logger.e('获取设备列表失败', error: e);
+      throw Exception(_handleError(e));
+    }
+  }
+
+  /// 登录设备列表。
+  Future<List<LoginDevice>> getLoginDevices() async =>
+      (await getUserDevices()).map(LoginDevice.fromJson).toList();
+
+  /// 单独下线一台设备。不能是本机或旧版设备。失败抛异常。
+  Future<void> removeDevice(String deviceId) async {
+    try {
+      final response = await _apiService
+          .post('/devices/remove', data: {'device_id': deviceId});
+      if (response.data['code'] != 200) {
+        throw Exception(response.data['msg'] ?? '下线失败');
+      }
+      _logger.i('设备已下线');
+    } on DioException catch (e) {
+      _logger.e('下线设备失败', error: e);
       throw Exception(_handleError(e));
     }
   }
