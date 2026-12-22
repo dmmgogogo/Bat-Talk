@@ -7,6 +7,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/app_config.dart';
+import '../platform/desktop_caps.dart';
 import 'device_identity.dart';
 
 /// WebSocket 消息类型（与后端一致）
@@ -51,6 +52,9 @@ class WsMessageType {
 
   /// 来电已在其他设备处理或已超时，metadata.reason 为 answered、rejected 或 timeout。
   static const String callHandledElsewhere = 'call_handled_elsewhere';
+
+  /// 以上通话信令的类型都以此开头
+  static const String callPrefix = 'call_';
 }
 
 /// 写日志用：握手失败的异常文本里带完整的连接地址，去掉其中的 token。
@@ -255,7 +259,8 @@ class WebSocketService {
       token = AuthSession.token;
 
       // 设备号由服务器从 token 里取。call=1 表示这台设备能接电话
-      final url = '$_wsUrl?token=$token&call=1';
+      final url =
+          '$_wsUrl?token=$token&call=${DesktopCaps.calls ? 1 : 0}';
 
       _logger.i('WebSocket: 正在连接 $_wsUrl');
       _logger.i('当前环境: ${AppConfig.environmentName}');
@@ -377,6 +382,7 @@ class WebSocketService {
     String? ciphertext,
     Map<String, dynamic>? metadata,
   }) {
+    if (!DesktopCaps.calls) return;
     final msg = WsMessage(
       type: type,
       toUserId: toUserId,
@@ -430,6 +436,11 @@ class WebSocketService {
           _logger.e('WebSocket: 服务器错误 ${msg.error}');
           break;
         default:
+          // 不支持通话的平台忽略通话信令，也不回应：由同账号的手机处理
+          if (!DesktopCaps.calls &&
+              msg.type.startsWith(WsMessageType.callPrefix)) {
+            break;
+          }
           // 重放的在这里丢弃，不能等到各页面：每个页面都要收到第一条
           if (_isRepeatedPush(msg)) {
             _logger.w('WebSocket: 丢弃重复的推送 ${msg.messageKey}');

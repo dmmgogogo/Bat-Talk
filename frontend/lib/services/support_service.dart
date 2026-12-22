@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
+import '../platform/desktop_caps.dart';
 import 'api_service.dart';
 
 class SupportPurchaseException implements Exception {
@@ -16,7 +17,12 @@ class SupportPurchaseException implements Exception {
 }
 
 class SupportService {
-  final InAppPurchase _iap = InAppPurchase.instance;
+  SupportService() {
+    // 取 instance 就会连接商店，不支持内购的平台不能碰
+    if (DesktopCaps.iap) _iap = InAppPurchase.instance;
+  }
+
+  late final InAppPurchase _iap;
   final ApiService _apiService = ApiService();
 
   static const Map<String, double> _iosProductAmount = {
@@ -34,6 +40,12 @@ class SupportService {
     required double amount,
     void Function(String message)? onDebugEvent,
   }) async {
+    if (!DesktopCaps.iap) {
+      throw const SupportPurchaseException(
+        'availability',
+        'In-app purchase is not supported on this platform',
+      );
+    }
     final watch = Stopwatch()..start();
 
     void logStep(String message) {

@@ -64,7 +64,8 @@ class _IdentityMismatchScreenState
     if (navigator.canPop()) {
       navigator.pop();
     } else {
-      navigator.pushReplacementNamed('/home');
+      Navigator.of(context, rootNavigator: true)
+          .pushReplacementNamed('/home');
     }
   }
 
