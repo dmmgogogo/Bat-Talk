@@ -23,9 +23,9 @@ import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/identity_mismatch_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
-import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
-import 'package:bat_talk/ui/screens/groups/groups_screen.dart';
+import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
+import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -940,26 +940,31 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('群列表顶栏只有建群按钮，靠右对齐：两套皮肤，手机和桌面', (tester) async {
+    testWidgets('聊天页右上角「+」：添加好友、创建群组，靠右对齐：两套皮肤，手机和桌面',
+        (tester) async {
       await tester.runAsync(prepare);
       addTearDown(() => DesktopLayout.debugOverride = null);
       for (final theme in [
         AppSkin.classicBlueTheme(),
-        AppSkin.sonarDarkTheme()
+        AppSkin.modernBusinessLightTheme()
       ]) {
         for (final desktop in [false, true]) {
           DesktopLayout.debugOverride = desktop;
-          await show(tester, const GroupsScreen(), theme: theme, width: 320);
+          await show(tester, const ConversationsTab(),
+              theme: theme, width: 320);
           expect(tester.takeException(), isNull);
           expect(find.text('G'), findsWidgets);
-          expect(find.byIcon(Icons.add_link_rounded), findsNothing);
-          final create = find.widgetWithIcon(IconButton, Icons.group_add);
-          expect(create, findsOneWidget);
-          final title = tester.getRect(find.text(t.t('groups_title')));
-          final button = tester.getRect(create);
+          final title = tester.getRect(find.text(t.t('tab_chats')));
+          final button = tester.getRect(find.byType(PopupMenuButton<int>));
           expect(button.right, inInclusiveRange(290, 320));
           expect(button.left, greaterThanOrEqualTo(title.right));
           expect((button.center.dy - title.center.dy).abs(), lessThan(2));
+          await tester.tap(find.byIcon(Icons.add));
+          await settle(tester);
+          expect(find.text(t.t('friends_add')), findsOneWidget);
+          await tester.tap(find.text(t.t('groups_create')));
+          await settle(tester);
+          expect(find.byType(CreateGroupScreen), findsOneWidget);
           await close(tester);
         }
       }
