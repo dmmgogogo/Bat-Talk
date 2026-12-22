@@ -138,6 +138,8 @@ type RefreshTokenResp struct {
 // 此时只作废 access token，行为与改动前完全一致。
 type LogoutReq struct {
 	RefreshToken string `json:"refresh_token"`
+	// ForgetIdentity 客户端登出时会删掉本机密钥（桌面主动登出）：这台设备重新登录后要重新授权
+	ForgetIdentity bool `json:"forget_identity"`
 }
 
 // ============= 设置/修改密码 =============

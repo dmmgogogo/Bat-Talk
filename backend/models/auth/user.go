@@ -1158,9 +1158,14 @@ func DeactivateDevice(userID int64, deviceType string) error {
 //
 // 只在 session_version 仍等于 deviceVersion（登出那个 token 的 dv）时才改，返回是否真的停用了。
 // 同一对 token 的两次登出可能都先通过校验，迟到的那次不能停用期间重新登录的会话。
-func DeactivateInstallDevice(userID int64, installID string, deviceVersion int) (bool, error) {
+//
+// forgetIdentity 为 true 表示这台设备会删掉本机密钥，同一条更新里清空 identity_fp，重新登录要重新授权。
+func DeactivateInstallDevice(userID int64, installID string, deviceVersion int, forgetIdentity bool) (bool, error) {
 	params := deactivateDeviceParams(time.Now())
 	params["session_version"] = orm.ColValue(orm.ColAdd, 1)
+	if forgetIdentity {
+		params["identity_fp"] = ""
+	}
 	affected, err := orm.NewOrm().QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
 		Filter("install_id", installID).

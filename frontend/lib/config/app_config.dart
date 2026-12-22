@@ -23,6 +23,13 @@ class AppConfig {
   static const String releaseManifestPublicKey =
       'IbiwupCeJq6osTkip1b2fETs4Hd0RqKfyTm0c93zrjU=';
 
+  /// 客户端接受的全部清单公钥，任一把验签通过即可。换钥时先发一版把新公钥加进来，
+  /// 等旧版清零后再停用旧钥。
+  static const List<String> releaseManifestPublicKeys = [
+    releaseManifestPublicKey,
+    // 备用公钥加在这里，它的种子要与主钥分开存放
+  ];
+
   /// iOS 的 TestFlight 公开链接。
   static const String testFlightUrl =
       'https://testflight.apple.com/join/YOURCODE';

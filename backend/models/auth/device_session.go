@@ -35,6 +35,7 @@ type RemoveInstallDeviceParams struct {
 }
 
 // RemoveInstallDevice 单独下线一台新版设备：session_version 加一作废它的 token，同时停用并清掉推送 token。
+// identity_fp 一并清空：重新登录只能拿到待授权 token，要重新证明持有身份私钥。
 // 目标不存在返回 ErrDeviceNotFound；调用方自己的 token 已失效返回 ErrTokenVersionChanged。
 // 成功后调用方必须先调 InvalidateDeviceSessionCache，再断开该设备的连接。
 func RemoveInstallDevice(p RemoveInstallDeviceParams) error {
@@ -59,6 +60,7 @@ func RemoveInstallDevice(p RemoveInstallDeviceParams) error {
 		}
 		params := deactivateDeviceParams(time.Now())
 		params["session_version"] = target.SessionVersion + 1
+		params["identity_fp"] = ""
 		_, err = tx.QueryTable(new(Device).TableName()).Filter("id", target.ID).Update(params)
 		return err
 	})

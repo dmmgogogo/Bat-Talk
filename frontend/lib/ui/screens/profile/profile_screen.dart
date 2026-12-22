@@ -238,8 +238,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ]),
                       ],
                     ),
-                  ] else
-                    const UpdateTile(),
+                  ] else ...[
+                    const SizedBox(height: 16),
+                    _buildInfoCard(
+                        title: '', children: const [UpdateTile()]),
+                  ],
 
                   // 登出 / 删除账号
                   const SizedBox(height: 24),
@@ -557,7 +560,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             onTap: _openHelpFeedback,
           ),
         ]),
-        // UpdateTile 没有内容时不占位置，不能单独作为一行放进分组，否则多一条分隔线
         if (DesktopCaps.isDesktop) ...[
           const SizedBox(height: 22),
           _sonarSection(text.t('about_title'), [
@@ -570,8 +572,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               const UpdateTile(),
             ]),
           ]),
-        ] else
-          const UpdateTile(),
+        ] else ...[
+          const SizedBox(height: 22),
+          _sonarSection(text.t('about_title'), const [UpdateTile()]),
+        ],
         const SizedBox(height: 28),
         // 退出登录（居中，muted）
         Center(
@@ -1904,7 +1908,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ));
 
     if (confirmed == true && mounted) {
-      await _authService.logout();
+      await _authService.logout(wipeKeys: true);
       if (!mounted) return;
       ref.read(currentUserProvider.notifier).state = null;
       Navigator.of(context, rootNavigator: true)

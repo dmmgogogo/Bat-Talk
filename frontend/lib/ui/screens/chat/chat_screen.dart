@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File, FileSystemException;
+import 'dart:math' show min;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,11 +20,14 @@ import '../../../utils/truncate_preview.dart';
 import '../../../utils/last_seen.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../models/sticker.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/chat_local_state.dart';
+import '../../../services/desktop_bridge.dart';
+import '../../../services/local_content_cleaner.dart';
 import '../../../services/message_id_ledger.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -34,6 +39,9 @@ import '../../../services/message_sound_service.dart';
 import '../../../services/report_service.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
+import '../../desktop/adaptive_sheet.dart';
+import '../../desktop/chat_drop_region.dart';
+import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -67,6 +75,65 @@ String? nonTextPreviewKey(int messageType) => switch (messageType) {
       AppConfig.messageTypeSticker => 'preview_sticker',
       _ => null,
     };
+
+/// 打开图片查看页。桌面盖住整个窗口（根导航），淡入淡出，按 Esc 关闭。
+void openChatImage(BuildContext context,
+    {required AttachmentPayload payload, required String heroTag}) {
+  final viewer = ImageViewerScreen(
+    imageUrl: payload.url,
+    heroTag: heroTag,
+    fileKey: payload.fileKey,
+    fileIv: payload.fileIv,
+  );
+  if (!DesktopLayout.enabled) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => viewer));
+    return;
+  }
+  Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
+    transitionDuration: const Duration(milliseconds: 150),
+    reverseTransitionDuration: const Duration(milliseconds: 150),
+    pageBuilder: (context, _, __) => CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            () {
+          // 正在淡出时再按不能多关一层
+          if (ModalRoute.of(context)?.isCurrent ?? false) {
+            Navigator.pop(context);
+          }
+        },
+      },
+      child: Focus(autofocus: true, child: viewer),
+    ),
+    transitionsBuilder: (_, animation, __, child) =>
+        FadeTransition(opacity: animation, child: child),
+  ));
+}
+
+/// 本次运行里为「在访达中显示」保存过的附件：地址 → 本机路径
+final _revealedAttachments = <String, String>{};
+
+/// 桌面右键菜单的「在访达中显示」：附件存到「下载/Bat Talk」并在访达里选中，
+/// 已经存过而且文件还在就不再存一份。
+Future<void> revealAttachment(AttachmentPayload payload) async {
+  final saved = _revealedAttachments[payload.url];
+  if (saved != null && await File(saved).exists()) {
+    return DesktopBridge.revealInFinder(saved);
+  }
+  final epoch = LocalContentCleaner.epoch;
+  final bytes = await const AttachmentService().download(payload.url,
+      fileKey: payload.fileKey, fileIv: payload.fileIv);
+  // ignore: invalid_use_of_visible_for_testing_member
+  final downloads = await AttachmentService.downloadsDirectory();
+  if (epoch != LocalContentCleaner.epoch) return; // 途中已退出登录
+  if (downloads == null) {
+    throw const FileSystemException('Downloads folder not found');
+  }
+  // ignore: invalid_use_of_visible_for_testing_member
+  final path = await AttachmentService.saveToDownloads(
+      downloads, payload.name, bytes);
+  _revealedAttachments[payload.url] = path;
+  await DesktopBridge.revealInFinder(path);
+}
 
 class ChatScreen extends ConsumerStatefulWidget {
   final int? conversationId; // 可选，如果有则使用
@@ -113,6 +180,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   int _pendingSends = 0;
   bool get _isSending => _pendingSends > 0;
 
+  /// 正在发送的几批本机文件，发完之前不换页
+  int _pendingFiles = 0;
+
   /// 从没有会话的页面发出首条消息后得到的会话 id，见 [_openNewConversation]
   int? _newConversationId;
   bool _isUploading = false;
@@ -125,6 +195,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   StreamSubscription<int>? _pinSubscription;
   StreamSubscription<void>? _connectedSubscription;
   late final _reads = ReadReporter(_markCurrentConversationRead);
+
+  /// 「正在查看」标记现在属于哪一页。换页时新页 initState 先于旧页 dispose，
+  /// 发出第一条消息后换成的新页还是同一个联系人，只比 id 分不出来。
+  static _ChatScreenState? _activeOwner;
   DateTime? _lastResumeSyncAt;
   bool _resumeSyncRunning = false;
   Message? _pinnedMessage;
@@ -140,7 +214,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     super.initState();
     _messageService = ref.read(messageServiceProvider);
     _container = ProviderScope.containerOf(context, listen: false);
-    if (widget.draft.isNotEmpty) _focusNode.requestFocus();
+    if (widget.draft.isNotEmpty || DesktopLayout.enabled) {
+      _focusNode.requestFocus();
+    }
+    DesktopCommands.focusComposer.addListener(_focusComposer);
     _draft.adopt(widget.unsent);
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
@@ -158,6 +235,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         (Object e) => _logger.w('读取置顶和隐藏记录失败: $e'));
 
     // 标记当前正在查看的联系人
+    _activeOwner = this;
     _wsService.activeContactId = widget.contactId;
     _wsService.activeConversationId = widget.conversationId;
     WebSocketService().activeGroupId = null;
@@ -186,9 +264,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           _wsService.onConnected.listen((_) => _reads.schedule());
     }
 
-    // 监听焦点变化：键盘弹出时关闭表情面板
+    // 监听焦点变化：键盘弹出时关闭表情面板。桌面没有软键盘，两者同时在
     _focusNode.addListener(() {
-      if (_focusNode.hasFocus && _showEmojiPicker) {
+      if (_focusNode.hasFocus && _showEmojiPicker && !DesktopLayout.enabled) {
         setState(() => _showEmojiPicker = false);
       }
     });
@@ -197,11 +275,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    // 离开聊天时，清除当前查看的联系人标记
-    _wsService.activeContactId = null;
-    _wsService.activeConversationId = null;
-    const MethodChannel('secure_chat/push')
-        .invokeMethod('setActiveConversation', null);
+    DesktopCommands.focusComposer.removeListener(_focusComposer);
+    // 离开聊天时，清除当前查看的联系人标记。已经换成别的聊天页时不清，那是新页的
+    if (identical(_activeOwner, this)) {
+      _activeOwner = null;
+      _wsService.activeContactId = null;
+      _wsService.activeConversationId = null;
+      const MethodChannel('secure_chat/push')
+          .invokeMethod('setActiveConversation', null);
+    }
     _wsSubscription?.cancel();
     _pinSubscription?.cancel();
     _connectedSubscription?.cancel();
@@ -413,14 +495,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _ => null,
     };
     if (key == null) return false;
-    showSnackBar(context, _text.t(key));
+    if (mounted) showSnackBar(context, _text.t(key));
     return true;
   }
 
   /// 身份钥只读时提示并返回 true。附件要在选择和上传之前就拦下。
   bool _blockedByReadOnly() {
     if (!_signalService.identityReadOnly) return false;
-    showSnackBar(context, _text.t('identity_read_only'));
+    if (mounted) showSnackBar(context, _text.t('identity_read_only'));
     return true;
   }
 
@@ -578,14 +660,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 发送图片消息
-  Future<void> _sendImageMessage(XFile imageFile) async {
-    if (_blockedByContactKey()) return;
+  /// 发送图片消息，返回是否发出去了。排在后面的文件轮到时页面可能已经关了，不能直接用 ref。
+  Future<bool> _sendImageMessage(XFile imageFile) async {
+    if (_blockedByContactKey()) return false;
     final checkAccount = sendingAccountGuard();
-    setState(() {
-      _isUploading = true;
-      _uploadProgress = 0.0;
-    });
+    if (mounted) {
+      setState(() {
+        _isUploading = true;
+        _uploadProgress = 0.0;
+      });
+    }
     try {
       // 1. 加密并上传文件
       final uploadResult = await _messageService.uploadEncryptedFile(
@@ -635,7 +719,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       _handleSentMessage(message, result);
-      _scrollToBottom();
+      if (mounted) _scrollToBottom();
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -644,6 +729,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   Text('${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -654,14 +740,50 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 发送文件消息
-  Future<void> _sendFileMessage(XFile file) async {
-    if (_blockedByContactKey()) return;
+  /// 把本机文件逐个发出去，图片按图片消息，其余按文件消息。拖放和粘贴共用。
+  /// 全部发完才返回；中途离开页面，剩下的照样发。
+  Future<void> sendLocalFiles(List<String> paths) async {
+    final myId = _signalService.currentUserId;
+    if (myId == null || _blockedByContactKey()) return;
     final checkAccount = sendingAccountGuard();
-    setState(() {
-      _isUploading = true;
-      _uploadProgress = 0.0;
-    });
+    final messenger = mounted ? ScaffoldMessenger.of(context) : null;
+    final text = mounted ? _text : null;
+    _pendingFiles++;
+    try {
+      await SendQueue.run('files_${myId}_${widget.contactId}', () async {
+        for (final path in paths) {
+          checkAccount();
+          final file = XFile(path);
+          final isImage = isImageFileName(file.name);
+          final sent = isImage
+              ? await _sendImageMessage(file)
+              : await _sendFileMessage(file);
+          // 页面还在时，发送的方法自己提示
+          if (!sent && !mounted && text != null && messenger!.mounted) {
+            messenger.showSnackBar(SnackBar(
+                content: Text(
+                    '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}')));
+          }
+        }
+      });
+    } on IdentityAccountChangedException {
+      _logger.w('账号已变，剩下的文件不再发送');
+    } finally {
+      _pendingFiles--;
+      _openNewConversation();
+    }
+  }
+
+  /// 发送文件消息，返回是否发出去了
+  Future<bool> _sendFileMessage(XFile file) async {
+    if (_blockedByContactKey()) return false;
+    final checkAccount = sendingAccountGuard();
+    if (mounted) {
+      setState(() {
+        _isUploading = true;
+        _uploadProgress = 0.0;
+      });
+    }
     try {
       // 1. 加密并上传文件
       final uploadResult = await _messageService.uploadEncryptedFile(
@@ -711,7 +833,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
 
       _handleSentMessage(message, result);
-      _scrollToBottom();
+      if (mounted) _scrollToBottom();
+      return true;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -719,6 +842,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               content: Text('${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}')),
         );
       }
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -857,27 +981,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 还有排着的消息就等它们发完，失败的要能放回输入框。
   void _openNewConversation() {
     final conversationId = _newConversationId;
-    if (conversationId == null || _pendingSends > 0 || !mounted) return;
+    if (conversationId == null ||
+        _pendingSends > 0 ||
+        _pendingFiles > 0 ||
+        !mounted) {
+      return;
+    }
     // pushReplacement 替换的是最顶层路由：先关掉本页上方的菜单/对话框，换掉的才是本页。
     // 用户已经返回（退场动画还没放完）就不用换了
     final navigator = Navigator.of(context);
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive) return;
+    // 桌面的弹窗在根导航上，popUntil 关不到：等它关了再换，否则确认了也没有效果
+    if (DesktopLayout.enabled &&
+        !(ModalRoute.of(navigator.context)?.isCurrent ?? true)) {
+      Timer(const Duration(milliseconds: 300), _openNewConversation);
+      return;
+    }
     _newConversationId = null;
     final draft = _messageController.text;
     final unsent = _draft.handOver();
     navigator.popUntil((r) => r == route);
+    final page = ChatScreen(
+      conversationId: conversationId,
+      contactId: widget.contactId,
+      contactName: widget.contactName,
+      contactAvatar: widget.contactAvatar,
+      draft: draft,
+      unsent: unsent,
+    );
     navigator.pushReplacement(
-      MaterialPageRoute(
-        builder: (context) => ChatScreen(
-          conversationId: conversationId,
-          contactId: widget.contactId,
-          contactName: widget.contactName,
-          contactAvatar: widget.contactAvatar,
-          draft: draft,
-          unsent: unsent,
-        ),
-      ),
+      // 桌面直接换，不要转场
+      DesktopLayout.enabled
+          ? PageRouteBuilder(
+              pageBuilder: (_, __, ___) => page,
+              transitionDuration: Duration.zero,
+              reverseTransitionDuration: Duration.zero,
+            )
+          : MaterialPageRoute(builder: (_) => page),
     );
   }
 
@@ -936,92 +1077,101 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         f.userId == widget.contactId && f.status == FriendStatus.blocked);
 
     // 上传中不能再选附件（与原附件按钮上传时禁用一致）
-    VoidCallback attach(VoidCallback pick) => () {
-          Navigator.pop(context);
+    VoidCallback attach(BuildContext sheet, VoidCallback pick) => () {
+          Navigator.pop(sheet);
           if (_isUploading || _blockedByReadOnly()) return;
           pick();
         };
 
-    final options = <Widget>[
-      _AttachmentOption(
-        icon: Icons.camera_alt,
-        label: text.t('take_photo'),
-        color: Colors.blue,
-        onTap: attach(_pickImageFromCamera),
-      ),
-      _AttachmentOption(
-        icon: Icons.photo_library,
-        label: text.t('pick_from_gallery'),
-        color: Colors.green,
-        onTap: attach(_pickImageFromGallery),
-      ),
-      _AttachmentOption(
-        icon: Icons.insert_drive_file,
-        label: text.t('attach_file'),
-        color: Colors.orange,
-        onTap: attach(_pickFile),
-      ),
-      _AttachmentOption(
-        icon: Icons.call,
-        label: text.t('voice_call'),
-        color: Colors.teal,
-        onTap: () {
-          Navigator.pop(context);
-          _startVoiceCall();
-        },
-      ),
-      _AttachmentOption(
-        icon: isBlocked ? Icons.block_outlined : Icons.block,
-        label: isBlocked ? text.t('friends_unblock') : text.t('block_user'),
-        color: Colors.grey,
-        onTap: () {
-          Navigator.pop(context);
-          if (isBlocked) {
-            _handleUnblockUser(text);
-          } else {
-            _handleBlockUser(text);
-          }
-        },
-      ),
-      _AttachmentOption(
-        icon: Icons.flag,
-        label: text.t('report_user'),
-        color: Colors.red,
-        onTap: () {
-          Navigator.pop(context);
-          _showReportDialog(
-            context: context,
-            reportedUserId: widget.contactId,
-            text: text,
-            theme: Theme.of(context),
-          );
-        },
-      ),
-    ];
+    List<Widget> options(BuildContext sheet) => [
+          if (DesktopCaps.camera)
+            _AttachmentOption(
+              icon: Icons.camera_alt,
+              label: text.t('take_photo'),
+              color: Colors.blue,
+              onTap: attach(sheet, _pickImageFromCamera),
+            ),
+          _AttachmentOption(
+            icon: Icons.photo_library,
+            label: text.t('pick_from_gallery'),
+            color: Colors.green,
+            onTap: attach(sheet, _pickImageFromGallery),
+          ),
+          _AttachmentOption(
+            icon: Icons.insert_drive_file,
+            label: text.t('attach_file'),
+            color: Colors.orange,
+            onTap: attach(sheet, _pickFile),
+          ),
+          if (DesktopCaps.calls)
+            _AttachmentOption(
+              icon: Icons.call,
+              label: text.t('voice_call'),
+              color: Colors.teal,
+              onTap: () {
+                Navigator.pop(sheet);
+                _startVoiceCall();
+              },
+            ),
+          _AttachmentOption(
+            icon: isBlocked ? Icons.block_outlined : Icons.block,
+            label: isBlocked ? text.t('friends_unblock') : text.t('block_user'),
+            color: Colors.grey,
+            onTap: () {
+              Navigator.pop(sheet);
+              if (isBlocked) {
+                _handleUnblockUser(text);
+              } else {
+                _handleBlockUser(text);
+              }
+            },
+          ),
+          _AttachmentOption(
+            icon: Icons.flag,
+            label: text.t('report_user'),
+            color: Colors.red,
+            onTap: () {
+              Navigator.pop(sheet);
+              _showReportDialog(
+                context: context,
+                reportedUserId: widget.contactId,
+                text: text,
+                theme: Theme.of(context),
+              );
+            },
+          ),
+        ];
 
     Widget row(List<Widget> items) => Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [for (final w in items) Expanded(child: w)],
         );
+    final perRow = DesktopLayout.enabled ? 4 : 3;
 
     showModalBottomSheet(
       context: context,
+      constraints:
+          DesktopLayout.enabled ? const BoxConstraints(maxWidth: 420) : null,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              row(options.sublist(0, 3)),
-              const SizedBox(height: 20),
-              row(options.sublist(3)),
-            ],
+      builder: (sheet) {
+        final items = options(sheet);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < items.length; i += perRow) ...[
+                  if (i > 0) const SizedBox(height: 20),
+                  row(items.sublist(i, min(i + perRow, items.length))),
+                ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1074,6 +1224,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   // ============= 表情选择器 =============
 
   void _toggleEmojiPicker() {
+    if (DesktopLayout.enabled) {
+      setState(() => _showEmojiPicker = !_showEmojiPicker);
+      _focusNode.requestFocus();
+      return;
+    }
     if (_showEmojiPicker) {
       setState(() => _showEmojiPicker = false);
       _focusNode.requestFocus();
@@ -1100,11 +1255,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  /// 桌面没有软键盘要收，点消息区之后焦点仍在输入框，可以接着打字。
   void _dismissInputUi() {
-    hideKeyboard(_focusNode);
+    if (DesktopLayout.enabled) {
+      _focusNode.requestFocus();
+    } else {
+      hideKeyboard(_focusNode);
+    }
     if (_showEmojiPicker) {
       setState(() => _showEmojiPicker = false);
     }
+  }
+
+  /// 再次点了已经打开的会话：收起盖在上面的下级页，焦点给输入框。
+  void _focusComposer() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context).popUntil((r) => r == route);
+    _focusNode.requestFocus();
   }
 
   // ============= 工具方法 =============
@@ -1136,10 +1304,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!opened && mounted) {
         final name =
             displayFileName(payload.name, fallback: _text.t('unknown_file'));
-        showSnackBar(context, '${_text.t('file_downloaded')}: $name');
+        final key =
+            DesktopLayout.enabled ? 'desktop_file_saved' : 'file_downloaded';
+        showSnackBar(context, '${_text.t(key)}: $name');
       }
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _isDownloading = false);
+    }
+  }
+
+  Future<void> _revealAttachment(AttachmentPayload payload) async {
+    if (_isDownloading) return;
+    setState(() => _isDownloading = true);
+    try {
+      await revealAttachment(payload);
+    } catch (e) {
+      if (mounted) {
+        showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+      }
     } finally {
       if (mounted) setState(() => _isDownloading = false);
     }
@@ -1246,14 +1430,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     await box.put(_hiddenKey, _hiddenMessageKeys.toList());
   }
 
-  void _showMessageActionMenu(BuildContext ctx, Message message, bool isMine) {
+  /// 长按和右键共用。[anchor] 是桌面上点击的位置（全局坐标）。
+  void _showMessageActionMenu(
+      BuildContext ctx, Message message, bool isMine, Offset? anchor) {
     _dismissInputUi();
     final text = _text;
     final hasText = nonTextPreviewKey(message.messageType) == null &&
         message.decryptedContent != null &&
         message.decryptedContent!.trim().isNotEmpty;
-    showModalBottomSheet(
+    final attachment = DesktopLayout.enabled &&
+            (message.messageType == AppConfig.messageTypeFile ||
+                message.messageType == AppConfig.messageTypeImage)
+        ? AttachmentPayload.parse(message.decryptedContent)
+        : null;
+    showAdaptiveSheet(
       context: ctx,
+      anchor: anchor,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1274,6 +1466,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       ),
                     );
                   }
+                },
+              ),
+            if (attachment != null && attachment.isTrusted)
+              ListTile(
+                leading: const Icon(Icons.folder_open),
+                title: Text(text.t('desktop_reveal_in_finder')),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _revealAttachment(attachment);
                 },
               ),
             ListTile(
@@ -1438,13 +1639,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            GestureDetector(
-              onTap: () {
-                setState(() => _pinnedMessage = null);
-                _savePinnedMessage(null);
-              },
-              child: Icon(Icons.close,
-                  size: 16, color: theme.colorScheme.onSurfaceVariant),
+            ChatComposerStyle.clickable(
+              GestureDetector(
+                onTap: () {
+                  setState(() => _pinnedMessage = null);
+                  _savePinnedMessage(null);
+                },
+                child: Icon(Icons.close,
+                    size: 16, color: theme.colorScheme.onSurfaceVariant),
+              ),
             ),
           ],
         ),
@@ -1544,23 +1747,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // ============= UI 构建 =============
 
+  void _endRecording() {
+    setState(() => _isRecording = false);
+    if (DesktopLayout.enabled) _focusNode.requestFocus();
+  }
+
   Widget _buildInputArea(ThemeData theme, AppText text) {
     // 录音模式：显示录音控制面板替换整个输入栏
     if (_isRecording) {
       return VoiceRecordingPanel(
         onSend: (result) {
-          setState(() => _isRecording = false);
+          _endRecording();
           _sendVoiceMessage(result);
         },
-        onCancel: () {
-          setState(() => _isRecording = false);
-        },
+        onCancel: _endRecording,
       );
     }
 
     // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8) + _sideInset,
       child: SafeArea(
         top: false,
         // 表情面板打开时，底部安全区由面板自己留
@@ -1580,13 +1786,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 // 语音录制按钮（最左侧）
-                VoiceRecorderButton(
-                  onTap: () {
-                    if (_blockedByReadOnly()) return;
-                    setState(() => _isRecording = true);
-                  },
-                ),
-                const SizedBox(width: 8),
+                if (DesktopCaps.voiceRecord) ...[
+                  VoiceRecorderButton(
+                    onTap: () {
+                      if (_blockedByReadOnly()) return;
+                      setState(() => _isRecording = true);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 // 输入框
                 Expanded(
                   child: ChatComposerStyle.inputPill(
@@ -1597,6 +1805,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    onFiles: sendLocalFiles,
                     showEmojiButton: false,
                   ),
                 ),
@@ -1643,6 +1852,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  /// 桌面右栏很宽时，消息、顶栏、输入栏收在中间一列。手机为 0。
+  EdgeInsets get _sideInset => EdgeInsets.symmetric(
+      horizontal: ChatComposerStyle.sideInset(context));
+
   /// 悬浮顶栏一行的高度（不含状态栏）：44 的玻璃控件 + 上下留白。
   static const double _headerRowHeight = 52;
 
@@ -1674,7 +1887,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 都以玻璃底浮在聊天内容上；消息可以滚到它们下面。
   Widget _buildTopOverlay(ThemeData theme, AppText text) {
     return Padding(
-      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top) +
+          _sideInset,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1734,7 +1948,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
     }
     final verified = state.status == ContactKeyStatus.verified;
-    return GestureDetector(
+    return ChatComposerStyle.clickable(GestureDetector(
       onTap: _openContactSecurity,
       behavior: HitTestBehavior.opaque,
       child: GlassSurface(
@@ -1754,11 +1968,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ),
         ),
       ),
-    );
+    ));
   }
 
   Future<void> _startVoiceCall() async {
-    if (_blockedByReadOnly()) return;
+    if (!DesktopCaps.calls || _blockedByReadOnly()) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -1796,16 +2010,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       fontSize: 17,
       avatarUrl: widget.contactAvatar,
     );
+    final backButton = ComposerCircleButton(
+      icon: Icons.arrow_back_ios_new_rounded,
+      iconColor: theme.colorScheme.onSurface,
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: () => Navigator.pop(context),
+    );
+    final presence = formatLastSeen(lastSeenAt, text, online: isOnline);
+    if (DesktopLayout.enabled) {
+      return ChatDesktopHeader(
+        backButton:
+            DesktopNav.showBackButton(context) ? backButton : null,
+        avatar: avatar,
+        title: widget.contactName,
+        subtitle: presence,
+        subtitleColor: online ? theme.colorScheme.primary : null,
+        onTap: _openContactSecurity,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Row(
         children: [
-          ComposerCircleButton(
-            icon: Icons.arrow_back_ios_new_rounded,
-            iconColor: theme.colorScheme.onSurface,
-            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: () => Navigator.pop(context),
-          ),
+          backButton,
           const SizedBox(width: 10),
           Expanded(
             child: Center(
@@ -1833,7 +2060,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          formatLastSeen(lastSeenAt, text, online: isOnline),
+                          presence,
                           style: TextStyle(
                             fontSize: 12,
                             color: online
@@ -1949,11 +2176,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
               return ListView.builder(
                 controller: _scrollController,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
+                // 触控板滚动也算拖动，桌面滚动消息时焦点要留在输入框
+                keyboardDismissBehavior: DesktopLayout.enabled
+                    ? ScrollViewKeyboardDismissBehavior.manual
+                    : ScrollViewKeyboardDismissBehavior.onDrag,
                 reverse: true,
                 // 顶部留出悬浮顶栏的高度，最早的消息滚到底时不会被顶栏挡住。
-                padding: EdgeInsets.fromLTRB(16, topOverlayHeight + 8, 16, 16),
+                padding:
+                    EdgeInsets.fromLTRB(16, topOverlayHeight + 8, 16, 16) +
+                        _sideInset,
                 itemCount: messages.length,
                 itemBuilder: (context, index) {
                   final message = messages[index];
@@ -1986,8 +2217,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               theme: theme,
                               messageId: message.id,
                             ),
-                    onLongPress: (msg, mine) =>
-                        _showMessageActionMenu(context, msg, mine),
+                    onMenu: (msg, mine, anchor) =>
+                        _showMessageActionMenu(context, msg, mine, anchor),
                     onViewUnconfirmed: _askViewUnconfirmed,
                   );
                   if (olderDate != null &&
@@ -2040,35 +2271,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       value: theme.brightness == Brightness.dark
           ? SystemUiOverlayStyle.light
           : SystemUiOverlayStyle.dark,
-      child: AppSkin.background(
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(child: content),
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    child: KeyedSubtree(
-                      key: _topOverlayKey,
-                      child: _buildTopOverlay(theme, text),
+      child: ChatDropRegion(
+        onFiles: sendLocalFiles,
+        child: AppSkin.background(
+          child: Column(
+            children: [
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(child: content),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: KeyedSubtree(
+                        key: _topOverlayKey,
+                        child: _buildTopOverlay(theme, text),
+                      ),
                     ),
+                  ],
+                ),
+              ),
+              // 输入框
+              _buildInputArea(theme, text),
+              // 表情 / 贴纸面板
+              if (_showEmojiPicker)
+                ChatComposerStyle.panel(
+                  context,
+                  ExpressionPanel(
+                    text: text,
+                    onEmojiSelected: _onEmojiSelected,
+                    onStickerSelected: _sendSticker,
                   ),
-                ],
-              ),
-            ),
-            // 输入框
-            _buildInputArea(theme, text),
-            // 表情 / 贴纸面板
-            if (_showEmojiPicker)
-              ExpressionPanel(
-                text: text,
-                onEmojiSelected: _onEmojiSelected,
-                onStickerSelected: _sendSticker,
-              ),
-          ],
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -2092,7 +2329,7 @@ class _AttachmentOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return ChatComposerStyle.clickable(GestureDetector(
       onTap: onTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -2114,7 +2351,7 @@ class _AttachmentOption extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ));
   }
 }
 
@@ -2128,7 +2365,9 @@ class _MessageBubble extends StatefulWidget {
   final bool isDownloading;
   final AppText text;
   final VoidCallback? onReport;
-  final void Function(Message message, bool isMine)? onLongPress;
+
+  /// 长按或右键，[anchor] 是桌面上点击的位置
+  final void Function(Message message, bool isMine, Offset? anchor)? onMenu;
   final void Function(Message message)? onViewUnconfirmed;
 
   const _MessageBubble({
@@ -2140,7 +2379,7 @@ class _MessageBubble extends StatefulWidget {
     this.isDownloading = false,
     required this.text,
     this.onReport,
-    this.onLongPress,
+    this.onMenu,
     this.onViewUnconfirmed,
   });
 
@@ -2181,6 +2420,9 @@ class _MessageBubbleState extends State<_MessageBubble>
     _animCtrl.dispose();
     super.dispose();
   }
+
+  void _openMenu([Offset? anchor]) =>
+      widget.onMenu?.call(widget.message, widget.isMine, anchor);
 
   AttachmentPayload? get _attachment =>
       AttachmentPayload.parse(widget.message.decryptedContent);
@@ -2309,6 +2551,7 @@ class _MessageBubbleState extends State<_MessageBubble>
 
   @override
   Widget build(BuildContext context) {
+    final desktop = DesktopLayout.enabled;
     return FadeTransition(
       opacity: _opacity,
       child: SlideTransition(
@@ -2321,15 +2564,22 @@ class _MessageBubbleState extends State<_MessageBubble>
             children: [
               Flexible(
                 child: GestureDetector(
-                  onLongPress: () =>
-                      widget.onLongPress?.call(widget.message, widget.isMine),
+                  onLongPress: desktop ? null : _openMenu,
+                  onLongPressStart: desktop
+                      ? (details) => _openMenu(details.globalPosition)
+                      : null,
+                  onSecondaryTapUp: desktop
+                      ? (details) => _openMenu(details.globalPosition)
+                      : null,
                   child: Column(
                     crossAxisAlignment: widget.isMine
                         ? CrossAxisAlignment.end
                         : CrossAxisAlignment.start,
                     children: [
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 300),
+                        constraints: BoxConstraints(
+                            maxWidth:
+                                ChatComposerStyle.bubbleMaxWidth(context)),
                         child: _buildContent(context, Theme.of(context)),
                       ),
                       if (widget.message.unconfirmedKey &&
@@ -2382,11 +2632,11 @@ class _MessageBubbleState extends State<_MessageBubble>
   Widget _buildContent(BuildContext context, ThemeData theme) {
     if (widget.message.unconfirmedKey &&
         widget.message.decryptedContent == null) {
-      return GestureDetector(
+      return ChatComposerStyle.clickable(GestureDetector(
         onTap: () => widget.onViewUnconfirmed?.call(widget.message),
         child: _buildTextContent(context, theme,
             placeholder: widget.text.t('msg_unconfirmed_key')),
-      );
+      ));
     }
     switch (widget.message.messageType) {
       case AppConfig.messageTypeImage:
@@ -2396,7 +2646,13 @@ class _MessageBubbleState extends State<_MessageBubble>
       case AppConfig.messageTypeAudio:
         return _buildVoiceContent(context, theme);
       case AppConfig.messageTypeCall:
-        return _buildCallContent(context, theme);
+        final call = _buildCallContent(context, theme);
+        if (DesktopCaps.calls) return call;
+        return ChatComposerStyle.clickable(GestureDetector(
+          onTap: () =>
+              showSnackBar(context, widget.text.t('desktop_call_unsupported')),
+          child: call,
+        ));
       case AppConfig.messageTypeSticker:
         return _buildStickerContent(context, theme);
       default:
@@ -2584,7 +2840,7 @@ class _MessageBubbleState extends State<_MessageBubble>
     }
     if (!payload.isTrusted) return _buildUntrusted(context, theme);
 
-    return VoiceMessageBubble(
+    return ChatComposerStyle.clickable(VoiceMessageBubble(
       audioUrl: payload.url,
       duration: payload.duration,
       isMine: widget.isMine,
@@ -2595,7 +2851,7 @@ class _MessageBubbleState extends State<_MessageBubble>
       foregroundColor: _bubbleTheme(theme).iconTint,
       secondaryColor: _bubbleTheme(theme).secondaryTextColor,
       footer: _buildMeta(theme, _bubbleTheme(theme)),
-    );
+    ));
   }
 
   /// 图片消息气泡
@@ -2606,22 +2862,13 @@ class _MessageBubbleState extends State<_MessageBubble>
     }
     if (!payload.isTrusted) return _buildUntrusted(context, theme);
 
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ImageViewerScreen(
-              imageUrl: payload.url,
-              heroTag: 'img_${widget.message.id}',
-              fileKey: payload.fileKey,
-              fileIv: payload.fileIv,
-            ),
-          ),
-        );
-      },
+    return ChatComposerStyle.clickable(GestureDetector(
+      onTap: () => openChatImage(context,
+          payload: payload, heroTag: 'img_${widget.message.id}'),
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 220, maxHeight: 300),
+        constraints: DesktopLayout.enabled
+            ? const BoxConstraints(maxWidth: 320, maxHeight: 360)
+            : const BoxConstraints(maxWidth: 220, maxHeight: 300),
         decoration: BoxDecoration(
           borderRadius: _bubbleBorderRadius(
               Theme.of(context).extension<ChatBubbleMeta>()),
@@ -2667,7 +2914,7 @@ class _MessageBubbleState extends State<_MessageBubble>
           ],
         ),
       ),
-    );
+    ));
   }
 
   /// 文件消息气泡
@@ -2681,7 +2928,7 @@ class _MessageBubbleState extends State<_MessageBubble>
     final name = displayFileName(payload.name,
         fallback: widget.text.t('unknown_file'));
 
-    return GestureDetector(
+    return ChatComposerStyle.clickable(GestureDetector(
       onTap: () {
         if (!widget.isDownloading) widget.onDownloadFile(payload);
       },
@@ -2759,7 +3006,7 @@ class _MessageBubbleState extends State<_MessageBubble>
           ],
         ),
       ),
-    );
+    ));
   }
 
   /// 根据文件扩展名获取图标

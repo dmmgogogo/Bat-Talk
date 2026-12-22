@@ -1,7 +1,7 @@
-import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 
 import '../utils/debug_log_buffer.dart';
+import 'local_store.dart';
 
 /// 服务端消息 ID；本机临时 ID（毫秒时间戳）、占位通知（负数）和 0 都返回 null。
 int? serverMessageId(int id) => id > 0 && id < 1000000000000 ? id : null;
@@ -32,7 +32,7 @@ class MessageIdLedger {
   Future<void> registerSent(String accountPrefix, String conversation,
       int sender, String mid) async {
     final name = boxName(accountPrefix);
-    final box = await Hive.openBox(name);
+    final box = await LocalStore.openBox(name);
     final key = _key(conversation, sender, mid);
     if (box.containsKey(key) || (_pending[name]?.containsKey(key) ?? false)) {
       return;
@@ -47,7 +47,7 @@ class MessageIdLedger {
       String accountPrefix, String conversation, int sender, String mid,
       {required int? id, required String messageKey}) async {
     final name = boxName(accountPrefix);
-    final box = await Hive.openBox(name);
+    final box = await LocalStore.openBox(name);
     // 从这里到登记之间不能有 await：首页和聊天页会同时登记同一条推送
     final key = _key(conversation, sender, mid);
     final known = _pending[name]?[key] ?? box.get(key);
@@ -78,7 +78,7 @@ class MessageIdLedger {
     for (final name in _pending.keys.toList()) {
       Map<String, Object>? entries;
       try {
-        final box = await Hive.openBox(name);
+        final box = await LocalStore.openBox(name);
         entries = _pending.remove(name);
         // putAll 在第一个 await 之前就更新了内存，之后 box.get 能读到
         if (entries != null) await box.putAll(entries);

@@ -4,6 +4,7 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/local_store.dart';
+import 'package:bat_talk/services/update/release_manifest.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
@@ -15,7 +16,7 @@ import 'package:hive/hive.dart';
 
 /// 打开 box 是真实的文件读写，轮询到启动流程走完、显示登录页为止。
 ///
-/// 不能只等 SecureChatApp 出现：那时启动页还在等升级检查的网络应答，应答回来后要读
+/// 不能只等 SecureChatApp 出现：那时启动页还在等升级检查，等到之后要读
 /// userBox。用例先结束并关掉 Hive，它就会报 Box not found。
 Future<void> waitForLogin(WidgetTester tester) async {
   // 测试字体每个字都是方块，登录页的英文按原字号会排不下
@@ -30,6 +31,10 @@ Future<void> waitForLogin(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(() => UpdateCoordinator.instance.runCheck =
+      (_) async => const UpdateStatus()); // 不联网
+  tearDown(UpdateCoordinator.instance.debugReset);
+
   testWidgets('桌面分支在后续任务填写之前也能启动', (tester) async {
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('launch_desktop')))!;
@@ -47,6 +52,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
+    UpdateCoordinator.instance.debugReset(); // 停掉定时检查
   });
 
   testWidgets('取不到主钥：显示错误页，不打开任何 box；重试成功后进入应用', (tester) async {
@@ -75,7 +81,7 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(calls, 2);
-    expect(find.text('Still cannot be read. Please try again later.'),
+    expect(find.text('Still cannot be read. Please quit and reopen the app.'),
         findsOneWidget);
     expect(dir.listSync(), isEmpty);
 
@@ -88,6 +94,7 @@ void main() {
     expect(find.byType(LocalStoreErrorScreen), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
+    UpdateCoordinator.instance.debugReset(); // 停掉定时检查
   });
 
   testWidgets('清除本机数据：确认后才清除，清除失败时不重试', (tester) async {
@@ -129,15 +136,24 @@ void main() {
     });
     await tester.pumpWidget(const MaterialApp(home: Scaffold()));
     final context = tester.element(find.byType(Scaffold));
+    UpdateCoordinator.instance.debugReset();
+    addTearDown(UpdateCoordinator.instance.debugReset);
 
     UpdateCoordinator.instance.promptIfNeeded(context, const UpdateStatus());
     await tester.pumpAndSettle();
     expect(find.byType(UpgradeDialog), findsNothing);
 
-    UpdateCoordinator.instance.promptIfNeeded(context,
-        const UpdateStatus(force: true, belowMinimum: true, message: '说明'));
+    UpdateCoordinator.instance.debugReset();
+    UpdateCoordinator.instance.promptIfNeeded(
+        context,
+        const UpdateStatus(
+            force: true,
+            latest: ReleaseInfo(
+                platform: ReleasePlatform.android,
+                version: '1.10.0+20',
+                buildNumber: 20)));
     await tester.pumpAndSettle();
-    expect(find.text('说明'), findsOneWidget);
+    expect(find.text('Important Update Required'), findsOneWidget);
     expect(find.text('Later'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();

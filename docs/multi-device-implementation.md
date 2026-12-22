@@ -118,7 +118,7 @@
 
 - 改密码：`token_version` 自增，全部设备下线，行为不变。其他设备重新登录时，设备行的 `identity_fp` 还在，直接拿到正式 token。
 - 重置身份：批一规格不变。其他设备重新登录后 `identity_fp` 不等于新指纹，拿到待授权 token；本机旧钥过不了挑战，进入批一 1.2 的说明页。
-- 登出（`/auth/logout`）：一律作废请求带来的一对 token。只有 token 是正式的、设备号不是 `default-device` 时，才同时停用这台设备的行（`is_active` 置 0，`session_version` 自增）并断开这台设备的连接；更新带条件 `session_version` 等于 token 的 `dv`，没有改到行就不断开，迟到的重复登出因此不会影响重新登录的会话。待授权 token 和 `default-device` token 的登出不动设备行——1.4、1.5 里换证后作废旧 token 走的就是这条，不能把刚建好的设备行停掉。旧版客户端仍然自己调停用接口。
+- 登出（`/auth/logout`）：一律作废请求带来的一对 token。只有 token 是正式的、设备号不是 `default-device` 时，才同时停用这台设备的行（`is_active` 置 0，`session_version` 自增）并断开这台设备的连接；更新带条件 `session_version` 等于 token 的 `dv`，没有改到行就不断开，迟到的重复登出因此不会影响重新登录的会话。可选参数 `forget_identity=true` 表示这台设备会删掉本机密钥（桌面主动登出），同一条更新里清空 `identity_fp`，重新登录得到待授权 token；不传时保留。待授权 token 和 `default-device` token 的登出不动设备行——1.4、1.5 里换证后作废旧 token 走的就是这条，不能把刚建好的设备行停掉。旧版客户端仍然自己调停用接口。
 - 去掉每用户 5 个连接的上限（用户已确认不限设备数量）：删除 `MaxConnPerUser` 的判断和 `removeOldestDevice`。同一设备号重连仍然替换旧连接。
 - 注销账号：`token_version` 自增，提交后断开该用户的全部连接。
 - 连接登记到 Hub 之后再校验一次 `token_version` 和设备会话，直接查库、不走缓存，失效就断开。移除、改密码、重置身份、登出、注销都是先提交再断开已登记的连接，握手通过但还没登记的连接靠这一步发现。查库在单独的协程里做，不占用 Hub 主循环。
@@ -205,8 +205,8 @@ ALTER TABLE devices ADD UNIQUE KEY uk_user_device_type (user_id, device_type);
 `POST /devices/remove`，请求 `{device_id}`：
 
 - 只接受正式 token。目标是本机返回参数错误（本机用登出）；旧版行不能单独下线。
-- 事务内：`session_version` 自增，`push_token` 置空，`is_active` 置 0。提交后删会话版本缓存，给该设备的连接发 `device_removed` 再断开（Hub 的 `DisconnectDevice(userID, deviceID)`）。
-- 被移除的设备下一次请求得到 token 无效，走现有的登出流程。它重新登录后 `dv` 取新值，可以正常使用；移除不是拉黑。
+- 事务内：`session_version` 自增，`push_token` 置空，`is_active` 置 0，`identity_fp` 清空。提交后删会话版本缓存，给该设备的连接发 `device_removed` 再断开（Hub 的 `DisconnectDevice(userID, deviceID)`）。
+- 被移除的设备下一次请求得到 token 无效，走现有的登出流程。它重新登录后 `dv` 取新值，得到待授权 token：本机还有钥的（手机）自动走 1.5 的挑战转正，用户无感；没有钥的（桌面被移除时已清除）要扫码授权。移除不是拉黑。
 
 界面：「我的 → 登录设备」。
 

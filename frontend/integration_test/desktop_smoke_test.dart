@@ -18,6 +18,7 @@ import 'package:bat_talk/main.dart';
 import 'package:bat_talk/services/audio_service.dart';
 import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
+import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
@@ -45,6 +46,10 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('注册、首页、收发文字、图片、文件、语音播放', (tester) async {
+    // 本机有程序在用辅助功能接口时，macOS 会在中途要求 App 开启语义，Flutter 为此一直持有
+    // 一个 SemanticsHandle，测试框架会当成泄漏报错。这里不响应系统的要求
+    tester.platformDispatcher.semanticsEnabledTestValue = false;
+    addTearDown(tester.platformDispatcher.clearSemanticsEnabledTestValue);
     if (AppConfig.isProduction) {
       fail('当前是正式环境，这个测试会注册账号，只能连本机测试后端');
     }
@@ -57,13 +62,14 @@ void main() {
     debugPrint('冒烟输出目录: ${dir.path}');
     // 数据放临时目录，不动本机已登录的账号
     Hive.init('${dir.path}/hive');
+    await LocalStore.init();
     for (final box in [
       AppConfig.userBox,
       AppConfig.settingsBox,
       AppConfig.keysBox,
       AppConfig.sessionsBox,
     ]) {
-      await Hive.openBox(box);
+      await LocalStore.openBox(box);
     }
     await initializeDateFormatting('en_US', null);
 

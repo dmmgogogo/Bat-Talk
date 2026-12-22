@@ -48,6 +48,7 @@ func setupSessionTest(t *testing.T) (orm.Ormer, http.Handler) {
 		h.Add("/api/v1/auth/"+path, &AuthController{}, web.WithRouterMethods(&AuthController{}, m))
 	}
 	h.Add("/api/v1/devices/register", &DeviceController{}, web.WithRouterMethods(&DeviceController{}, "post:RegisterDevice"))
+	h.Add("/api/v1/devices/remove", &DeviceController{}, web.WithRouterMethods(&DeviceController{}, "post:RemoveDevice"))
 	h.Add("/api/v1/devices/:device_type/deactivate", &DeviceController{}, web.WithRouterMethods(&DeviceController{}, "post:DeactivateDevice"))
 	return o, h
 }

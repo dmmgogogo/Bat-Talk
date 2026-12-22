@@ -67,7 +67,7 @@ void main() {
     }
 
     bool isNew(String k) => RegExp(
-            r'^(.*_desktop$|desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use))')
+            r'^(.*_desktop$|desktop_|local_store_|about_|update_(check|latest)|upgrade_(version|notes|downloading|cancel|download_|verify|open|use|keep|recheck))')
         .hasMatch(k);
     final zh = table('_zh')..removeWhere((k, _) => !isNew(k));
     expect(zh.length, greaterThanOrEqualTo(38));
@@ -84,7 +84,7 @@ void main() {
     }
   });
 
-  test('空实现失败关闭：清单不通过、不安装、清除不假装成功', () async {
+  test('空实现失败关闭：清单不通过、不安装；手机不能全部清除', () async {
     await expectLater(
         verifyReleaseManifest(
             manifestBytes: const [],
@@ -100,9 +100,8 @@ void main() {
         'https://chat.example.com/dl/BatTalk-9.9.9-999.apk');
     expect(await const AndroidApkInstaller().downloadAndInstall(release),
         isNot(ApkInstallResult.installerOpened));
-    await expectLater(LocalStore.wipeAll(), throwsUnimplementedError);
-    await expectLater(
-        LocalStore.wipeAllExceptSettings(), throwsUnimplementedError);
+    await expectLater(LocalStore.wipeAll(), throwsStateError);
+    await expectLater(LocalStore.wipeAllExceptSettings(), throwsStateError);
   });
 
   test('手机的 LocalStore 不加密，旧数据照常读出', () async {

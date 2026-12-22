@@ -1,5 +1,6 @@
 import 'package:hive/hive.dart';
 
+import '../local_store.dart';
 import 'sync_models.dart';
 
 /// 存在 Hive 的 `sync_state` 里，键是「账号前缀 + 游标名」。
@@ -13,7 +14,7 @@ class HiveSyncState implements SyncState {
   final String _prefix;
 
   static Future<SyncState> open(SyncAccount account) async =>
-      HiveSyncState._(await Hive.openBox(boxName), account.prefix);
+      HiveSyncState._(await LocalStore.openBox(boxName), account.prefix);
 
   @override
   int? cursorOf(String key) {

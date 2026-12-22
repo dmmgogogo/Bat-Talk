@@ -1,6 +1,12 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../../platform/desktop_caps.dart';
+import '../../../desktop/chat_drop_region.dart';
+import '../../../desktop/desktop_nav.dart';
 
 /// 参照 Telegram（iOS 26）的玻璃底：背景模糊 + 半透明白 + 细白描边 + 极淡投影。
 /// 聊天页的悬浮顶栏、加密提示条和输入栏控件共用。
@@ -59,6 +65,41 @@ class GlassSurface extends StatelessWidget {
 class ChatComposerStyle {
   static const double buttonSize = 44;
 
+  /// 桌面右栏里聊天内容的最大宽度，再宽就两边留白。
+  static const double _maxColumnWidth = 860;
+
+  /// 聊天内容（消息、顶栏、输入栏）两侧的留白，按所在一栏的宽度算。手机为 0。
+  static double sideInset(BuildContext context) => DesktopLayout.enabled
+      ? math.max(0, (MediaQuery.sizeOf(context).width - _maxColumnWidth) / 2)
+      : 0;
+
+  /// 消息气泡的最大宽度：手机 300，桌面随栏宽到 480。
+  static double bubbleMaxWidth(BuildContext context) => DesktopLayout.enabled
+      ? (MediaQuery.sizeOf(context).width * 0.7).clamp(300, 480)
+      : 300;
+
+  /// 表情面板：桌面收成输入栏下方靠右的卡片，不随窗口拉宽。手机原样返回 [child]。
+  static Widget panel(BuildContext context, Widget child) {
+    if (!DesktopLayout.enabled) return child;
+    final inset = sideInset(context) + 8;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: ClipRRect(
+              borderRadius: BorderRadius.circular(16), child: child),
+        ),
+      ),
+    );
+  }
+
+  /// 桌面上鼠标移到可点的内容上显示手形。手机原样返回 [child]。
+  static Widget clickable(Widget child) => DesktopLayout.enabled
+      ? MouseRegion(cursor: SystemMouseCursors.click, child: child)
+      : child;
+
   static List<BoxShadow> shadow(ThemeData theme) => [
         BoxShadow(
           color: Colors.black.withValues(
@@ -70,6 +111,9 @@ class ChatComposerStyle {
       ];
 
   /// 胶囊输入框：外层负责底色和投影，TextField 自身去掉主题里的填充和描边。
+  ///
+  /// 桌面：回车发送，Shift+回车换行，Esc 先收表情面板再关会话，⌘V 有文件或图片时
+  /// 走发送确认，确认的交给 [onFiles]（不传就只粘贴文字）。
   static Widget inputPill({
     required ThemeData theme,
     required TextEditingController controller,
@@ -80,8 +124,10 @@ class ChatComposerStyle {
     required VoidCallback onSubmitted,
     // 私聊把表情按钮放到输入框外面，这里传 false 不在框内画
     bool showEmojiButton = true,
+    SendLocalFiles? onFiles,
   }) {
-    return GlassSurface(
+    final desktop = DesktopLayout.enabled;
+    final pill = GlassSurface(
       radius: buttonSize / 2,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: buttonSize),
@@ -103,9 +149,12 @@ class ChatComposerStyle {
                       EdgeInsets.fromLTRB(16, 12, showEmojiButton ? 4 : 16, 12),
                 ),
                 minLines: 1,
-                maxLines: 5,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (_) => onSubmitted(),
+                maxLines: desktop ? 8 : 5,
+                textInputAction:
+                    desktop ? TextInputAction.newline : TextInputAction.send,
+                onSubmitted: desktop ? null : (_) => onSubmitted(),
+                // 桌面点消息、按钮时焦点留在输入框，点别的输入框时它自己会拿走
+                onTapOutside: desktop ? (_) {} : null,
               ),
             ),
             if (showEmojiButton)
@@ -122,6 +171,130 @@ class ChatComposerStyle {
         ),
       ),
     );
+    if (!desktop) return pill;
+    return _DesktopComposerKeys(
+      controller: controller,
+      focusNode: focusNode,
+      onSubmitted: onSubmitted,
+      onEscape: showEmojiPicker ? onToggleEmoji : DesktopNav.closeDetail,
+      onFiles: onFiles,
+      child: pill,
+    );
+  }
+}
+
+/// 桌面输入框的回车、Esc 和粘贴。
+class _DesktopComposerKeys extends StatefulWidget {
+  const _DesktopComposerKeys({
+    required this.controller,
+    required this.focusNode,
+    required this.onSubmitted,
+    required this.onEscape,
+    required this.onFiles,
+    required this.child,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final VoidCallback onSubmitted;
+  final VoidCallback onEscape;
+  final SendLocalFiles? onFiles;
+  final Widget child;
+
+  @override
+  State<_DesktopComposerKeys> createState() => _DesktopComposerKeysState();
+}
+
+class _DesktopComposerKeysState extends State<_DesktopComposerKeys> {
+  late final _paste = _PasteAction(this);
+  bool _reading = false;
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    // 输入法正在组字：回车上屏、Esc 取消候选，都交给输入法
+    if (event is KeyUpEvent || widget.controller.value.composing.isValid) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isMetaPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (keyboard.isShiftPressed) {
+        _insertNewline();
+      } else if (event is KeyDownEvent) {
+        widget.onSubmitted();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) widget.onEscape();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// 当作键盘输入交给输入框，光标会滚动到可见处，也能撤销。
+  void _insertNewline() {
+    final input = widget.focusNode.context;
+    if (input == null) return;
+    final value = widget.controller.value;
+    Actions.maybeInvoke(
+      input,
+      ReplaceTextIntent(
+        value,
+        '\n',
+        value.selection.isValid
+            ? value.selection
+            : TextSelection.collapsed(offset: value.text.length),
+        SelectionChangedCause.keyboard,
+      ),
+    );
+  }
+
+  Future<void> _onPaste(VoidCallback pasteText) async {
+    final onFiles = widget.onFiles;
+    if (onFiles == null) return pasteText();
+    if (_reading) return; // 按住不放会连着触发
+    _reading = true;
+    try {
+      // 弹出确认框之后就能再粘贴，不等发完
+      if (await pasteClipboardFiles(context, onFiles,
+          onRead: () => _reading = false)) {
+        return;
+      }
+    } finally {
+      _reading = false;
+    }
+    if (mounted) pasteText();
+  }
+
+  @override
+  Widget build(BuildContext context) => Actions(
+        actions: {PasteTextIntent: _paste},
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _onKeyEvent,
+          child: widget.child,
+        ),
+      );
+}
+
+/// 覆盖输入框的粘贴，剪贴板里没有文件和图片时仍用它原来的。
+class _PasteAction extends Action<PasteTextIntent> {
+  _PasteAction(this._state);
+
+  final _DesktopComposerKeysState _state;
+
+  @override
+  Object? invoke(PasteTextIntent intent) {
+    // callingAction 只在本次调用期间有效，先取出来
+    final original = callingAction;
+    return _state._onPaste(() => original?.invoke(intent));
   }
 }
 
@@ -196,6 +369,100 @@ class ComposerSendButton extends StatelessWidget {
               )
             : Icon(Icons.arrow_upward_rounded, color: cs.onPrimary, size: 24),
         onPressed: isSending ? null : onPressed,
+      ),
+    );
+  }
+}
+
+/// 桌面聊天页的顶栏：头像、名字和状态放在一个靠左的玻璃胶囊里，点击看资料。
+/// 单栏时左边多一个返回键。单聊、群聊共用。
+class ChatDesktopHeader extends StatelessWidget {
+  const ChatDesktopHeader({
+    super.key,
+    this.backButton,
+    required this.avatar,
+    required this.title,
+    required this.subtitle,
+    this.subtitleColor,
+    this.onTap,
+    this.actions = const [],
+  });
+
+  /// 传 null 不显示，见 DesktopNav.showBackButton。
+  final Widget? backButton;
+  final Widget avatar;
+  final String title;
+  final String subtitle;
+
+  /// 默认 onSurfaceVariant（在线时传主色）。
+  final Color? subtitleColor;
+  final VoidCallback? onTap;
+
+  /// 靠右的按钮。
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    const radius = ChatComposerStyle.buttonSize / 2;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Row(
+        children: [
+          if (backButton != null) ...[backButton!, const SizedBox(width: 10)],
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GlassSurface(
+                radius: radius,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(radius),
+                    canRequestFocus: false,
+                    onTap: onTap,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        avatar,
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.onSurface,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                subtitle,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: subtitleColor ?? cs.onSurfaceVariant,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 20),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          for (final action in actions) ...[const SizedBox(width: 8), action],
+        ],
       ),
     );
   }
