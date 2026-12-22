@@ -8,7 +8,8 @@ import '../../../utils/dialogs.dart';
 import '../../desktop/desktop_logout_dialog.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import 'identity_mismatch_screen.dart';
 import 'migration_prompt_screen.dart';
 import 'reset_identity_screen.dart';
@@ -84,17 +85,7 @@ class KeyGateErrorBox extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.errorContainer,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(message, style: TextStyle(color: colors.onErrorContainer)),
-    );
-  }
+  Widget build(BuildContext context) => SettingsErrorNotice(message);
 }
 
 /// 「正在验证设备」页：本机有钥，但向服务器证明时网络失败（规格 6.7）。
@@ -125,66 +116,33 @@ class _VerifyDeviceScreenState extends ConsumerState<VerifyDeviceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
     return PopScope(
       canPop: false,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(text.t('md_verify_title')),
-          automaticallyImplyLeading: false,
-          actions: [
-            TextButton(
-              onPressed:
-                  _isLoading ? null : () => logoutFromKeyGate(context, ref),
-              child: Text(text.t('logout')),
-            ),
-          ],
+        backgroundColor: SettingsColors.background(context),
+        appBar: SettingsGateAppBar(
+          title: text.t('md_verify_title'),
+          actionLabel: text.t('logout'),
+          onAction: _isLoading ? null : () => logoutFromKeyGate(context, ref),
         ),
-        body: AppSkin.background(
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppSkin.panelDecoration(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(Icons.phonelink_lock,
-                          size: 44, color: theme.colorScheme.primary),
-                      const SizedBox(height: 14),
-                      Text(
-                        text.t('md_verify_body'),
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      if (_isLoading)
-                        const Center(child: CircularProgressIndicator())
-                      else
-                        KeyGateErrorBox(text.t('md_verify_network_failed')),
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: _isLoading ? null : _retry,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: Text(text.t('md_verify_retry')),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+        body: SettingsPanel(children: [
+          SettingsHero(
+            icon: Icons.phonelink_lock_rounded,
+            color: SettingsIconColors.blue,
+            subtitle: text.t('md_verify_body'),
           ),
-        ),
+          if (!_isLoading) ...[
+            KeyGateErrorBox(text.t('md_verify_network_failed')),
+            const SizedBox(height: 22),
+          ],
+          SettingsPrimaryButton(
+            label: text.t('md_verify_retry'),
+            loading: _isLoading,
+            onPressed: _retry,
+          ),
+        ]),
       ),
     );
   }

@@ -360,6 +360,67 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('强制设密码：没有返回键，返回手势也出不去；主动修改可以返回', (tester) async {
+    for (final isForced in [true, false]) {
+      await user.put('has_password', true);
+      await show(tester, const Text('BASE'));
+      unawaited(tester.state<NavigatorState>(find.byType(Navigator)).push(
+          MaterialPageRoute<void>(
+              builder: (_) => SetPasswordScreen(isForced: isForced))));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.chevron_left_rounded),
+          isForced ? findsNothing : findsOneWidget);
+      expect(find.text('退出登录'), isForced ? findsOneWidget : findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SetPasswordScreen),
+          isForced ? findsOneWidget : findsNothing);
+    }
+    await close(tester);
+  });
+
+  testWidgets('修改密码：错误显示在对应那一行，改了就消失；回车逐行往下、最后提交', (tester) async {
+    await signedIn(true);
+    serverHasPassword = true;
+    await show(tester, const SetPasswordScreen(isForced: false));
+    String? errorAt(int i) => tester
+        .widget<TextField>(find.byType(TextField).at(i))
+        .decoration!
+        .errorText;
+    final save = button('保存密码');
+    final label = tester.widget<RichText>(
+        find.descendant(of: save, matching: find.byType(RichText)));
+    expect(label.text.style!.fontFamily,
+        AppSkin.classicBlueTheme().textTheme.bodyMedium!.fontFamily,
+        reason: '按钮文字用主题的字体');
+    expect(find.byType(TextField), findsNWidgets(3));
+
+    await tester.tap(save);
+    await tester.pump();
+    expect((errorAt(0), errorAt(1), errorAt(2)), ('请输入密码', null, null));
+    await tester.enterText(find.byType(TextField).at(0), 'old12345');
+    await tester.pump();
+    expect(errorAt(0), isNull);
+
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pump();
+    expect(focused(tester, find.byType(TextField).at(1)), isTrue);
+    await tester.enterText(find.byType(TextField).at(1), '12345678');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pump();
+    expect(focused(tester, find.byType(TextField).at(2)), isTrue);
+    await tester.enterText(find.byType(TextField).at(2), '1234567');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect((errorAt(0), errorAt(1), errorAt(2)), (null, null, '两次输入的密码不一致'));
+    await tester.enterText(find.byType(TextField).at(2), '12345678');
+    await tester.tap(save);
+    await tester.pump();
+    expect((errorAt(0), errorAt(1), errorAt(2)), (null, '密码不能是纯数字', null));
+    expect(to('/auth/password'), isEmpty, reason: '没通过校验的不发请求');
+    await close(tester);
+  });
+
   test('进首页前要不要先设密码：只有服务器这次明确说没有才拦', () async {
     for (final (cached, server, want) in [
       (null, false, true),

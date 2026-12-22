@@ -21,6 +21,37 @@ class AppText {
   }
 
   static const Map<String, String> _en = {
+    // 设置子页面：密码、设备、帮助、加好友
+    'set_password_forced_heading': 'Set a password first',
+    'set_password_rules':
+        "8-64 characters. Not all digits, and it can't contain your phone number.",
+    'set_password_save': 'Save Password',
+    'set_password_other_devices':
+        'After you save, your other devices are logged out and need the new password.',
+    'password_show': 'Show password',
+    'password_hide': 'Hide password',
+    'md_auth_entry_hint':
+        'Log in on the new device first, then scan the QR code it shows.',
+    'md_list_others': 'Other devices',
+    'md_list_no_others': 'No other devices',
+    'md_remove_all': 'Remove all other devices',
+    'md_remove_all_footer': 'Logs out every device except this one.',
+    'md_remove_all_legacy':
+        'Devices on an old version are not included. Change your password to log them out.',
+    'md_remove_all_title': 'Remove all other devices?',
+    'md_remove_all_body':
+        "{count} device(s) will need to log in again. Keys and chat history already saved on them can't be erased remotely.",
+    'md_remove_all_confirm': 'Remove',
+    'md_remove_all_done': 'Other devices removed',
+    'md_remove_all_failed':
+        "Some devices couldn't be removed. Please try again.",
+    'help_official_section': 'Official accounts',
+    'friends_outgoing': 'Sent by you',
+    'friends_err_self': "You can't add yourself",
+    'friends_err_not_found': 'User not found',
+    'friends_err_already': 'Already friends or request pending',
+    'friends_err_username': 'Enter a username',
+    'friends_err_failed': "Couldn't send the request. Please try again.",
     'tab_contacts': 'Contacts',
     'tab_chats': 'Chats',
     'calls_title': 'Calls',
@@ -396,7 +427,7 @@ class AppText {
     'login_password_contains_phone': 'Password cannot contain your phone number',
     'set_password_title': 'Set a Login Password',
     'set_password_desc':
-        'To protect your account, please set a login password.',
+        'Your account has no login password yet, so it is not protected and you may not be able to sign in again after signing out. Set one to continue.',
     'set_password_warning':
         'The password cannot be recovered. If you forget it, contact the administrator.',
     'set_password_old_label': 'Current Password',
@@ -489,7 +520,7 @@ class AppText {
     'help_err_already': 'Already friends or request pending',
     'help_err_network': 'Network error, please try again',
     'help_open_friends_hint':
-        'Once accepted, chat with us from the Friends tab.',
+        'Once accepted, chat with us from the Contacts tab.',
     // Delete account
     'delete_account': 'Delete Account',
     'delete_account_warning':
@@ -675,15 +706,15 @@ class AppText {
         'Device names are reported by the devices themselves and are not verified.',
     'md_list_unnamed': 'Unnamed device',
     'md_list_legacy':
-        "Old version. It can't be logged out individually. Changing your password logs out all devices.",
+        "Old version. It can't be removed individually. Changing your password logs out all devices.",
     'md_list_load_failed': "Couldn't load the device list. Please try again.",
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
-    'md_remove_action': 'Log out',
-    'md_remove_title': 'Log out the selected device?',
+    'md_remove_action': 'Remove',
+    'md_remove_title': 'Remove the selected device?',
     'md_remove_body':
-        "The selected device will need to log in again. Keys and chat history already saved on it can't be erased remotely.",
-    'md_remove_done': 'Device logged out',
-    'md_remove_failed': "Couldn't log out the device. Please try again.",
+        "The selected device will be logged out and must log in again. Keys and chat history already saved on it can't be erased remotely.",
+    'md_remove_done': 'Device removed',
+    'md_remove_failed': "Couldn't remove the device. Please try again.",
     'md_removed_notice': 'This device has been removed',
     // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
     'md_auth_entry': 'Authorize New Device',
@@ -854,6 +885,37 @@ class AppText {
   };
 
   static const Map<String, String> _ja = {
+    // 设置子页面：密码、设备、帮助、加好友
+    'set_password_forced_heading': '先にパスワードを設定してください',
+    'set_password_rules':
+        '8〜64文字。数字のみ、または電話番号を含むものは使えません。',
+    'set_password_save': 'パスワードを保存',
+    'set_password_other_devices':
+        '保存すると、ほかの端末はログアウトされ、新しいパスワードでの再ログインが必要になります。',
+    'password_show': 'パスワードを表示',
+    'password_hide': 'パスワードを隠す',
+    'md_auth_entry_hint':
+        '新しい端末で先にログインし、表示されたQRコードをスキャンします。',
+    'md_list_others': 'ほかの端末',
+    'md_list_no_others': 'ほかの端末はありません',
+    'md_remove_all': 'ほかの端末をすべて削除',
+    'md_remove_all_footer': 'この端末以外をすべてログアウトさせます。',
+    'md_remove_all_legacy':
+        '旧バージョンの端末は含まれません。パスワードを変更するとログアウトできます。',
+    'md_remove_all_title': 'ほかの端末をすべて削除しますか？',
+    'md_remove_all_body':
+        '{count}台の端末で再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
+    'md_remove_all_confirm': '削除',
+    'md_remove_all_done': 'ほかの端末を削除しました',
+    'md_remove_all_failed':
+        '削除できなかった端末があります。もう一度お試しください',
+    'help_official_section': '公式アカウント',
+    'friends_outgoing': '自分が送信',
+    'friends_err_self': '自分自身は追加できません',
+    'friends_err_not_found': 'ユーザーが見つかりません',
+    'friends_err_already': 'すでに友達、またはリクエスト送信済みです',
+    'friends_err_username': 'ユーザー名を入力してください',
+    'friends_err_failed': '送信できませんでした。もう一度お試しください',
     'tab_contacts': '連絡先',
     'tab_chats': 'チャット',
     'calls_title': '通話',
@@ -1185,7 +1247,8 @@ class AppText {
     'login_password_all_digits': 'パスワードを数字のみにすることはできません',
     'login_password_contains_phone': 'パスワードに電話番号を含めることはできません',
     'set_password_title': 'ログインパスワードの設定',
-    'set_password_desc': 'アカウント保護のため、ログインパスワードを設定してください。',
+    'set_password_desc':
+        'アカウントにログインパスワードがまだありません。このままでは保護されず、ログアウトすると再度ログインできなくなる可能性があります。設定すると続けられます。',
     'set_password_warning': 'パスワードは復元できません。忘れた場合は管理者にご連絡ください。',
     'set_password_old_label': '現在のパスワード',
     'set_password_new_label': '新しいパスワード',
@@ -1268,7 +1331,7 @@ class AppText {
     'help_err_self': 'そのアカウントはあなた自身です',
     'help_err_already': 'すでに友達、またはリクエスト送信済みです',
     'help_err_network': 'ネットワークエラーです。もう一度お試しください',
-    'help_open_friends_hint': '承認後、友達タブからチャットできます。',
+    'help_open_friends_hint': '承認後、連絡先タブからチャットできます。',
     // Delete account
     'delete_account': 'アカウント削除',
     'delete_account_warning':
@@ -1437,15 +1500,15 @@ class AppText {
     'md_list_last_seen': '最終アクティブ：{time}',
     'md_list_self_reported': '端末名は各端末の自己申告で、確認されていません',
     'md_list_unnamed': '名称未設定の端末',
-    'md_list_legacy': '旧バージョンのため個別にログアウトできません。パスワードを変更するとすべての端末をログアウトできます',
+    'md_list_legacy': '旧バージョンのため個別に削除できません。パスワードを変更するとすべての端末をログアウトできます',
     'md_list_load_failed': '端末一覧を読み込めませんでした。もう一度お試しください',
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
-    'md_remove_action': 'ログアウトさせる',
-    'md_remove_title': '選択した端末をログアウトさせますか？',
+    'md_remove_action': '削除',
+    'md_remove_title': '選択した端末を削除しますか？',
     'md_remove_body':
-        'ログアウト後、選択した端末は再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
-    'md_remove_done': '端末をログアウトさせました',
-    'md_remove_failed': 'ログアウトできませんでした。もう一度お試しください',
+        '削除すると選択した端末はログアウトされ、再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
+    'md_remove_done': '端末を削除しました',
+    'md_remove_failed': '削除できませんでした。もう一度お試しください',
     'md_removed_notice': 'この端末は削除されました',
     // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
     'md_auth_entry': '新しい端末を承認',
@@ -1591,6 +1654,33 @@ class AppText {
   };
 
   static const Map<String, String> _zh = {
+    // 设置子页面：密码、设备、帮助、加好友
+    'set_password_forced_heading': '先设置登录密码',
+    'set_password_rules': '8-64 位，不能是纯数字，也不能包含手机号。',
+    'set_password_save': '保存密码',
+    'set_password_other_devices':
+        '保存后，你的其他设备会下线，需要用新密码重新登录。',
+    'password_show': '显示密码',
+    'password_hide': '隐藏密码',
+    'md_auth_entry_hint': '先在新设备上登录，再用这里扫它显示的二维码。',
+    'md_list_others': '其他设备',
+    'md_list_no_others': '没有其他设备',
+    'md_remove_all': '移除所有其他设备',
+    'md_remove_all_footer': '除此设备外，其他设备都会下线。',
+    'md_remove_all_legacy': '旧版本的设备不包括在内，修改密码可以让它们下线。',
+    'md_remove_all_title': '移除所有其他设备？',
+    'md_remove_all_body':
+        '{count} 台设备需要重新登录。它们已经保存的密钥和聊天记录无法远程清除。',
+    'md_remove_all_confirm': '移除',
+    'md_remove_all_done': '其他设备已移除',
+    'md_remove_all_failed': '有设备没能移除，请重试',
+    'help_official_section': '官方账号',
+    'friends_outgoing': '我发出的',
+    'friends_err_self': '不能添加自己为好友',
+    'friends_err_not_found': '用户不存在',
+    'friends_err_already': '已经是好友，或请求待处理',
+    'friends_err_username': '请输入用户名',
+    'friends_err_failed': '发送失败，请重试',
     'tab_contacts': '联系人',
     'tab_chats': '聊天',
     'calls_title': '通话',
@@ -1957,7 +2047,8 @@ class AppText {
     'login_password_all_digits': '密码不能是纯数字',
     'login_password_contains_phone': '密码不能包含手机号',
     'set_password_title': '设置登录密码',
-    'set_password_desc': '为保护账号安全，请设置登录密码。',
+    'set_password_desc':
+        '你的账号还没有登录密码，得不到保护，退出后也可能无法再次登录。设好后才能继续使用。',
     'set_password_warning': '密码无法找回，忘记后需联系管理员处理。',
     'set_password_old_label': '当前密码',
     'set_password_new_label': '新密码',
@@ -2038,7 +2129,7 @@ class AppText {
     'help_err_self': '这个账号就是你自己',
     'help_err_already': '已经是好友或请求待处理',
     'help_err_network': '网络异常，请稍后重试',
-    'help_open_friends_hint': '对方通过后，可在「好友」里直接聊天。',
+    'help_open_friends_hint': '对方通过后，可在「联系人」里直接聊天。',
     // Delete account
     'delete_account': '删除账号',
     'delete_account_warning': '此操作不可撤销。您的账号、消息、好友关系及所有个人数据将被永久删除。',
@@ -2190,21 +2281,21 @@ class AppText {
     // ---- 多设备（docs/multi-device-implementation.md）----
     // 登录设备列表（2.3）。{time} 最后活跃时间
     'md_list_title': '所有设备',
-    'md_list_current': '本机',
+    'md_list_current': '此设备',
     'md_list_pending': '待授权',
     'md_list_online': '在线',
     'md_list_offline': '离线',
     'md_list_last_seen': '最后活跃：{time}',
     'md_list_self_reported': '设备名称由各设备自己上报，未经核实',
     'md_list_unnamed': '未命名设备',
-    'md_list_legacy': '旧版本，无法单独下线。修改密码可以让全部设备下线',
+    'md_list_legacy': '旧版本，无法单独移除。修改密码可以让全部设备下线',
     'md_list_load_failed': '加载设备列表失败，请重试',
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
-    'md_remove_action': '下线',
-    'md_remove_title': '下线这台设备？',
-    'md_remove_body': '下线后这台设备需要重新登录。它已经保存的密钥和聊天记录无法远程清除。',
-    'md_remove_done': '设备已下线',
-    'md_remove_failed': '下线失败，请重试',
+    'md_remove_action': '移除',
+    'md_remove_title': '移除这台设备？',
+    'md_remove_body': '移除后这台设备会下线，需要重新登录。它已经保存的密钥和聊天记录无法远程清除。',
+    'md_remove_done': '设备已移除',
+    'md_remove_failed': '移除失败，请重试',
     'md_removed_notice': '这台设备已被移除',
     // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
     'md_auth_entry': '授权新设备',

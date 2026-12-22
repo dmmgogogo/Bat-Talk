@@ -7,7 +7,8 @@ import '../../../services/key_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import 'key_gate_screen.dart';
 import 'migration_prompt_screen.dart';
 import 'set_password_screen.dart';
@@ -138,7 +139,6 @@ class _ResetIdentityScreenState extends ConsumerState<ResetIdentityScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
     return PopScope(
@@ -147,107 +147,56 @@ class _ResetIdentityScreenState extends ConsumerState<ResetIdentityScreen> {
         if (!didPop) _back();
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(text.t('reset_identity_title')),
-          leading: BackButton(onPressed: _isLoading ? null : _back),
-          actions: [
-            TextButton(
-              onPressed:
-                  _isLoading ? null : () => logoutFromKeyGate(context, ref),
-              child: Text(text.t('logout')),
-            ),
-          ],
+        backgroundColor: SettingsColors.background(context),
+        appBar: SettingsGateAppBar(
+          title: text.t('reset_identity_title'),
+          // 上次没重置完、直接打开这一页时下面没有别的页面，也要能回询问页
+          showBack: true,
+          onBack: _isLoading ? null : _back,
+          actionLabel: text.t('logout'),
+          onAction: _isLoading ? null : () => logoutFromKeyGate(context, ref),
         ),
-        body: AppSkin.background(
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppSkin.panelDecoration(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(Icons.warning_amber_rounded,
-                          size: 44, color: theme.colorScheme.error),
-                      const SizedBox(height: 14),
-                      if (_resuming) ...[
-                        Text(
-                          text.t('reset_identity_resume'),
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      Text(
-                        text.t('reset_identity_body'),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        text.t('md_reset_owned_groups'),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.error,
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      if (_hasPassword)
-                        TextField(
-                          controller: _passwordController,
-                          enabled: !_isLoading,
-                          obscureText: _obscurePassword,
-                          enableSuggestions: false,
-                          autocorrect: false,
-                          decoration: InputDecoration(
-                            labelText: text.t('login_password_label'),
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: IconButton(
-                              icon: Icon(_obscurePassword
-                                  ? Icons.visibility_off
-                                  : Icons.visibility),
-                              onPressed: () => setState(
-                                  () => _obscurePassword = !_obscurePassword),
-                            ),
-                            border: const OutlineInputBorder(),
-                          ),
-                          onSubmitted: (_) => _submit(),
-                        )
-                      else
-                        Text(text.t('reset_identity_need_password')),
-                      if (_errorMessage != null) ...[
-                        const SizedBox(height: 16),
-                        KeyGateErrorBox(_errorMessage!),
-                      ],
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: _isLoading
-                            ? null
-                            : (_hasPassword ? _submit : _setPassword),
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(text.t(_hasPassword
-                                ? 'reset_identity_submit'
-                                : 'set_password_action')),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+        body: SettingsPanel(children: [
+          SettingsHero(
+            icon: Icons.priority_high_rounded,
+            color: SettingsIconColors.danger,
+            subtitle: _resuming ? text.t('reset_identity_resume') : null,
           ),
-        ),
+          SettingsTextCard(
+            text.t('reset_identity_body'),
+            warning: text.t('md_reset_owned_groups'),
+          ),
+          const SizedBox(height: 22),
+          if (_hasPassword)
+            SettingsCard(
+              padding: EdgeInsets.zero,
+              child: SettingsFieldRow(
+                controller: _passwordController,
+                label: text.t('login_password_label'),
+                enabled: !_isLoading,
+                obscure: _obscurePassword,
+                onToggleObscure: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
+                toggleTooltip: text
+                    .t(_obscurePassword ? 'password_show' : 'password_hide'),
+                onSubmitted: _submit,
+              ),
+            )
+          else
+            SettingsTextCard(text.t('reset_identity_need_password')),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 14),
+            KeyGateErrorBox(_errorMessage!),
+          ],
+          const SizedBox(height: 22),
+          SettingsPrimaryButton(
+            label: text.t(
+                _hasPassword ? 'reset_identity_submit' : 'set_password_action'),
+            destructive: _hasPassword,
+            loading: _isLoading,
+            onPressed: _hasPassword ? _submit : _setPassword,
+          ),
+        ]),
       ),
     );
   }

@@ -5,6 +5,8 @@ import '../../../providers/friend_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 
 /// 显示添加好友对话框，联系人页和聊天页的「+」共用。[onSent] 在发送成功后调用。
 void showAddFriendDialog(BuildContext context, WidgetRef ref,
@@ -23,7 +25,7 @@ void showAddFriendDialog(BuildContext context, WidgetRef ref,
         onSend: () async {
           final username = usernameController.text.trim();
           if (username.isEmpty) {
-            return 'Please enter a username';
+            return text.t('friends_err_username');
           }
           try {
             await ref.read(friendListProvider.notifier).sendRequestByUsername(
@@ -34,7 +36,7 @@ void showAddFriendDialog(BuildContext context, WidgetRef ref,
                 );
             return null; // 成功
           } catch (e) {
-            return _friendlyError(e.toString());
+            return _friendlyError(e.toString(), text);
           }
         },
         onSuccess: () {
@@ -48,15 +50,17 @@ void showAddFriendDialog(BuildContext context, WidgetRef ref,
 }
 
 /// 解析后端错误为友好文案
-String _friendlyError(String raw) {
+String _friendlyError(String raw, AppText text) {
   final msg = raw.replaceFirst('Exception: ', '');
-  if (msg.contains('不能添加自己')) return 'You cannot add yourself as a friend';
-  if (msg.contains('用户不存在')) return 'User not found';
+  if (msg.contains('不能添加自己')) return text.t('friends_err_self');
+  if (msg.contains('用户不存在')) return text.t('friends_err_not_found');
   if (msg.contains('已经是好友') || msg.contains('already')) {
-    return 'Already friends or request pending';
+    return text.t('friends_err_already');
   }
-  if (msg.contains('请提供用户名')) return 'Please enter a username';
-  if (msg.contains('发送好友请求失败')) return 'Request failed, please try again';
+  if (msg.contains('请提供用户名')) return text.t('friends_err_username');
+  if (msg.contains('发送好友请求失败')) {
+    return text.t('friends_err_failed');
+  }
   return msg;
 }
 
@@ -83,8 +87,10 @@ class _AddFriendDialog extends StatefulWidget {
 class _AddFriendDialogState extends State<_AddFriendDialog> {
   String? _errorText;
   bool _isSending = false;
+  final _messageFocus = FocusNode();
 
   Future<void> _handleSend() async {
+    if (_isSending) return;
     setState(() {
       _errorText = null;
       _isSending = true;
@@ -105,126 +111,76 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
     }
   }
 
-  /// 无边框填充式输入框装饰（Telegram/WhatsApp 风格）
-  InputDecoration _fieldDecoration(
-    ThemeData theme, {
-    required String hint,
-    Widget? prefixIcon,
-    String? counterText,
-  }) {
-    final cs = theme.colorScheme;
-    OutlineInputBorder base(Color color, double width) => OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: color, width: width),
-        );
-    return InputDecoration(
-      hintText: hint,
-      filled: true,
-      fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.6),
-      prefixIcon: prefixIcon,
-      isDense: true,
-      counterText: counterText,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: base(Colors.transparent, 0),
-      enabledBorder: base(Colors.transparent, 0),
-      focusedBorder: base(cs.primary, 1.5),
-    );
+  @override
+  void dispose() {
+    _messageFocus.dispose();
+    super.dispose();
+  }
+
+  void _clearError(String _) {
+    if (_errorText != null) setState(() => _errorText = null);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = Theme.of(context).colorScheme;
     final t = widget.text;
 
-    return AlertDialog(
+    return Dialog(
+      backgroundColor: SettingsColors.background(context),
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 4),
-      contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-      title: Text(
-        t.t('friends_add_title'),
-        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: widget.usernameController,
-              autofocus: true,
-              textInputAction: TextInputAction.next,
-              decoration: _fieldDecoration(
-                theme,
-                hint: t.t('friends_username_hint'),
-                prefixIcon: Icon(
-                  Icons.alternate_email,
-                  size: 20,
-                  color: cs.onSurfaceVariant,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t.t('friends_add_title'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface),
+              ),
+              const SizedBox(height: 18),
+              SettingsGroup(children: [
+                SettingsFieldRow(
+                  controller: widget.usernameController,
+                  label: t.t('friends_username_hint'),
+                  prefixIcon: Icons.alternate_email_rounded,
+                  autofocus: true,
+                  nextFocus: _messageFocus,
+                  error: _errorText,
+                  onChanged: _clearError,
                 ),
+                SettingsFieldRow(
+                  controller: widget.messageController,
+                  focusNode: _messageFocus,
+                  label: t.t('friends_verify_message'),
+                  maxLines: 3,
+                  maxLength: 200,
+                  onSubmitted: _handleSend,
+                ),
+              ]),
+              SettingsPrimaryButton(
+                label: t.t('friends_send'),
+                loading: _isSending,
+                onPressed: _handleSend,
               ),
-              onChanged: (_) {
-                if (_errorText != null) setState(() => _errorText = null);
-              },
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: widget.messageController,
-              maxLines: 3,
-              maxLength: 200,
-              decoration: _fieldDecoration(
-                theme,
-                hint: t.t('friends_verify_hint'),
-                counterText: '',
-              ),
-            ),
-            // 内联错误提示
-            if (_errorText != null) ...[
               const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.error_outline, color: cs.error, size: 16),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      _errorText!,
-                      style: TextStyle(color: cs.error, fontSize: 13),
-                    ),
-                  ),
-                ],
+              SettingsSecondaryButton(
+                label: t.t('cancel'),
+                onPressed: _isSending ? null : () => Navigator.pop(context),
               ),
             ],
-          ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _isSending ? null : () => Navigator.pop(context),
-          style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
-          child: Text(t.t('cancel')),
-        ),
-        FilledButton(
-          onPressed: _isSending ? null : _handleSend,
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          child: _isSending
-              ? SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: cs.onPrimary,
-                  ),
-                )
-              : Text(t.t('friends_send')),
-        ),
-      ],
     );
   }
 }

@@ -3,7 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 
 /// 用相机扫对方屏幕上的安全码，返回扫到的原文。
 ///
@@ -43,45 +44,36 @@ class _SafetyScanScreenState extends ConsumerState<SafetyScanScreen> {
     final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
     return Scaffold(
-      appBar: AppBar(title: Text(text.t('safety_title'))),
-      body: AppSkin.background(
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  text.t('safety_scan_hint'),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+      backgroundColor: SettingsColors.background(context),
+      appBar: SettingsAppBar(title: text.t('safety_title')),
+      body: SettingsPanel(children: [
+        Text(
+          text.t('safety_scan_hint'),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+              fontSize: 15, height: 1.45, color: theme.colorScheme.onSurface),
+        ),
+        const SizedBox(height: 16),
+        AspectRatio(
+          aspectRatio: 1,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: MobileScanner(
+              controller: _scanner,
+              onDetect: _onDetect,
+              errorBuilder: (context, error) => Container(
+                color: theme.colorScheme.surfaceContainerHighest,
+                padding: const EdgeInsets.all(16),
+                alignment: Alignment.center,
+                child: Text(
+                  text.t('safety_scan_no_camera'),
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 16),
-                AspectRatio(
-                  aspectRatio: 1,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: MobileScanner(
-                      controller: _scanner,
-                      onDetect: _onDetect,
-                      errorBuilder: (context, error) => Container(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        padding: const EdgeInsets.all(16),
-                        alignment: Alignment.center,
-                        child: Text(
-                          text.t('safety_scan_no_camera'),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
-      ),
+      ]),
     );
   }
 }

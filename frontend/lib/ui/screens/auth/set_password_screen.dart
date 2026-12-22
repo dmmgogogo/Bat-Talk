@@ -7,7 +7,11 @@ import '../../../utils/dialogs.dart';
 import '../../desktop/desktop_logout_dialog.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
+
+/// 出错提示放在哪一行下面；[general] 放在按钮上方。
+enum _ErrorAt { old, fresh, confirm, general }
 
 /// 设置 / 修改登录密码
 ///
@@ -27,11 +31,14 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
   final _oldPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmController = TextEditingController();
+  final _newFocus = FocusNode();
+  final _confirmFocus = FocusNode();
   final AuthService _authService = AuthService();
 
   bool _isLoading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
+  _ErrorAt _errorAt = _ErrorAt.general;
 
   /// 账号当前是否已有密码（缓存值，冷启动时已用 /auth/profile 刷新）。
   /// 未知时按「有密码」处理，保持原有的旧密码校验。
@@ -64,28 +71,43 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
     _oldPasswordController.dispose();
     _newPasswordController.dispose();
     _confirmController.dispose();
+    _newFocus.dispose();
+    _confirmFocus.dispose();
     super.dispose();
   }
 
+  void _fail(_ErrorAt at, String message) => setState(() {
+        _errorAt = at;
+        _errorMessage = message;
+      });
+
+  /// 这一行下面要显示的错误。
+  String? _errorOf(_ErrorAt at) => _errorAt == at ? _errorMessage : null;
+
+  void _clearError(String _) {
+    if (_errorMessage != null) setState(() => _errorMessage = null);
+  }
+
   Future<void> _submit() async {
+    if (_isLoading) return;
     final newPassword = _newPasswordController.text;
 
     if (_needOldPassword && _oldPasswordController.text.isEmpty) {
-      setState(() => _errorMessage = _text.t('login_password_required'));
+      _fail(_ErrorAt.old, _text.t('login_password_required'));
       return;
     }
     if (newPassword.isEmpty) {
-      setState(() => _errorMessage = _text.t('login_password_required'));
+      _fail(_ErrorAt.fresh, _text.t('login_password_required'));
       return;
     }
     if (newPassword != _confirmController.text) {
-      setState(() => _errorMessage = _text.t('login_password_mismatch'));
+      _fail(_ErrorAt.confirm, _text.t('login_password_mismatch'));
       return;
     }
     // 这里拿不到手机号，手机号相关规则交给后端校验（ValidatePassword 会带上手机号）
     final errKey = AuthService.validatePasswordKey(newPassword, '');
     if (errKey != null) {
-      setState(() => _errorMessage = _text.t(errKey));
+      _fail(_ErrorAt.fresh, _text.t(errKey));
       return;
     }
 
@@ -114,8 +136,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       }
     } catch (e) {
       if (!mounted) return; // 登录态失效时拦截器已打开登录页
-      setState(
-          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+      _fail(_ErrorAt.general, e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -154,161 +175,94 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
+    final forced = widget.isForced;
+    final generalError = _errorOf(_ErrorAt.general);
 
     return PopScope(
       // 强制设置时禁止返回（系统返回键 / iOS 侧滑），避免绕过
-      canPop: !widget.isForced,
+      canPop: !forced,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.isForced
-              ? text.t('set_password_title')
-              : text.t('change_password_title')),
-          automaticallyImplyLeading: !widget.isForced,
-          actions: [
-            if (widget.isForced)
-              TextButton(
-                onPressed: _isLoading ? null : _logout,
-                child: Text(text.t('logout')),
-              ),
-          ],
-        ),
-        body: AppSkin.background(
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppSkin.panelDecoration(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (widget.isForced) ...[
-                        Text(
-                          text.t('set_password_desc'),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-
-                      // 密码不可找回的醒目提示
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.errorContainer,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              size: 20,
-                              color: theme.colorScheme.onErrorContainer,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                text.t('set_password_warning'),
-                                style: TextStyle(
-                                  color: theme.colorScheme.onErrorContainer,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-
-                      // 当前密码（仅主动修改且账号已有密码时需要）
-                      if (_needOldPassword) ...[
-                        TextField(
-                          controller: _oldPasswordController,
-                          obscureText: _obscurePassword,
-                          decoration: InputDecoration(
-                            labelText: text.t('set_password_old_label'),
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-
-                      TextField(
-                        controller: _newPasswordController,
-                        obscureText: _obscurePassword,
-                        decoration: InputDecoration(
-                          labelText: text.t('set_password_new_label'),
-                          hintText: text.t('login_password_hint'),
-                          prefixIcon: const Icon(Icons.lock),
-                          suffixIcon: IconButton(
-                            icon: Icon(_obscurePassword
-                                ? Icons.visibility_off
-                                : Icons.visibility),
-                            onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword),
-                          ),
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      TextField(
-                        controller: _confirmController,
-                        obscureText: _obscurePassword,
-                        onSubmitted: (_) {
-                          if (!_isLoading) _submit();
-                        },
-                        decoration: InputDecoration(
-                          labelText: text.t('login_password_confirm_label'),
-                          prefixIcon: const Icon(Icons.lock_outline),
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-
-                      // 错误信息
-                      if (_errorMessage != null) ...[
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.errorContainer,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            _errorMessage!,
-                            style: TextStyle(
-                                color: theme.colorScheme.onErrorContainer),
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: _isLoading ? null : _submit,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(text.t('set_password_submit')),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+        backgroundColor: SettingsColors.background(context),
+        appBar: (forced
+            ? SettingsGateAppBar(
+                title: text.t('set_password_title'),
+                actionLabel: text.t('logout'),
+                onAction: _isLoading ? null : _logout,
+              )
+            : SettingsAppBar(
+                title: text.t(_accountHasPassword
+                    ? 'change_password_title'
+                    : 'set_password_title'))) as PreferredSizeWidget,
+        body: AutofillGroup(
+          child: SettingsListView(children: [
+            SettingsHero(
+              icon: Icons.lock_rounded,
+              color: SettingsIconColors.blue,
+              title: forced ? text.t('set_password_forced_heading') : null,
+              subtitle: text.t(
+                  forced ? 'set_password_desc' : 'set_password_other_devices'),
             ),
-          ),
+            // 当前密码（仅主动修改且账号已有密码时需要）
+            if (_needOldPassword)
+              SettingsGroup(children: [
+                SettingsFieldRow(
+                  controller: _oldPasswordController,
+                  label: text.t('set_password_old_label'),
+                  nextFocus: _newFocus,
+                  obscure: _obscurePassword,
+                  enabled: !_isLoading,
+                  error: _errorOf(_ErrorAt.old),
+                  onChanged: _clearError,
+                  autofillHints: const [AutofillHints.password],
+                ),
+              ]),
+            SettingsGroup(
+              footer: text.t('set_password_rules'),
+              children: [
+                SettingsFieldRow(
+                  controller: _newPasswordController,
+                  focusNode: _newFocus,
+                  label: text.t('set_password_new_label'),
+                  nextFocus: _confirmFocus,
+                  obscure: _obscurePassword,
+                  onToggleObscure: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  toggleTooltip: text.t(
+                      _obscurePassword ? 'password_show' : 'password_hide'),
+                  enabled: !_isLoading,
+                  error: _errorOf(_ErrorAt.fresh),
+                  onChanged: _clearError,
+                  autofillHints: const [AutofillHints.newPassword],
+                ),
+                SettingsFieldRow(
+                  controller: _confirmController,
+                  focusNode: _confirmFocus,
+                  label: text.t('login_password_confirm_label'),
+                  onSubmitted: _submit,
+                  obscure: _obscurePassword,
+                  enabled: !_isLoading,
+                  error: _errorOf(_ErrorAt.confirm),
+                  onChanged: _clearError,
+                  autofillHints: const [AutofillHints.newPassword],
+                ),
+              ],
+            ),
+            if (generalError != null) ...[
+              SettingsErrorNotice(generalError),
+              const SizedBox(height: 14),
+            ],
+            SettingsPrimaryButton(
+              label: text.t('set_password_save'),
+              loading: _isLoading,
+              onPressed: _submit,
+            ),
+            SettingsNotes([
+              if (forced)
+                (Icons.devices_rounded, text.t('set_password_other_devices')),
+              (Icons.info_outline_rounded, text.t('set_password_warning')),
+            ]),
+          ]),
         ),
       ),
     );
