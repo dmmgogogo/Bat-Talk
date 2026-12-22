@@ -139,15 +139,37 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
 
   bool get _hasLegacy => _devices?.any((d) => d.isLegacy) ?? false;
 
-  /// 列表里有重名时带上设备号后 4 位，否则两台同型号的分不清。旧版设备没有设备号。
+  /// 设备名，去掉控制字符；没有名字的显示「未命名」。
   String _nameOf(LoginDevice device, AppText text) {
     final name = cleanDeviceName(device.name);
-    final shown = name.isEmpty ? text.t('md_list_unnamed') : name;
+    return '${name.isEmpty ? text.t('md_list_unnamed') : name}'
+        '${_suffixOf(device)}';
+  }
+
+  /// 列表里有重名时带上设备号后 4 位，否则两台同型号的分不清。旧版设备没有设备号。
+  String _suffixOf(LoginDevice device) {
+    final name = cleanDeviceName(device.name);
     final id = device.deviceId;
     final sameName = (_devices ?? const <LoginDevice>[])
         .where((d) => cleanDeviceName(d.name) == name);
-    if (id.length < 4 || sameName.length < 2) return shown;
-    return '$shown #${id.substring(id.length - 4)}';
+    if (id.length < 4 || sameName.length < 2) return '';
+    return ' #${id.substring(id.length - 4)}';
+  }
+
+  /// 行里分两行显示：上面是设备，下面是系统。只拆 App 自己生成的名字
+  /// （见 DeviceIdentity.describeDevice），其他名字原样显示。
+  (String, String) _titleOf(LoginDevice device, AppText text) {
+    final type = deviceTypeLabel(device.type);
+    final match = RegExp(r'^(iPhone|Mac|Android) \((.+)\)$')
+        .firstMatch(cleanDeviceName(device.name));
+    final base = match?.group(1), detail = match?.group(2);
+    return switch ((device.type, base)) {
+      ('ios', 'iPhone') ||
+      ('macos', 'Mac') =>
+        ('$base${_suffixOf(device)}', detail!),
+      ('android', 'Android') => ('$detail${_suffixOf(device)}', type),
+      _ => (_nameOf(device, text), type),
+    };
   }
 
   @override
@@ -230,7 +252,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
 
   Widget _deviceRow(AppText text, LoginDevice device) => _DeviceRow(
         device: device,
-        name: _nameOf(device, text),
+        title: _titleOf(device, text),
         text: text,
         removing: _removing == device.deviceId && _removing != null,
         // 本机和旧版设备不能单独下线
@@ -242,7 +264,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
 class _DeviceRow extends StatelessWidget implements SettingsSeparated {
   const _DeviceRow({
     required this.device,
-    required this.name,
+    required this.title,
     required this.text,
     required this.removing,
     required this.showRemove,
@@ -250,7 +272,8 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
   });
 
   final LoginDevice device;
-  final String name;
+  /// 设备、系统。
+  final (String, String) title;
   final AppText text;
   final bool removing;
   final bool showRemove;
@@ -276,11 +299,14 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
     final muted =
         TextStyle(fontSize: 13, height: 1.35, color: cs.onSurfaceVariant);
     final lastSeen = device.lastSeenAt;
-    final type = deviceTypeLabel(device.type);
+    final (name, system) = title;
+    final status = Text(
+      text.t(device.isOnline ? 'md_list_online' : 'md_list_offline'),
+      style: muted.copyWith(color: device.isOnline ? cs.primary : null),
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: _iconSize,
@@ -302,7 +328,12 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
                         height: 1.3,
                         fontWeight: FontWeight.w500,
                         color: cs.onSurface)),
-                if (type.isNotEmpty) Text(type, style: muted),
+                Wrap(spacing: 8, children: [
+                  // 名字就是系统名时不重复写
+                  if (system.isNotEmpty && system != name)
+                    Text(system, style: muted),
+                  if (!device.isCurrent) status,
+                ]),
                 // 在线时这个时间是上次连接留下的，已经过时
                 if (lastSeen != null && !device.isOnline)
                   Text(
@@ -321,42 +352,36 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
               ],
             ),
           ),
-          const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                text.t(device.isOnline ? 'md_list_online' : 'md_list_offline'),
-                style: muted.copyWith(
-                    color: device.isOnline ? cs.primary : null),
-              ),
-              if (showRemove)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: removing
-                      ? const Padding(
-                          padding: EdgeInsets.all(8),
-                          child: SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : TextButton(
-                          onPressed: onRemove,
-                          style: TextButton.styleFrom(
-                            foregroundColor: cs.error,
-                            minimumSize: const Size(44, 34),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            backgroundColor: cs.error.withValues(alpha: 0.10),
-                            shape: const StadiumBorder(),
-                            textStyle: const TextStyle(
-                                fontSize: 14, fontWeight: FontWeight.w500),
-                          ),
-                          child: Text(text.t('md_remove_action')),
-                        ),
+          // 右侧与文字垂直居中：本机是状态，其他设备是下线按钮
+          if (device.isCurrent) ...[
+            const SizedBox(width: 10),
+            status,
+          ] else if (showRemove) ...[
+            const SizedBox(width: 10),
+            if (removing)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14),
+                child: SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-            ],
-          ),
+              )
+            else
+              TextButton(
+                onPressed: onRemove,
+                style: TextButton.styleFrom(
+                  foregroundColor: cs.error,
+                  minimumSize: const Size(44, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  backgroundColor: cs.error.withValues(alpha: 0.10),
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(text.t('md_remove_action'),
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w500)),
+              ),
+          ],
         ],
       ),
     );

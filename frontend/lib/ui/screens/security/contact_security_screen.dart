@@ -278,7 +278,6 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
       body: shown == null
           ? const Center(child: CircularProgressIndicator())
           : SettingsPanel(
-              center: false,
               children: _signal.identityReadOnly
                   ? _buildNotice(text, 'safety_read_only')
                   : _stale

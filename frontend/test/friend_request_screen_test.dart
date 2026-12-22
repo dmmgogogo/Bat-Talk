@@ -1,0 +1,172 @@
+// 好友申请、添加好友：窄屏、三种语言、两套皮肤都放得下；同意、拒绝、加好友的请求不变。
+import 'dart:io';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/models/friend_model.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/providers/friend_provider.dart';
+import 'package:bat_talk/services/friend_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/friends/friends_screen.dart';
+import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+
+import 'contact_key_test_helpers.dart';
+
+class _Service extends FriendService {
+  final List<String> calls = [];
+
+  @override
+  Future<List<Friend>> getFriendList() async => [];
+
+  @override
+  Future<List<Friend>> getPendingRequests() async => [
+        for (final (id, status, mine) in [
+          (1, FriendStatus.pending, false),
+          (2, FriendStatus.pending, true),
+          (3, FriendStatus.rejected, true),
+        ])
+          Friend(
+            userId: id,
+            username: 'user$id' * 6,
+            nickname: '名字很长很长很长很长很长$id',
+            status: status,
+            isInitiator: mine,
+            message: '你好' * 40,
+            createdAt: DateTime(2026),
+          ),
+      ];
+
+  @override
+  Future<void> acceptFriendRequest(int friendId) async =>
+      calls.add('accept $friendId');
+
+  @override
+  Future<void> rejectFriendRequest(int friendId) async =>
+      calls.add('reject $friendId');
+
+  @override
+  Future<void> sendFriendRequestByUsername(
+      {required String username, String? message}) async {
+    calls.add('add $username $message');
+    throw Exception('用户不存在');
+  }
+}
+
+void main() {
+  // 测试字体每个字都是方块，英文比实际宽一倍，会误报溢出
+  setUpAll(() async {
+    final bytes = await File('${Platform.environment['FLUTTER_ROOT']}'
+            '/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf')
+        .readAsBytes();
+    for (final family in ['Roboto', '.AppleSystemUIFont', 'CupertinoSystemText']) {
+      await (FontLoader(family)
+            ..addFont(Future.value(ByteData.sublistView(bytes))))
+          .load();
+    }
+  });
+
+  setUp(() async {
+    Hive.init((await Directory.systemTemp.createTemp('friend_req')).path);
+    mockPlugins();
+    for (final box in [
+      AppConfig.settingsBox,
+      AppConfig.userBox,
+      AppConfig.keysBox,
+      AppConfig.sessionsBox,
+      'chat_local_state',
+    ]) {
+      await openMemoryBox(box);
+    }
+  });
+  tearDown(() async {
+    DesktopLayout.debugOverride = null;
+    await Hive.close();
+  });
+
+  Future<_Service> show(WidgetTester tester, AppLanguage lang, ThemeData theme,
+      {double width = 320}) async {
+    final service = _Service();
+    await tester.runAsync(() =>
+        Hive.box(AppConfig.settingsBox).put('app_language', lang.code));
+    tester.view.physicalSize = Size(width, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [friendServiceProvider.overrideWithValue(service)],
+      child: MaterialApp(theme: theme, home: const FriendsScreen()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining(AppText(lang).t('friends_tab_new')));
+    await tester.pumpAndSettle();
+    return service;
+  }
+
+  testWidgets('手机 320、电脑左栏 280：三种语言两套皮肤都没有溢出', (tester) async {
+    for (final desktop in [false, true]) {
+      DesktopLayout.debugOverride = desktop;
+      for (final lang in AppLanguage.values) {
+        for (final theme in [
+          AppSkin.classicBlueTheme(),
+          AppSkin.classicNightTheme(),
+        ]) {
+          final t = AppText(lang).t;
+          await show(tester, lang, theme, width: desktop ? 280 : 320);
+          expect(find.text(t('friends_accept')), findsOneWidget);
+          expect(find.text(t('friends_waiting')), findsOneWidget);
+          expect(find.text(t('friends_resend')), findsOneWidget);
+          await tester.tap(find.byIcon(Icons.person_add));
+          await tester.pumpAndSettle();
+          expect(find.text(t('friends_add_title')), findsWidgets);
+          expect(tester.takeException(), isNull, reason: '$desktop $lang');
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 70));
+  });
+
+  testWidgets('加好友：空用户名、对方不存在都在输入框下提示，回车提交', (tester) async {
+    final service =
+        await show(tester, AppLanguage.zh, AppSkin.classicBlueTheme());
+    await tester.tap(find.byIcon(Icons.person_add));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发送'));
+    await tester.pumpAndSettle();
+    expect(find.text('请输入用户名'), findsOneWidget);
+    expect(service.calls, isEmpty);
+
+    final fields =
+        find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(fields.first, 'nobody');
+    await tester.pump();
+    expect(find.text('请输入用户名'), findsNothing);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pump();
+    await tester.enterText(fields.last, '你好');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(service.calls, ['add nobody 你好']);
+    expect(find.text('用户不存在'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 70));
+  });
+
+  testWidgets('接受、拒绝各自发对应的请求', (tester) async {
+    for (final (label, call) in [('接受', 'accept 1'), ('拒绝', 'reject 1')]) {
+      final service =
+          await show(tester, AppLanguage.zh, AppSkin.classicBlueTheme());
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(service.calls, [call]);
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 70));
+  });
+}

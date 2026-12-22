@@ -139,13 +139,13 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 10),
               minimumSize: Size.zero,
               shape: const StadiumBorder(),
-              textStyle:
-                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
             child: Text(
               text.t('help_add_friend'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
           ),
       },

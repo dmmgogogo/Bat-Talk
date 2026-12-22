@@ -388,6 +388,11 @@ void main() {
         .decoration!
         .errorText;
     final save = button('保存密码');
+    final label = tester.widget<RichText>(
+        find.descendant(of: save, matching: find.byType(RichText)));
+    expect(label.text.style!.fontFamily,
+        AppSkin.classicBlueTheme().textTheme.bodyMedium!.fontFamily,
+        reason: '按钮文字用主题的字体');
     expect(find.byType(TextField), findsNWidgets(3));
 
     await tester.tap(save);

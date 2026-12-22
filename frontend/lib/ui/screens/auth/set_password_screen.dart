@@ -196,13 +196,13 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
                     : 'set_password_title'))) as PreferredSizeWidget,
         body: AutofillGroup(
           child: SettingsListView(children: [
-            if (forced)
-              SettingsHero(
-                icon: Icons.lock_rounded,
-                color: SettingsIconColors.blue,
-                title: text.t('set_password_forced_heading'),
-                subtitle: text.t('set_password_desc'),
-              ),
+            SettingsHero(
+              icon: Icons.lock_rounded,
+              color: SettingsIconColors.blue,
+              title: forced ? text.t('set_password_forced_heading') : null,
+              subtitle: text.t(
+                  forced ? 'set_password_desc' : 'set_password_other_devices'),
+            ),
             // 当前密码（仅主动修改且账号已有密码时需要）
             if (_needOldPassword)
               SettingsGroup(children: [
@@ -258,7 +258,8 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
               onPressed: _submit,
             ),
             SettingsNotes([
-              (Icons.devices_rounded, text.t('set_password_other_devices')),
+              if (forced)
+                (Icons.devices_rounded, text.t('set_password_other_devices')),
               (Icons.info_outline_rounded, text.t('set_password_warning')),
             ]),
           ]),

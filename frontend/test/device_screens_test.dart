@@ -349,8 +349,9 @@ void main() {
             _device('00000000000000000000000000005e6f', name: 'Mac'),
             _device('', legacy: true),
           ])));
-      expect(find.text('iPhone (iOS 26.1) #1a2b'), findsOneWidget);
-      expect(find.text('iPhone (iOS 26.1) #3c4d'), findsOneWidget);
+      expect(find.text('iPhone #1a2b'), findsOneWidget);
+      expect(find.text('iPhone #3c4d'), findsOneWidget);
+      expect(find.text('iOS 26.1'), findsNWidgets(3));
       expect(find.text('Mac'), findsOneWidget);
       expect(find.text('在线'), findsNWidgets(2));
       await tester.tap(find.text('下线').first);
@@ -362,7 +363,20 @@ void main() {
           findsOneWidget);
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('iPhone (iOS 26.1)'), 200);
+      await tester.scrollUntilVisible(find.text('iPhone'), 200);
+    });
+
+    testWidgets('只拆 App 自己生成的名字，类型对不上或自己起的名字原样显示', (tester) async {
+      await show(
+          tester,
+          DeviceListScreen(
+              api: _FakeListApi([
+            _device('a', name: 'Mac (macOS 27.2)'),
+            _device('b', name: '小明的 iPhone (旧)'),
+          ])));
+      expect(find.text('Mac (macOS 27.2)'), findsOneWidget,
+          reason: '自称 Mac，登记的却是 iOS');
+      expect(find.text('小明的 iPhone (旧)'), findsOneWidget);
     });
 
     testWidgets('下线要确认；取消不发请求；失败有提示', (tester) async {

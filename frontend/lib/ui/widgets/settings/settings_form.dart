@@ -58,7 +58,7 @@ class SettingsFieldRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final next = nextFocus;
     final size = DesktopLayout.enabled ? 15.0 : 16.0;
-    return TextField(
+    final field = TextField(
       controller: controller,
       focusNode: focusNode,
       enabled: enabled,
@@ -108,6 +108,11 @@ class SettingsFieldRow extends StatelessWidget {
                 ),
               ),
       ),
+    );
+    // 错误文字下面留白，不贴着卡片边
+    return Padding(
+      padding: EdgeInsets.only(bottom: error == null ? 0 : 12),
+      child: field,
     );
   }
 }
@@ -218,7 +223,6 @@ class SettingsPrimaryButton extends StatelessWidget {
             loading ? background : cs.onSurface.withValues(alpha: 0.12),
         disabledForegroundColor:
             loading ? foreground : cs.onSurface.withValues(alpha: 0.4),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       child: loading
@@ -227,7 +231,11 @@ class SettingsPrimaryButton extends StatelessWidget {
               child: CircularProgressIndicator(
                   strokeWidth: 2, color: foreground),
             )
-          : Text(label, textAlign: TextAlign.center),
+          // 样式写在 Text 上：放进 ButtonStyle 会整个换掉主题的字体
+          : Text(label,
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
     );
   }
 }
@@ -255,7 +263,6 @@ class SettingsSecondaryButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         backgroundColor: SettingsColors.card(context),
         foregroundColor: cs.primary,
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       child: Row(
@@ -265,7 +272,12 @@ class SettingsSecondaryButton extends StatelessWidget {
             Icon(icon, size: 20),
             const SizedBox(width: 8),
           ],
-          Flexible(child: Text(label, textAlign: TextAlign.center)),
+          Flexible(
+            child: Text(label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w500)),
+          ),
         ],
       ),
     );
@@ -440,34 +452,25 @@ class SettingsNotes extends StatelessWidget {
   }
 }
 
-/// 限宽居中的面板。内容不够高时在剩余空间里居中，太高时可以滚动。
+/// 限宽、水平居中的面板，从顶部排起，太高时可以滚动。
+/// 内容一次全部建出来，不像列表那样滚到才建。
 class SettingsPanel extends StatelessWidget {
-  const SettingsPanel({super.key, required this.children, this.center = true});
+  const SettingsPanel({super.key, required this.children});
 
   final List<Widget> children;
-
-  /// false 时从顶部排起。
-  final bool center;
 
   @override
   Widget build(BuildContext context) => SafeArea(
         top: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: Align(
-                alignment: center ? Alignment.center : Alignment.topCenter,
-                child: Container(
-                  constraints:
-                      const BoxConstraints(maxWidth: kSettingsPanelWidth),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: children,
-                  ),
-                ),
+        child: SingleChildScrollView(
+          child: Center(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: kSettingsPanelWidth),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
               ),
             ),
           ),
@@ -534,9 +537,7 @@ class SettingsGateAppBar extends StatelessWidget
             padding: const EdgeInsets.only(right: 8),
             child: TextButton(
               onPressed: onAction,
-              style: TextButton.styleFrom(
-                  textStyle: const TextStyle(fontSize: 15)),
-              child: Text(actionLabel!),
+              child: Text(actionLabel!, style: const TextStyle(fontSize: 15)),
             ),
           ),
       ],
