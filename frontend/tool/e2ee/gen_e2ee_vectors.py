@@ -63,6 +63,9 @@ commit = hashlib.sha256(s('BT-CALL-COMMIT-v1') + s(CALL) + lp(RA)).digest()
 oct_, out['offer'] = call('call_offer', A, B, 0, {'sdp': sdpA, 'sas_commit': b64(commit)})
 h = hashlib.sha256(lp(iv) + u64(TS) + lp(oct_)).digest()
 _, out['answer'] = call('call_answer', B, A, 0, {'sdp': sdpB, 'offer_sha256': b64(h), 'sas_random': b64(RB)})
+# 视频通话：在末尾多一个字段
+_, out['offerVideo'] = call('call_offer', A, B, 0, {'sdp': sdpA, 'sas_commit': b64(commit), 'media': 'video'})
+_, out['answerVideo'] = call('call_answer', B, A, 0, {'sdp': sdpB, 'offer_sha256': b64(h), 'sas_random': b64(RB), 'video': True})
 cand = 'candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host'
 _, out['ice'] = call('call_ice', A, B, 7, {'candidate': cand, 'sdpMid': '0', 'sdpMLineIndex': 0})
 _, out['sas'] = call('call_sas', A, B, 0, {'sas_random': b64(RA)})

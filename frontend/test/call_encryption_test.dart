@@ -10,6 +10,7 @@ import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
+import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
@@ -25,8 +26,8 @@ import 'contact_key_test_helpers.dart';
 import 'e2ee/e2ee_test_helpers.dart';
 
 const aliceId = 1, bobId = 2;
-final sdpA = vectors['sdpA'] as String;
-final sdpB = vectors['sdpB'] as String;
+final sdpA = bundledSdp(vectors['sdpA'] as String);
+final sdpB = bundledSdp(vectors['sdpB'] as String);
 
 class _Fake {
   @override
@@ -1597,6 +1598,77 @@ void main() {
     await settle();
     expect(bob.phase, CallSecurityPhase.emojiReady);
     expect(bob.call.security.value.emoji, alice.call.security.value.emoji);
+  });
+
+  group('视频字段', () {
+    Future<(CallSignaling, CallSignaling, String)> encryptedPair(
+        {CallMedia media = CallMedia.voice}) async {
+      final caller = CallSignaling.outgoing(
+          encrypted: true, localUserId: aliceId, remoteUserId: bobId, callId: '')
+        ..useSessionKey(sessionKey);
+      expect(caller.media, CallMedia.voice);
+      final offer = await caller.createOffer(sdpA, media: media);
+      final callee = CallSignaling.incomingEncrypted(
+        session: await CalleeCallSession.receiveOffer(
+            ciphertext: offer,
+            sessionKey: sessionKey,
+            callId: caller.callId,
+            callerUserId: aliceId,
+            calleeUserId: bobId),
+        sessionKey: sessionKey,
+        contactFingerprint: '',
+      );
+      return (caller, callee, offer);
+    }
+
+    test('密文通话：media 和 video 双向带到', () async {
+      connect();
+      final (caller, callee, _) = await encryptedPair(media: CallMedia.video);
+      expect(caller.media, CallMedia.video);
+      expect(callee.media, CallMedia.video);
+      final answer = await callee.createAnswer(sdpB, supportsVideo: true);
+      expect(caller.answerSupportsVideo, isFalse);
+      expect(await caller.acceptAnswer(answer), sdpB);
+      expect(caller.answerSupportsVideo, isTrue);
+    });
+
+    test('密文通话缺省：语音、不支持', () async {
+      connect();
+      final (caller, callee, _) = await encryptedPair();
+      expect(callee.media, CallMedia.voice);
+      await caller.acceptAnswer(await callee.createAnswer(sdpB));
+      expect(caller.answerSupportsVideo, isFalse);
+    });
+
+    test('明文通话：内容逐字节不变，不能带视频，对方写了也不认', () async {
+      connect();
+      final caller = CallSignaling.outgoing(
+          encrypted: false,
+          localUserId: aliceId,
+          remoteUserId: bobId,
+          callId: 'c');
+      final refused = throwsType<E2eeCallStateException>();
+      await expectLater(
+          () => caller.createOffer(sdpA, media: CallMedia.video), refused);
+      expect(await caller.createOffer(sdpA),
+          jsonEncode({'sdp': sdpA, 'type': 'offer'}));
+      expect(caller.media, CallMedia.voice);
+
+      final callee = CallSignaling.incomingPlain(
+          localUserId: bobId,
+          remoteUserId: aliceId,
+          callId: 'c',
+          offer:
+              jsonEncode({'sdp': sdpA, 'type': 'offer', 'media': 'video'}));
+      expect(callee.media, CallMedia.voice);
+      await expectLater(
+          () => callee.createAnswer(sdpB, supportsVideo: true), refused);
+      expect(await callee.createAnswer(sdpB),
+          jsonEncode({'sdp': sdpB, 'type': 'answer'}));
+      await caller.acceptAnswer(
+          jsonEncode({'sdp': sdpB, 'type': 'answer', 'video': true}));
+      expect(caller.answerSupportsVideo, isFalse);
+    });
   });
 
   test('ICE 去重最多 512 项，超出忽略；伪造的不占序号', () async {

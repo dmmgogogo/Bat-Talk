@@ -10,8 +10,8 @@ void main() {
   final key = vectorBytes('session');
   final a = vectors['A'] as int;
   final b = vectors['B'] as int;
-  final sdpA = vectors['sdpA'] as String;
-  final sdpB = vectors['sdpB'] as String;
+  final sdpA = bundledSdp(vectors['sdpA'] as String);
+  final sdpB = bundledSdp(vectors['sdpB'] as String);
   final badState = throwsType<E2eeCallStateException>();
   final badSdp = throwsType<E2eeDtlsFingerprintException>();
   final authFailed = throwsType<E2eeAuthenticationException>();
@@ -122,6 +122,68 @@ void main() {
     }
 
     expect({...await secrets(), ...await secrets()}, hasLength(6));
+  });
+
+  group('视频字段', () {
+    test('offer 的 media 和 answer 的 video 带到对方', () async {
+      expect(callee.media, CallMedia.voice);
+      await caller.acceptAnswer(answer);
+      expect(caller.peerSupportsVideo, isFalse);
+
+      final c = newCaller();
+      final sent = await c.createOffer(sdpA, media: CallMedia.video);
+      final d = await receive(c, sent);
+      expect(d.media, CallMedia.video);
+      final content = await d.createAnswer(sdpB, supportsVideo: true);
+      expect(c.peerSupportsVideo, isFalse);
+      await c.acceptAnswer(content);
+      expect(c.peerSupportsVideo, isTrue);
+    });
+
+    test('被拒的第二条 answer 改不了 peerSupportsVideo', () async {
+      await caller.acceptAnswer(answer);
+      final other =
+          await (await receive(caller, offer)).createAnswer(sdpB, supportsVideo: true);
+      await expectLater(() => caller.acceptAnswer(other), badState);
+      expect(caller.peerSupportsVideo, isFalse);
+    });
+  });
+
+  group('双方的 SDP 都要在同一个 BUNDLE 里', () {
+    final noBundleA = vectors['sdpA'] as String;
+    final noBundleB = vectors['sdpB'] as String;
+
+    test('本端 offer、本端 answer', () async {
+      await expectLater(() => newCaller().createOffer(noBundleA), badSdp);
+      final fresh = await receive(caller, offer);
+      await expectLater(() => fresh.createAnswer(noBundleB), badSdp);
+    });
+
+    test('对端 offer', () async {
+      final bad = await encryptCallOffer(
+        sdp: noBundleA,
+        callerRandom: newCallSasRandom(),
+        sessionKey: key,
+        callId: caller.callId,
+        fromUserId: a,
+        toUserId: b,
+      );
+      await expectLater(() => receive(caller, bad), badSdp);
+    });
+
+    test('对端 answer：拒绝，不解锁揭示', () async {
+      final bad = await encryptCallAnswer(
+        sdp: noBundleB,
+        offerCiphertext: offer,
+        calleeRandom: newCallSasRandom(),
+        sessionKey: key,
+        callId: caller.callId,
+        fromUserId: b,
+        toUserId: a,
+      );
+      await expectLater(() => caller.acceptAnswer(bad), badSdp);
+      await expectLater(() => caller.createSasReveal(), badState);
+    });
   });
 
   group('主叫', () {

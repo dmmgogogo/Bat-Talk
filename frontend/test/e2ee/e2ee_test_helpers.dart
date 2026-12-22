@@ -57,4 +57,9 @@ Map<String, String> malformedEnvelopes(String valid) {
   };
 }
 
+/// 给只有一个媒体段的向量 SDP 补上真实 SDP 都有的 BUNDLE 和 mid。固定向量不能改，
+/// 会话对象又要求有 BUNDLE，所以在测试里补。
+String bundledSdp(String sdp) =>
+    '${sdp.replaceFirst('m=', 'a=group:BUNDLE 0\r\nm=')}a=mid:0\r\n';
+
 Matcher throwsType<T>() => throwsA(isA<T>());

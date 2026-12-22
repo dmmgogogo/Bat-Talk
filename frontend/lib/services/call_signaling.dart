@@ -85,6 +85,7 @@ class CallSignaling {
 
   bool _plainOfferCreated = false;
   bool _answerAccepted = false;
+  CallMedia _outgoingMedia = CallMedia.voice;
   int _lastIceSeq = 0;
   final Set<int> _seenIceSeqs = {};
 
@@ -139,8 +140,17 @@ class CallSignaling {
   // ============= offer / answer =============
 
   /// [sdp] 必须是交给 setLocalDescription 的那一份，下同。
-  Future<String> createOffer(String sdp) async {
-    if (encrypted) return _caller!.createOffer(sdp);
+  ///
+  /// 视频只存在于密文通话里，明文通话传 [CallMedia.video] 抛
+  /// [E2eeCallStateException]，不会悄悄变成明文视频。
+  Future<String> createOffer(String sdp,
+      {CallMedia media = CallMedia.voice}) async {
+    _requireEncryptedFor(media == CallMedia.video);
+    if (encrypted) {
+      final content = await _caller!.createOffer(sdp, media: media);
+      _outgoingMedia = media;
+      return content;
+    }
     _plainOfferCreated = true;
     return jsonEncode({'sdp': sdp, 'type': 'offer'});
   }
@@ -149,9 +159,20 @@ class CallSignaling {
   String get offerSdp =>
       encrypted ? _callee!.callerSdp : _plainSdp(_plainOffer!);
 
-  Future<String> createAnswer(String sdp) async => encrypted
-      ? await _callee!.createAnswer(sdp)
-      : jsonEncode({'sdp': sdp, 'type': 'answer'});
+  /// 主叫拨的是语音还是视频。来电取自 offer，拨出的在 [createOffer] 之后才有。
+  CallMedia get media => _callee?.media ?? _outgoingMedia;
+
+  /// [supportsVideo] 告诉主叫本机支持视频控制通道，只能用于密文通话。
+  Future<String> createAnswer(String sdp, {bool supportsVideo = false}) async {
+    _requireEncryptedFor(supportsVideo);
+    return encrypted
+        ? await _callee!.createAnswer(sdp, supportsVideo: supportsVideo)
+        : jsonEncode({'sdp': sdp, 'type': 'answer'});
+  }
+
+  /// 被叫的 answer 是否声明支持视频控制通道，[acceptAnswer] 成功之前为 false。
+  /// 只对主叫有意义。为 false 时不能把摄像头轨挂到发送端。
+  bool get answerSupportsVideo => _caller?.peerSupportsVideo ?? false;
 
   /// 接受 answer，返回要交给 setRemoteDescription 的 SDP。只成功一次，
   /// 重复或顺序不对抛 [E2eeCallStateException]。
@@ -226,6 +247,12 @@ class CallSignaling {
       return null;
     }
     return ice.candidate;
+  }
+
+  void _requireEncryptedFor(bool video) {
+    if (video && !encrypted) {
+      throw const E2eeCallStateException('明文通话不支持视频');
+    }
   }
 
   void _requireFormat(String content) {
