@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
@@ -32,6 +31,7 @@ import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -80,7 +80,8 @@ class _Groups extends GroupService {
           if (m.id > (afterMessageId ?? 0)) m
       ];
   @override
-  Future<void> markAllGroupMessagesRead(int groupId) async {}
+  Future<void> markAllGroupMessagesRead(int groupId) async => readReports++;
+  int readReports = 0;
 }
 
 class _NoFriends extends FriendService {
@@ -128,6 +129,13 @@ class _Sink implements WebSocketSink {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+final class _NoServer extends IOOverrides {
+  @override
+  Future<ServerSocket> serverSocketBind(address, int port,
+          {int backlog = 0, bool v6Only = false, bool shared = false}) async =>
+      throw const SocketException('测试里不开服务器');
+}
+
 /// 搜索用：返回固定的历史消息。
 class _History implements MessageService {
   _History(this.messages);
@@ -166,16 +174,14 @@ void main() {
         'token', '${seg({'a': 1})}.${seg({'exp': 9999999999})}.signature');
     await openMemoryBox('chat_local_state');
     await openMemoryBox('sync_state');
-    await openMemoryBox('chat_msg_$_conv');
-    await openMemoryBox('group_msg_$_gid');
   });
 
   Future<void> prepare(WidgetTester tester) async {
     await tester.runAsync(() async {
       await keys.clear();
-      await Hive.box('chat_msg_$_conv').clear();
-      await Hive.box('group_msg_$_gid').clear();
       uid++;
+      await openMemoryBox('chat_msg_${prefixOf(uid)}$_conv');
+      await openMemoryBox('group_msg_${prefixOf(uid)}$_gid');
       await openMemoryBox(MessageIdLedger.boxName(prefixOf(uid)));
       me = await Person.create();
       bob = await Person.create();
@@ -216,7 +222,7 @@ void main() {
       overrides: [
         groupServiceProvider.overrideWithValue(groups),
         syncCoordinatorProvider
-            .overrideWithValue(groupSync(groups, userId: uid)),
+            .overrideWithValue(groupSync(groups, userId: uid, prefix: prefixOf(uid))),
         userIdProvider.overrideWithValue(uid),
         friendServiceProvider.overrideWithValue(_NoFriends()),
         conversationsProvider
@@ -447,7 +453,7 @@ void main() {
     // 第一次进群只拉最近 200 条，分两批
     for (final half in [0, 1]) {
       await tester.runAsync(() async {
-        await Hive.box('group_msg_$_gid').clear();
+        await Hive.box('group_msg_${prefixOf(uid)}$_gid').clear();
         final rows = [
           hostileRows.first,
           for (final (i, r) in hostileRows.indexed)
@@ -646,6 +652,49 @@ void main() {
     await settle(tester);
     expect(groups.keyRequests, [newGroup]);
     await close(tester);
+  });
+
+  testWidgets('群聊前台已读：2 秒内的多条合并成一次，离开时把待上报的发出去',
+      (tester) async {
+    await prepare(tester);
+    // 测试环境没有播放器：调用一直不返回，也不让它在本机开服务器
+    IOOverrides.global = _NoServer();
+    addTearDown(() => IOOverrides.global = null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.ryanheise.just_audio.methods'),
+        (_) => Completer<Object?>().future);
+    final ws = WebSocketService()..resetForTest();
+    final channel = _Channel();
+    ws.channelFactory = (_) => channel;
+    addTearDown(ws.resetForTest);
+    await tester.runAsync(ws.connect);
+    await show(tester, const GroupChatScreen(groupId: _gid));
+    final opened = groups.readReports;
+    Future<void> push(int id) async {
+      channel.incoming.add(jsonEncode({
+        'type': WsMessageType.groupMessage,
+        'from_user_id': _bob,
+        'ciphertext': 'x',
+        'message_key': 'n$id',
+        'chat_message_type': 1,
+        'timestamp': 5,
+        'metadata': {'group_id': _gid, 'message_id': id},
+      }));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    for (var id = 1; id <= 5; id++) {
+      await push(id);
+    }
+    expect(groups.readReports, opened);
+    await tester.pump(const Duration(seconds: 2));
+    expect(groups.readReports, opened + 1);
+    await push(6);
+    expect(groups.readReports, opened + 1);
+    await close(tester);
+    expect(groups.readReports, opened + 2);
   });
 
   testWidgets('首页一挂载就开始同步公钥记录，不等 WebSocket；只读时不做', (tester) async {

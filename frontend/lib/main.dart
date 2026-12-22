@@ -20,6 +20,7 @@ import 'ui/screens/chat/chat_screen.dart';
 import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
 import 'providers/friend_provider.dart';
+import 'services/message_cache_service.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/key_migration/identity_key_gate.dart';
 import 'services/websocket_service.dart';
@@ -255,6 +256,8 @@ void main() {
         initializeDateFormatting('zh_CN', null),
         initializeDateFormatting('ja_JP', null),
       ]);
+
+      unawaited(MessageCacheService.removeLegacyBoxes());
 
       DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
 

@@ -88,6 +88,7 @@ void main() {
   setUpAll(() async {
     final dir = await Directory.systemTemp.createTemp('bat_talk_hive_test');
     Hive.init(dir.path);
+    MessageCacheService.debugAccount = 'dev_u42_';
   });
 
   test('断线期间新增超过单批上限时，增量同步应循环续拉直到补齐', () async {

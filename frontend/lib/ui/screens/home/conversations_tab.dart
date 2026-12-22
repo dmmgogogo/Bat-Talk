@@ -447,6 +447,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       {required bool forBoth}) async {
     _openSwipeRowId.value = null;
     final notifier = ref.read(conversationsProvider.notifier);
+    final sync = ref.read(syncCoordinatorProvider);
     try {
       if (forBoth) {
         await notifier.deleteConversationForBoth(conversation.id);
@@ -466,7 +467,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     try {
       // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
       // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。
-      await MessageCacheService().clearChatMessages(conversation.id);
+      try {
+        await MessageCacheService().clearChatMessages(conversation.id);
+      } finally {
+        // 正在进行的同步可能还带着删除前的消息，按事件再删一次
+        sync.requestEvents();
+      }
       if (!mounted) return;
       ref.invalidate(
           messagesProvider(ChatKey(conversation.id, conversation.contactUserId)));

@@ -13,12 +13,14 @@ import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../models/sticker.dart';
 import '../../../providers/group_provider.dart';
+import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
 import '../../../services/auth_service.dart';
 import '../../../services/e2ee/e2ee_exceptions.dart';
 import '../../../services/group_key_distributor.dart';
 import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../services/sync/sync_coordinator.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../utils/attachment_name.dart';
@@ -88,6 +90,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
 
+  // dispose 里不能再用 ref，先取出来
+  late final GroupService _groupService;
+  late final SyncCoordinator _sync;
+
   bool _isSending = false;
   bool _isUploading = false;
   double _uploadProgress = 0.0;
@@ -116,6 +122,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   @override
   void initState() {
     super.initState();
+    _groupService = ref.read(groupServiceProvider);
+    _sync = ref.read(syncCoordinatorProvider);
     WebSocketService().activeGroupId = widget.groupId;
     WebSocketService().activeContactId = null;
     const MethodChannel('secure_chat/push')
@@ -217,6 +225,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       builder: (_) => PendingMembersScreen(groupId: widget.groupId),
     ));
     await _checkWaitingMembers();
+  }
+
+  /// 待上报的已读，2 秒内收到的多条合并成一次。
+  Timer? _readReport;
+
+  /// 不能同步（只读、已登出）时不上报。
+  void _reportRead() {
+    _readReport?.cancel();
+    _readReport = null;
+    if (_sync.canSync) _groupService.markAllGroupMessagesRead(widget.groupId);
   }
 
   void _listenGroupMessages() {
@@ -402,9 +420,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             final lifecycle = WidgetsBinding.instance.lifecycleState;
             if (!_cryptoService.identityReadOnly &&
                 (lifecycle == null || lifecycle == AppLifecycleState.resumed)) {
-              ref
-                  .read(groupServiceProvider)
-                  .markAllGroupMessagesRead(widget.groupId);
+              _readReport ??= Timer(const Duration(seconds: 2), _reportRead);
             }
           }
         }
@@ -471,6 +487,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   @override
   void dispose() {
+    if (_readReport != null) _reportRead();
     WebSocketService().activeGroupId = null;
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveGroup', null);

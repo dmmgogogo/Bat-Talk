@@ -330,7 +330,7 @@ final groupMessagesProvider = StateNotifierProvider.autoDispose.family<GroupMess
 class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>> {
   final GroupService _groupService;
   final int groupId;
-  final _cache = MessageCacheService();
+  final MessageCacheService _cache;
   final SyncCoordinator _sync;
   static const _rules = GroupMessageRules();
 
@@ -358,6 +358,8 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       SyncCoordinator? sync})
       : _onSent = onSent,
         _sync = sync ?? SyncCoordinator(),
+        _cache = MessageCacheService(
+            account: (sync ?? SyncCoordinator()).currentAccount()?.prefix),
         _currentUserId = currentUserId ?? (() => AuthService().getCurrentUserId()),
         super(const AsyncValue.loading()) {
     _loadWithCache();

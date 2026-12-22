@@ -76,7 +76,6 @@ void main() {
     await openMemoryBox(AppConfig.sessionsBox);
     await openMemoryBox(AppConfig.userBox);
     await openMemoryBox('chat_local_state');
-    await openMemoryBox('chat_msg_$convId');
   });
 
   Future<void> prepare(WidgetTester tester) async {
@@ -93,6 +92,7 @@ void main() {
         ..source = server;
       await keys.put('${prefixOf(uid)}local_keypair', await me.storedJson());
       await signal.initialize(userId: uid, deviceId: AppConfig.defaultDeviceId);
+      await openMemoryBox('chat_msg_${prefixOf(uid)}$convId');
     });
   }
 

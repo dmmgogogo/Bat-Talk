@@ -179,7 +179,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   final MessageService _messageService;
   final int conversationId;
   final int contactUserId;
-  final _cache = MessageCacheService();
+  final MessageCacheService _cache;
   final SyncCoordinator _sync;
   static const _rules = PrivateMessageRules();
 
@@ -194,6 +194,8 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   MessagesNotifier(this._messageService, this.conversationId, this.contactUserId,
       {SyncCoordinator? sync})
       : _sync = sync ?? SyncCoordinator(),
+        _cache = MessageCacheService(
+            account: (sync ?? SyncCoordinator()).currentAccount()?.prefix),
         super(const AsyncValue.loading()) {
     // 公钥记录变化后（例如用户确认了新密钥），原来解不开的消息可能能解开了
     _keyChanges = _messageService.contactKeyChanges

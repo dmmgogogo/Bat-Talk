@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';
@@ -124,11 +125,13 @@ void main() {
   late SyncCoordinator sync;
   late _Host host;
   late SyncState state;
-  final cache = MessageCacheService();
+  late MessageCacheService cache;
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('message_sync');
     Hive.init(dir.path);
+    MessageCacheService.debugAccount = _account.prefix;
+    cache = MessageCacheService();
     server = FakeSyncServer();
     account = _account;
     sync = SyncCoordinator.test(api: server, currentAccount: () => account);
@@ -138,6 +141,7 @@ void main() {
   });
 
   tearDown(() async {
+    MessageCacheService.debugAccount = null;
     sync.detachHost(host);
     await Hive.close();
     await dir.delete(recursive: true);
@@ -272,6 +276,29 @@ void main() {
       expect(await cached(), [for (var i = 300; i > 100; i--) i]);
       expect(state.cursorOf('pc_$_conv'), 299);
       expect(state.cursorOf('ev'), 0);
+    });
+
+    test('群：初始化和重建都保留本机插入的系统通知', () async {
+      final notice = GroupMessage.fromJson({
+        ...groupMsg(1).toJson(),
+        'id': -5,
+        'message_key': 'system_1',
+        'system_notice': '加入了群聊',
+      });
+      await cache.saveGroupMessages(
+          _gid, [groupMsg(9).toJson(), notice.toJson()]);
+      server.groups[_gid] = [groupMsg(2)];
+      Future<Set<Object?>> ids() async =>
+          {for (final m in await cache.getGroupMessages(_gid)) m['id']};
+      await sync.syncGroup(_gid);
+      expect(await ids(), {-5, 2});
+
+      server.groups[_gid] = [groupMsg(3)];
+      server
+        ..addEvent(900, 'x', {})
+        ..minAvailable = 900;
+      await sync.syncAll();
+      expect(await ids(), {-5, 3});
     });
 
     test('拉取途中收到的消息保留', () async {
@@ -559,6 +586,44 @@ void main() {
       };
       await expectLater(syncConv(), throwsA(isA<SyncAbortedException>()));
       expect(await cached(), isEmpty);
+    });
+
+    test('同一台手机先后登录互聊的两个账号：缓存互不可见，清空过的不复活', () async {
+      server.private[_conv] = range(1, 3);
+      await syncConv();
+      account = _other;
+      MessageCacheService.debugAccount = _other.prefix;
+      final other = MessageCacheService();
+      expect(await other.getChatMessages(_conv), isEmpty);
+      await sync.syncPrivate(_conv, _me);
+      expect(await other.getChatMessages(_conv), hasLength(3));
+
+      // 第一个账号清空，第二个账号的还在；再切回来仍是空的
+      server.private[_conv] = [];
+      account = _account;
+      await cache.clearChatMessages(_conv);
+      expect(await other.getChatMessages(_conv), hasLength(3));
+      await syncConv(reconcile: true);
+      expect(await cached(), isEmpty);
+    });
+
+    test('不分账号的旧缓存文件：只删它们，只做一次，出错不抛', () async {
+      await MessageCacheService.removeLegacyBoxes(); // settings 还没打开
+      final settings = await Hive.openBox(AppConfig.settingsBox);
+      await cache.saveChatMessages(_conv, [msg(1).toJson()]);
+      File file(String name) => File('${dir.path}/$name');
+      const legacy = ['chat_msg_5.hive', 'chat_msg_5.lock', 'group_msg_7.hive'];
+      const kept = ['chat_msg_dev_u42_5.hive', 'chat_msgs.hive', 'settings.txt'];
+      for (final name in [...legacy, ...kept.skip(1)]) {
+        file(name).writeAsStringSync('x');
+      }
+      await MessageCacheService.removeLegacyBoxes();
+      expect([for (final n in legacy) file(n).existsSync()], everyElement(isFalse));
+      expect([for (final n in kept) file(n).existsSync()], everyElement(isTrue));
+      expect(settings.get('legacy_message_cache_removed'), isTrue);
+      file(legacy.first).writeAsStringSync('x');
+      await MessageCacheService.removeLegacyBoxes();
+      expect(file(legacy.first).existsSync(), isTrue);
     });
 
     test('两个账号的游标互不影响', () async {
