@@ -187,6 +187,13 @@ class _ResetIdentityScreenState extends ConsumerState<ResetIdentityScreen> {
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      Text(
+                        text.t('md_reset_owned_groups'),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
                       const SizedBox(height: 20),
                       if (_hasPassword)
                         TextField(

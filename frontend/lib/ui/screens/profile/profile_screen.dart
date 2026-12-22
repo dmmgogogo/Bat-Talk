@@ -22,6 +22,7 @@ import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
 import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
+import '../devices/device_list_screen.dart';
 import '../help/help_feedback_screen.dart';
 import '../migration/export_migration_screen.dart';
 
@@ -141,6 +142,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         value: '',
                         theme: theme,
                         onTap: _openMigrationExport,
+                      ),
+                      _buildInfoTile(
+                        icon: Icons.devices,
+                        label: text.t('md_list_title'),
+                        value: '',
+                        theme: theme,
+                        onTap: _openDeviceList,
                       ),
                     ],
                   ),
@@ -480,6 +488,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             label: text.t('migration_export_title'),
             value: '',
             onTap: _openMigrationExport,
+          ),
+          _sonarSettingRow(
+            icon: Icons.devices,
+            label: text.t('md_list_title'),
+            value: '',
+            onTap: _openDeviceList,
           ),
         ]),
         const SizedBox(height: 22),
@@ -1207,6 +1221,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void _openMigrationExport() {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const ExportMigrationScreen()),
+    );
+  }
+
+  /// 打开登录设备列表（授权新设备、下线设备）
+  void _openDeviceList() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const DeviceListScreen()),
     );
   }
 
