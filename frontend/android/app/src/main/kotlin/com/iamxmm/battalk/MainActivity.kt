@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val PUSH_CHANNEL = "secure_chat/push"
+        private const val UPDATE_CHANNEL = "secure_chat/update"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
         /** Flutter 设置的当前正在查看的聊天对方 user_id / group_id，供 FCM Service 判断是否展示通知 */
         @Volatile @JvmStatic var activeContactId: Int? = null
@@ -55,6 +56,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerUpdateChannel(flutterEngine)
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PUSH_CHANNEL)
         pushChannel = channel
@@ -108,6 +110,22 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+    }
+
+    private fun registerUpdateChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                val path = call.arguments as? String
+                if (call.method != "matchesInstalledApp" || path == null) {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                // 要读整个安装包，不能占用主线程
+                Thread {
+                    val matches = ApkVerifier.matchesInstalledApp(applicationContext, path)
+                    runOnUiThread { result.success(matches) }
+                }.start()
             }
     }
 
