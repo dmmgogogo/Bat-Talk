@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 
+import '../../ui/widgets/upgrade_dialog.dart';
 import '../update_service.dart';
 
 /// 升级检查的时机和弹窗（方案 4.6）。main.dart 只调这里的方法，U2 填写时不用改它。
@@ -19,6 +20,24 @@ class UpdateCoordinator {
   /// 冷启动检查，启动页等它返回。不抛异常。
   Future<UpdateStatus> checkOnLaunch() async =>
       _status.value = await UpdateService().check();
+
+  bool _prompted = false;
+
+  /// [status] 有新版时弹窗，强制升级的弹窗关不掉。现在每次启动最多弹一次，
+  /// U2 改成可选升级每个版本只弹一次。
+  Future<void> promptIfNeeded(BuildContext context, UpdateStatus status) async {
+    if (!status.available || _prompted) return;
+    _prompted = true;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !status.force,
+      builder: (_) => UpgradeDialog(
+        force: status.force,
+        message: status.message ?? '',
+        storeUrl: status.storeUrl,
+      ),
+    );
+  }
 
   /// 首屏显示后调用一次，U2 在这里启动每 6 小时一次的检查。可以重复调用。
   void start() {}

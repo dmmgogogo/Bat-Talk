@@ -1,24 +1,23 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/auth/key_gate_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
-import 'ui/i18n/app_text.dart';
 import 'ui/theme/app_skin.dart';
 import 'ui/theme/theme_skin_provider.dart';
 import 'ui/screens/chat/chat_screen.dart';
 import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
+import 'platform/desktop_caps.dart';
 import 'providers/friend_provider.dart';
 import 'services/local_content_cleaner.dart';
 import 'services/message_cache_service.dart';
@@ -29,7 +28,13 @@ import 'services/auth_service.dart';
 import 'services/device_identity.dart';
 import 'services/call_service.dart';
 import 'services/push_token_service.dart';
-import 'services/update_service.dart';
+import 'services/desktop_bridge.dart';
+import 'services/desktop_notifier.dart';
+import 'services/local_store.dart';
+import 'services/update/update_coordinator.dart';
+import 'services/update_service.dart' show UpdateStatus;
+import 'ui/desktop/desktop_nav.dart';
+import 'ui/screens/local_store_error_screen.dart';
 import 'ui/screens/call/incoming_call_overlay.dart';
 import 'utils/debug_log_buffer.dart';
 
@@ -68,6 +73,11 @@ class _PushTapRouter {
       if (call.method == 'onPushTokenError') {
         DebugLogBuffer.instance
             .add('[PushToken] onPushTokenError: ${call.arguments}');
+      }
+      // 桌面应用菜单的命令（同一 channel 只能有一个 handler，由这里转发）
+      if (call.method == 'onMenuCommand') {
+        final name = call.arguments;
+        if (name is String) DesktopBridge.dispatchMenuCommand(name);
       }
     });
   }
@@ -136,12 +146,11 @@ class _PushTapRouter {
     if (type == 'group_message') {
       final groupId = _asInt(payload['group_id']);
       if (groupId == null || groupId <= 0) return false;
-      final nav = navigatorKey.currentState;
-      if (nav == null) return false;
-      nav.push(
-        MaterialPageRoute(
-          builder: (context) => GroupChatScreen(groupId: groupId),
-        ),
+      if (navigatorKey.currentState == null) return false;
+      openChatRoute(
+        null,
+        target: DetailTarget.group(groupId),
+        builder: (context) => GroupChatScreen(groupId: groupId),
       );
       return true;
     }
@@ -215,16 +224,15 @@ class _PushTapRouter {
         ? fromDisplayName
         : (fromUsername.isNotEmpty ? fromUsername : 'User $contactId');
 
-    final nav = navigatorKey.currentState;
-    if (nav == null) return false;
+    if (navigatorKey.currentState == null) return false;
 
-    nav.push(
-      MaterialPageRoute(
-        builder: (context) => ChatScreen(
-          conversationId: conversationId,
-          contactId: contactId,
-          contactName: contactName,
-        ),
+    openChatRoute(
+      null,
+      target: DetailTarget.chat(contactId),
+      builder: (context) => ChatScreen(
+        conversationId: conversationId,
+        contactId: contactId,
+        contactName: contactName,
       ),
     );
     return true;
@@ -248,28 +256,7 @@ void main() {
       // 初始化 Hive 本地存储
       await Hive.initFlutter();
 
-      // 并行打开所有 Hive Box + 日期格式化（大幅减少串行等待）
-      await Future.wait([
-        Hive.openBox(AppConfig.userBox),
-        Hive.openBox(AppConfig.settingsBox),
-        Hive.openBox(AppConfig.keysBox),
-        Hive.openBox(AppConfig.sessionsBox),
-        DeviceIdentity.loadDeviceModel(),
-        initializeDateFormatting('en_US', null),
-        initializeDateFormatting('zh_CN', null),
-        initializeDateFormatting('ja_JP', null),
-      ]);
-
-      unawaited(MessageCacheService.removeLegacyBoxes());
-      await LocalContentCleaner.resume();
-
-      DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
-
-      runApp(
-        const ProviderScope(
-          child: SecureChatApp(),
-        ),
-      );
+      await launchApp();
     },
     (error, stack) {
       // 未捕获的异常也写入日志缓冲区
@@ -281,6 +268,51 @@ void main() {
         DebugLogBuffer.instance.add(line);
         parent.print(zone, line); // 同时输出到控制台，便于 flutter run / Xcode 看 log
       },
+    ),
+  );
+}
+
+/// 取得本地数据的主钥后启动应用。取不到时不打开任何 box，改为显示错误页。
+/// 手机上取主钥是空操作，直接启动。
+@visibleForTesting
+Future<void> launchApp() async {
+  try {
+    await LocalStore.init();
+  } catch (e) {
+    DebugLogBuffer.instance.add('❌ 本地数据打不开: $e');
+    runApp(LocalStoreErrorScreen(
+      onRetry: () async {
+        await LocalStore.init();
+        await _startApp();
+      },
+      onWipe: LocalStore.wipeAll,
+    ));
+    return;
+  }
+  await _startApp();
+}
+
+Future<void> _startApp() async {
+  // 并行打开所有 Hive Box + 日期格式化（大幅减少串行等待）
+  await Future.wait([
+    LocalStore.openBox(AppConfig.userBox),
+    LocalStore.openBox(AppConfig.settingsBox),
+    LocalStore.openBox(AppConfig.keysBox),
+    LocalStore.openBox(AppConfig.sessionsBox),
+    DeviceIdentity.loadDeviceModel(),
+    initializeDateFormatting('en_US', null),
+    initializeDateFormatting('zh_CN', null),
+    initializeDateFormatting('ja_JP', null),
+  ]);
+
+  unawaited(MessageCacheService.removeLegacyBoxes());
+  await LocalContentCleaner.resume();
+
+  DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
+
+  runApp(
+    const ProviderScope(
+      child: SecureChatApp(),
     ),
   );
 }
@@ -305,6 +337,10 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pushTapRouter.init();
+    if (DesktopCaps.isDesktop) {
+      DesktopNotifier.instance
+          .start(container: ProviderScope.containerOf(context, listen: false));
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _pushTapRouter.flushPending();
     });
@@ -320,6 +356,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _pushTapRouter.flushPending();
+      UpdateCoordinator.instance.onResumed();
     }
   }
 
@@ -420,11 +457,7 @@ class AuthCheck extends StatefulWidget {
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
   KeyGateResult _keyGate = KeyGateResult.ready;
-  bool _forceUpgrade = false;
-  bool _shouldPromptUpgrade = false;
-  bool _upgradePromptShown = false;
-  String _upgradeMessage = '';
-  String? _storeUrl;
+  UpdateStatus _update = const UpdateStatus();
 
   @override
   void initState() {
@@ -436,11 +469,7 @@ class _AuthCheckState extends State<AuthCheck> {
     final startedAt = DateTime.now();
     final logger = createLogger();
 
-    final upgradeResult = await UpdateService().checkForceUpgrade();
-    _forceUpgrade = upgradeResult.forceUpgrade;
-    _shouldPromptUpgrade = upgradeResult.updateAvailable;
-    _upgradeMessage = (upgradeResult.message ?? '').trim();
-    _storeUrl = upgradeResult.storeUrl;
+    _update = await UpdateCoordinator.instance.checkOnLaunch();
 
     await _warmUpLocalNetworkPermission(logger);
 
@@ -494,11 +523,13 @@ class _AuthCheckState extends State<AuthCheck> {
       _isInitializing = false;
     });
 
-    if (_shouldPromptUpgrade) {
+    if (_update.available) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _showUpgradeDialog(force: _forceUpgrade);
+        if (!mounted) return;
+        UpdateCoordinator.instance.promptIfNeeded(context, _update);
       });
     }
+    UpdateCoordinator.instance.start();
 
     if (keyReady) {
       // 冷启动场景：用户点击通知启动 App
@@ -551,31 +582,20 @@ class _AuthCheckState extends State<AuthCheck> {
       await wsService.connect();
       logger.i('WebSocket 自动连接成功');
 
-      // 初始化通话服务（监听来电信令）
-      final callService = CallService();
-      callService.initialize();
+      // 桌面不支持通话：不初始化就不会订阅来电信令，也不会弹出来电界面
+      if (DesktopCaps.calls) {
+        // 初始化通话服务（监听来电信令）
+        final callService = CallService();
+        callService.initialize();
 
-      // 初始化来电弹窗管理器
-      IncomingCallManager().initialize(navigatorKey);
-      logger.i('通话服务已初始化');
+        // 初始化来电弹窗管理器
+        IncomingCallManager().initialize(navigatorKey);
+        logger.i('通话服务已初始化');
+      }
     } catch (e) {
       logger.w('WebSocket 自动连接失败: $e');
     }
 
-  }
-
-  Future<void> _showUpgradeDialog({required bool force}) async {
-    if (!mounted || _upgradePromptShown) return;
-    _upgradePromptShown = true;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: !force,
-      builder: (_) => _UpgradeDialog(
-        force: force,
-        message: _upgradeMessage,
-        storeUrl: _storeUrl,
-      ),
-    );
   }
 
   @override
@@ -593,110 +613,6 @@ class _AuthCheckState extends State<AuthCheck> {
     } else {
       return const LoginScreen();
     }
-  }
-}
-
-class _UpgradeDialog extends StatelessWidget {
-  final bool force;
-  final String message;
-  final String? storeUrl;
-
-  const _UpgradeDialog({
-    required this.force,
-    required this.message,
-    required this.storeUrl,
-  });
-
-  Future<void> _openStore() async {
-    final url = storeUrl;
-    if (url == null || url.isEmpty) return;
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = AppText(AppLanguageNotifier.currentLanguage());
-    final title = force ? t.t('upgrade_force_title') : t.t('upgrade_title');
-    final body = message.trim().isNotEmpty
-        ? message.trim()
-        : (force ? t.t('upgrade_force_message') : t.t('upgrade_message'));
-
-    return PopScope(
-      canPop: !force,
-      child: Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF0B1224),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white10),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.42),
-                blurRadius: 24,
-                offset: const Offset(0, 12),
-              ),
-            ],
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.system_update_alt,
-                  size: 42, color: Colors.white),
-              const SizedBox(height: 10),
-              Text(
-                title,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                body,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70, fontSize: 14),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  if (!force)
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Colors.white24),
-                          foregroundColor: Colors.white70,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        child: Text(t.t('upgrade_later')),
-                      ),
-                    ),
-                  if (!force) const SizedBox(width: 10),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: _openStore,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00C8FF),
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: Text(t.t('upgrade_now')),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 

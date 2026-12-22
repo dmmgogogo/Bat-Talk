@@ -1,0 +1,122 @@
+import 'dart:io';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/main.dart';
+import 'package:bat_talk/services/local_store.dart';
+import 'package:bat_talk/services/update/update_coordinator.dart';
+import 'package:bat_talk/services/update_service.dart';
+import 'package:bat_talk/ui/screens/local_store_error_screen.dart';
+import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+
+void main() {
+  testWidgets('取不到主钥：显示错误页，不打开任何 box；重试成功后进入应用', (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('launch_app')))!;
+    Hive.init(dir.path);
+    addTearDown(() async {
+      LocalStore.debugInit = null;
+      await Hive.close();
+      await dir.delete(recursive: true);
+    });
+    var calls = 0;
+    var ready = false;
+    LocalStore.debugInit = () async {
+      calls++;
+      if (!ready) throw const LocalStoreUnavailable('test');
+    };
+
+    await tester.runAsync(launchApp);
+    await tester.pumpAndSettle();
+    expect(find.byType(LocalStoreErrorScreen), findsOneWidget);
+    expect(find.byType(SecureChatApp), findsNothing);
+    expect(Hive.isBoxOpen(AppConfig.settingsBox), isFalse);
+    expect(dir.listSync(), isEmpty);
+
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(find.text('Still cannot be read. Please try again later.'),
+        findsOneWidget);
+    expect(dir.listSync(), isEmpty);
+
+    ready = true;
+    await tester.runAsync(() async {
+      await tester.tap(find.byType(FilledButton));
+      for (var i = 0; i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (Hive.isBoxOpen(AppConfig.keysBox) &&
+            Hive.isBoxOpen(AppConfig.sessionsBox)) {
+          break;
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    expect(find.byType(SecureChatApp), findsOneWidget);
+    expect(find.byType(LocalStoreErrorScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  });
+
+  testWidgets('清除本机数据：确认后才清除，清除失败时不重试', (tester) async {
+    var wipes = 0;
+    var retries = 0;
+    var wipeFails = true;
+    await tester.pumpWidget(LocalStoreErrorScreen(
+      onRetry: () async => retries++,
+      onWipe: () async {
+        wipes++;
+        if (wipeFails) throw Exception('test');
+      },
+    ));
+    Future<void> wipe(String button) async {
+      await tester.tap(find.text('Erase Local Data and Sign In Again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+    }
+
+    await wipe('Cancel');
+    expect((wipes, retries), (0, 0));
+    await wipe('Erase');
+    expect((wipes, retries), (1, 0));
+    expect(find.textContaining('not fully erased'), findsOneWidget);
+    wipeFails = false;
+    await wipe('Erase');
+    expect((wipes, retries), (2, 1));
+  });
+
+  testWidgets('升级弹窗：没有新版不弹；强制时没有「稍后」，点外面也关不掉', (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('upgrade')))!;
+    Hive.init(dir.path);
+    await tester.runAsync(() => Hive.openBox(AppConfig.settingsBox));
+    addTearDown(() async {
+      await Hive.close();
+      await dir.delete(recursive: true);
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    final context = tester.element(find.byType(Scaffold));
+
+    UpdateCoordinator.instance.promptIfNeeded(context, const UpdateStatus());
+    await tester.pumpAndSettle();
+    expect(find.byType(UpgradeDialog), findsNothing);
+
+    UpdateCoordinator.instance.promptIfNeeded(context,
+        const UpdateStatus(force: true, belowMinimum: true, message: '说明'));
+    await tester.pumpAndSettle();
+    expect(find.text('说明'), findsOneWidget);
+    expect(find.text('Later'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(UpgradeDialog), findsOneWidget);
+  });
+
+  test('main.dart 不直接打开 box', () {
+    expect(File('lib/main.dart').readAsStringSync(),
+        isNot(contains('Hive.openBox(')));
+  });
+}
