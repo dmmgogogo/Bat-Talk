@@ -160,7 +160,9 @@ void main() {
   });
   tearDown(() async {
     WebSocketService().disconnect();
-    DesktopLayout.debugOverride = null;
+    // AuthService 创建 5 秒后会补报一次推送，可能正好落在两条用例之间，去读已经关掉的
+    // box。电脑不上报推送，所以关之前不能把 setUp 里的电脑模式改掉
+    DesktopLayout.debugOverride = true;
     DeviceIdentity.debugDeviceType = null;
     await Hive.close();
     await dir.delete(recursive: true);
