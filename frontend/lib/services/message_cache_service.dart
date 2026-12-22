@@ -66,8 +66,11 @@ class MessageCacheService {
   static Stream<({String account, int groupId})> get groupChanges =>
       _groupChanges.stream;
 
-  void _groupChanged(int groupId) =>
-      _groupChanges.add((account: _prefix, groupId: groupId));
+  void _groupChanged(int groupId) {
+    if (_account case final account?) {
+      _groupChanges.add((account: account, groupId: groupId));
+    }
+  }
 
   /// 私聊 box name
   String _chatBox(int conversationId) => 'chat_msg_$_prefix$conversationId';
