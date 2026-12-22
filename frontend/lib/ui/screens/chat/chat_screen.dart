@@ -54,8 +54,9 @@ import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
-import '../call/start_voice_call.dart';
+import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
+import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
@@ -2000,7 +2001,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _startVoiceCall() async {
-    final called = await startVoiceCall(
+    final called = await startCall(
       context,
       _text,
       contactId: widget.contactId,
@@ -2027,7 +2028,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final online = isOnlineNow(lastSeenAt, online: isOnline);
     // 两套皮肤都用 SkinAvatar：有图铺图，无图按 seed 取色的字母头像。
     final avatar = SkinAvatar(
-      seed: '${widget.contactId}-${widget.contactName}',
+      seed: contactAvatarSeed(widget.contactId),
       label: widget.contactName[0].toUpperCase(),
       size: ChatComposerStyle.buttonSize,
       fontSize: 17,

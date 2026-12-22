@@ -17,9 +17,10 @@ import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/sonar_support.dart';
-import '../call/start_voice_call.dart';
+import '../call/start_call.dart';
 import '../chat/chat_screen.dart';
 
 /// 通话记录页。能不能打电话看 [DesktopCaps.calls]：不能时点一行打开聊天，不显示「新通话」。
@@ -81,7 +82,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
           ? name
           : _text.t('call_user_fallback').replaceAll('{id}', '$id'),
       // 与会话列表同一种取色
-      seed: '$id-$username',
+      seed: contactAvatarSeed(id, username),
       avatar: friend != null ? friend.avatar : conversation?.contactAvatar,
       conversationId: conversation?.id,
     );
@@ -116,7 +117,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
       return;
     }
     final sync = ref.read(syncCoordinatorProvider);
-    final called = await startVoiceCall(
+    final called = await startCall(
       context,
       _text,
       contactId: contact.id,

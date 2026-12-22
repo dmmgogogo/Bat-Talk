@@ -18,12 +18,16 @@ class CallScreen extends ConsumerStatefulWidget {
   final String? contactAvatar;
   final bool isOutgoing;
 
+  /// 拨的是视频，来电不用传。
+  final bool video;
+
   const CallScreen({
     super.key,
     required this.contactId,
     required this.contactName,
     this.contactAvatar,
     required this.isOutgoing,
+    this.video = false,
   });
 
   @override
@@ -47,6 +51,7 @@ class _CallScreenState extends ConsumerState<CallScreen>
     _call = CallSessionController(
       contactId: widget.contactId,
       isOutgoing: widget.isOutgoing,
+      video: widget.video,
       onEnded: _showEndMessage,
       onClose: _close,
       onRecordSent: () => ref.invalidate(conversationsProvider),

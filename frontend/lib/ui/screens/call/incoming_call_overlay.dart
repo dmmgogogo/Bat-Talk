@@ -1,20 +1,22 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../utils/after_frame.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../models/friend_model.dart';
+import '../../../services/call_control.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
 import '../../../services/friend_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
-import '../../widgets/sonar/encryption_hairline.dart';
-import 'call_screen.dart';
 import 'call_security_view.dart';
+import 'call_video_view.dart';
+import 'start_call.dart';
 
 /// 来电弹窗管理器
 class IncomingCallManager {
@@ -42,6 +44,7 @@ class IncomingCallManager {
     for (final f in friends) {
       _friendNameCache[f.userId] = f.displayName;
       _friendAvatarCache[f.userId] = f.avatar;
+      contactAvatarSeed(f.userId, f.username);
     }
   }
 
@@ -115,6 +118,9 @@ class IncomingCallManager {
 
     _isShowing = true;
     final callerName = getFriendName(callerUserId);
+    // 类型在响铃时已经定下，之后不变
+    final video =
+        _callService.videoState.value.intent == CallMedia.video;
     final text = AppText(AppLanguageNotifier.currentLanguage());
 
     _ringtoneService.playRingtone();
@@ -123,7 +129,10 @@ class IncomingCallManager {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => _IncomingCallDialog(
+        callerId: callerUserId,
         callerName: callerName,
+        callerAvatar: getFriendAvatar(callerUserId),
+        video: video,
         text: text,
         onAccept: () {
           if (!_isShowing) return;
@@ -145,21 +154,22 @@ class IncomingCallManager {
               // 这两帧里来电已经结束（其他设备接听、对方挂断）：
               // 通话页收不到结束事件，推出来就关不掉
               if (_callService.state != CallState.incoming) return;
-              final route = MaterialPageRoute<void>(
-                builder: (_) => CallScreen(
-                  contactId: callerUserId,
-                  contactName: getFriendName(callerUserId),
-                  contactAvatar: getFriendAvatar(callerUserId),
-                  isOutgoing: false,
-                ),
-              );
               final nav = navigatorKey?.currentState;
               if (nav == null) {
                 _callService.answerCall();
                 return;
               }
-              nav.push(route);
-              _answerAfterTransition(route);
+              unawaited(presentCall(
+                nav,
+                CallTarget(
+                  contactId: callerUserId,
+                  contactName: getFriendName(callerUserId),
+                  contactAvatar: getFriendAvatar(callerUserId),
+                  isOutgoing: false,
+                  video: video,
+                ),
+                onReady: _callService.answerCall,
+              ));
             });
           });
         },
@@ -182,40 +192,6 @@ class IncomingCallManager {
     });
   }
 
-  /// 通话页滑入动画结束后再接听。
-  ///
-  /// 接听要建 PeerConnection、切音频会话、开麦克风、设扬声器路由，都是原生调用；
-  /// iOS 上它们和 Flutter 画帧共用主线程，放在转场中间会让滑入动画明显卡一下。
-  /// 动画被打断（滑入途中被关掉等）拿不到 completed，用兜底计时保证照样接听，
-  /// 和改动前「推页面后必接听」的行为一致；answerCall 自己会检查是否仍在来电状态。
-  ///
-  /// 不能看 push 后的「当前状态」：Hero 机制会在推入那一帧把新页面设成 offstage，
-  /// 此时 route.animation 临时指向恒为 completed 的动画；所以只认之后发生的
-  /// 「变成 completed」这次通知。
-  void _answerAfterTransition(Route<void> route) {
-    final animation = route is ModalRoute<void> ? route.animation : null;
-    if (animation == null) {
-      _callService.answerCall();
-      return;
-    }
-
-    var answered = false;
-    late final AnimationStatusListener listener;
-    void answer() {
-      if (answered) return;
-      answered = true;
-      animation.removeStatusListener(listener);
-      _callService.answerCall();
-    }
-
-    listener = (status) {
-      if (status == AnimationStatus.completed) answer();
-    };
-    animation.addStatusListener(listener);
-    // 兜底时长要明显长于 iOS 滑入动画（约 500ms），慢机首帧拖长时也不至于半路开始接听。
-    Future<void>.delayed(const Duration(milliseconds: 1200), answer);
-  }
-
   void dispose() {
     _sub?.cancel();
     _noticeSub?.cancel();
@@ -225,13 +201,19 @@ class IncomingCallManager {
 
 /// 来电弹窗 Widget
 class _IncomingCallDialog extends StatefulWidget {
+  final int callerId;
   final String callerName;
+  final String? callerAvatar;
+  final bool video;
   final AppText text;
   final VoidCallback onAccept;
   final VoidCallback onReject;
 
   const _IncomingCallDialog({
+    required this.callerId,
     required this.callerName,
+    this.callerAvatar,
+    required this.video,
     required this.text,
     required this.onAccept,
     required this.onReject,
@@ -241,24 +223,16 @@ class _IncomingCallDialog extends StatefulWidget {
   State<_IncomingCallDialog> createState() => _IncomingCallDialogState();
 }
 
-class _IncomingCallDialogState extends State<_IncomingCallDialog>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _anim;
+class _IncomingCallDialogState extends State<_IncomingCallDialog> {
   StreamSubscription<CallStateEvent>? _stateSub;
   bool _dismissed = false;
 
-  /// 明文来电不能标成「加密」。格式在响铃时已经定下，之后不变。
-  final bool _plain =
-      CallService().security.value.phase == CallSecurityPhase.plain;
+  /// 格式在响铃时已经定下，之后不变。明文来电要照实标出来。
+  final CallSecurityPhase _security = CallService().security.value.phase;
 
   @override
   void initState() {
     super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
-
     // 监听通话状态变化，自动关闭弹窗（如对方取消呼叫）
     _stateSub = CallService().stateStream.listen((event) {
       if (event.state != CallState.incoming && mounted && !_dismissed) {
@@ -276,304 +250,116 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog>
 
   @override
   void dispose() {
-    _anim.dispose();
     _stateSub?.cancel();
     super.dispose();
   }
 
+  void _choose(VoidCallback action) {
+    if (_dismissed) return;
+    _dismissed = true;
+    action();
+  }
+
+  /// 和接听后的通话界面同一套颜色、头像和按钮，手机和电脑共用。
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final text = widget.text;
+    final name = widget.callerName;
+    final desktop = DesktopLayout.enabled;
+    final avatar = desktop ? 104.0 : 124.0;
 
-    // 声呐皮肤：换成极简加密来电卡片，接听/拒绝回调复用现有实现，其它皮肤原样。
-    if (isSonarSkin(context)) {
-      return _buildSonarDialog(theme, text);
-    }
-    final badgeColor = _plain ? Colors.orange : Colors.greenAccent;
-
-    return Center(
-      child: Material(
-        type: MaterialType.transparency,
-        child: Container(
-          width: 300,
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: const Color(0xFF101D36),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: Colors.greenAccent.withValues(alpha: 0.2),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.5),
-                blurRadius: 30,
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 加密标识
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    _plain ? Icons.lock_open : Icons.lock_outline,
-                    size: 12,
-                    color: badgeColor.withValues(alpha: 0.7),
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: SafeArea(
+        minimum: const EdgeInsets.all(20),
+        child: Center(
+          // 手机横屏放不下时整体缩小
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Material(
+              borderRadius: BorderRadius.circular(28),
+              clipBehavior: Clip.antiAlias,
+              elevation: 16,
+              child: Container(
+                width: desktop ? 300 : 330,
+                padding: EdgeInsets.fromLTRB(
+                    24, desktop ? 44 : 52, 24, desktop ? 24 : 30),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: callWaitingColors,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    text.t(
-                        _plain ? 'call_signal_plain' : 'call_encrypted_voice'),
-                    style: TextStyle(
-                      color: badgeColor.withValues(alpha: 0.7),
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 20),
-
-              // 头像动画
-              AnimatedBuilder(
-                animation: _anim,
-                builder: (_, __) {
-                  return Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [
-                          theme.colorScheme.primary.withValues(alpha: 0.3),
-                          theme.colorScheme.secondary.withValues(alpha: 0.3),
-                        ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CallAvatarHalo(
+                      size: avatar,
+                      pulsing: true,
+                      child: SkinAvatar(
+                        seed: contactAvatarSeed(widget.callerId),
+                        label: name.isEmpty
+                            ? '?'
+                            : name.characters.first.toUpperCase(),
+                        size: avatar,
+                        avatarUrl: widget.callerAvatar,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.greenAccent.withValues(
-                            alpha: 0.1 + _anim.value * 0.15,
-                          ),
-                          blurRadius: 20 + _anim.value * 10,
+                    ),
+                    SizedBox(height: desktop ? 40 : 48),
+                    Text(
+                      name,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: desktop ? 22 : 26,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      text.t(widget.video
+                          ? 'call_incoming_video'
+                          : 'call_incoming_voice'),
+                      style: const TextStyle(color: Colors.white, fontSize: 16),
+                    ),
+                    const SizedBox(height: 8),
+                    CallSecurityBadge(
+                      phase: _security,
+                      text: text,
+                      style: const TextStyle(fontSize: 12),
+                      readyKey: 'call_e2e_encrypted',
+                      readyColor: Colors.white60,
+                      neutralColor: Colors.white60,
+                    ),
+                    SizedBox(height: desktop ? 28 : 40),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        CallRoundButton(
+                          icon: Icons.call_end_rounded,
+                          label: text.t('call_reject'),
+                          color: callRejectColor,
+                          onTap: () => _choose(widget.onReject),
+                        ),
+                        CallRoundButton(
+                          icon: widget.video
+                              ? Icons.videocam_rounded
+                              : Icons.call_rounded,
+                          label: text.t('call_answer'),
+                          color: callAcceptColor,
+                          onTap: () => _choose(widget.onAccept),
                         ),
                       ],
                     ),
-                    child: const Icon(
-                      Icons.call,
-                      color: Colors.greenAccent,
-                      size: 32,
-                    ),
-                  );
-                },
-              ),
-
-              const SizedBox(height: 16),
-
-              Text(
-                widget.callerName,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
+                  ],
                 ),
-              ),
-
-              const SizedBox(height: 4),
-
-              Text(
-                text.t('voice_call'),
-                style: const TextStyle(color: Colors.white60, fontSize: 14),
-              ),
-
-              const SizedBox(height: 24),
-
-              // 接听 / 拒绝
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  GestureDetector(
-                    onTap: () {
-                      if (_dismissed) return;
-                      _dismissed = true;
-                      widget.onReject();
-                    },
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.red,
-                      ),
-                      child: const Icon(
-                        Icons.call_end,
-                        color: Colors.white,
-                        size: 26,
-                      ),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () {
-                      if (_dismissed) return;
-                      _dismissed = true;
-                      widget.onAccept();
-                    },
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.green,
-                      ),
-                      child: const Icon(
-                        Icons.call,
-                        color: Colors.white,
-                        size: 26,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ==================== 声呐皮肤 ====================
-
-  /// 声呐来电卡片：呼吸绿点 + 加密提示、方形头像（回声环为装饰性光环）、
-  /// 身份波形、拒绝/接听。接听与拒绝仍走 widget.onAccept / widget.onReject。
-  Widget _buildSonarDialog(ThemeData theme, AppText text) {
-    final cs = theme.colorScheme;
-    final seed = widget.callerName;
-    final label =
-        widget.callerName.isNotEmpty ? widget.callerName[0].toUpperCase() : '?';
-
-    return Center(
-      child: Material(
-        type: MaterialType.transparency,
-        child: Container(
-          width: 320,
-          padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
-          decoration: BoxDecoration(
-            color: cs.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: cs.primary.withValues(alpha: 0.26)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.28),
-                blurRadius: 30,
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 呼吸绿点 + 加密来电（复用 EncryptionHairline 的呼吸点）
-              EncryptionHairline(
-                text: text.t(
-                    _plain ? 'call_signal_plain' : 'sonar_incoming_encrypted'),
-                divider: false,
-                padding: EdgeInsets.zero,
-              ),
-              const SizedBox(height: 20),
-              SkinAvatar(
-                seed: seed,
-                label: label,
-                size: 76,
-                fontSize: 30,
-                echoRing: true,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                widget.callerName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: cs.onSurface,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                text.t('call_incoming'),
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-              ),
-              const SizedBox(height: 22),
-              // 拒绝 / 接听
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildSonarActionButton(
-                      icon: Icons.call_end,
-                      background: cs.surfaceContainerHighest,
-                      foreground: cs.error,
-                      label: text.t('call_reject'),
-                      onTap: () {
-                        if (_dismissed) return;
-                        _dismissed = true;
-                        widget.onReject();
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _buildSonarActionButton(
-                      icon: Icons.call,
-                      background: cs.primary,
-                      foreground: cs.onPrimary,
-                      label: text.t('call_answer'),
-                      onTap: () {
-                        if (_dismissed) return;
-                        _dismissed = true;
-                        widget.onAccept();
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSonarActionButton({
-    required IconData icon,
-    required Color background,
-    required Color foreground,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 48,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: foreground, size: 20),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                color: foreground,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

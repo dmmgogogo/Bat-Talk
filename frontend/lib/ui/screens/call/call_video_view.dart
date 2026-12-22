@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
 import '../../i18n/app_text.dart';
+import '../../widgets/sonar/contact_avatar_seed.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
 
@@ -105,7 +106,14 @@ const _tabular = [FontFeature.tabularFigures()];
 /// 接通前偏紫，接通后偏蓝绿，和 Telegram 一样一眼看出接通了没有。
 List<Color> _background(CallViewState s) => s._connected
     ? const [Color(0xFF1F9FB5), Color(0xFF2474C6), Color(0xFF2D55B8)]
-    : const [Color(0xFF3E7FDB), Color(0xFF5263CF), Color(0xFF7A52C0)];
+    : callWaitingColors;
+
+/// 接通前的底色，来电框也用。
+const callWaitingColors = [
+  Color(0xFF3E7FDB),
+  Color(0xFF5263CF),
+  Color(0xFF7A52C0),
+];
 
 /// 一对一通话界面，语音和视频共用。铺满父组件，手机竖屏、横屏和电脑浮层都能放。
 ///
@@ -383,11 +391,11 @@ class _CallVideoViewState extends State<CallVideoView> {
   /// 没有画面时：渐变底、头像、名字、状态、校验 emoji。矮的时候左右排。
   Widget _buildAvatarStage(_Metrics m) {
     final s = _s;
-    final avatar = _CallAvatar(
+    final avatar = CallAvatarHalo(
       size: m.avatar,
       pulsing: s._waiting,
       child: SkinAvatar(
-        seed: '${s.contactId}-${s.contactName}',
+        seed: contactAvatarSeed(s.contactId),
         label: s.contactName.isEmpty
             ? '?'
             : s.contactName.characters.first.toUpperCase(),
@@ -622,7 +630,7 @@ class _CallVideoViewState extends State<CallVideoView> {
     }) =>
         Padding(
           padding: EdgeInsets.symmetric(horizontal: gap ?? m.gap / 2),
-          child: _RoundButton(
+          child: CallRoundButton(
             icon: icon,
             label: t.t(key),
             showLabel: !m.short,
@@ -639,9 +647,9 @@ class _CallVideoViewState extends State<CallVideoView> {
         a.onReject != null) {
       return [
         button(Icons.call_end_rounded, 'call_reject', a.onReject,
-            color: _red, gap: 44),
+            color: callRejectColor, gap: 44),
         button(Icons.call_rounded, 'call_answer', a.onAccept,
-            color: const Color(0xFF34C15A), gap: 44),
+            color: callAcceptColor, gap: 44),
       ];
     }
 
@@ -683,12 +691,13 @@ class _CallVideoViewState extends State<CallVideoView> {
             a.onToggleFullscreen),
       if (a.onCollapse != null)
         button(Icons.close_fullscreen_rounded, 'call_collapse', a.onCollapse),
-      button(Icons.call_end_rounded, 'call_hangup', a.onHangup, color: _red),
+      button(Icons.call_end_rounded, 'call_hangup', a.onHangup, color: callRejectColor),
     ];
   }
 }
 
-const _red = Color(0xFFEB4B45);
+const callRejectColor = Color(0xFFEB4B45);
+const callAcceptColor = Color(0xFF34C15A);
 
 /// 随可用空间变化的尺寸。
 class _Metrics {
@@ -709,7 +718,7 @@ class _Metrics {
   /// 按钮排加上下留白。
   double get bottomSpace =>
       padding.bottom +
-      (short ? 14 + _RoundButton.size + 14 : 24 + _RoundButton.size + 24 + 20);
+      (short ? 14 + CallRoundButton.size + 14 : 24 + CallRoundButton.size + 24 + 20);
 
   Size get local => short
       ? const Size(152, 114)
@@ -718,7 +727,8 @@ class _Metrics {
           : const Size(108, 152);
 }
 
-class _RoundButton extends StatelessWidget {
+/// 通话界面和来电框的圆形按钮。
+class CallRoundButton extends StatelessWidget {
   static const double size = 56;
 
   final IconData icon;
@@ -732,15 +742,16 @@ class _RoundButton extends StatelessWidget {
   final bool onVideo;
   final bool busy;
 
-  const _RoundButton({
+  const CallRoundButton({
+    super.key,
     required this.icon,
     required this.label,
-    required this.showLabel,
+    this.showLabel = true,
     required this.onTap,
-    required this.active,
-    required this.color,
-    required this.onVideo,
-    required this.busy,
+    this.active,
+    this.color,
+    this.onVideo = false,
+    this.busy = false,
   });
 
   @override
@@ -814,19 +825,19 @@ class _RoundButton extends StatelessWidget {
 }
 
 /// 头像外两圈光晕，等待接听时缓慢起伏，接通后停下。
-class _CallAvatar extends StatefulWidget {
+class CallAvatarHalo extends StatefulWidget {
   final double size;
   final bool pulsing;
   final Widget child;
 
-  const _CallAvatar(
-      {required this.size, required this.pulsing, required this.child});
+  const CallAvatarHalo(
+      {super.key, required this.size, required this.pulsing, required this.child});
 
   @override
-  State<_CallAvatar> createState() => _CallAvatarState();
+  State<CallAvatarHalo> createState() => _CallAvatarHaloState();
 }
 
-class _CallAvatarState extends State<_CallAvatar>
+class _CallAvatarHaloState extends State<CallAvatarHalo>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse = AnimationController(
       vsync: this, duration: const Duration(milliseconds: 1500));
@@ -849,7 +860,7 @@ class _CallAvatarState extends State<_CallAvatar>
   }
 
   @override
-  void didUpdateWidget(_CallAvatar old) {
+  void didUpdateWidget(CallAvatarHalo old) {
     super.didUpdateWidget(old);
     if (old.pulsing != widget.pulsing) _sync();
   }
@@ -938,7 +949,7 @@ class CallCompactBar extends StatelessWidget {
               child: Row(
                 children: [
                   SkinAvatar(
-                    seed: '${s.contactId}-${s.contactName}',
+                    seed: contactAvatarSeed(s.contactId),
                     label: s.contactName.isEmpty
                         ? '?'
                         : s.contactName.characters.first.toUpperCase(),
@@ -985,7 +996,7 @@ class CallCompactBar extends StatelessWidget {
                       toggled: s.isMuted),
                   const SizedBox(width: 8),
                   button(Icons.call_end_rounded, 'call_hangup', onHangup,
-                      color: _red),
+                      color: callRejectColor),
                 ],
               ),
             ),
