@@ -10,7 +10,8 @@ import '../../../services/pairing/pairing_codec.dart';
 import '../../../services/pairing/pairing_receiver.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
 import '../auth/set_password_screen.dart';
 
@@ -116,8 +117,9 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
       canPop: stage != PairingReceiverStage.importing &&
           stage != PairingReceiverStage.imported,
       child: Scaffold(
-        appBar: AppBar(title: Text(text.t('md_pair_title'))),
-        body: PairingPanel(children: switch (stage) {
+        backgroundColor: SettingsColors.background(context),
+        appBar: SettingsAppBar(title: text.t('md_pair_title')),
+        body: SettingsPanel(children: switch (stage) {
           PairingReceiverStage.creating ||
           PairingReceiverStage.verifying ||
           PairingReceiverStage.importing =>
@@ -126,11 +128,12 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
               ? [
                   KeyGateErrorBox(text.t('md_pair_failed')),
                   const SizedBox(height: 20),
-                  _button(text.t('md_verify_retry'), _finish),
-                  const SizedBox(height: 8),
-                  TextButton(
+                  SettingsPrimaryButton(
+                      label: text.t('md_verify_retry'), onPressed: _finish),
+                  const SizedBox(height: 10),
+                  SettingsSecondaryButton(
+                    label: text.t('logout'),
                     onPressed: () => logoutFromKeyGate(context, ref),
-                    child: Text(text.t('logout')),
                   ),
                 ]
               : const [_Progress()],
@@ -143,20 +146,34 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
   }
 
   List<Widget> _buildQr(AppText text) => [
-        Text(text.t('md_pair_qr_hint'), textAlign: TextAlign.center),
-        const SizedBox(height: 16),
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.all(12),
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: QrImageView.withQr(
-              // 内容都在二维码的字母数字字符集里
-              qr: buildMigrationQrCode(_receiver.qr!),
-              backgroundColor: Colors.white,
-              padding: EdgeInsets.zero,
+        // 二维码固定白底，夜间皮肤下也能扫
+        Center(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 300),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: QrImageView.withQr(
+                // 内容都在二维码的字母数字字符集里
+                qr: buildMigrationQrCode(_receiver.qr!),
+                backgroundColor: Colors.white,
+                padding: EdgeInsets.zero,
+              ),
             ),
           ),
+        ),
+        const SizedBox(height: 22),
+        Text(
+          text.t('md_pair_qr_hint'),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+              fontSize: 15,
+              height: 1.5,
+              color: Theme.of(context).colorScheme.onSurface),
         ),
         if (kDebugMode) ...[
           const SizedBox(height: 12),
@@ -168,51 +185,35 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
         ],
       ];
 
-  List<Widget> _buildCode(AppText text) {
-    final theme = Theme.of(context);
-    return [
-      Text(text.t('md_pair_code_title'),
-          textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
-      const SizedBox(height: 8),
-      Text(text.t('md_pair_code_hint'), textAlign: TextAlign.center),
-      const SizedBox(height: 16),
-      TextField(
-        controller: _codeController,
-        autofocus: true,
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.center,
-        maxLength: kPairingCodeLength,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        style: theme.textTheme.headlineSmall?.copyWith(letterSpacing: 8),
-        decoration: InputDecoration(
-          border: const OutlineInputBorder(),
-          counterText: '',
-          errorText: _badFormat ? text.t('md_pair_code_format') : null,
+  List<Widget> _buildCode(AppText text) => [
+        SettingsHero(
+          icon: Icons.dialpad_rounded,
+          color: SettingsIconColors.blue,
+          title: text.t('md_pair_code_title'),
+          subtitle: text.t('md_pair_code_hint'),
         ),
-        onSubmitted: (_) => _submit(),
-      ),
-      const SizedBox(height: 20),
-      _button(text.t('confirm'), _submit),
-    ];
-  }
+        SettingsCodeField(
+          controller: _codeController,
+          length: kPairingCodeLength,
+          label: text.t('md_pair_code_hint'),
+          error: _badFormat ? text.t('md_pair_code_format') : null,
+          onSubmitted: _submit,
+        ),
+        const SizedBox(height: 22),
+        SettingsPrimaryButton(label: text.t('confirm'), onPressed: _submit),
+      ];
 
   List<Widget> _buildFailed(AppText text) {
     final needPassword = _receiver.errorKey == 'md_pair_need_password';
     return [
       KeyGateErrorBox(text.t(_receiver.errorKey ?? 'md_pair_failed')),
       const SizedBox(height: 20),
-      needPassword
-          ? _button(text.t('set_password_action'), _setPassword)
-          : _button(text.t('md_pair_restart'), _receiver.start),
+      SettingsPrimaryButton(
+        label: text.t(needPassword ? 'set_password_action' : 'md_pair_restart'),
+        onPressed: needPassword ? _setPassword : _receiver.start,
+      ),
     ];
   }
-
-  Widget _button(String label, VoidCallback onPressed) => ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 16)),
-        child: Text(label),
-      );
 }
 
 class _Progress extends StatelessWidget {
@@ -222,33 +223,5 @@ class _Progress extends StatelessWidget {
   Widget build(BuildContext context) => const Padding(
         padding: EdgeInsets.all(24),
         child: Center(child: CircularProgressIndicator()),
-      );
-}
-
-/// 授权两端共用的居中面板。
-class PairingPanel extends StatelessWidget {
-  const PairingPanel({super.key, required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => AppSkin.background(
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 460),
-                padding: const EdgeInsets.all(22),
-                decoration: AppSkin.panelDecoration(context),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: children,
-                ),
-              ),
-            ),
-          ),
-        ),
       );
 }

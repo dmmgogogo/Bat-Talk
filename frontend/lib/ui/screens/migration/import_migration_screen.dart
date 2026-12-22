@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
@@ -9,7 +8,8 @@ import '../../../services/key_migration/migration_flow.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
 
 /// 新手机：扫旧手机的迁移码 → 输 PIN → 导入身份钥和群密钥 → 进首页。
@@ -153,27 +153,12 @@ class _ImportMigrationScreenState extends ConsumerState<ImportMigrationScreen> {
     return PopScope(
       canPop: !_working,
       child: Scaffold(
-        appBar: AppBar(title: Text(text.t('migration_import_title'))),
-        body: AppSkin.background(
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppSkin.panelDecoration(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: _code == null
-                        ? _buildScanStep(theme, text)
-                        : _buildPinStep(theme, text),
-                  ),
-                ),
-              ),
-            ),
-          ),
+        backgroundColor: SettingsColors.background(context),
+        appBar: SettingsAppBar(title: text.t('migration_import_title')),
+        body: SettingsPanel(
+          children: _code == null
+              ? _buildScanStep(theme, text)
+              : _buildPinStep(text),
         ),
       ),
     );
@@ -183,15 +168,15 @@ class _ImportMigrationScreenState extends ConsumerState<ImportMigrationScreen> {
     return [
       Text(
         text.t('migration_import_scan_hint'),
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+            fontSize: 15, height: 1.45, color: theme.colorScheme.onSurface),
       ),
       const SizedBox(height: 16),
       AspectRatio(
         aspectRatio: 1,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(24),
           child: MobileScanner(
             controller: _scanner,
             onDetect: _onDetect,
@@ -209,82 +194,41 @@ class _ImportMigrationScreenState extends ConsumerState<ImportMigrationScreen> {
       ),
       if (_error != null) ...[
         const SizedBox(height: 16),
-        _errorBox(theme, _error!),
+        SettingsErrorNotice(_error!),
       ],
     ];
   }
 
-  List<Widget> _buildPinStep(ThemeData theme, AppText text) {
+  List<Widget> _buildPinStep(AppText text) {
     return [
-      Icon(Icons.qr_code_2, size: 44, color: theme.colorScheme.primary),
-      const SizedBox(height: 12),
-      Text(
-        text.t('migration_import_pin_title'),
-        textAlign: TextAlign.center,
-        style: theme.textTheme.titleMedium,
+      SettingsHero(
+        icon: Icons.dialpad_rounded,
+        color: SettingsIconColors.blue,
+        title: text.t('migration_import_pin_title'),
+        subtitle: text.t('migration_import_pin_hint'),
       ),
-      const SizedBox(height: 8),
-      Text(
-        text.t('migration_import_pin_hint'),
-        textAlign: TextAlign.center,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-      const SizedBox(height: 16),
-      TextField(
+      SettingsCodeField(
         controller: _pinController,
+        length: kMigrationPinLength,
+        label: text.t('migration_import_pin_label'),
         enabled: !_working,
-        autofocus: true,
-        keyboardType: TextInputType.number,
-        textAlign: TextAlign.center,
-        maxLength: kMigrationPinLength,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        style: theme.textTheme.headlineSmall?.copyWith(letterSpacing: 8),
-        decoration: InputDecoration(
-          labelText: text.t('migration_import_pin_label'),
-          border: const OutlineInputBorder(),
-          counterText: '',
-        ),
-        onSubmitted: (_) => _import(),
+        onSubmitted: _import,
       ),
       if (_error != null) ...[
-        const SizedBox(height: 16),
-        _errorBox(theme, _error!),
+        const SizedBox(height: 14),
+        SettingsErrorNotice(_error!),
       ],
-      const SizedBox(height: 20),
-      ElevatedButton(
-        onPressed: _working ? null : _import,
-        style: ElevatedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-        ),
-        child: _working
-            ? const SizedBox(
-                height: 20,
-                width: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Text(text.t('migration_import_submit')),
+      const SizedBox(height: 22),
+      SettingsPrimaryButton(
+        label: text.t('migration_import_submit'),
+        loading: _working,
+        onPressed: _import,
       ),
-      const SizedBox(height: 8),
-      TextButton(
+      const SizedBox(height: 10),
+      SettingsSecondaryButton(
+        label: text.t('migration_import_rescan'),
         onPressed: _working ? null : () => _rescan(clearError: true),
-        child: Text(text.t('migration_import_rescan')),
       ),
     ];
-  }
-
-  Widget _errorBox(ThemeData theme, String message) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.errorContainer,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        message,
-        style: TextStyle(color: theme.colorScheme.onErrorContainer),
-      ),
-    );
   }
 }

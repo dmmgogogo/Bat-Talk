@@ -6,7 +6,8 @@ import '../../../services/key_migration/migration_flow.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../devices/pairing_request_screen.dart';
 import '../migration/import_migration_screen.dart';
 import 'key_gate_screen.dart';
@@ -89,112 +90,71 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
 
     return PopScope(
       canPop: false,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(text.t('migration_prompt_title')),
-          automaticallyImplyLeading: false,
-          actions: [
-            TextButton(
-              onPressed:
-                  _isLoading ? null : () => logoutFromKeyGate(context, ref),
-              child: Text(text.t('logout')),
-            ),
-          ],
+        backgroundColor: SettingsColors.background(context),
+        appBar: SettingsGateAppBar(
+          title: text.t('migration_prompt_title'),
+          actionLabel: text.t('logout'),
+          onAction: _isLoading ? null : () => logoutFromKeyGate(context, ref),
         ),
-        body: AppSkin.background(
-          child: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(22),
-                  decoration: AppSkin.panelDecoration(context),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(Icons.phonelink_lock,
-                          size: 44, color: theme.colorScheme.primary),
-                      const SizedBox(height: 14),
-                      Text(
-                        text.t('migration_prompt_heading'),
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        text.t('migration_prompt_body'),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (_errorMessage != null) ...[
-                        const SizedBox(height: 16),
-                        KeyGateErrorBox(_errorMessage!),
-                      ],
-                      const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: _isLoading ? null : _authorize,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                        ),
-                        child: Text(text.t('md_prompt_authorize')),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        text.t('md_prompt_authorize_version'),
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (DesktopCaps.migrationImport) ...[
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: _isLoading ? null : _migrate,
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                          child: Text(text.t('md_prompt_scan_migration')),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      if (DesktopCaps.resetIdentity)
-                        OutlinedButton(
-                          onPressed: _isLoading ? null : _reset,
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                          child: _isLoading
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : Text(text.t('migration_prompt_reset')),
-                        )
-                      else
-                        Text(
-                          text.t('desktop_reset_identity_on_phone'),
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+        body: SettingsPanel(children: [
+          SettingsHero(
+            icon: Icons.phonelink_lock_rounded,
+            color: SettingsIconColors.blue,
+            title: text.t('migration_prompt_heading'),
+          ),
+          SettingsTextCard(text.t('migration_prompt_body')),
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 14),
+            KeyGateErrorBox(_errorMessage!),
+          ],
+          const SizedBox(height: 22),
+          SettingsPrimaryButton(
+            label: text.t('md_prompt_authorize'),
+            loading: _isLoading,
+            onPressed: _authorize,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 22),
+            child: Text(
+              text.t('md_prompt_authorize_version'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ),
-        ),
+          if (DesktopCaps.migrationImport || DesktopCaps.resetIdentity)
+            SettingsGroup(children: [
+              if (DesktopCaps.migrationImport)
+                SettingsRow(
+                  icon: Icons.qr_code_scanner_rounded,
+                  iconColor: SettingsIconColors.green,
+                  title: text.t('md_prompt_scan_migration'),
+                  onTap: _isLoading ? null : _migrate,
+                ),
+              if (DesktopCaps.resetIdentity)
+                SettingsDangerRow(
+                  icon: Icons.restart_alt_rounded,
+                  title: text.t('migration_prompt_reset'),
+                  onTap: _isLoading ? null : _reset,
+                ),
+            ]),
+          if (!DesktopCaps.resetIdentity)
+            Text(
+              text.t('desktop_reset_identity_on_phone'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+        ]),
       ),
     );
   }
