@@ -182,6 +182,15 @@ List<IdentityPublicKey> _mergeHistory(SyncedIdentityRecord a,
     final conflicted = local?.syncConflict != null;
     return (record: local, upload: conflicted ? null : local?.synced);
   }
+  // 升级比对不一致、或记录损坏后重建，正等用户确认的这把钥：另一台设备只是第一次见到
+  // 它，用户没有确认过，不能算替这台确认了
+  if (local != null &&
+      local.current == null &&
+      local.pending == remote.current &&
+      remote.gen == 0 &&
+      !remote.verified) {
+    return (record: local, upload: remote);
+  }
   final mine = local?.synced;
   final merged = mine == null ? remote : mergeSyncedRecords(mine, remote);
   if (merged == null) {

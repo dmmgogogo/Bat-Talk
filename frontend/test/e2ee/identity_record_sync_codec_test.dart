@@ -206,7 +206,14 @@ void main() {
       final waiting =
           observeIdentityKey(null, k(2), conflictsWithLegacyCache: true).$1;
       expect(mergeIntoLocal(waiting, null).upload, isNull);
-      expect(mergeIntoLocal(waiting, rec(2)).record!.pending, isNull);
+      // 另一台设备只是首次记录了同一把钥：不算确认过
+      final still = mergeIntoLocal(waiting, rec(2));
+      expect((still.record!.current, still.record!.pending), (null, k(2)));
+      expect(still.upload, rec(2));
+      for (final confirmed in [rec(2, verified: true), rec(2, gen: 1)]) {
+        final record = mergeIntoLocal(waiting, confirmed).record!;
+        expect((record.current, record.pending), (k(2), null));
+      }
       final kept = mergeIntoLocal(waiting, rec(1)).record!;
       expect((kept.current, kept.pending), (k(1), k(2)));
     });
