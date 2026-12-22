@@ -59,14 +59,13 @@ iOS 模拟器用 `localhost`、Android 模拟器用 `10.0.2.2`、真机用实际
 
 ## 测试登录
 
-登录采用**口算题验证**（非短信验证码，也不走 `/auth/register`）。流程：
-`POST /auth/math-challenge` 取口算题 → 前端计算答案 → `POST /auth/verify-sms` 校验 → `POST /auth/login` 登录。
+手机号加密码，不走短信验证码，也不走 `/auth/register`：注册用 `POST /auth/verify-sms`，登录用 `POST /auth/login`。
 
 ```bash
-# 获取口算题示例
-curl -s -X POST http://localhost:8080/api/v1/auth/math-challenge \
+# 登录示例
+curl -s -X POST http://localhost:8080/api/v1/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"phone_number":"13800138000","scene":"login"}'
+  -d '{"phone_number":"+8613800138000","password":"<密码>"}'
 ```
 
 完整的注册/登录与收发消息请在 Flutter 应用内操作（消息端到端加密，密钥在设备本地 Hive 生成、私钥永不上传）。
