@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../services/device_identity.dart';
-import '../../../../services/e2ee/message_codec_v3.dart' show newMessageId;
 import '../../../../services/signal_protocol_service.dart';
+import '../../../../services/unsent_messages.dart';
 import '../../../i18n/app_text.dart';
 
 /// 记下现在的账号，返回的函数在账号变了之后抛 [IdentityAccountChangedException]。
@@ -40,50 +40,6 @@ class SendQueue {
     });
     _tails[conversation] = tail;
     return result;
-  }
-}
-
-/// 一条要发送的消息的随机 id：v3 用它做 mid，同时作为 client_msg_id 让服务端去重。
-class OutgoingId {
-  OutgoingId() : mid = newMessageId();
-
-  final Uint8List mid;
-
-  String get hex =>
-      [for (final b in mid) b.toRadixString(16).padLeft(2, '0')].join();
-}
-
-/// 发送失败的消息的 id。失败可能只是没收到响应、服务端已经存了，
-/// 再发同样的内容时沿用，服务端就不会存成两条。只在内存里。
-class UnsentIds {
-  UnsentIds._();
-
-  static final _failed = <String, List<(OutgoingId, DateTime)>>{};
-
-  /// 过了这么久再发同样的内容，当成新消息。
-  static const _keep = Duration(hours: 1);
-
-  static String _key(String conversation, int type, String plaintext) =>
-      '$conversation|$type|$plaintext';
-
-  /// 同样的内容失败过就取出那个 id，否则生成新的。
-  static OutgoingId take(String conversation, int type, String plaintext) {
-    final key = _key(conversation, type, plaintext);
-    final ids = _failed[key];
-    ids?.removeWhere((e) => DateTime.now().difference(e.$2) > _keep);
-    if (ids == null || ids.isEmpty) {
-      _failed.remove(key);
-      return OutgoingId();
-    }
-    final id = ids.removeAt(0).$1;
-    if (ids.isEmpty) _failed.remove(key);
-    return id;
-  }
-
-  static void keep(
-      String conversation, int type, String plaintext, OutgoingId id) {
-    (_failed[_key(conversation, type, plaintext)] ??= [])
-        .add((id, DateTime.now()));
   }
 }
 
@@ -147,63 +103,191 @@ void hideKeyboard(FocusNode focusNode) {
 }
 
 /// 发送时从输入框取走文字，失败时放回去。
+///
+/// 放回去的内容和原来的消息绑在一起，原封不动再发才算重发；改过或清空就解除。
 class ComposerDraft {
-  ComposerDraft(this._controller);
+  ComposerDraft(this._controller) {
+    _controller.addListener(_onChanged);
+  }
 
   final TextEditingController _controller;
 
-  /// 上次放回去的内容。输入框里还是它，说明用户没有再输入。
+  /// 放回去的消息和拼成的内容
+  List<OutgoingMessage> _unsent = [];
   String? _putBack;
 
-  String take() {
-    final text = _controller.text.trim();
-    _controller.clear();
+  OutgoingMessage? _failedSticker;
+  Timer? _stickerTimer;
+
+  void _onChanged() {
+    if (_putBack != null && _controller.text != _putBack) _unbind();
+  }
+
+  void _unbind() {
+    for (final m in _unsent) {
+      m.removeFromInput = null;
+      UnsentMessages.forget(m);
+    }
+    _unsent = [];
     _putBack = null;
-    return text;
+  }
+
+  void _setText(List<OutgoingMessage> unsent) {
+    _unsent = unsent;
+    final text = unsent.map((m) => m.plaintext).join('\n');
+    _putBack = unsent.isEmpty ? null : text;
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  /// 取走文字。原封不动的一条返回原来的消息；几条拼在一起的算新消息。
+  OutgoingMessage take({required int userId, required int type}) {
+    final text = _controller.text.trim();
+    final resend = _unsent.length == 1 ? _unsent.single : null;
+    if (resend != null) {
+      resend.removeFromInput = null;
+      _unsent = [];
+      _putBack = null;
+    } else {
+      _unbind();
+    }
+    _controller.clear();
+    return resend ??
+        OutgoingMessage(userId: userId, plaintext: text, type: type);
   }
 
   /// 输入框是空的才放回，返回是否放回了。接连几条失败时依次接在后面；
   /// 用户新输入的不动。
-  bool putBack(String text) {
-    final current = _controller.text;
-    if (current.isNotEmpty && current != _putBack) return false;
-    final restored = current.isEmpty ? text : '$current\n$text';
-    _controller.value = TextEditingValue(
-      text: restored,
-      selection: TextSelection.collapsed(offset: restored.length),
-    );
-    _putBack = restored;
+  bool putBack(OutgoingMessage message) {
+    if (_controller.text.isNotEmpty && _controller.text != _putBack) {
+      return false;
+    }
+    _setText([..._unsent, message]);
+    _bind(message);
     return true;
+  }
+
+  void _bind(OutgoingMessage message) {
+    message.removeFromInput =
+        () => _setText([..._unsent]..remove(message));
+  }
+
+  /// 换成带会话 id 的聊天页时，把放回去的消息交给新页面。
+  List<OutgoingMessage> handOver() {
+    final unsent = _unsent;
+    _unsent = [];
+    _putBack = null;
+    return unsent;
+  }
+
+  void adopt(List<OutgoingMessage> unsent) {
+    final pending = [
+      for (final m in unsent)
+        if (!m.delivered) m
+    ];
+    if (unsent.isEmpty) return;
+    _setText(pending);
+    pending.forEach(_bind);
+  }
+
+  /// 贴纸失败后没有放回的地方：30 秒内再点同一个算重发。
+  OutgoingMessage takeSticker(String plaintext,
+      {required int userId, required int type}) {
+    final failed = _failedSticker;
+    if (failed == null || failed.delivered || failed.plaintext != plaintext) {
+      return OutgoingMessage(userId: userId, plaintext: plaintext, type: type);
+    }
+    _stickerTimer?.cancel();
+    _failedSticker = null;
+    return failed;
+  }
+
+  void stickerFailed(OutgoingMessage message) {
+    _dropSticker();
+    _failedSticker = message;
+    _stickerTimer = Timer(const Duration(seconds: 30), _dropSticker);
+  }
+
+  void _dropSticker() {
+    _stickerTimer?.cancel();
+    if (_failedSticker case final m?) UnsentMessages.forget(m);
+    _failedSticker = null;
+  }
+
+  void dispose() {
+    _controller.removeListener(_onChanged);
+    _unbind();
+    _dropSticker();
   }
 }
 
-/// 提示发送失败。[unsent] 是没能放回输入框的原文：别处已经没有了，
-/// 一直显示到用户复制或关闭，有几条就依次显示。
-void showSendFailure(
-    ScaffoldMessengerState messenger, AppText text, String reason,
-    {String? unsent}) {
+/// 提示发送失败。没能放回输入框的原文别处已经没有了（[onResend] 不为空），
+/// 一直显示到用户重发、复制或关闭，有几条就依次显示。
+void showSendFailure(ScaffoldMessengerState messenger, AppText text,
+    String reason, OutgoingMessage message,
+    {void Function()? onResend}) {
   if (!messenger.mounted) return;
+  var visible = false, cancelled = false;
+  void Function()? close;
+  void onVisible() {
+    visible = true;
+    if (cancelled) close?.call();
+  }
+
+  // 还在排队的不能直接关，轮到它时再关
+  void closeNotice() {
+    cancelled = true;
+    if (visible && messenger.mounted) close?.call();
+  }
+
+  message.closeNotice = closeNotice;
+  void onClosed() {
+    visible = false;
+    // 重发又失败时已经换成新的提示了
+    if (message.closeNotice == closeNotice) message.closeNotice = null;
+  }
+
   final failed = '${text.t('send_failed')}: $reason';
-  if (unsent == null) {
-    messenger.showSnackBar(SnackBar(
+  if (onResend == null) {
+    final bar = messenger.showSnackBar(SnackBar(
+        onVisible: onVisible,
         content: Text(failed, maxLines: 4, overflow: TextOverflow.ellipsis)));
+    close = bar.close;
+    bar.closed.then((_) => onClosed());
     return;
   }
-  messenger.showMaterialBanner(MaterialBanner(
-    content: Text('$failed\n$unsent',
+  void dismiss() {
+    messenger.hideCurrentMaterialBanner();
+    UnsentMessages.forget(message);
+  }
+
+  final banner = messenger.showMaterialBanner(MaterialBanner(
+    onVisible: onVisible,
+    content: Text('$failed\n${message.plaintext}',
         maxLines: 4, overflow: TextOverflow.ellipsis),
     actions: [
       TextButton(
         onPressed: () {
-          Clipboard.setData(ClipboardData(text: unsent));
+          // 收起动画期间再点一次不能发两遍
+          if (cancelled) return;
+          cancelled = true;
           messenger.hideCurrentMaterialBanner();
+          onResend();
+        },
+        child: Text(text.t('retry')),
+      ),
+      TextButton(
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: message.plaintext));
+          dismiss();
         },
         child: Text(text.t('copy')),
       ),
-      TextButton(
-        onPressed: messenger.hideCurrentMaterialBanner,
-        child: Text(text.t('close')),
-      ),
+      TextButton(onPressed: dismiss, child: Text(text.t('close'))),
     ],
   ));
+  close = banner.close;
+  banner.closed.then((_) => onClosed());
 }

@@ -27,6 +27,7 @@ import '../../../services/message_id_ledger.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/sync/sync_coordinator.dart';
+import '../../../services/unsent_messages.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/audio_service.dart';
 import '../../../services/message_sound_service.dart';
@@ -76,6 +77,9 @@ class ChatScreen extends ConsumerStatefulWidget {
   /// 打开时输入框里的文字
   final String draft;
 
+  /// [draft] 是这几条发送失败、放回输入框的消息
+  final List<OutgoingMessage> unsent;
+
   const ChatScreen({
     super.key,
     this.conversationId,
@@ -83,6 +87,7 @@ class ChatScreen extends ConsumerStatefulWidget {
     required this.contactName,
     this.contactAvatar,
     this.draft = '',
+    this.unsent = const [],
   });
 
   @override
@@ -136,6 +141,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _messageService = ref.read(messageServiceProvider);
     _container = ProviderScope.containerOf(context, listen: false);
     if (widget.draft.isNotEmpty) _focusNode.requestFocus();
+    _draft.adopt(widget.unsent);
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
@@ -205,15 +211,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       Future.microtask(() {
         if (_signalService.currentUserId != myId) return;
         try {
-          if (!_container.exists(conversationsProvider)) return;
-          _container
-              .read(conversationsProvider.notifier)
-              .clearUnread(widget.contactId);
+          final cleared = _container.exists(conversationsProvider) &&
+              _container
+                  .read(conversationsProvider.notifier)
+                  .clearUnread(widget.contactId);
+          final conversationId = widget.conversationId;
+          if (cleared ||
+              conversationId == null ||
+              _signalService.identityReadOnly) {
+            return;
+          }
+          unawaited(_messageService.markConversationRead(conversationId));
         } catch (e) {
           _logger.w('离开聊天页时上报已读失败: $e');
         }
       });
     }
+    _draft.dispose();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -223,6 +237,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _reads.onResumed();
       _syncMessagesAfterResume();
     }
   }
@@ -458,30 +473,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (_messageController.text.trim().isEmpty || _blockedByContactKey()) {
       return;
     }
-    final text = _draft.take();
+    final userId = _signalService.currentUserId;
+    if (userId == null) return;
+    final message =
+        _draft.take(userId: userId, type: AppConfig.messageTypeText);
     _focusNode.requestFocus();
-    unawaited(_sendText(text, AppConfig.messageTypeText));
+    unawaited(_send(message, ScaffoldMessenger.of(context), _text));
   }
 
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样端到端加密。
   /// 返回是否发出去了。
   Future<bool> _sendSticker(StickerRef sticker) async {
     if (_blockedByContactKey()) return false;
-    return _sendText(
-        StickerCodec.encode(sticker), AppConfig.messageTypeSticker);
+    final userId = _signalService.currentUserId;
+    if (userId == null) return false;
+    final message = _draft.takeSticker(StickerCodec.encode(sticker),
+        userId: userId, type: AppConfig.messageTypeSticker);
+    return _send(message, ScaffoldMessenger.of(context), _text);
   }
 
   /// 排队发送一条文字或贴纸，返回是否发出去了。离开页面后排着的照样发完。
-  Future<bool> _sendText(String plaintext, int messageType) async {
-    final myId = _signalService.currentUserId;
-    final messenger = ScaffoldMessenger.of(context);
-    final text = _text;
+  /// 从失败提示里重发时页面可能已经关了，不能用 ref 和 context。
+  Future<bool> _send(OutgoingMessage message, ScaffoldMessengerState messenger,
+      AppText text) async {
+    final myId = message.userId;
+    if (_signalService.currentUserId != myId) return false;
+    final plaintext = message.plaintext;
+    final messageType = message.type;
     final checkAccount = sendingAccountGuard();
 
     final conversation = 'private_${myId}_${widget.contactId}';
-    final id = UnsentIds.take(conversation, messageType, plaintext);
+    UnsentMessages.track(message);
 
-    setState(() => _pendingSends++);
+    if (mounted) setState(() => _pendingSends++);
     try {
       final (encryptedContent, result) =
           await SendQueue.run(conversation, () async {
@@ -490,24 +514,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           plaintext: plaintext,
           recipientUserId: widget.contactId,
           messageType: messageType,
-          mid: id.mid,
+          mid: message.mid,
         );
         checkAccount();
         final result = await _messageService.sendMessage(
           recipientUserId: widget.contactId,
           encryptedContent: encryptedContent,
           messageType: messageType,
-          clientMsgId: id.hex,
+          clientMsgId: message.clientId,
         );
         return (encryptedContent, result);
       });
+      UnsentMessages.forget(message);
       // 服务端已经收下：后面出错也不能算发送失败，否则用户重发就重复了
       try {
         _handleSentMessage(
             Message(
               id: result['message_id'],
               messageKey: result['message_key'],
-              senderUserId: myId!,
+              senderUserId: myId,
               senderDeviceId: AppConfig.defaultDeviceId,
               encryptedContent: encryptedContent,
               messageType: messageType,
@@ -524,11 +549,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } catch (e) {
       _logger.w('发送失败: $e');
       if (_signalService.currentUserId != myId) return false;
-      UnsentIds.keep(conversation, messageType, plaintext, id);
+      if (message.delivered) {
+        // 没收到响应，但已经同步回来了：消息在列表里，只差会话预览
+        if (_container.exists(conversationsProvider)) {
+          unawaited(_container
+              .read(conversationsProvider.notifier)
+              .refreshQuietly()
+              .catchError((Object e) => _logger.w('刷新会话列表失败: $e')));
+        }
+        if (mounted && widget.conversationId == null) {
+          unawaited(_openConversationFromServer());
+        }
+        return true;
+      }
       final isText = messageType == AppConfig.messageTypeText;
-      final restored = isText && mounted && _draft.putBack(plaintext);
-      showSendFailure(messenger, text, sendErrorText(e, text),
-          unsent: isText && !restored ? plaintext : null);
+      final restored = isText && mounted && _draft.putBack(message);
+      if (!isText && mounted) _draft.stickerFailed(message);
+      showSendFailure(messenger, text, sendErrorText(e, text), message,
+          onResend: isText && !restored
+              ? () => unawaited(_send(message, messenger, text))
+              : null);
       return false;
     } finally {
       if (mounted) {
@@ -824,6 +864,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive) return;
     _newConversationId = null;
+    final draft = _messageController.text;
+    final unsent = _draft.handOver();
     navigator.popUntil((r) => r == route);
     navigator.pushReplacement(
       MaterialPageRoute(
@@ -832,7 +874,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           contactId: widget.contactId,
           contactName: widget.contactName,
           contactAvatar: widget.contactAvatar,
-          draft: _messageController.text,
+          draft: draft,
+          unsent: unsent,
         ),
       ),
     );

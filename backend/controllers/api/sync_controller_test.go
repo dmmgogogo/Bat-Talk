@@ -513,6 +513,34 @@ func TestSend_ClientMsgID(t *testing.T) {
 	}
 }
 
+// 重发命中的原消息已撤回时返回失败；私聊的原消息删掉后，重发要能重新入库
+func TestSend_ClientMsgID_OriginalGone(t *testing.T) {
+	e := setupSyncTest(t)
+	const id = "0123456789abcdef0123456789abcdef"
+	send := func(path string, body map[string]interface{}) keyTestResp {
+		body["encrypted_content"], body["message_type"], body["client_msg_id"] = "eA==", 1, id
+		return e.call(t, syncAlice, http.MethodPost, path, body)
+	}
+	group := map[string]interface{}{"group_id": syncGroup}
+	if r := send("/groups/messages/send", group); r.Code != conf.SUCCESS {
+		t.Fatalf("发送失败: %d %s", r.Code, r.Msg)
+	}
+	sessionExec(t, e.o, `UPDATE group_messages SET is_recalled = 1`)
+	if r := send("/groups/messages/send", group); r.Code != conf.GROUP_MESSAGE_RECALLED {
+		t.Fatalf("已撤回的重发 got code %d", r.Code)
+	}
+
+	private := map[string]interface{}{"recipient_user_id": syncBob}
+	first := send("/messages/send", private)
+	if r := e.call(t, syncAlice, http.MethodPost, "/messages/delete", map[string]interface{}{"message_id": first.Data["message_id"]}); r.Code != conf.SUCCESS {
+		t.Fatalf("删除失败: %d %s", r.Code, r.Msg)
+	}
+	again := send("/messages/send", private)
+	if again.Code != conf.SUCCESS || again.Data["message_id"] == first.Data["message_id"] {
+		t.Fatalf("删除后重发应重新入库: %d %v", again.Code, again.Data["message_id"])
+	}
+}
+
 func (e *syncTestEnv) call(t *testing.T, uid int64, method, path string, body map[string]interface{}) keyTestResp {
 	t.Helper()
 	b, err := json.Marshal(body)

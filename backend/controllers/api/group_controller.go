@@ -1290,6 +1290,11 @@ func (c *GroupController) SendGroupMessage() {
 		if err != nil || sent == nil {
 			return false
 		}
+		// 已撤回的谁也看不到，不能说发送成功；客户端换新的 client_msg_id 再发
+		if sent.IsRecalled {
+			c.Error(conf.GROUP_MESSAGE_RECALLED)
+			return true
+		}
 		c.Success(map[string]interface{}{
 			"message_id":  sent.ID,
 			"message_key": sent.MessageKey,

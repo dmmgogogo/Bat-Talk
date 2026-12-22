@@ -13,6 +13,7 @@ import '../device_identity.dart';
 import '../message_cache_service.dart';
 import '../message_id_ledger.dart';
 import '../signal_protocol_service.dart';
+import '../unsent_messages.dart';
 import '../websocket_service.dart';
 import 'event_syncer.dart';
 import 'message_rules.dart';
@@ -337,7 +338,13 @@ class SyncCoordinator {
           state: state,
           fetcher: _PrivateFetcher(_api, conversationId, contactUserId,
               onMessages: (messages) {
-            if (isActive()) _readAnsweredCalls(contactUserId, messages);
+            if (!isActive()) return;
+            _readAnsweredCalls(contactUserId, messages);
+            for (final m in messages) {
+              if (m.senderUserId != account.userId) continue;
+              UnsentMessages.onReceived(account.userId,
+                  messageKey: m.messageKey, mid: m.mid);
+            }
           }),
           store: _privateStore(account, conversationId),
           rules: const PrivateMessageRules(),
@@ -375,7 +382,14 @@ class SyncCoordinator {
         (account, state, isActive) => MessageSyncer<GroupMessage>(
           cursorKey: groupCursorKey(groupId),
           state: state,
-          fetcher: _GroupFetcher(_api, groupId),
+          fetcher: _GroupFetcher(_api, groupId, onMessages: (messages) {
+            if (!isActive()) return;
+            for (final m in messages) {
+              if (m.fromUserId != account.userId) continue;
+              UnsentMessages.onReceived(account.userId,
+                  messageKey: m.messageKey);
+            }
+          }),
           store: _groupStore(account, groupId),
           rules: const GroupMessageRules(),
           isActive: isActive,
@@ -528,6 +542,14 @@ class SyncCoordinator {
     final groupId = event.intOf('group_id');
     final messageId = event.intOf('message_id');
     final upTo = event.intOf('up_to_message_id');
+    if (const {
+      'message_deleted',
+      'conversation_deleted',
+      'conversation_cleared',
+      'group_message_recalled',
+    }.contains(event.type)) {
+      UnsentMessages.onDeleted(account.userId);
+    }
     switch (event.type) {
       case 'message_deleted' when conversationId != null && messageId != null:
         await _removePrivate(
@@ -709,9 +731,10 @@ class _PrivateFetcher implements MessageFetcher<Message> {
 }
 
 class _GroupFetcher implements MessageFetcher<GroupMessage> {
-  _GroupFetcher(this._api, this._groupId);
+  _GroupFetcher(this._api, this._groupId, {required this.onMessages});
   final SyncApi _api;
   final int _groupId;
+  final void Function(List<GroupMessage> messages) onMessages;
 
   @override
   Future<SyncPage<GroupMessage>> latest(int limit, {int? before}) async {
@@ -720,10 +743,17 @@ class _GroupFetcher implements MessageFetcher<GroupMessage> {
       return const SyncPage(
           messages: [], ids: [], hasMore: false, nextAfterId: null);
     }
-    return _api.groupMessages(groupId: _groupId, limit: limit);
+    return _fetch(limit);
   }
 
   @override
   Future<SyncPage<GroupMessage>> after(int afterId, int limit) =>
-      _api.groupMessages(groupId: _groupId, limit: limit, after: afterId);
+      _fetch(limit, after: afterId);
+
+  Future<SyncPage<GroupMessage>> _fetch(int limit, {int? after}) async {
+    final page = await _api.groupMessages(
+        groupId: _groupId, limit: limit, after: after);
+    onMessages(page.messages);
+    return page;
+  }
 }

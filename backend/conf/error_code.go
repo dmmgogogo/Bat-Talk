@@ -54,6 +54,7 @@ const (
 	GROUP_FULL               int64 = 2504 // 群组已满
 	GROUP_OWNER_CANNOT_LEAVE int64 = 2505 // 群主不能退出群组
 	GROUP_KEY_FORBIDDEN      int64 = 2506 // 无权分发或覆盖该群密钥
+	GROUP_MESSAGE_RECALLED   int64 = 2507 // 重发的群消息已被撤回
 
 	// 好友相关 2600-2699
 	CONTACT_NOT_FOUND       int64 = 2601 // 好友不存在

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
+import '../utils/exceptions.dart';
 import '../utils/debug_log_buffer.dart';
 import '../models/group_model.dart';
 import 'api_service.dart';
@@ -440,6 +441,8 @@ class GroupService {
         final messageId = (data['message_id'] as num).toInt();
         _logger.i('群组消息发送成功: $messageId');
         return messageId;
+      } else if (response.data['code'] == 2507) {
+        throw MessageRecalledException(response.data['msg'] ?? '这条消息已撤回');
       } else {
         throw Exception(response.data['msg'] ?? '发送群组消息失败');
       }

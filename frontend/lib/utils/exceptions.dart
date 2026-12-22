@@ -12,6 +12,11 @@ class AppException implements Exception {
   String toString() => message;
 }
 
+/// 重发的消息原来那条已经撤回，要当成新消息发。
+class MessageRecalledException extends AppException {
+  MessageRecalledException(super.message);
+}
+
 class NetworkException extends AppException {
   NetworkException(super.message);
 }

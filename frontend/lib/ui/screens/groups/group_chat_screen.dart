@@ -22,6 +22,7 @@ import '../../../services/group_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/sync/sync_coordinator.dart';
+import '../../../services/unsent_messages.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../utils/attachment_name.dart';
@@ -556,6 +557,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _wsSubscription?.cancel();
     _contactKeySubscription?.cancel();
     _keyConflictSubscription?.cancel();
+    _draft.dispose();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -572,9 +574,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       _reportMissingKey();
       return;
     }
-    final text = _draft.take();
+    final userId = _cryptoService.currentUserId;
+    if (userId == null) return;
+    final message =
+        _draft.take(userId: userId, type: AppConfig.messageTypeText);
     _focusNode.requestFocus();
-    unawaited(_sendText(text, AppConfig.messageTypeText));
+    unawaited(_send(message, ScaffoldMessenger.of(context), _text));
   }
 
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样用群密钥加密。
@@ -584,29 +589,35 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       _reportMissingKey();
       return false;
     }
-    return _sendText(
-        StickerCodec.encode(sticker), AppConfig.messageTypeSticker);
+    final userId = _cryptoService.currentUserId;
+    if (userId == null) return false;
+    final message = _draft.takeSticker(StickerCodec.encode(sticker),
+        userId: userId, type: AppConfig.messageTypeSticker);
+    return _send(message, ScaffoldMessenger.of(context), _text);
   }
 
   /// 排队发送一条文字或贴纸，返回是否发出去了。离开页面后排着的照样发完。
-  Future<bool> _sendText(String plaintext, int messageType) async {
-    final myId = _cryptoService.currentUserId;
-    final messenger = ScaffoldMessenger.of(context);
-    final text = _text;
+  /// 从失败提示里重发时页面可能已经关了，不能用 ref 和 context。
+  Future<bool> _send(OutgoingMessage message, ScaffoldMessengerState messenger,
+      AppText text) async {
+    final myId = message.userId;
+    if (_cryptoService.currentUserId != myId) return false;
+    final plaintext = message.plaintext;
+    final messageType = message.type;
     final checkAccount = sendingAccountGuard();
 
     final conversation = 'group_${myId}_${widget.groupId}';
-    final id = UnsentIds.take(conversation, messageType, plaintext);
+    UnsentMessages.track(message);
 
-    setState(() => _pendingSends++);
+    if (mounted) setState(() => _pendingSends++);
     try {
-      await SendQueue.run(conversation, () async {
+      Future<void> deliver() async {
         checkAccount();
         final encoded = await _cryptoService.encryptGroupMessage(
           plaintext: plaintext,
           groupId: widget.groupId,
           messageType: messageType,
-          mid: id.mid,
+          mid: message.mid,
         );
         checkAccount();
         if (mounted) {
@@ -615,20 +626,31 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               .sendMessage(
                 messageType: messageType,
                 ciphertext: encoded,
-                messageKey: id.hex,
+                messageKey: message.clientId,
               );
         } else {
           await _groupService.sendGroupMessage(
             groupId: widget.groupId,
             messageType: messageType,
             ciphertext: encoded,
-            messageKey: id.hex,
+            messageKey: message.clientId,
           );
           _container
               .read(groupActivityProvider.notifier)
               .touch(widget.groupId, DateTime.now());
         }
+      }
+
+      await SendQueue.run(conversation, () async {
+        try {
+          await deliver();
+        } on MessageRecalledException {
+          // 原来那条发成功过、后来撤回了：用户又点了发送，当成新消息
+          message.renew();
+          await deliver();
+        }
       });
+      UnsentMessages.forget(message);
       if (mounted) {
         _scrollToBottom();
       } else {
@@ -642,11 +664,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     } catch (e) {
       debugPrint('发送群消息失败: $e');
       if (_cryptoService.currentUserId != myId) return false;
-      UnsentIds.keep(conversation, messageType, plaintext, id);
+      // 没收到响应，但已经同步回来了
+      if (message.delivered) return true;
       final isText = messageType == AppConfig.messageTypeText;
-      final restored = isText && mounted && _draft.putBack(plaintext);
-      showSendFailure(messenger, text, sendErrorText(e, text),
-          unsent: isText && !restored ? plaintext : null);
+      final restored = isText && mounted && _draft.putBack(message);
+      if (!isText && mounted) _draft.stickerFailed(message);
+      showSendFailure(messenger, text, sendErrorText(e, text), message,
+          onResend: isText && !restored
+              ? () => unawaited(_send(message, messenger, text))
+              : null);
       return false;
     } finally {
       if (mounted) setState(() => _pendingSends--);
@@ -695,7 +721,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeImage);
-      final messageKey = OutgoingId().hex;
+      final messageKey = newClientMsgId();
 
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
@@ -740,7 +766,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeFile);
-      final messageKey = OutgoingId().hex;
+      final messageKey = newClientMsgId();
 
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
@@ -804,7 +830,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeAudio);
-      final messageKey = OutgoingId().hex;
+      final messageKey = newClientMsgId();
 
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
