@@ -32,6 +32,7 @@ import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
+import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/chat/image_viewer_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
@@ -945,9 +946,9 @@ void main() {
     await press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyF);
     expect(find.text(t.t('search_hint_conversations')), findsWidgets);
     expect(shown().contactId, _bob, reason: '搜索在左栏，聊天不动');
-
     await press(
         tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
+
     await tester.tap(inList('G'));
     await settle(tester);
     expect(find.byType(ChatScreen), findsNothing);
@@ -958,8 +959,10 @@ void main() {
 
   testWidgets('桌面首页：右键和长按是同一个菜单：弹成卡片，置顶后切换顺序跟着变', (tester) async {
     await showDesktop(tester);
-    const carol = DetailTarget.chat(_carol), bob = DetailTarget.chat(_bob);
-    expect(DesktopNav.visibleOrder[DesktopTab.messages], [carol, bob]);
+    const carol = DetailTarget.chat(_carol),
+        bob = DetailTarget.chat(_bob),
+        group = DetailTarget.group(_gid);
+    expect(DesktopNav.visibleOrder[DesktopTab.chats], [group, carol, bob]);
     await tester.longPress(inList('U$_bob'));
     await settle(tester);
     expect(find.text(t.t('conv_pin')), findsOneWidget);
@@ -970,7 +973,7 @@ void main() {
     expect(find.byType(BottomSheet), findsNothing);
     await tester.tap(find.text(t.t('conv_pin')));
     await settle(tester);
-    expect(DesktopNav.visibleOrder[DesktopTab.messages], [bob, carol]);
+    expect(DesktopNav.visibleOrder[DesktopTab.chats], [bob, group, carol]);
     expect(find.byType(ChatScreen), findsNothing, reason: '右键不打开会话');
 
     // 置顶写进了共用的 box，还原
@@ -978,10 +981,8 @@ void main() {
     await tester.tap(find.text(t.t('conv_unpin')));
     await settle(tester);
 
-    await press(
-        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
     await rightClick(tester, inList('G'));
-    expect(find.text(t.t('group_pin')), findsOneWidget);
+    expect(find.text(t.t('conv_archive')), findsOneWidget);
     await tester.tapAt(const Offset(1070, 890));
     await settle(tester);
     await close(tester);
@@ -989,8 +990,6 @@ void main() {
 
   testWidgets('桌面首页：退群失败：只关掉等待框，左栏的首页还在', (tester) async {
     await showDesktop(tester);
-    await press(
-        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
     await tester.drag(inList('G'), const Offset(-300, 0));
     await settle(tester);
     await tester.tap(find.text(t.t('group_leave')));
@@ -1919,6 +1918,71 @@ void main() {
       tester.widget<ChatScreen>(find.byType(ChatScreen));
   const tapped = {'type': 'message', 'from_user_id': _bob};
 
+  testWidgets('首页：默认停在聊天，四个标签；聊天角标是私聊加群聊，不含静音的群；好友申请角标在联系人上',
+      (tester) async {
+    for (final desktop in [false, true]) {
+      DesktopLayout.debugOverride = desktop;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      await show(tester, const HomeScreen());
+      await settle(tester);
+      final nav = tester.widget<SonarBottomNav>(find.byType(SonarBottomNav));
+      expect([for (final i in nav.items) i.label], ['联系人', '通话', '聊天', '设置']);
+      expect(nav.currentIndex, 2);
+      List<int> badges() => [
+            for (final i in tester
+                .widget<SonarBottomNav>(find.byType(SonarBottomNav))
+                .items)
+              i.badge
+          ];
+      expect(badges(), [0, 0, 0, 0]);
+      final c = container(tester);
+      c.read(conversationsProvider.notifier).onNewMessage(
+          fromUserId: _bob, lastMessage: '1', timestamp: 600);
+      c.read(groupUnreadProvider.notifier)
+        ..increment(_gid, messageId: 1)
+        ..increment(_gid, messageId: 2);
+      await settle(tester);
+      expect(badges(), [0, 0, 3, 0]);
+      await push(tester, WsMessageType.friendRequest, {'from_username': 'x'});
+      await settle(tester);
+      expect(badges(), [1, 0, 3, 0]);
+
+      await tester.runAsync(
+          () => c.read(groupMuteProvider.notifier).toggle(_gid));
+      await settle(tester);
+      expect(badges(), [1, 0, 1, 0]);
+      await tester.runAsync(
+          () => c.read(groupMuteProvider.notifier).toggle(_gid));
+
+      await tester.tap(find.text('联系人').last);
+      await settle(tester);
+      expect(badges().first, 0);
+      await close(tester);
+    }
+  });
+
+  testWidgets('点群通知：桌面进右栏，左栏停在聊天，那一行是选中的；手机推入群聊页', (tester) async {
+    const payload = {'type': 'group_message', 'group_id': _gid};
+    await showDesktop(tester);
+    debugOpenNotification(payload);
+    await settle(tester);
+    expect(find.byType(GroupChatScreen), findsOneWidget);
+    expect(selected(tester, 'G'), isTrue);
+    expect(selected(tester, 'U$_bob'), isFalse);
+    // 切换标签，右栏的会话不变
+    await press(
+        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit1);
+    expect(find.byType(GroupChatScreen), findsOneWidget);
+    await close(tester);
+
+    DesktopLayout.debugOverride = null;
+    await show(tester, const HomeScreen());
+    debugOpenNotification(payload);
+    await settle(tester);
+    expect(find.byType(GroupChatScreen), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('点通知时没带会话 id：列表里已经有了就直接用', (tester) async {
     private = [received(1)];
     await showDesktop(tester);
@@ -2783,8 +2847,6 @@ void main() {
     expect(row('旧消息'), findsOneWidget);
 
     // 群列表
-    await press(
-        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
     await tester.tap(inList('G'));
     await settle(tester);
     await tester.enterText(box, '给群');

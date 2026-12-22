@@ -7,13 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 
 import '../../config/app_config.dart';
-import '../../providers/group_provider.dart';
-import '../../providers/message_provider.dart';
 import '../../services/desktop_bridge.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
-import '../screens/chat/chat_screen.dart';
-import '../screens/groups/group_chat_screen.dart';
+import '../screens/home/chat_list_row.dart';
 import '../theme/app_skin.dart';
 import 'desktop_nav.dart';
 
@@ -73,7 +70,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       SingleActivator(key, meta: true, includeRepeats: false): () =>
           _selectTab(DesktopTab.values[i]),
     const SingleActivator(LogicalKeyboardKey.comma,
-        meta: true, includeRepeats: false): () => _selectTab(DesktopTab.me),
+        meta: true, includeRepeats: false): () => _selectTab(DesktopTab.settings),
     const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true, alt: true):
         () => _openAdjacent(1),
     const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true, alt: true):
@@ -94,7 +91,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // 不用 CallbackShortcuts：它要求焦点在外壳里面，而关掉聊天页、隐藏一栏之后焦点会落到外面
     FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
     _menuCommands = DesktopBridge.menuCommands.listen((name) {
-      if (name == 'settings' && _isActive) _selectTab(DesktopTab.me);
+      if (name == 'settings' && _isActive) _selectTab(DesktopTab.settings);
     });
   }
 
@@ -140,7 +137,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   void _search() {
-    _selectTab(DesktopTab.messages);
+    _selectTab(DesktopTab.chats);
     DesktopCommands.search.fire();
   }
 
@@ -151,29 +148,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final at = current == null ? -1 : order.indexOf(current);
     final next = at < 0 ? (step > 0 ? 0 : order.length - 1) : at + step;
     if (next < 0 || next >= order.length) return;
-    _open(order[next]);
-  }
-
-  void _open(DetailTarget target) {
-    if (target.isGroup) {
-      // 与群列表里点开一致：先清掉本地未读
-      ref.read(groupUnreadProvider.notifier).clear(target.id);
-      openChatRoute<void>(context,
-          target: target, builder: (_) => GroupChatScreen(groupId: target.id));
-      return;
-    }
-    for (final c in ref.read(conversationsProvider).valueOrNull ?? const []) {
-      if (c.contactUserId != target.id) continue;
-      openChatRoute<void>(context,
-          target: target,
-          builder: (_) => ChatScreen(
-                conversationId: c.id,
-                contactId: c.contactUserId,
-                contactName: c.contactDisplayName,
-                contactAvatar: c.contactAvatar,
-              ));
-      return;
-    }
+    openListedChat(context, ref, order[next]);
   }
 
   static double _savedLeftWidth() {

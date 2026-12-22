@@ -6,9 +6,13 @@ class SonarNavItem {
   final IconData icon;
   final String label;
 
-  /// 用头像代替图标（参照 Telegram：「我的」页签显示自己的头像）。
+  /// 用头像代替图标（参照 Telegram：「设置」页签显示自己的头像）。
   final Widget? avatar;
-  const SonarNavItem({required this.icon, required this.label, this.avatar});
+
+  /// 角标数字，0 不显示。
+  final int badge;
+  const SonarNavItem(
+      {required this.icon, required this.label, this.avatar, this.badge = 0});
 }
 
 /// 悬浮药丸底栏（声呐版式，参照 Telegram）：半透明 surface + 毛玻璃 + 细描边 + 淡阴影，
@@ -108,7 +112,11 @@ class _NavCell extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            item.avatar ?? Icon(item.icon, size: 26, color: color),
+            Badge(
+              isLabelVisible: item.badge > 0,
+              label: Text(item.badge > 99 ? '99+' : '${item.badge}'),
+              child: item.avatar ?? Icon(item.icon, size: 26, color: color),
+            ),
             const SizedBox(height: 2),
             Text(
               item.label,

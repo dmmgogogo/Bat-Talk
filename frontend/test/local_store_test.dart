@@ -268,6 +268,8 @@ void main() {
         for (final name in ['keys', 'sessions', 'sync_state', 'chat_local_state']) {
           await shared[name]!.put('${account}k', '$name$account');
         }
+        await shared['chat_local_state']!
+            .put(ChatLocalState(account: account).archivedGroups, [7]);
         for (final name in ['chat_msg_${account}5', 'group_msg_${account}7', 'mids_$account']) {
           await (await LocalStore.openBox(name)).put('k', 'v');
         }
@@ -302,7 +304,7 @@ void main() {
       expect(Hive.box(AppConfig.sessionsBox).length, others.length);
       final left = await LocalStore.openBox('chat_local_state');
       expect(left.keys.toSet(), {
-        for (final a in others) '${a}k',
+        for (final a in others) ...['${a}k', '${a}archived_groups'],
         'pinned_groups_42',
         'muted_groups_42',
         'expression_panel_tab_42',
