@@ -323,6 +323,32 @@ void main() {
       // 指纹在握手记录里，两边不同时先在解密这一步失败
       await receiverFails('md_pair_decrypt_failed');
     });
+    test('握手记录按服务器指纹算、载荷里却是另一把钥：能解密也不接受', () async {
+      final priv =
+          Uint8List.fromList(await bob.pair.extractPrivateKeyBytes());
+      final forged = change(priv: priv, pub: bob.key.bytes);
+      unawaited(receiver.start());
+      await receiverAt(PairingReceiverStage.showingCode);
+      final qr = PairingQr.decode(receiver.qr!);
+      final ephemeral = Uint8List(32)..fillRange(0, 32, 9);
+      final ephemeralPub = await x25519PublicKey(ephemeral);
+      final attacker = await PairingKeys.derive(
+        privateKey: ephemeral,
+        remotePublicKey: qr.ephemeralPublicKey,
+        secret: qr.secret,
+        transcript: pairingTranscript(
+          userId: uid,
+          pairingId: qr.pairingId,
+          newDevicePublicKey: qr.ephemeralPublicKey,
+          oldDevicePublicKey: ephemeralPub,
+          identityFingerprint: me.fp,
+        ),
+      );
+      await server.submitPayload(qr.pairingId, ephemeralPub,
+          await attacker.seal(forged.encode()));
+      await receiverFails('md_pair_mismatch');
+      expect(server.calls, isNot(contains('received')));
+    });
     test('公钥记录格式不对', () async {
       await send(() => copy(exported)..records['ikr_version'] = -1);
       await receiverFails('md_pair_decrypt_failed');
@@ -488,7 +514,22 @@ void main() {
       await receiverFails('md_pair_failed');
       expect(server.calls, isNot(contains('cancel')));
     });
-    test('写入期间登录态没了：不会把清零的私钥写进去', () async {
+    test('排队等写入锁时登录态没了：写进去的不能是清零的私钥', () async {
+      await toCode();
+      newLocal.onImport = () async {
+        unawaited(signal.runWithKeyWriteLock(
+            () => Future<void>.delayed(const Duration(milliseconds: 60))));
+        // 这时已经查完指纹，正在等锁
+        Timer(const Duration(milliseconds: 20), () => newLocal.uid = null);
+      };
+      await receiver.submitCode(sender.shortCode!);
+      expect(receiver.stage, PairingReceiverStage.imported);
+      final stored = jsonDecode(
+          keys.get('${prefixOf(uid)}local_keypair') as String) as Map;
+      expect(stored['privateKey'],
+          base64Encode(await me.pair.extractPrivateKeyBytes()));
+    });
+    test('查指纹之前登录态没了：不写入', () async {
       await toCode();
       final code = sender.shortCode!;
       newLocal.onImport = () async {
