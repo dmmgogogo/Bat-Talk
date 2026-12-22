@@ -9,6 +9,7 @@ import 'package:bat_talk/services/update/release_manifest.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
+import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/local_store_error_screen.dart';
 import 'package:bat_talk/ui/screens/unfinished_logout_screen.dart';
 import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
@@ -20,7 +21,10 @@ import 'package:hive/hive.dart';
 ///
 /// 不能只等 SecureChatApp 出现：那时启动页还在等升级检查，等到之后要读
 /// userBox。用例先结束并关掉 Hive，它就会报 Box not found。
-Future<void> waitForLogin(WidgetTester tester) async {
+Future<void> waitForLogin(WidgetTester tester) =>
+    waitForScreen(tester, find.byType(LoginScreen));
+
+Future<void> waitForScreen(WidgetTester tester, Finder screen) async {
   // 测试字体每个字都是方块，登录页的英文按原字号会排不下
   tester.platformDispatcher.textScaleFactorTestValue = 0.5;
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -28,7 +32,7 @@ Future<void> waitForLogin(WidgetTester tester) async {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pump(const Duration(milliseconds: 20));
-    if (find.byType(LoginScreen).evaluate().isNotEmpty) return;
+    if (screen.evaluate().isNotEmpty) return;
   }
 }
 
@@ -171,7 +175,7 @@ void main() {
     expect(find.byType(UnfinishedLogoutScreen), findsOneWidget);
     expect(find.byType(SecureChatApp), findsNothing);
     await tester.runAsync(() => tester.tap(find.text('Keep and Continue')));
-    await waitForApp(tester);
+    await waitForScreen(tester, find.byType(MigrationPromptScreen));
     expect(find.byType(SecureChatApp), findsOneWidget);
     expect(LocalContentCleaner.unfinishedLogout, isFalse);
     await tester.pumpWidget(const SizedBox());
