@@ -758,6 +758,8 @@ func (c *MessageController) UploadFile() {
 		".csv": true, ".json": true, ".xml": true, ".html": true,
 		// 语音消息格式
 		".m4a": true, ".aac": true, ".webm": true, ".ogg": true, ".wav": true, ".opus": true,
+		// 加密附件：真实文件名和类型只在加密 payload 里
+		".bin": true,
 	}
 
 	if !allowedExts[ext] {

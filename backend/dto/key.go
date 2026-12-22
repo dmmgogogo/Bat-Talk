@@ -4,9 +4,16 @@ package dto
 
 // UploadIdentityKeyReq 上传身份密钥请求
 type UploadIdentityKeyReq struct {
-	DeviceID       string `json:"device_id" valid:"Required"`
+	DeviceID       string `json:"device_id"` // 已忽略，身份密钥固定用 default-device；保留字段兼容旧版
 	RegistrationID int32  `json:"registration_id" valid:"Required;Min(0)"`
-	IdentityKey    string `json:"identity_key" valid:"Required"` // Base64 编码的公钥
+	IdentityKey    string `json:"identity_key" valid:"Required"` // Base64 编码的公钥，解码后 32 字节
+
+	// 客户端认为服务器当前的指纹，没有钥时传空串。用指针区分「没传」（旧版客户端）和「空串」
+	ExpectedFingerprint *string `json:"expected_fingerprint"`
+	// 用户明确选择重置身份：换掉公钥并让所有设备退出
+	ResetIdentity bool `json:"reset_identity"`
+	// 当前登录密码，reset_identity=true 时必填
+	Password string `json:"password"`
 }
 
 // UploadIdentityKeyResp 上传身份密钥响应
@@ -14,6 +21,10 @@ type UploadIdentityKeyResp struct {
 	Success     bool   `json:"success"`
 	Message     string `json:"message"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+
+	// 仅重置身份成功时返回：旧 token 已全部作废，客户端必须立即替换
+	Token        string `json:"token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 }
 
 // ============= PreKeys 批量上传 =============
@@ -75,12 +86,12 @@ type PreKeyBundleResp struct {
 	IdentityKey    string `json:"identity_key"`    // Base64
 	KeyFingerprint string `json:"key_fingerprint"` // SHA-256 前 8 字节 hex
 
-	// 签名 PreKey
-	SignedPreKey struct {
+	// 签名 PreKey（可选，对方没有上传时不返回）
+	SignedPreKey *struct {
 		SignedPreKeyID int32  `json:"signed_prekey_id"`
 		PublicKey      string `json:"public_key"` // Base64
 		Signature      string `json:"signature"`  // Base64
-	} `json:"signed_prekey"`
+	} `json:"signed_prekey,omitempty"`
 
 	// 一次性 PreKey（可选）
 	PreKey *struct {

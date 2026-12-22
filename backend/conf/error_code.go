@@ -31,9 +31,11 @@ const (
 	TOKEN_PARSE_ERROR int64 = 2203 // Token 解析失败
 
 	// 密钥相关 2300-2399
-	PREKEY_NOT_FOUND       int64 = 2301 // PreKey 不存在
-	IDENTITY_KEY_NOT_FOUND int64 = 2302 // 身份密钥不存在
-	SIGNED_PREKEY_INVALID  int64 = 2303 // 签名 PreKey 无效
+	PREKEY_NOT_FOUND        int64 = 2301 // PreKey 不存在
+	IDENTITY_KEY_NOT_FOUND  int64 = 2302 // 身份密钥不存在
+	SIGNED_PREKEY_INVALID   int64 = 2303 // 签名 PreKey 无效
+	IDENTITY_KEY_CONFLICT   int64 = 2304 // 身份公钥与服务器当前的不一致
+	CLIENT_UPGRADE_REQUIRED int64 = 2305 // 客户端版本过低，需升级
 
 	// 消息相关 2400-2499
 	MESSAGE_SEND_FAILED    int64 = 2401 // 消息发送失败

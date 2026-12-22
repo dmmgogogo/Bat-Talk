@@ -1,16 +1,20 @@
 package api
 
 import (
-	"encoding/base64"
+	"errors"
 	"strconv"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
+	"github.com/beego/beego/v2/server/web"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
+	"secure-chat/models/auth"
 	"secure-chat/models/key"
+	"secure-chat/services/websocket"
+	"secure-chat/utils"
 )
 
 // KeyController 密钥管理控制器
@@ -20,13 +24,20 @@ type KeyController struct {
 
 // UploadIdentityKey 上传身份密钥
 // @Title 上传身份密钥
-// @Description 上传设备的身份密钥（Identity Key）
+// @Description 上传身份公钥。公钥与服务器当前的不同时，需 reset_identity=true、正确的 expected_fingerprint 和登录密码才能重置
 // @Param body body dto.UploadIdentityKeyReq true "请求参数"
-// @Success 200 {object} dto.UploadIdentityKeyResp "成功响应"
+// @Success 200 {object} dto.UploadIdentityKeyResp "成功响应，重置身份时带新 token"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 401 {object} map[string]interface{} "未授权"
+// @Failure 2105 {object} map[string]interface{} "操作过于频繁"
+// @Failure 2304 {object} map[string]interface{} "身份公钥与服务器当前的不一致"
+// @Failure 2305 {object} map[string]interface{} "客户端版本过低，需升级"
+// @Failure 2701 {object} map[string]interface{} "重置身份时账号未设置密码"
+// @Failure 2702 {object} map[string]interface{} "重置身份时密码错误"
+// @Failure 2704 {object} map[string]interface{} "重置身份时未提供密码"
 // @router /api/v1/keys/identity [post]
 func (c *KeyController) UploadIdentityKey() {
+	// ⚠️ 请求体可能含明文密码，本方法内禁止打印 req
 	var req dto.UploadIdentityKeyReq
 	if err := c.ParseJson(&req); err != nil {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
@@ -39,66 +50,103 @@ func (c *KeyController) UploadIdentityKey() {
 		return
 	}
 
-	// 验证 Base64 编码 (仅验证格式，不解码)
-	_, err := base64.StdEncoding.DecodeString(req.IdentityKey)
-	if err != nil {
+	if _, err := key.DecodeIdentityKey(req.IdentityKey); err != nil {
 		c.Error(conf.PARAMS_ERROR, "身份密钥格式错误")
 		return
 	}
 
-	fingerprint := key.ComputeKeyFingerprint(req.IdentityKey)
-
-	// 检查是否已存在该设备的身份密钥
-	var existingID int64
-	checkQuery := `SELECT id FROM identity_keys WHERE user_id = ? AND device_id = ?`
-	err = orm.NewOrm().Raw(checkQuery, userID, req.DeviceID).QueryRow(&existingID)
-
-	if err != nil && err != orm.ErrNoRows {
-		logs.Error("[UploadIdentityKey]Query error: %v", err)
-		c.Error(conf.SERVER_ERROR, "查询失败")
-		return
+	verifiedPasswordHash := ""
+	if req.ResetIdentity {
+		var ok bool
+		if verifiedPasswordHash, ok = c.verifyPasswordForReset(userID, req.Password); !ok {
+			return
+		}
 	}
 
-	if err == orm.ErrNoRows {
-		// 插入新的身份密钥
-		insertQuery := `
-			INSERT INTO identity_keys (user_id, device_id, registration_id, identity_key, key_fingerprint, is_active, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, true, ?, ?)
-		`
-		now := time.Now()
-		_, err = orm.NewOrm().Raw(insertQuery, userID, req.DeviceID, req.RegistrationID, req.IdentityKey, fingerprint, now, now).Exec()
-		if err != nil {
-			logs.Error("[UploadIdentityKey]Failed to insert identity key: %v", err)
+	result, err := key.UploadIdentityKey(key.UploadIdentityKeyParams{
+		UserID:               userID,
+		RegistrationID:       req.RegistrationID,
+		IdentityKey:          req.IdentityKey,
+		ExpectedFingerprint:  req.ExpectedFingerprint,
+		ResetIdentity:        req.ResetIdentity,
+		VerifiedPasswordHash: verifiedPasswordHash,
+		RejectOverwrite:      web.AppConfig.DefaultBool("reject_identity_overwrite", false),
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, key.ErrIdentityKeyConflict):
+			logs.Warn("[UploadIdentityKey] 身份公钥冲突: user=%d, reset=%v", userID, req.ResetIdentity)
+			c.Error(conf.IDENTITY_KEY_CONFLICT)
+		case errors.Is(err, key.ErrClientUpgradeRequired):
+			c.Error(conf.CLIENT_UPGRADE_REQUIRED)
+		case errors.Is(err, key.ErrPasswordChanged):
+			// 校验之后密码被改了：刚才输入的已不是当前密码
+			c.Error(conf.PASSWORD_INCORRECT)
+		default:
+			logs.Error("[UploadIdentityKey] 保存失败: user=%d, err=%v", userID, err)
 			c.Error(conf.SERVER_ERROR, "保存身份密钥失败")
-			return
 		}
-	} else if err != nil {
-		logs.Error("[UploadIdentityKey]Query error: %v", err)
-		c.Error(conf.SERVER_ERROR, "查询失败")
 		return
-	} else {
-		// 归档旧密钥到历史表（密钥变更时才归档）
-		key.ArchiveIdentityKey(userID, req.DeviceID)
-
-		// 更新现有身份密钥
-		updateQuery := `
-			UPDATE identity_keys 
-			SET registration_id = ?, identity_key = ?, key_fingerprint = ?, updated_at = ?
-			WHERE id = ?
-		`
-		_, err = orm.NewOrm().Raw(updateQuery, req.RegistrationID, req.IdentityKey, fingerprint, time.Now(), existingID).Exec()
-		if err != nil {
-			logs.Error("[UploadIdentityKey]Failed to update identity key: %v", err)
-			c.Error(conf.SERVER_ERROR, "更新身份密钥失败")
-			return
-		}
 	}
 
-	c.Success(dto.UploadIdentityKeyResp{
+	resp := dto.UploadIdentityKeyResp{
 		Success:     true,
 		Message:     "身份密钥上传成功",
-		Fingerprint: fingerprint,
-	})
+		Fingerprint: result.Fingerprint,
+	}
+	if result.Reset {
+		// WebSocket 只在握手时校验 token，必须主动断开，原因见 AuthController.SetPassword
+		if hub := websocket.GetHub(); hub != nil {
+			hub.DisconnectUser(userID)
+		} else {
+			logs.Warn("[UploadIdentityKey] WebSocket Hub 未初始化，跳过断开旧连接: user=%d", userID)
+		}
+
+		// 当前设备的 token 也已作废，必须签发并返回新 token
+		resp.Token, err = utils.GenerateToken(userID, c.TokenDeviceID, result.TokenVersion)
+		if err == nil {
+			resp.RefreshToken, err = utils.GenerateRefreshToken(userID, c.TokenDeviceID, result.TokenVersion)
+		}
+		if err != nil {
+			logs.Error("[UploadIdentityKey] 生成 token 失败: user=%d, err=%v", userID, err)
+			c.Error(conf.SERVER_ERROR, "身份已重置，请重新登录")
+			return
+		}
+		logs.Info("[UploadIdentityKey] 身份已重置: user=%d, tokenVersion=%d", userID, result.TokenVersion)
+	}
+	c.Success(resp)
+}
+
+// verifyPasswordForReset 重置身份前校验当前登录密码，返回校验时用的 hash。
+// 不通过时已写好错误响应，返回 false，调用方直接 return。
+// 密码类错误只回错误码不带 msg，由 i18n 出文案。
+func (c *KeyController) verifyPasswordForReset(userID int64, password string) (string, bool) {
+	user, err := auth.GetUserByID(userID)
+	if err != nil {
+		logs.Error("[UploadIdentityKey] 获取用户失败: user=%d, err=%v", userID, err)
+		c.Error(conf.SERVER_ERROR, "获取用户信息失败")
+		return "", false
+	}
+	if user.PasswordHash == "" {
+		c.Error(conf.PASSWORD_NOT_SET)
+		return "", false
+	}
+	if password == "" {
+		c.Error(conf.PASSWORD_REQUIRED)
+		return "", false
+	}
+	// 与登录共用同一组限流桶，拿到 token 的人不能借这里绕过登录限流猜密码
+	ip := c.Ctx.Input.IP()
+	if !allowAuthByPhone(user.PhoneNumber, ip) || !allowAuthByIP(ip) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return "", false
+	}
+	if !utils.VerifyPassword(user.PasswordHash, password) {
+		logs.Warn("[UploadIdentityKey] 重置身份时密码错误: user=%d", userID)
+		c.Error(conf.PASSWORD_INCORRECT)
+		return "", false
+	}
+	return user.PasswordHash, true
 }
 
 // UploadPreKeys 批量上传 PreKeys
@@ -309,7 +357,7 @@ func (c *KeyController) GetPreKeyBundle() {
 		return
 	}
 
-	// 查询 Signed PreKey
+	// 查询 Signed PreKey（可选：客户端实际只用身份公钥，没有时照常返回）
 	var signedPreKey key.SignedPreKey
 	signedPreKeyQuery := `
 		SELECT *
@@ -320,13 +368,10 @@ func (c *KeyController) GetPreKeyBundle() {
 	`
 	err = orm.NewOrm().Raw(signedPreKeyQuery, contactUserID, deviceID).QueryRow(&signedPreKey)
 
-	if err != nil {
-		if err == orm.ErrNoRows {
-			c.Error(conf.SIGNED_PREKEY_INVALID, "用户签名 PreKey 不存在")
-		} else {
-			logs.Error("[GetPreKeyBundle]Failed to query signed prekey: %v", err)
-			c.Error(conf.SERVER_ERROR, "查询失败")
-		}
+	hasSignedPreKey := err == nil
+	if err != nil && err != orm.ErrNoRows {
+		logs.Error("[GetPreKeyBundle]Failed to query signed prekey: %v", err)
+		c.Error(conf.SERVER_ERROR, "查询失败")
 		return
 	}
 
@@ -379,9 +424,17 @@ func (c *KeyController) GetPreKeyBundle() {
 		PreKey:         preKeyData,
 	}
 
-	bundle.SignedPreKey.SignedPreKeyID = signedPreKey.SignedPreKeyID
-	bundle.SignedPreKey.PublicKey = signedPreKey.SignedPreKeyData
-	bundle.SignedPreKey.Signature = signedPreKey.Signature
+	if hasSignedPreKey {
+		bundle.SignedPreKey = &struct {
+			SignedPreKeyID int32  `json:"signed_prekey_id"`
+			PublicKey      string `json:"public_key"`
+			Signature      string `json:"signature"`
+		}{
+			SignedPreKeyID: signedPreKey.SignedPreKeyID,
+			PublicKey:      signedPreKey.SignedPreKeyData,
+			Signature:      signedPreKey.Signature,
+		}
+	}
 
 	c.Success(bundle)
 }

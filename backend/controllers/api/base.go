@@ -21,6 +21,8 @@ type BaseController struct {
 	Result interface{}
 	Token  string
 	UserId int64
+	// TokenDeviceID 当前 token 的 claims 里的设备号，重新签发 token 时沿用
+	TokenDeviceID string
 	// UserInfo *apiModel.User
 }
 
@@ -86,6 +88,7 @@ func (c *BaseController) Prepare() {
 
 	// 设置用户 ID
 	c.UserId = claims.UserID
+	c.TokenDeviceID = claims.DeviceID
 	logs.Debug("[BaseController] 解析 Token 成功, UserID: %d", c.UserId)
 }
 

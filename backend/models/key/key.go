@@ -403,21 +403,32 @@ func ComputeKeyFingerprint(identityKeyBase64 string) string {
 // 库里 key_fingerprint 为空（旧数据）时按 identity_key 实时计算。
 // 查询出错返回 error，调用方不能把它当成「没有钥」。
 func GetActiveIdentityKeyFingerprint(userID int64, deviceID string) (string, error) {
-	var identityKey, fingerprint string
-	err := orm.NewOrm().Raw(
-		`SELECT identity_key, COALESCE(key_fingerprint, '') FROM identity_keys WHERE user_id = ? AND device_id = ? AND is_active = true LIMIT 1`,
-		userID, deviceID,
-	).QueryRow(&identityKey, &fingerprint)
+	current, err := getActiveIdentityKey(orm.NewOrm(), userID, deviceID)
 	if err == orm.ErrNoRows {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if fingerprint == "" {
-		fingerprint = ComputeKeyFingerprint(identityKey)
+	return current.KeyFingerprint, nil
+}
+
+// getActiveIdentityKey 查当前在用的身份公钥，没有返回 orm.ErrNoRows。
+// /keys/status 和身份公钥上传共用，保证两边对「当前钥」的定义一致。
+// 返回的 KeyFingerprint 一定有值：库里为空（旧数据）时按 identity_key 现算。
+func getActiveIdentityKey(o orm.QueryExecutor, userID int64, deviceID string) (*IdentityKey, error) {
+	current := &IdentityKey{UserID: userID, DeviceID: deviceID}
+	err := o.Raw(
+		`SELECT id, identity_key, COALESCE(key_fingerprint, ''), created_at FROM identity_keys WHERE user_id = ? AND device_id = ? AND is_active = true ORDER BY id LIMIT 1`,
+		userID, deviceID,
+	).QueryRow(&current.ID, &current.IdentityKey, &current.KeyFingerprint, &current.CreatedAt)
+	if err != nil {
+		return nil, err
 	}
-	return fingerprint, nil
+	if current.KeyFingerprint == "" {
+		current.KeyFingerprint = ComputeKeyFingerprint(current.IdentityKey)
+	}
+	return current, nil
 }
 
 // GetIdentityKeyByFingerprint 按指纹查询 Identity Key（先查当前表，再查历史表）
@@ -448,42 +459,31 @@ func GetIdentityKeyByFingerprint(userID int64, fingerprint string) (string, erro
 	return "", orm.ErrNoRows
 }
 
-// ArchiveIdentityKey 将当前密钥归档到历史表（更新前调用）
-func ArchiveIdentityKey(userID int64, deviceID string) {
-	o := orm.NewOrm()
-
-	var current IdentityKey
-	err := o.Raw(
-		`SELECT identity_key, key_fingerprint, created_at FROM identity_keys WHERE user_id = ? AND device_id = ? AND is_active = true LIMIT 1`,
-		userID, deviceID,
-	).QueryRow(&current)
-	if err != nil {
-		return
-	}
-
+// archiveIdentityKey 将当前密钥归档到历史表（更新前、在同一事务内调用）。
+// 失败必须返回错误让调用方回滚：旧公钥没归档就被覆盖，联系人就再也解不开用它加密的历史消息。
+func archiveIdentityKey(o orm.QueryExecutor, current *IdentityKey) error {
 	if current.IdentityKey == "" {
-		return
-	}
-
-	fp := current.KeyFingerprint
-	if fp == "" {
-		fp = ComputeKeyFingerprint(current.IdentityKey)
+		return nil
 	}
 
 	// 检查历史表是否已有相同指纹（避免重复归档）
 	var count int
-	o.Raw(`SELECT COUNT(*) FROM identity_key_history WHERE user_id = ? AND key_fingerprint = ?`, userID, fp).QueryRow(&count)
+	err := o.Raw(
+		`SELECT COUNT(*) FROM identity_key_history WHERE user_id = ? AND key_fingerprint = ?`,
+		current.UserID, current.KeyFingerprint,
+	).QueryRow(&count)
+	if err != nil {
+		return err
+	}
 	if count > 0 {
-		return
+		return nil
 	}
 
 	_, err = o.Raw(
 		`INSERT INTO identity_key_history (user_id, device_id, identity_key, key_fingerprint, created_at, replaced_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		userID, deviceID, current.IdentityKey, fp, current.CreatedAt, time.Now(),
+		current.UserID, current.DeviceID, current.IdentityKey, current.KeyFingerprint, current.CreatedAt, time.Now(),
 	).Exec()
-	if err != nil {
-		logs.Error("[ArchiveIdentityKey] insert history failed: %v", err)
-	}
+	return err
 }
 
 // CheckKeyStatus 检查密钥状态

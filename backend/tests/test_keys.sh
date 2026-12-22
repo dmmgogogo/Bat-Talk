@@ -36,7 +36,7 @@ echo "1️⃣  测试上传身份密钥（Identity Key）..."
 echo "请求: POST /api/v1/keys/identity"
 
 # 生成模拟的 Base64 编码密钥（实际应用中应该是真实的 Signal Protocol 密钥）
-IDENTITY_KEY=$(echo "mock_identity_key_data_$(date +%s)" | base64)
+IDENTITY_KEY=$(head -c 32 /dev/urandom | base64) # 服务端要求解码后 32 字节
 
 IDENTITY_RESPONSE=$(curl -s -X POST "${BASE_URL}/api/v1/keys/identity" \
   -H "Content-Type: application/json" \
