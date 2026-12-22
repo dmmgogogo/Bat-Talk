@@ -1,0 +1,50 @@
+{
+ "uid": 72623859790382856,
+ "pairing_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+ "n_priv": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8=",
+ "n_pub": "2J47rXlDfb7Z+ENBgwT0YP8Fx/6B/kqVd6gEy5Nn/2Y=",
+ "o_priv": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
+ "o_pub": "eaYx7t4b+cmPEgMs3q3Q56B5OY/HhriMyEbsia+FpRo=",
+ "secret": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+ "fp": "3970f29a7e69cc76",
+ "qr": "BTPAIR1:W50KB0*M0DY0%51IQU$$UB4VUFV4RVN%V.4WLFW70K*-L.N8W5OFHVVC88S0 BC*W0%7WS6WD+I$AL5XPS6D$/CNJK.UKG.KZ8L9KLSVL2/LL9M+KMEWMX/M7ANQLN0XNJ:NB4",
+ "transcript": "AApCVC1QQUlSLXYxAQIDBAUGBwjw8fLz9PX29/j5+vv8/f7/2J47rXlDfb7Z+ENBgwT0YP8Fx/6B/kqVd6gEy5Nn/2Z5pjHu3hv5yY8SAyzerdDnoHk5j8eGuIzIRuyJr4WlGgAQMzk3MGYyOWE3ZTY5Y2M3Ng==",
+ "k_enc": "cllam56rRKBrE+JxuBYz6hk0lwLnogyvUTpYFVz9F1w=",
+ "k_mac": "Nw2AIhK6cLvOD1XMhN6m5iO/7M/c0axg1L353gCDeGw=",
+ "payload": {
+  "v": 1,
+  "uid": 72623859790382856,
+  "identity": {
+   "priv": "cHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo8=",
+   "pub": "I7e7jJGuAIcR+xKEZ4C83x4GX4Ib3+xJ9X58fc1MSCM="
+  },
+  "group_keys": [
+   {
+    "gid": 7,
+    "kv": 1,
+    "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+   },
+   {
+    "gid": 7,
+    "kv": 2,
+    "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+   }
+  ],
+  "identity_records": {
+   "9": {
+    "current": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+    "history": [],
+    "verified": true,
+    "gen": 1
+   }
+  },
+  "ikr_version": 5,
+  "ikr_hash": "abababababababababababababababababababababababababababababababab"
+ },
+ "ciphertext": "wMHCw8TFxsfIycrLLDoiwqhe9vwggBOBc+CpiqQhKIwH0O/9ME70oHlfKGC0tYi3r4ppz4HTk9lodgmRZ9u+EJhZRjtCnLmn/EXyJ/lBQeBgj8qIl7XyP8tVvb3y1tRjOnzX7717pXoaF7zaKLW9eAJllHT1oMg8/hFmarPOf5wW0nWxI+4OcMFHDvF1axuOJBDVjdJq6aX22xII2Q40nyeqtVuwTaUyc0aF/LuR1Omc6Jedvea6wGq2N1Lxobd1bJJB1TGMRMK/Zwd7Nqzv5Uy8VG2sgVFmSExaYmhLLPYF0WpAYWGCTA6QqiuyeRqt13Td/s2Yigb/HCLDcb6g5rra7rkLEAfLhcLuneTX3T3W5wBbaT2jnSc8OaHjUq9rsGSzIClNcEih4vROEfysZLOonEIwTRC6bjBla62ohOL2cwKnp5JugD6Fe1+XgetG71EErmApLcS30et+Cp6Kd3nx8wYCZarb6pcWGyfli/ciija5Aki5syS2XvMoqQQi+rGjvPFmdSmFcdMBQvkhWbOrHLhpu0+3Hdn8nIsozRWWMqkvVbCuUnDwwCJw82FydTRW1PP2qEad6JocpNCHOkg2X16mv8PSQNaRcJrlZAWnasiMm4D9HECUMUzgWRqBjROtvTS8V4Wq0kT8taThZwBg7kuR7djbI/U/WXZWb14daYD8yrPqYsjOKe8h8EoVBLZ5wPhnvPwmWGa7VUL9O1ksehLA",
+ "nonce": "0NHS09TV1tfY2drb3N3e3w==",
+ "sas": "579936",
+ "zero_nonce": "AAAAAAAAAAAAAAAAAAAAJQ==",
+ "zero_sas": "066100",
+ "confirm": "nUMo2pZma3Rop4TFXWtYWJdsxf57cnAX+kiQNFAhM7k="
+}

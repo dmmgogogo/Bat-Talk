@@ -402,6 +402,39 @@ class KeyMigrationService {
     return _LocalVersion(version, key);
   }
 
+  /// 本机全部群、全部版本的密钥，扫码授权用（不受一张二维码的容量限制）。
+  /// 解析不了的群和不合规的版本跳过；同一版本有两把不同的密钥时取当前在用的那把。
+  /// 返回的是副本，用完由调用方清零。
+  List<MigrationGroup> exportAllGroupKeys() {
+    final box = Hive.box(AppConfig.keysBox);
+    final prefix = _signal.keyStoragePrefix;
+    final groups = <MigrationGroup>[];
+    for (final gid in _localGroupIds(box, prefix).toList()..sort()) {
+      final List<_LocalVersion> local;
+      try {
+        local = _readLocalVersions(box, prefix, gid);
+      } catch (_) {
+        continue;
+      }
+      final byVersion = <int, Uint8List>{};
+      // 当前在用的排在最后，倒着读先取到它
+      for (final v in local.reversed) {
+        if (v.version < 0 ||
+            v.version > 0xFFFFFFFF ||
+            v.key.length != kMigrationKeyLength) {
+          continue;
+        }
+        byVersion.putIfAbsent(v.version, () => v.key);
+      }
+      if (gid == 0 || byVersion.isEmpty) continue;
+      groups.add(MigrationGroup(groupId: gid, versions: [
+        for (final version in byVersion.keys.toList()..sort())
+          MigrationGroupKeyVersion(version: version, key: byVersion[version]!),
+      ]));
+    }
+    return groups;
+  }
+
   // ------------- 导入 -------------
 
   /// 导入载荷。
@@ -419,11 +452,15 @@ class KeyMigrationService {
   ///
   /// 环境直接与编译期的 [AppConfig.currentEnvironment] 比较（写入前缀也由它决定）。
   ///
+  /// [alsoWrite] 在同一把写入锁里、自检通过后执行，用来写其他随身份钥一起来的数据；
+  /// 它抛错时身份钥和群密钥同样还原。它不能再取写入锁。
+  ///
   /// 不上传公钥。
   Future<ImportResult> importPayload(
     MigrationPayload p, {
     required int currentUserId,
     required Future<String?> Function() fetchServerFingerprint,
+    Future<void> Function()? alsoWrite,
   }) async {
     if (p.env != AppConfig.currentEnvironment) {
       throw const ImportRejectedException(ImportRejectionReason.envMismatch);
@@ -502,6 +539,7 @@ class KeyMigrationService {
       if (debugAfterLocalCheck != null) await debugAfterLocalCheck!();
 
       if (entries.isEmpty) {
+        await alsoWrite?.call();
         return ImportResult(
           fingerprint: payloadFp,
           identityKeyWritten: false,
@@ -535,6 +573,7 @@ class KeyMigrationService {
         if (checkFp != payloadFp) {
           throw StateError('导入后自检失败：本机指纹与载荷不符');
         }
+        await alsoWrite?.call();
       } catch (_) {
         // 逐键还原；某个键还原失败也继续还原其余键，最后一定清缓存，
         // 抛出的始终是原始错误
