@@ -21,6 +21,8 @@ type Client struct {
 	userID   int64
 	deviceID string
 
+	callCapable bool // 是否支持通话，注册之后不再改
+
 	// 连接信息
 	connectedAt  time.Time
 	lastPing     time.Time
@@ -41,11 +43,17 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID int64, deviceID string) *C
 		send:         make(chan *WebSocketMessage, hub.config.MessageQueueSize),
 		userID:       userID,
 		deviceID:     deviceID,
+		callCapable:  true,
 		connectedAt:  now,
 		lastPing:     now,
 		lastActiveAt: now,
 		closed:       false,
 	}
+}
+
+// SetCallCapable 设置这条连接是否支持通话，默认支持。必须在注册到 Hub 之前调用。
+func (c *Client) SetCallCapable(capable bool) {
+	c.callCapable = capable
 }
 
 // ReadPump 读取客户端消息（泵）
@@ -129,7 +137,7 @@ func (c *Client) ReadPump() {
 			MessageTypeCallICE, MessageTypeCallHangup,
 			MessageTypeCallRinging, MessageTypeCallBusy,
 			MessageTypeCallReject, MessageTypeCallSAS:
-			// WebRTC 通话信令 - 纯转发
+			// WebRTC 通话信令，内容不解析，转给谁见 hub_calls.go
 			c.hub.handleCallSignal(c, &msg)
 
 		default:

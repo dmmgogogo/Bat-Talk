@@ -34,9 +34,8 @@ type Hub struct {
 	// 推送服务
 	pushManager *push.Manager
 
-	// 离线来电暂存（等待接收方上线后转发）
-	pendingCalls   map[int64]*PendingCall // toUserID → pending call
-	pendingCallsMu sync.Mutex
+	// 响铃中和已接听的通话，见 hub_calls.go
+	calls *callRegistry
 
 	// 统计信息（原子操作）
 	stats *ConnectionStats
@@ -55,13 +54,6 @@ type Hub struct {
 	lastPresenceTs int64
 }
 
-// PendingCall 暂存的离线来电
-type PendingCall struct {
-	Offer    *WebSocketMessage // 原始 callOffer
-	CallerID int64             // 发起方 userID
-	Timer    *time.Timer       // 超时定时器
-}
-
 // NewHub 创建新的 Hub
 func NewHub(config *Config, pushManager *push.Manager, offlineQueue *OfflineQueue) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -74,7 +66,7 @@ func NewHub(config *Config, pushManager *push.Manager, offlineQueue *OfflineQueu
 		Broadcast:    make(chan *WebSocketMessage, 10000), // 缓冲 10000 条消息
 		offlineQueue: offlineQueue,
 		pushManager:  pushManager,
-		pendingCalls: make(map[int64]*PendingCall),
+		calls:        newCallRegistry(),
 		stats:        &ConnectionStats{},
 		ctx:          ctx,
 		cancel:       cancel,
@@ -180,7 +172,7 @@ func (h *Hub) removeClient(client *Client) (removed bool, lastDevice bool) {
 
 // registerClient 注册客户端
 func (h *Hub) registerClient(client *Client) {
-	h.addClient(client)
+	replaced := h.addClient(client)
 
 	logs.Info("[WebSocket Hub] 客户端已注册: user=%d, device=%s, total=%d",
 		client.userID, client.deviceID, atomic.LoadInt64(&h.stats.ActiveConnections))
@@ -191,8 +183,13 @@ func (h *Hub) registerClient(client *Client) {
 	// 推送离线消息
 	utils.SafeGo("Hub.pushOfflineMessages", func() { h.pushOfflineMessages(client) })
 
-	// 投递暂存的来电（用户从后台回来或点击推送后重连）
-	utils.SafeGo("Hub.deliverPendingCall", func() { h.deliverPendingCall(client) })
+	// 补投响铃中的来电（用户从后台回来或点击推送后重连）。只碰内存，直接在 Run 协程里做，
+	// 上下线才能按发生顺序作用到通话记录上
+	if client.callCapable {
+		h.callDeviceConnected(client)
+	} else if replaced != nil {
+		h.callDeviceGone(client.userID, client.deviceID)
+	}
 
 	// 通知好友上线
 	h.notifyOnlineStatus(client.userID, true)
@@ -204,6 +201,8 @@ func (h *Hub) unregisterClient(client *Client) {
 	if !removed {
 		return
 	}
+
+	h.callDeviceGone(client.userID, client.deviceID)
 
 	// 记录最后在线时间
 	utils.SafeGo("Hub.unregisterClient.touchDeviceLastSeen", func() { auth.TouchDeviceLastSeen(client.userID, client.deviceID) })
@@ -313,181 +312,6 @@ func (h *Hub) handleTyping(client *Client, msg *WebSocketMessage) {
 	// 直接转发给接收方（实时状态，快照设备列表，锁外遍历）
 	for _, recipientClient := range h.snapshotDevices(msg.ToUserID) {
 		recipientClient.Send(msg)
-	}
-}
-
-// pendingCallTimeout 离线来电暂存超时时间
-const pendingCallTimeout = 30 * time.Second
-
-// handleCallSignal 处理 WebRTC 通话信令
-//
-// 接收方在线：直接转发
-// 接收方离线 + callOffer：暂存来电 30s，发推送通知，等接收方上线后转发
-// 接收方离线 + 其他信令：丢弃（hangup/answer 等无需暂存）
-func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
-	if msg.ToUserID == 0 {
-		client.SendError("invalid call signal: missing to_user_id")
-		return
-	}
-
-	// 接收方已屏蔽发起方：来电不转发、不暂存、不推送，按忙线回给发起方（与消息通道的屏蔽口径一致）。
-	// 只拦 call_offer：通话由它发起。其余信令属于一通已经建立的通话——
-	// 屏蔽方主动打给被屏蔽方时，对方回来的 answer / ICE 不能在这里被拦掉。
-	if msg.Type == MessageTypeCallOffer && isBlocked(msg.ToUserID, client.userID) {
-		client.Send(&WebSocketMessage{
-			Type:      MessageTypeCallBusy,
-			ToUserID:  client.userID,
-			Timestamp: msg.Timestamp,
-		})
-		return
-	}
-
-	// 语音呼叫发起时（call_offer）直接通知对方：
-	// 不依赖在线状态判断，避免“假在线”导致漏通知。
-	if msg.Type == MessageTypeCallOffer && h.pushManager != nil && h.pushManager.IsEnabled() {
-		callerName, err := social.GetUsernameByID(client.userID)
-		if err != nil || callerName == "" {
-			callerName = "新联系人"
-		}
-		utils.SafeGo("Hub.SendCallNotification", func() {
-			h.pushManager.SendCallNotification(
-				msg.ToUserID,
-				client.userID,
-				callerName,
-			)
-		})
-	}
-
-	// 查找接收方（快照设备列表，避免解锁后遍历共享 map 触发并发读写）
-	recipients := h.snapshotDevices(msg.ToUserID)
-
-	if len(recipients) > 0 {
-		// 接收方在线，转发信令到所有设备
-		sent := false
-		for _, recipientClient := range recipients {
-			if recipientClient.Send(msg) {
-				sent = true
-			}
-		}
-
-		if !sent {
-			// 所有设备发送失败
-			client.Send(&WebSocketMessage{
-				Type:      MessageTypeCallBusy,
-				ToUserID:  client.userID,
-				Timestamp: msg.Timestamp,
-			})
-		}
-	} else if msg.Type == MessageTypeCallOffer {
-		// ===== 接收方离线 + callOffer：暂存来电 =====
-		h.pendingCallsMu.Lock()
-
-		// 如果该用户已有 pending call，先清理旧的
-		if old, exists := h.pendingCalls[msg.ToUserID]; exists {
-			old.Timer.Stop()
-			delete(h.pendingCalls, msg.ToUserID)
-		}
-
-		// 暂存来电，30s 后超时自动清理。AfterFunc 回调由 runtime 在独立 goroutine 执行，
-		// 用 SafeGo 包一层保证 panic 不会拖垮进程（与其余后台 goroutine 一致）
-		timer := time.AfterFunc(pendingCallTimeout, func() {
-			utils.SafeGo("Hub.expirePendingCall", func() {
-				h.expirePendingCall(msg.ToUserID, client)
-			})
-		})
-
-		h.pendingCalls[msg.ToUserID] = &PendingCall{
-			Offer:    msg,
-			CallerID: client.userID,
-			Timer:    timer,
-		}
-		h.pendingCallsMu.Unlock()
-
-		// 告诉发起方"正在响铃"（而不是直接 offline）
-		client.Send(&WebSocketMessage{
-			Type:      MessageTypeCallRinging,
-			ToUserID:  client.userID,
-			Timestamp: msg.Timestamp,
-		})
-
-		logs.Info("[WebSocket Hub] 来电已暂存: from=%d, to=%d, timeout=%v", client.userID, msg.ToUserID, pendingCallTimeout)
-
-	} else if msg.Type == MessageTypeCallHangup {
-		// 发起方主动挂断，清理 pending call
-		h.cancelPendingCall(msg.ToUserID, client.userID)
-	}
-	// 其他离线信令（answer/ICE/reject 等）直接丢弃
-
-	logs.Debug("[WebSocket Hub] 通话信令: type=%s, from=%d, to=%d, online=%v", msg.Type, msg.FromUserID, msg.ToUserID, len(recipients) > 0)
-}
-
-// expirePendingCall 暂存来电超时，通知发起方对方不可达
-func (h *Hub) expirePendingCall(toUserID int64, callerClient *Client) {
-	h.pendingCallsMu.Lock()
-	pc, exists := h.pendingCalls[toUserID]
-	if exists {
-		delete(h.pendingCalls, toUserID)
-	}
-	h.pendingCallsMu.Unlock()
-
-	if !exists || pc == nil {
-		return
-	}
-
-	logs.Info("[WebSocket Hub] 暂存来电超时: caller=%d, to=%d", pc.CallerID, toUserID)
-
-	// 通知发起方：对方离线/未接听（快照设备列表，锁外遍历）
-	for _, c := range h.snapshotDevices(pc.CallerID) {
-		c.Send(&WebSocketMessage{
-			Type:      MessageTypeCallBusy,
-			ToUserID:  pc.CallerID,
-			Timestamp: time.Now().Unix(),
-			Metadata:  map[string]interface{}{"reason": "offline"},
-		})
-	}
-}
-
-// cancelPendingCall 取消暂存的来电（发起方挂断）。
-// 只有这通来电的发起方能取消：暂存按被叫 ID 存，不比对发起方的话，
-// 任何人给离线的被叫发一条 call_hangup 就能取消别人打给他的来电。
-func (h *Hub) cancelPendingCall(toUserID, callerID int64) {
-	h.pendingCallsMu.Lock()
-	defer h.pendingCallsMu.Unlock()
-
-	if pc, exists := h.pendingCalls[toUserID]; exists && pc.CallerID == callerID {
-		pc.Timer.Stop()
-		delete(h.pendingCalls, toUserID)
-		logs.Info("[WebSocket Hub] 暂存来电已取消: to=%d", toUserID)
-	}
-}
-
-// deliverPendingCall 用户上线后投递暂存的来电
-func (h *Hub) deliverPendingCall(client *Client) {
-	h.pendingCallsMu.Lock()
-	pc, exists := h.pendingCalls[client.userID]
-	if exists {
-		pc.Timer.Stop()
-		delete(h.pendingCalls, client.userID)
-	}
-	h.pendingCallsMu.Unlock()
-
-	if !exists || pc == nil {
-		return
-	}
-
-	// 转发来电 offer 给刚上线的用户
-	if client.Send(pc.Offer) {
-		logs.Info("[WebSocket Hub] 暂存来电已投递: from=%d, to=%d", pc.CallerID, client.userID)
-	} else {
-		// 投递失败，通知发起方（快照设备列表，锁外遍历）
-		for _, c := range h.snapshotDevices(pc.CallerID) {
-			c.Send(&WebSocketMessage{
-				Type:      MessageTypeCallBusy,
-				ToUserID:  pc.CallerID,
-				Timestamp: time.Now().Unix(),
-				Metadata:  map[string]interface{}{"reason": "offline"},
-			})
-		}
 	}
 }
 
@@ -783,6 +607,8 @@ func (h *Hub) Shutdown() {
 
 // shutdown 内部关闭逻辑
 func (h *Hub) shutdown() {
+	h.stopAllCalls()
+
 	h.clientsMu.Lock()
 	defer h.clientsMu.Unlock()
 

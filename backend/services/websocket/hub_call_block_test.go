@@ -69,11 +69,8 @@ func TestCallOfferBlockedRecipientOffline(t *testing.T) {
 
 	h.handleCallSignal(callerClient, &WebSocketMessage{Type: MessageTypeCallOffer, ToUserID: callee, FromUserID: caller})
 
-	h.pendingCallsMu.Lock()
-	pending := len(h.pendingCalls)
-	h.pendingCallsMu.Unlock()
-	if pending != 0 {
-		t.Fatalf("被屏蔽方的来电不应暂存, 实际暂存 %d 个", pending)
+	if ringing, _ := callCounts(h); ringing != 0 {
+		t.Fatalf("被屏蔽方的来电不应建响铃记录, 实际 %d 个", ringing)
 	}
 	got := drainTypes(callerClient)
 	if len(got) != 1 || got[0] != MessageTypeCallBusy {
@@ -114,10 +111,10 @@ func TestPendingCallOnlyCancelledByItsCaller(t *testing.T) {
 	h.addClient(otherClient)
 
 	pendingCaller := func() int64 {
-		h.pendingCallsMu.Lock()
-		defer h.pendingCallsMu.Unlock()
-		if pc, ok := h.pendingCalls[callee]; ok {
-			return pc.CallerID
+		h.calls.mu.Lock()
+		defer h.calls.mu.Unlock()
+		if s, ok := h.calls.ringing[callee]; ok {
+			return s.callerID
 		}
 		return 0
 	}

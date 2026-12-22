@@ -31,6 +31,7 @@ var upgrader = websocket.Upgrader{
 // @Title WebSocket 连接
 // @Description 建立 WebSocket 连接
 // @Param token query string true "JWT Token"
+// @Param call query string false "是否支持通话：1 支持（默认），0 不支持"
 // @Success 101 "Switching Protocols"
 // @Failure 400 "Bad Request"
 // @Failure 401 "Unauthorized"
@@ -89,6 +90,7 @@ func (c *WebSocketController) Connect() {
 
 	// 5. 创建客户端
 	client := ws.NewClient(hub, conn, claims.UserID, claims.DeviceID)
+	client.SetCallCapable(c.GetString("call") != "0")
 
 	// 6. 注册客户端
 	hub.Register <- client

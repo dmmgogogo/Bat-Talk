@@ -1,0 +1,603 @@
+package websocket
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/beego/beego/v2/client/orm"
+	_ "github.com/go-sql-driver/mysql"
+
+	"secure-chat/utils"
+)
+
+// 多设备来电（规格第 7 节）。约定：用户 1 是主叫，用户 2 是被叫，用户 3 是另一个主叫。
+
+const (
+	callerID = int64(1)
+	calleeID = int64(2)
+	thirdID  = int64(3)
+)
+
+func callCounts(h *Hub) (ringing, answered int) {
+	h.calls.mu.Lock()
+	defer h.calls.mu.Unlock()
+	return len(h.calls.ringing), len(h.calls.answered)
+}
+
+type callEnv struct {
+	*testing.T
+	h      *Hub
+	phones []string // 被叫能收到推送的手机
+	pushes int32
+}
+
+func newCallEnv(t *testing.T) *callEnv {
+	t.Helper()
+	e := &callEnv{T: t, h: NewHub(DefaultConfig(), nil, nil)}
+	stubIsBlocked(t, func(int64, int64) bool { return false })
+	origPhones, origPush := phoneDeviceIDs, sendCallPush
+	phoneDeviceIDs = func(int64) ([]string, error) { return e.phones, nil }
+	sendCallPush = func(*Hub, int64, int64) { atomic.AddInt32(&e.pushes, 1) }
+	t.Cleanup(func() {
+		phoneDeviceIDs, sendCallPush = origPhones, origPush
+		e.h.stopAllCalls()
+	})
+	return e
+}
+
+// connect 与 registerClient 里通话相关的步骤一致，不碰数据库
+func (e *callEnv) connect(userID int64, deviceID string) *Client {
+	e.Helper()
+	return e.connectWith(userID, deviceID, true)
+}
+
+func (e *callEnv) connectWith(userID int64, deviceID string, capable bool) *Client {
+	e.Helper()
+	c := newTestClient(e.T, e.h, userID, deviceID)
+	c.SetCallCapable(capable)
+	e.h.registerClient(c)
+	return c
+}
+
+func (e *callEnv) disconnect(c *Client) {
+	c.Close()
+	e.h.unregisterClient(c)
+}
+
+func (e *callEnv) send(c *Client, to int64, typ MessageType, callID, reason string) {
+	msg := serverCallSignal(typ, to, callID, reason)
+	msg.FromUserID = c.userID
+	e.h.handleCallSignal(c, msg)
+}
+
+func (e *callEnv) expect(c *Client, what string, want ...MessageType) {
+	e.Helper()
+	if got := drainTypes(c); !slices.Equal(got, want) {
+		e.Fatalf("%s: %s got %v, want %v", what, c.deviceID, got, want)
+	}
+}
+
+// expectElsewhere 恰好收到一条 call_handled_elsewhere
+func (e *callEnv) expectElsewhere(c *Client, reason string) {
+	e.Helper()
+	select {
+	case m := <-c.send:
+		if m.Type != MessageTypeCallHandledElsewhere || m.Metadata["reason"] != reason ||
+			m.Metadata["call_id"] != "c1" || m.FromUserID != callerID {
+			e.Fatalf("%s 收到的不对: %+v", c.deviceID, m)
+		}
+	default:
+		e.Fatalf("%s 没有收到 call_handled_elsewhere", c.deviceID)
+	}
+	e.expect(c, "多余的信令")
+}
+
+func (e *callEnv) expectRecords(what string, ringing, answered int) {
+	e.Helper()
+	if r, a := callCounts(e.h); r != ringing || a != answered {
+		e.Fatalf("%s: 响铃 %d、已接听 %d, want %d、%d", what, r, a, ringing, answered)
+	}
+}
+
+// ring 主叫 a1 呼叫被叫的 b1、b2，两台都收到 offer
+func (e *callEnv) ring() (a1, a2, b1, b2 *Client) {
+	e.Helper()
+	a1, a2 = e.connect(callerID, "a1"), e.connect(callerID, "a2")
+	b1, b2 = e.connect(calleeID, "b1"), e.connect(calleeID, "b2")
+	e.phones = []string{"b1", "b2"}
+	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+	e.expect(b1, "来电", MessageTypeCallOffer)
+	e.expect(b2, "来电", MessageTypeCallOffer)
+	e.expect(a1, "有设备在线时不代发振铃")
+	return
+}
+
+func TestCall_AnswerStopsOtherDevices(t *testing.T) {
+	e := newCallEnv(t)
+	a1, a2, b1, b2 := e.ring()
+	if e.pushes != 1 {
+		t.Fatalf("在线也要推送, got %d", e.pushes)
+	}
+
+	e.send(b1, callerID, MessageTypeCallRinging, "c1", "")
+	e.send(b2, callerID, MessageTypeCallRinging, "c1", "")
+	e.expect(a1, "振铃", MessageTypeCallRinging, MessageTypeCallRinging)
+	e.send(a1, calleeID, MessageTypeCallICE, "c1", "")
+	e.expect(b1, "接听前的 ICE", MessageTypeCallICE)
+	e.expect(b2, "接听前的 ICE", MessageTypeCallICE)
+	e.send(b2, callerID, MessageTypeCallICE, "c1", "")
+	e.expect(a1, "被叫的 ICE", MessageTypeCallICE)
+
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expect(a1, "接听", MessageTypeCallAnswer)
+	e.expect(b1, "接听的那台")
+	e.expectElsewhere(b2, callElsewhereAnswered)
+	e.expectRecords("接听后", 0, 1)
+
+	// 第二个 answer 丢弃，并告诉它已被接听
+	e.send(b2, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expectElsewhere(b2, callElsewhereAnswered)
+	// 接听的同时另一台按了拒接、挂断，都不能影响这通电话
+	e.send(b2, callerID, MessageTypeCallReject, "c1", "")
+	e.send(b2, callerID, MessageTypeCallHangup, "c1", "")
+	e.send(b2, callerID, MessageTypeCallICE, "c1", "")
+	e.send(a2, calleeID, MessageTypeCallHangup, "c1", "")
+	e.expect(a1, "没接听的设备的信令")
+	e.expect(b1, "主叫其他设备的信令")
+	e.expectRecords("无关设备挂断", 0, 1)
+
+	e.send(a1, calleeID, MessageTypeCallSAS, "c1", "")
+	e.send(a1, calleeID, MessageTypeCallICE, "c1", "")
+	e.expect(b1, "接听后", MessageTypeCallSAS, MessageTypeCallICE)
+	e.expect(b2, "call_sas 只到接听那台")
+	e.send(b1, callerID, MessageTypeCallHangup, "c1", "")
+	e.expect(a1, "挂断", MessageTypeCallHangup)
+	e.expectRecords("挂断后", 0, 0)
+	e.expect(a2, "主叫的其他设备始终收不到")
+}
+
+func TestCall_BusyWaitsForOtherDevices(t *testing.T) {
+	for _, typ := range []MessageType{MessageTypeCallBusy, MessageTypeCallReject} {
+		e := newCallEnv(t)
+		a1, _, b1, b2 := e.ring()
+		reason := ""
+		if typ == MessageTypeCallReject {
+			reason = "clock_skew"
+		}
+		// 现有客户端自动回的忙线不带 call_id
+		e.send(b1, callerID, typ, "", reason)
+		e.expect(a1, "还有一台在响，不转给主叫")
+		e.expect(b2, "其他设备继续响")
+		e.expectRecords("一台回绝", 1, 0)
+		e.send(b2, callerID, typ, "", reason)
+		e.expect(a1, "都回绝了才转一条", typ)
+		e.expectRecords("都回绝", 0, 0)
+	}
+}
+
+func TestCall_BusyWaitsForOfflinePhone(t *testing.T) {
+	e := newCallEnv(t)
+	a1, _, b1, b2 := e.ring()
+	e.phones = []string{"b1", "b2", utils.DefaultDeviceID}
+	e.send(b1, callerID, MessageTypeCallBusy, "c1", "")
+	e.send(b2, callerID, MessageTypeCallBusy, "c1", "")
+	e.expect(a1, "还有一台手机等推送唤醒")
+
+	// 查不到设备行时不能当作都回绝了
+	phoneDeviceIDs = func(int64) ([]string, error) { return nil, errors.New("模拟抖动") }
+	e.send(b2, callerID, MessageTypeCallBusy, "c1", "")
+	e.expect(a1, "查库失败")
+	e.expectRecords("查库失败", 1, 0)
+}
+
+func TestCall_ManualRejectEndsForAll(t *testing.T) {
+	e := newCallEnv(t)
+	a1, _, b1, b2 := e.ring()
+	e.send(b1, callerID, MessageTypeCallReject, "c1", "")
+	e.expect(a1, "拒接", MessageTypeCallReject)
+	e.expect(b1, "拒接的那台")
+	e.expectElsewhere(b2, callElsewhereRejected)
+	e.expectRecords("拒接后", 0, 0)
+}
+
+func TestCall_CallerHangupWhileRinging(t *testing.T) {
+	e := newCallEnv(t)
+	_, a2, b1, b2 := e.ring()
+	e.send(a2, calleeID, MessageTypeCallHangup, "c1", "")
+	e.expect(b1, "主叫其他设备不能挂断")
+	a1 := e.h.callClient(callerID, "a1")
+	e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+	e.expect(b1, "主叫挂断", MessageTypeCallHangup)
+	e.expect(b2, "主叫挂断", MessageTypeCallHangup)
+	e.expectRecords("挂断后", 0, 0)
+}
+
+func TestCall_Timeout(t *testing.T) {
+	e := newCallEnv(t)
+	e.h.calls.ringTimeout = 50 * time.Millisecond
+	a1, a2, b1, b2 := e.ring()
+	waitFor(t, "响铃超时", func() bool { r, _ := callCounts(e.h); return r == 0 })
+	m := <-a1.send
+	if m.Type != MessageTypeCallBusy || m.Metadata["reason"] != "offline" {
+		t.Fatalf("主叫收到的不对: %+v", m)
+	}
+	e.expectElsewhere(b1, callElsewhereTimeout)
+	e.expectElsewhere(b2, callElsewhereTimeout)
+	e.expect(a2, "主叫的其他设备")
+}
+
+func TestCall_RedeliverUntilConfirmed(t *testing.T) {
+	e := newCallEnv(t)
+	_, _, b1, b2 := e.ring()
+
+	// 同一条连接重复触发不重复投
+	e.h.callDeviceConnected(b1)
+	e.expect(b1, "同一条连接")
+
+	// 没回应过：每次重连都再投
+	e.disconnect(b1)
+	b1 = e.connect(calleeID, "b1")
+	e.expect(b1, "断开后重连", MessageTypeCallOffer)
+	b1 = e.connect(calleeID, "b1")
+	e.expect(b1, "顶替旧连接", MessageTypeCallOffer)
+
+	// 回应过：不再投，但仍能收到后续信令
+	e.send(b2, callerID, MessageTypeCallRinging, "c1", "")
+	e.disconnect(b2)
+	b2 = e.connect(calleeID, "b2")
+	e.expect(b2, "已回应的设备重连")
+
+	// 响铃途中才上线的设备
+	b3 := e.connect(calleeID, "b3")
+	e.expect(b3, "新上线", MessageTypeCallOffer)
+
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expectElsewhere(b2, callElsewhereAnswered)
+	e.expectElsewhere(b3, callElsewhereAnswered)
+	e.expect(e.connect(calleeID, "b4"), "接听后上线的设备")
+}
+
+func TestCall_NobodyOnline(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+	e.expect(a1, "等推送唤醒", MessageTypeCallRinging)
+	if e.pushes != 1 {
+		t.Fatalf("应推送, got %d", e.pushes)
+	}
+	b1 := e.connect(calleeID, "b1")
+	e.expect(b1, "唤醒后补投", MessageTypeCallOffer)
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expect(a1, "接听", MessageTypeCallAnswer)
+}
+
+func TestCall_IncapableConnectionIgnored(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	desktop := e.connectWith(calleeID, "pc", false)
+	e.phones = []string{"b1"}
+	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+	e.expect(a1, "只有电脑在线，按没有设备在线处理", MessageTypeCallRinging)
+
+	e.send(desktop, callerID, MessageTypeCallReject, "c1", "")
+	e.disconnect(desktop)
+	desktop = e.connectWith(calleeID, "pc", false)
+	e.expect(desktop, "电脑不收信令")
+	e.expectRecords("电脑重连、发信令", 1, 0)
+
+	// 凑「都回绝了」时不算电脑
+	b1 := e.connect(calleeID, "b1")
+	e.expect(b1, "手机仍能接到", MessageTypeCallOffer)
+	e.send(b1, callerID, MessageTypeCallBusy, "c1", "")
+	e.expect(a1, "手机回忙线", MessageTypeCallBusy)
+	e.expect(desktop, "电脑不收信令")
+}
+
+func TestCall_SecondCallerGetsBusy(t *testing.T) {
+	e := newCallEnv(t)
+	_, _, b1, _ := e.ring()
+	other := e.connect(thirdID, "x")
+	e.send(other, calleeID, MessageTypeCallOffer, "c9", "")
+	e.expect(other, "被叫正在响铃", MessageTypeCallBusy)
+	e.expect(b1, "不同主叫的 offer 不投递")
+	if e.pushes != 1 {
+		t.Fatalf("回忙线的来电不应推送, got %d", e.pushes)
+	}
+	// 第三个人不能替别人挂断。没有他的记录，按无记录转发，由客户端核对发送方
+	e.send(other, calleeID, MessageTypeCallHangup, "", "")
+	e.expectRecords("第三人挂断", 1, 0)
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expectRecords("原来电仍可接听", 0, 1)
+
+	// 已接听时不由服务器回忙线，其他设备照常响
+	e.send(other, calleeID, MessageTypeCallOffer, "c10", "")
+	e.expect(other, "被叫在通话中")
+	e.expectRecords("通话中又来电", 1, 1)
+}
+
+// TestBlockedLooksLikeBusy 被屏蔽和真的忙线，主叫收到的内容要一样。
+func TestBlockedLooksLikeBusy(t *testing.T) {
+	e := newCallEnv(t)
+	e.ring()
+	other := e.connect(thirdID, "x")
+	e.send(other, calleeID, MessageTypeCallOffer, "c9", "")
+	busy := <-other.send
+	stubIsBlocked(t, func(int64, int64) bool { return true })
+	e.send(other, calleeID, MessageTypeCallOffer, "c9", "")
+	blocked := <-other.send
+	if blocked.Type != busy.Type || blocked.FromUserID != busy.FromUserID ||
+		len(blocked.Metadata) != len(busy.Metadata) || blocked.Metadata["call_id"] != busy.Metadata["call_id"] {
+		t.Fatalf("忙线 %+v, 屏蔽 %+v", busy, blocked)
+	}
+}
+
+func TestCall_SameCallerRedials(t *testing.T) {
+	e := newCallEnv(t)
+	_, a2, b1, _ := e.ring()
+	e.send(a2, calleeID, MessageTypeCallOffer, "c2", "")
+	e.expect(b1, "先停掉旧的，再响新的", MessageTypeCallHangup, MessageTypeCallOffer)
+	e.expectRecords("重拨", 1, 0)
+	e.send(b1, callerID, MessageTypeCallAnswer, "c2", "")
+	e.expect(a2, "接听转给重拨的那台", MessageTypeCallAnswer)
+}
+
+// TestCall_Glare 双方同时互相呼叫，各自的信令不能串到另一通。
+func TestCall_Glare(t *testing.T) {
+	e := newCallEnv(t)
+	a, b := e.connect(callerID, "a1"), e.connect(calleeID, "b1")
+	e.send(a, calleeID, MessageTypeCallOffer, "ab", "")
+	e.send(b, callerID, MessageTypeCallOffer, "ba", "")
+	drainTypes(a)
+	drainTypes(b)
+	e.send(a, calleeID, MessageTypeCallHangup, "ab", "")
+	h := e.h.calls
+	if h.ringing[calleeID] != nil || h.ringing[callerID] == nil {
+		t.Fatal("只应结束 a 发起的那通")
+	}
+	e.send(a, calleeID, MessageTypeCallAnswer, "ba", "")
+	e.expect(b, "挂断后接听", MessageTypeCallHangup, MessageTypeCallAnswer)
+	e.expectRecords("接听后", 0, 1)
+}
+
+func TestCall_LegacyDevice(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	legacy, b1 := e.connect(calleeID, utils.DefaultDeviceID), e.connect(calleeID, "b1")
+	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+	drainTypes(legacy)
+	drainTypes(b1)
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	m := <-legacy.send
+	if m.Type != MessageTypeCallHangup || m.FromUserID != callerID || m.Metadata["call_id"] != "c1" {
+		t.Fatalf("旧版应收到主叫的 call_hangup: %+v", m)
+	}
+	e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+	drainTypes(b1)
+	drainTypes(a1)
+
+	// 旧版正在别的通话里、已自动回忙线：不再给它发挂断，早期版本会把正在进行的通话挂掉
+	e.send(a1, calleeID, MessageTypeCallOffer, "c2", "")
+	drainTypes(legacy)
+	e.send(legacy, callerID, MessageTypeCallBusy, "", "")
+	e.send(a1, calleeID, MessageTypeCallHangup, "c2", "")
+	e.expect(legacy, "已回绝的旧版")
+	e.expect(b1, "其他设备", MessageTypeCallOffer, MessageTypeCallHangup)
+}
+
+// TestCall_NoRecordFallback 没有记录的信令转给对方全部支持通话的连接。
+func TestCall_NoRecordFallback(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	b1, b2, pc := e.connect(calleeID, "b1"), e.connect(calleeID, "b2"), e.connectWith(calleeID, "pc", false)
+	e.send(a1, calleeID, MessageTypeCallHangup, "old", "")
+	e.expect(b1, "无记录", MessageTypeCallHangup)
+	e.expect(b2, "无记录", MessageTypeCallHangup)
+	e.expect(pc, "无记录")
+}
+
+func TestCall_AnsweredRecordLifetime(t *testing.T) {
+	setup := func(t *testing.T) (e *callEnv, a1, b1 *Client) {
+		e = newCallEnv(t)
+		e.h.calls.resumeTimeout = 80 * time.Millisecond
+		a1, _, b1, _ = e.ring()
+		return e, a1, b1
+	}
+	gone := func(e *callEnv) func() bool {
+		return func() bool { _, n := callCounts(e.h); return n == 0 }
+	}
+
+	t.Run("断线没续上", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+		e.disconnect(a1)
+		e.expectRecords("宽限期内", 0, 1)
+		waitFor(t, "删除记录", gone(e))
+	})
+	t.Run("及时重连", func(t *testing.T) {
+		e, _, b1 := setup(t)
+		e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+		e.disconnect(b1)
+		b1 = e.connect(calleeID, "b1")
+		time.Sleep(200 * time.Millisecond)
+		e.expectRecords("重连后", 0, 1)
+		b1 = e.connect(calleeID, "b1") // 直接顶替
+		time.Sleep(200 * time.Millisecond)
+		e.expectRecords("顶替后", 0, 1)
+		e.connectWith(calleeID, "b1", false) // 被不支持通话的连接顶替，不算续上
+		waitFor(t, "删除记录", gone(e))
+	})
+	t.Run("主叫响铃期间已断线", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.disconnect(a1)
+		e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+		waitFor(t, "删除记录", gone(e))
+	})
+	t.Run("超过最长时间", func(t *testing.T) {
+		e, _, b1 := setup(t)
+		e.h.calls.maxDuration = 50 * time.Millisecond
+		e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+		waitFor(t, "删除记录", gone(e))
+	})
+	t.Run("关闭服务", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+		e.disconnect(a1)
+		e.h.stopAllCalls()
+		e.expectRecords("关闭后", 0, 0)
+	})
+}
+
+// TestCall_ConcurrentAnswer 多台同时接听，只有一台接通，其余都收到 call_handled_elsewhere。
+func TestCall_ConcurrentAnswer(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	var devices []*Client
+	for i := 0; i < 8; i++ {
+		devices = append(devices, e.connect(calleeID, testDeviceID(i)))
+	}
+	for round := 0; round < 30; round++ {
+		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+		var wg sync.WaitGroup
+		for _, d := range devices {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				e.send(d, callerID, MessageTypeCallAnswer, "c1", "")
+			}()
+		}
+		wg.Wait()
+		e.expect(a1, "只应收到一个 answer", MessageTypeCallAnswer)
+		winners := 0
+		for _, d := range devices {
+			if !slices.Contains(drainTypes(d), MessageTypeCallHandledElsewhere) {
+				winners++
+			}
+		}
+		if winners != 1 {
+			t.Fatalf("应只有一台接通, got %d", winners)
+		}
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		for _, d := range devices {
+			drainTypes(d)
+		}
+		e.expectRecords("挂断后", 0, 0)
+	}
+}
+
+// TestCall_AnswerRacesTimeout 到期与接听同时发生，只有一个生效。
+func TestCall_AnswerRacesTimeout(t *testing.T) {
+	e := newCallEnv(t)
+	a1, b1, b2 := e.connect(callerID, "a1"), e.connect(calleeID, "b1"), e.connect(calleeID, "b2")
+	answeredFirst := 0
+	for round := 0; round < 200; round++ {
+		e.h.calls.ringTimeout = time.Millisecond
+		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+		drainTypes(b2)
+		time.Sleep(time.Duration(800+round*3) * time.Microsecond)
+		e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+		waitFor(t, "离开响铃", func() bool { r, _ := callCounts(e.h); return r == 0 })
+
+		toCaller := drainTypes(a1)
+		_, answered := callCounts(e.h)
+		if answered == 1 {
+			answeredFirst++
+			if !slices.Equal(toCaller, []MessageType{MessageTypeCallAnswer}) {
+				t.Fatalf("接听生效时主叫只应收到 answer, got %v", toCaller)
+			}
+		} else if toCaller[0] != MessageTypeCallBusy {
+			t.Fatalf("到期生效时主叫应先收到 call_busy, got %v", toCaller)
+		}
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		drainTypes(b1)
+		drainTypes(b2)
+		drainTypes(a1)
+		e.expectRecords("结束后", 0, 0)
+	}
+	t.Logf("接听先生效 %d/200", answeredFirst)
+}
+
+// TestCall_ConcurrentReconnect 接听的同时另一台反复重连：不论先后，补投过 offer 的连接一定会收到停止响铃。
+func TestCall_ConcurrentReconnect(t *testing.T) {
+	e := newCallEnv(t)
+	a1, b1 := e.connect(callerID, "a1"), e.connect(calleeID, "b1")
+	for round := 0; round < 60; round++ {
+		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+		b2 := newTestClient(t, e.h, calleeID, "b2")
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); e.h.addClient(b2); e.h.callDeviceConnected(b2) }()
+		go func() { defer wg.Done(); e.send(b1, callerID, MessageTypeCallAnswer, "c1", "") }()
+		wg.Wait()
+		got := drainTypes(b2)
+		if slices.Contains(got, MessageTypeCallOffer) && got[len(got)-1] != MessageTypeCallHandledElsewhere {
+			t.Fatalf("b2 会一直响: %v", got)
+		}
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		e.h.removeClient(b2)
+		drainTypes(a1)
+		drainTypes(b1)
+	}
+}
+
+var registerCallTestDB sync.Once
+
+// TestPhoneDeviceIDs 需真实 MySQL：只算在用、有推送 token 的手机，旧版行算 default-device。
+func TestPhoneDeviceIDs(t *testing.T) {
+	const user = int64(990320)
+	dsn := os.Getenv("TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("未设置 TEST_MYSQL_DSN")
+	}
+	registerCallTestDB.Do(func() {
+		if err := orm.RegisterDataBase("default", "mysql", dsn); err != nil {
+			t.Fatal(err)
+		}
+	})
+	o := orm.NewOrm()
+	exec := func(query string, args ...interface{}) {
+		t.Helper()
+		if _, err := o.Raw(query, args...).Exec(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE IF NOT EXISTS devices (
+		id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL,
+		device_name VARCHAR(100), device_type VARCHAR(50), push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
+		push_token VARCHAR(500), is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
+		updated_at DATETIME NOT NULL, last_seen_at DATETIME, install_id CHAR(32), session_version INT NOT NULL DEFAULT 0,
+		identity_fp VARCHAR(16) NOT NULL DEFAULT '', UNIQUE KEY uk_devices_user_install (user_id, install_id)
+	) ENGINE=InnoDB`)
+	clear := func() { exec(`DELETE FROM devices WHERE user_id = ?`, user) }
+	clear()
+	t.Cleanup(clear)
+	for i, d := range []struct {
+		install   interface{}
+		typ       string
+		token     string
+		activated int
+	}{
+		{testDeviceID(1), "ios", "t1", 1},
+		{testDeviceID(2), "android", "t2", 1},
+		{testDeviceID(3), "ios", "", 1},
+		{testDeviceID(4), "ios", "t4", 0},
+		{testDeviceID(5), "macos", "t5", 1},
+		{nil, "ios", "t6", 1},
+		{nil, "android", "", 1},
+	} {
+		exec(`INSERT INTO devices (user_id, device_id, device_type, push_token, is_active, install_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`, user, i, d.typ, d.token, d.activated, d.install)
+	}
+	ids, err := phoneDeviceIDs(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	if want := []string{testDeviceID(1), testDeviceID(2), utils.DefaultDeviceID}; !slices.Equal(ids, want) {
+		t.Fatalf("got %v, want %v", ids, want)
+	}
+}
