@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../config/app_config.dart';
-import '../../../platform/desktop_caps.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 
 /// 官方账号添加状态（每行独立）
@@ -40,75 +40,28 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     final text = AppText(ref.watch(appLanguageProvider));
 
-    return Scaffold(
-      appBar: AppBar(title: Text(text.t('help_feedback'))),
-      body: AppSkin.background(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-          children: [
-            Text(
-              text.t('help_feedback_intro'),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                height: 1.6,
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 20),
-            for (final account in _accounts) ...[
-              _buildAccountRow(account, theme, text),
-              const SizedBox(height: 12),
-            ],
-            const SizedBox(height: 8),
-            Text(
-              text.t('help_open_friends_hint'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: cs.onSurfaceVariant.withValues(alpha: 0.8),
-              ),
-            ),
-          ],
-        ),
+    return SettingsPage(title: text.t('help_feedback'), children: [
+      SettingsHero(
+        icon: Icons.chat_bubble_rounded,
+        color: SettingsIconColors.green,
+        subtitle: text.t('help_feedback_intro'),
       ),
-    );
+      SettingsGroup(
+        header: text.t('help_official_section'),
+        footer: text.t('help_open_friends_hint'),
+        children: [
+          for (final account in _accounts) _buildAccountRow(account, text),
+        ],
+      ),
+    ]);
   }
 
-  Widget _buildAccountRow(
-      _OfficialAccount account, ThemeData theme, AppText text) {
-    final cs = theme.colorScheme;
-    final state = _states[account.username] ?? _AddState.idle;
-    final name = Text(
-      '@${account.username}',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.titleSmall?.copyWith(
-        fontWeight: FontWeight.w600,
-      ),
-    );
-    final role = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: cs.primary.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text.t(account.roleKey),
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: cs.primary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.dividerColor),
-      ),
+  Widget _buildAccountRow(_OfficialAccount account, AppText text) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
           SkinAvatar(
@@ -118,39 +71,33 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
                 : '@',
             size: 44,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 电脑左栏最窄 280，英文的角色标签一行放不下，换到下一行
-                if (DesktopCaps.isDesktop)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [name, role],
-                  )
-                else
-                  Row(
-                    children: [
-                      Flexible(child: name),
-                      const SizedBox(width: 8),
-                      role,
-                    ],
-                  ),
+                Text(
+                  '@${account.username}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: cs.onSurface),
+                ),
                 const SizedBox(height: 2),
                 Text(
-                  AppConfig.appName,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
+                  '${AppConfig.appName} · ${text.t(account.roleKey)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          _buildAddButton(account, state, text),
+          const SizedBox(width: 10),
+          _buildAddButton(
+              account, _states[account.username] ?? _AddState.idle, text),
         ],
       ),
     );
@@ -158,55 +105,50 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
 
   Widget _buildAddButton(
       _OfficialAccount account, _AddState state, AppText text) {
+    final cs = Theme.of(context).colorScheme;
     // 三态同宽，避免点击后整行横向跳动。
-    const actionWidth = 96.0;
-
-    if (state == _AddState.sending) {
-      return const SizedBox(
-        width: actionWidth,
-        height: 36,
-        child: Center(
-          child: SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      );
-    }
-
-    if (state == _AddState.sent) {
-      return SizedBox(
-        width: actionWidth,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            const Icon(Icons.check, size: 16),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                // 短文案：整句留给 SnackBar，按钮位放不下 en/ja 的长句。
-                text.t('help_sent_short'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return SizedBox(
-      width: actionWidth,
-      child: FilledButton(
-        onPressed: () => _addFriend(account, text),
-        child: Text(
-          text.t('help_add_friend'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
+      width: 84,
+      height: 34,
+      child: switch (state) {
+        _AddState.sending => const Center(
+            child: SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        _AddState.sent => Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Icon(Icons.check_rounded, size: 18, color: cs.onSurfaceVariant),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  // 短文案：整句留给 SnackBar，按钮位放不下 en/ja 的长句。
+                  text.t('help_sent_short'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        _AddState.idle => FilledButton(
+            onPressed: () => _addFriend(account, text),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              minimumSize: Size.zero,
+              shape: const StadiumBorder(),
+              textStyle:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            child: Text(
+              text.t('help_add_friend'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      },
     );
   }
 
