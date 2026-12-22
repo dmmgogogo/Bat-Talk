@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/device_identity.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
@@ -73,7 +74,9 @@ void main() {
     await tester.runAsync(() => user.put('auth_state', 'full'));
     await retry(() => find.text('HOME').evaluate().isNotEmpty);
 
-    // 等进首页时启动的后台请求和定时器都结束
+    // 等进首页时启动的后台请求和定时器都结束，不断开的话会一直重连
+    await tester.pump(const Duration(milliseconds: 100));
+    WebSocketService().disconnect();
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(seconds: 10));
     }
