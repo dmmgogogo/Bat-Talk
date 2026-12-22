@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../main.dart' show navigatorKey;
+import '../../platform/desktop_caps.dart';
 
 /// 右栏里打开的是哪个会话，按值比较。
 @immutable
@@ -46,15 +47,20 @@ class DesktopCommands {
   static final focusComposer = DesktopCommand();
 }
 
-/// 桌面分栏的导航（方案 1.3）。
-///
-/// 现在只有手机分支：桌面也按手机的方式在根导航里打开页面，D5a 填写分栏。
+/// 桌面分栏的导航（方案 1.3）。手机上没有外壳，取值恒为默认值。
 class DesktopNav {
   DesktopNav._();
 
+  static Object? _shell;
+  static var _masterKey = GlobalKey<NavigatorState>();
+  static var _detailKey = GlobalKey<NavigatorState>();
+
   /// 左栏、右栏的导航，由 DesktopShell 挂载。
-  static final masterKey = GlobalKey<NavigatorState>();
-  static final detailKey = GlobalKey<NavigatorState>();
+  ///
+  /// 每个外壳用自己的一对键：重新进首页时，新旧两个首页会在转场期间同时挂载，
+  /// 共用同一对键会报 GlobalKey 重复。
+  static GlobalKey<NavigatorState> get masterKey => _masterKey;
+  static GlobalKey<NavigatorState> get detailKey => _detailKey;
 
   /// 右栏当前会话，没有时为 null。列表选中态、通知是否弹出都读它。手机恒为 null。
   static final ValueNotifier<DetailTarget?> current = ValueNotifier(null);
@@ -64,13 +70,67 @@ class DesktopNav {
   static final Map<DesktopTab, List<DetailTarget>> visibleOrder = {};
 
   /// 是否双栏。没有外壳（手机）时为 false。在 build 里调用，宽窄变化时会重建。
-  static bool isWide(BuildContext context) => false;
+  static bool isWide(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DesktopPaneScope>()?.isWide ??
+      false;
 
   /// 聊天页是否显示返回按钮：手机 true，桌面仅单栏时 true。在 build 里调用。
-  static bool showBackButton(BuildContext context) => true;
+  static bool showBackButton(BuildContext context) => !isWide(context);
 
   /// 右栏回到空状态。手机上什么都不做。
-  static void closeDetail() {}
+  static void closeDetail() =>
+      _detailKey.currentState?.popUntil((route) => route.isFirst);
+
+  /// 外壳挂载时调用，之后的导航都落在它的两栏里。
+  static void attachShell(Object shell) {
+    _shell = shell;
+    _masterKey = GlobalKey<NavigatorState>();
+    _detailKey = GlobalKey<NavigatorState>();
+    visibleOrder.clear();
+    // 此时在 build 里，不能通知监听者。旧外壳留下的会话等首帧之后再清
+    WidgetsBinding.instance.addPostFrameCallback((_) => syncCurrent(shell));
+  }
+
+  static void detachShell(Object shell) {
+    if (_shell != shell) return;
+    _shell = null;
+    visibleOrder.clear();
+    current.value = null;
+  }
+
+  /// 右栏的栈变化后调用：回到空状态时清掉当前会话。
+  static void syncCurrent(Object shell) {
+    if (_shell != shell) return;
+    if (!(_detailKey.currentState?.canPop() ?? false)) current.value = null;
+  }
+}
+
+/// 外壳告诉两栏里的页面现在是不是双栏，用 [DesktopNav.isWide] 读。
+class DesktopPaneScope extends InheritedWidget {
+  const DesktopPaneScope(
+      {super.key, required this.isWide, required super.child});
+
+  final bool isWide;
+
+  @override
+  bool updateShouldNotify(DesktopPaneScope oldWidget) =>
+      oldWidget.isWide != isWide;
+}
+
+/// 右栏的聊天页：直接切换，没有动画，也没有边缘滑动返回。
+class _DetailRoute<T> extends MaterialPageRoute<T> {
+  _DetailRoute({required super.builder});
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
+
+  @override
+  Widget buildTransitions(BuildContext context, Animation<double> animation,
+          Animation<double> secondaryAnimation, Widget child) =>
+      child;
 }
 
 /// 打开私聊或群聊页，全应用只走这一个入口。
@@ -88,6 +148,18 @@ Future<T?> openChatRoute<T>(
   required DetailTarget target,
   required WidgetBuilder builder,
 }) {
+  final detail =
+      DesktopLayout.enabled ? DesktopNav.detailKey.currentState : null;
+  if (detail != null) {
+    if (target == DesktopNav.current.value) {
+      DesktopCommands.focusComposer.fire();
+      return Future<T?>.value();
+    }
+    // 先弹出再推入，被换掉的页面走正常的关闭流程
+    detail.popUntil((route) => route.isFirst);
+    DesktopNav.current.value = target;
+    return detail.push<T>(_DetailRoute<T>(builder: builder));
+  }
   final navigator =
       context != null ? Navigator.of(context) : navigatorKey.currentState;
   if (navigator == null) return Future<T?>.value();
