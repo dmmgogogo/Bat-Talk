@@ -15,7 +15,7 @@ func TestInitJWTSecret_FromEnv(t *testing.T) {
 
 	InitJWTSecret()
 
-	token, err := GenerateToken(123, "device-abc", 0)
+	token, err := GenerateToken(TokenParams{UserID: 123, DeviceID: "device-abc", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("GenerateToken 失败: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestParseToken_RejectsNonHS256(t *testing.T) {
 	}
 
 	// 正常 HS256 token 仍可解析
-	good, err := GenerateToken(42, "dev-1", 0)
+	good, err := GenerateToken(TokenParams{UserID: 42, DeviceID: "dev-1", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("GenerateToken 失败: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestParseTokenWithoutTVDefaultsToZero(t *testing.T) {
 func TestGenerateTokenCarriesTokenVersion(t *testing.T) {
 	InitJWTSecretForTest(t)
 
-	token, err := GenerateToken(7, "default-device", 3)
+	token, err := GenerateToken(TokenParams{UserID: 7, DeviceID: "default-device", TokenVersion: 3})
 	if err != nil {
 		t.Fatalf("GenerateToken 失败: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestParseToken_RejectsNonPositiveUserID(t *testing.T) {
 	InitJWTSecretForTest(t)
 
 	for _, userID := range []int64{0, -1} {
-		token, err := GenerateToken(userID, "default-device", 0)
+		token, err := GenerateToken(TokenParams{UserID: userID, DeviceID: "default-device", TokenVersion: 0})
 		if err != nil {
 			t.Fatalf("GenerateToken(%d) 失败: %v", userID, err)
 		}
@@ -174,7 +174,7 @@ func TestParseToken_RejectsNonPositiveUserID(t *testing.T) {
 	}
 
 	// 对照：正数 user_id 照常通过
-	token, err := GenerateToken(1, "default-device", 0)
+	token, err := GenerateToken(TokenParams{UserID: 1, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("GenerateToken(1) 失败: %v", err)
 	}

@@ -10,7 +10,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
-// 集成测试：推送 token 是设备级凭据，同一时刻只能挂在一个账号名下。
+// 集成测试：推送 token 是设备级凭据，同一时刻只能挂在一台设备（一行）上。
 // 需 TEST_MYSQL_DSN，未设则跳过。
 //
 // 覆盖的核心场景是线上实际发生的那个：A 登出（后端收不到任何通知）、
@@ -37,7 +37,8 @@ func setupDeviceTestDB(t *testing.T) orm.Ormer {
 	o := orm.NewOrm()
 	for _, stmt := range []string{
 		`DROP TABLE IF EXISTS devices`,
-		// (user_id, device_type) 唯一索引：已对正式库只读核对确认存在（重复组数 0）。
+		// 迁移 021 完成之后的结构：旧的 (user_id, device_type) 唯一键已删，
+		// 旧版行的防重只靠 users 行锁，测试里不能留着旧键兜底。
 		// 其余列按 ORM tag 和 012 迁移反推——仓库里两份 devices 建表脚本是 PG 方言且互相矛盾，
 		// 没有可直接对照的 MySQL DDL。
 		`CREATE TABLE devices (
@@ -52,8 +53,15 @@ func setupDeviceTestDB(t *testing.T) orm.Ormer {
 			created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL,
 			last_seen_at DATETIME NULL,
-			UNIQUE KEY uk_devices_user_type (user_id, device_type)
+			install_id CHAR(32) NULL,
+			session_version INT NOT NULL DEFAULT 0,
+			identity_fp VARCHAR(16) NOT NULL DEFAULT '',
+			UNIQUE KEY uk_devices_user_install (user_id, install_id),
+			KEY idx_devices_push_token (push_token)
 		) ENGINE=InnoDB`,
+		`DROP TABLE IF EXISTS users`,
+		`CREATE TABLE users (id BIGINT PRIMARY KEY AUTO_INCREMENT, token_version INT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
+		`INSERT INTO users (id) VALUES (100), (200), (300)`,
 	} {
 		if _, err := o.Raw(stmt).Exec(); err != nil {
 			t.Fatalf("建表失败: %v\nSQL: %s", err, stmt)
@@ -72,6 +80,18 @@ func seedDevice(t *testing.T, o orm.Ormer, userID int64, deviceType, pushToken s
 	if err != nil {
 		t.Fatalf("插入设备失败: %v", err)
 	}
+}
+
+func releaseForTest(o orm.Ormer, owner *Device, pushToken string) error {
+	tx, err := o.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.RollbackUnlessCommit() }()
+	if err := releasePushTokenFromOtherDevices(tx, owner, pushToken); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type deviceRow struct {
@@ -109,7 +129,7 @@ func TestReleasePushToken_EmptyTokenTouchesNothing(t *testing.T) {
 	seedDevice(t, o, 200, "ios", "")
 	seedDevice(t, o, 300, "android", "")
 
-	if err := releasePushTokenFromOtherUsers(999, ""); err != nil {
+	if err := releaseForTest(o, &Device{UserID: 999}, ""); err != nil {
 		t.Fatalf("空 token 不该报错: %v", err)
 	}
 	for _, c := range []struct {
@@ -122,7 +142,7 @@ func TestReleasePushToken_EmptyTokenTouchesNothing(t *testing.T) {
 	}
 
 	// 纯空白串同理（TrimSpace 之后仍是空）
-	if err := releasePushTokenFromOtherUsers(999, "   "); err != nil {
+	if err := releaseForTest(o, &Device{UserID: 999}, "   "); err != nil {
 		t.Fatalf("纯空白 token 不该报错: %v", err)
 	}
 	for _, c := range []struct {
@@ -146,14 +166,14 @@ func TestReleasePushToken_NullTokenRowsUntouched(t *testing.T) {
 		t.Fatalf("插入 NULL token 设备失败: %v", err)
 	}
 
-	if err := releasePushTokenFromOtherUsers(200, ""); err != nil {
+	if err := releaseForTest(o, &Device{UserID: 200}, ""); err != nil {
 		t.Fatalf("释放空 token 不该报错: %v", err)
 	}
 	if got := readDevice(t, o, 100, "ios"); !got.IsActive {
 		t.Fatalf("NULL token 的行被空 token 误停用, got %+v", got)
 	}
 
-	if err := releasePushTokenFromOtherUsers(200, "apns-token-REAL"); err != nil {
+	if err := releaseForTest(o, &Device{UserID: 200}, "apns-token-REAL"); err != nil {
 		t.Fatalf("释放真 token 不该报错: %v", err)
 	}
 	if got := readDevice(t, o, 100, "ios"); !got.IsActive {
@@ -168,7 +188,11 @@ func TestReleasePushToken_ReleasesOtherUserKeepsMine(t *testing.T) {
 	seedDevice(t, o, 200, "ios", token)   // 自己的（B，同一台机器换账号）
 	seedDevice(t, o, 300, "ios", "other") // 不相干的 token
 
-	if err := releasePushTokenFromOtherUsers(200, token); err != nil {
+	owner := &Device{}
+	if err := legacyDeviceQuery(o, 200, "ios").One(owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseForTest(o, owner, token); err != nil {
 		t.Fatalf("释放失败: %v", err)
 	}
 
@@ -176,7 +200,7 @@ func TestReleasePushToken_ReleasesOtherUserKeepsMine(t *testing.T) {
 	if got := readDevice(t, o, 100, "ios"); got.IsActive || got.PushToken != "" {
 		t.Fatalf("A 的设备应停用且无 token, got %+v", got)
 	}
-	// B：自己的行一个字段都不能动（Exclude user_id）
+	// B：自己的行一个字段都不能动（按行 id 排除）
 	if got := readDevice(t, o, 200, "ios"); !got.IsActive || got.PushToken != token {
 		t.Fatalf("B 自己的设备不该被影响, got %+v", got)
 	}

@@ -45,6 +45,8 @@
 | 设备行的 `identity_fp` 等于服务器当前指纹 | `full` |
 | 其他 | `pending` |
 
+账号首次上传身份公钥时，同一事务里把上传设备那一行的 `identity_fp` 写为新指纹：钥就是这台设备生成的，下次登录不必再走挑战。
+
 开关 `require_device_id` 默认 `false`，放 `app.example.conf`。打开后 `default-device` 的 token 在校验时一律按 `CLIENT_UPGRADE_REQUIRED` 拒绝，只放行 `/auth/device-session` 和 `/auth/logout`。
 
 ### 1.3 token

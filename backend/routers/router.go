@@ -26,6 +26,11 @@ func init() {
 			web.NSRouter("/login", &api.AuthController{}, "post:Login"),
 			web.NSRouter("/refresh-token", &api.AuthController{}, "post:RefreshToken"),
 			web.NSRouter("/logout", &api.AuthController{}, "post:Logout"),
+			// 旧版 token 换成带设备号的 token
+			web.NSRouter("/device-session", &api.AuthController{}, "post:DeviceSession"),
+			// 待授权设备转正：证明持有身份私钥
+			web.NSRouter("/activate/challenge", &api.AuthActivateController{}, "post:Challenge"),
+			web.NSRouter("/activate", &api.AuthActivateController{}, "post:Activate"),
 			// 设置/修改密码：必须登录，不能加进 conf.NonLoginPathsBackend
 			web.NSRouter("/password", &api.AuthController{}, "post:SetPassword"),
 			web.NSRouter("/profile", &api.AuthController{}, "get:GetProfile;put:UpdateProfile"),
@@ -41,6 +46,8 @@ func init() {
 			web.NSRouter("/signed-prekey", &api.KeyController{}, "post:UploadSignedPreKey"),
 			web.NSRouter("/prekey-bundle/:contact_user_id", &api.KeyController{}, "get:GetPreKeyBundle"),
 			web.NSRouter("/identity-by-fp/:contact_user_id", &api.KeyController{}, "get:GetIdentityKeyByFingerprint"),
+			web.NSRouter("/identity/lookup", &api.KeyLookupController{}, "post:LookupIdentityKeys"),
+			web.NSRouter("/record-sync", &api.RecordSyncController{}, "get:GetRecordSync;put:PutRecordSync"),
 			web.NSRouter("/status", &api.KeyController{}, "get:GetKeyStatus"),
 		),
 
@@ -74,7 +81,24 @@ func init() {
 			web.NSRouter("/register", &api.DeviceController{}, "post:RegisterDevice"),
 			web.NSRouter("/push-token", &api.DeviceController{}, "put:UpdatePushToken"),
 			web.NSRouter("/list", &api.DeviceController{}, "get:GetUserDevices"),
+			web.NSRouter("/remove", &api.DeviceController{}, "post:RemoveDevice"),
 			web.NSRouter("/:device_type/deactivate", &api.DeviceController{}, "post:DeactivateDevice"),
+		),
+
+		// 多设备消息同步路由
+		web.NSNamespace("/sync",
+			web.NSRouter("/events", &api.SyncController{}, "get:GetEvents"),
+		),
+
+		// 扫码授权路由
+		web.NSNamespace("/pairing",
+			web.NSRouter("/sessions", &api.PairingController{}, "post:CreateSession"),
+			web.NSRouter("/sessions/:id", &api.PairingController{}, "get:GetSession"),
+			web.NSRouter("/sessions/:id/received", &api.PairingController{}, "post:MarkReceived"),
+			web.NSRouter("/sessions/:id/complete", &api.PairingController{}, "post:Complete"),
+			web.NSRouter("/sessions/:id/peer", &api.PairingController{}, "get:GetPeer"),
+			web.NSRouter("/sessions/:id/payload", &api.PairingController{}, "post:SubmitPayload"),
+			web.NSRouter("/sessions/:id/cancel", &api.PairingController{}, "post:Cancel"),
 		),
 
 		// 通话路由

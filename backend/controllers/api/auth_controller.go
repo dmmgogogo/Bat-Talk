@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	jsonx "std-library-slim/json"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/models/key"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
 
@@ -209,6 +211,7 @@ func (c *AuthController) Register() {
 // @Failure 2003 {object} map[string]interface{} "手机号已被注册"
 // @Failure 2703 {object} map[string]interface{} "密码强度不足"
 // @Failure 2704 {object} map[string]interface{} "未提供密码（reject_register_without_password 开启时）"
+// @Failure 2305 {object} map[string]interface{} "未传 device_id（require_device_id 开启时）"
 // @router /api/v1/auth/verify-sms [post]
 func (c *AuthController) VerifySMS() {
 	var req dto.VerifySMSReq
@@ -223,6 +226,10 @@ func (c *AuthController) VerifySMS() {
 		return
 	}
 	req.PhoneNumber = normalizedPhone
+
+	if !c.checkDeviceInfo(&req.DeviceInfoReq) {
+		return
+	}
 
 	if !allowAuthByPhone(req.PhoneNumber, c.Ctx.Input.IP()) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
@@ -324,14 +331,20 @@ func (c *AuthController) VerifySMS() {
 		logs.Warn("[VerifySMS] 更新最后登录时间失败: %v", err)
 	}
 
-	// 生成 token（新用户 token_version 恒为 0）
-	token, _ := utils.GenerateToken(user.ID, "default-device", user.TokenVersion)
-	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device", user.TokenVersion)
+	// 写设备行并生成 token（新用户 token_version 恒为 0）
+	session, err := openLoginSession(user, req.DeviceInfoReq)
+	if err != nil {
+		logs.Error("[VerifySMS] 创建登录会话失败: userID=%d error=%v", user.ID, err)
+		c.Error(conf.SERVER_ERROR, "账号已创建，请直接登录")
+		return
+	}
 
 	c.Success(dto.VerifySMSResp{
 		UserID:       user.ID,
-		Token:        token,
-		RefreshToken: refreshToken,
+		Token:        session.Token,
+		RefreshToken: session.RefreshToken,
+		DeviceID:     session.DeviceID,
+		AuthState:    session.AuthState,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
 		// 如实反映：过渡期无密码注册的账号必须返回 false，客户端据此弹强制设置密码页
 		HasPassword: withPassword,
@@ -347,6 +360,7 @@ func (c *AuthController) VerifySMS() {
 // @Failure 2101 {object} map[string]interface{} "口算答案错误或 token 无效"
 // @Failure 2701 {object} map[string]interface{} "账号未设置密码（开关开启时）"
 // @Failure 2702 {object} map[string]interface{} "手机号或密码错误（含未注册、未提供密码、密码错误，三者不可区分）"
+// @Failure 2305 {object} map[string]interface{} "未传 device_id（require_device_id 开启时）"
 // @router /api/v1/auth/login [post]
 func (c *AuthController) Login() {
 	var req dto.LoginReq
@@ -361,6 +375,10 @@ func (c *AuthController) Login() {
 		return
 	}
 	req.PhoneNumber = normalizedPhone
+
+	if !c.checkDeviceInfo(&req.DeviceInfoReq) {
+		return
+	}
 
 	if !allowAuthByPhone(req.PhoneNumber, c.Ctx.Input.IP()) {
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
@@ -439,14 +457,20 @@ func (c *AuthController) Login() {
 		logs.Warn("[Login] 更新最后登录时间失败: %v", err)
 	}
 
-	// 生成 token
-	token, _ := utils.GenerateToken(user.ID, "default-device", user.TokenVersion)
-	refreshToken, _ := utils.GenerateRefreshToken(user.ID, "default-device", user.TokenVersion)
+	// 写设备行、判断授权状态并生成 token
+	session, err := openLoginSession(user, req.DeviceInfoReq)
+	if err != nil {
+		logs.Error("[Login] 创建登录会话失败: userID=%d error=%v", user.ID, err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
 
 	c.Success(dto.LoginResp{
 		UserID:       user.ID,
-		Token:        token,
-		RefreshToken: refreshToken,
+		Token:        session.Token,
+		RefreshToken: session.RefreshToken,
+		DeviceID:     session.DeviceID,
+		AuthState:    session.AuthState,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
 		HasPassword:  user.PasswordHash != "",
 	})
@@ -459,6 +483,7 @@ func (c *AuthController) Login() {
 // @Success 200 {object} dto.RefreshTokenResp "刷新成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2201 {object} map[string]interface{} "refresh token 无效或过期"
+// @Failure 2305 {object} map[string]interface{} "token 没有设备号（require_device_id 开启时）"
 // @router /api/v1/auth/refresh-token [post]
 func (c *AuthController) RefreshToken() {
 	var req dto.RefreshTokenReq
@@ -505,7 +530,27 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
-	token, err := utils.GenerateToken(claims.UserID, claims.DeviceID, user.TokenVersion)
+	// 同样因为不走 Prepare()，设备会话和 require_device_id 也要在这里查，
+	// 否则被移除的设备能靠 refresh token 一直续期。
+	if err := validateDeviceSession(claims); err != nil {
+		logs.Warn("[RefreshToken] %v", err)
+		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
+		return
+	}
+	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
+		c.Error(conf.CLIENT_UPGRADE_REQUIRED)
+		return
+	}
+
+	// dv、st 必须从旧 token 原样复制，不能查库取新值：
+	// 取新值会让被移除的设备靠刷新复活，漏掉 st 会把待授权变成正式。
+	token, err := utils.GenerateToken(utils.TokenParams{
+		UserID:        claims.UserID,
+		DeviceID:      claims.DeviceID,
+		TokenVersion:  user.TokenVersion,
+		DeviceVersion: claims.DeviceVersion,
+		State:         claims.State,
+	})
 	if err != nil {
 		logs.Error("[RefreshToken] 生成 token 失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "刷新 token 失败")
@@ -554,9 +599,201 @@ func (c *AuthController) Logout() {
 		}
 	}
 
-	utils.RevokeSessionTokens(c.Ctx.Input.Header("Authorization"), req.RefreshToken)
+	accessToken := strings.TrimPrefix(strings.TrimSpace(c.Ctx.Input.Header("Authorization")), "Bearer ")
+	// 先算好要停用哪些设备：作废之后 token 进了黑名单，就认不出来了
+	devices := logoutDevices(accessToken, req.RefreshToken)
+
+	utils.RevokeSessionTokens(accessToken, req.RefreshToken)
+
+	for _, d := range devices {
+		if err := auth.DeactivateInstallDevice(d.UserID, d.DeviceID); err != nil {
+			logs.Error("[Logout] 停用设备失败，该设备可能继续收到推送: userID=%d error=%v", d.UserID, err)
+		}
+	}
 
 	c.Success(map[string]interface{}{"message": "已登出"})
+}
+
+// logoutDevices 登出时要一并停用的设备，按请求带来的两个 token 判断（通常是同一台）。
+// 待授权 token 和 default-device 的 token 不停用任何设备：客户端换到新 token 后会用旧的一对调登出，
+// 停用的话刚建好的设备行就收不到推送了。
+// 只认仍然有效的 token：迟到的重复登出不能停用重新登录后的设备。
+func logoutDevices(tokens ...string) []*utils.Claims {
+	var devices []*utils.Claims
+	for _, token := range tokens {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		claims, err := ValidateTokenFully(token)
+		if err != nil || claims.IsPending() || claims.IsLegacyDevice() {
+			continue
+		}
+		if !slices.ContainsFunc(devices, func(d *utils.Claims) bool {
+			return d.UserID == claims.UserID && d.DeviceID == claims.DeviceID
+		}) {
+			devices = append(devices, claims)
+		}
+	}
+	return devices
+}
+
+// checkDeviceInfo 校验登录、注册请求里的设备信息。不通过时已写好错误响应，返回 false。
+// 没传 device_id 视为旧版客户端，此时忽略另外两个字段。
+func (c *AuthController) checkDeviceInfo(info *dto.DeviceInfoReq) bool {
+	if info.DeviceID == "" {
+		if requireDeviceID() {
+			c.Error(conf.CLIENT_UPGRADE_REQUIRED)
+			return false
+		}
+		return true
+	}
+	if !auth.IsValidInstallID(info.DeviceID) {
+		c.Error(conf.PARAMS_ERROR, "设备号格式错误")
+		return false
+	}
+	if !auth.IsValidInstallDeviceType(info.DeviceType) {
+		c.Error(conf.PARAMS_ERROR, "设备类型错误")
+		return false
+	}
+	return true
+}
+
+// loginSession 一次登录签发的凭据
+type loginSession struct {
+	Token        string
+	RefreshToken string
+	DeviceID     string
+	AuthState    string
+}
+
+// openLoginSession 登录、注册通过校验后写设备行、判断授权状态并签发 token。
+// info 必须先经 checkDeviceInfo 校验。
+func openLoginSession(user *auth.User, info dto.DeviceInfoReq) (*loginSession, error) {
+	params := utils.TokenParams{UserID: user.ID, DeviceID: utils.DefaultDeviceID, TokenVersion: user.TokenVersion}
+	authState := dto.AuthStateFull
+
+	if info.DeviceID != "" {
+		device, err := auth.UpsertInstallDevice(user.ID, info.DeviceID, info.DeviceName, info.DeviceType)
+		if err != nil {
+			return nil, fmt.Errorf("写设备行: %w", err)
+		}
+		// 查询出错必须让登录失败，不能当成「没有公钥」，那会直接给出正式 token
+		serverFP, err := key.GetActiveIdentityKeyFingerprint(user.ID, key.DefaultDeviceID)
+		if err != nil {
+			return nil, fmt.Errorf("查身份公钥指纹: %w", err)
+		}
+		params.DeviceID = info.DeviceID
+		params.DeviceVersion = device.SessionVersion
+		authState = decideAuthState(serverFP, device.IdentityFP)
+		if authState == dto.AuthStatePending {
+			params.State = utils.TokenStatePending
+		}
+	}
+	return issueSession(params, authState)
+}
+
+// decideAuthState 带设备号登录时的授权状态。
+// serverFP 是服务器当前身份公钥指纹（空表示账号还没有公钥），deviceFP 是设备行的 identity_fp。
+func decideAuthState(serverFP, deviceFP string) string {
+	if serverFP == "" || serverFP == deviceFP {
+		return dto.AuthStateFull
+	}
+	return dto.AuthStatePending
+}
+
+func issueSession(params utils.TokenParams, authState string) (*loginSession, error) {
+	token, err := utils.GenerateToken(params)
+	if err != nil {
+		return nil, fmt.Errorf("生成 token: %w", err)
+	}
+	refreshToken, err := utils.GenerateRefreshToken(params)
+	if err != nil {
+		return nil, fmt.Errorf("生成 refresh token: %w", err)
+	}
+	return &loginSession{Token: token, RefreshToken: refreshToken, DeviceID: params.DeviceID, AuthState: authState}, nil
+}
+
+// currentClaims 当前请求 access token 的声明，用于重签 token 时沿用 dv、st。
+// 只在 Prepare 校验通过之后调用；解析不出来返回 nil。
+func (c *BaseController) currentClaims() *utils.Claims {
+	claims, err := utils.ParseToken(strings.TrimPrefix(c.Ctx.Input.Header("Authorization"), "Bearer "))
+	if err != nil {
+		return nil
+	}
+	return claims
+}
+
+// DeviceSession 旧版 token 换成带设备号的 token
+// 不作废旧 token：客户端保存新 token 成功后自己用旧的一对调 /auth/logout，
+// 响应丢失时旧 token 还能用，下次启动重试。可以重复调用。
+// @Title 换设备号
+// @Description 设备号为 default-device 的正式 token 调用，写设备行并签发带设备号的正式 token
+// @Param body body dto.DeviceSessionReq true "请求参数，device_id 和 device_type 必填"
+// @Success 200 {object} dto.DeviceSessionResp "新 token"
+// @Failure 400 {object} map[string]interface{} "参数错误，或 token 已有设备号"
+// @Failure 2201 {object} map[string]interface{} "token 已失效"
+// @router /api/v1/auth/device-session [post]
+func (c *AuthController) DeviceSession() {
+	claims := c.currentClaims()
+	if claims == nil {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+	var req dto.DeviceSessionReq
+	if err := c.ParseJson(&req); err != nil {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+	if !claims.IsLegacyDevice() || claims.IsPending() {
+		c.Error(conf.PARAMS_ERROR, "当前登录已有设备号")
+		return
+	}
+	if req.DeviceID == "" {
+		c.Error(conf.PARAMS_ERROR, "设备号不能为空")
+		return
+	}
+	if !c.checkDeviceInfo(&req.DeviceInfoReq) {
+		return
+	}
+
+	// 指纹要在 BindInstallDevice 之前查，它会在锁内确认这期间没有重置过身份
+	identityFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
+	if err != nil {
+		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType, identityFP)
+	if errors.Is(err, auth.ErrTokenVersionChanged) {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+	if err != nil {
+		logs.Error("[DeviceSession] 写设备行失败: userID=%d error=%v", claims.UserID, err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+
+	session, err := issueSession(utils.TokenParams{
+		UserID:        claims.UserID,
+		DeviceID:      req.DeviceID,
+		TokenVersion:  claims.TokenVersion,
+		DeviceVersion: device.SessionVersion,
+	}, dto.AuthStateFull)
+	if err != nil {
+		logs.Error("[DeviceSession] %v: userID=%d", err, claims.UserID)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+	logs.Info("[DeviceSession] 已换成带设备号的 token: userID=%d type=%s", claims.UserID, req.DeviceType)
+	c.Success(dto.DeviceSessionResp{
+		Token:        session.Token,
+		RefreshToken: session.RefreshToken,
+		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
+		DeviceID:     session.DeviceID,
+		AuthState:    session.AuthState,
+	})
 }
 
 // SetPassword 设置或修改登录密码
@@ -566,6 +803,7 @@ func (c *AuthController) Logout() {
 // @Success 200 {object} dto.SetPasswordResp "设置成功，返回新 token"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 401 {object} map[string]interface{} "未授权"
+// @Failure 2204 {object} map[string]interface{} "待授权设备不能修改已有的密码"
 // @Failure 2702 {object} map[string]interface{} "当前密码错误"
 // @Failure 2703 {object} map[string]interface{} "新密码强度不足"
 // @Failure 2704 {object} map[string]interface{} "未提供密码"
@@ -574,6 +812,13 @@ func (c *AuthController) SetPassword() {
 	userID := c.GetCurrentUserID()
 	if userID == 0 {
 		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 后面重签 token 要沿用这个 token 的设备号、dv 和 st
+	claims := c.currentClaims()
+	if claims == nil {
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
 	}
 
@@ -588,6 +833,12 @@ func (c *AuthController) SetPassword() {
 	if err != nil {
 		logs.Error("[SetPassword] 获取用户失败: userID=%d error=%v", userID, err)
 		c.Error(conf.SERVER_ERROR, "获取用户信息失败")
+		return
+	}
+
+	// 待授权设备只能给没有密码的账号设密码：重置身份和扫码授权都要密码，不放行的话这类账号重装后无路可走。
+	if claims.IsPending() && user.PasswordHash != "" {
+		c.Error(conf.DEVICE_NOT_AUTHORIZED)
 		return
 	}
 
@@ -650,23 +901,23 @@ func (c *AuthController) SetPassword() {
 	}
 
 	// token_version 已自增，当前设备的 token 也一并失效了，必须签发并返回新 token
-	token, err := utils.GenerateToken(userID, "default-device", newTV)
+	session, err := issueSession(utils.TokenParams{
+		UserID:        userID,
+		DeviceID:      claims.DeviceID,
+		TokenVersion:  newTV,
+		DeviceVersion: claims.DeviceVersion,
+		State:         claims.State,
+	}, "")
 	if err != nil {
-		logs.Error("[SetPassword] 生成 token 失败: userID=%d error=%v", userID, err)
-		c.Error(conf.SERVER_ERROR, "设置密码失败")
-		return
-	}
-	refreshToken, err := utils.GenerateRefreshToken(userID, "default-device", newTV)
-	if err != nil {
-		logs.Error("[SetPassword] 生成 refresh token 失败: userID=%d error=%v", userID, err)
+		logs.Error("[SetPassword] %v: userID=%d", err, userID)
 		c.Error(conf.SERVER_ERROR, "设置密码失败")
 		return
 	}
 
 	logs.Info("[SetPassword] 密码设置成功: userID=%d tokenVersion=%d", userID, newTV)
 	c.Success(dto.SetPasswordResp{
-		Token:        token,
-		RefreshToken: refreshToken,
+		Token:        session.Token,
+		RefreshToken: session.RefreshToken,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
 	})
 }

@@ -1,0 +1,36 @@
+package websocket
+
+import "errors"
+
+// 按设备收发的三个 Hub 方法，规格见 docs/multi-device-implementation.md 2.3、3.2、3.4。
+// 目前是空实现，由任务 B3 填入；签名已定，B2、B4、B5 可以直接调用。
+
+// ErrHubNotImplemented 方法尚未实现。调用方按「没有发出」处理，不能当成成功。
+var ErrHubNotImplemented = errors.New("websocket hub: 方法尚未实现")
+
+// 多设备新增的消息类型
+const (
+	MessageTypeSelfSync             MessageType = "self_sync"              // 通知同账号的其他设备去拉数据，只带 id
+	MessageTypeCallHandledElsewhere MessageType = "call_handled_elsewhere" // 来电已在其他设备处理，或已超时
+	MessageTypeDeviceRemoved        MessageType = "device_removed"         // 本设备已被移除，随后断开连接
+)
+
+// SendToUserExcept 把 msg 发给 userID 的全部在线设备，设备号等于 exceptDeviceID 的除外（传空串表示不排除）。
+// 返回实际投递的连接数。没有其他设备在线返回 0 和 nil。不入离线队列，不发推送。
+// 旧版客户端的设备号都是 default-device，排除它会把该用户的旧版连接都排除。
+func (h *Hub) SendToUserExcept(userID int64, exceptDeviceID string, msg *WebSocketMessage) (int, error) {
+	return 0, ErrHubNotImplemented
+}
+
+// DisconnectDevice 给 userID 名下设备号为 deviceID 的连接发 device_removed，再断开。
+// 返回被断开的连接数，设备不在线返回 0 和 nil。要在移除设备的事务提交、会话版本缓存删除之后调用，
+// 否则设备能用旧 token 立刻重连。
+func (h *Hub) DisconnectDevice(userID int64, deviceID string) (int, error) {
+	return 0, ErrHubNotImplemented
+}
+
+// OnlineDeviceIDs 返回 userID 当前在线的设备号，顺序不定；旧版连接是 default-device。
+// 没有设备在线返回空切片和 nil。
+func (h *Hub) OnlineDeviceIDs(userID int64) ([]string, error) {
+	return nil, ErrHubNotImplemented
+}

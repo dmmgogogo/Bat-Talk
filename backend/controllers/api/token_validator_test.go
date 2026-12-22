@@ -49,7 +49,7 @@ func stubTokenVersion(t *testing.T, fn func(int64) (int, error)) {
 // newTestToken 签发一个携带指定 token_version 的合法 token
 func newTestToken(t *testing.T, userID int64, tokenVersion int) string {
 	t.Helper()
-	token, err := utils.GenerateToken(userID, "test-device", tokenVersion)
+	token, err := utils.GenerateToken(utils.TokenParams{UserID: userID, DeviceID: utils.DefaultDeviceID, TokenVersion: tokenVersion})
 	if err != nil {
 		t.Fatalf("GenerateToken 失败: %v", err)
 	}

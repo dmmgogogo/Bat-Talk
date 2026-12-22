@@ -3,9 +3,11 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"std-library-slim/redis"
 
@@ -56,10 +58,10 @@ func (u *User) TableName() string {
 }
 
 // Device 设备模型
-// 唯一键为 (user_id, device_type)，同一用户的 iOS / Android 各一条记录
-// ⚠️ last_seen_at 语义为"用户级最后活跃时间"（WebSocket 层无法区分 device_type，
-// 连接/断开时会统一刷新同一 user_id 下所有记录）。若需真正的设备级在线状态，
-// 需在 JWT Claims 及 WebSocket Client 中传递 device_type。
+// 新版客户端每台设备一行，按 (user_id, install_id) 定位；旧版每种类型一行，按 (user_id, device_type) 定位。
+// 「旧版行」就是 install_id IS NULL 的行。旧版行之间没有唯一键兜底（迁移 021 删掉了），
+// 注册时靠锁 users 行防重。
+// 末尾三个字段不出现在接口响应里：/devices/list 目前直接返回本结构体，旧版响应要保持不变。
 type Device struct {
 	ID           int64      `orm:"pk;auto;column(id)" json:"id"`
 	UserID       int64      `orm:"column(user_id);index" json:"user_id"`
@@ -72,6 +74,13 @@ type Device struct {
 	CreatedAt    time.Time  `orm:"column(created_at);auto_now_add;type(datetime)" json:"created_at"`
 	UpdatedAt    time.Time  `orm:"column(updated_at);auto_now;type(datetime)" json:"updated_at"`
 	LastSeenAt   *time.Time `orm:"column(last_seen_at);null;type(datetime)" json:"last_seen_at,omitempty"`
+	// InstallID 客户端首次启动生成的设备号，旧版行为 NULL。
+	// 必须是指针：普通 string 的零值会写成 ''，同一用户的两条旧版行就会撞 uk_devices_user_install。
+	InstallID *string `orm:"column(install_id);size(32);null" json:"-"`
+	// SessionVersion 写进 token 的 dv，移除设备时自增以作废它的 token
+	SessionVersion int `orm:"column(session_version);default(0)" json:"-"`
+	// IdentityFP 这台设备最近一次证明持有的身份公钥指纹，空串表示没有
+	IdentityFP string `orm:"column(identity_fp);size(16)" json:"-"`
 }
 
 func (d *Device) TableName() string {
@@ -594,58 +603,138 @@ func MarkSMSCodeAsUsed(smsCodeID int64) error {
 
 // ==================== Device 业务方法 ====================
 
-// RegisterOrUpdateDevice 注册或更新设备
-// 按 (user_id, device_type) 去重：同一用户同一平台只保留一条记录
+// ErrDeviceNotFound 设备行不存在
+var ErrDeviceNotFound = errors.New("设备不存在")
+
+// ErrTokenVersionChanged 等锁期间 token_version 变了（改了密码或重置了身份），调用方按 token 无效处理
+var ErrTokenVersionChanged = errors.New("token_version 已变化")
+
+// deviceTxMaxAttempts 设备写入遇到死锁时的总尝试次数。
+// 两个账号同时写入同一个推送 token 时会互相等待，数据库回滚其中一个，重试即可。
+const deviceTxMaxAttempts = 3
+
+// withUserRowLock 在事务里锁住 users 行后执行 fn，使同一用户的设备写入串行。
+// tokenVersion 是锁内读到的当前值。用户不存在返回 orm.ErrNoRows。
+//
+// ⚠️ 锁必须是事务的第一条语句：REPEATABLE READ 的快照在第一次普通 SELECT 时建立，
+// 拿到锁之前若有普通 SELECT，后面会读不到对方刚提交的行。
+func withUserRowLock(userID int64, fn func(tx orm.TxOrmer, tokenVersion int) error) error {
+	var err error
+	for attempt := 1; attempt <= deviceTxMaxAttempts; attempt++ {
+		if err = runUserLockedTx(userID, fn); err == nil || !isDeadlockError(err) {
+			return err
+		}
+		logs.Warn("[Device] 设备写入遇到死锁: userID=%d attempt=%d", userID, attempt)
+	}
+	return err
+}
+
+func runUserLockedTx(userID int64, fn func(tx orm.TxOrmer, tokenVersion int) error) error {
+	// 不用 DoTx：它提交失败时只打日志、返回 nil
+	tx, err := orm.NewOrm().Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.RollbackUnlessCommit() }()
+
+	var tokenVersion int
+	if err := tx.Raw(`SELECT token_version FROM users WHERE id = ? FOR UPDATE`, userID).QueryRow(&tokenVersion); err != nil {
+		return err
+	}
+	if err := fn(tx, tokenVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func isDeadlockError(err error) bool {
+	return strings.Contains(err.Error(), "Error 1213")
+}
+
+// RegisterOrUpdateDevice 旧版客户端注册或更新设备
+// 按 (user_id, device_type) 去重：同一用户同一平台只保留一条旧版行
 func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
-	o := orm.NewOrm()
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
 	pushToken = strings.TrimSpace(pushToken)
 
-	// 放在查询设备行之前：Insert（Android 首次登录就拿到 FCM token）和 Update
-	// 两个分支都要覆盖。释放失败就不往下写——宁可本次注册失败让客户端重试，
-	// 也不能让一个 token 同时挂在两个账号上，那会把私聊内容推到别人的锁屏。
-	if err := releasePushTokenFromOtherUsers(userID, pushToken); err != nil {
+	var result *Device
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
+		device := &Device{}
+		// 这里不加 FOR UPDATE：users 行锁已保证串行，再锁会在首次注册时产生间隙锁，
+		// 不同用户同时首次注册可能互相死锁。
+		err := legacyDeviceQuery(tx, userID, deviceType).One(device)
+		if err == orm.ErrNoRows {
+			now := time.Now()
+			device = &Device{
+				UserID:       userID,
+				DeviceID:     deviceID,
+				DeviceName:   deviceName,
+				DeviceType:   deviceType,
+				PushProvider: pushProvider,
+				PushToken:    pushToken,
+				IsActive:     true,
+				CreatedAt:    now,
+				UpdatedAt:    now,
+				LastSeenAt:   &now,
+			}
+			id, err := tx.Insert(device)
+			if err != nil {
+				return err
+			}
+			device.ID = id
+		} else if err != nil {
+			return err
+		} else {
+			device.DeviceID = deviceID
+			if err := updateRegisteredDevice(tx, device, deviceName, pushProvider, pushToken, "DeviceID"); err != nil {
+				return err
+			}
+		}
+		result = device
+		return releasePushTokenFromOtherDevices(tx, device, pushToken)
+	})
+	if err != nil {
 		return nil, err
 	}
+	return result, nil
+}
 
-	device := &Device{}
-	err := o.QueryTable(new(Device).TableName()).
-		Filter("user_id", userID).
-		Filter("device_type", deviceType).
-		One(device)
+// RegisterInstallDevice 新版客户端注册或更新设备，按 (user_id, install_id) 定位。
+// installID 取自 token。行在登录时已经写好，不存在返回 ErrDeviceNotFound。
+func RegisterInstallDevice(userID int64, installID, deviceName, deviceType, pushProvider, pushToken string) (*Device, error) {
+	pushToken = strings.TrimSpace(pushToken)
+	if !supportsPush(deviceType) {
+		pushToken, pushProvider = "", ""
+	}
+	pushProvider = normalizePushProvider(deviceType, pushProvider)
 
-	now := time.Now()
-
-	if err == orm.ErrNoRows {
-		device = &Device{
-			UserID:       userID,
-			DeviceID:     deviceID,
-			DeviceName:   deviceName,
-			DeviceType:   deviceType,
-			PushProvider: pushProvider,
-			PushToken:    pushToken,
-			IsActive:     true,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-			LastSeenAt:   &now,
-		}
-
-		id, err := o.Insert(device)
+	var result *Device
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
+		device, err := getInstallDevice(tx, userID, installID)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		device.ID = id
-		return device, nil
-	} else if err != nil {
+		device.DeviceType = deviceType
+		if err := updateRegisteredDevice(tx, device, NormalizeDeviceName(deviceName), pushProvider, pushToken, "DeviceType"); err != nil {
+			return err
+		}
+		result = device
+		return releasePushTokenFromOtherDevices(tx, device, pushToken)
+	})
+	if err != nil {
 		return nil, err
 	}
+	return result, nil
+}
 
-	device.DeviceID = deviceID
+// updateRegisteredDevice 注册接口命中已有行时的更新，新旧两种行共用。extraCols 是调用方已改好的列。
+func updateRegisteredDevice(tx orm.TxOrmer, device *Device, deviceName, pushProvider, pushToken string, extraCols ...string) error {
+	now := time.Now()
 	device.IsActive = true
 	device.UpdatedAt = now
 	device.LastSeenAt = &now
 
-	cols := []string{"DeviceID", "IsActive", "UpdatedAt", "LastSeenAt"}
+	cols := append([]string{"IsActive", "UpdatedAt", "LastSeenAt"}, extraCols...)
 
 	// 空值一律不参与更新：客户端可能只上报部分字段（iOS 冷启动时 APNs token 还没就绪），
 	// 把零值写进去会抹掉库里已有的有效值。push_token 被抹掉时该用户的推送会被静默跳过。
@@ -661,17 +750,162 @@ func RegisterOrUpdateDevice(userID int64, deviceID, deviceName, deviceType, push
 		device.PushProvider = pushProvider
 		cols = append(cols, "PushToken", "PushProvider")
 	} else if device.PushToken != "" {
-		logs.Warn("[Device] 用户 %d 的 %s 设备上报空 push_token，保留已有 token/provider 不覆盖", userID, deviceType)
+		logs.Warn("[Device] 用户 %d 的 %s 设备上报空 push_token，保留已有 token/provider 不覆盖", device.UserID, device.DeviceType)
 	} else {
 		device.PushProvider = pushProvider
 		cols = append(cols, "PushProvider")
 	}
 
-	_, err = o.Update(device, cols...)
+	_, err := tx.Update(device, cols...)
+	return err
+}
+
+// legacyDeviceQuery 定位旧版行。install_id IS NULL 不能漏，否则旧版客户端会改到新版设备的行。
+func legacyDeviceQuery(o orm.DQL, userID int64, deviceType string) orm.QuerySeter {
+	return o.QueryTable(new(Device).TableName()).
+		Filter("user_id", userID).
+		Filter("device_type", deviceType).
+		Filter("install_id__isnull", true)
+}
+
+func getInstallDevice(o orm.DQL, userID int64, installID string) (*Device, error) {
+	device := &Device{}
+	err := o.QueryTable(new(Device).TableName()).
+		Filter("user_id", userID).
+		Filter("install_id", installID).
+		One(device)
+	if err == orm.ErrNoRows {
+		return nil, ErrDeviceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return device, nil
+}
+
+var installIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// IsValidInstallID 设备号是否合法：32 位小写十六进制
+func IsValidInstallID(installID string) bool {
+	return installIDPattern.MatchString(installID)
+}
+
+// IsValidInstallDeviceType 新版客户端可用的设备类型
+func IsValidInstallDeviceType(deviceType string) bool {
+	switch deviceType {
+	case "ios", "android", "macos", "windows":
+		return true
+	}
+	return false
+}
+
+// supportsPush 该类型是否接推送
+func supportsPush(deviceType string) bool {
+	return deviceType == "ios" || deviceType == "android"
+}
+
+const maxDeviceNameLen = 100
+
+// NormalizeDeviceName 去掉控制字符和改变文字方向的字符，首尾去空白，超过 100 个字符截断。
+// 名称由设备自报，会显示在用户的其他设备上。
+func NormalizeDeviceName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, name)
+	runes := []rune(strings.TrimSpace(name))
+	if len(runes) > maxDeviceNameLen {
+		runes = runes[:maxDeviceNameLen]
+	}
+	return strings.TrimSpace(string(runes))
+}
+
+// UpsertInstallDevice 登录、注册时写新版设备行：没有就插入，有就更新名称、类型并恢复为在用。
+// 不动 push_token、session_version 和 identity_fp。返回的行用于签发 token 和判断授权状态。
+func UpsertInstallDevice(userID int64, installID, deviceName, deviceType string) (*Device, error) {
+	var result *Device
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
+		var err error
+		result, err = upsertInstallDevice(tx, userID, installID, deviceName, deviceType)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// BindInstallDevice 旧版正式 token 换设备号时写设备行，并把 identity_fp 记为 identityFP。
+// tokenVersion 是调用方 token 里的值，锁内复核，不一致返回 ErrTokenVersionChanged：
+// 否则等锁期间身份被重置，这台没有新私钥的设备会被记成持有新钥。identityFP 要在调用前查好。
+func BindInstallDevice(userID int64, tokenVersion int, installID, deviceName, deviceType, identityFP string) (*Device, error) {
+	var result *Device
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, current int) error {
+		if current != tokenVersion {
+			return ErrTokenVersionChanged
+		}
+		device, err := upsertInstallDevice(tx, userID, installID, deviceName, deviceType)
+		if err != nil {
+			return err
+		}
+		device.IdentityFP = identityFP
+		if _, err := tx.Update(device, "IdentityFP"); err != nil {
+			return err
+		}
+		result = device
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// upsertInstallDevice 必须在 withUserRowLock 里调用，同一设备号的并发插入靠行锁串行。
+func upsertInstallDevice(tx orm.TxOrmer, userID int64, installID, deviceName, deviceType string) (*Device, error) {
+	if !IsValidInstallID(installID) || !IsValidInstallDeviceType(deviceType) {
+		return nil, errors.New("设备号或设备类型不合法")
+	}
+	deviceName = NormalizeDeviceName(deviceName)
+	now := time.Now()
+
+	device, err := getInstallDevice(tx, userID, installID)
+	if err == ErrDeviceNotFound {
+		device = &Device{
+			UserID:       userID,
+			DeviceID:     installID,
+			InstallID:    &installID,
+			DeviceName:   deviceName,
+			DeviceType:   deviceType,
+			PushProvider: normalizePushProvider(deviceType, ""),
+			IsActive:     true,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+		id, err := tx.Insert(device)
+		if err != nil {
+			return nil, err
+		}
+		device.ID = id
+		return device, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 
+	cols := []string{"DeviceType", "IsActive", "UpdatedAt"}
+	device.DeviceType = deviceType
+	device.IsActive = true
+	device.UpdatedAt = now
+	if deviceName != "" {
+		device.DeviceName = deviceName
+		cols = append(cols, "DeviceName")
+	}
+	if _, err := tx.Update(device, cols...); err != nil {
+		return nil, err
+	}
 	return device, nil
 }
 
@@ -709,50 +943,53 @@ func GetUserDevices(userID int64) ([]*Device, error) {
 	return devices, nil
 }
 
-// UpdateDevicePushToken 更新设备推送 token（按 user_id + device_type 定位）
+// UpdateDevicePushToken 旧版客户端更新推送 token（按 user_id + device_type 定位旧版行）
 func UpdateDevicePushToken(userID int64, deviceType, pushProvider, pushToken string) error {
+	return updatePushToken(userID, deviceType, pushProvider, pushToken, func(tx orm.TxOrmer) (*Device, error) {
+		device := &Device{}
+		err := legacyDeviceQuery(tx, userID, deviceType).One(device)
+		if err == orm.ErrNoRows {
+			return nil, ErrDeviceNotFound
+		}
+		return device, err
+	})
+}
+
+// UpdateInstallPushToken 新版客户端更新推送 token（按 user_id + install_id 定位）
+func UpdateInstallPushToken(userID int64, installID, deviceType, pushProvider, pushToken string) error {
+	return updatePushToken(userID, deviceType, pushProvider, pushToken, func(tx orm.TxOrmer) (*Device, error) {
+		return getInstallDevice(tx, userID, installID)
+	})
+}
+
+func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, find func(tx orm.TxOrmer) (*Device, error)) error {
 	// 空 token 一律拒绝：这个接口的唯一用途就是写入有效 token，
 	// 允许空值只会把库里已有的 token 抹掉。
 	pushToken = strings.TrimSpace(pushToken)
 	if pushToken == "" {
 		return errors.New("push_token 不能为空")
 	}
-
-	o := orm.NewOrm()
 	pushProvider = normalizePushProvider(deviceType, pushProvider)
-	now := time.Now()
-
-	// 设备行不存在时 Update 匹配 0 行且不报错，接口会回 200 —— 客户端据此认为
-	// token 已落库、不再重试，实际后端一个 token 都没有。这里先确认行存在。
-	// （不能用 RowsAffected 判断：MySQL 在新旧值完全相同时也返回 0 行。）
-	exist := o.QueryTable(new(Device).TableName()).
-		Filter("user_id", userID).
-		Filter("device_type", deviceType).
-		Exist()
-	if !exist {
-		return fmt.Errorf("设备不存在: user_id=%d device_type=%s", userID, deviceType)
-	}
 
 	// iOS 的链路是"先空注册、拿到 APNs token 后再补传"，补传走的就是这个接口，
-	// 所以它和 RegisterOrUpdateDevice 一样是 token 入口，同样要先释放。
-	if err := releasePushTokenFromOtherUsers(userID, pushToken); err != nil {
-		return err
-	}
-
-	params := orm.Params{
-		"push_token":    pushToken,
-		"push_provider": pushProvider,
-		"is_active":     true,
-		"updated_at":    now,
-		"last_seen_at":  now,
-	}
-
-	_, err := o.QueryTable(new(Device).TableName()).
-		Filter("user_id", userID).
-		Filter("device_type", deviceType).
-		Update(params)
-
-	return err
+	// 所以它和注册一样是 token 入口，同样要清掉其他行上的同一个 token。
+	return withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
+		// 设备行不存在必须报错：否则接口回 200，客户端据此认为 token 已落库、不再重试。
+		device, err := find(tx)
+		if err != nil {
+			return fmt.Errorf("查设备行失败: user_id=%d device_type=%s: %w", userID, deviceType, err)
+		}
+		now := time.Now()
+		device.PushToken = pushToken
+		device.PushProvider = pushProvider
+		device.IsActive = true
+		device.UpdatedAt = now
+		device.LastSeenAt = &now
+		if _, err := tx.Update(device, "PushToken", "PushProvider", "IsActive", "UpdatedAt", "LastSeenAt"); err != nil {
+			return err
+		}
+		return releasePushTokenFromOtherDevices(tx, device, pushToken)
+	})
 }
 
 func normalizePushProvider(deviceType, pushProvider string) string {
@@ -786,10 +1023,27 @@ func UpdateDeviceLastSeen(userID int64) error {
 	return err
 }
 
+// TouchDeviceLastSeen 更新一台设备的最后活跃时间，deviceID 取自 token。
+// default-device（旧版客户端）分不清是哪台，刷新该用户全部旧版行，不动新版设备的行。
+func TouchDeviceLastSeen(userID int64, deviceID string) error {
+	qs := orm.NewOrm().QueryTable(new(Device).TableName()).Filter("user_id", userID)
+	if deviceID == "default-device" {
+		qs = qs.Filter("install_id__isnull", true)
+	} else {
+		qs = qs.Filter("install_id", deviceID)
+	}
+	now := time.Now()
+	_, err := qs.Update(orm.Params{
+		"last_seen_at": now,
+		"updated_at":   now,
+	})
+	return err
+}
+
 // deactivateDeviceParams 停用设备要写的字段。
 // 停用的同时必须清掉 push_token：只置 is_active=false 会让这行继续留着一份有效的
 // 推送凭据，而"设备行留着有效 token"正是「登出不下线设备」那个 bug 的形态。
-// 三处停用设备的地方共用这里，避免将来加字段时漏掉其中一处。
+// 所有停用设备的地方共用这里，避免将来加字段时漏掉其中一处。
 func deactivateDeviceParams(now time.Time) orm.Params {
 	return orm.Params{
 		"is_active":  false,
@@ -798,12 +1052,16 @@ func deactivateDeviceParams(now time.Time) orm.Params {
 	}
 }
 
-// releasePushTokenFromOtherUsers 把同一个推送 token 从其他账号名下摘掉。
+// releasePushTokenFromOtherDevices 把 owner 刚写入的推送 token 从其他所有设备行上摘掉，包括同账号的行。
 //
 // push_token 是物理设备级的凭据（APNs token / 极光 regid），同一时刻只能属于一个登录账号。
 // 用户 A 登出时后端不一定收到通知（客户端被动退出那条路径不通知后端），A 的设备行会留着
 // is_active=true 和有效 token；B 随后在同一台手机登录，同一个 token 就同时挂在 A、B 两行上，
-// 于是发给 A 的推送会弹在 B 的锁屏上，带联系人名和消息预览。所以每个 token 入库前先释放。
+// 于是发给 A 的推送会弹在 B 的锁屏上，带联系人名和消息预览。
+// 同账号两行持同一个 token（手机升级后旧版行还在）则会推两次。
+//
+// 必须与写入 token 在同一事务里、并且在写入之后调用：两个请求同时写同一个 token 时，
+// 各自先写自己的行再锁其他行，数据库会让其中一个等待或回滚，不会两行都留下。
 //
 // ⚠️ 覆盖范围有个边界：释放是由"B 上报了非空 token"触发的。B 拒绝通知权限、
 // 或 iOS 冷启动走空注册（要等约 10 秒补传）期间，A 的设备行还在，推送仍会投到这台机器。
@@ -816,45 +1074,55 @@ func deactivateDeviceParams(now time.Time) orm.Params {
 // 客户端自报的 token 为准。代价是已知他人 token 的人能把对方设备摘掉（对方下次冷启动
 // 重新上报即可恢复）；收益是堵住"推送投到别人锁屏"这条确定会发生的泄露。
 // APNs/FCM token 是不可枚举的随机值，且正常只有持有该设备的人知道，故取后者。
-func releasePushTokenFromOtherUsers(userID int64, pushToken string) error {
+func releasePushTokenFromOtherDevices(tx orm.TxOrmer, owner *Device, pushToken string) error {
 	pushToken = strings.TrimSpace(pushToken)
 	if pushToken == "" {
 		return nil
 	}
 
-	o := orm.NewOrm()
-	qs := o.QueryTable(new(Device).TableName()).
-		Filter("push_token", pushToken).
-		Exclude("user_id", userID)
-
-	// 先查出被摘掉的是谁：日志里有原账号 id，以后排查"我怎么收不到推送了"能直接定位。
+	// FOR UPDATE 读的是最新数据而不是快照，能看到并发请求刚写入的行。
+	// 顺带取出被摘掉的是谁：日志里有原账号 id，以后排查"我怎么收不到推送了"能直接定位。
 	var previous []*Device
-	if _, err := qs.All(&previous, "UserID", "DeviceType"); err != nil {
+	if _, err := tx.Raw(`SELECT id, user_id, device_type FROM devices WHERE push_token = ? AND id <> ? FOR UPDATE`,
+		pushToken, owner.ID).QueryRows(&previous); err != nil && err != orm.ErrNoRows {
 		return err
 	}
 	if len(previous) == 0 {
 		return nil
 	}
 
-	if _, err := qs.Update(deactivateDeviceParams(time.Now())); err != nil {
+	ids := make([]int64, 0, len(previous))
+	for _, d := range previous {
+		ids = append(ids, d.ID)
+	}
+	if _, err := tx.QueryTable(new(Device).TableName()).
+		Filter("id__in", ids).
+		Update(deactivateDeviceParams(time.Now())); err != nil {
 		return err
 	}
 
 	for _, d := range previous {
 		logs.Info("[Device] 推送 token 已从 userID=%d 的 %s 设备转移到 userID=%d，原设备停止接收推送",
-			d.UserID, d.DeviceType, userID)
+			d.UserID, d.DeviceType, owner.UserID)
 	}
 	return nil
 }
 
-// DeactivateDevice 停用设备（按 user_id + device_type 定位），并清掉 push_token。
+// DeactivateDevice 旧版客户端停用设备（按 user_id + device_type 定位旧版行），并清掉 push_token。
 // 客户端登出时调它，让这台机器立刻停止接收本账号的推送，不必等下一个账号登录。
 func DeactivateDevice(userID int64, deviceType string) error {
-	o := orm.NewOrm()
+	_, err := legacyDeviceQuery(orm.NewOrm(), userID, deviceType).
+		Update(deactivateDeviceParams(time.Now()))
 
-	_, err := o.QueryTable(new(Device).TableName()).
+	return err
+}
+
+// DeactivateInstallDevice 停用新版设备（按 user_id + install_id 定位），并清掉 push_token。
+// 不动 session_version：这是登出，不是移除设备。
+func DeactivateInstallDevice(userID int64, installID string) error {
+	_, err := orm.NewOrm().QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
-		Filter("device_type", deviceType).
+		Filter("install_id", installID).
 		Update(deactivateDeviceParams(time.Now()))
 
 	return err
@@ -925,6 +1193,54 @@ var ErrTokenVersionCacheNotInvalidated = errors.New("token_version 缓存删除�
 func InvalidateUserTokenVersionCache(userID int64) error {
 	if _, err := redis.RDB().Del(userTokenVersionCacheKey(userID)); err != nil {
 		logs.Warn("[TokenVersion] 删除缓存失败: userID=%d error=%v", userID, err)
+		return err
+	}
+	return nil
+}
+
+// ==================== session_version（移除设备后作废它的 token）====================
+
+const deviceSessionCachePrefix = "device_sv:"
+
+// deviceSessionCacheTTL 与 userTokenVersionCacheTTL 同值同理：它是作废延迟的上限，不要调大
+const deviceSessionCacheTTL = userTokenVersionCacheTTL
+
+func deviceSessionCacheKey(userID int64, installID string) string {
+	return fmt.Sprintf("%s%d:%s", deviceSessionCachePrefix, userID, installID)
+}
+
+// GetDeviceSessionVersion 查设备当前 session_version，带 Redis 缓存（每请求都会调用）。
+// 设备行不存在返回 ErrDeviceNotFound，调用方必须拒绝；其他错误按查询失败处理。
+func GetDeviceSessionVersion(userID int64, installID string) (int, error) {
+	cacheKey := deviceSessionCacheKey(userID, installID)
+
+	if cached, err := redis.RDB().Get(cacheKey); err == nil && cached != "" {
+		if sv, convErr := strconv.Atoi(cached); convErr == nil {
+			return sv, nil
+		}
+	}
+
+	var sv int
+	err := orm.NewOrm().Raw("SELECT session_version FROM devices WHERE user_id = ? AND install_id = ?", userID, installID).QueryRow(&sv)
+	if err == orm.ErrNoRows {
+		return 0, ErrDeviceNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if setErr := redis.RDB().Set(cacheKey, strconv.Itoa(sv), deviceSessionCacheTTL); setErr != nil {
+		logs.Warn("[DeviceSession] 写缓存失败: userID=%d error=%v", userID, setErr)
+	}
+	return sv, nil
+}
+
+// InvalidateDeviceSessionCache 删除 session_version 缓存。
+// 顺序不能反：必须先提交 session_version 的修改，再调这里，原因见 SetUserPassword 里的注释。
+// 返回 error 表示缓存没删掉，旧 token 最多再有效一个 deviceSessionCacheTTL；库里已经改好，不要当作失败回滚。
+func InvalidateDeviceSessionCache(userID int64, installID string) error {
+	if _, err := redis.RDB().Del(deviceSessionCacheKey(userID, installID)); err != nil {
+		logs.Warn("[DeviceSession] 删除缓存失败: userID=%d error=%v", userID, err)
 		return err
 	}
 	return nil

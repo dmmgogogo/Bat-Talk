@@ -1,5 +1,34 @@
 package dto
 
+// ============= 设备号 =============
+
+// 登录后的授权状态，见 docs/multi-device-implementation.md 1.2
+const (
+	AuthStateFull    = "full"    // 正式
+	AuthStatePending = "pending" // 待授权，只能调用少数接口
+)
+
+// DeviceInfoReq 登录、注册、换设备号时上报的设备信息。旧版客户端不传，按 default-device 处理。
+type DeviceInfoReq struct {
+	DeviceID   string `json:"device_id"`   // 32 位小写十六进制
+	DeviceType string `json:"device_type"` // ios, android, macos, windows；传了 device_id 就必填
+	DeviceName string `json:"device_name"` // 可选，超过 100 个字符截断
+}
+
+// DeviceSessionReq 旧版 token 换成带设备号的 token 的请求，device_id 必填
+type DeviceSessionReq struct {
+	DeviceInfoReq
+}
+
+// DeviceSessionResp 换设备号响应
+type DeviceSessionResp struct {
+	Token        string `json:"token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"` // 秒
+	DeviceID     string `json:"device_id"`
+	AuthState    string `json:"auth_state"` // 恒为 full
+}
+
 // ============= 口算验证 =============
 
 // MathChallengeReq 获取口算题请求
@@ -52,6 +81,7 @@ type VerifySMSReq struct {
 	Answer      int    `json:"answer"`                      // 口算答案
 	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
 	Password    string `json:"password"`                    // 登录密码（注册必填，强度校验在 controller 手写）
+	DeviceInfoReq
 }
 
 // VerifySMSResp 验证短信响应（注册成功）
@@ -61,6 +91,8 @@ type VerifySMSResp struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int64  `json:"expires_in"`   // 秒
 	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，供客户端决定是否弹设置密码页
+	DeviceID     string `json:"device_id"`    // token 里的设备号，旧版客户端为 default-device
+	AuthState    string `json:"auth_state"`   // full 或 pending
 }
 
 // ============= 登录 =============
@@ -71,6 +103,7 @@ type LoginReq struct {
 	Answer      int    `json:"answer"`                      // 口算答案
 	MathToken   string `json:"math_token" valid:"Required"` // 获取口算题时下发的 token
 	Password    string `json:"password"`                    // 登录密码（老用户尚未设置密码时可为空）
+	DeviceInfoReq
 }
 
 // LoginResp 用户登录响应
@@ -80,6 +113,8 @@ type LoginResp struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int64  `json:"expires_in"`   // 秒
 	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应弹出设置密码页
+	DeviceID     string `json:"device_id"`    // token 里的设备号，旧版客户端为 default-device
+	AuthState    string `json:"auth_state"`   // full 或 pending
 }
 
 // ============= 刷新 Token =============

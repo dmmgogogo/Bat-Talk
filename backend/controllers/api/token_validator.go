@@ -3,31 +3,44 @@ package api
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"secure-chat/models/auth"
 	"secure-chat/utils"
 
 	"github.com/beego/beego/v2/core/logs"
+	"github.com/beego/beego/v2/server/web"
 )
 
-// token 校验失败的两类业务原因，调用方用 errors.Is 区分后决定日志措辞；
+// token 校验失败的几类业务原因，调用方用 errors.Is 区分后决定日志措辞；
 // 两者对外都应返回"token 无效"，不向客户端泄露具体原因。
 var (
 	// ErrTokenBlacklisted token 已被主动登出（命中黑名单）
 	ErrTokenBlacklisted = errors.New("Token 已登出（黑名单）")
 	// ErrTokenVersionMismatch token_version 与用户当前版本不一致（密码已修改）
 	ErrTokenVersionMismatch = errors.New("token 已失效（密码已修改）")
+	// ErrDeviceSessionInvalid 设备行不存在，或 session_version 已变（这台设备被移除）
+	ErrDeviceSessionInvalid = errors.New("token 已失效（设备已下线）")
+	// ErrDeviceIDRequired require_device_id 打开后，设备号为 default-device 的 token 被拒绝。
+	// 与上面几个不同，对外要返回 CLIENT_UPGRADE_REQUIRED
+	ErrDeviceIDRequired = errors.New("客户端版本过低（未上报设备号）")
 )
 
 // getUserTokenVersion 测试缝：单测通过替换此变量注入桩，避免依赖真实 Redis/DB。
 // 生产路径始终指向 auth.GetUserTokenVersion，不要在非测试代码中改写。
 var getUserTokenVersion = auth.GetUserTokenVersion
 
-// ValidateTokenFully 完整校验 token：解析 → 登出黑名单 → token_version。
+// getDeviceSessionVersion 测试缝，用途同 getUserTokenVersion
+var getDeviceSessionVersion = auth.GetDeviceSessionVersion
+
+// ValidateTokenFully 完整校验 token：解析 → 登出黑名单 → token_version → 设备会话。
 // HTTP（BaseController.Prepare）与 WebSocket 两条入口共用，避免鉴权逻辑分叉。
 // 返回的 error 供调用方决定如何响应（HTTP JSON 或 WebSocket 401）。
 //
-// 注意：查询 token_version 出错时保守放行（只打 warn），与黑名单策略一致——
+// 待授权 token 在这里同样算有效，调用方自己按 claims.IsPending() 限制能做什么。
+// require_device_id 的限制要按路径放行，不在这里判断，见 CheckDeviceIDRequired。
+//
+// 注意：查询 token_version 或设备会话出错时保守放行（只打 warn），与黑名单策略一致——
 // Redis/DB 抖动时若改为拒绝，会把全部正常用户挡在门外。
 func ValidateTokenFully(tokenString string) (*utils.Claims, error) {
 	claims, err := utils.ParseToken(tokenString)
@@ -45,11 +58,56 @@ func ValidateTokenFully(tokenString string) (*utils.Claims, error) {
 	currentTV, tvErr := getUserTokenVersion(claims.UserID)
 	if tvErr != nil {
 		logs.Warn("[TokenValidator] 查询 token_version 失败，保守放行: userID=%d error=%v", claims.UserID, tvErr)
-		return claims, nil
-	}
-	if claims.TokenVersion != currentTV {
+	} else if claims.TokenVersion != currentTV {
 		return nil, fmt.Errorf("%w: userID=%d", ErrTokenVersionMismatch, claims.UserID)
 	}
 
+	if err := validateDeviceSession(claims); err != nil {
+		return nil, err
+	}
+
 	return claims, nil
+}
+
+// validateDeviceSession 校验设备会话：设备行必须存在，且 dv 等于行里的 session_version。
+// default-device 的 token（旧版客户端）没有自己的设备行，不检查。
+func validateDeviceSession(claims *utils.Claims) error {
+	if claims.IsLegacyDevice() {
+		return nil
+	}
+	current, err := getDeviceSessionVersion(claims.UserID, claims.DeviceID)
+	if errors.Is(err, auth.ErrDeviceNotFound) {
+		// 行不存在是确定的结果，不属于查询出错，不能放行
+		return fmt.Errorf("%w: userID=%d", ErrDeviceSessionInvalid, claims.UserID)
+	}
+	if err != nil {
+		logs.Warn("[TokenValidator] 查询设备会话失败，保守放行: userID=%d error=%v", claims.UserID, err)
+		return nil
+	}
+	if claims.DeviceVersion != current {
+		return fmt.Errorf("%w: userID=%d", ErrDeviceSessionInvalid, claims.UserID)
+	}
+	return nil
+}
+
+// deviceIDOptionalPaths require_device_id 打开后，default-device 的 token 仍能调用的接口：
+// 换成带设备号的 token，以及登出。
+var deviceIDOptionalPaths = []string{
+	"/api/v1/auth/device-session",
+	"/api/v1/auth/logout",
+}
+
+// requireDeviceID 读配置 require_device_id，默认 false
+func requireDeviceID() bool {
+	return web.AppConfig.DefaultBool("require_device_id", false)
+}
+
+// CheckDeviceIDRequired 开关 require_device_id 打开时，拒绝 default-device 的 token（返回 ErrDeviceIDRequired）。
+// path 是请求的完整路径（c.Ctx.Request.URL.Path）。各鉴权入口在 ValidateTokenFully 通过之后调用，
+// HTTP 入口对该错误回 conf.CLIENT_UPGRADE_REQUIRED。
+func CheckDeviceIDRequired(claims *utils.Claims, path string) error {
+	if !claims.IsLegacyDevice() || !requireDeviceID() || slices.Contains(deviceIDOptionalPaths, path) {
+		return nil
+	}
+	return ErrDeviceIDRequired
 }

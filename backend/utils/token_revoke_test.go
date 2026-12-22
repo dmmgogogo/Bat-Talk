@@ -74,11 +74,11 @@ func newRevokeTestTokens(t *testing.T, userID int64) (string, string) {
 	t.Helper()
 	initTestJWTSecret(t)
 
-	access, err := GenerateToken(userID, "default-device", 0)
+	access, err := GenerateToken(TokenParams{UserID: userID, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 access token 失败: %v", err)
 	}
-	refresh, err := GenerateRefreshToken(userID, "default-device", 0)
+	refresh, err := GenerateRefreshToken(TokenParams{UserID: userID, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 refresh token 失败: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestRevokeSessionTokens_ExpiredAccessStillRevokesRefresh(t *testing.T) {
 	initTestJWTSecret(t)
 
 	expiredAccess := signTokenWithLifetime(t, 9005, -time.Hour) // 1 小时前就过期了
-	refresh, err := GenerateRefreshToken(9005, "default-device", 0)
+	refresh, err := GenerateRefreshToken(TokenParams{UserID: 9005, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 refresh token 失败: %v", err)
 	}
@@ -250,11 +250,11 @@ func TestRevokeSessionTokens_StaleRefreshFromOtherAccountAlsoRevoked(t *testing.
 	useRealRedis(t)
 	initTestJWTSecret(t)
 
-	myAccess, err := GenerateToken(9006, "default-device", 0)
+	myAccess, err := GenerateToken(TokenParams{UserID: 9006, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 access token 失败: %v", err)
 	}
-	staleRefresh, err := GenerateRefreshToken(9007, "default-device", 0)
+	staleRefresh, err := GenerateRefreshToken(TokenParams{UserID: 9007, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发残留 refresh token 失败: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestRevokeToken_NoopsWithoutTouchingRedis(t *testing.T) {
 	useBrokenRedis(t)
 	initTestJWTSecret(t)
 
-	valid, err := GenerateToken(9009, "default-device", 0)
+	valid, err := GenerateToken(TokenParams{UserID: 9009, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 token 失败: %v", err)
 	}
@@ -325,11 +325,11 @@ func TestRevokeSessionTokens_RedisDownDoesNotFail(t *testing.T) {
 	useBrokenRedis(t)
 	initTestJWTSecret(t)
 
-	access, err := GenerateToken(9010, "default-device", 0)
+	access, err := GenerateToken(TokenParams{UserID: 9010, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 access token 失败: %v", err)
 	}
-	refresh, err := GenerateRefreshToken(9010, "default-device", 0)
+	refresh, err := GenerateRefreshToken(TokenParams{UserID: 9010, DeviceID: "default-device", TokenVersion: 0})
 	if err != nil {
 		t.Fatalf("签发 refresh token 失败: %v", err)
 	}

@@ -33,7 +33,7 @@ import (
 const (
 	keyTestUserID   = int64(990101)
 	keyTestPassword = "Test-pass-9527"
-	keyTestDeviceID = "claims-device"
+	keyTestDeviceID = "00112233445566778899aabbccddeeff"
 )
 
 type keyTestResp struct {
@@ -61,14 +61,17 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{addr}, DB: 15, PoolSize: 5})
 	t.Cleanup(func() {
 		_, _ = redis.RDB().Del("user:tv:990101")
+		_, _ = redis.RDB().Del("device_sv:990101:" + keyTestDeviceID)
 		// 还原成 initTokenValidatorDeps 的不可用 Redis，不影响同包其他用例
 		redis.Init(&redis.Opt{
 			AliasName: "default", Addrs: []string{"127.0.0.1:6379"}, PoolSize: 1,
 			Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) { return nil, errNoRedisInTest },
 		})
 	})
-	if _, err := redis.RDB().Del("user:tv:990101"); err != nil {
-		t.Fatalf("Redis 不可用: %v", err)
+	for _, k := range []string{"user:tv:990101", "device_sv:990101:" + keyTestDeviceID} {
+		if _, err := redis.RDB().Del(k); err != nil {
+			t.Fatalf("Redis 不可用: %v", err)
+		}
 	}
 
 	o := orm.NewOrm()
@@ -88,6 +91,14 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 			vip INT NOT NULL DEFAULT 0, support_total_amount DECIMAL(12,2) NOT NULL DEFAULT 0, support_level INT NOT NULL DEFAULT 0,
 			notification_preview TINYINT(1) NOT NULL DEFAULT 1, deleted_at DATETIME,
 			password_hash VARCHAR(255), password_set_at DATETIME, token_version INT NOT NULL DEFAULT 0
+		) ENGINE=InnoDB`,
+		`DROP TABLE IF EXISTS devices`,
+		`CREATE TABLE devices (
+			id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL,
+			device_name VARCHAR(100), device_type VARCHAR(50), push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
+			push_token VARCHAR(500), is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL, last_seen_at DATETIME, install_id CHAR(32), session_version INT NOT NULL DEFAULT 0,
+			identity_fp VARCHAR(16) NOT NULL DEFAULT '', UNIQUE KEY uk_devices_user_install (user_id, install_id)
 		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS identity_keys`,
 		`CREATE TABLE identity_keys (
@@ -121,6 +132,8 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 	}
 	exec(`INSERT INTO users (id, phone_number, username, created_at, updated_at, password_hash) VALUES (?, '6590000101', 'u', NOW(), NOW(), ?)`,
 		keyTestUserID, hash)
+	exec(`INSERT INTO devices (user_id, device_id, install_id, device_type, created_at, updated_at) VALUES (?, ?, ?, 'ios', NOW(), NOW())`,
+		keyTestUserID, keyTestDeviceID, keyTestDeviceID)
 	// 登录限流在进程内累计，每个用例重建，避免互相影响
 	authPhoneLimiter = ratelimit.New(authPhoneMaxPerMin, rateLimitWindow)
 	authIPLimiter = ratelimit.New(authIPMaxPerMin, rateLimitWindow)
@@ -144,7 +157,7 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 
 func newKeyTestToken(t *testing.T, tokenVersion int) string {
 	t.Helper()
-	token, err := utils.GenerateToken(keyTestUserID, keyTestDeviceID, tokenVersion)
+	token, err := utils.GenerateToken(utils.TokenParams{UserID: keyTestUserID, DeviceID: keyTestDeviceID, TokenVersion: tokenVersion})
 	if err != nil {
 		t.Fatal(err)
 	}

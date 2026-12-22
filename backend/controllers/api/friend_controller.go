@@ -20,7 +20,7 @@ type FriendController struct {
 
 // notifyFriendEvent 统一处理好友事件通知：
 // 1) 先尝试 WebSocket 实时投递
-// 2) 失败则入离线队列
+// 2) 交给 QueueOfflineNotification，由它判断要不要入离线队列
 // 3) 无论 WS 是否成功，都尝试 Push 兜底
 func (c *FriendController) notifyFriendEvent(
 	toUserID, fromUserID int64,
@@ -48,10 +48,7 @@ func (c *FriendController) notifyFriendEvent(
 		}
 
 		wsDelivered = hub.SendToUser(wsMsg)
-		if !wsDelivered {
-			hub.QueueOfflineNotification(toUserID, wsMsg)
-			logs.Info("[FriendController] %s通知已入离线队列: to=%d", logLabel, toUserID)
-		}
+		hub.QueueOfflineNotification(toUserID, wsMsg)
 	}
 
 	pushManager := push.GetManager()

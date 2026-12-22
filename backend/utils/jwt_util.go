@@ -45,6 +45,12 @@ const (
 	RefreshTokenTTL = 180 * 24 * time.Hour
 )
 
+// DefaultDeviceID 旧版客户端 token 里的设备号。旧版不传设备号，所有手机共用这一个。
+const DefaultDeviceID = "default-device"
+
+// TokenStatePending Claims.State 的取值：待授权。缺省或 0 表示正式。
+const TokenStatePending = 1
+
 // Claims JWT 声明
 // TokenVersion 对应 users.token_version，改密码后自增以作废旧 token。
 // 改动前签发的老 token 没有 tv 字段，反序列化后为 0，与新列默认值 0 相等，因此不受影响。
@@ -52,42 +58,60 @@ type Claims struct {
 	UserID       int64  `json:"user_id"`
 	DeviceID     string `json:"device_id"`
 	TokenVersion int    `json:"tv"`
+	// DeviceVersion 签发时设备行的 session_version，单独下线一台设备靠它作废。default-device 的 token 不写。
+	DeviceVersion int `json:"dv,omitempty"`
+	// State 为 TokenStatePending 表示待授权，用 IsPending() 判断。
+	State int `json:"st,omitempty"`
 	jwt.RegisteredClaims
 }
 
-// GenerateToken 生成 JWT token
-func GenerateToken(userID int64, deviceID string, tokenVersion int) (string, error) {
-	if len(jwtSecret) == 0 {
-		return "", errors.New("jwt secret not initialized")
-	}
-	expirationTime := time.Now().Add(AccessTokenTTL)
-	claims := &Claims{
-		UserID:       userID,
-		DeviceID:     deviceID,
-		TokenVersion: tokenVersion,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(expirationTime),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
-	}
+// IsPending 是否待授权 token
+func (c *Claims) IsPending() bool {
+	return c.State != 0
+}
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtSecret)
+// IsLegacyDevice 是否旧版客户端的 token（设备号为 default-device）
+func (c *Claims) IsLegacyDevice() bool {
+	return c.DeviceID == DefaultDeviceID
+}
+
+// TokenParams 签发 token 的参数。重签时必须带上原 token 的 DeviceID、DeviceVersion 和 State，
+// 漏掉会让设备掉线，或把待授权 token 变成正式的。
+type TokenParams struct {
+	UserID        int64
+	DeviceID      string
+	TokenVersion  int // users.token_version
+	DeviceVersion int // devices.session_version，default-device 会被忽略
+	State         int // 0 正式，TokenStatePending 待授权
+}
+
+// GenerateToken 生成 JWT token
+func GenerateToken(p TokenParams) (string, error) {
+	return signToken(p, AccessTokenTTL)
 }
 
 // GenerateRefreshToken 生成刷新 token
-func GenerateRefreshToken(userID int64, deviceID string, tokenVersion int) (string, error) {
+func GenerateRefreshToken(p TokenParams) (string, error) {
+	return signToken(p, RefreshTokenTTL)
+}
+
+func signToken(p TokenParams, ttl time.Duration) (string, error) {
 	if len(jwtSecret) == 0 {
 		return "", errors.New("jwt secret not initialized")
 	}
-	expirationTime := time.Now().Add(RefreshTokenTTL)
+	if p.DeviceID == DefaultDeviceID {
+		p.DeviceVersion = 0
+	}
+	now := time.Now()
 	claims := &Claims{
-		UserID:       userID,
-		DeviceID:     deviceID,
-		TokenVersion: tokenVersion,
+		UserID:        p.UserID,
+		DeviceID:      p.DeviceID,
+		TokenVersion:  p.TokenVersion,
+		DeviceVersion: p.DeviceVersion,
+		State:         p.State,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(expirationTime),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+			IssuedAt:  jwt.NewNumericDate(now),
 		},
 	}
 

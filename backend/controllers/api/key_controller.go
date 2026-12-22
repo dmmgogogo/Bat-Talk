@@ -109,9 +109,13 @@ func (c *KeyController) UploadIdentityKey() {
 		}
 
 		// 当前设备的 token 也已作废，必须签发并返回新 token
-		resp.Token, err = utils.GenerateToken(userID, c.TokenDeviceID, result.TokenVersion)
+		tokenParams := utils.TokenParams{UserID: userID, DeviceID: c.TokenDeviceID, TokenVersion: result.TokenVersion}
+		if claims := c.currentClaims(); claims != nil {
+			tokenParams.DeviceVersion = claims.DeviceVersion
+		}
+		resp.Token, err = utils.GenerateToken(tokenParams)
 		if err == nil {
-			resp.RefreshToken, err = utils.GenerateRefreshToken(userID, c.TokenDeviceID, result.TokenVersion)
+			resp.RefreshToken, err = utils.GenerateRefreshToken(tokenParams)
 		}
 		if err != nil {
 			logs.Error("[UploadIdentityKey] 生成 token 失败: user=%d, err=%v", userID, err)

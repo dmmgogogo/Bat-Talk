@@ -10,6 +10,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/utils"
 )
 
 // DeviceController 设备管理控制器
@@ -33,7 +34,7 @@ func (c *DeviceController) RegisterDevice() {
 	}
 
 	// 验证设备类型
-	if req.DeviceType != "ios" && req.DeviceType != "android" {
+	if !c.isValidDeviceType(req.DeviceType) {
 		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_device_type"))
 		return
 	}
@@ -51,14 +52,28 @@ func (c *DeviceController) RegisterDevice() {
 	userID := c.GetCurrentUserID()
 
 	// 注册或更新设备
-	device, err := auth.RegisterOrUpdateDevice(
-		userID,
-		req.DeviceID,
-		req.DeviceName,
-		req.DeviceType,
-		req.PushProvider,
-		req.PushToken,
-	)
+	var device *auth.Device
+	var err error
+	if c.isLegacyDevice() {
+		device, err = auth.RegisterOrUpdateDevice(
+			userID,
+			req.DeviceID,
+			req.DeviceName,
+			req.DeviceType,
+			req.PushProvider,
+			req.PushToken,
+		)
+	} else {
+		// 新版客户端按 token 里的设备号定位，忽略请求体的 device_id
+		device, err = auth.RegisterInstallDevice(
+			userID,
+			c.TokenDeviceID,
+			req.DeviceName,
+			req.DeviceType,
+			req.PushProvider,
+			req.PushToken,
+		)
+	}
 	if err != nil {
 		logs.Error("[RegisterDevice] 注册设备失败: %v", err)
 		c.Error(conf.SERVER_ERROR, c.Tr("api.operation_failed"))
@@ -75,7 +90,7 @@ func (c *DeviceController) RegisterDevice() {
 		CreatedAt:    device.CreatedAt.Unix(),
 	}
 
-	logs.Info("[RegisterDevice] 用户 %d 注册设备成功: %s", userID, device.DeviceID)
+	logs.Info("[RegisterDevice] 用户 %d 注册 %s 设备成功", userID, device.DeviceType)
 	c.Success(resp)
 }
 
@@ -109,9 +124,14 @@ func (c *DeviceController) UpdatePushToken() {
 		return
 	}
 
-	// 更新推送 token（按 user_id + device_type 定位）
+	// 更新推送 token（旧版按 user_id + device_type 定位，新版按 token 里的设备号）
 	userID := c.GetCurrentUserID()
-	err := auth.UpdateDevicePushToken(userID, req.DeviceType, req.PushProvider, req.PushToken)
+	var err error
+	if c.isLegacyDevice() {
+		err = auth.UpdateDevicePushToken(userID, req.DeviceType, req.PushProvider, req.PushToken)
+	} else {
+		err = auth.UpdateInstallPushToken(userID, c.TokenDeviceID, req.DeviceType, req.PushProvider, req.PushToken)
+	}
 	if err != nil {
 		logs.Error("[UpdatePushToken] 更新推送 token 失败: %v", err)
 		c.Error(conf.SERVER_ERROR, c.Tr("api.operation_failed"))
@@ -152,21 +172,26 @@ func (c *DeviceController) GetUserDevices() {
 
 // DeactivateDevice 停用设备
 // @Title 停用设备
-// @Description 停用指定平台的设备（按 user_id + device_type 定位）
+// @Description 旧版客户端停用指定平台的设备；新版客户端停用 token 里的设备号那一台，device_type 只校验取值
 // @Param	Authorization	header	string	true	"Bearer {token}"
-// @Param	device_type	path	string	true	"设备类型 (ios / android)"
+// @Param	device_type	path	string	true	"设备类型 (ios / android / macos / windows)"
 // @Success 200 {object} dto.ApiResponse
 // @Failure 400 {object} dto.ApiResponse
 // @router /:device_type/deactivate [post]
 func (c *DeviceController) DeactivateDevice() {
 	deviceType := c.Ctx.Input.Param(":device_type")
-	if deviceType != "ios" && deviceType != "android" {
+	if !c.isValidDeviceType(deviceType) {
 		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_device_type"))
 		return
 	}
 
 	userID := c.GetCurrentUserID()
-	err := auth.DeactivateDevice(userID, deviceType)
+	var err error
+	if c.isLegacyDevice() {
+		err = auth.DeactivateDevice(userID, deviceType)
+	} else {
+		err = auth.DeactivateInstallDevice(userID, c.TokenDeviceID)
+	}
 	if err != nil {
 		logs.Error("[DeactivateDevice] 停用设备失败: user=%d, type=%s, err=%v", userID, deviceType, err)
 		c.Error(conf.SERVER_ERROR, c.Tr("api.operation_failed"))
@@ -175,6 +200,28 @@ func (c *DeviceController) DeactivateDevice() {
 
 	logs.Info("[DeactivateDevice] 用户 %d 停用 %s 设备成功", userID, deviceType)
 	c.Success(nil)
+}
+
+// RemoveDevice 单独下线一台设备
+// @Title 单独下线设备
+// @Description 请求 {device_id}。只接受正式 token，目标不能是本机。规格见 docs/multi-device-implementation.md 2.3，由任务 B2 实现
+// @Failure 501 {object} map[string]interface{} "尚未实现"
+// @router /api/v1/devices/remove [post]
+func (c *DeviceController) RemoveDevice() {
+	c.Error(conf.NOT_IMPLEMENTED)
+}
+
+// isLegacyDevice 请求来自旧版客户端（token 里没有自己的设备号）
+func (c *DeviceController) isLegacyDevice() bool {
+	return c.TokenDeviceID == utils.DefaultDeviceID
+}
+
+// isValidDeviceType 旧版只有 ios、android，新版另有 macos、windows
+func (c *DeviceController) isValidDeviceType(deviceType string) bool {
+	if c.isLegacyDevice() {
+		return deviceType == "ios" || deviceType == "android"
+	}
+	return auth.IsValidInstallDeviceType(deviceType)
 }
 
 // ParseAndValidate 解析并验证请求参数
