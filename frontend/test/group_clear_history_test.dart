@@ -12,6 +12,8 @@ import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/services/group_service.dart';
 
+import 'sync_test_helpers.dart';
+
 const _groupId = 7;
 const _userId = 42;
 const _anchorKey = 'group_cleared_before_${_userId}_$_groupId';
@@ -65,7 +67,8 @@ class _FakeGroupService extends GroupService {
 }
 
 GroupMessagesNotifier _notifier(_FakeGroupService service) =>
-    GroupMessagesNotifier(service, _groupId, currentUserId: () => _userId);
+    GroupMessagesNotifier(service, _groupId,
+        currentUserId: () => _userId, sync: groupSync(service));
 
 Future<List<int>> _idsWhenLoaded(GroupMessagesNotifier notifier) async {
   for (var i = 0; i < 50; i++) {
@@ -205,7 +208,8 @@ void main() {
     await notifier.clearHistory();
     notifier.dispose();
     // 同一台设备换成另一个也在群里的账号：它没清过历史，应看到完整记录
-    final other = GroupMessagesNotifier(service, _groupId, currentUserId: () => 99);
+    final other = GroupMessagesNotifier(service, _groupId,
+        currentUserId: () => 99, sync: groupSync(service, userId: 99));
     expect(await _idsWhenLoaded(other), [1, 2]);
     other.dispose();
   });

@@ -87,7 +87,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   final ImagePicker _imagePicker = ImagePicker();
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
-  StreamSubscription<void>? _reconnectSubscription;
 
   bool _isSending = false;
   bool _isUploading = false;
@@ -143,13 +142,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (mounted) _loadGroupKey();
     });
     _listenGroupMessages();
-    // 断线重连成功后，补拉断线期间漏掉的群消息
-    _reconnectSubscription = WebSocketService().onReconnected.listen((_) {
-      if (!mounted) return;
-      ref
-          .read(groupMessagesProvider(widget.groupId).notifier)
-          .syncNewMessages();
-    });
+    // 断线重连后的补拉由首页的 SyncCoordinator.syncAll 统一做，打开着的群排在最前
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && _showEmojiPicker) {
         setState(() => _showEmojiPicker = false);
@@ -228,8 +221,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   void _listenGroupMessages() {
     _wsSubscription = WebSocketService().messageStream.listen((wsMsg) {
-      // 收到群密钥分发通知 → 重新加载密钥
-      if (wsMsg.type == WsMessageType.groupKeyDistributed) {
+      // 收到群密钥分发通知，或自己的另一台设备传了自包 → 重新加载密钥
+      if (wsMsg.type == WsMessageType.groupKeyDistributed ||
+          (wsMsg.type == WsMessageType.selfSync &&
+              wsMsg.metadata?['kind'] == 'group_key')) {
         final gid = wsMsg.metadata?['group_id'];
         if (gid != null) {
           final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
@@ -403,6 +398,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 .read(groupMessagesProvider(widget.groupId).notifier)
                 .addMessage(newMessage);
             MessageSoundService().playReceiveSound();
+            // 正在看的当场就读了，否则退出后、以及在另一台设备上仍算未读
+            final lifecycle = WidgetsBinding.instance.lifecycleState;
+            if (!_cryptoService.identityReadOnly &&
+                (lifecycle == null || lifecycle == AppLifecycleState.resumed)) {
+              ref
+                  .read(groupServiceProvider)
+                  .markAllGroupMessagesRead(widget.groupId);
+            }
           }
         }
       }
@@ -472,7 +475,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveGroup', null);
     _wsSubscription?.cancel();
-    _reconnectSubscription?.cancel();
     _contactKeySubscription?.cancel();
     _keyConflictSubscription?.cancel();
     _messageController.dispose();

@@ -16,11 +16,13 @@ import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/websocket_service.dart';
-import '../../../services/message_cache_service.dart';
+import '../../../services/group_key_selfwrap_service.dart';
+import '../../../services/identity_record_sync_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/group_key_distributor.dart';
+import '../../../services/sync/sync_coordinator.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
@@ -41,8 +43,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
   int _currentIndex = 0;
   StreamSubscription<WsMessage>? _wsSubscription;
-  StreamSubscription<void>? _reconnectSubscription;
   StreamSubscription<void>? _connectedSubscription;
+  late final SyncCoordinator _sync = ref.read(syncCoordinatorProvider);
+  late final _HomeSyncHost _syncHost = _HomeSyncHost(this);
   final _signalService = SignalProtocolService();
   final _patchUpdateService = PatchUpdateService();
   final _logger = createLogger();
@@ -64,8 +67,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _sync.attachHost(_syncHost);
     _listenWebSocket();
-    _listenReconnected();
     _listenConnected();
     _loadInitialFriendRequestCount();
     // 冷启动被好友类推送拉起时，跳转意图早于本页挂载写入，build 里的 listen 收不到，这里补读一次。
@@ -111,20 +114,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wsSubscription?.cancel();
-    _reconnectSubscription?.cancel();
     _connectedSubscription?.cancel();
+    _sync.detachHost(_syncHost);
     super.dispose();
-  }
-
-  /// 断线重连成功后刷新会话/群组列表，补拉断线期间漏掉的会话变更。
-  /// 复用 _syncAfterResume 的刷新逻辑，但不重复调用 connect()（连接已由服务恢复）。
-  void _listenReconnected() {
-    _reconnectSubscription = WebSocketService().onReconnected.listen((_) {
-      if (!mounted) return;
-      ref.read(conversationsProvider.notifier).refresh();
-      ref.read(groupListProvider.notifier).refresh();
-      _logger.i('WebSocket 重连成功，已刷新会话/群组列表');
-    });
   }
 
   /// 每次 WS 连上（含首次）都按服务端快照对齐好友在线状态：上下线只推变化，
@@ -133,7 +125,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _connectedSubscription = WebSocketService().onConnected.listen((_) {
       if (!mounted) return;
       _syncFriendPresence();
+      _syncAfterConnect();
     });
+    // 本页挂载之前就连上了的，收不到上面的通知
+    if (WebSocketService().isConnected) Future.microtask(_syncAfterConnect);
+  }
+
+  /// 启动和每次重连后：补拉断线期间的事件和消息，再跑群密钥自包和公钥记录同步。
+  /// 身份只读和待授权时都不做。
+  void _syncAfterConnect() {
+    if (!mounted || !_sync.canSync) return;
+    unawaited(_sync.syncAll());
+    unawaited(_runQuietly('群密钥自包', () => GroupKeySelfWrapService().run()));
+    unawaited(_runQuietly(
+        '公钥记录同步', () => IdentityRecordSyncService().sync()));
+  }
+
+  Future<void> _runQuietly(String what, Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      _logger.w('$what失败: $e');
+    }
   }
 
   /// 好友列表 provider 在时才对齐；不在就不管，下次建出来自带一份新快照。
@@ -169,10 +182,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // 本来没连时它要先续期 token 再握手，握手没有超时，网络刚恢复时可能挂很久。
       // 真的新建了连接的话 onConnected 会再对齐一次（快照要在自己注册到 hub 之后算才准），多一次请求可以接受。
       _syncFriendPresence();
+      final ws = WebSocketService();
+      final wasConnected = ws.isConnected;
       // 只读进首页时没启动过网络服务，保持离线，只看本机历史
-      if (!_signalService.identityMismatch) await WebSocketService().connect();
-      await ref.read(conversationsProvider.notifier).refresh();
-      await ref.read(groupListProvider.notifier).refresh();
+      if (!_signalService.identityMismatch) await ws.connect();
+      if (!mounted) return;
+      if (ws.isConnected && _sync.canSync) {
+        // 新建的连接由 onConnected 触发同步
+        if (wasConnected) await _sync.syncAll();
+      } else {
+        await ref.read(conversationsProvider.notifier).refresh();
+        await ref.read(groupListProvider.notifier).refresh();
+      }
       _logger.i('前台恢复后已完成会话/群组同步');
     } catch (e) {
       _logger.w('前台恢复同步失败: $e');
@@ -235,6 +256,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void _listenWebSocket() {
     final wsService = WebSocketService();
     _wsSubscription = wsService.messageStream.listen((wsMsg) async {
+      // === 自己的另一台设备有动静：只拉数据，不响提示音、不计未读 ===
+      if (wsMsg.type == WsMessageType.selfSync) {
+        _sync.handleSelfSync(wsMsg);
+        return;
+      }
+
       // === 好友请求通知（被添加的人 B 收到，播音效；发起人 A 不播）===
       if (wsMsg.type == WsMessageType.friendRequest) {
         final fromUsername = wsMsg.metadata?['from_username'] ?? '某人';
@@ -309,6 +336,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           final mid = messageId is int
               ? messageId
               : int.tryParse(messageId.toString()) ?? 0;
+          _sync.onGroupPush(gid);
 
           // 如果群组不在已加载列表中（新入群），自动刷新群组列表
           final groupListState = ref.read(groupListProvider);
@@ -349,7 +377,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             if (!ref.read(groupMuteProvider).contains(gid)) {
               MessageSoundService().playReceiveSound();
             }
-            ref.read(groupUnreadProvider.notifier).increment(gid);
+            ref
+                .read(groupUnreadProvider.notifier)
+                .increment(gid, messageId: mid);
             _updateGroupUnread();
           }
         }
@@ -418,18 +448,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         if (mounted) {
           ref.read(conversationsProvider.notifier).refresh();
         }
-        // 该会话的聊天页开着时由 ChatScreen 自己移除并写回缓存；没开着就在这里删缓存，
-        // 否则下次进聊天会先读到缓存里那条已被删掉的消息。
-        final convId = wsMsg.metadata?['conversation_id'];
-        final cid = convId is int ? convId : int.tryParse('$convId');
-        if (cid != null && cid > 0 && wsService.activeConversationId != cid) {
-          final msgId = wsMsg.metadata?['message_id'];
-          MessageCacheService().removeChatMessage(
-            cid,
-            messageId: msgId is int ? msgId : int.tryParse('$msgId'),
-            messageKey: wsMsg.metadata?['message_key']?.toString(),
-          );
-        }
+        // 缓存按同步事件删：事件带准确的范围，离线期间的也不会漏
+        _sync.requestEvents();
         return;
       }
 
@@ -438,15 +458,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         if (mounted) {
           ref.read(conversationsProvider.notifier).refresh();
         }
-        // 该会话的聊天页开着时由 ChatScreen 自己重拉并覆盖缓存；没开着就在这里清掉，
-        // 否则下次进聊天会先读到缓存里那些已经被删掉的消息。
-        // 注意要比会话 ID：fromUserId 是「谁删的」，多端同步时就是自己，
-        // 拿它和 activeContactId（联系人）比永远不相等。
-        final convId = wsMsg.metadata?['conversation_id'];
-        final id = convId is int ? convId : int.tryParse('$convId');
-        if (id != null && id > 0 && wsService.activeConversationId != id) {
-          MessageCacheService().clearChatMessages(id);
-        }
+        // 这条通知没有删到哪一条，缓存和打开着的聊天页都按同步事件处理，
+        // 不能整份清掉：删除之后新来的消息已经同步过，清了就回不来
+        _sync.requestEvents();
         return;
       }
 
@@ -457,6 +471,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         // 用户正在查看该联系人的聊天：音效由 ChatScreen 播、不计未读，
         // 但仍要更新会话列表的最后一条预览和排序，否则退出后列表显示的是旧消息。
         final isActiveChat = wsService.activeContactId == wsMsg.fromUserId;
+        _sync.onPrivatePush(wsMsg.fromUserId!);
         final language = ref.read(appLanguageProvider);
         final text = AppText(language);
 
@@ -473,7 +488,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               contactUserId: wsMsg.fromUserId!,
               senderUserId: wsMsg.fromUserId!,
               messageType: msgType,
-              messageId: null,
+              // 带上 id：同步可能先把这条拉回来了，没有 id 会被误判为重放
+              messageId: pushedMessageId(wsMsg),
               messageKey: wsMsg.messageKey ?? '',
             );
             // 预览里放不下「未经确认」的标注，所以不显示内容
@@ -550,10 +566,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return total;
   }
 
-  /// 统计群组总未读数
+  /// 统计群组总未读数：群列表里的，加上之后推来的，与列表上显示的一致
   void _updateGroupUnread() {
-    final total = _unmutedGroupUnread(
-        ref.read(groupUnreadProvider), ref.read(groupMuteProvider));
+    final unread = {...ref.read(groupUnreadProvider)};
+    for (final g in ref.read(groupListProvider).valueOrNull ?? const <Group>[]) {
+      unread[g.id] = (unread[g.id] ?? 0) + (g.unreadCount ?? 0);
+    }
+    // 正开着的群当场就读了
+    unread.remove(WebSocketService().activeGroupId);
+    final total = _unmutedGroupUnread(unread, ref.read(groupMuteProvider));
     if (total != _groupTotalUnread && mounted) {
       setState(() {
         _groupTotalUnread = total;
@@ -651,6 +672,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     // 监听群组未读数变化
     ref.listen(groupUnreadProvider, (prev, next) => _updateGroupUnread());
+    ref.listen(groupListProvider, (prev, next) => _updateGroupUnread());
     // 切换群静音后底栏角标立刻重算（静音的群不计入）
     ref.listen(groupMuteProvider, (prev, next) => _updateGroupUnread());
 
@@ -860,5 +882,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
       ),
     );
+  }
+}
+
+/// 同步算法需要的界面数据。
+class _HomeSyncHost implements SyncHost {
+  _HomeSyncHost(this._home);
+  final _HomeScreenState _home;
+
+  @override
+  Map<int, int> get conversations => !_home.mounted
+      ? const {}
+      : {
+          for (final c
+              in _home.ref.read(conversationsProvider).valueOrNull ?? const [])
+            c.id: c.contactUserId
+        };
+
+  @override
+  Iterable<int> get groupIds => !_home.mounted
+      ? const []
+      : [
+          for (final g
+              in _home.ref.read(groupListProvider).valueOrNull ?? const [])
+            g.id
+        ];
+
+  @override
+  Future<void> refreshConversations() async {
+    if (!_home.mounted) return;
+    await _home.ref.read(conversationsProvider.notifier).refreshQuietly();
+  }
+
+  @override
+  Future<void> refreshGroups() async {
+    if (!_home.mounted) return;
+    await _home.ref.read(groupListProvider.notifier).refreshQuietly();
+  }
+
+  @override
+  void onGroupRead(int groupId, {int? upToId, int? messageId}) {
+    if (!_home.mounted) return;
+    _home.ref
+        .read(groupUnreadProvider.notifier)
+        .markRead(groupId, upToId: upToId, messageId: messageId);
+  }
+
+  @override
+  Future<void> syncIdentityRecord() => IdentityRecordSyncService().sync();
+
+  @override
+  Future<void> fetchGroupKey(int groupId) async {
+    if (_home.mounted) await _home._tryFetchGroupKey(groupId);
   }
 }
