@@ -23,6 +23,30 @@ func NewOfflineQueue(expiration time.Duration) *OfflineQueue {
 	}
 }
 
+// legacySeenTTL 旧版客户端多久没连过，就不再为这个用户排队
+const legacySeenTTL = 30 * 24 * time.Hour
+
+func legacySeenKey(userID int64) string {
+	return fmt.Sprintf("legacy_seen:%d", userID)
+}
+
+// MarkLegacySeen 记录该用户刚用旧版客户端（default-device）连接过
+func (q *OfflineQueue) MarkLegacySeen(userID int64) {
+	if err := q.rdb.Set(legacySeenKey(userID), 1, legacySeenTTL); err != nil {
+		logs.Warn("[OfflineQueue] 写旧版客户端标记失败: user=%d, error=%v", userID, err)
+	}
+}
+
+// LegacySeen 该用户 30 天内是否用旧版客户端连接过。查询出错按用过处理，宁可多排一条也不丢。
+func (q *OfflineQueue) LegacySeen(userID int64) bool {
+	seen, err := q.rdb.Exists(legacySeenKey(userID))
+	if err != nil {
+		logs.Warn("[OfflineQueue] 查旧版客户端标记失败: user=%d, error=%v", userID, err)
+		return true
+	}
+	return seen
+}
+
 // Push 推送离线消息
 func (q *OfflineQueue) Push(userID int64, msg *WebSocketMessage) error {
 	key := q.queueKey(userID)

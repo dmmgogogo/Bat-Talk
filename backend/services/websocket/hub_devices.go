@@ -1,11 +1,15 @@
 package websocket
 
-import "errors"
+import (
+	"errors"
+	"time"
+
+	"github.com/beego/beego/v2/core/logs"
+)
 
 // 按设备收发的三个 Hub 方法，规格见 docs/multi-device-implementation.md 2.3、3.2、3.4。
-// 目前是空实现，由任务 B3 填入；签名已定，B2、B4、B5 可以直接调用。
 
-// ErrHubNotImplemented 方法尚未实现。调用方按「没有发出」处理，不能当成成功。
+// ErrHubNotImplemented 三个方法都已实现，不再返回它。并行任务可能还引用着，合并完成后删除。
 var ErrHubNotImplemented = errors.New("websocket hub: 方法尚未实现")
 
 // 多设备新增的消息类型
@@ -19,18 +23,50 @@ const (
 // 返回实际投递的连接数。没有其他设备在线返回 0 和 nil。不入离线队列，不发推送。
 // 旧版客户端的设备号都是 default-device，排除它会把该用户的旧版连接都排除。
 func (h *Hub) SendToUserExcept(userID int64, exceptDeviceID string, msg *WebSocketMessage) (int, error) {
-	return 0, ErrHubNotImplemented
+	sent := 0
+	for _, c := range h.snapshotDevices(userID) {
+		if exceptDeviceID != "" && c.deviceID == exceptDeviceID {
+			continue
+		}
+		if c.Send(msg) {
+			sent++
+		}
+	}
+	return sent, nil
 }
 
 // DisconnectDevice 给 userID 名下设备号为 deviceID 的连接发 device_removed，再断开。
 // 返回被断开的连接数，设备不在线返回 0 和 nil。要在移除设备的事务提交、会话版本缓存删除之后调用，
 // 否则设备能用旧 token 立刻重连。
 func (h *Hub) DisconnectDevice(userID int64, deviceID string) (int, error) {
-	return 0, ErrHubNotImplemented
+	count := 0
+	for _, c := range h.snapshotDevices(userID) {
+		if c.deviceID != deviceID {
+			continue
+		}
+		// 连接表条目由 ReadPump 退出后的正常注销删除，同 DisconnectUser
+		if c.revoke(&WebSocketMessage{
+			Type:      MessageTypeDeviceRemoved,
+			ToUserID:  userID,
+			Timestamp: time.Now().UnixMilli(),
+		}) {
+			count++
+		}
+	}
+	if count > 0 {
+		logs.Info("[WebSocket Hub] 已断开被移除的设备: user=%d, device=%s", userID, deviceID)
+	}
+	return count, nil
 }
 
 // OnlineDeviceIDs 返回 userID 当前在线的设备号，顺序不定；旧版连接是 default-device。
 // 没有设备在线返回空切片和 nil。
 func (h *Hub) OnlineDeviceIDs(userID int64) ([]string, error) {
-	return nil, ErrHubNotImplemented
+	ids := []string{}
+	for _, c := range h.snapshotDevices(userID) {
+		if c.isOpen() {
+			ids = append(ids, c.deviceID)
+		}
+	}
+	return ids, nil
 }

@@ -31,9 +31,11 @@ var upgrader = websocket.Upgrader{
 // @Title WebSocket 连接
 // @Description 建立 WebSocket 连接
 // @Param token query string true "JWT Token"
+// @Param call query string false "是否支持通话：1 支持（默认），0 不支持"
 // @Success 101 "Switching Protocols"
 // @Failure 400 "Bad Request"
 // @Failure 401 "Unauthorized"
+// @Failure 403 "设备待授权，或客户端版本过低"
 // @router / [get]
 func (c *WebSocketController) Connect() {
 	// 1. 获取 Token
@@ -59,6 +61,18 @@ func (c *WebSocketController) Connect() {
 		return
 	}
 
+	// 待授权的设备不能连：握手之后就能收到消息密文
+	if claims.IsPending() {
+		logs.Warn("[WebSocket] 拒绝待授权设备: user=%d, device=%s", claims.UserID, claims.DeviceID)
+		c.writeHTTPError(http.StatusForbidden, "device not authorized")
+		return
+	}
+	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
+		logs.Warn("[WebSocket] 拒绝未上报设备号的客户端: user=%d, error=%v", claims.UserID, err)
+		c.writeHTTPError(http.StatusForbidden, "client upgrade required")
+		return
+	}
+
 	// 3. 升级到 WebSocket
 	conn, err := upgrader.Upgrade(c.Ctx.ResponseWriter, c.Ctx.Request, nil)
 	if err != nil {
@@ -76,6 +90,7 @@ func (c *WebSocketController) Connect() {
 
 	// 5. 创建客户端
 	client := ws.NewClient(hub, conn, claims.UserID, claims.DeviceID)
+	client.SetCallCapable(c.GetString("call") != "0")
 
 	// 6. 注册客户端
 	hub.Register <- client

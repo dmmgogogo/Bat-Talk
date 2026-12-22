@@ -21,14 +21,17 @@ type Client struct {
 	userID   int64
 	deviceID string
 
+	callCapable bool // 是否支持通话，注册之后不再改
+
 	// 连接信息
 	connectedAt  time.Time
 	lastPing     time.Time
 	lastActiveAt time.Time // 最后一次写入 DB 的活跃时间（用于节流）
 
 	// 并发安全
-	mu     sync.RWMutex
-	closed bool
+	mu      sync.RWMutex
+	closed  bool
+	revoked bool // 设备已被移除，写完 device_removed 就断开，期间不再收发，见 revoke
 }
 
 // NewClient 创建新的客户端连接
@@ -40,11 +43,17 @@ func NewClient(hub *Hub, conn *websocket.Conn, userID int64, deviceID string) *C
 		send:         make(chan *WebSocketMessage, hub.config.MessageQueueSize),
 		userID:       userID,
 		deviceID:     deviceID,
+		callCapable:  true,
 		connectedAt:  now,
 		lastPing:     now,
 		lastActiveAt: now,
 		closed:       false,
 	}
+}
+
+// SetCallCapable 设置这条连接是否支持通话，默认支持。必须在注册到 Hub 之前调用。
+func (c *Client) SetCallCapable(capable bool) {
+	c.callCapable = capable
 }
 
 // ReadPump 读取客户端消息（泵）
@@ -98,6 +107,10 @@ func (c *Client) ReadPump() {
 			continue
 		}
 
+		if c.isRevoked() {
+			continue
+		}
+
 		// 填充发送方信息
 		msg.FromUserID = c.userID
 		msg.Timestamp = time.Now().UnixMilli()
@@ -124,7 +137,7 @@ func (c *Client) ReadPump() {
 			MessageTypeCallICE, MessageTypeCallHangup,
 			MessageTypeCallRinging, MessageTypeCallBusy,
 			MessageTypeCallReject, MessageTypeCallSAS:
-			// WebRTC 通话信令 - 纯转发
+			// WebRTC 通话信令，内容不解析，转给谁见 hub_calls.go
 			c.hub.handleCallSignal(c, &msg)
 
 		default:
@@ -150,6 +163,7 @@ func (c *Client) drainSend(requeue func(*WebSocketMessage)) {
 
 // requeueReliable 将一条未成功投递的可靠消息回退到离线队列，供接收方重连后补收，
 // 避免连接断开瞬间 send 通道里缓冲/正在写的消息静默丢失。瞬时消息与无离线队列时忽略。
+// 必须在 c.Close 之后调用，否则 QueueOfflineNotification 会以为这条连接还在线而不入队。
 func (c *Client) requeueReliable(msg *WebSocketMessage) {
 	if !isReliableForRequeue(msg.Type) {
 		return
@@ -157,9 +171,15 @@ func (c *Client) requeueReliable(msg *WebSocketMessage) {
 	if c.hub == nil || c.hub.offlineQueue == nil {
 		return
 	}
-	if err := c.hub.offlineQueue.Push(c.userID, msg); err != nil {
-		logs.Warn("[WebSocket] 断连回退离线队列失败: user=%d, key=%s, err=%v", c.userID, msg.MessageKey, err)
+	// 新版客户端重连后自己增量拉取，不用队列
+	if c.deviceID != utils.DefaultDeviceID {
+		return
 	}
+	// 已被同设备号的新连接顶替：新连接在线时不会入队，直接转给它
+	if current := c.hub.legacyClient(c.userID); current != nil && current != c && current.Send(msg) {
+		return
+	}
+	c.hub.QueueOfflineNotification(c.userID, msg)
 }
 
 // WritePump 向客户端写入消息（泵）
@@ -193,13 +213,19 @@ func (c *Client) WritePump() {
 			// 发送消息
 			if err := c.conn.WriteMessage(websocket.TextMessage, data); err != nil {
 				logs.Error("[WebSocket] 发送消息失败: user=%d, error=%v", c.userID, err)
-				// 当前消息写失败：回退离线队列；通道里剩余的由 defer drainSend 处理
+				// 当前消息写失败：先关闭再回退离线队列；通道里剩余的由 defer drainSend 处理
+				c.Close()
 				c.requeueReliable(message)
 				return
 			}
 
 			// 统计（与 GetStats 的原子读配对，避免数据竞争）
 			atomic.AddInt64(&c.hub.stats.MessagesSent, 1)
+
+			// 移除通知已经写出，断开（见 revoke）
+			if message.Type == MessageTypeDeviceRemoved {
+				return
+			}
 
 		case <-ticker.C:
 			// 发送心跳 Ping
@@ -216,7 +242,7 @@ func (c *Client) Send(msg *WebSocketMessage) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if c.closed {
+	if c.closed || c.revoked {
 		return false
 	}
 
@@ -269,6 +295,53 @@ func (c *Client) Close() {
 		logs.Info("[WebSocket] 连接已关闭: user=%d, device=%s, duration=%v",
 			c.userID, c.deviceID, time.Since(c.connectedAt))
 	}
+}
+
+// revokeFlushWait 移除设备时，最多等 device_removed 写出多久
+const revokeFlushWait = 2 * time.Second
+
+// revoke 发出 msg（device_removed）后断开连接，返回这条连接此前是否还开着。
+// 不能直接 Send 再 Close：Close 会立刻关掉底层连接，缓冲里的通知多半写不出去。
+// 所以这里只停止收发，由 WritePump 写完通知后关闭；对端不收数据时到时强制关闭。
+func (c *Client) revoke(msg *WebSocketMessage) bool {
+	c.mu.Lock()
+	if c.closed || c.revoked {
+		c.mu.Unlock()
+		return false
+	}
+	c.revoked = true
+	queued := false
+	select {
+	case c.send <- msg:
+		queued = true
+	default:
+	}
+	c.mu.Unlock()
+
+	if queued {
+		time.AfterFunc(revokeFlushWait, c.Close)
+	} else {
+		c.Close()
+	}
+	return true
+}
+
+func (c *Client) isRevoked() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.revoked
+}
+
+// isOpen 连接是否还能收发
+func (c *Client) isOpen() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return !c.closed && !c.revoked
+}
+
+// canAccept 连接开着，并且发送队列没满（满了 Send 会丢弃）
+func (c *Client) canAccept() bool {
+	return c.isOpen() && len(c.send) < cap(c.send)
 }
 
 // IsClosed 检查连接是否已关闭

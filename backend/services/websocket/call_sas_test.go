@@ -92,11 +92,8 @@ func TestCallSASOfflineDropped(t *testing.T) {
 
 	h.handleCallSignal(callerClient, &WebSocketMessage{Type: MessageTypeCallSAS, ToUserID: callee, FromUserID: caller})
 
-	h.pendingCallsMu.Lock()
-	pending := len(h.pendingCalls)
-	h.pendingCallsMu.Unlock()
-	if pending != 0 {
-		t.Fatalf("call_sas 不应暂存, 实际暂存 %d 个", pending)
+	if ringing, answered := callCounts(h); ringing+answered != 0 {
+		t.Fatalf("call_sas 不应建通话记录, 实际 %d 个", ringing+answered)
 	}
 	if got := drainTypes(callerClient); len(got) != 0 {
 		t.Fatalf("主叫不应收到回执, 实际收到 %v", got)

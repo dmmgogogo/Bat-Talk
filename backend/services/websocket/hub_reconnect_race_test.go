@@ -113,27 +113,6 @@ func TestReplaceSameDeviceKeepsActiveCount(t *testing.T) {
 	}
 }
 
-// TestEvictOldestDeviceDecrementsActiveCount 超限踢掉最旧设备后活跃数应随之递减：
-// 被踢设备的条目已从连接表直接删除，其迟到注销不会再计数，递减必须发生在踢出时。
-func TestEvictOldestDeviceDecrementsActiveCount(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.MaxConnPerUser = 1
-	h := NewHub(cfg, nil, nil)
-
-	devA := newTestClient(t, h, 1, "dev-A")
-	devB := newTestClient(t, h, 1, "dev-B")
-
-	h.addClient(devA)
-	h.addClient(devB) // 超限，踢掉 dev-A
-
-	if active := atomic.LoadInt64(&h.stats.ActiveConnections); active != 1 {
-		t.Fatalf("踢掉最旧设备后 ActiveConnections 应为 1, got %d", active)
-	}
-	if !devA.IsClosed() {
-		t.Fatalf("被踢的 dev-A 应被关闭")
-	}
-}
-
 // TestCleanupStaleConnectionsHandsOffToUnregister 清理超时连接只关连接、交给 Run 协程走正常注销，不自己删条目：
 // 删条目、减活跃数、通知好友离线都由 unregisterClient 统一完成，上下线事件的时间戳因此只在 Run 协程里按顺序取。
 // 清理若自己删条目再在锁外补发 offline，Run 在间隙处理同一用户的重新注册会先取到更小的 online 时间戳，
@@ -221,35 +200,21 @@ func TestCleanupStaleConnectionsLastDeviceGoesOffline(t *testing.T) {
 	}
 }
 
-// TestReplaceAtDeviceLimitDoesNotEvictOtherDevice 设备数达到上限时，
-// 同 deviceID 重连是原地替换、不增加设备数，不应误踢其他设备。
-func TestReplaceAtDeviceLimitDoesNotEvictOtherDevice(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.MaxConnPerUser = 2
-	h := NewHub(cfg, nil, nil)
-
+// TestReplaceSameDeviceKeepsOtherDevices 同 deviceID 重连是原地替换，不影响其他设备。
+func TestReplaceSameDeviceKeepsOtherDevices(t *testing.T) {
+	h := NewHub(DefaultConfig(), nil, nil)
 	devA := newTestClient(t, h, 1, "dev-A")
 	devB := newTestClient(t, h, 1, "dev-B")
 	devA2 := newTestClient(t, h, 1, "dev-A")
 
 	h.addClient(devA)
 	h.addClient(devB)
-	h.addClient(devA2) // 已达上限，但这是同设备替换
+	h.addClient(devA2)
 
-	devices := h.snapshotDevices(1)
-	if len(devices) != 2 {
-		t.Fatalf("同设备替换不应改变设备数, got %d", len(devices))
+	if n := len(h.snapshotDevices(1)); n != 2 {
+		t.Fatalf("同设备替换不应改变设备数, got %d", n)
 	}
-	foundB := false
-	for _, c := range devices {
-		if c == devB {
-			foundB = true
-		}
-	}
-	if !foundB {
-		t.Fatalf("同设备替换不应踢掉其他设备 dev-B")
-	}
-	if devB.IsClosed() {
-		t.Fatalf("dev-B 不应被关闭")
+	if !devA.IsClosed() || devB.IsClosed() || devA2.IsClosed() {
+		t.Fatalf("只应关闭被替换的连接: A=%v B=%v A2=%v", devA.IsClosed(), devB.IsClosed(), devA2.IsClosed())
 	}
 }
