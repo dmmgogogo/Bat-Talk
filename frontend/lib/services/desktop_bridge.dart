@@ -64,6 +64,31 @@ class DesktopBridge {
     await _invoke('clearNotifications');
   }
 
+  /// 撤回一条通知，[id] 与 [showNotification] 的相同。还在等授权、没弹出来的也不再弹。
+  static Future<void> cancelNotification(String id) async {
+    await _invoke('cancelNotification', id);
+  }
+
+  /// Dock 图标持续跳动，直到应用被激活或 [cancelAttention]。应用在前台时不跳。
+  static Future<void> requestAttention() async {
+    await _invoke('requestAttention');
+  }
+
+  static Future<void> cancelAttention() async {
+    await _invoke('cancelAttention');
+  }
+
+  /// 通话开始、结束时调用。为 true 期间电脑不会闲置休眠；此时请求退出，原生会先发
+  /// [quitRequested]，等 [confirmQuit]，最多等 2 秒就直接退出。
+  static Future<void> setCallActive(bool active) async {
+    await _invoke('setCallActive', active);
+  }
+
+  /// 收到 [quitRequested] 并挂断后调用，应用随即退出。没有待处理的退出时不起作用。
+  static Future<void> confirmQuit() async {
+    await _invoke('confirmQuit');
+  }
+
   /// Dock 角标。0 清空，超过 99 由原生显示 99+。
   static Future<void> setBadge(int count) async {
     await _invoke('setBadge', count);
@@ -92,7 +117,10 @@ class DesktopBridge {
 
   static final _menuCommands = StreamController<String>.broadcast();
 
-  /// 应用菜单发来的命令，目前只有 `settings`。DesktopShell 订阅。
+  /// 通话中请求退出（⌘Q、关机、安装更新后重启）时，[menuCommands] 收到的命令。
+  static const quitRequested = 'quit_requested';
+
+  /// 应用菜单发来的命令 `settings`（DesktopShell 订阅），以及 [quitRequested]。
   static Stream<String> get menuCommands => _menuCommands.stream;
 
   /// 由 main.dart 的通道 handler 收到 onMenuCommand 时调用。

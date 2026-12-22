@@ -103,6 +103,11 @@ void main() {
     await DesktopBridge.clearNotifications();
     await DesktopBridge.setBadge(1);
     await DesktopBridge.revealInFinder('/tmp/a');
+    await DesktopBridge.cancelNotification('i');
+    await DesktopBridge.requestAttention();
+    await DesktopBridge.cancelAttention();
+    await DesktopBridge.setCallActive(true);
+    await DesktopBridge.confirmQuit();
     expect((await DesktopBridge.readClipboard()).isEmpty, isTrue);
     expect(await DesktopBridge.checkForUpdates(), isFalse);
   }
@@ -133,6 +138,29 @@ void main() {
       expect(calls[2].arguments, '/tmp/a');
     });
 
+    test('通话相关的方法名和参数', () async {
+      await DesktopBridge.cancelNotification('call-9');
+      await DesktopBridge.requestAttention();
+      await DesktopBridge.cancelAttention();
+      await DesktopBridge.setCallActive(true);
+      await DesktopBridge.setCallActive(false);
+      await DesktopBridge.confirmQuit();
+      expect(calls.map((c) => (c.method, c.arguments)), [
+        ('cancelNotification', 'call-9'),
+        ('requestAttention', null),
+        ('cancelAttention', null),
+        ('setCallActive', true),
+        ('setCallActive', false),
+        ('confirmQuit', null),
+      ]);
+    });
+
+    test('原生的退出请求从 menuCommands 出来', () async {
+      final next = DesktopBridge.menuCommands.first;
+      DesktopBridge.dispatchMenuCommand('quit_requested');
+      expect(await next, DesktopBridge.quitRequested);
+    });
+
     test('手机上不碰通道', () async {
       DesktopLayout.debugOverride = false;
       await callAll();
@@ -142,7 +170,7 @@ void main() {
     test('原生报错时全部不抛异常', () async {
       native = (_) => throw PlatformException(code: 'X');
       await callAll();
-      expect(calls, hasLength(6));
+      expect(calls, hasLength(11));
     });
 
     test('没有原生端时全部不抛异常', () async {
