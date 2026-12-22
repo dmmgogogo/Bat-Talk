@@ -45,6 +45,7 @@ const _gid = 77, _bob = 900, _conv = 55;
 class _Groups extends GroupService {
   List<GroupMessage> messages = [];
   final keyRequests = <int>[];
+  List<Group> list = [];
 
   @override
   Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async {
@@ -66,7 +67,7 @@ class _Groups extends GroupService {
   @override
   Future<List<Group>> getUserGroups() async {
     listLoads.add(readReports);
-    return [];
+    return list;
   }
 
   /// 每次拉群列表时已经上报过几次已读
@@ -88,6 +89,12 @@ class _Groups extends GroupService {
   @override
   Future<void> markAllGroupMessagesRead(int groupId) async => readReports++;
   int readReports = 0;
+}
+
+class _MutedGroup extends LocalGroupSetNotifier {
+  _MutedGroup() : super('muted_groups', userId: 1) {
+    state = {_gid};
+  }
 }
 
 class _NoFriends extends FriendService {
@@ -654,6 +661,60 @@ void main() {
     }));
     await settle(tester);
     expect(find.text('新消息'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('首页：没打开过的群，别人入群和新消息的推送都更新群列表的预览，不上报已读',
+      (tester) async {
+    await prepare(tester);
+    groups.list = [await groups.getGroup(_gid)];
+    final ws = WebSocketService()..resetForTest();
+    final channel = _Channel();
+    ws.channelFactory = (_) => channel;
+    addTearDown(ws.resetForTest);
+    await tester.runAsync(ws.connect);
+    final server = FakeSyncServer();
+    await show(tester, const HomeScreen(), overrides: [
+      syncCoordinatorProvider.overrideWithValue(syncWith(server)),
+      // 静音：测试环境没有播放器
+      groupMuteProvider.overrideWith((ref) => _MutedGroup()),
+    ]);
+    Finder row(String text) => find.text(text, skipOffstage: false);
+    expect(row('2 人 • 成员'), findsOneWidget);
+    final keyRequests = groups.keyRequests.length;
+
+    server.groups[_gid] = [
+      groupMsg(1, '', type: 6, notice: '{"action":"joined","name":"小红"}')
+    ];
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.groupMemberJoined,
+      'timestamp': 0,
+      'metadata': {'group_id': _gid, 'new_user_id': 5, 'is_self_added': false},
+    }));
+    await settle(tester);
+    expect(row('小红 加入了群组'), findsOneWidget);
+
+    final sealed = (await tester.runAsync(() => signal.encryptGroupMessage(
+        plaintext: '新消息', groupId: _gid, messageType: 1)))!;
+    server.groups[_gid]!.add(groupMsg(2, sealed));
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.groupMessage,
+      'timestamp': 0,
+      'metadata': {'group_id': _gid, 'message_id': 2, 'from_username': 'bob'},
+    }));
+    await settle(tester);
+    expect(row('bob: 新消息'), findsOneWidget);
+    expect((groups.readReports, groups.keyRequests.length), (0, keyRequests));
+
+    // 自己被移出：不再拉这个群
+    final calls = server.calls.length;
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.groupMemberRemoved,
+      'timestamp': 0,
+      'metadata': {'group_id': _gid, 'removed_user_id': uid},
+    }));
+    await settle(tester);
+    expect(server.calls.skip(calls).where((c) => c.startsWith('g')), isEmpty);
     await close(tester);
   });
 

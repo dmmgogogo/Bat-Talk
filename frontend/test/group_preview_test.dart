@@ -75,6 +75,7 @@ void main() {
   late _Groups groups;
   late SyncCoordinator sync;
   late ProviderContainer container;
+  late ProviderSubscription<Object?> listening;
   var signedIn = true;
 
   Future<void> login(int userId) => signal.initialize(
@@ -85,7 +86,7 @@ void main() {
       groupServiceProvider.overrideWithValue(groups),
       syncCoordinatorProvider.overrideWithValue(sync),
     ]);
-    c.listen(groupPreviewProvider, (_, __) {});
+    listening = c.listen(groupPreviewProvider, (_, __) {});
     return c;
   }
 
@@ -294,6 +295,16 @@ void main() {
     await list.refreshQuietly();
     expect(container.read(groupPreviewProvider).containsKey(_gid), isFalse);
     await expectShown('我 被 小明 邀请加入了群组', joined);
+  });
+
+  test('页面都关了之后，内存里不留明文', () async {
+    await receive(await msg(1, 'secret'));
+    final page = container.listen(groupPreviewProvider, (_, __) {});
+    await expectShown('小明: secret');
+    page.close();
+    listening.close();
+    await container.pump();
+    expect(container.exists(groupPreviewProvider), isFalse);
   });
 
   test('退出后不再更新；换账号不串', () async {
