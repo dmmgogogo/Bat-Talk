@@ -33,6 +33,7 @@ import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:bat_talk/ui/widgets/settings/settings_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1219,7 +1220,7 @@ void main() {
           await tester.tap(find.text('open'));
           await settle(tester);
           await tester.enterText(find.byType(TextFormField).first, 'G');
-          await tester.tap(find.byIcon(Icons.check));
+          await tester.tap(find.byType(SettingsPrimaryButton));
           await settle(tester);
           expect(groups.created, readOnly ? isEmpty : ['G']);
           // 建群时记下是本机建的，并留下自包待上传的标记（测试里没有登录态，传不出去）
@@ -1240,7 +1241,7 @@ void main() {
         await show(tester, const InviteFriendsScreen(groupId: 78));
         await tester.tap(find.text('Carol'));
         await tester.pump();
-        await tester.tap(find.byIcon(Icons.check));
+        await tester.tap(find.byType(SettingsPrimaryButton));
         await settle(tester);
         expect(groups.invites, isEmpty);
         expect(find.text(t.t('identity_read_only')), findsOneWidget);
@@ -1296,7 +1297,9 @@ void main() {
         for (final c in tester.widgetList<Checkbox>(find.byType(Checkbox))) {
           expect(c.value, isFalse);
         }
-        expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        expect(tester
+                .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton))
+                .onPressed,
             isNull);
         expect(find.text('不是好友 · 未验证'), findsOneWidget);
         expect(find.text('好友 · 未验证'), findsOneWidget);
@@ -1408,7 +1411,7 @@ void main() {
       await tester.tap(find.text('Carol'));
       await tester.pump();
       server.current[901] = mallory.key.base64;
-      await tester.tap(find.byIcon(Icons.check));
+      await tester.tap(find.byType(SettingsPrimaryButton));
       await settle(tester);
       expect(groups.invites, [
         [901]
@@ -1449,7 +1452,7 @@ void main() {
           await tester.tap(find.text('Carol'));
           await tester.pump();
         }
-        await tester.tap(find.byIcon(Icons.check));
+        await tester.tap(find.byType(SettingsPrimaryButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(AlertDialog), findsOneWidget);
@@ -1496,7 +1499,7 @@ void main() {
       });
     }
 
-    testWidgets('很宽的右栏：邀请和待确认成员内容居中、不超过上限；窄栏和手机不变',
+    testWidgets('很宽时邀请和待确认成员内容居中、不超过上限；窄栏两侧留 16',
         (tester) async {
       await tester.runAsync(prepare);
       await tester.runAsync(() => signal.saveGroupKey(_gid, groupKey, 1));
@@ -1507,9 +1510,9 @@ void main() {
         PendingMembersScreen(groupId: _gid),
       ]) {
         for (final (desktop, width, left, tile) in [
-          (true, 1600.0, 532.0, 536.0),
-          (true, 420.0, 12.0, 396.0),
-          (false, 1600.0, 12.0, 1576.0),
+          (true, 1600.0, 490.0, 620.0),
+          (true, 420.0, 16.0, 388.0),
+          (false, 390.0, 16.0, 358.0),
         ]) {
           DesktopLayout.debugOverride = desktop;
           await show(tester, page, width: width);
@@ -1524,12 +1527,49 @@ void main() {
       }
     });
 
+    testWidgets('邀请好友：搜索不影响已选的人；点已选的人取消；公钥变了的自动去掉', (tester) async {
+      await tester.runAsync(prepare);
+      server.current[901] = server.current[_bob]!;
+      await tester.runAsync(() => contacts.refresh(901));
+      await show(tester, const InviteFriendsScreen(groupId: 78));
+      final chip = find.byKey(const ValueKey('selected_901'));
+      VoidCallback? submit() => tester
+          .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton))
+          .onPressed;
+      expect(submit(), isNull);
+      await tester.tap(find.text('Carol'));
+      await tester.pumpAndSettle();
+      expect(chip, findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'bob');
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsOneWidget);
+      expect(chip, findsOneWidget);
+      expect(submit(), isNotNull);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(chip, findsNothing);
+      expect(submit(), isNull);
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carol'));
+      await tester.enterText(find.byType(TextField), 'bob');
+      await tester.pumpAndSettle();
+      server.current[901] = mallory.key.base64;
+      await tester.runAsync(() => contacts.refresh(901));
+      await settle(tester);
+      expect(chip, findsNothing);
+      expect(submit(), isNull);
+      await close(tester);
+    });
+
     testWidgets('邀请好友：没能分发密钥，也算主动联系过', (tester) async {
       await tester.runAsync(prepare);
       await show(tester, const InviteFriendsScreen(groupId: 78));
       await tester.tap(find.text('Carol'));
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.check));
+      await tester.tap(find.byType(SettingsPrimaryButton));
       await settle(tester);
       expect(groups.recipients, isEmpty);
       expect(contacts.hasContacted(901), isTrue);

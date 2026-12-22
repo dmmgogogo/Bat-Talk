@@ -107,7 +107,10 @@ class CallViewActions {
   });
 }
 
-const _shadow = [Shadow(color: Color(0x80000000), blurRadius: 8)];
+const _shadow = [
+  Shadow(color: Color(0x99000000), blurRadius: 2),
+  Shadow(color: Color(0x80000000), blurRadius: 10),
+];
 const _tabular = [FontFeature.tabularFigures()];
 
 /// 接通前偏紫，接通后偏蓝绿，和 Telegram 一样一眼看出接通了没有。
@@ -323,30 +326,39 @@ class _CallVideoViewState extends State<CallVideoView> {
         ),
       );
 
-  /// 画面再亮，白字也要看得清。
-  Widget _scrim({required bool top, required _Metrics metrics}) => Align(
-        alignment: top ? Alignment.topCenter : Alignment.bottomCenter,
-        child: IgnorePointer(
-          child: _fading(
-            child: Container(
-              height: (top ? metrics.headerSpace : metrics.bottomSpace) + 70,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: top ? Alignment.topCenter : Alignment.bottomCenter,
-                  end: top ? Alignment.bottomCenter : Alignment.topCenter,
-                  colors: const [
-                    Color(0x80000000),
-                    Color(0x5C000000),
-                    Color(0x24000000),
-                    Color(0x00000000),
-                  ],
-                  stops: const [0, 0.35, 0.7, 1],
-                ),
+  /// 画面再亮，白字也要看得清：文字和按钮后面一直够深，过了才淡出。
+  Widget _scrim({required bool top, required _Metrics metrics}) {
+    // 矮窗口里上下两段不能叠在一起，否则整个画面发灰
+    final fade = metrics.short ? 40.0 : 120.0;
+    final solid = top
+        ? metrics.padding.top + (metrics.short ? 104 : 142)
+        : metrics.bottomSpace;
+    final height = solid + fade;
+    return Align(
+      alignment: top ? Alignment.topCenter : Alignment.bottomCenter,
+      child: IgnorePointer(
+        child: _fading(
+          child: Container(
+            key: ValueKey(top ? 'call_scrim_top' : 'call_scrim_bottom'),
+            height: height,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+                end: top ? Alignment.bottomCenter : Alignment.topCenter,
+                colors: const [
+                  Color(0xA6000000),
+                  Color(0x94000000),
+                  Color(0x38000000),
+                  Color(0x00000000),
+                ],
+                stops: [0, solid / height, (solid + fade * 0.5) / height, 1],
               ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
   TextStyle _nameStyle(double size) => TextStyle(
         color: Colors.white,
@@ -355,19 +367,19 @@ class _CallVideoViewState extends State<CallVideoView> {
         height: 1.2,
       );
 
-  Widget _badge() => CallSecurityBadge(
+  Widget _badge({Color color = Colors.white70}) => CallSecurityBadge(
         phase: _s.security.phase,
         text: widget.text,
         style: const TextStyle(fontSize: 12),
         readyKey: 'call_e2e_encrypted',
-        readyColor: Colors.white70,
-        neutralColor: Colors.white70,
+        readyColor: color,
+        neutralColor: color,
       );
 
-  Widget _sas() => CallSasView(
+  Widget _sas({Color color = Colors.white70}) => CallSasView(
         security: _s.security,
         text: widget.text,
-        hintStyle: const TextStyle(color: Colors.white70, fontSize: 12),
+        hintStyle: TextStyle(color: color, fontSize: 12),
       );
 
   /// 画面上方：名字、时长、校验 emoji。没核对成功的警告不跟着收起。
@@ -411,12 +423,25 @@ class _CallVideoViewState extends State<CallVideoView> {
                       ]),
               ),
               const SizedBox(height: 8),
-              if (warns) ...[
-                _badge(),
-                const SizedBox(height: 4),
-                _sas(),
-              ] else
-                _fading(child: _sas()),
+              if (warns)
+                // 暗角收起后它还在，自己带底色
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xB3000000),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: IntrinsicWidth(
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      _badge(color: Colors.white),
+                      const SizedBox(height: 4),
+                      _sas(color: Colors.white),
+                    ]),
+                  ),
+                )
+              else
+                _fading(child: _sas(color: Colors.white)),
             ],
           ),
         ),
@@ -630,7 +655,7 @@ class _CallVideoViewState extends State<CallVideoView> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   decoration: BoxDecoration(
-                    color: const Color(0x59000000),
+                    color: Color(onVideo ? 0xA6000000 : 0x59000000),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Text(
@@ -801,7 +826,7 @@ class CallRoundButton extends StatelessWidget {
         (on
             ? Colors.white
             : onVideo
-                ? const Color(0x73303642)
+                ? const Color(0xB3262B35)
                 : const Color(0x38FFFFFF));
     final enabled = onTap != null;
     final circle = Material(

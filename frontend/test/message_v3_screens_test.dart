@@ -309,6 +309,52 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('群聊文件气泡和文字气泡同色，与私聊一致', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() => Hive.box(AppConfig.userBox).put('user_id', uid));
+    await tester.runAsync(() async {
+      groups.messages = [
+        for (final (i, (sender, type, body)) in [
+          (_bob, 1, '周末的安排我写好了'),
+          (_bob, 4, '{"url":"/uploads/messages/a.pdf","name":"plan.pdf","size":2048}'),
+          (uid, 1, '收到'),
+          (uid, 4, '{"url":"/uploads/messages/b.zip","name":"mine.zip","size":4096}'),
+        ].indexed)
+          GroupMessage(
+            id: i + 1,
+            groupId: _gid,
+            fromUserId: sender,
+            fromUsername: 'bob',
+            messageType: type,
+            ciphertext: await encryptGroupV3(
+                plaintext: body,
+                groupKey: groupKey,
+                groupId: _gid,
+                senderId: sender,
+                messageType: type,
+                mid: newMessageId(),
+                keyVersion: 1),
+            messageKey: 'k$i',
+            isRecalled: false,
+            sentAt: DateTime.fromMillisecondsSinceEpoch(1700000000000 + i * 1000),
+          ),
+      ];
+    });
+    await show(tester, const GroupChatScreen(groupId: _gid));
+    final meta = AppSkin.classicBlueTheme().extension<ChatBubbleMeta>()!;
+    Set<Color?> around(String text) => {
+          for (final c in tester.widgetList<Container>(find.ancestor(
+              of: find.text(text), matching: find.byType(Container))))
+            if (c.decoration case BoxDecoration(:final color)) color
+        };
+    expect(around('mine.zip'), contains(meta.sentBgColor));
+    expect(around('plan.pdf'), contains(meta.receivedBgColor));
+    expect(tester.widget<Text>(find.text('mine.zip')).style?.color,
+        meta.sentTextColor);
+    await tester.runAsync(() => Hive.box(AppConfig.userBox).delete('user_id'));
+    await close(tester);
+  });
+
   testWidgets('私聊附件：不可信的不加载，无密钥的点开才加载，字段乱写不崩，后缀看得见',
       (tester) async {
     await prepare(tester);

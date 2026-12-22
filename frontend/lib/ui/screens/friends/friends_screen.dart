@@ -24,6 +24,7 @@ import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/list_metrics.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 
 class FriendsScreen extends ConsumerStatefulWidget {
@@ -220,12 +221,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         }).toList();
 
         if (acceptedFriends.isEmpty && blockedFriends.isEmpty) {
-          return _buildEmptyState(
-            icon: Icons.people_alt_rounded,
-            message: text.t('friends_empty'),
-            subMessage: text.t('friends_empty_hint'),
-            topOffset: 96,
-          );
+          return _searchQuery.isEmpty
+              ? _buildEmptyState(
+                  icon: Icons.people_alt_rounded,
+                  message: text.t('friends_empty'),
+                  subMessage: text.t('friends_empty_hint'),
+                  actionLabel: text.t('friends_add'),
+                )
+              : _buildNoMatch(text);
         }
 
         final sonar = isSonarSkin(context);
@@ -310,12 +313,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         final filteredRequests =
             requests.where((request) => _matchesFriendQuery(request)).toList();
         if (filteredRequests.isEmpty) {
-          return _buildEmptyState(
-            icon: Icons.person_add_alt_1_rounded,
-            message: text.t('friends_requests_empty'),
-            subMessage: text.t('friends_requests_empty_hint'),
-            topOffset: 96,
-          );
+          return _searchQuery.isEmpty
+              ? _buildEmptyState(
+                  icon: Icons.person_add_alt_1_rounded,
+                  message: text.t('friends_requests_empty'),
+                  subMessage: text.t('friends_requests_empty_hint'),
+                )
+              : _buildNoMatch(text);
         }
 
         final sonar = isSonarSkin(context);
@@ -690,7 +694,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     );
     if (!desktop) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: EdgeInsets.fromLTRB(
+            listSide(context), 0, listSide(context), 12),
         child: SettingsCard(padding: const EdgeInsets.all(14), child: content),
       );
     }
@@ -713,7 +718,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         0;
     final requestCount =
         ref.watch(pendingRequestsProvider).valueOrNull?.length ?? 0;
-    final side = DesktopLayout.enabled ? 16.0 : 24.0;
+    final side = listSide(context);
+    final desktop = DesktopLayout.enabled;
     return Padding(
       padding: EdgeInsets.fromLTRB(
           side, MediaQuery.paddingOf(context).top + 10, side, 0),
@@ -733,10 +739,19 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                   ),
                 ),
               ),
-              IconButton(
-                icon: Icon(Icons.person_add, color: cs.primary),
+              // 和聊天、通话页右上角的按钮一样
+              IconButton.filled(
+                icon: Icon(Icons.person_add, size: desktop ? 16 : 20),
                 tooltip: text.t('friends_add'),
                 onPressed: () => _showAddFriendDialog(context),
+                constraints: BoxConstraints.tightFor(
+                    width: desktop ? 28 : 38, height: desktop ? 28 : 38),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  backgroundColor: cs.primary,
+                  foregroundColor: cs.onPrimary,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
             ],
           ),
@@ -823,8 +838,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
   Widget _sonarDivider() => Divider(
         height: 1,
-        thickness: DesktopLayout.enabled ? 0.5 : 1,
-        indent: DesktopLayout.enabled ? 66 : null,
+        thickness: 0.5,
+        // 从名字开始
+        indent: listSide(context) + 40 + 14,
+        endIndent: listSide(context),
         color: Theme.of(context).dividerColor,
       );
 
@@ -921,8 +938,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           onLongPress: () => _sonarFriendActionsSheet(friend, text),
           child: Padding(
             padding: DesktopLayout.enabled
-                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
-                : const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                ? EdgeInsets.symmetric(
+                    horizontal: listSide(context), vertical: 8)
+                : EdgeInsets.symmetric(
+                    horizontal: listSide(context), vertical: 14),
             child: Row(
               children: [
                 SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: friend.avatar),
@@ -974,14 +993,21 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                     ),
                   )
                 else
-                  IconButton(
-                    icon: const Icon(Icons.more_horiz, size: 20),
-                    color: cs.onSurfaceVariant,
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 36, minHeight: 36),
-                    onPressed: () => _sonarFriendActionsSheet(friend, text),
+                  // 图标贴着右边线，可点范围向外多出一点
+                  Transform.translate(
+                    offset: const Offset(8, 0),
+                    child: IconButton(
+                      icon: const Icon(Icons.more_horiz, size: 20),
+                      color: cs.onSurfaceVariant,
+                      style: IconButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        fixedSize: const Size.square(36),
+                        minimumSize: const Size.square(36),
+                        visualDensity: VisualDensity.standard,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => _sonarFriendActionsSheet(friend, text),
+                    ),
                   ),
               ],
             ),
@@ -996,7 +1022,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   Widget _sonarBlockedLabel(AppText text) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+      padding:
+          EdgeInsets.fromLTRB(listSide(context), 22, listSide(context), 10),
       child: Text(
         text.t('friends_blocked_section'),
         style: sonarMono(
@@ -1027,8 +1054,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           opacity: 0.5,
           child: Padding(
             padding: DesktopLayout.enabled
-                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
-                : const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                ? EdgeInsets.symmetric(
+                    horizontal: listSide(context), vertical: 8)
+                : EdgeInsets.symmetric(
+                    horizontal: listSide(context), vertical: 14),
             child: Row(
               children: [
                 SkinAvatar(seed: seed, label: label, size: 40, avatarUrl: friend.avatar),
@@ -1081,15 +1110,25 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     required IconData icon,
     required String message,
     String? subMessage,
-    double topOffset = 0,
+    String? actionLabel,
   }) {
-    return EmptyState(
-      icon: icon,
-      title: message,
-      subtitle: subMessage,
-      topOffset: topOffset,
+    // 窗口很矮时可以滚动
+    return SizedBox.expand(
+      child: SingleChildScrollView(
+        child: EmptyState(
+          icon: icon,
+          title: message,
+          subtitle: subMessage,
+          actionLabel: actionLabel,
+          onAction: () => _showAddFriendDialog(context),
+          topOffset: 96,
+        ),
+      ),
     );
   }
+
+  Widget _buildNoMatch(AppText text) => _buildEmptyState(
+      icon: Icons.search_rounded, message: text.t('search_no_results'));
 
   void _showAddFriendDialog(BuildContext context) => showAddFriendDialog(
       context, ref,

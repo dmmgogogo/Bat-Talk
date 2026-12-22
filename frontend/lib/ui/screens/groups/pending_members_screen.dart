@@ -10,12 +10,13 @@ import '../../../services/group_key_distributor.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../contact_key_text.dart';
-import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../theme/app_skin.dart';
-import '../../widgets/sonar/skin_avatar.dart';
 import '../security/contact_security_screen.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/settings/settings_form.dart';
+import '../../widgets/settings/settings_list.dart';
+import '../../widgets/settings/settings_people.dart';
 
 /// 待确认成员：已在服务器名单里、但还没有群密钥的人。
 ///
@@ -125,28 +126,29 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
     final text = AppText(ref.watch(appLanguageProvider));
     final members = _members;
     return Scaffold(
-      appBar: AppBar(title: Text(text.t('group_pending_title'))),
-      body: AppSkin.background(
-        child: SafeArea(
-          child: members == null
-              ? Center(
-                  child: _error == null
-                      ? const CircularProgressIndicator()
-                      : TextButton(
-                          onPressed: _load,
-                          child: Text(
-                              '${text.t('load_failed')} · ${text.t('retry')}'),
-                        ),
+      backgroundColor: SettingsColors.background(context),
+      appBar: SettingsAppBar(title: text.t('group_pending_title')),
+      body: members == null
+          ? Center(
+              child: _error == null
+                  ? const CircularProgressIndicator()
+                  : TextButton(
+                      onPressed: _load,
+                      child: Text(
+                          '${text.t('load_failed')} · ${text.t('retry')}'),
+                    ),
+            )
+          : members.isEmpty
+              ? EmptyState(
+                  icon: Icons.how_to_reg_rounded,
+                  title: text.t('group_pending_empty'),
+                  subtitle: text.t('group_pending_empty_hint'),
                 )
-              : members.isEmpty
-                  ? Center(child: Text(text.t('group_pending_empty')))
-                  : _buildList(Theme.of(context), text, members),
-        ),
-      ),
+              : _buildList(text, members),
     );
   }
 
-  Widget _buildList(ThemeData theme, AppText text, List<GroupMember> members) {
+  Widget _buildList(AppText text, List<GroupMember> members) {
     final friendIds = {
       for (final f in ref.watch(friendListProvider).valueOrNull ??
           const <Friend>[])
@@ -155,90 +157,61 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
     // 勾选之后公钥可能变了：不能分发的不算在内
     _selected.removeWhere((id) =>
         !_grant.allows(ref.watch(contactKeyStateProvider(id)).status));
-    final side = desktopSidePadding(context);
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8) + side,
-          child: Text(
-            text.t(_grant == GroupKeyGrant.anyMember
-                ? 'group_pending_hint_admin'
-                : 'group_pending_hint_member'),
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
+    return SettingsPickerLayout(
+      top: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Text(
+          text.t(_grant == GroupKeyGrant.anyMember
+              ? 'group_pending_hint_admin'
+              : 'group_pending_hint_member'),
+          style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(12) + side,
-            itemCount: members.length,
-            itemBuilder: (context, index) => _buildTile(
-                theme, text, members[index],
-                isFriend: friendIds.contains(members[index].userId)),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16) + side,
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _sending || _selected.isEmpty ? null : _send,
-              child: Text(text
-                  .t('group_pending_send')
-                  .replaceAll('{count}', '${_selected.length}')),
-            ),
-          ),
-        ),
-      ],
+      ),
+      itemCount: members.length,
+      itemBuilder: (context, index) => _buildTile(text, members[index],
+          isFriend: friendIds.contains(members[index].userId)),
+      button: SettingsPrimaryButton(
+        label: text
+            .t('group_pending_send')
+            .replaceAll('{count}', '${_selected.length}'),
+        onPressed: _sending || _selected.isEmpty ? null : _send,
+      ),
     );
   }
 
-  Widget _buildTile(ThemeData theme, AppText text, GroupMember member,
+  Widget _buildTile(AppText text, GroupMember member,
       {required bool isFriend}) {
     final id = member.userId;
     final status = ref.watch(contactKeyStateProvider(id)).status;
     final allowed = _grant.allows(status);
     final name = member.displayName;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: AppSkin.panelDecoration(context),
-      child: ListTile(
-        leading: SkinAvatar(
-          seed: '$id-$name',
-          label: name.isEmpty ? '?' : name[0].toUpperCase(),
-          size: 40,
-          avatarUrl: member.avatar,
-        ),
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
+    return SettingsPersonRow(
+      check: SettingsCheckCircle(
+        value: _selected.contains(id),
+        onChanged: allowed && !_sending
+            ? (value) => setState(() =>
+                value == true ? _selected.add(id) : _selected.remove(id))
+            : null,
+      ),
+      seed: '$id-$name',
+      name: name,
+      avatarUrl: member.avatar,
+      subtitle:
           '${text.t(isFriend ? 'group_pending_friend' : 'group_pending_not_friend')}'
           ' · ${contactKeyStatusText(status, text)}',
-          style: status == ContactKeyStatus.changed ||
-                  status == ContactKeyStatus.unreadable
-              ? TextStyle(color: theme.colorScheme.error)
-              : null,
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.shield_outlined, size: 20),
-              tooltip: text.t('safety_title'),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) =>
-                    ContactSecurityScreen(contactId: id, contactName: name),
-              )),
-            ),
-            Checkbox(
-              value: _selected.contains(id),
-              onChanged: allowed && !_sending
-                  ? (value) => setState(() => value == true
-                      ? _selected.add(id)
-                      : _selected.remove(id))
-                  : null,
-            ),
-          ],
-        ),
+      warning: status == ContactKeyStatus.changed ||
+          status == ContactKeyStatus.unreadable,
+      trailing: IconButton(
+        icon: Icon(Icons.shield_outlined,
+            size: 20, color: Theme.of(context).colorScheme.primary),
+        tooltip: text.t('safety_title'),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) =>
+              ContactSecurityScreen(contactId: id, contactName: name),
+        )),
       ),
     );
   }

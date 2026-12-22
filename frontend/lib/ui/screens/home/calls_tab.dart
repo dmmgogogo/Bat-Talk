@@ -18,6 +18,7 @@ import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/list_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../call/start_call.dart';
@@ -305,7 +306,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
   Widget _header(AppText text) {
     final cs = Theme.of(context).colorScheme;
     final desktop = DesktopLayout.enabled;
-    final side = desktop ? 16.0 : 24.0;
+    final side = listSide(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
           side, MediaQuery.paddingOf(context).top + 10, side, 6),
@@ -339,6 +340,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                     style: IconButton.styleFrom(
                       backgroundColor: cs.primary,
                       foregroundColor: cs.onPrimary,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     icon: Icon(Icons.add_call, size: desktop ? 16 : 20),
                   ),
@@ -402,9 +404,8 @@ class _CallsTabState extends ConsumerState<CallsTab> {
             : _openChat(contact),
         onLongPress: () => _showMenu(contact),
         child: Padding(
-          padding: desktop
-              ? const EdgeInsets.fromLTRB(12, 8, 6, 8)
-              : const EdgeInsets.fromLTRB(16, 10, 6, 10),
+          padding: EdgeInsets.fromLTRB(listSide(context), desktop ? 8 : 10,
+              listSide(context) - rowIconInset, desktop ? 8 : 10),
           child: Row(
             children: [
               _avatar(contact, desktop ? 42 : 48),
@@ -463,9 +464,9 @@ class _CallsTabState extends ConsumerState<CallsTab> {
               IconButton(
                 tooltip: text.t('calls_open_chat'),
                 onPressed: () => _openChat(contact),
-                visualDensity: desktop ? VisualDensity.compact : null,
+                visualDensity: rowIconDensity,
                 icon: Icon(Icons.info_outline,
-                    size: desktop ? 18 : 22, color: cs.primary),
+                    size: rowIconSize, color: cs.primary),
               ),
             ],
           ),
@@ -513,7 +514,8 @@ class _CallsTabState extends ConsumerState<CallsTab> {
         separatorBuilder: (context, _) => Divider(
           height: 1,
           thickness: 0.5,
-          indent: desktop ? 66 : 76,
+          indent: listSide(context) + (desktop ? 42 : 48) + 12,
+          endIndent: listSide(context),
           color: Theme.of(context).dividerColor,
         ),
         itemBuilder: (_, i) => _row(groups[i], text, language),
