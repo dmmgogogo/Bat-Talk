@@ -21,6 +21,7 @@ import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -36,6 +37,7 @@ import 'package:hive/hive.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
+import 'sync_test_helpers.dart';
 
 const _gid = 77, _bob = 900, _conv = 55;
 
@@ -80,6 +82,7 @@ class _NoFriends extends FriendService {
 
 class _Conversations extends ConversationsNotifier {
   _Conversations() : super(MessageService());
+  String preview = '';
 
   @override
   Future<List<Conversation>> fetchConversations() async => [
@@ -88,7 +91,7 @@ class _Conversations extends ConversationsNotifier {
           contactUserId: _bob,
           contactUsername: 'bob',
           contactDisplayName: 'Bob',
-          lastMessage: '',
+          lastMessage: preview,
           lastMessageType: 1,
           lastActiveAt: 1,
           unreadCount: 0,
@@ -154,6 +157,7 @@ void main() {
     await (await openMemoryBox(AppConfig.userBox)).put(
         'token', '${seg({'a': 1})}.${seg({'exp': 9999999999})}.signature');
     await openMemoryBox('chat_local_state');
+    await openMemoryBox('sync_state');
     await openMemoryBox('chat_msg_$_conv');
     await openMemoryBox('group_msg_$_gid');
   });
@@ -202,6 +206,8 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         groupServiceProvider.overrideWithValue(groups),
+        syncCoordinatorProvider
+            .overrideWithValue(groupSync(groups, userId: uid)),
         userIdProvider.overrideWithValue(uid),
         friendServiceProvider.overrideWithValue(_NoFriends()),
         conversationsProvider
@@ -429,25 +435,36 @@ void main() {
 
   testWidgets('群聊：任意内容都不会让气泡构建报错', (tester) async {
     await prepare(tester);
-    await tester.runAsync(() async {
-      groups.messages = [
-        for (final (i, r) in hostileRows.indexed)
-          groupMsg(
-              i + 1,
-              await encryptGroupV3(
-                  plaintext: r.$2,
-                  groupKey: groupKey,
-                  groupId: _gid,
-                  senderId: _bob,
-                  messageType: r.$1,
-                  mid: newMessageId(),
-                  keyVersion: 1),
-              type: r.$1),
-      ];
-    });
-    await show(tester, const GroupChatScreen(groupId: _gid), height: 60000);
-    await expectAllBuilt(tester);
-    await close(tester);
+    // 第一次进群只拉最近 200 条，分两批
+    for (final half in [0, 1]) {
+      await tester.runAsync(() async {
+        await Hive.box('group_msg_$_gid').clear();
+        final rows = [
+          hostileRows.first,
+          for (final (i, r) in hostileRows.indexed)
+            if (i > 0 && i < hostileRows.length - 1 && i % 2 == half) r,
+          hostileRows.last,
+        ];
+        groups.messages = [
+          for (final (i, r) in rows.indexed)
+            groupMsg(
+                half * 1000 + i + 1,
+                await encryptGroupV3(
+                    plaintext: r.$2,
+                    groupKey: groupKey,
+                    groupId: _gid,
+                    senderId: _bob,
+                    messageType: r.$1,
+                    mid: newMessageId(),
+                    keyVersion: 1),
+                type: r.$1),
+        ];
+      });
+      await show(tester, GroupChatScreen(key: ValueKey(half), groupId: _gid),
+          height: 60000);
+      await expectAllBuilt(tester);
+      await close(tester);
+    }
   });
 
   testWidgets('首页：推送的重放不改预览，类型不符不显示内容', (tester) async {
@@ -508,6 +525,105 @@ void main() {
     }))!;
     c = await push(unconfirmed, 'e');
     expect(c.lastMessage, t.t('msg_unconfirmed_key'));
+    await close(tester);
+  });
+
+  SyncCoordinator syncWith(FakeSyncServer server) => SyncCoordinator.test(
+      api: server,
+      currentAccount: () => (prefix: prefixOf(uid), userId: uid));
+
+  Message plain(int id, String text, {required int sender}) => Message(
+        id: id,
+        messageKey: 'k$id',
+        senderUserId: sender,
+        senderDeviceId: 'd',
+        encryptedContent: 'c',
+        messageType: 1,
+        isPreKeyMessage: false,
+        sentAt: id,
+        decryptedContent: text,
+      );
+
+  testWidgets('聊天页：推送被判为重放、列表里却没有这条时，补拉出来', (tester) async {
+    await prepare(tester);
+    final ws = WebSocketService()..resetForTest();
+    final channel = _Channel();
+    ws.channelFactory = (_) => channel;
+    addTearDown(ws.resetForTest);
+    await tester.runAsync(ws.connect);
+    final server = FakeSyncServer();
+    await show(
+        tester,
+        const ChatScreen(
+            conversationId: _conv, contactId: _bob, contactName: 'Bob'),
+        overrides: [
+          syncCoordinatorProvider.overrideWithValue(syncWith(server))
+        ]);
+    // 会话列表预览先登记过这条，聊天页还没有
+    final content = (await tester.runAsync(() async {
+      final content = await encryptPrivateV3(
+          plaintext: '新消息',
+          sessionKey: await bob.sessionWith(me.key),
+          senderId: _bob,
+          recipientId: uid,
+          messageType: 1,
+          mid: newMessageId(),
+          senderFingerprint: bob.fp,
+          recipientFingerprint: me.fp);
+      await signal.decryptMessage(
+          encryptedContent: content,
+          contactUserId: _bob,
+          senderUserId: _bob,
+          messageType: 1,
+          messageId: 3,
+          messageKey: null);
+      return content;
+    }))!;
+    server.private[_conv] = [plain(3, '新消息', sender: _bob)];
+    expect(find.text('新消息'), findsNothing);
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.message,
+      'from_user_id': _bob,
+      'ciphertext': content,
+      'message_key': 'k3',
+      'chat_message_type': 1,
+      'timestamp': 5,
+    }));
+    await settle(tester);
+    expect(find.text('新消息'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('首页：自己在另一台设备发的，拉消息、更新预览，不响提示音不加未读',
+      (tester) async {
+    await prepare(tester);
+    final ws = WebSocketService()..resetForTest();
+    final channel = _Channel();
+    ws.channelFactory = (_) => channel;
+    addTearDown(ws.resetForTest);
+    await tester.runAsync(ws.connect);
+    final server = FakeSyncServer();
+    await show(tester, const HomeScreen(), overrides: [
+      syncCoordinatorProvider.overrideWithValue(syncWith(server))
+    ]);
+    // 挂载前就连上了，也要补拉一遍
+    expect(server.calls, ['events init', 'p$_conv latest=100']);
+
+    server.private[_conv] = [plain(1, '电脑发的', sender: uid)];
+    conversations.preview = '电脑发的';
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.selfSync,
+      'timestamp': 0,
+      'metadata': {'kind': 'private', 'conversation_id': _conv, 'message_id': 1},
+    }));
+    await settle(tester);
+    // 测试环境没有播放器，响提示音会抛异常
+    expect(tester.takeException(), isNull);
+    final c = conversations.state.value!.single;
+    expect((c.lastMessage, c.unreadCount), ('电脑发的', 0));
+    final cached = await tester
+        .runAsync(() => MessageCacheService().getChatMessages(_conv));
+    expect(cached!.single['message_id'], 1);
     await close(tester);
   });
 

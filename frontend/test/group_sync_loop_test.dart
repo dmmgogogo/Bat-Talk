@@ -6,8 +6,12 @@ import 'package:hive/hive.dart';
 
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/providers/group_provider.dart';
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
+import 'package:bat_talk/services/sync/sync_state_store.dart';
+
+import 'sync_test_helpers.dart';
 
 /// 模拟修复后后端语义的假服务：id 升序、id > after_message_id、每批最多 limit 条。
 class FakeGroupService extends GroupService {
@@ -73,6 +77,13 @@ Future<void> pumpUntil(bool Function() cond,
   }
 }
 
+/// 这个群已经初始化过，游标是 [cursor]
+Future<void> initialized(int groupId, int cursor) async {
+  final state = await HiveSyncState.open((prefix: 'dev_u42_', userId: 42));
+  await state.initialize('ev', 0);
+  await state.initialize('gc_$groupId', cursor);
+}
+
 void main() {
   setUpAll(() async {
     final dir = await Directory.systemTemp.createTemp('bat_talk_hive_test');
@@ -83,10 +94,14 @@ void main() {
     const gid = 901;
     // 本地缓存只有 id=1，服务器新增 id=2..121（120 条 > 单批 50）
     await MessageCacheService().saveGroupMessages(gid, [msg(1, gid).toJson()]);
+    await initialized(gid, 1);
     final fake = FakeGroupService([for (var i = 2; i <= 121; i++) msg(i, gid)]);
 
     final container = ProviderContainer(
-      overrides: [groupServiceProvider.overrideWithValue(fake)],
+      overrides: [
+        groupServiceProvider.overrideWithValue(fake),
+        syncCoordinatorProvider.overrideWithValue(groupSync(fake)),
+      ],
     );
     addTearDown(container.dispose);
     final sub = container.listen(groupMessagesProvider(gid), (_, __) {});
@@ -116,12 +131,16 @@ void main() {
       msg(2, gid).toJson(),
       sysNotice(-100, gid).toJson(),
     ]);
+    await initialized(gid, 2);
     // 服务器：新消息 id=3 + 服务端系统通知 id=4（群里最后一条是系统通知的常见场景）
-    final fake = FakeGroupService([msg(3, gid), sysNotice(4, gid)]);
+    final fake = FakeGroupService([msg(2, gid), msg(3, gid), sysNotice(4, gid)]);
 
     Future<void> openOnce() async {
       final container = ProviderContainer(
-        overrides: [groupServiceProvider.overrideWithValue(fake)],
+        overrides: [
+        groupServiceProvider.overrideWithValue(fake),
+        syncCoordinatorProvider.overrideWithValue(groupSync(fake)),
+      ],
       );
       final sub = container.listen(groupMessagesProvider(gid), (_, __) {});
       await pumpUntil(() {
@@ -145,17 +164,21 @@ void main() {
     expect(localCopies, 1, reason: '本地占位通知应保留恰好 1 次');
   });
 
-  test('增量同步游标应取本地最大 id，而非 sentAt 最新一条的 id', () async {
+  test('增量同步用保存的游标，不看本地有哪些消息', () async {
     const gid = 902;
-    // 本地缓存乱序场景：id=5 的 sentAt 反而比 id=7 新
+    // 本地最大 id 是 7（例如自己刚发的），游标只到 5：中间的 6 还没拉到
+    await initialized(gid, 5);
     await MessageCacheService().saveGroupMessages(gid, [
       msg(5, gid, sentAtSec: 1700000100).toJson(),
       msg(7, gid, sentAtSec: 1700000000).toJson(),
     ]);
-    final fake = FakeGroupService([msg(8, gid), msg(9, gid)]);
+    final fake = FakeGroupService([msg(5, gid), msg(6, gid), msg(7, gid)]);
 
     final container = ProviderContainer(
-      overrides: [groupServiceProvider.overrideWithValue(fake)],
+      overrides: [
+        groupServiceProvider.overrideWithValue(fake),
+        syncCoordinatorProvider.overrideWithValue(groupSync(fake)),
+      ],
     );
     addTearDown(container.dispose);
     final sub = container.listen(groupMessagesProvider(gid), (_, __) {});
@@ -164,7 +187,6 @@ void main() {
     await pumpUntil(() => fake.afterMessageIdCalls.isNotEmpty);
 
     expect(fake.afterMessageIdCalls, isNotEmpty, reason: '应触发增量同步');
-    expect(fake.afterMessageIdCalls.first, 7,
-        reason: '游标应为本地最大 id=7；用 sentAt 最新一条的 id=5 会导致漏拉/重拉');
+    expect(fake.afterMessageIdCalls.first, 5, reason: '用本地最大 id=7 会永久漏掉 6');
   });
 }

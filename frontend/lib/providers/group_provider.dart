@@ -5,7 +5,12 @@ import '../models/group_model.dart';
 import '../services/auth_service.dart';
 import '../services/group_service.dart';
 import '../services/message_cache_service.dart';
+import '../services/message_id_ledger.dart';
 import '../services/signal_protocol_service.dart';
+import '../services/sync/message_rules.dart';
+import '../services/sync/sync_coordinator.dart';
+import '../services/sync/sync_models.dart';
+import 'message_provider.dart' show syncCoordinatorProvider;
 
 // GroupService 实例
 final groupServiceProvider = Provider((ref) => GroupService());
@@ -18,14 +23,41 @@ final groupUnreadProvider = StateNotifierProvider<GroupUnreadNotifier, Map<int, 
 class GroupUnreadNotifier extends StateNotifier<Map<int, int>> {
   GroupUnreadNotifier() : super({});
 
+  /// 推来的未读消息 id：另一台设备读过之后按 id 扣，同一条推送也只算一次。
+  final _ids = <int, Set<int>>{};
+
+  void _removeWhere(int groupId, bool Function(int id) test) {
+    final ids = _ids[groupId];
+    if (ids == null) return;
+    final before = ids.length;
+    ids.removeWhere(test);
+    final removed = before - ids.length;
+    if (removed == 0) return;
+    final left = (state[groupId] ?? 0) - removed;
+    state = {...state, groupId: left < 0 ? 0 : left};
+  }
+
+  /// 群消息在另一台设备上读过了
+  void markRead(int groupId, {int? upToId, int? messageId}) => _removeWhere(
+      groupId, (id) => id == messageId || (upToId != null && id <= upToId));
+
+  Map<int, Set<int>> snapshot() =>
+      {for (final e in _ids.entries) e.key: {...e.value}};
+
+  /// [counted] 里的已经算在刚拉回来的群列表未读数里，不能再加一次
+  void absorb(Map<int, Set<int>> counted) => counted
+      .forEach((groupId, ids) => _removeWhere(groupId, ids.contains));
+
   /// 增加某群组未读数
-  void increment(int groupId) {
+  void increment(int groupId, {int messageId = 0}) {
+    if (messageId > 0 && !(_ids[groupId] ??= {}).add(messageId)) return;
     final current = state[groupId] ?? 0;
     state = {...state, groupId: current + 1};
   }
 
   /// 清除某群组未读数
   void clear(int groupId) {
+    _ids.remove(groupId);
     if (state.containsKey(groupId)) {
       state = {...state, groupId: 0};
     }
@@ -142,13 +174,18 @@ class LocalGroupSetNotifier extends StateNotifier<Set<int>> {
 
 // 群组列表 Provider
 final groupListProvider = StateNotifierProvider.autoDispose<GroupListNotifier, AsyncValue<List<Group>>>((ref) {
-  return GroupListNotifier(ref.watch(groupServiceProvider));
+  return GroupListNotifier(ref.watch(groupServiceProvider),
+      unread: ref.watch(groupUnreadProvider.notifier));
 });
 
 class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
   final GroupService _groupService;
 
-  GroupListNotifier(this._groupService) : super(const AsyncValue.loading()) {
+  final GroupUnreadNotifier? _unread;
+
+  GroupListNotifier(this._groupService, {GroupUnreadNotifier? unread})
+      : _unread = unread,
+        super(const AsyncValue.loading()) {
     loadGroups();
   }
 
@@ -156,10 +193,27 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
   Future<void> loadGroups() async {
     state = const AsyncValue.loading();
     try {
-      final groups = await _groupService.getUserGroups();
-      state = AsyncValue.data(groups);
+      await _fetch();
     } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
+      if (mounted) state = AsyncValue.error(e, stack);
+    }
+  }
+
+  Future<void> _fetch() async {
+    final counted = _unread?.snapshot();
+    final groups = await _groupService.getUserGroups();
+    if (!mounted) return;
+    state = AsyncValue.data(groups);
+    if (counted != null) _unread?.absorb(counted);
+  }
+
+  /// 刷新但不显示加载状态（同步时用）。失败时保留原来的列表并抛异常。
+  Future<void> refreshQuietly() async {
+    try {
+      await _fetch();
+    } catch (e, stack) {
+      if (mounted && state is! AsyncData) state = AsyncValue.error(e, stack);
+      rethrow;
     }
   }
 
@@ -268,6 +322,7 @@ final groupMessagesProvider = StateNotifierProvider.autoDispose.family<GroupMess
       onSent: () => ref
           .read(groupActivityProvider.notifier)
           .touch(groupId, DateTime.now()),
+      sync: ref.watch(syncCoordinatorProvider),
     );
   },
 );
@@ -276,7 +331,14 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
   final GroupService _groupService;
   final int groupId;
   final _cache = MessageCacheService();
-  bool _syncing = false;
+  final SyncCoordinator _sync;
+  static const _rules = GroupMessageRules();
+
+  /// 打开期间这个群的列表归本类管，同步的结果都经过它。
+  late final LiveMessages<GroupMessage> _live = LiveMessages(
+    current: () => _currentMessages,
+    replace: _replaceFromSync,
+  );
 
   /// 「清除历史记录」的锚点：服务端 id 不超过它的消息在本机不再显示，只影响自己（参照 Telegram）。
   /// 和置顶/归档等本机状态一样放 chat_local_state，键带用户 id，同一台设备换账号不串；
@@ -291,11 +353,20 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
   final void Function()? _onSent;
 
   GroupMessagesNotifier(this._groupService, this.groupId,
-      {int? Function()? currentUserId, void Function()? onSent})
+      {int? Function()? currentUserId,
+      void Function()? onSent,
+      SyncCoordinator? sync})
       : _onSent = onSent,
+        _sync = sync ?? SyncCoordinator(),
         _currentUserId = currentUserId ?? (() => AuthService().getCurrentUserId()),
         super(const AsyncValue.loading()) {
     _loadWithCache();
+  }
+
+  @override
+  void dispose() {
+    _sync.detach(_live);
+    super.dispose();
   }
 
   String? get _clearedKey {
@@ -315,11 +386,12 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     return s is AsyncData<List<GroupMessage>> ? s.value : const [];
   }
 
-  /// 本地最大服务端 id；本地占位通知是负 id，不参与。
+  /// 最大服务端 id，只用来定清除历史的锚点，不能当同步游标；本地占位通知是负 id，不参与。
   static int _maxServerId(Iterable<GroupMessage> messages) {
     var maxId = 0;
     for (final m in messages) {
-      if (m.id > maxId) maxId = m.id;
+      final id = serverMessageId(m.id) ?? 0;
+      if (id > maxId) maxId = id;
     }
     return maxId;
   }
@@ -373,116 +445,49 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       debugPrint('读取群聊清除记录失败: $e');
     }
     try {
-      final cached = await _cache.getGroupMessages(groupId);
-      if (cached.isNotEmpty) {
-        final messages =
-            _visible(cached.map((j) => GroupMessage.fromJson(j)).toList());
-        messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
-        state = AsyncValue.data(messages);
-        _syncNewMessages();
-      } else if (_clearedBefore > 0) {
-        // 清过历史、本地又没有缓存：只补锚点之后的新消息，别整页拉回来再全部滤掉（也免得闪 loading）
-        state = const AsyncValue.data([]);
-        _syncNewMessages();
-      } else {
-        await _fullLoad();
-      }
+      await _cache.loadGroup(groupId, (cached) {
+        if (!mounted) return;
+        // 清过历史、本地又没有缓存时直接显示空列表，免得闪 loading
+        if (cached.isNotEmpty || _clearedBefore > 0) {
+          state = AsyncValue.data(_visible(
+              _rules.merge(const [], cached.map(GroupMessage.fromJson))));
+        }
+        _sync.attachGroup(groupId, _live);
+      });
     } catch (e) {
       debugPrint('读取群聊缓存异常: $e');
-      try {
-        await _fullLoad();
-      } catch (e2, s2) {
-        state = AsyncValue.error(e2, s2);
-      }
+      if (!mounted) return;
+      _sync.attachGroup(groupId, _live);
     }
+    await loadMessages();
   }
 
-  Future<void> _fullLoad() async {
-    state = const AsyncValue.loading();
-    final messages = _visible(await _groupService.getGroupMessages(
-      groupId: groupId,
-      limit: 20,
-    ));
-    state = AsyncValue.data(messages);
-    _persistToCache(messages);
-  }
+  /// 只拉增量，不对账（自己发送之后用）。
+  Future<void> syncNewMessages() => _syncMessages(reconcile: false);
 
-  /// 公开的增量同步入口：断线重连成功后补拉断线期间漏掉的群消息。
-  /// 私有实现 [_syncNewMessages] 保持不变。
-  Future<void> syncNewMessages() => _syncNewMessages();
-
-  Future<void> _syncNewMessages() async {
-    if (_syncing) return;
-    _syncing = true;
+  /// 增量同步。已有列表时失败只记日志，列表不变。
+  Future<void> _syncMessages({required bool reconcile}) async {
+    if (!mounted) return;
+    if (state is AsyncError) state = const AsyncValue.loading();
     try {
-      final current = state;
-      if (current is! AsyncData<List<GroupMessage>>) return;
-      final existing = current.value;
-      // 游标必须用本地最大服务端 id：列表按 sentAt 排序，首条的 id 不一定最大。
-      // 服务端系统通知与普通消息共用同一自增 id，也参与游标；
-      // 本地占位通知（负 id，见 _insertSystemNotice）无服务端 id，不参与。
-      // 清除过历史时从锚点起算：清空后本地没有消息，也只补拉锚点之后的新消息
-      var cursor = _maxServerId(existing);
-      if (_clearedBefore > cursor) cursor = _clearedBefore;
-      if (cursor == 0) {
-        // 本地只有占位通知、没有任何服务端消息可作游标：刚建群并邀请成员后发第一条消息就是这样。
-        // 直接用服务端最新一页替换（占位通知在服务端都有对应的正式通知），
-        // 否则这条消息永远同步不下来，发送方自己看不到。
-        final latest = await _groupService.getGroupMessages(
-          groupId: groupId,
-          limit: 20,
-        );
-        if (latest.isNotEmpty && mounted) {
-          state = AsyncValue.data(latest);
-          _persistToCache(latest);
-        }
-        return;
-      }
-      const batchLimit = 50;
-      const maxBatches = 20; // 单次同步最多补 1000 条，剩余的下次同步继续
-      final newMessages = <GroupMessage>[];
-      // 拉满一批说明可能还有更多，继续续拉，否则断线期间新增 > 单批上限时会漏中间段
-      for (var i = 0; i < maxBatches; i++) {
-        if (!mounted) return;
-        final batch = await _groupService.getGroupMessages(
-          groupId: groupId,
-          limit: batchLimit,
-          afterMessageId: cursor,
-        );
-        if (batch.isEmpty) break;
-        newMessages.addAll(batch);
-        for (final m in batch) {
-          if (m.id > cursor) cursor = m.id;
-        }
-        if (batch.length < batchLimit) break;
-      }
-      if (newMessages.isNotEmpty && mounted) {
-        final liveState = state;
-        final liveList = liveState is AsyncData<List<GroupMessage>>
-            ? liveState.value
-            : existing;
-        final merged = [...newMessages, ...liveList];
-        final seen = <int>{};
-        // 过一遍锚点：同步途中用户清除了历史时，这批里锚点之前的消息不能写回去
-        final deduped = _visible(merged).where((m) {
-          // 本地占位系统通知（负 id）无服务端 id，直接保留；
-          // 服务端系统通知有真实 id，与普通消息一样按 id 去重，避免每次同步重复累积
-          if (m.isSystemNotice && m.id <= 0) return true;
-          return seen.add(m.id);
-        }).toList();
-        // sentAt 为秒级精度，同秒消息以 id 作次级排序键保证顺序稳定
-        deduped.sort((a, b) {
-          final bySentAt = b.sentAt.compareTo(a.sentAt);
-          return bySentAt != 0 ? bySentAt : b.id.compareTo(a.id);
-        });
-        state = AsyncValue.data(deduped);
-        _persistToCache(deduped);
-      }
-    } catch (e) {
+      await _sync.syncGroup(groupId, reconcile: reconcile);
+      if (mounted && state is! AsyncData) state = const AsyncValue.data([]);
+    } on SyncUnavailableException {
+      // 身份只读或待授权：只看本机历史
+      if (mounted && state is! AsyncData) state = const AsyncValue.data([]);
+    } catch (e, stack) {
       debugPrint('增量同步群聊消息失败: $e');
-    } finally {
-      _syncing = false;
+      if (mounted && state is! AsyncData) state = AsyncValue.error(e, stack);
     }
+  }
+
+  /// 写盘失败要抛出去，同步才不会推进游标。
+  Future<void> _replaceFromSync(List<GroupMessage> messages) {
+    // 过一遍锚点：同步途中用户清除了历史时，这批里锚点之前的消息不能写回去
+    final visible = _visible(messages);
+    state = AsyncValue.data(visible);
+    return _cache.updateGroupMessages(
+        groupId, (_) => [for (final m in visible) m.toJson()]);
   }
 
   void _persistToCache(List<GroupMessage> messages) {
@@ -490,29 +495,8 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     _cache.saveGroupMessages(groupId, jsonList);
   }
 
-  /// 加载消息列表
-  Future<void> loadMessages({int offset = 0}) async {
-    if (offset == 0) {
-      await _loadWithCache();
-      return;
-    }
-
-    try {
-      final messages = _visible(await _groupService.getGroupMessages(
-        groupId: groupId,
-        limit: 20,
-        offset: offset,
-      ));
-
-      state.whenData((currentMessages) {
-        final merged = [...currentMessages, ...messages];
-        state = AsyncValue.data(merged);
-        _persistToCache(merged);
-      });
-    } catch (e, stack) {
-      state = AsyncValue.error(e, stack);
-    }
-  }
+  /// 增量同步并对账。
+  Future<void> loadMessages() => _syncMessages(reconcile: true);
 
   /// 发送消息。发送失败才抛异常；服务端收下之后的刷新失败只记日志，
   /// 否则调用方会提示「发送失败」，用户重发就成了重复消息。
@@ -534,7 +518,7 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
 
     try {
       if (state is AsyncData<List<GroupMessage>>) {
-        await _syncNewMessages();
+        await syncNewMessages();
       } else {
         await loadMessages();
       }
@@ -551,7 +535,16 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
         groupId: groupId,
         messageId: messageId,
       );
-      await loadMessages();
+      if (!mounted) return;
+      state.whenData((messages) {
+        final kept = [
+          for (final m in messages)
+            if (m.id != messageId) m
+        ];
+        state = AsyncValue.data(kept);
+        _persistToCache(kept);
+      });
+      _sync.requestEvents();
     } catch (e) {
       rethrow;
     }
@@ -574,13 +567,11 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     // 清除历史之前的消息（例如离线队列回放）不再显示
     if (message.id > 0 && message.id <= _clearedBefore) return;
     state.whenData((currentMessages) {
-      final exists = currentMessages.any((m) => m.messageKey == message.messageKey);
+      final exists = currentMessages.any((m) =>
+          m.messageKey == message.messageKey ||
+          (message.id > 0 && m.id == message.id));
       if (!exists) {
-        final updated = [...currentMessages, message];
-        updated.sort((a, b) {
-          final bySentAt = b.sentAt.compareTo(a.sentAt);
-          return bySentAt != 0 ? bySentAt : b.id.compareTo(a.id);
-        });
+        final updated = _rules.merge(currentMessages, [message]);
         state = AsyncValue.data(updated);
         _persistToCache(updated);
       }

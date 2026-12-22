@@ -8,9 +8,15 @@ import '../services/message_cache_service.dart';
 import '../services/message_id_ledger.dart';
 import '../services/message_service.dart';
 import '../services/signal_protocol_service.dart';
+import '../services/sync/message_rules.dart';
+import '../services/sync/sync_coordinator.dart';
+import '../services/sync/sync_models.dart';
 
 /// 消息服务 Provider
 final messageServiceProvider = Provider((ref) => MessageService());
+
+/// 消息同步
+final syncCoordinatorProvider = Provider((ref) => SyncCoordinator());
 
 /// 会话列表 Provider
 final conversationsProvider = StateNotifierProvider.autoDispose<ConversationsNotifier,
@@ -58,6 +64,29 @@ class ConversationsNotifier
     await loadConversations();
   }
 
+  /// 本机改过列表的次数，和正在上报的已读：刷新拿到的可能是它们之前的旧数据。
+  int _localChanges = 0;
+  Future<void> _marking = Future.value();
+
+  /// 刷新但不显示加载状态（同步时用）。失败时保留原来的列表并抛异常。
+  Future<void> refreshQuietly() async {
+    for (var i = 0; i < 3; i++) {
+      await _marking;
+      final changes = _localChanges;
+      final List<Conversation> conversations;
+      try {
+        conversations = await fetchConversations();
+      } catch (e, stack) {
+        if (mounted && state is! AsyncData) state = AsyncValue.error(e, stack);
+        rethrow;
+      }
+      if (!mounted) return;
+      if (changes != _localChanges && i < 2) continue;
+      state = AsyncValue.data(conversations);
+      return;
+    }
+  }
+
   /// 收到新消息时更新会话列表（本地更新，不请求服务器）。
   /// [countUnread] 为 false 时只更新最后消息和排序：用户正停在这个会话里，消息当场就读了。
   void onNewMessage({
@@ -68,6 +97,7 @@ class ConversationsNotifier
   }) {
     final currentState = state;
     if (currentState is! AsyncData<List<Conversation>>) return;
+    _localChanges++;
 
     final conversations = [...currentState.value];
     final index = conversations.indexWhere(
@@ -98,6 +128,7 @@ class ConversationsNotifier
   bool clearUnread(int contactUserId) {
     final currentState = state;
     if (currentState is! AsyncData<List<Conversation>>) return false;
+    _localChanges++;
 
     int? conversationId;
     final conversations = currentState.value.map((c) {
@@ -112,7 +143,7 @@ class ConversationsNotifier
 
     // 通知后端标记该会话所有消息为已读
     if (conversationId != null && !SignalProtocolService().identityReadOnly) {
-      _messageService.markConversationRead(conversationId!);
+      _marking = _messageService.markConversationRead(conversationId!);
     }
     return conversationId != null;
   }
@@ -140,7 +171,8 @@ class ChatKey {
 final messagesProvider = StateNotifierProvider.autoDispose.family<MessagesNotifier,
     AsyncValue<List<Message>>, ChatKey>((ref, key) {
   return MessagesNotifier(
-      ref.watch(messageServiceProvider), key.conversationId, key.contactUserId);
+      ref.watch(messageServiceProvider), key.conversationId, key.contactUserId,
+      sync: ref.watch(syncCoordinatorProvider));
 });
 
 class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
@@ -148,15 +180,21 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   final int conversationId;
   final int contactUserId;
   final _cache = MessageCacheService();
-  bool _syncing = false;
+  final SyncCoordinator _sync;
+  static const _rules = PrivateMessageRules();
 
-  /// 同步进行中收到「对话被清空」时先记下，等这次同步结束再整份重拉，否则这次通知就丢了
-  bool _reloadPending = false;
+  /// 打开期间这个会话的列表归本类管，同步的结果都经过它。
+  late final LiveMessages<Message> _live = LiveMessages(
+    current: () => state.valueOrNull ?? const [],
+    replace: _replaceFromSync,
+  );
 
   late final StreamSubscription<int> _keyChanges;
 
-  MessagesNotifier(this._messageService, this.conversationId, this.contactUserId)
-      : super(const AsyncValue.loading()) {
+  MessagesNotifier(this._messageService, this.conversationId, this.contactUserId,
+      {SyncCoordinator? sync})
+      : _sync = sync ?? SyncCoordinator(),
+        super(const AsyncValue.loading()) {
     // 公钥记录变化后（例如用户确认了新密钥），原来解不开的消息可能能解开了
     _keyChanges = _messageService.contactKeyChanges
         .where((id) => id == contactUserId)
@@ -167,6 +205,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   @override
   void dispose() {
     _keyChanges.cancel();
+    _sync.detach(_live);
     super.dispose();
   }
 
@@ -237,115 +276,21 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
 
   Future<void> _loadWithCache() async {
     try {
-      final cached = await _cache.getChatMessages(conversationId);
-      if (cached.isNotEmpty) {
-        final messages = MessageService.dedupe(
-            [for (final j in cached) Message.fromJson(j)]);
-        messages.sort((a, b) => b.sentAt.compareTo(a.sentAt));
-        state = AsyncValue.data(messages);
-        await _retryUndecrypted();
+      await _cache.loadChat(conversationId, (cached) {
         if (!mounted) return;
-        _syncNewMessages();
-      } else {
-        await _fullLoad();
-      }
+        if (cached.isNotEmpty) {
+          state = AsyncValue.data(
+              _rules.merge(const [], cached.map(Message.fromJson)));
+        }
+        _sync.attachPrivate(conversationId, contactUserId, _live);
+      });
     } catch (e) {
       debugPrint('读取私聊缓存异常: $e');
-      try {
-        await _fullLoad();
-      } catch (e2, s2) {
-        state = AsyncValue.error(e2, s2);
-      }
+      if (!mounted) return;
+      _sync.attachPrivate(conversationId, contactUserId, _live);
     }
-  }
-
-  Future<void> _fullLoad() async {
-    state = const AsyncValue.loading();
-    final messages = await _messageService.getMessages(
-      conversationId: conversationId,
-      contactUserId: contactUserId,
-    );
-    state = AsyncValue.data(messages);
-    _persistToCache(messages);
-  }
-
-  Future<void> _syncNewMessages() async {
-    if (_syncing) return;
-    _syncing = true;
-    try {
-      final current = state;
-      if (current is! AsyncData<List<Message>>) return;
-      final existing = current.value;
-      // 取服务端真实 ID（跳过 WebSocket 临时 ID > 1e12）
-      int? latestId;
-      for (final m in existing) {
-        if (m.id < 1000000000000) {
-          latestId = m.id;
-          break;
-        }
-      }
-      final newMessages = await _messageService.getMessages(
-        conversationId: conversationId,
-        contactUserId: contactUserId,
-        afterMessageId: latestId,
-        limit: 50,
-      );
-      if (newMessages.isNotEmpty && mounted) {
-        final liveState = state;
-        final liveList = liveState is AsyncData<List<Message>>
-            ? liveState.value
-            : existing;
-        final merged = [...newMessages, ...liveList];
-        final seen = <String>{};
-        final deduped = MessageService.dedupe(merged.where((m) {
-          final key = m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
-          return seen.add(key);
-        }).toList());
-        deduped.sort((a, b) => b.sentAt.compareTo(a.sentAt));
-        state = AsyncValue.data(deduped);
-        _persistToCache(deduped);
-      }
-      await _refreshReadState();
-    } catch (e) {
-      debugPrint('增量同步私聊消息失败: $e');
-    } finally {
-      _syncing = false;
-      _runPendingReload();
-    }
-  }
-
-  void _runPendingReload() {
-    if (!_reloadPending || !mounted) return;
-    _reloadPending = false;
-    reloadFromServer();
-  }
-
-  bool _isUnreadMine(Message m) =>
-      m.senderUserId != contactUserId && m.readAt == null;
-
-  /// 增量同步只拉新消息，缓存里已有消息的已读状态不会变；
-  /// 对方在我不在线时读过的消息，靠这里拿服务器最近一页的已读时间补上双勾。
-  Future<void> _refreshReadState() async {
-    final current = state;
-    if (current is! AsyncData<List<Message>>) return;
-    if (!current.value.any(_isUnreadMine)) return;
-    final readTimes =
-        await _messageService.getReadTimes(conversationId: conversationId);
-    if (readTimes.isEmpty || !mounted) return;
-    final live = state;
-    if (live is! AsyncData<List<Message>>) return;
-    var changed = false;
-    final updated = live.value.map((m) {
-      if (!_isUnreadMine(m)) return m;
-      final key = m.messageKey.isNotEmpty ? m.messageKey : 'id_${m.id}';
-      final readAt = readTimes[key];
-      if (readAt == null) return m;
-      changed = true;
-      return m.copyWith(readAt: readAt);
-    }).toList();
-    if (!changed) return;
-    state = AsyncValue.data(updated);
-    _persistToCache(updated);
+    await _retryUndecrypted();
+    await loadMessages();
   }
 
   /// 收到对方的已读回执：把我发出、尚未已读、且服务端 ID 不大于 [maxReadId] 的消息标为已读。
@@ -364,67 +309,71 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
     _persistToCache(updated);
   }
 
+  bool _isUnreadMine(Message m) =>
+      m.senderUserId != contactUserId && m.readAt == null;
+
+  /// 写盘失败要抛出去，同步才不会推进游标。
+  Future<void> _replaceFromSync(List<Message> messages) {
+    state = AsyncValue.data(messages);
+    return _cache.updateChatMessages(
+        conversationId, (_) => [for (final m in messages) m.toJson()]);
+  }
+
+  /// 列表里有没有这条消息。推送被判为重放、列表里却没有时要补拉。
+  bool contains({required String messageKey, int? messageId}) =>
+      (state.valueOrNull ?? const []).any((m) =>
+          (messageKey.isNotEmpty && m.messageKey == messageKey) ||
+          (messageId != null && m.id == messageId));
+
   void _persistToCache(List<Message> messages) {
     final jsonList = messages.map((m) => m.toJson()).toList();
     _cache.saveChatMessages(conversationId, jsonList);
   }
 
+  /// 增量同步并对账。已有列表时失败只记日志，列表不变。
   Future<void> loadMessages() async {
-    await _loadWithCache();
-  }
-
-  /// 整份重拉并覆盖本地缓存（对方批量删除消息后用）。
-  /// 增量同步只往列表里加消息，不重拉的话已删除的消息会一直留在本地。
-  /// 先拉再覆盖：网络失败时保留原有列表与缓存。
-  Future<void> reloadFromServer() async {
-    if (_syncing) {
-      _reloadPending = true;
-      return;
-    }
-    _syncing = true;
+    if (!mounted) return;
+    if (state is AsyncError) state = const AsyncValue.loading();
     try {
-      final current = state;
-      final loaded =
-          current is AsyncData<List<Message>> ? current.value.length : 0;
-      final messages = await _messageService.getMessages(
-        conversationId: conversationId,
-        contactUserId: contactUserId,
-        limit: loaded.clamp(20, 200),
-      );
-      if (!mounted) return;
-      state = AsyncValue.data(messages);
-      // saveChatMessages 是整体替换，等于把已删除的消息一并清掉，
-      // 不必先 clear 再写（那样网络失败就会连本地记录一起丢）。
-      _persistToCache(messages);
-    } catch (e) {
-      // 拉取失败时保留原有列表和缓存，不把用户已有的消息也清空。
-      debugPrint('重拉私聊消息失败: $e');
-    } finally {
-      _syncing = false;
-      _runPendingReload();
+      await _sync.syncPrivate(conversationId, contactUserId, reconcile: true);
+      if (mounted && state is! AsyncData) state = const AsyncValue.data([]);
+    } on SyncUnavailableException {
+      // 身份只读或待授权：只看本机历史
+      if (mounted && state is! AsyncData) state = const AsyncValue.data([]);
+    } catch (e, stack) {
+      debugPrint('同步私聊消息失败: $e');
+      if (mounted && state is! AsyncData) state = AsyncValue.error(e, stack);
     }
   }
 
+  bool _loadingMore = false;
+
+  /// 翻页和同步排队执行，合并进当时的列表，失败时保留原列表。
   Future<void> loadMore() async {
-    final currentState = state;
-    if (currentState is AsyncData<List<Message>>) {
-      final currentMessages = currentState.value;
-      if (currentMessages.isNotEmpty) {
-        try {
-          final oldestMessageId = currentMessages.last.id;
-          final newMessages = await _messageService.getMessages(
-            conversationId: conversationId,
-            contactUserId: contactUserId,
-            beforeMessageId: oldestMessageId,
-          );
-          final merged =
-              MessageService.dedupe([...currentMessages, ...newMessages]);
-          state = AsyncValue.data(merged);
-          _persistToCache(merged);
-        } catch (e, stack) {
-          state = AsyncValue.error(e, stack);
-        }
-      }
+    if (_loadingMore || state is! AsyncData<List<Message>>) return;
+    _loadingMore = true;
+    try {
+      await _sync.runExclusive(privateCursorKey(conversationId), () async {
+        if (!mounted) return;
+        final ids = [
+          for (final m in _live.current())
+            if (serverMessageId(m.id) case final id?) id
+        ];
+        if (ids.isEmpty) return;
+        final older = await _messageService.getMessages(
+          conversationId: conversationId,
+          contactUserId: contactUserId,
+          beforeMessageId: ids.reduce((a, b) => a < b ? a : b),
+        );
+        if (!mounted || older.isEmpty) return;
+        final merged = _rules.merge(_live.current(), older);
+        state = AsyncValue.data(merged);
+        _persistToCache(merged);
+      });
+    } catch (e) {
+      debugPrint('加载更早的私聊消息失败: $e');
+    } finally {
+      _loadingMore = false;
     }
   }
 
@@ -432,11 +381,12 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
     final currentState = state;
     if (currentState is AsyncData<List<Message>>) {
       final existing = currentState.value;
-      if (message.messageKey.isNotEmpty &&
-          existing.any((m) => m.messageKey == message.messageKey)) {
+      if (contains(
+          messageKey: message.messageKey,
+          messageId: serverMessageId(message.id))) {
         return;
       }
-      final updated = MessageService.dedupe([message, ...existing]);
+      final updated = _rules.merge(existing, [message]);
       state = AsyncValue.data(updated);
       _persistToCache(updated);
     }

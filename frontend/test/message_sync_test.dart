@@ -1,0 +1,586 @@
+// 消息同步（docs/multi-device-implementation.md 3.1、3.4 到 3.6）：
+// 游标、初始化、对账、事件、合并触发、切换账号、断网。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:bat_talk/models/conversation_model.dart';
+import 'package:bat_talk/models/group_model.dart';
+import 'package:bat_talk/models/message_model.dart';
+import 'package:bat_talk/providers/group_provider.dart';
+import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/message_cache_service.dart';
+import 'package:bat_talk/services/message_service.dart';
+import 'package:bat_talk/services/sync/message_syncer.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
+import 'package:bat_talk/services/sync/sync_models.dart';
+import 'package:bat_talk/services/sync/sync_state_store.dart';
+import 'package:bat_talk/services/websocket_service.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+
+import 'sync_test_helpers.dart';
+
+const _me = 42, _bob = 900, _conv = 5, _gid = 7;
+const _account = (prefix: 'dev_u42_', userId: _me);
+const _other = (prefix: 'dev_u43_', userId: 43);
+
+Message msg(int id, {int sender = _bob, int? readAt}) => Message(
+      id: id,
+      messageKey: 'k$id',
+      senderUserId: sender,
+      senderDeviceId: '',
+      encryptedContent: 'c$id',
+      messageType: 1,
+      isPreKeyMessage: false,
+      sentAt: 1000 + id,
+      decryptedContent: 't$id',
+      readAt: readAt,
+    );
+
+List<Message> range(int from, int to) =>
+    [for (var i = from; i <= to; i++) msg(i)];
+
+GroupMessage groupMsg(int id) => GroupMessage(
+      id: id,
+      groupId: _gid,
+      fromUserId: 1,
+      fromUsername: 'a',
+      messageType: 1,
+      ciphertext: 'c$id',
+      messageKey: 'k$id',
+      isRecalled: false,
+      sentAt: DateTime.fromMillisecondsSinceEpoch((1000 + id) * 1000),
+    );
+
+class _Host implements SyncHost {
+  @override
+  Map<int, int> conversations = {_conv: _bob};
+  @override
+  List<int> groupIds = [_gid];
+
+  /// 刷新后列表变成的样子
+  Map<int, int>? afterRefresh;
+  final log = <String>[];
+
+  @override
+  Future<void> refreshConversations() async {
+    log.add('conversations');
+    conversations = afterRefresh ?? conversations;
+  }
+
+  @override
+  Future<void> refreshGroups() async => log.add('groups');
+  @override
+  void onGroupRead(int groupId, {int? upToId, int? messageId}) =>
+      log.add('read $groupId ${upToId ?? '='}${messageId ?? ''}');
+  @override
+  Future<void> syncIdentityRecord() async => log.add('identity');
+  @override
+  Future<void> fetchGroupKey(int groupId) async => log.add('key $groupId');
+}
+
+WsMessage selfSync(Map<String, dynamic> data) =>
+    WsMessage(type: WsMessageType.selfSync, timestamp: 0, metadata: data);
+
+void main() {
+  late Directory dir;
+  late FakeSyncServer server;
+  late SyncAccount? account;
+  late SyncCoordinator sync;
+  late _Host host;
+  late SyncState state;
+  final cache = MessageCacheService();
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('message_sync');
+    Hive.init(dir.path);
+    server = FakeSyncServer();
+    account = _account;
+    sync = SyncCoordinator.test(api: server, currentAccount: () => account);
+    host = _Host();
+    sync.attachHost(host);
+    state = await HiveSyncState.open(_account);
+  });
+
+  tearDown(() async {
+    sync.detachHost(host);
+    await Hive.close();
+    await dir.delete(recursive: true);
+  });
+
+  Future<List<int>> cached([int conv = _conv]) async =>
+      [for (final m in await cache.getChatMessages(conv)) m['message_id'] as int];
+  Future<void> seed(List<Message> messages, {required int cursor}) async {
+    await cache.saveChatMessages(
+        _conv, [for (final m in messages.reversed) m.toJson()]);
+    await state.initialize('ev', 0);
+    await state.initialize('pc_$_conv', cursor);
+  }
+
+  Future<void> syncConv({bool reconcile = false}) =>
+      sync.syncPrivate(_conv, _bob, reconcile: reconcile);
+  List<String> privateCalls() =>
+      [for (final c in server.calls) if (c.startsWith('p')) c];
+
+  Future<MessagesNotifier> open() async {
+    final n = MessagesNotifier(MessageService(), _conv, _bob, sync: sync);
+    await pumpEventQueue(times: 200);
+    return n;
+  }
+
+  List<int> shown(MessagesNotifier n) => [for (final m in n.state.value!) m.id];
+
+  group('游标', () {
+    test('本机发送、推送都不推进；手机发 100、电脑发 102 后两端都有', () async {
+      await seed(range(98, 99), cursor: 99);
+      server.private[_conv] = range(98, 99);
+      final chat = await open();
+      addTearDown(chat.dispose);
+      // 电脑的 101、102 先提交了，本机只知道自己发的 103
+      chat.addMessage(msg(103, sender: _me));
+      expect(state.cursorOf('pc_$_conv'), 99);
+      server.private[_conv] = [
+        ...range(98, 99),
+        for (var i = 100; i <= 103; i++) msg(i, sender: _me)
+      ];
+      await syncConv();
+      expect(shown(chat), [103, 102, 101, 100, 99, 98]);
+      expect(await cached(), [103, 102, 101, 100, 99, 98]);
+      expect(server.calls, contains('p$_conv after=99'));
+      expect(state.cursorOf('pc_$_conv'), 103);
+    });
+
+    test('120 条离线消息循环拉完，没有重复', () async {
+      await seed([msg(1)], cursor: 1);
+      server.private[_conv] = range(1, 121);
+      await syncConv();
+      final ids = await cached();
+      expect(ids, [for (var i = 121; i >= 1; i--) i]);
+      expect(privateCalls(), ['p5 after=1', 'p5 after=101']);
+      expect(state.cursorOf('pc_$_conv'), 121);
+    });
+
+    test('不满 5 秒的行：拉到并显示，游标停在它前面，后面的页也不推进', () async {
+      await seed([msg(1)], cursor: 1);
+      server.private[_conv] = range(1, 250);
+      server.fresh.add(50);
+      await syncConv();
+      expect(await cached(), hasLength(200));
+      expect(privateCalls(), ['p5 after=1', 'p5 after=101', 'p5 after=201']);
+      expect(state.cursorOf('pc_$_conv'), 49);
+      server.fresh.clear();
+      server.calls.clear();
+      await syncConv();
+      expect(privateCalls().first, 'p5 after=49');
+      expect((await cached()).toSet(), hasLength(200));
+      expect(state.cursorOf('pc_$_conv'), 250);
+    });
+
+    test('游标为 0 且已初始化：走增量，不重新初始化', () async {
+      await seed([], cursor: 0);
+      server.private[_conv] = [msg(3)];
+      await syncConv();
+      expect(privateCalls(), ['p5 after=0']);
+      expect(await cached(), [3]);
+    });
+
+    test('中途断网：已拉到的留下，恢复后从保存的游标接着拉，不漏不重', () async {
+      await seed([msg(1)], cursor: 1);
+      server.private[_conv] = range(1, 150);
+      server.onCall = (call) async {
+        if (call.endsWith('after=101')) throw Exception('断网');
+      };
+      await expectLater(syncConv(), throwsException);
+      expect(state.cursorOf('pc_$_conv'), 101);
+      expect(await cached(), hasLength(101));
+      server.onCall = null;
+      await syncConv();
+      expect(await cached(), [for (var i = 150; i >= 1; i--) i]);
+    });
+
+    test('没有 next_after_id 的旧后端：能显示，不崩', () async {
+      server.private[_conv] = range(1, 3);
+      server.fresh.addAll([1, 2, 3]);
+      server.onCall = (call) async {
+        if (call.startsWith('events')) throw Exception('404');
+      };
+      await syncConv();
+      expect(await cached(), [3, 2, 1]);
+      expect(state.initializedKeys, isEmpty);
+    });
+  });
+
+  group('初始化', () {
+    test('拉两页整体替换旧缓存；先取事件游标', () async {
+      await cache.saveChatMessages(_conv, [msg(9999).toJson()]);
+      server.private[_conv] = range(1, 300);
+      server.fresh.add(300);
+      await syncConv();
+      expect(server.calls, ['events init', 'p5 latest=100', 'p5 before=201']);
+      expect(await cached(), [for (var i = 300; i > 100; i--) i]);
+      expect(state.cursorOf('pc_$_conv'), 299);
+      expect(state.cursorOf('ev'), 0);
+    });
+
+    test('拉取途中收到的消息保留', () async {
+      server.private[_conv] = range(1, 3);
+      final chat = MessagesNotifier(MessageService(), _conv, _bob, sync: sync);
+      addTearDown(chat.dispose);
+      await pumpEventQueue(times: 200);
+      await state.reset(['pc_$_conv']);
+      server.onCall = (call) async {
+        if (call.startsWith('p')) chat.addMessage(msg(4));
+      };
+      await syncConv();
+      expect(shown(chat), [4, 3, 2, 1]);
+    });
+  });
+
+  group('对账', () {
+    test('只移除页内最小 id 到 next_after_id 之间的', () {
+      SyncPage<int> page(int? next) => SyncPage(
+          messages: const [], ids: const [10, 12, 15], hasMore: true, nextAfterId: next);
+      expect(deletedByReconcile([9, 10, 11, 13, 14, 16], page(12)), {11});
+      expect(deletedByReconcile([9, 11, 16], page(null)), isEmpty);
+    });
+
+    test('补上缺的、移除已删的，刚推送来的不动', () async {
+      await seed([msg(1), msg(2), msg(4), msg(6)], cursor: 4);
+      server.private[_conv] = [msg(1), msg(3), msg(4), msg(5)];
+      server.fresh.add(5);
+      await syncConv(reconcile: true);
+      expect(await cached(), [6, 5, 4, 3, 1]);
+    });
+
+    test('对方已读的时间补到已有消息上', () async {
+      await seed([msg(1, sender: _me)], cursor: 1);
+      server.private[_conv] = [msg(1, sender: _me, readAt: 77)];
+      await syncConv(reconcile: true);
+      expect((await cache.getChatMessages(_conv)).single['read_at'], 77);
+    });
+  });
+
+  group('事件', () {
+    Future<Box> pin(int id) async {
+      final box = await Hive.openBox('chat_local_state');
+      await box.put('pinned_msg_conv_$_conv',
+          {'id': id, 'message_key': 'k$id', 'sender_user_id': _bob, 'text': 't'});
+      return box;
+    }
+
+    Future<void> pull() async {
+      sync.requestEvents();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+
+    setUp(() async {
+      await seed([msg(1), msg(2, sender: _me), msg(3), msg(4)], cursor: 4);
+      server.private[_conv] = [msg(1), msg(2, sender: _me), msg(3), msg(4)];
+    });
+
+    test('各种删除按范围作用于缓存，重复应用结果不变', () async {
+      server
+        ..addEvent(1, 'message_deleted', {'conversation_id': _conv, 'message_id': 4})
+        ..addEvent(2, 'conversation_deleted',
+            {'conversation_id': _conv, 'up_to_message_id': 2, 'from_user_id': _bob})
+        ..addEvent(3, 'unknown', {})
+        ..addEvent(4, 'message_deleted', {'conversation_id': 'x'});
+      server.freshEvents.addAll([1, 2, 3, 4]);
+      await pull();
+      expect(await cached(), [3, 2]);
+      expect(state.cursorOf('ev'), 0, reason: '不满 5 秒的事件下次还要再拉');
+      await pull();
+      expect(await cached(), [3, 2]);
+      expect(host.log, contains('conversations'));
+      server.freshEvents.clear();
+      await pull();
+      expect(state.cursorOf('ev'), 4);
+      expect(await cached(), [3, 2]);
+    });
+
+    test('清空不影响之后的新消息；打开着的聊天页和置顶横幅一起更新', () async {
+      final chat = await open();
+      addTearDown(chat.dispose);
+      final box = await pin(3);
+      final removed = <int>[];
+      final sub = sync.pinRemoved.listen(removed.add);
+      addTearDown(sub.cancel);
+      server.private[_conv] = [msg(4)];
+      server.addEvent(1, 'conversation_cleared',
+          {'conversation_id': _conv, 'up_to_message_id': 3});
+      await pull();
+      expect(shown(chat), [4]);
+      expect(box.get('pinned_msg_conv_$_conv'), isNull);
+      expect(removed, [_conv]);
+      await pin(4);
+      await pull();
+      expect(box.get('pinned_msg_conv_$_conv'), isNotNull);
+    });
+
+    test('已读只刷新未读数，不把我发的标成对方已读', () async {
+      server
+        ..addEvent(1, 'conversation_read', {'conversation_id': _conv, 'up_to_message_id': 3})
+        ..addEvent(2, 'messages_read', {'message_ids': [1]})
+        ..addEvent(3, 'group_read', {'group_id': _gid, 'up_to_message_id': 8})
+        ..addEvent(4, 'group_message_read', {'group_id': _gid, 'message_id': 9});
+      await pull();
+      expect(host.log, ['read 7 8', 'read 7 =9', 'conversations', 'groups']);
+      expect([for (final m in await cache.getChatMessages(_conv)) m['read_at']],
+          everyElement(isNull));
+    });
+
+    test('撤回：从群缓存移除', () async {
+      await cache.saveGroupMessages(
+          _gid, [groupMsg(2).toJson(), groupMsg(1).toJson()]);
+      server.addEvent(1, 'group_message_recalled', {'group_id': _gid, 'message_id': 2});
+      await pull();
+      expect([for (final m in await cache.getGroupMessages(_gid)) m['id']], [1]);
+    });
+
+    test('多页事件循环拉完', () async {
+      server.eventPageLimit = 2;
+      for (var i = 1; i <= 4; i++) {
+        server.addEvent(i, 'message_deleted', {'conversation_id': _conv, 'message_id': i});
+      }
+      await pull();
+      expect(await cached(), isEmpty);
+      expect(state.cursorOf('ev'), 4);
+    });
+
+    test('没有自己的事件时，游标跟着全表水位走', () async {
+      server.onCall = null;
+      server.addEvent(500, 'x', {});
+      await state.advance('ev', 500);
+      server.minAvailable = 501;
+      await pull();
+      expect(state.initializedKeys, contains('pc_$_conv'),
+          reason: '正好接得上，不算过旧');
+    });
+
+    test('游标过旧：清缓存、清会话游标，重新初始化', () async {
+      server
+        ..addEvent(900, 'x', {})
+        ..private[_conv] = [msg(8)];
+      await sync.syncAll();
+      expect(await cached(), [8]);
+      expect(state.cursorOf('ev'), 900);
+      expect(state.cursorOf('pc_$_conv'), 8);
+      expect(privateCalls(), ['p5 latest=100']);
+    });
+
+    test('同步途中的删除不会被旧结果带回来', () async {
+      final chat = await open();
+      addTearDown(chat.dispose);
+      final gate = Completer<void>(), started = Completer<void>();
+      server.onCall = (call) async {
+        if (call == 'p5 latest=50' && !started.isCompleted) {
+          started.complete();
+          await gate.future;
+        }
+      };
+      final syncing = syncConv(reconcile: true);
+      await started.future;
+      server.private[_conv]!.removeWhere((m) => m.id == 4);
+      server.addEvent(1, 'message_deleted', {'conversation_id': _conv, 'message_id': 4});
+      sync.requestEvents();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      gate.complete();
+      await syncing;
+      await pumpEventQueue(times: 200);
+      expect(shown(chat), [3, 2, 1]);
+    });
+  });
+
+  group('触发', () {
+    test('300 毫秒内多次触发只拉一次；拉取途中的触发会再拉一次', () async {
+      await seed([], cursor: 0);
+      final m = selfSync({'kind': 'private', 'conversation_id': _conv, 'message_id': 1});
+      for (var i = 0; i < 5; i++) {
+        sync.handleSelfSync(m);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      expect(privateCalls(), hasLength(1));
+
+      server.calls.clear();
+      final gate = Completer<void>();
+      server.onCall = (_) => gate.future;
+      final first = syncConv();
+      await pumpEventQueue();
+      final second = syncConv(), third = syncConv();
+      server.private[_conv] = [msg(9)];
+      gate.complete();
+      await Future.wait([first, second, third]);
+      expect(privateCalls(), hasLength(2));
+      expect(await cached(), [9]);
+    });
+
+    test('合并窗口按第一次触发算，持续触发不会一直推迟', () {
+      fakeAsync((async) {
+        for (var i = 0; i < 4; i++) {
+          sync.handleSelfSync(selfSync({'kind': 'identity_record'}));
+          async.elapse(const Duration(milliseconds: 100));
+        }
+        async.flushMicrotasks();
+        expect(host.log, ['identity']);
+        async.elapse(const Duration(seconds: 1));
+      });
+    });
+
+    test('会话不在本地列表：先刷新列表再拉；各种 kind 分派正确，缺字段的忽略', () async {
+      host.conversations = {};
+      host.afterRefresh = {_conv: _bob};
+      server.private[_conv] = [msg(1, sender: _me)];
+      server.groups[_gid] = [groupMsg(1)];
+      sync
+        ..handleSelfSync(selfSync({'kind': 'private', 'conversation_id': _conv}))
+        ..handleSelfSync(selfSync({'kind': 'group', 'group_id': _gid}))
+        ..handleSelfSync(selfSync({'kind': 'group_key', 'group_id': _gid}))
+        ..handleSelfSync(selfSync({'kind': 'private'}))
+        ..handleSelfSync(selfSync({'kind': 'future'}))
+        ..handleSelfSync(WsMessage(type: WsMessageType.selfSync, timestamp: 0));
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      expect(await cached(), [1]);
+      expect(await cache.getGroupMessages(_gid), hasLength(1));
+      expect(host.log, unorderedEquals(['conversations', 'groups', 'key 7']));
+    });
+
+    test('连上后依次：事件、列表、各会话', () async {
+      server.private[_conv] = [msg(1)];
+      server.groups[_gid] = [groupMsg(1)];
+      await sync.syncAll();
+      expect(server.calls, ['events init', 'p5 latest=100', 'g7 latest=200']);
+      expect(host.log, ['conversations', 'groups']);
+    });
+
+    test('并发调用 syncAll：不并行，结束后再来一轮', () async {
+      await Future.wait([sync.syncAll(), sync.syncAll(), sync.syncAll()]);
+      expect(host.log, ['conversations', 'groups', 'conversations', 'groups']);
+    });
+  });
+
+  group('账号', () {
+    test('只读、待授权、未登录：一个请求也不发，聊天页显示本机历史', () async {
+      await cache.saveChatMessages(_conv, [msg(1).toJson()]);
+      account = null;
+      final chat = await open();
+      addTearDown(chat.dispose);
+      await sync.syncAll();
+      sync.handleSelfSync(selfSync({'kind': 'events'}));
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(server.calls, isEmpty);
+      expect(shown(chat), [1]);
+    });
+
+    for (final stage in ['events', 'p5']) {
+      test('$stage 请求途中切换账号：结果丢弃，两个账号的游标和缓存都不动', () async {
+        await cache.saveChatMessages(_conv, [msg(1).toJson()]);
+        server.private[_conv] = range(1, 5);
+        server.onCall = (call) async {
+          if (call.startsWith(stage)) account = _other;
+        };
+        await expectLater(syncConv(), throwsA(isA<SyncAbortedException>()));
+        expect(await cached(), [1]);
+        final box = Hive.box(HiveSyncState.boxName);
+        expect([for (final k in box.keys) if ('$k'.contains('pc_')) k], isEmpty);
+        if (stage == 'events') expect(state.initializedKeys, isEmpty);
+        expect((await HiveSyncState.open(_other)).initializedKeys, isEmpty);
+      });
+    }
+
+    test('拉事件途中切换账号：事件不应用，游标不动', () async {
+      await seed([msg(1)], cursor: 1);
+      server.addEvent(3, 'group_read', {'group_id': _gid, 'up_to_message_id': 1});
+      server.onCall = (_) async => account = _other;
+      sync.requestEvents();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(server.calls, ['events 0']);
+      expect(host.log, isEmpty);
+      expect(state.cursorOf('ev'), 0);
+    });
+
+    test('登出后又登回同一个账号：之前那次仍然中止', () async {
+      await seed([], cursor: 0);
+      server.private[_conv] = [msg(1)];
+      server.onCall = (call) async {
+        sync.detachHost(host);
+        sync.attachHost(host);
+      };
+      await expectLater(syncConv(), throwsA(isA<SyncAbortedException>()));
+      expect(await cached(), isEmpty);
+    });
+
+    test('两个账号的游标互不影响', () async {
+      await state.initialize('ev', 3);
+      final other = await HiveSyncState.open(_other);
+      expect(other.cursorOf('ev'), isNull);
+      await other.initialize('ev', 9);
+      expect(state.cursorOf('ev'), 3);
+      await other.reset(['ev']);
+      expect(state.cursorOf('ev'), 3);
+    });
+  });
+
+  group('列表和未读', () {
+    test('群未读按 id 扣：读到 8，之后来的 9 还在；重复应用不多扣', () {
+      final unread = GroupUnreadNotifier()
+        ..increment(_gid, messageId: 7)
+        ..increment(_gid, messageId: 8)
+        ..increment(_gid, messageId: 9)
+        ..increment(_gid, messageId: 9);
+      addTearDown(unread.dispose);
+      expect(unread.state[_gid], 3);
+      unread
+        ..markRead(_gid, upToId: 8)
+        ..markRead(_gid, upToId: 8);
+      expect(unread.state[_gid], 1);
+      final counted = unread.snapshot();
+      unread.increment(_gid, messageId: 10);
+      unread.absorb(counted);
+      expect(unread.state[_gid], 1);
+    });
+
+    test('静默刷新：不进加载状态；途中来了新消息就重拉，不用旧结果盖掉未读', () async {
+      final n = _Conversations();
+      addTearDown(n.dispose);
+      await pumpEventQueue();
+      final states = <bool>[];
+      n.addListener((s) => states.add(s.isLoading), fireImmediately: false);
+      n.onFetch = () {
+        n.onFetch = null;
+        n.unread = 1;
+        n.onNewMessage(fromUserId: _bob, lastMessage: 'x', timestamp: 2);
+      };
+      await n.refreshQuietly();
+      expect(n.state.value!.single.unreadCount, 1);
+      expect(states, everyElement(isFalse));
+      n.fail = true;
+      await expectLater(n.refreshQuietly(), throwsException);
+      expect(n.state.value, hasLength(1));
+    });
+  });
+}
+
+class _Conversations extends ConversationsNotifier {
+  _Conversations() : super(MessageService());
+  int unread = 0;
+  bool fail = false;
+  void Function()? onFetch;
+
+  @override
+  Future<List<Conversation>> fetchConversations() async {
+    if (fail) throw Exception('断网');
+    final result = Conversation(
+      id: _conv,
+      contactUserId: _bob,
+      contactUsername: 'bob',
+      contactDisplayName: 'Bob',
+      lastMessage: '',
+      lastMessageType: 1,
+      lastActiveAt: 1,
+      unreadCount: unread,
+    );
+    onFetch?.call();
+    return [result];
+  }
+}

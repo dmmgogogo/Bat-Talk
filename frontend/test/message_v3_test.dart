@@ -15,6 +15,7 @@ import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,12 +73,19 @@ void main() {
           if ((before == null || m['message_id'] < before) &&
               (after == null || m['message_id'] > after))
             m
-      ]..sort((a, b) => b['message_id'].compareTo(a['message_id']));
+      ]..sort((a, b) => after == null
+          ? b['message_id'].compareTo(a['message_id'])
+          : a['message_id'].compareTo(b['message_id']));
+      final limit = int.parse(query['limit'] ?? '20');
+      final ids = [for (final r in rows.take(limit)) r['message_id'] as int];
       request.response.headers.contentType = ContentType.json;
       request.response.write(jsonEncode({
         'code': code,
         'data': {
-          'messages': rows.take(int.parse(query['limit'] ?? '20')).toList(),
+          'messages': rows.take(limit).toList(),
+          'has_more': rows.length > limit,
+          'next_after_id': ids.fold(0, (a, b) => a > b ? a : b),
+          'min_available_id': 0,
           'conversations': conversations,
         },
       }));
@@ -111,6 +119,8 @@ void main() {
       ..resetForTest()
       ..source = source;
     await login(uid, me);
+    SyncCoordinator().currentAccount =
+        () => (prefix: prefixOf(uid), userId: uid);
     await contacts.refresh(bobId);
   });
 
@@ -397,16 +407,16 @@ void main() {
       final content = await seal('x');
       history = [
         row(1, content),
-        for (var i = 2; i <= 21; i++) row(i, await seal('m$i')),
-        row(30, content),
+        for (var i = 2; i <= 201; i++) row(i, await seal('m$i')),
+        row(300, content),
       ];
       final notifier = openChat();
-      expect((await settled(notifier)).map((m) => m.id), contains(30));
+      expect((await settled(notifier)).map((m) => m.id), contains(300));
       await notifier.loadMore();
       final ids = (await settled(notifier)).map((m) => m.id);
       expect(ids, contains(1));
-      expect(ids, isNot(contains(30)));
-      expect(ids, hasLength(21));
+      expect(ids, isNot(contains(300)));
+      expect(ids, hasLength(201));
     });
 
     test('先收到推送、再拉取到：合并成一条', () async {
@@ -540,6 +550,8 @@ void main() {
           MessageService()
               .redecryptLocally(Message.fromJson(row(8, content)), bobId),
           duplicate);
+      // 只读，不联网同步，只剩本机重试这一步
+      SyncCoordinator().currentAccount = () => null;
       final other = await seal('y');
       await MessageCacheService().saveChatMessages(
           convId, [row(9, other), row(8, content)]);

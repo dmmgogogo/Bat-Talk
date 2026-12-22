@@ -10,6 +10,8 @@ import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/services/group_service.dart';
 
+import 'sync_test_helpers.dart';
+
 const _groupId = 7;
 const _userId = 42;
 const _sentId = 101;
@@ -72,7 +74,8 @@ class _FakeGroupService extends GroupService {
 }
 
 GroupMessagesNotifier _notifier(_FakeGroupService service) =>
-    GroupMessagesNotifier(service, _groupId, currentUserId: () => _userId);
+    GroupMessagesNotifier(service, _groupId,
+        currentUserId: () => _userId, sync: groupSync(service));
 
 Future<void> _waitLoaded(GroupMessagesNotifier notifier) async {
   for (var i = 0; i < 50; i++) {

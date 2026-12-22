@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 /// 为私聊和群聊提供本地消息持久化，支持：
 /// - 读取缓存实现秒开（不再等 loading）
 /// - 写入新消息到本地
-/// - 获取最新消息 ID 用于增量同步
+/// - 同步时原子地修改（增量同步的游标见 services/sync）
 class MessageCacheService {
   static final MessageCacheService _instance = MessageCacheService._internal();
   factory MessageCacheService() => _instance;
@@ -26,6 +26,61 @@ class MessageCacheService {
       return Hive.box(name);
     }
     return await Hive.openBox(name);
+  }
+
+  static List<Map<String, dynamic>> _decode(Box box) {
+    try {
+      return [
+        for (final m in box.get('messages') as List? ?? const [])
+          Map<String, dynamic>.from(m as Map)
+      ];
+    } catch (e) {
+      debugPrint('消息缓存损坏，按空处理: $e');
+      return [];
+    }
+  }
+
+  /// 读出缓存交给 [onLoaded]，读取和回调之间没有 await：
+  /// 聊天页在回调里接管这个会话，中间不会漏掉别处对缓存的修改。
+  Future<void> loadChat(int conversationId,
+          void Function(List<Map<String, dynamic>>) onLoaded) async =>
+      onLoaded(_decode(await _openBox(_chatBoxName(conversationId))));
+
+  /// 同 [loadChat]，群聊用。
+  Future<void> loadGroup(
+          int groupId, void Function(List<Map<String, dynamic>>) onLoaded) async =>
+      onLoaded(_decode(await _openBox(_groupBoxName(groupId))));
+
+  /// 修改私聊缓存，写盘失败抛异常（同步要等写成功才能推进游标）。
+  /// [change] 返回 null 表示不写。读取、[change]、写入之间没有 await。
+  Future<void> updateChatMessages(
+          int conversationId,
+          List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
+              change) =>
+      _update(_chatBoxName(conversationId), change);
+
+  /// 同 [updateChatMessages]，群聊用。
+  Future<void> updateGroupMessages(
+          int groupId,
+          List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
+              change) =>
+      _update(_groupBoxName(groupId), change);
+
+  Future<void> _update(
+      String name,
+      List<Map<String, dynamic>>? Function(List<Map<String, dynamic>>)
+          change) async {
+    final box = await _openBox(name);
+    final current = _decode(box);
+    final messages = change(current);
+    if (messages == null || (messages.isEmpty && current.isEmpty)) return;
+    await box.put('messages', messages.take(_maxCachedMessages).toList());
+  }
+
+  /// 清空群聊本地缓存
+  Future<void> clearGroupMessages(int groupId) async {
+    final box = await _openBox(_groupBoxName(groupId));
+    await box.delete('messages');
   }
 
   // ==================== 私聊 ====================
@@ -79,29 +134,6 @@ class MessageCacheService {
     }
   }
 
-  /// 从私聊缓存里删掉一条消息（对方或自己其它设备删了消息、而该聊天页没打开时用），
-  /// 否则下次进聊天会先读到缓存里已被删掉的这条。按 message_id 或 message_key 匹配。
-  Future<void> removeChatMessage(int conversationId,
-      {int? messageId, String? messageKey}) async {
-    final messages = await getChatMessages(conversationId);
-    if (messages.isEmpty) return;
-    final kept = messages.where((m) {
-      final idHit = messageId != null && messageId > 0 && m['message_id'] == messageId;
-      final keyHit = messageKey != null && messageKey.isNotEmpty && m['message_key'] == messageKey;
-      return !(idHit || keyHit);
-    }).toList();
-    if (kept.length != messages.length) {
-      await saveChatMessages(conversationId, kept);
-    }
-  }
-
-  /// 获取私聊最新消息 ID（用于增量拉取）
-  Future<int?> getChatLatestMessageId(int conversationId) async {
-    final messages = await getChatMessages(conversationId);
-    if (messages.isEmpty) return null;
-    return messages.first['message_id'] as int?;
-  }
-
   // ==================== 群聊 ====================
 
   /// 读取群聊缓存消息（返回 JSON list，newest first）
@@ -130,7 +162,7 @@ class MessageCacheService {
     }
   }
 
-  /// 获取群聊最新消息 ID（用于增量拉取）
+  /// 获取群聊最新消息 ID（导出密钥时按活跃程度排序用，不能当同步游标）
   Future<int?> getGroupLatestMessageId(int groupId) async {
     final messages = await getGroupMessages(groupId);
     if (messages.isEmpty) return null;

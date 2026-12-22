@@ -17,6 +17,7 @@ import 'api_service.dart';
 import 'file_crypto_service.dart';
 import 'message_id_ledger.dart';
 import 'signal_protocol_service.dart';
+import 'sync/sync_models.dart';
 
 /// 消息服务
 class MessageService {
@@ -289,6 +290,23 @@ class MessageService {
     int? beforeMessageId,
     int? afterMessageId,
     int limit = 20,
+  }) async =>
+      (await getMessagePage(
+        conversationId: conversationId,
+        contactUserId: contactUserId,
+        beforeMessageId: beforeMessageId,
+        afterMessageId: afterMessageId,
+        limit: limit,
+      ))
+          .messages;
+
+  /// 同 [getMessages]，带上同步要用的原始 id 和游标。
+  Future<SyncPage<Message>> getMessagePage({
+    required int conversationId,
+    required int contactUserId,
+    int? beforeMessageId,
+    int? afterMessageId,
+    int limit = 20,
   }) async {
     try {
       final queryParams = {
@@ -314,15 +332,18 @@ class MessageService {
         // 处理 null 或空列表
         if (messagesList == null || messagesList.isEmpty) {
           _logger.i('获取消息历史成功: 暂无消息');
-          return [];
+          return const SyncPage(
+              messages: [], ids: [], hasMore: false, nextAfterId: null);
         }
 
         // 解密消息
         final opened = <Message>[];
+        final ids = <int>[];
         await _ledger.batch(() async {
           for (var json in messagesList) {
             // 明文只能来自本机解密，不采用响应里的
             final message = Message.fromServer(json);
+            ids.add(message.id);
 
             // 解密时使用 contactUserId（对方的 ID），而非 senderUserId
             // ECDH: X25519(我的私钥, 对方公钥) → 会话密钥
@@ -341,7 +362,12 @@ class MessageService {
         final messages = dedupe(opened);
 
         _logger.i('获取消息历史成功: ${messages.length} 条 (contact=$contactUserId)');
-        return messages;
+        return SyncPage(
+          messages: messages,
+          ids: ids,
+          hasMore: data['has_more'] == true,
+          nextAfterId: SyncEvent.asInt(data['next_after_id']),
+        );
       } else {
         throw Exception(response.data['msg'] ?? '获取失败');
       }
@@ -401,33 +427,6 @@ class MessageService {
     );
     return message.copyWith(
         decryptedContent: result.text, unconfirmedKey: true);
-  }
-
-  /// 取会话最近 [limit] 条消息的已读时间（秒），键为 message_key（为空时用 `id_<消息ID>`）。
-  /// 只用来刷新本地已读状态，不解密内容。
-  Future<Map<String, int>> getReadTimes({
-    required int conversationId,
-    int limit = 50,
-  }) async {
-    final response = await _apiService.get(
-      '/messages/history',
-      queryParameters: {'conversation_id': conversationId, 'limit': limit},
-    );
-    if (response.data['code'] != 200) {
-      throw Exception(response.data['msg'] ?? '获取失败');
-    }
-    final messagesList =
-        response.data['data']?['messages'] as List? ?? const [];
-    final readTimes = <String, int>{};
-    for (final json in messagesList) {
-      final message = Message.fromJson(json as Map<String, dynamic>);
-      if (message.readAt == null) continue;
-      final key = message.messageKey.isNotEmpty
-          ? message.messageKey
-          : 'id_${message.id}';
-      readTimes[key] = message.readAt!;
-    }
-    return readTimes;
   }
 
   /// 更新消息状态

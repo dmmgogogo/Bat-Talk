@@ -23,6 +23,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../services/sync/sync_coordinator.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/audio_service.dart';
 import '../../../services/message_sound_service.dart';
@@ -99,7 +100,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _isRecording = false;
   final FocusNode _focusNode = FocusNode();
   StreamSubscription<WsMessage>? _wsSubscription;
-  StreamSubscription<void>? _reconnectSubscription;
+  StreamSubscription<int>? _pinSubscription;
   DateTime? _lastResumeSyncAt;
   bool _resumeSyncRunning = false;
   Message? _pinnedMessage;
@@ -116,10 +117,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
-    // 断线重连成功后，补拉断线期间漏掉的私聊消息（复用现有增量拉取入口 loadMessages）
-    _reconnectSubscription = _wsService.onReconnected.listen((_) {
-      if (!mounted || widget.conversationId == null) return;
-      ref.read(messagesProvider(_chatKey).notifier).loadMessages();
+    // 断线重连后的补拉由首页的 SyncCoordinator.syncAll 统一做，打开着的会话排在最前。
+    // 置顶的消息被删除或清空时，同步已删掉存着的那份，这里收起横幅
+    _pinSubscription =
+        ref.read(syncCoordinatorProvider).pinRemoved.listen((id) {
+      if (mounted && id == widget.conversationId) {
+        setState(() => _pinnedMessage = null);
+      }
     });
     _loadLocalMessageState();
 
@@ -152,7 +156,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     const MethodChannel('secure_chat/push')
         .invokeMethod('setActiveConversation', null);
     _wsSubscription?.cancel();
-    _reconnectSubscription?.cancel();
+    _pinSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -229,25 +233,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         return;
       }
 
-      // 对方批量删除了消息，或我在另一台设备上删除了这段对话 → 刷新当前消息列表
-      if (wsMsg.type == WsMessageType.conversationCleared && mounted) {
-        final convId = wsMsg.metadata?['conversation_id'];
-        final id =
-            convId is int ? convId : int.tryParse(convId.toString()) ?? 0;
-        // 必须先判空：conversationId 为 null 是合法状态（从好友列表直接开的新会话），
-        // 而 _chatKey 里是 widget.conversationId!，不判空会抛空断言。
-        if (widget.conversationId != null &&
-            (id == widget.conversationId ||
-                wsMsg.fromUserId == widget.contactId)) {
-          // 必须走 reloadFromServer：loadMessages 会先读本地缓存，
-          // 而增量同步只加不减，已被对方删除的消息会一直留在本地。
-          ref.read(messagesProvider(_chatKey).notifier).reloadFromServer();
-          // 置顶消息以明文存在本机，对话被删后横幅不能再显示已删内容
-          if (_pinnedMessage != null) {
-            setState(() => _pinnedMessage = null);
-            _savePinnedMessage(null);
-          }
-        }
+      // 我在另一台设备上给对方发了第一条消息：本页还没有会话 id，查到后换成带 id 的聊天页
+      if (wsMsg.type == WsMessageType.selfSync &&
+          wsMsg.metadata?['kind'] == 'private' &&
+          widget.conversationId == null &&
+          mounted) {
+        _openConversationFromServer();
         return;
       }
 
@@ -281,7 +272,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         try {
           final message = await _messageService.open(
             Message(
-              id: DateTime.now().millisecondsSinceEpoch,
+              id: pushedMessageId(wsMsg) ??
+                  DateTime.now().millisecondsSinceEpoch,
               messageKey: wsMsg.messageKey ?? '',
               senderUserId: wsMsg.fromUserId!,
               senderDeviceId: AppConfig.defaultDeviceId,
@@ -309,6 +301,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           }
         } on DuplicateMessageException {
           _logger.w('丢弃重放的消息: contact=${widget.contactId}');
+          // 也可能是同步先拉到并登记过、列表还没更新：列表里没有就补拉一次
+          if (!mounted || widget.conversationId == null) return;
+          final notifier = ref.read(messagesProvider(_chatKey).notifier);
+          if (!notifier.contains(
+              messageKey: wsMsg.messageKey ?? '',
+              messageId: pushedMessageId(wsMsg))) {
+            unawaited(notifier.loadMessages());
+          }
         } catch (e) {
           // 解密失败，刷新消息列表
           if (widget.conversationId != null && mounted) {
@@ -1282,6 +1282,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await _messageService.deleteMessageForEveryone(message.id);
       if (mounted && widget.conversationId != null) {
         ref.read(messagesProvider(_chatKey).notifier).removeMessage(message.id);
+        // 正在进行的同步可能还带着这一条，按事件再删一次
+        ref.read(syncCoordinatorProvider).requestEvents();
         if (_pinnedMessage?.id == message.id) {
           setState(() => _pinnedMessage = null);
           _savePinnedMessage(null);
