@@ -1,5 +1,6 @@
 // 通话记录：从本机私聊缓存汇总、本机解密；未接判断、删除、清空、换账号、
 // 改名、已删除的好友、点一行的去向（呼叫）。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -204,6 +205,42 @@ void main() {
           expect(await cache.getChatMessages(conv), hasLength(2),
               reason: '第 $i 次：重新打开后还在');
         }
+      });
+
+      test('正在关闭的那一刻写入：等关好再打开，不丢', () async {
+        await onDisk(302);
+        final cache = MessageCacheService();
+        final outer = Zone.current;
+        Future<void>? write;
+        // 每执行完一步看一眼：box 已经关了、还没从 Hive 里摘掉时开始写
+        void check() {
+          if (write != null ||
+              !Hive.isBoxOpen(box(302)) ||
+              Hive.box(box(302)).isOpen) {
+            return;
+          }
+          write = outer.run(() => cache.updateChatMessages(
+              302, (all) => [_msg(2, 'new', type: 1).toJson(), ...all]));
+        }
+
+        final calls = await runZoned(() => read(302),
+            zoneSpecification: ZoneSpecification(
+              run: <R>(Zone self, ZoneDelegate parent, Zone zone, R Function() f) {
+                final result = parent.run(zone, f);
+                check();
+                return result;
+              },
+              runUnary: <R, T>(Zone self, ZoneDelegate parent, Zone zone,
+                  R Function(T) f, T arg) {
+                final result = parent.runUnary(zone, f, arg);
+                check();
+                return result;
+              },
+            ));
+        expect(calls, 1);
+        expect(write, isNotNull, reason: '要真的碰上关闭途中');
+        await write;
+        expect(await cache.getChatMessages(302), hasLength(2));
       });
 
       test('别人先开始打开、还没打开完：不关', () async {
