@@ -123,6 +123,19 @@ void main() {
     expect(() => markIdentityKeyVerified(pending(), verifiedKey: k2), mismatch);
   });
 
+  test('重新核对安全码后清除变更提示', () {
+    final restored = observeIdentityKey(pending(), k1).$1;
+    expect(restored.changeSeen, isTrue);
+    final record = markIdentityKeyVerified(restored, verifiedKey: k1);
+    expect(record.changeSeen, isFalse);
+    expect(record.verified, isTrue);
+  });
+
+  test('有未确认的变更时 verified 仍说旧钥，界面必须先看 pending', () {
+    expect(pending().verified, isTrue);
+    expect(pending().pending, isNotNull);
+  });
+
   test('记录不可变', () {
     final record = confirmIdentityKeyChange(pending(), shownKey: k2);
     expect(() => record.history.add(k3), throwsUnsupportedError);

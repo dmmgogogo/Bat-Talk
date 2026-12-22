@@ -41,12 +41,17 @@ class E2eeAuthenticationException extends E2eeException {
   const E2eeAuthenticationException() : super('认证失败');
 }
 
-/// offer 的时间与本机相差过大。对应 `call_reject` 的 `clock_skew`。
-class E2eeClockSkewException extends E2eeException {
-  const E2eeClockSkewException() : super('通话时间与本机相差过大');
+/// offer 的时间比本机晚太多。回 `call_reject`，原因 `clock_skew`，双方提示检查系统时间。
+class E2eeOfferFromFutureException extends E2eeException {
+  const E2eeOfferFromFutureException() : super('来电时间晚于本机');
 }
 
-/// SDP 里的 DTLS 指纹不可用：没有指纹、写法不对，或含 sha-256 以外的算法。
+/// offer 的时间比本机早太多，可能是重放的旧来电。只丢弃并记日志，不回应也不提示用户。
+class E2eeOfferExpiredException extends E2eeException {
+  const E2eeOfferExpiredException() : super('来电已过期');
+}
+
+/// SDP 里的 DTLS 指纹不可用：去重后不是恰好一条、写法不对，或含 sha-256 以外的算法。
 class E2eeDtlsFingerprintException extends E2eeException {
   const E2eeDtlsFingerprintException(super.message);
 }

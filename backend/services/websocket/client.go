@@ -123,7 +123,7 @@ func (c *Client) ReadPump() {
 		case MessageTypeCallOffer, MessageTypeCallAnswer,
 			MessageTypeCallICE, MessageTypeCallHangup,
 			MessageTypeCallRinging, MessageTypeCallBusy,
-			MessageTypeCallReject:
+			MessageTypeCallReject, MessageTypeCallSAS:
 			// WebRTC 通话信令 - 纯转发
 			c.hub.handleCallSignal(c, &msg)
 

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
 import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
@@ -25,6 +26,10 @@ void main() {
       vectors[name] as Map<String, dynamic>;
   final offer = vector('offer')['content'] as String;
   final answer = vector('answer')['content'] as String;
+  final sas = vector('sas')['content'] as String;
+  final rA = vectorBytes('rA');
+  final rB = vectorBytes('rB');
+  final commitment = callSasCommitment(callId: callId, callerRandom: rA);
   final ice = vector('ice')['content'] as String;
 
   final authFailed = throwsType<E2eeAuthenticationException>();
@@ -33,24 +38,49 @@ void main() {
       .having((e) => e.field, 'field', field));
 
   Future<String> openOffer(String content,
-          {Uint8List? key, String? id, int? from, int? to, DateTime? at}) =>
-      decryptCallOffer(
+          {Uint8List? key,
+          String? id,
+          int? from,
+          int? to,
+          DateTime? at}) async =>
+      (await decryptCallOffer(
         ciphertext: content,
         sessionKey: key ?? session,
         expectedCallId: id ?? callId,
         expectedFromUserId: from ?? a,
         expectedToUserId: to ?? b,
         now: at ?? now,
-      );
+      ))
+          .sdp;
   Future<String> openAnswer(String content,
-          {String? sentOffer, String? id, int? from, int? to}) =>
-      decryptCallAnswer(
+          {String? sentOffer, String? id, int? from, int? to}) async =>
+      (await decryptCallAnswer(
         ciphertext: content,
         sentOfferCiphertext: sentOffer ?? offer,
         sessionKey: session,
         expectedCallId: id ?? callId,
         expectedFromUserId: from ?? b,
         expectedToUserId: to ?? a,
+      ))
+          .sdp;
+  Future<Uint8List> openSas(String content,
+          {Uint8List? commit, String? id, int? from, int? to}) =>
+      decryptCallSas(
+        ciphertext: content,
+        sasCommitment: commit ?? commitment,
+        sessionKey: session,
+        expectedCallId: id ?? callId,
+        expectedFromUserId: from ?? a,
+        expectedToUserId: to ?? b,
+      );
+  Future<String> sealSas({Uint8List? random}) => encryptCallSas(
+        callerRandom: random ?? rA,
+        sessionKey: session,
+        callId: callId,
+        fromUserId: a,
+        toUserId: b,
+        now: now,
+        fixedIv: FixedIv(iv),
       );
   Future<DecryptedCallIce> openIce(String content,
           {String? id, int? from, int? to}) =>
@@ -63,12 +93,13 @@ void main() {
       );
   Future<String> sealOffer({DateTime? at}) => encryptCallOffer(
         sdp: sdpA,
+        callerRandom: rA,
         sessionKey: session,
         callId: callId,
         fromUserId: a,
         toUserId: b,
         now: at ?? now,
-        random: FixedRandom(iv),
+        fixedIv: FixedIv(iv),
       );
   Future<String> sealIce(int seq, {String? id}) => encryptCallIce(
         candidate: CallIceCandidate(candidate: candidate),
@@ -86,6 +117,7 @@ void main() {
         ('offer', CallSignalType.offer, a, b, 0),
         ('answer', CallSignalType.answer, b, a, 0),
         ('ice', CallSignalType.ice, a, b, 7),
+        ('sas', CallSignalType.sas, a, b, 0),
       ]) {
         expect(hex(callSignalInfo(fromUserId: from, toUserId: to)),
             vector(name)['info']);
@@ -106,6 +138,16 @@ void main() {
       expect(await sealOffer(), offer);
       expect(await openOffer(offer), sdpA);
       expect(hex(callOfferHash(offer)), vectors['offerHash']);
+      expect(hex(commitment), vectors['commit']);
+      final opened = await decryptCallOffer(
+        ciphertext: offer,
+        sessionKey: session,
+        expectedCallId: callId,
+        expectedFromUserId: a,
+        expectedToUserId: b,
+        now: now,
+      );
+      expect(opened.sasCommitment, commitment);
     });
 
     test('answer 双向一致', () async {
@@ -113,15 +155,30 @@ void main() {
           await encryptCallAnswer(
             sdp: sdpB,
             offerCiphertext: offer,
+            calleeRandom: rB,
             sessionKey: session,
             callId: callId,
             fromUserId: b,
             toUserId: a,
             now: now,
-            random: FixedRandom(iv),
+            fixedIv: FixedIv(iv),
           ),
           answer);
       expect(await openAnswer(answer), sdpB);
+      final opened = await decryptCallAnswer(
+        ciphertext: answer,
+        sentOfferCiphertext: offer,
+        sessionKey: session,
+        expectedCallId: callId,
+        expectedFromUserId: b,
+        expectedToUserId: a,
+      );
+      expect(opened.calleeRandom, rB);
+    });
+
+    test('call_sas 双向一致', () async {
+      expect(await sealSas(), sas);
+      expect(await openSas(sas), rA);
     });
 
     test('ICE 双向一致', () async {
@@ -135,7 +192,7 @@ void main() {
             fromUserId: a,
             toUserId: b,
             now: now,
-            random: FixedRandom(iv),
+            fixedIv: FixedIv(iv),
           ),
           ice);
       final opened = await openIce(ice);
@@ -155,12 +212,13 @@ void main() {
   group('篡改', () {
     // 篡改用当前代码现场加密的内容，不用固定向量：附加认证数据的构造一旦改动，
     // 固定向量本来就解不开，篡改测试会因为错误的原因通过
-    late String sealedOffer, sealedAnswer, sealedIce;
+    late String sealedOffer, sealedAnswer, sealedIce, sealedSas;
     setUpAll(() async {
       sealedOffer = await sealOffer();
       sealedAnswer = await encryptCallAnswer(
         sdp: sdpB,
         offerCiphertext: offer,
+        calleeRandom: rB,
         sessionKey: session,
         callId: callId,
         fromUserId: b,
@@ -168,6 +226,8 @@ void main() {
         now: now,
       );
       sealedIce = await sealIce(7);
+      sealedSas = await sealSas();
+      expect(await openSas(sealedSas), rA);
       expect(await openOffer(sealedOffer), sdpA);
       expect(await openAnswer(sealedAnswer), sdpB);
       expect((await openIce(sealedIce)).seq, 7);
@@ -195,6 +255,13 @@ void main() {
       '信令类型：offer 改 seq 当 ICE': () =>
           openIce(editEnvelope(sealedOffer, (j) => j['seq'] = 1)),
     };
+    cases.addAll({
+      'call_sas 的 call_id': () => openSas(sealedSas, id: otherCallId),
+      'call_sas 的方向（反射）': () => openSas(sealedSas, from: b, to: a),
+      'call_sas 的密文': () =>
+          openSas(editEnvelope(sealedSas, (j) => flipByte(j, 'ct', 0))),
+      '信令类型：offer 当 call_sas': () => openSas(sealedOffer),
+    });
     cases.forEach((name, run) {
       test('$name：认证失败', () => expectLater(run, authFailed));
     });
@@ -205,12 +272,54 @@ void main() {
           () => openAnswer(answer, sentOffer: other), mismatch('offer_sha256'));
     });
 
+    test('offer 哈希覆盖 iv、ts 和 ct', () {
+      final base = hex(callOfferHash(offer));
+      for (final edit in <void Function(Map<String, dynamic>)>[
+        (j) => flipByte(j, 'iv', 0),
+        (j) => j['ts'] = ts + 1,
+        (j) => flipByte(j, 'ct', 0),
+        (j) => flipByte(j, 'ct', -1),
+      ]) {
+        expect(hex(callOfferHash(editEnvelope(offer, edit))), isNot(base));
+      }
+    });
+
+    test('call_sas 与承诺不符', () async {
+      await expectLater(
+          () => openSas(sas,
+              commit: callSasCommitment(callId: callId, callerRandom: rB)),
+          mismatch('sas_commit'));
+      final other = await sealSas(random: rB);
+      await expectLater(() => openSas(other), mismatch('sas_commit'));
+    });
+
+    test('随机数长度不对、信令太长', () async {
+      final invalid = throwsType<E2eeInvalidInputException>();
+      await expectLater(() => sealSas(random: Uint8List(31)), invalid);
+      await expectLater(
+          () => encryptCallIce(
+                candidate: CallIceCandidate(candidate: 'x' * 0x10000),
+                seq: 1,
+                sessionKey: session,
+                callId: callId,
+                fromUserId: a,
+                toUserId: b,
+              ),
+          invalid);
+      await expectLater(
+          () => openOffer(editEnvelope(
+              offer, (j) => j['ct'] = base64Encode(Uint8List(0x10000)))),
+          malformedType);
+    });
+
     test('seq 与类型不符', () async {
       await expectLater(
           () => openOffer(editEnvelope(offer, (j) => j['seq'] = 1)),
           mismatch('seq'));
       await expectLater(
           () => openAnswer(editEnvelope(answer, (j) => j['seq'] = 1)),
+          mismatch('seq'));
+      await expectLater(() => openSas(editEnvelope(sas, (j) => j['seq'] = 1)),
           mismatch('seq'));
       await expectLater(() => openIce(editEnvelope(ice, (j) => j['seq'] = 0)),
           mismatch('seq'));
@@ -224,13 +333,13 @@ void main() {
   group('offer 时间', () {
     const limit = Duration(minutes: 5);
     const ms = Duration(milliseconds: 1);
-    test('正好 5 分钟接受，多 1 毫秒拒绝，前后都一样', () async {
+    test('正好 5 分钟接受，多 1 毫秒拒绝，早和晚抛不同的异常', () async {
       expect(await openOffer(offer, at: now.add(limit)), sdpA);
       expect(await openOffer(offer, at: now.subtract(limit)), sdpA);
-      final skew = throwsType<E2eeClockSkewException>();
-      await expectLater(() => openOffer(offer, at: now.add(limit + ms)), skew);
-      await expectLater(
-          () => openOffer(offer, at: now.subtract(limit + ms)), skew);
+      await expectLater(() => openOffer(offer, at: now.add(limit + ms)),
+          throwsType<E2eeOfferExpiredException>());
+      await expectLater(() => openOffer(offer, at: now.subtract(limit + ms)),
+          throwsType<E2eeOfferFromFutureException>());
     });
 
     test('被改过时间的 offer 报认证失败，不报时钟问题', () async {
@@ -247,6 +356,7 @@ void main() {
       ('offer', offer, openOffer),
       ('answer', answer, openAnswer),
       ('ice', ice, openIce),
+      ('call_sas', sas, openSas),
     ]) {
       malformedEnvelopes(content).forEach((kind, bad) {
         test('$name $kind', () => expectLater(() => open(bad), malformed));
@@ -280,13 +390,13 @@ void main() {
             seq: seq,
             ts: ts,
           ),
-          iv: iv,
+          fixedIv: FixedIv(iv),
           plaintext: utf8.encode(plaintext),
         );
         return encodeEnvelope({
           'v': 1,
           'iv': base64Encode(iv),
-          'ct': base64Encode(ct),
+          'ct': base64Encode(ct.ciphertext),
           'ts': ts,
           'seq': seq,
         });
@@ -294,13 +404,25 @@ void main() {
 
       final noLeak = throwsA(isA<E2eeMalformedException>()
           .having((e) => e.toString(), 'toString', isNot(contains('SECRET'))));
-      for (final bad in ['SECRET', '[]', '{}', '{"sdp":1}']) {
+      for (final bad in [
+        'SECRET',
+        '[]',
+        '{}',
+        '{"sdp":1}',
+        '{"sdp":"SECRET"}',
+        '{"sdp":"SECRET","sas_commit":"AAAA"}',
+      ]) {
         final content = await sealed(CallSignalType.offer, bad);
         await expectLater(() => openOffer(content), noLeak);
       }
       for (final bad in [
         '{"sdp":"SECRET"}',
         '{"sdp":"SECRET","offer_sha256":"AAAA"}',
+        jsonEncode({
+          'sdp': 'SECRET',
+          'offer_sha256': base64Encode(callOfferHash(offer)),
+          'sas_random': 'AAAA',
+        }),
       ]) {
         final content = await sealed(CallSignalType.answer, bad);
         await expectLater(() => openAnswer(content, from: a, to: b), noLeak);
@@ -314,6 +436,10 @@ void main() {
         final content = await sealed(CallSignalType.ice, bad);
         await expectLater(() => openIce(content), noLeak);
       }
+      for (final bad in ['{}', '{"sas_random":"AAAA"}']) {
+        final content = await sealed(CallSignalType.sas, bad);
+        await expectLater(() => openSas(content), noLeak);
+      }
     });
   });
 
@@ -323,19 +449,22 @@ void main() {
     }).join(':');
     final rejected = throwsType<E2eeDtlsFingerprintException>();
 
-    test('会话级和媒体段都收集，规范化、去重、排序', () {
-      expect(parseDtlsFingerprints(sdpA), hasLength(2));
+    test('会话级和媒体段都收集，规范化后去重', () {
       expect(
-          parseDtlsFingerprints('a=fingerprint:SHA-256 $hexA\n'
+          parseDtlsFingerprint('a=fingerprint:SHA-256 $hexA\n'
+              'm=audio 9\r\n'
               'a=fingerprint:sha-256 ${hexA.toLowerCase()}\r\n'),
-          ['sha-256 $hexA']);
-      final sorted = parseDtlsFingerprints(sdpA);
-      expect(sorted, [...sorted]..sort());
+          'sha-256 $hexA');
     });
 
     for (final (name, sdp) in [
       ('没有指纹', 'v=0\r\nm=audio 9\r\n'),
       ('空 SDP', ''),
+      (
+        '两条不同的指纹',
+        'a=fingerprint:sha-256 $hexA\r\nm=audio 9\r\n'
+            'a=fingerprint:sha-256 ${hexA.replaceFirst('A0', 'A1')}\r\n'
+      ),
       ('sha-1', 'a=fingerprint:sha-1 $hexA\r\n'),
       (
         '同时有 sha-256 和 sha-512',
@@ -350,54 +479,135 @@ void main() {
       ),
       ('用单独的回车藏一条', 'a=mid:0\ra=fingerprint:sha-256 $hexA\r\n'),
     ]) {
-      test(
-          '拒绝：$name', () => expect(() => parseDtlsFingerprints(sdp), rejected));
+      test('拒绝：$name', () => expect(() => parseDtlsFingerprint(sdp), rejected));
     }
   });
 
   group('通话校验码', () {
-    Uint8List digest(
-            {Uint8List? key, String? id, String? local, String? remote}) =>
+    Uint8List digest({
+      Uint8List? key,
+      String? id,
+      String? caller,
+      String? callee,
+      Uint8List? callerRandom,
+      Uint8List? calleeRandom,
+    }) =>
         callSasDigest(
           sessionKey: key ?? session,
           callId: id ?? callId,
-          localSdp: local ?? sdpA,
-          remoteSdp: remote ?? sdpB,
+          callerSdp: caller ?? sdpA,
+          calleeSdp: callee ?? sdpB,
+          callerRandom: callerRandom ?? rA,
+          calleeRandom: calleeRandom ?? rB,
         );
 
-    test('与 Python 向量一致，双方结果相同', () {
+    test('与 Python 向量一致', () {
       expect(hex(digest()), vectors['sasDigest']);
-      expect(digest(local: sdpB, remote: sdpA), digest());
       expect(
           callSasEmoji(
-              sessionKey: session,
-              callId: callId,
-              localSdp: sdpA,
-              remoteSdp: sdpB),
+            sessionKey: session,
+            callId: callId,
+            callerSdp: sdpA,
+            calleeSdp: sdpB,
+            callerRandom: rA,
+            calleeRandom: rB,
+          ),
           [for (final i in vectors['sasIndexes'] as List) kSasEmoji[i as int]]);
     });
 
-    test('密钥、call_id、任一方指纹变化，结果都变', () {
-      final base = hex(digest());
+    test('任何一项输入变化，或主叫被叫对调，结果都变', () {
       final mitm = sdpB.replaceFirst('01:02', '01:03');
       expect(mitm, isNot(sdpB));
-      expect(hex(digest(key: vectorBytes('group'))), isNot(base));
-      expect(hex(digest(id: otherCallId)), isNot(base));
-      expect(hex(digest(remote: mitm)), isNot(base));
-      expect(hex(digest(local: mitm, remote: sdpA)), isNot(base));
+      final all = {
+        hex(digest()),
+        hex(digest(key: vectorBytes('group'))),
+        hex(digest(id: otherCallId)),
+        hex(digest(caller: mitm)),
+        hex(digest(callee: mitm)),
+        hex(digest(callerRandom: rB)),
+        hex(digest(calleeRandom: rA)),
+        hex(digest(caller: sdpB, callee: sdpA)),
+        hex(digest(callerRandom: rB, calleeRandom: rA)),
+      };
+      expect(all, hasLength(9));
     });
 
     test('任何一方没有指纹都拒绝', () {
       final rejected = throwsType<E2eeDtlsFingerprintException>();
-      expect(() => digest(local: 'v=0'), rejected);
-      expect(() => digest(remote: 'v=0'), rejected);
+      expect(() => digest(caller: 'v=0'), rejected);
+      expect(() => digest(callee: 'v=0'), rejected);
+    });
+
+    // 双方公钥都被换掉：A 与 M 用 keyAM，M 与 B 用 keyMB，M 分别与两边通话。
+    // 真实校验码是 6 个 emoji（约 39 位），这里只比前 2 个（9216 种），让穷举能在
+    // 测试里跑完；要证明的是「能不能反复试算」，与位数无关。
+    test('中间人：没有承诺能凑出相同校验码，有承诺就凑不出', () async {
+      final keyAM = vectorBytes('session');
+      final keyMB = vectorBytes('group');
+      final sdpM = sdpB.replaceFirst('01:02', '77:77');
+      List<String> show(Uint8List digest) =>
+          sasEmojiFromDigest(digest, count: 2);
+
+      // A 这一侧已经定下来，M 知道 A 会显示什么
+      final shownToA = show(digest(key: keyAM, callee: sdpM));
+
+      // M 先给 B 发 offer，里面是对 rM 的承诺
+      final rM = Uint8List(32);
+      final offerToB = await encryptCallOffer(
+        sdp: sdpM,
+        callerRandom: rM,
+        sessionKey: keyMB,
+        callId: callId,
+        fromUserId: a,
+        toUserId: b,
+        now: now,
+      );
+      final received = await decryptCallOffer(
+        ciphertext: offerToB,
+        sessionKey: keyMB,
+        expectedCallId: callId,
+        expectedFromUserId: a,
+        expectedToUserId: b,
+        now: now,
+      );
+
+      // B 回了 rB 之后，M 在本机换着 rM 试，直到 B 会显示和 A 一样的 emoji
+      List<String> shownToB(Uint8List random) =>
+          show(digest(key: keyMB, caller: sdpM, callerRandom: random));
+      final forged = Uint8List(32);
+      var tries = 0;
+      do {
+        tries++;
+        ByteData.sublistView(forged).setUint32(0, tries);
+      } while (tries < 500000 && !listEquals(shownToB(forged), shownToA));
+      // 没有承诺：B 直接用收到的随机数，两边显示相同，攻击成立
+      expect(shownToB(forged), shownToA);
+
+      Future<Uint8List> reveal(Uint8List random) async => decryptCallSas(
+            ciphertext: await encryptCallSas(
+              callerRandom: random,
+              sessionKey: keyMB,
+              callId: callId,
+              fromUserId: a,
+              toUserId: b,
+              now: now,
+            ),
+            sasCommitment: received.sasCommitment,
+            sessionKey: keyMB,
+            expectedCallId: callId,
+            expectedFromUserId: a,
+            expectedToUserId: b,
+          );
+      // 有承诺：凑出来的随机数对不上承诺；只能揭示原来的，两边显示不同
+      await expectLater(() => reveal(forged), mismatch('sas_commit'));
+      expect(shownToB(await reveal(rM)), isNot(shownToA));
     });
   });
 
   test('call_id 是 32 位小写十六进制，每次不同', () {
-    expect(newCallId(random: FixedRandom(vectorBytes('mid'))),
-        '101112131415161718191a1b1c1d1e1f');
     expect(newCallId(), matches(RegExp(r'^[0-9a-f]{32}$')));
     expect(newCallId(), isNot(newCallId()));
+    expect(newCallSasRandom(), hasLength(32));
+    expect(newCallSasRandom(), isNot(newCallSasRandom()));
   });
 }

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,22 +13,6 @@ Uint8List vectorBytes(String name) => base64Decode(vectors[name] as String);
 
 String hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-
-/// 按顺序吐出给定字节的「随机数」。用完再取会抛错。
-class FixedRandom implements Random {
-  final List<int> _bytes;
-  int _next = 0;
-  FixedRandom(this._bytes);
-
-  @override
-  int nextInt(int max) => _bytes[_next++];
-
-  @override
-  bool nextBool() => throw UnimplementedError();
-
-  @override
-  double nextDouble() => throw UnimplementedError();
-}
 
 /// 解开外层 JSON、改动后重新打包。
 String editEnvelope(

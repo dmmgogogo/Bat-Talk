@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'canonical_encoder.dart';
 import 'e2ee_exceptions.dart';
@@ -26,10 +27,19 @@ String identityKeyFingerprint(Uint8List publicKey) {
 String hexLower(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-/// 默认使用系统安全随机。[random] 只给测试注入。
-Uint8List randomBytes(int length, {Random? random}) {
-  final source = random ?? Random.secure();
+/// 系统安全随机。
+Uint8List randomBytes(int length) {
+  final source = Random.secure();
   return Uint8List.fromList(List.generate(length, (_) => source.nextInt(256)));
+}
+
+/// 固定的 iv，只给测试复现向量。同一把密钥重复使用 iv 会让 AES-GCM 完全失效，
+/// 所以构造函数标了 [visibleForTesting]，正式代码里构造会被 analyze 报出来。
+class FixedIv {
+  final Uint8List bytes;
+
+  @visibleForTesting
+  const FixedIv(this.bytes);
 }
 
 void requireLength(Uint8List value, int length, String name) {
@@ -50,14 +60,15 @@ Future<SecretKey> _deriveKey(Uint8List inputKey, Uint8List info) {
   );
 }
 
-/// 派生密钥并加密，返回「密文 + 16 字节标签」。
-Future<Uint8List> seal({
+/// 派生密钥，用新生成的随机 iv 加密。`ciphertext` 是「密文 + 16 字节标签」。
+Future<({Uint8List iv, Uint8List ciphertext})> seal({
   required Uint8List inputKey,
   required Uint8List info,
   required Uint8List aad,
-  required Uint8List iv,
   required List<int> plaintext,
+  FixedIv? fixedIv,
 }) async {
+  final iv = fixedIv?.bytes ?? randomBytes(kE2eeIvLength);
   requireLength(iv, kE2eeIvLength, 'iv ');
   final box = await AesGcm.with256bits(nonceLength: kE2eeIvLength).encrypt(
     plaintext,
@@ -65,7 +76,10 @@ Future<Uint8List> seal({
     nonce: iv,
     aad: aad,
   );
-  return Uint8List.fromList([...box.cipherText, ...box.mac.bytes]);
+  return (
+    iv: iv,
+    ciphertext: Uint8List.fromList([...box.cipherText, ...box.mac.bytes]),
+  );
 }
 
 /// 派生密钥并解密「密文 + 16 字节标签」。认证失败抛 [E2eeAuthenticationException]。

@@ -35,7 +35,7 @@ out['private'] = dict(info=info.hex(), aad=aad.hex(), content=env({
     'v': 3, 'iv': b64(iv), 'ciphertext': b64(seal(session, info, aad, iv, text.encode())),
     'sfp': fp(pubA), 'rfp': fp(pubB), 'sid': A, 'rid': B, 't': T, 'mid': b64(mid)}))
 
-info = s('BT-GRP-v3') + u64(GID)
+info = s('BT-GRP-v3') + u64(GID) + u64(B) + u32(KV)
 aad = s('BT-GRP-v3') + u64(GID) + u64(B) + u32(T) + mid + u32(KV)
 out['groupMsg'] = dict(info=info.hex(), aad=aad.hex(), content=env({
     'v': 3, 'iv': b64(iv), 'ciphertext': b64(seal(group, info, aad, iv, text.encode())),
@@ -49,23 +49,27 @@ out['wrap'] = dict(info=info.hex(), aad=aad.hex(), content=env({
 CALL, TS = '00112233445566778899aabbccddeeff', 1_790_000_000_123
 FA = ':'.join('%02X' % x for x in range(0x01, 0x21))
 FB = ':'.join('%02X' % x for x in range(0xE0, 0x100))
-FC = ':'.join('%02X' % x for x in range(0x60, 0x80))
-sdpA = f'v=0\r\na=fingerprint:SHA-256 {FB.lower()}\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 {FB}\r\na=fingerprint:sha-256 {FC}\r\n'
+# 会话级和媒体段重复同一条（大小写不同），去重后恰好一条
+sdpA = f'v=0\r\na=fingerprint:SHA-256 {FB.lower()}\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 {FB}\r\n'
 sdpB = f'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 {FA}\r\n'
+RA, RB = bytes(range(0x20, 0x40)), bytes(range(0x30, 0x50))
 def call(kind, frm, to, seq, payload):
     info = s('BT-CALL-v1') + u64(frm) + u64(to)
     aad = s('BT-CALL-v1') + s(CALL) + u64(frm) + u64(to) + s(kind) + u32(seq) + u64(TS)
     ct = seal(session, info, aad, iv, compact(payload))
     return ct, dict(info=info.hex(), aad=aad.hex(),
                     content=env({'v': 1, 'iv': b64(iv), 'ct': b64(ct), 'ts': TS, 'seq': seq}))
-oct_, out['offer'] = call('call_offer', A, B, 0, {'sdp': sdpA})
-h = hashlib.sha256(oct_).digest()
-_, out['answer'] = call('call_answer', B, A, 0, {'sdp': sdpB, 'offer_sha256': b64(h)})
+commit = hashlib.sha256(s('BT-CALL-COMMIT-v1') + s(CALL) + lp(RA)).digest()
+oct_, out['offer'] = call('call_offer', A, B, 0, {'sdp': sdpA, 'sas_commit': b64(commit)})
+h = hashlib.sha256(lp(iv) + u64(TS) + lp(oct_)).digest()
+_, out['answer'] = call('call_answer', B, A, 0, {'sdp': sdpB, 'offer_sha256': b64(h), 'sas_random': b64(RB)})
 cand = 'candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host'
 _, out['ice'] = call('call_ice', A, B, 7, {'candidate': cand, 'sdpMid': '0', 'sdpMLineIndex': 0})
-fps = sorted({'sha-256 ' + x for x in (FA, FB, FC)})
-sas = hashlib.sha256(s('BT-CALL-SAS-v1') + lp(session) + s(CALL) + b''.join(s(x) for x in fps)).digest()
+_, out['sas'] = call('call_sas', A, B, 0, {'sas_random': b64(RA)})
+sas = hashlib.sha256(s('BT-CALL-SAS-v2') + lp(session) + s(CALL) + s('sha-256 ' + FB) + s('sha-256 ' + FA)
+                     + lp(RA) + lp(RB)).digest()
 out.update(callId=CALL, ts=TS, sdpA=sdpA, sdpB=sdpB, candidate=cand, offerHash=h.hex(), sasDigest=sas.hex(),
+           rA=b64(RA), rB=b64(RB), commit=commit.hex(),
            sasIndexes=[int.from_bytes(sas[2*i:2*i+2], 'big') % 96 for i in range(6)])
 
 def digits(uid, pub):

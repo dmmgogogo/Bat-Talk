@@ -3,6 +3,9 @@
 /// 只有不可变数据和纯函数，存取由调用方负责。状态转移返回新记录，不抛
 /// [IdentityKeyChangedException]：调用方要**先保存新记录**（里面有 pending），
 /// 再用 [IdentityKeyRecord.requireUsableKey] 取钥，由它抛出。
+///
+/// 界面显示状态时**先看 pending，再看 verified**：有未确认的变更时，verified 说的
+/// 仍是旧的当前钥，可能为 true，这时必须显示「公钥已变更」，不能显示「已验证」。
 library;
 
 import 'dart:convert';
@@ -75,7 +78,8 @@ class IdentityKeyRecord {
   /// 用户核对过安全码的那把公钥。
   final IdentityPublicKey? _verifiedKey;
 
-  /// 曾经出现过变更，但没有被确认（之后换回了旧钥，或仍在等待）。用户确认后清除。
+  /// 曾经出现过变更，但没有被确认（之后换回了旧钥，或仍在等待）。
+  /// 用户确认变更或重新核对安全码后清除。
   final bool changeSeen;
 
   IdentityKeyRecord._({
@@ -88,6 +92,7 @@ class IdentityKeyRecord {
         _verifiedKey = verifiedKey;
 
   /// 当前钥是否已验证。验证绑定到具体那把公钥，换钥后自动失效。
+  /// 有 [pending] 时可能仍为 true，界面要先看 [pending]。
   bool get verified => _verifiedKey != null && _verifiedKey == current;
 
   /// 可用于加密和分发的公钥。有未确认的变更时抛 [IdentityKeyChangedException]。
@@ -201,6 +206,7 @@ IdentityKeyRecord confirmIdentityKeyChange(
 
 /// 标记已验证。[verifiedKey] 是核对安全码时用的那把公钥，必须等于当前钥，
 /// 且没有未确认的变更，否则抛 [IdentityKeyMismatchException]。
+/// 同时清除 changeSeen：核对过的就是当前钥，之前的变更提示不再需要。
 IdentityKeyRecord markIdentityKeyVerified(
   IdentityKeyRecord record, {
   required IdentityPublicKey verifiedKey,
@@ -212,6 +218,5 @@ IdentityKeyRecord markIdentityKeyVerified(
     current: record.current,
     history: record.history,
     verifiedKey: verifiedKey,
-    changeSeen: record.changeSeen,
   );
 }

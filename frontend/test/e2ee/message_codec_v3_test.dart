@@ -56,7 +56,7 @@ void main() {
           mid: mid,
           senderFingerprint: sfp ?? fpA,
           recipientFingerprint: fpB,
-          random: FixedRandom(iv),
+          fixedIv: FixedIv(iv),
         );
 
     // 默认是接收方 B 的视角：服务器说这条是 A 发的
@@ -70,7 +70,7 @@ void main() {
       String? sfp,
       String? rfp,
     }) async =>
-        decryptPrivateV3(
+        (await decryptPrivateV3(
           envelope: parsePrivateV3(content),
           sessionKey: key ?? session,
           expectedSenderId: sender ?? a,
@@ -79,7 +79,8 @@ void main() {
           expectedMessageType: type ?? t,
           expectedSenderFingerprint: sfp ?? fpA,
           expectedRecipientFingerprint: rfp ?? fpB,
-        );
+        ))
+            .plaintext;
 
     test('info 和附加认证数据与 Python 向量逐字节一致', () {
       expect(hex(privateV3Info(senderId: a, recipientId: b)), vector['info']);
@@ -102,6 +103,21 @@ void main() {
     test('解开 Python 向量，接收方和发送方视角都可以', () async {
       expect(await decrypt(content), text);
       expect(await decrypt(content, me: a, peer: b), text);
+    });
+
+    test('解密结果带已认证的 mid', () async {
+      final result = await decryptPrivateV3(
+        envelope: parsePrivateV3(content),
+        sessionKey: session,
+        expectedSenderId: a,
+        myUserId: b,
+        peerUserId: a,
+        expectedMessageType: t,
+        expectedSenderFingerprint: fpA,
+        expectedRecipientFingerprint: fpB,
+      );
+      expect(result.mid, mid);
+      expect(result.plaintext, text);
     });
 
     test('默认随机数：每次 mid 和 iv 都不同，能解开', () async {
@@ -239,11 +255,11 @@ void main() {
           senderFingerprint: fpA,
           recipientFingerprint: fpB,
         ),
-        iv: iv,
+        fixedIv: FixedIv(iv),
         plaintext: [0xFF, 0xFE],
       );
-      final bad =
-          editEnvelope(content, (j) => j['ciphertext'] = base64Encode(raw));
+      final bad = editEnvelope(
+          content, (j) => j['ciphertext'] = base64Encode(raw.ciphertext));
       await expectLater(
           () => decrypt(bad), throwsType<E2eeMalformedException>());
     });
@@ -279,14 +295,15 @@ void main() {
       int? sender,
       int? type,
     }) async =>
-        decryptGroupV3(
+        (await decryptGroupV3(
           envelope: parseGroupV3(content),
           groupKey: key ?? groupKey,
           groupKeyVersion: version ?? kv,
           expectedGroupId: groupId ?? gid,
           expectedSenderId: sender ?? b,
           expectedMessageType: type ?? t,
-        );
+        ))
+            .plaintext;
 
     Future<String> encrypt() => encryptGroupV3(
           plaintext: text,
@@ -296,11 +313,12 @@ void main() {
           messageType: t,
           mid: mid,
           keyVersion: kv,
-          random: FixedRandom(iv),
+          fixedIv: FixedIv(iv),
         );
 
     test('info 和附加认证数据与 Python 向量逐字节一致', () {
-      expect(hex(groupV3Info(groupId: gid)), vector['info']);
+      expect(hex(groupV3Info(groupId: gid, senderId: b, keyVersion: kv)),
+          vector['info']);
       expect(
           hex(groupV3Aad(
             groupId: gid,
@@ -315,6 +333,15 @@ void main() {
     test('与 Python 向量双向一致', () async {
       expect(await encrypt(), content);
       expect(parseGroupV3(content).keyVersion, kv);
+      final result = await decryptGroupV3(
+        envelope: parseGroupV3(content),
+        groupKey: groupKey,
+        groupKeyVersion: kv,
+        expectedGroupId: gid,
+        expectedSenderId: b,
+        expectedMessageType: t,
+      );
+      expect(result.mid, mid);
       expect(await decrypt(content), text);
     });
 
@@ -387,7 +414,7 @@ void main() {
           keyVersion: kv,
           distributorId: a,
           recipientId: b,
-          random: FixedRandom(iv),
+          fixedIv: FixedIv(iv),
         );
 
     test('info 和附加认证数据与 Python 向量逐字节一致', () {
@@ -452,7 +479,7 @@ void main() {
           throwsType<E2eeInvalidInputException>());
       final short = await seal(
         inputKey: session,
-        iv: iv,
+        fixedIv: FixedIv(iv),
         info: groupKeyV3Info(distributorId: a, recipientId: b),
         aad: groupKeyV3Aad(
             groupId: gid, keyVersion: kv, distributorId: a, recipientId: b),
@@ -462,7 +489,7 @@ void main() {
           () => unwrap(base64Encode(utf8.encode(jsonEncode({
                 'v': 3,
                 'iv': base64Encode(iv),
-                'ciphertext': base64Encode(short),
+                'ciphertext': base64Encode(short.ciphertext),
               })))),
           throwsType<E2eeMalformedException>());
     });

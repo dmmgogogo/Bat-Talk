@@ -34,6 +34,7 @@ const (
 	MessageTypeCallOffer   MessageType = "call_offer"   // 通话 SDP Offer
 	MessageTypeCallAnswer  MessageType = "call_answer"  // 通话 SDP Answer
 	MessageTypeCallICE     MessageType = "call_ice"     // ICE 候选
+	MessageTypeCallSAS     MessageType = "call_sas"     // 主叫揭示校验码随机数（密文）
 	MessageTypeCallHangup  MessageType = "call_hangup"  // 挂断
 	MessageTypeCallRinging MessageType = "call_ringing" // 振铃
 	MessageTypeCallBusy    MessageType = "call_busy"    // 忙线

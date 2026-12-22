@@ -1,14 +1,22 @@
 /// 消息格式 v3：私聊、群聊、群密钥包裹（docs/e2ee-hardening-implementation.md 1.4）。
 ///
-/// 纯函数，不碰 Hive、网络、界面。外层都是 JSON 后 Base64，`ciphertext` 是
-/// 「AES-256-GCM 密文 + 16 字节标签」的 Base64。
+/// 纯函数，不碰 Hive、网络、界面。
+///
+/// 编码：
+/// - 外层是 JSON 后标准 Base64；`ciphertext` 是「AES-256-GCM 密文 + 16 字节标签」
+///   的标准 Base64，`iv` 12 字节，`mid` 16 字节。
+/// - `sid`、`rid`、`gid`、`t`、`kv` 在 JSON 里是整数；进附加认证数据时 id 用
+///   8 字节、`t` 和 `kv` 用 4 字节大端。`t` 是消息类型的数值（1 文本、2 图片……）。
+/// - 指纹是 16 位小写十六进制，按带 2 字节长度的字符串进附加认证数据。
+/// - HKDF-SHA256 用空 salt，info 和附加认证数据的布局见各 `…Info`、`…Aad` 函数。
+/// - 外层 JSON 的多余字段忽略，它们没有经过认证，不能使用。
 ///
 /// 解密分两步：先 parse 得到信封（调用方据此选会话密钥或群密钥），再传入密钥和
-/// 期望值解密。**信封里的字段在解密成功之前都不可信**，只能用来选密钥。
+/// 期望值解密。**信封里的字段在解密成功之前都不可信**，只能用来选密钥；去重用的
+/// `mid` 从解密结果 [DecryptedMessageV3] 里取，不要从信封取。
 library;
 
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -27,8 +35,15 @@ const String _groupKeyLabel = 'BT-GKW-v3';
 final RegExp _fingerprintPattern = RegExp(r'^[0-9a-f]{16}$');
 
 /// 生成消息的 `mid`。发送方先登记它，再拿去加密。
-Uint8List newMessageId({Random? random}) =>
-    randomBytes(kMessageIdLength, random: random);
+Uint8List newMessageId() => randomBytes(kMessageIdLength);
+
+/// 解密并认证成功的消息。只有解密函数能产生它。
+class DecryptedMessageV3 {
+  final Uint8List mid;
+  final String plaintext;
+
+  const DecryptedMessageV3._({required this.mid, required this.plaintext});
+}
 
 // ============= 私聊 =============
 
@@ -67,14 +82,13 @@ Future<String> encryptPrivateV3({
   required Uint8List mid,
   required String senderFingerprint,
   required String recipientFingerprint,
-  Random? random,
+  FixedIv? fixedIv,
 }) async {
   if (!_fingerprintPattern.hasMatch(senderFingerprint) ||
       !_fingerprintPattern.hasMatch(recipientFingerprint)) {
     throw const E2eeInvalidInputException('指纹必须是 16 位小写十六进制');
   }
-  final iv = randomBytes(kE2eeIvLength, random: random);
-  final ciphertext = await seal(
+  final sealed = await seal(
     inputKey: sessionKey,
     info: privateV3Info(senderId: senderId, recipientId: recipientId),
     aad: privateV3Aad(
@@ -85,13 +99,13 @@ Future<String> encryptPrivateV3({
       senderFingerprint: senderFingerprint,
       recipientFingerprint: recipientFingerprint,
     ),
-    iv: iv,
+    fixedIv: fixedIv,
     plaintext: utf8.encode(plaintext),
   );
   return encodeEnvelope({
     'v': kMessageFormatV3,
-    'iv': base64Encode(iv),
-    'ciphertext': base64Encode(ciphertext),
+    'iv': base64Encode(sealed.iv),
+    'ciphertext': base64Encode(sealed.ciphertext),
     'sfp': senderFingerprint,
     'rfp': recipientFingerprint,
     'sid': senderId,
@@ -123,7 +137,7 @@ PrivateEnvelopeV3 parsePrivateV3(String content) {
 /// - [expectedMessageType]：服务器标明的消息类型
 /// - [expectedSenderFingerprint]、[expectedRecipientFingerprint]：算出
 ///   [sessionKey] 的两把公钥的指纹，按已记录的公钥计算，不要直接传信封里的值
-Future<String> decryptPrivateV3({
+Future<DecryptedMessageV3> decryptPrivateV3({
   required PrivateEnvelopeV3 envelope,
   required Uint8List sessionKey,
   required int expectedSenderId,
@@ -156,7 +170,10 @@ Future<String> decryptPrivateV3({
     iv: e.iv,
     ciphertext: e.ciphertext,
   );
-  return strictUtf8Decode(clear, '明文');
+  return DecryptedMessageV3._(
+    mid: e.mid,
+    plaintext: strictUtf8Decode(clear, '明文'),
+  );
 }
 
 /// `"BT-MSG-v3" | sid(8) | rid(8)`
@@ -224,12 +241,12 @@ Future<String> encryptGroupV3({
   required int messageType,
   required Uint8List mid,
   required int keyVersion,
-  Random? random,
+  FixedIv? fixedIv,
 }) async {
-  final iv = randomBytes(kE2eeIvLength, random: random);
-  final ciphertext = await seal(
+  final sealed = await seal(
     inputKey: groupKey,
-    info: groupV3Info(groupId: groupId),
+    info: groupV3Info(
+        groupId: groupId, senderId: senderId, keyVersion: keyVersion),
     aad: groupV3Aad(
       groupId: groupId,
       senderId: senderId,
@@ -237,13 +254,13 @@ Future<String> encryptGroupV3({
       mid: mid,
       keyVersion: keyVersion,
     ),
-    iv: iv,
+    fixedIv: fixedIv,
     plaintext: utf8.encode(plaintext),
   );
   return encodeEnvelope({
     'v': kMessageFormatV3,
-    'iv': base64Encode(iv),
-    'ciphertext': base64Encode(ciphertext),
+    'iv': base64Encode(sealed.iv),
+    'ciphertext': base64Encode(sealed.ciphertext),
     'gid': groupId,
     'sid': senderId,
     't': messageType,
@@ -267,7 +284,7 @@ GroupEnvelopeV3 parseGroupV3(String content) {
 }
 
 /// 解密群聊消息。[groupKeyVersion] 是 [groupKey] 在本机记录的版本。
-Future<String> decryptGroupV3({
+Future<DecryptedMessageV3> decryptGroupV3({
   required GroupEnvelopeV3 envelope,
   required Uint8List groupKey,
   required int groupKeyVersion,
@@ -282,7 +299,8 @@ Future<String> decryptGroupV3({
   _expect('kv', e.keyVersion == groupKeyVersion);
   final clear = await open(
     inputKey: groupKey,
-    info: groupV3Info(groupId: e.groupId),
+    info: groupV3Info(
+        groupId: e.groupId, senderId: e.senderId, keyVersion: e.keyVersion),
     aad: groupV3Aad(
       groupId: e.groupId,
       senderId: e.senderId,
@@ -293,15 +311,25 @@ Future<String> decryptGroupV3({
     iv: e.iv,
     ciphertext: e.ciphertext,
   );
-  return strictUtf8Decode(clear, '明文');
+  return DecryptedMessageV3._(
+    mid: e.mid,
+    plaintext: strictUtf8Decode(clear, '明文'),
+  );
 }
 
-/// `"BT-GRP-v3" | gid(8)`
+/// `"BT-GRP-v3" | gid(8) | sid(8) | kv(4)`，每个发送者一把密钥。
 @visibleForTesting
-Uint8List groupV3Info({required int groupId}) => (CanonicalEncoder()
-      ..string(_groupLabel)
-      ..uint64(groupId))
-    .toBytes();
+Uint8List groupV3Info({
+  required int groupId,
+  required int senderId,
+  required int keyVersion,
+}) =>
+    (CanonicalEncoder()
+          ..string(_groupLabel)
+          ..uint64(groupId)
+          ..uint64(senderId)
+          ..uint32(keyVersion))
+        .toBytes();
 
 /// `"BT-GRP-v3" | gid(8) | sid(8) | t(4) | mid(16) | kv(4)`
 @visibleForTesting
@@ -331,11 +359,10 @@ Future<String> wrapGroupKeyV3({
   required int keyVersion,
   required int distributorId,
   required int recipientId,
-  Random? random,
+  FixedIv? fixedIv,
 }) async {
   requireLength(groupKey, kE2eeKeyLength, '群密钥');
-  final iv = randomBytes(kE2eeIvLength, random: random);
-  final ciphertext = await seal(
+  final sealed = await seal(
     inputKey: sessionKey,
     info:
         groupKeyV3Info(distributorId: distributorId, recipientId: recipientId),
@@ -345,13 +372,13 @@ Future<String> wrapGroupKeyV3({
       distributorId: distributorId,
       recipientId: recipientId,
     ),
-    iv: iv,
+    fixedIv: fixedIv,
     plaintext: groupKey,
   );
   return encodeEnvelope({
     'v': kMessageFormatV3,
-    'iv': base64Encode(iv),
-    'ciphertext': base64Encode(ciphertext),
+    'iv': base64Encode(sealed.iv),
+    'ciphertext': base64Encode(sealed.ciphertext),
   });
 }
 
