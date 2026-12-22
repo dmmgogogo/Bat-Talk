@@ -49,9 +49,11 @@ class UpdateService {
     @visibleForTesting Future<bool> Function()? belowMinimum,
     @visibleForTesting List<String>? publicKeys,
     @visibleForTesting this.healthTimeout = const Duration(seconds: 5),
+    @visibleForTesting String currentVersion = AppConfig.appVersion,
   })  : _fetchFile = fetchManifestFile ?? fetchSmallFile,
         _belowMinimum = belowMinimum ?? fetchBelowMinimum,
-        _publicKeys = publicKeys ?? ReleaseSource.publicKeys;
+        _publicKeys = publicKeys ?? ReleaseSource.publicKeys,
+        _currentVersion = currentVersion;
 
   /// settingsBox 里记着验签通过、见过的最高构建号。
   static const String highestSeenKey = 'update_highest_seen_build';
@@ -60,6 +62,7 @@ class UpdateService {
   final Future<Uint8List> Function(Uri uri) _fetchFile;
   final Future<bool> Function() _belowMinimum;
   final List<String> _publicKeys;
+  final String _currentVersion;
 
   /// 问服务器最低版本的总时长上限，启动页要等它。
   final Duration healthTimeout;
@@ -89,7 +92,7 @@ class UpdateService {
     }
     return UpdateStatus(
       latest: latest,
-      force: latest != null && isForcedRelease(latest),
+      force: latest != null && isForcedRelease(latest, currentVersion: _currentVersion),
       belowMinimum: await below,
       checkFailed: checkFailed,
       storeUrl: _storeUrl(),
@@ -121,7 +124,7 @@ class UpdateService {
       publicKeys: _publicKeys,
     );
     _rejectReplay(release);
-    final newer = isNewerRelease(release);
+    final newer = isNewerRelease(release, currentVersion: _currentVersion);
     _logger.i('[Upgrade] 清单版本 ${release.version}, newer=$newer');
     return newer ? release : null;
   }

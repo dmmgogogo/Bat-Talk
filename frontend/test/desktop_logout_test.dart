@@ -330,10 +330,10 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 150));
     requests.clear();
     channel.incoming.add(jsonEncode({'type': 'device_removed'}));
-    await until(
-        () => AuthSession.token.isEmpty && !hasKey(account), '清登录态和密钥');
-    await until(() => pendingWipes().isEmpty,
-        '清除做完');
+    // 清除时 keysBox 会关掉再打开，做完之前不能读。标记在清登录态之前就记下了
+    await until(() => AuthSession.token.isEmpty && pendingWipes().isEmpty,
+        '清登录态和密钥');
+    expect(hasKey(account), isFalse);
     expectAccountGone(secrets);
     expect(requests, isEmpty);
   });
@@ -443,7 +443,9 @@ void main() {
     await restart();
     respond = removedOffline;
     await ApiService().get('/probe').then((_) {}, onError: (_) {});
-    await until(() => AuthSession.token.isEmpty && !hasKey(account), '清密钥');
+    await until(
+        () => AuthSession.token.isEmpty && pendingWipes().isEmpty, '清密钥');
+    expect(hasKey(account), isFalse);
     await until(() => pendingWipes().isEmpty, '清除做完');
     expectAccountGone(secrets);
     expect(requests, isNot(contains('/auth/logout')));
@@ -466,7 +468,9 @@ void main() {
       return channel = _FakeChannel();
     };
     await reconnectRemoved();
-    await until(() => AuthSession.token.isEmpty && !hasKey(account), '清密钥');
+    await until(
+        () => AuthSession.token.isEmpty && pendingWipes().isEmpty, '清密钥');
+    expect(hasKey(account), isFalse);
     await until(() => pendingWipes().isEmpty, '清除做完');
     expectAccountGone(secrets);
     expect(requests, ['/auth/refresh-token']);

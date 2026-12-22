@@ -45,6 +45,9 @@ Future<ReleaseInfo> _verifyEdited(void Function(Map<String, dynamic> m) edit,
 Matcher _rejects(String reason) => throwsA(isA<ReleaseManifestException>()
     .having((e) => e.reason, 'reason', contains(reason)));
 
+/// 固定的本机版本：不跟着 AppConfig.appVersion 变，升版本时用例不受影响。
+const _installed = '1.9.0+15';
+
 void main() {
   Future<ReleaseInfo> verify(
           {List<int>? manifest,
@@ -221,6 +224,7 @@ void main() {
       final bytes = utf8.encode(jsonEncode(m));
       final signature = await _sign(bytes);
       return UpdateService(
+        currentVersion: _installed,
         belowMinimum: () async => below,
         publicKeys: const [_publicKey],
         fetchManifestFile: (uri) async => Uint8List.fromList(
@@ -301,6 +305,7 @@ void main() {
         () async => throw Exception('test'),
       ]) {
         final status = await UpdateService(
+          currentVersion: _installed,
           belowMinimum: below,
           healthTimeout: const Duration(milliseconds: 50),
           publicKeys: const [_publicKey],
