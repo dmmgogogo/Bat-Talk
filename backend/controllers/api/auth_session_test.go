@@ -300,14 +300,15 @@ func TestDeviceSession(t *testing.T) {
 	for name, tc := range map[string]struct {
 		token string
 		body  map[string]interface{}
+		want  int64
 	}{
-		"已有设备号": {withDevice, deviceBody(sessionDeviceB)},
-		"待授权":   {legacyPending, deviceBody(sessionDeviceB)},
-		"没有设备号": {legacy, map[string]interface{}{"device_type": "ios"}},
-		"设备号不对": {legacy, deviceBody("xyz")},
+		"已有设备号": {withDevice, deviceBody(sessionDeviceB), conf.PARAMS_ERROR},
+		"待授权":   {legacyPending, deviceBody(sessionDeviceB), conf.DEVICE_NOT_AUTHORIZED},
+		"没有设备号": {legacy, map[string]interface{}{"device_type": "ios"}, conf.PARAMS_ERROR},
+		"设备号不对": {legacy, deviceBody("xyz"), conf.PARAMS_ERROR},
 	} {
-		if r := post(t, h, "/auth/device-session", tc.token, tc.body); r.Code != conf.PARAMS_ERROR {
-			t.Errorf("%s: code got %d, want %d", name, r.Code, conf.PARAMS_ERROR)
+		if r := post(t, h, "/auth/device-session", tc.token, tc.body); r.Code != tc.want {
+			t.Errorf("%s: code got %d, want %d", name, r.Code, tc.want)
 		}
 	}
 
@@ -484,9 +485,6 @@ func TestPlaceholdersReportNotImplemented(t *testing.T) {
 		path, method string
 		c            web.ControllerInterface
 	}{
-		{"/activate/challenge", "post:Challenge", &AuthActivateController{}},
-		{"/activate", "post:Activate", &AuthActivateController{}},
-		{"/devices/remove", "post:RemoveDevice", &DeviceController{}},
 		{"/sync/events", "get:GetEvents", &SyncController{}},
 		{"/record-sync", "get:GetRecordSync;put:PutRecordSync", &RecordSyncController{}},
 		{"/lookup", "post:LookupIdentityKeys", &KeyLookupController{}},

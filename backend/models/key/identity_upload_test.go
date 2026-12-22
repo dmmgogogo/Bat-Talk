@@ -49,6 +49,17 @@ func setupUploadTestDB(t *testing.T) orm.Ormer {
 		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS prekeys`,
 		`CREATE TABLE prekeys (id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL) ENGINE=InnoDB`,
+		`DROP TABLE IF EXISTS identity_record_sync`,
+		`CREATE TABLE identity_record_sync (
+			user_id BIGINT NOT NULL PRIMARY KEY, version BIGINT NOT NULL, identity_fp VARCHAR(16) NOT NULL,
+			` + "`blob`" + ` MEDIUMTEXT NOT NULL, updated_at DATETIME NOT NULL
+		) ENGINE=InnoDB`,
+		`DROP TABLE IF EXISTS group_encrypted_keys`,
+		`CREATE TABLE group_encrypted_keys (
+			id BIGINT PRIMARY KEY AUTO_INCREMENT, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, encrypted_key TEXT NOT NULL,
+			distributor_user_id BIGINT NOT NULL, key_version INT NOT NULL DEFAULT 1, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE KEY uk_group_user_version (group_id, user_id, key_version), INDEX idx_gek_user_id (user_id)
+		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS signed_prekeys`,
 		`CREATE TABLE signed_prekeys (id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS users`,

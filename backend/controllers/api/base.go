@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"secure-chat/conf"
 	"slices"
 	"strings"
@@ -88,11 +89,46 @@ func (c *BaseController) Prepare() {
 		return
 	}
 
+	if err := CheckDeviceIDRequired(claims, path); err != nil {
+		logs.Warn("[BaseController] %v: userID=%d", err, claims.UserID)
+		c.Error(conf.CLIENT_UPGRADE_REQUIRED)
+		return
+	}
+	if claims.IsPending() && !isPendingAllowed(c.Ctx.Request.Method, path) {
+		logs.Warn("[BaseController] 待授权设备不能调用该接口: userID=%d", claims.UserID)
+		c.Error(conf.DEVICE_NOT_AUTHORIZED)
+		return
+	}
+
 	// 设置用户 ID
 	c.UserId = claims.UserID
 	c.TokenDeviceID = claims.DeviceID
 	c.TokenVersion = claims.TokenVersion
 	logs.Debug("[BaseController] 解析 Token 成功, UserID: %d", c.UserId)
+}
+
+// pendingAllowedRoutes 待授权 token 能调用的接口，键是「方法 完整路径」。
+// /auth/logout 和 /auth/refresh-token 在 conf.NonLoginPathsBackend 里，不经过这里。
+// /keys/identity 只允许重置身份，/auth/password 只允许账号没有密码时设置，由各自的控制器判断。
+var pendingAllowedRoutes = map[string]bool{
+	"POST /api/v1/auth/activate/challenge": true,
+	"POST /api/v1/auth/activate":           true,
+	"GET /api/v1/keys/status":              true,
+	"POST /api/v1/keys/identity":           true,
+	"POST /api/v1/auth/password":           true,
+	"POST /api/v1/pairing/sessions":        true,
+}
+
+// pendingAllowedPairing 扫码授权里新设备一侧带会话号的接口；peer、payload 属于已登录设备一侧，不在其中。
+var pendingAllowedPairing = regexp.MustCompile(
+	`^(GET /api/v1/pairing/sessions/[0-9a-f]{32}|POST /api/v1/pairing/sessions/[0-9a-f]{32}/(received|complete|cancel))$`)
+
+// isPendingAllowed 待授权 token 能否调用该接口。
+// ⚠️ 必须整串匹配，不能改成前缀判断：路由匹配前会先整理路径，
+// /pairing/sessions/x/../../friends/list 这样的请求会落到好友列表上。
+func isPendingAllowed(method, path string) bool {
+	route := method + " " + path
+	return pendingAllowedRoutes[route] || pendingAllowedPairing.MatchString(route)
 }
 
 // GetCurrentUserID 获取当前用户ID

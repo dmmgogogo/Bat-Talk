@@ -34,7 +34,10 @@ var (
 type UploadIdentityKeyParams struct {
 	UserID int64
 	// TokenVersion 请求所用 token 的版本，持锁后与库里的比对
-	TokenVersion   int
+	TokenVersion int
+	// InstallID、DeviceVersion 请求所用 token 的设备号和 dv。旧版客户端（空串或 default-device）没有自己的设备行，忽略
+	InstallID      string
+	DeviceVersion  int
 	RegistrationID int32
 	IdentityKey    string // Base64
 	// ExpectedFingerprint 客户端认为服务器当前的指纹。nil 表示没传（旧版客户端），空串表示认为没有钥。
@@ -98,6 +101,9 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 	if p.TokenVersion != tokenVersion {
 		return nil, ErrTokenVersionStale
 	}
+	if err = checkDeviceSession(tx, p.UserID, p.InstallID, p.DeviceVersion); err != nil {
+		return nil, err
+	}
 
 	// 这里不加 FOR UPDATE：users 行锁已保证串行，再锁会在首次上传时产生间隙锁，
 	// 不同用户同时首次上传可能互相死锁。
@@ -117,6 +123,9 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 			p.UserID, DefaultDeviceID, p.RegistrationID, identityKey, result.Fingerprint, now, now,
 		).Exec()
 		if err != nil {
+			return nil, err
+		}
+		if err = markDeviceIdentity(tx, p.UserID, p.InstallID, result.Fingerprint); err != nil {
 			return nil, err
 		}
 		return result, tx.Commit()
@@ -145,6 +154,7 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 		}
 	}
 
+	// 公钥相同时不写设备行的 identity_fp：公钥是公开的，重传一遍不能证明持有私钥。
 	// 公钥相同时也走这条更新：沿用原行为刷新 registration_id，并补齐旧数据里空的指纹
 	_, err = tx.Raw(
 		`UPDATE identity_keys SET registration_id = ?, identity_key = ?, key_fingerprint = ?, updated_at = ? WHERE id = ?`,
@@ -164,6 +174,18 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 		if err != nil {
 			return nil, err
 		}
+		if err = markDeviceIdentity(tx, p.UserID, p.InstallID, result.Fingerprint); err != nil {
+			return nil, err
+		}
+		// 这两样都是用旧钥加密的，新钥解不开。群密钥包裹删掉后，他会重新出现在各群的「待确认成员」里
+		for _, query := range []string{
+			`DELETE FROM identity_record_sync WHERE user_id = ?`,
+			`DELETE FROM group_encrypted_keys WHERE user_id = ?`,
+		} {
+			if _, err = tx.Raw(query, p.UserID).Exec(); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if err = tx.Commit(); err != nil {
@@ -178,4 +200,34 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 		}
 	}
 	return result, nil
+}
+
+// hasInstallRow 该设备号是否有自己的设备行；旧版客户端没有
+func hasInstallRow(installID string) bool {
+	return installID != "" && installID != DefaultDeviceID
+}
+
+// checkDeviceSession 持有 users 行锁后复核设备会话。入口处的校验有缓存，
+// 等锁期间设备也可能刚被移除，不复核的话被移除的设备仍能换掉公钥或转正。
+func checkDeviceSession(tx orm.TxOrmer, userID int64, installID string, deviceVersion int) error {
+	if !hasInstallRow(installID) {
+		return nil
+	}
+	var current int
+	err := tx.Raw(`SELECT session_version FROM devices WHERE user_id = ? AND install_id = ?`, userID, installID).QueryRow(&current)
+	if err == orm.ErrNoRows || (err == nil && current != deviceVersion) {
+		return ErrTokenVersionStale
+	}
+	return err
+}
+
+// markDeviceIdentity 记下这台设备持有 fingerprint 对应的身份私钥，下次登录直接是正式状态。
+// 只能在私钥确定在这台设备上时调用：首次上传、重置身份、通过转正挑战。
+func markDeviceIdentity(tx orm.TxOrmer, userID int64, installID, fingerprint string) error {
+	if !hasInstallRow(installID) {
+		return nil
+	}
+	_, err := tx.Raw(`UPDATE devices SET identity_fp = ?, updated_at = ? WHERE user_id = ? AND install_id = ?`,
+		fingerprint, time.Now(), userID, installID).Exec()
+	return err
 }
