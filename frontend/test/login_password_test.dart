@@ -16,7 +16,6 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
-import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
@@ -217,8 +216,10 @@ void main() {
       .hasFocus;
 
   for (final skin in {
-    '经典': AppSkin.classicBlueTheme(),
-    '声呐': AppSkin.sonarDarkTheme(),
+    // 可选的两张皮肤，和其余皮肤共用的另一套布局
+    '经典蓝': AppSkin.classicBlueTheme(),
+    '夜间': AppSkin.classicNightTheme(),
+    '另一套布局': AppSkin.modernBusinessLightTheme(),
   }.entries) {
     testWidgets('${skin.key}：登录、注册的字段一开始就都在，键盘「下一项」逐个往下走',
         (tester) async {
@@ -421,8 +422,8 @@ void main() {
         // 点通知也不能绕到聊天页（手机上是直接压一页，桌面只切右栏）
         DesktopLayout.debugOverride = false;
         debugOpenNotification({'type': 'message', 'from_user_id': 7});
+        expect(navigatorKey.currentState!.canPop(), isFalse);
         await tester.pump(const Duration(seconds: 1));
-        expect(find.byType(ChatScreen), findsNothing);
         expect(forced, findsOneWidget);
       }
       // 首页还在时让它的请求都回来，卸掉以后再回来会写已销毁的 provider

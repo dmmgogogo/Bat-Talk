@@ -259,8 +259,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     // 声呐皮肤：结构化重排登录页视觉，复用现有 controller/校验/提交逻辑。
     // 其它皮肤保持下方原实现不变。
     if (isSonarSkin(context)) {
-      return Scaffold(
-        body: _buildSonarLogin(context, theme, text),
+      // 桌面默认的紧凑密度会把输入框压到 44 高，和写死 52 高的区号框、按钮对不齐
+      return Theme(
+        data: theme.copyWith(visualDensity: VisualDensity.standard),
+        child: Scaffold(
+          body: _buildSonarLogin(context, theme, text),
+        ),
       );
     }
 
@@ -438,8 +442,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const SizedBox(height: 24),
 
                     // 切换注册/登录
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(_isRegister
                             ? text.t('login_has_account')
@@ -692,8 +697,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       const SizedBox(height: 8),
 
                       // 注册/登录切换（复用现有切换逻辑）
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             _isRegister
