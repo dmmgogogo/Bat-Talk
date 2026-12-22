@@ -123,6 +123,7 @@ class FakePairingLocal extends PairingLocal {
   bool offline = false;
   int imports = 0;
   Future<void> Function()? onImport;
+  void Function()? onFingerprint;
 
   @override
   int? get userId => uid;
@@ -132,6 +133,7 @@ class FakePairingLocal extends PairingLocal {
 
   @override
   Future<String?> serverFingerprint() async {
+    onFingerprint?.call();
     if (offline) throw Exception('offline');
     return fingerprint;
   }

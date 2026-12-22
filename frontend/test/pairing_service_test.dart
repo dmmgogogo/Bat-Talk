@@ -526,9 +526,9 @@ void main() {
       newLocal.onImport = () async {
         unawaited(signal.runWithKeyWriteLock(
             () => Future<void>.delayed(const Duration(milliseconds: 400))));
-        // 这时已经查完指纹，正在等锁
-        Timer(const Duration(milliseconds: 20), () => newLocal.uid = null);
       };
+      // 等微任务都跑完才执行：那时已经核对完指纹，正在等锁
+      newLocal.onFingerprint = () => Timer.run(() => newLocal.uid = null);
       await receiver.submitCode(sender.shortCode!);
       expect(receiver.stage, PairingReceiverStage.imported);
       final stored = jsonDecode(

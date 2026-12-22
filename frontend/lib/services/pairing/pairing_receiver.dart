@@ -215,6 +215,7 @@ class PairingReceiver extends ChangeNotifier {
         ),
       ));
       _keys = keys;
+      _wipeEphemeral(); // 之后只用派生出来的密钥
       final plaintext = await run.guard(keys.open(delivery.ciphertext));
       try {
         payload = _payload = PairingPayload.decode(plaintext);
@@ -385,13 +386,17 @@ class PairingReceiver extends ChangeNotifier {
     }
   }
 
-  void _wipe() {
+  void _wipeEphemeral() {
     _ephemeralPrivateKey?.fillRange(0, 32, 0);
     _secret?.fillRange(0, 32, 0);
-    _keys?.wipe();
-    _payload?.wipe();
     _ephemeralPrivateKey = null;
     _secret = null;
+  }
+
+  void _wipe() {
+    _wipeEphemeral();
+    _keys?.wipe();
+    _payload?.wipe();
     _keys = null;
     _payload = null;
     _shortCode = null;
