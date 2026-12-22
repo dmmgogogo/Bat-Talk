@@ -55,6 +55,7 @@ class AuthService {
     // 放在连接之前而不是各个启动入口：冷启动、回前台、点来电推送都会直接去连
     ws.beforeConnect = ensureDeviceSession;
     ApiService.onDeviceNotAuthorized = _returnToKeyGate;
+    ApiService.onDeviceRemoved = _onDeviceRemoved;
   }
 
   /// 本机被另一台设备移除：服务器已停用本机的设备行、作废 token，只清本地登录态。
@@ -472,10 +473,10 @@ class AuthService {
     }
   }
 
-  /// 桌面上次登出的清除必须在登录之前做完，见 [LocalContentCleaner.finishWipeEverything]。
+  /// 桌面上次登出的清除必须在登录之前做完，见 [LocalContentCleaner.finishAccountWipe]。
   Future<void> _finishLastLogout() async {
     try {
-      await LocalContentCleaner.finishWipeEverything();
+      await LocalContentCleaner.finishAccountWipe();
     } catch (e) {
       _logger.w('上次退出的清除没有完成，不能登录: $e');
       throw Exception(AppText(AppLanguageNotifier.currentLanguage())
@@ -550,8 +551,8 @@ class AuthService {
   /// 密钥按 userId 隔离存储（keysBox / sessionsBox），手机上永不删除。
   /// 切换账号后重新登录会自动读取对应用户的密钥。
   ///
-  /// [wipeKeys] 只对桌面有效（方案 3.3）：连同本机全部账号的密钥一起清除，之后要用手机
-  /// 重新授权。可能删掉最后一份密钥，界面上主动登出必须先用 `desktop_logout_confirm`
+  /// [wipeKeys] 只对桌面有效（方案 3.3）：连同这个账号在本机的密钥一起清除，之后要用手机
+  /// 重新授权，本机其他账号不受影响。可能删掉最后一份密钥，界面上主动登出必须先用 `desktop_logout_confirm`
   /// 让用户确认，再传 true；不传时密钥仍以密文留在本机。
   ///
   /// [notifyServer] 为 true 时先请求后端停用本设备（并清掉 push_token），再清本地数据。
@@ -572,10 +573,12 @@ class AuthService {
     bool deactivateDevice = true,
     bool wipeKeys = false,
   }) async {
-    final wipeEverything = wipeKeys && DesktopCaps.isDesktop;
     _loggingOut = true;
     // 下面的请求可能触发 token 失效处理，把 user_id 清掉，要先取出来
     final userId = getCurrentUserId();
+    final account =
+        userId == null ? null : MessageCacheService.accountPrefix(userId);
+    final wipeAccount = wipeKeys && DesktopCaps.isDesktop && account != null;
     try {
       // 先作废本地推送状态，再发网络请求——顺序是这段的要害。
       // deactivate 要等网络，这期间 _schedulePushTokenRetry（10/20/30 秒）和
@@ -589,7 +592,7 @@ class AuthService {
       _pendingPushProvider = null;
       _pushReportRetry = 0;
       // 在下面可能清掉登录态的请求之前记下，中途退出也能补做
-      if (wipeEverything) await LocalContentCleaner.markWipeEverything();
+      if (wipeAccount) await LocalContentCleaner.markAccountWipe(account);
 
       // 通知后端的两件事都必须在清 Hive 之前发——token 一清就没法鉴权。
       // 两件事各自 try/catch：停用设备失败不能连带着让凭据作废不掉，反之亦然。
@@ -642,7 +645,7 @@ class AuthService {
             data: {
               'refresh_token': refreshToken,
               // 本机的钥会删掉，重新登录不能再直接拿到正式会话
-              if (wipeEverything) 'forget_identity': true,
+              if (wipeAccount) 'forget_identity': true,
             },
           ).timeout(Duration(seconds: legacyDevice ? 3 : 5));
         } catch (e) {
@@ -657,17 +660,15 @@ class AuthService {
 
       // 登录态清掉之后再删：进行中的同步核对账号后会中止，不会把消息写回来。
       // ⚠️ 手机不清除 keysBox / sessionsBox —— 密钥按 userId 隔离存储，永不删除
-      final account =
-          userId == null ? null : MessageCacheService.accountPrefix(userId);
-      if (wipeEverything) {
-        await LocalContentCleaner.wipeEverything(account)
+      if (wipeAccount) {
+        await LocalContentCleaner.wipeAccount(account)
             .timeout(_cleanTimeout, onTimeout: () {});
       } else if (account != null) {
         await LocalContentCleaner.wipe(account)
             .timeout(_cleanTimeout, onTimeout: () {});
       }
 
-      _logger.i(wipeEverything ? '用户已登出（本机密钥一并清除）' : '用户已登出（密钥按用户隔离保留）');
+      _logger.i(wipeAccount ? '用户已登出（本机密钥一并清除）' : '用户已登出（密钥按用户隔离保留）');
     } finally {
       // 必须复位，否则下次登录后 push token 一条都上报不出去
       _loggingOut = false;
@@ -685,8 +686,7 @@ class AuthService {
       if (response.data['code'] == 200) {
         // 删除成功，清除本地数据。
         // 服务端注销时已停用全部设备，不要再发停用请求（token 已失效，会触发 401 跳转）。
-        // 不清密钥：全部清除是整台电脑的，会连带删掉本机其他账号的
-        await logout(notifyServer: false);
+        await logout(notifyServer: false, wipeKeys: true);
         _logger.i('账号已删除');
       } else {
         throw Exception(response.data['msg'] ?? '删除账号失败');

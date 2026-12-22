@@ -7,6 +7,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
+import '../platform/desktop_caps.dart';
 import '../ui/i18n/app_language_provider.dart';
 import 'device_identity.dart';
 import 'local_content_cleaner.dart';
@@ -56,6 +57,15 @@ class ApiService {
 
   /// 本机以为 token 是正式的、服务器却说待授权时调用，由 AuthService 设置，用来回登录闸门。
   static void Function()? onDeviceNotAuthorized;
+
+  /// 续期时返回，只发给桌面：这台设备已被其他设备移除。
+  static const int _codeDeviceRemoved = 2206;
+
+  /// 桌面离线期间被移除，之后才从续期接口得知时调用，由 AuthService 设置。
+  static void Function()? onDeviceRemoved;
+
+  /// 服务器说因设备被移除而拒绝的 refresh token。之后换过登录态就不再相符。
+  String? _removedRefreshToken;
 
   static bool _isPairing(Uri uri) => uri.path.contains('/pairing/');
 
@@ -368,6 +378,10 @@ class ApiService {
 
       if (resp.data is! Map || resp.data['code'] != 200) {
         _logger.w('续期失败: ${redactTokens(resp.data)}');
+        if (resp.data is Map && resp.data['code'] == _codeDeviceRemoved) {
+          _removedRefreshToken = refreshToken.toString();
+          return _RefreshResult.rejected;
+        }
         return resp.data is Map && _shouldAutoLogout(resp.data['code'])
             ? _RefreshResult.rejected
             : _RefreshResult.unavailable;
@@ -430,7 +444,8 @@ class ApiService {
   /// 处理 Token 失效（清除登录态并返回登录页）
   ///
   /// 清除 token 和本机的可读内容，不清除 keysBox / sessionsBox。
-  /// 离线期间被移除的设备就是从这里得知的，不能只清 token。
+  /// 离线期间被移除的设备就是从这里得知的，不能只清 token；桌面被移除时转给 [onDeviceRemoved]，
+  /// 连密钥一起清。
   /// 密钥按 userId 隔离存储，永不删除。
   /// [requestOptions] 用的已经不是当前 token 时什么都不做：失效的是换下来的那个。
   void _handleTokenInvalid(RequestOptions requestOptions) {
@@ -438,6 +453,15 @@ class ApiService {
     if (used != null &&
         AuthSession.token.isNotEmpty &&
         used != 'Bearer ${AuthSession.token}') {
+      return;
+    }
+    final removed = onDeviceRemoved;
+    if (DesktopCaps.isDesktop &&
+        removed != null &&
+        AuthSession.refreshToken.isNotEmpty &&
+        AuthSession.refreshToken == _removedRefreshToken) {
+      // 离线期间被其他设备移除，和在线时收到 device_removed 一样处理
+      removed();
       return;
     }
     _logger.w('🚨 Token 失效，自动退出登录');

@@ -80,7 +80,7 @@ void main() {
     expect(await const AndroidApkInstaller().downloadAndInstall(release),
         isNot(ApkInstallResult.installerOpened));
     await expectLater(LocalStore.wipeAll(), throwsStateError);
-    await expectLater(LocalStore.wipeAllExceptSettings(), throwsStateError);
+    await expectLater(LocalStore.wipeAccount('prod_u1_'), throwsStateError);
   });
 
   test('手机的 LocalStore 不加密，旧数据照常读出', () async {

@@ -33,6 +33,12 @@ class RunnerTests: XCTestCase {
           return errSecSuccess
         }, denied)
       XCTAssertEqual(calls, 1, "denied requests must not touch the keychain again")
+      guarder.reset()
+      XCTAssertEqual(
+        guarder.run {
+          XCTAssertFalse(interactionAllowed())
+          return errSecSuccess
+        }, errSecSuccess, "a user retry reaches the keychain again")
     }
   }
 

@@ -483,6 +483,7 @@ func (c *AuthController) Login() {
 // @Success 200 {object} dto.RefreshTokenResp "刷新成功响应"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2201 {object} map[string]interface{} "refresh token 无效或过期"
+// @Failure 2206 {object} map[string]interface{} "这台桌面设备已被移除"
 // @Failure 2305 {object} map[string]interface{} "token 没有设备号（require_device_id 开启时）"
 // @router /api/v1/auth/refresh-token [post]
 func (c *AuthController) RefreshToken() {
@@ -526,7 +527,7 @@ func (c *AuthController) RefreshToken() {
 	// 必须在此单独比对，否则改密码后旧 refresh token 仍能换出新 access token。
 	if claims.TokenVersion != user.TokenVersion {
 		logs.Warn("[RefreshToken] refresh token 已失效（密码已修改）: userID=%d", claims.UserID)
-		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
+		c.rejectRefresh(claims)
 		return
 	}
 
@@ -534,7 +535,7 @@ func (c *AuthController) RefreshToken() {
 	// 否则被移除的设备能靠 refresh token 一直续期。
 	if err := validateDeviceSession(claims); err != nil {
 		logs.Warn("[RefreshToken] %v", err)
-		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
+		c.rejectRefresh(claims)
 		return
 	}
 	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
@@ -561,6 +562,21 @@ func (c *AuthController) RefreshToken() {
 		Token:     token,
 		ExpiresIn: utils.AccessTokenExpiresInSeconds(),
 	})
+}
+
+// rejectRefresh 拒绝续期。桌面设备被移除时单独给一个错误码，客户端据此清掉本机密钥。
+// 手机一律返回 TOKEN_INVALID：装出去的旧版不认识新错误码，会当成暂时无法续期而不退出。
+func (c *AuthController) rejectRefresh(claims *utils.Claims) {
+	if !claims.IsLegacyDevice() {
+		removed, err := auth.IsDesktopDeviceRemoved(claims.UserID, claims.DeviceID, claims.DeviceVersion)
+		if err != nil {
+			logs.Warn("[RefreshToken] 查询设备是否被移除失败: userID=%d error=%v", claims.UserID, err)
+		} else if removed {
+			c.Error(conf.DEVICE_REMOVED)
+			return
+		}
+	}
+	c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
 }
 
 // Logout 登出：作废本次登录的 access token 和 refresh token，让它们立即失效。

@@ -15,6 +15,7 @@ import '../main.dart' show navigatorKey;
 import '../platform/desktop_caps.dart';
 import '../ui/screens/chat/widgets/encrypted_image.dart';
 import '../utils/debug_log_buffer.dart';
+import '../utils/message_clipboard.dart';
 import 'chat_local_state.dart';
 import 'desktop_notifier.dart';
 import 'device_identity.dart';
@@ -30,14 +31,14 @@ import 'sync/sync_state_store.dart';
 ///
 /// 图片、语音、附件缓存不分账号，会全部删掉；其他账号再看时重新下载。
 ///
-/// 桌面主动登出、被其他设备移除时不用上面这种，用 [wipeEverything]：连密钥一起清。
+/// 桌面主动登出、被其他设备移除时不用上面这种，用 [wipeAccount]：连密钥一起清。
 class LocalContentCleaner {
   LocalContentCleaner._();
 
   static const String _pendingKey = 'content_wipe_pending';
 
-  /// 桌面的全部清除还没做完。存在期间不能登录，见 [finishWipeEverything]。
-  static const String _everythingKey = 'full_wipe_pending';
+  /// 桌面连密钥一起清、还没做完的账号。存在期间不能登录，见 [finishAccountWipe]。
+  static const String _accountWipeKey = 'account_wipe_pending';
   static final Logger _logger = createLogger();
 
   static int _epoch = 0;
@@ -66,7 +67,9 @@ class LocalContentCleaner {
   /// 不与新会话重叠。上次没删干净的也不再补删，否则下次启动会删掉新的缓存。
   static Future<void> beginSession(String account) async {
     // 登录请求之前已经清完。还留着就不能继续：之后补删会删掉这次拿到的密钥
-    if (_everythingPending) throw StateError('上次退出的清除还没有完成');
+    if (_accountsToWipe.contains(account)) {
+      throw StateError('上次退出的清除还没有完成');
+    }
     await _running.timeout(waitLimit, onTimeout: _abort);
     await _unmark(account);
   }
@@ -107,64 +110,118 @@ class LocalContentCleaner {
     if (DesktopCaps.isDesktop) unawaited(DesktopNotifier.instance.reset());
   }
 
-  // ============= 桌面的全部清除 =============
+  // ============= 桌面：连密钥一起清除一个账号 =============
 
-  static bool get _everythingPending =>
-      DesktopCaps.isDesktop &&
-      Hive.box(AppConfig.settingsBox).get(_everythingKey) == true;
+  /// 还没清完的账号。
+  static List<String> get _accountsToWipe =>
+      DesktopCaps.isDesktop ? _list(_accountWipeKey) : const [];
 
-  /// 正在进行的全部清除。同一时刻只有一次，后来的等它：排队再清一次会删掉期间的新登录。
-  static Future<void>? _everything;
+  /// 登录着的账号前缀，没有登录时为 null。
+  static String? get _currentAccount {
+    final userId = AuthSession.userId;
+    return userId == null ? null : MessageCacheService.accountPrefix(userId);
+  }
 
-  /// 决定要全部清除时、清登录态之前调用：之后任何时候退出，下次启动都会补做。
-  static Future<void> markWipeEverything() async {
+  /// 正在进行的清除。同一时刻只有一次，后来的等它：排队再清一次会删掉期间的新登录。
+  static Future<void>? _wiping;
+
+  /// 决定要清除时、清登录态之前调用：之后任何时候退出，下次启动都知道没清完。
+  static Future<void> markAccountWipe(String account) async {
     if (!DesktopCaps.isDesktop) return;
+    await _save(_accountWipeKey, {..._accountsToWipe, account}.toList());
+    await _flushSettings();
+  }
+
+  /// 桌面主动登出、被其他设备移除、注销账号时调用，登录态已经清掉（方案 3.3）：
+  /// 删掉 [account] 在本机的密钥和内容，其他账号的保留。不抛异常；没删干净的由下次启动
+  /// 或下次登录之前补做。手机不得调用。
+  static Future<void> wipeAccount(String account) async {
+    _leave(account);
     try {
-      final settings = Hive.box(AppConfig.settingsBox);
-      await settings.put(_everythingKey, true);
-      await settings.flush();
+      // 标记和开始之间不能等待：这中间登录的话，会等不到这次清除
+      await Future.wait([markAccountWipe(account), _startAccountWipe()]);
+      // 正在进行的那次开始之后才加进来的
+      if (_accountsToWipe.contains(account)) await _startAccountWipe();
+    } catch (e) {
+      _logger.w('清除账号没有完成: $e');
+    }
+  }
+
+  /// 发登录请求之前调用：等清除做完，没做完就再做一次，仍不成就抛异常。
+  /// 不能登录之后再补：那时密钥可能是刚用手机授权拿回来的。
+  static Future<void> finishAccountWipe() async {
+    if (_wiping == null && _accountsToWipe.isEmpty) return;
+    await _startAccountWipe().timeout(waitLimit);
+  }
+
+  static Future<void> _startAccountWipe() =>
+      _wiping ??= _wipeAccounts().whenComplete(() => _wiping = null);
+
+  static Future<void> _wipeAccounts() async {
+    // 按账号的清理会重新建出它要清的 box，先等它结束
+    await _running.timeout(waitLimit, onTimeout: _abort);
+    Object? error;
+    Future<void> step(Future<void> Function() action) async {
+      try {
+        await action();
+      } catch (e) {
+        error = e;
+      }
+    }
+
+    // 下面几样不分账号，也留不住别的账号要用的东西：图片等再看时重新下载
+    DebugLogBuffer.instance.clear();
+    _clearImageMemory();
+    try {
+      await MessageClipboard.clearIfOurs();
+      await EmojiPickerUtils().clearRecentEmojis(key: GlobalKey());
+    } catch (e) {
+      _logger.w('清除剪贴板或最近使用的表情失败: $e');
+    }
+    await step(deleteDecryptedFiles);
+    await step(() async {
+      await Hive.deleteBoxFromDisk(AppConfig.messagesBox);
+      await Hive.deleteBoxFromDisk(AppConfig.conversationsBox);
+    });
+    // 登录态只有一份。有账号登录着时不能动
+    if (AuthSession.token.isEmpty) {
+      await step(() => Hive.box(AppConfig.userBox).clear());
+    }
+
+    for (final account in _accountsToWipe) {
+      // 登录着的账号的密钥不能在这里删，由用户决定，见 [unfinishedLogout]
+      if (AuthSession.token.isNotEmpty &&
+          (_currentAccount == null || account == _currentAccount)) {
+        continue;
+      }
+      await step(() => LocalStore.wipeAccount(account));
+      if (error == null) await _unmarkAccountWipe(account);
+    }
+    if (error != null) throw error!;
+  }
+
+  static Future<void> _unmarkAccountWipe(String account) async {
+    await _unmark(account);
+    await _save(_accountWipeKey, _accountsToWipe..remove(account));
+    await _flushSettings();
+  }
+
+  static Future<void> _flushSettings() async {
+    try {
+      await Hive.box(AppConfig.settingsBox).flush();
     } catch (e) {
       _logger.w('保存清理记录失败: $e');
     }
   }
 
-  /// 桌面主动登出、被其他设备移除时调用，登录态已经清掉（方案 3.3）：删掉本机全部账号的
-  /// 密钥和内容，只留设置。不抛异常；没删干净的由下次启动或下次登录之前补做。
-  /// 手机不得调用。
-  static Future<void> wipeEverything(String? account) async {
-    _leave(account);
-    try {
-      await _startWipeEverything();
-    } catch (e) {
-      _logger.w('全部清除没有完成: $e');
-    }
-  }
+  /// 上次登出还没清掉登录态应用就退出了，要问用户继续清除还是保留。
+  static bool get unfinishedLogout =>
+      AuthSession.token.isNotEmpty && _accountsToWipe.contains(_currentAccount);
 
-  /// 发登录请求之前调用：等全部清除做完，没做完就再做一次，仍不成就抛异常。
-  /// 不能登录之后再补：那时密钥可能是刚用手机授权拿回来的。
-  static Future<void> finishWipeEverything() async {
-    if (!DesktopCaps.isDesktop) return;
-    if (_everything == null && !_everythingPending) return;
-    await _startWipeEverything().timeout(waitLimit);
-  }
-
-  static Future<void> _startWipeEverything() => _everything ??=
-      _wipeEverything().whenComplete(() => _everything = null);
-
-  static Future<void> _wipeEverything() async {
-    await markWipeEverything();
-    // 按账号的清理会重新建出它要清的 box，先等它结束
-    await _running.timeout(waitLimit, onTimeout: _abort);
-    _clearImageMemory();
-    try {
-      await EmojiPickerUtils().clearRecentEmojis(key: GlobalKey());
-    } catch (e) {
-      _logger.w('清除最近使用的表情失败: $e');
-    }
-    await LocalStore.wipeAllExceptSettings();
-    final settings = Hive.box(AppConfig.settingsBox);
-    await settings.deleteAll([_everythingKey, _pendingKey]);
-    await settings.flush();
+  /// 用户选择保留。
+  static Future<void> keepUnfinishedLogout() async {
+    final account = _currentAccount;
+    if (account != null) await _unmarkAccountWipe(account);
   }
 
   static Future<void> _resumeDesktop() async {
@@ -174,16 +231,11 @@ class LocalContentCleaner {
     } catch (e) {
       _logger.w('清理附件缓存失败: $e');
     }
-    if (!_everythingPending) return;
-    if (AuthSession.token.isNotEmpty) {
-      // 清登录态之前就退出了，等于没有登出。登录着的账号的密钥不能在这里删
-      await Hive.box(AppConfig.settingsBox).delete(_everythingKey);
-      return;
-    }
+    if (_accountsToWipe.every((a) => a == _currentAccount)) return;
     try {
-      await _startWipeEverything().timeout(waitLimit);
+      await _startAccountWipe().timeout(waitLimit);
     } catch (e) {
-      _logger.w('补做全部清除没有完成: $e');
+      _logger.w('补做账号清除没有完成: $e');
     }
   }
 
@@ -200,9 +252,11 @@ class LocalContentCleaner {
     }
   }
 
-  static List<String> get _pending {
+  static List<String> get _pending => _list(_pendingKey);
+
+  static List<String> _list(String key) {
     try {
-      final v = Hive.box(AppConfig.settingsBox).get(_pendingKey);
+      final v = Hive.box(AppConfig.settingsBox).get(key);
       return v is List ? v.whereType<String>().toList() : [];
     } catch (_) {
       return [];

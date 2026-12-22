@@ -20,6 +20,7 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
+import 'package:bat_talk/utils/message_clipboard.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -83,7 +84,6 @@ void main() {
   final fullToken = _jwt('full');
   final pendingToken = _jwt('pending');
   final groupKey = Uint8List.fromList(List.generate(32, (i) => i + 1));
-  const everything = 'full_wipe_pending';
 
   late HttpServer backend;
   late String serverPub;
@@ -94,6 +94,7 @@ void main() {
   final requests = <String>[];
   final logoutBodies = <Object?>[];
   final native = <String>[];
+  late String clipboard;
   late FutureOr<Object?> Function(String path) respond;
 
   Object? ok([Object? data]) => {'code': 200, 'data': data ?? {}};
@@ -164,7 +165,7 @@ void main() {
       );
 
   File stuckBox() {
-    final file = File('${dir.path}/stuck.hive')..writeAsStringSync('x');
+    final file = File('${dir.path}/chat_msg_${account}1.hive')..writeAsStringSync('x');
     Process.runSync('chflags', ['uchg', file.path]);
     addTearDown(() => Process.runSync('chflags', ['nouchg', file.path]));
     return file;
@@ -210,6 +211,13 @@ void main() {
         (call) async {
       native.add('${call.method}(${call.arguments ?? ''})');
       return null;
+    });
+    clipboard = '别的内容';
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard = call.arguments['text'] as String;
+      }
+      return call.method == 'Clipboard.getData' ? {'text': clipboard} : null;
     });
     SharedPreferences.setMockInitialValues({'recent': '[1]'});
     DesktopLayout.debugOverride = true;
@@ -257,23 +265,26 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  /// 磁盘上除了 settings 没有别的内容，也找不到 [secrets]。
-  void expectOnlySettings(List<String> secrets) {
-    final names = <String>{};
-    for (final file in dir.listSync().whereType<File>()) {
-      final bytes = file.readAsBytesSync();
-      if (bytes.isEmpty) continue;
-      names.add(file.uri.pathSegments.last);
-      for (final s in secrets) {
-        expect(latin1.decode(bytes), isNot(contains(s)), reason: file.path);
-      }
-    }
-    expect(names, {'settings.hive', 'master_key.check', 'debug_master_key'});
-    expect(image.existsSync(), isFalse);
-  }
-
   bool hasKey(String prefix) =>
       box(AppConfig.keysBox).get('${prefix}local_keypair') != null;
+
+  List<dynamic> pendingWipes() =>
+      box(AppConfig.settingsBox).get('account_wipe_pending') as List? ?? [];
+
+  /// 本机没有登录着的账号的任何东西，也找不到 [secrets]；另一个账号的密钥还在。
+  void expectAccountGone(List<String> secrets) {
+    for (final file in dir.listSync().whereType<File>()) {
+      final name = file.uri.pathSegments.last;
+      final text = latin1.decode(file.readAsBytesSync());
+      expect(name, isNot(contains(account)));
+      if (name == 'user.hive') expect(text, isEmpty);
+      for (final s in [...secrets, account]) {
+        expect(text, isNot(contains(s)), reason: name);
+      }
+    }
+    expect(image.existsSync(), isFalse);
+    expect(hasKey(other), isTrue);
+  }
 
   Future<String> privateKey() async =>
       base64Encode(await (await signal.loadKeyPair()).extractPrivateKeyBytes());
@@ -281,10 +292,10 @@ void main() {
   test('主动登出并确认：密钥、内容、登录态全清，只留 settings，之后能重新登录', () async {
     final secrets = [await privateKey(), fullToken, _secret];
     await auth.logout(wipeKeys: true);
-    expectOnlySettings(secrets);
+    expectAccountGone(secrets);
     expect(box(AppConfig.settingsBox).get(DeviceIdentity.installIdKey), _mac);
-    expect(box(AppConfig.settingsBox).containsKey(everything), isFalse);
-    expect(hasKey(account) || hasKey(other), isFalse);
+    expect(pendingWipes(), isEmpty);
+    expect(hasKey(account), isFalse);
     expect(logoutBodies, [
       {'refresh_token': 'full-refresh', 'forget_identity': true}
     ]);
@@ -308,8 +319,8 @@ void main() {
     await auth.logout(wipeKeys: true);
     expect(logoutBodies, isNotEmpty);
     expect(AuthSession.token, isEmpty);
-    expect(hasKey(account) || hasKey(other), isFalse);
-    expectOnlySettings(secrets);
+    expect(hasKey(account), isFalse);
+    expectAccountGone(secrets);
   });
 
   test('被其他设备移除：同样全清，不再请求服务器', () async {
@@ -320,9 +331,9 @@ void main() {
     channel.incoming.add(jsonEncode({'type': 'device_removed'}));
     await until(
         () => AuthSession.token.isEmpty && !hasKey(account), '清登录态和密钥');
-    await until(() => !box(AppConfig.settingsBox).containsKey(everything),
+    await until(() => pendingWipes().isEmpty,
         '清除做完');
-    expectOnlySettings(secrets);
+    expectAccountGone(secrets);
     expect(requests, isEmpty);
   });
 
@@ -398,11 +409,43 @@ void main() {
     }
   });
 
-  test('注销账号：清内容，不动本机其他账号的密钥', () async {
+  test('注销账号：只清这个账号的密钥和内容', () async {
+    final secrets = [await privateKey(), fullToken, _secret];
     await auth.deleteAccount();
     expect(AuthSession.token, isEmpty);
-    expect(image.existsSync(), isFalse);
-    expect(hasKey(other), isTrue);
+    expect(hasKey(account), isFalse);
+    expectAccountGone(secrets);
+  });
+
+  test('清除账号时清空日志；剪贴板还是本应用复制的消息才清', () async {
+    DebugLogBuffer.instance.add('旧日志');
+    await MessageClipboard.copy(_secret);
+    await auth.logout(wipeKeys: true);
+    expect(clipboard, isEmpty);
+    expect(DebugLogBuffer.instance.export(), isNot(contains('旧日志')));
+
+    await saveFull();
+    await MessageClipboard.copy(_secret);
+    clipboard = '用户后来复制的';
+    await auth.logout(wipeKeys: true);
+    expect(clipboard, '用户后来复制的');
+  });
+
+  /// 离线期间被移除：接口只说 token 失效，续期接口说是被移除。
+  Object? removedOffline(String path) => {
+        'code': path == '/auth/refresh-token' ? 2206 : 2201,
+        'msg': 'x',
+      };
+
+  test('离线期间被移除：重启后第一次请求得知，清掉这个账号的密钥', () async {
+    final secrets = [await privateKey(), fullToken, _secret];
+    await restart();
+    respond = removedOffline;
+    await ApiService().get('/probe').then((_) {}, onError: (_) {});
+    await until(() => AuthSession.token.isEmpty && !hasKey(account), '清密钥');
+    await until(() => pendingWipes().isEmpty, '清除做完');
+    expectAccountGone(secrets);
+    expect(requests, isNot(contains('/auth/logout')));
   });
 
   test('没有传 wipeKeys 的登出只清内容，密钥保留', () async {
@@ -460,6 +503,21 @@ void main() {
     expect(signal.localIdentityFingerprint(), fingerprint);
   });
 
+  test('手机离线期间被移除：收到同样的错误码也保留密钥', () async {
+    await switchToPhone();
+    await box(AppConfig.keysBox).put('${account}local_keypair', 'k');
+    await saveFull();
+    await box(AppConfig.userBox).put('has_password', true);
+    respond = removedOffline;
+    await ApiService().get('/probe').then((_) {}, onError: (_) {});
+    await until(() => AuthSession.token.isEmpty, '清登录态');
+    await LocalContentCleaner.idle;
+    expect(hasKey(account), isTrue);
+    expect(pendingWipes(), isEmpty);
+    expect(box(AppConfig.userBox).get('has_password'), isTrue,
+        reason: '走的是原来的 token 失效流程');
+  });
+
   test('手机：传了 wipeKeys 也保留密钥，不留标记', () async {
     await switchToPhone();
     await box(AppConfig.keysBox).put('${account}local_keypair', 'k');
@@ -471,7 +529,7 @@ void main() {
     expect(AuthSession.token, isEmpty);
     expect(hasKey(account), isTrue);
     expect(image.existsSync(), isFalse, reason: '内容照旧清掉');
-    expect(box(AppConfig.settingsBox).containsKey(everything), isFalse);
+    expect(pendingWipes(), isEmpty);
   });
 
   group('没清干净', () {
@@ -480,7 +538,7 @@ void main() {
       await auth.logout(wipeKeys: true);
       expect(AuthSession.token, isEmpty);
       expect(hasKey(account), isFalse, reason: '其余的照删');
-      expect(box(AppConfig.settingsBox).get(everything), isTrue);
+      expect(pendingWipes(), [account]);
 
       requests.clear();
       await expectLater(auth.login('+6512345678', 1, 'm', 'p'),
@@ -491,7 +549,7 @@ void main() {
       await expectLater(
           LocalContentCleaner.beginSession(account), throwsStateError);
       await restart();
-      expect(box(AppConfig.settingsBox).get(everything), isTrue);
+      expect(pendingWipes(), [account]);
 
       Process.runSync('chflags', ['nouchg', stuck.path]);
       await auth.login('+6512345678', 1, 'm', 'p');
@@ -505,31 +563,55 @@ void main() {
     });
 
     test('清除途中退出：没有登录时下次启动补做', () async {
-      await LocalContentCleaner.markWipeEverything();
+      await LocalContentCleaner.markAccountWipe(account);
       await box(AppConfig.userBox).clear();
       await restart();
-      expect(box(AppConfig.settingsBox).containsKey(everything), isFalse);
-      expectOnlySettings([_secret]);
+      expect(pendingWipes(), isEmpty);
+      expectAccountGone([_secret]);
     });
 
-    test('登录着时启动补做不删密钥', () async {
-      await LocalContentCleaner.markWipeEverything();
+    test('重启后仍登录着：不自动清也不悄悄撤销，由用户决定', () async {
+      await LocalContentCleaner.markAccountWipe(account);
       await restart();
       expect(hasKey(account), isTrue);
       expect(AuthSession.token, fullToken);
-      expect(box(AppConfig.settingsBox).containsKey(everything), isFalse);
+      expect(LocalContentCleaner.unfinishedLogout, isTrue);
       await restart();
+      expect(LocalContentCleaner.unfinishedLogout, isTrue, reason: '没选就再问');
+
+      await LocalContentCleaner.keepUnfinishedLogout();
+      await restart();
+      expect(LocalContentCleaner.unfinishedLogout, isFalse);
       expect(hasKey(account), isTrue);
+      expect(AuthSession.token, fullToken);
+
+      await LocalContentCleaner.markAccountWipe(account);
+      await restart();
+      await auth.logout(wipeKeys: true); // 选了继续清除
+      expect(LocalContentCleaner.unfinishedLogout, isFalse);
+      expect(hasKey(account), isFalse);
+      expectAccountGone([_secret]);
+    });
+
+    test('另一个账号没清完、当前账号登录着：补做只清那一个', () async {
+      await LocalContentCleaner.markAccountWipe(other);
+      await LocalContentCleaner.markAccountWipe(account);
+      await restart();
+      expect(hasKey(other), isFalse);
+      expect(hasKey(account), isTrue, reason: '登录着的要先问用户');
+      expect(AuthSession.token, fullToken);
+      expect(LocalContentCleaner.unfinishedLogout, isTrue);
+      expect(pendingWipes(), [account]);
     });
 
     test('登出后马上登录：等清除做完才发登录请求', () async {
-      final leaving = LocalContentCleaner.wipeEverything(account);
+      await box(AppConfig.userBox).clear(); // 登出时先清登录态
+      final leaving = LocalContentCleaner.wipeAccount(account);
       final login = auth.login('+6512345678', 1, 'm', 'p');
       respond = (path) {
         if (path == '/auth/login') {
           expect(hasKey(account), isFalse);
-          expect(
-              box(AppConfig.settingsBox).containsKey(everything), isFalse);
+          expect(pendingWipes(), isEmpty);
         }
         return defaults(path);
       };
@@ -537,10 +619,10 @@ void main() {
       expect(AuthSession.token, pendingToken);
 
       // 登录先开始补做、另一处随后也要清：不能在登录之后再清一次
-      await LocalContentCleaner.markWipeEverything();
+      await LocalContentCleaner.markAccountWipe(account);
       await box(AppConfig.userBox).clear();
       final again = auth.login('+6512345678', 1, 'm', 'p');
-      final late = LocalContentCleaner.wipeEverything(account);
+      final late = LocalContentCleaner.wipeAccount(account);
       await Future.wait([again, late]);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(AuthSession.token, pendingToken);

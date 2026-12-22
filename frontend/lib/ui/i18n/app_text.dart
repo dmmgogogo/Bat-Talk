@@ -773,7 +773,13 @@ class AppText {
     'desktop_reveal_in_finder': 'Show in Finder',
     // 桌面版主动登出的确认框，note 是下方小字（3.3）
     'desktop_logout_confirm':
-        'Signing out erases the keys and chat history on this computer. To sign in again you will need to scan a code with your phone. Make sure the app still works on your phone first, or you will lose the last copy of your keys.',
+        'Signing out erases this account\u2019s keys and chat history on this computer. Other accounts on this computer are not affected. To sign in again you will need to scan a code with your phone. Make sure the app still works on your phone first, or you will lose the last copy of your keys.',
+    'desktop_logout_unfinished_title':
+        'Sign-Out Was Not Finished',
+    'desktop_logout_unfinished_body':
+        'The app quit last time before this account\u2019s keys and chat history were erased from this computer, so you are still signed in. Do you want to finish erasing them, or keep them and stay signed in? If you erase them, you will need to scan a code with your phone to sign in again.',
+    'desktop_logout_unfinished_keep':
+        'Keep and Continue',
     'desktop_logout_confirm_action': 'Erase and Sign Out',
     'desktop_logout_disk_note':
         'Deleted data may remain on a solid-state drive. We recommend turning on FileVault in macOS.',
@@ -783,10 +789,12 @@ class AppText {
     'local_store_error_title': 'Cannot Read the Local Key Store',
     'local_store_error_body':
         'The key that opens your local data could not be read from the system keychain, so nothing was opened. Your chat history and keys are still on this computer and have not been changed. Make sure your Mac is unlocked, then try again. If it still fails, quit and reopen the app.',
-    'local_store_retry_failed': 'Still cannot be read. Please quit and reopen the app.',
+    'local_store_lost_body':
+        'The key that opens your local data is no longer in the system keychain, or it does not match the data, so the chat history and keys on this computer cannot be opened. Nothing has been changed. If you moved this data from another Mac, use it there. Otherwise you can erase it and sign in again.',
+    'local_store_retry_failed': 'Still cannot be read. Make sure your Mac is unlocked, then try again.',
     'local_store_wipe': 'Erase Local Data and Sign In Again',
     'local_store_wipe_confirm':
-        'The keys, chat history and settings on this computer will be deleted and cannot be recovered. You will then need to sign in again and scan a code with your phone. Make sure the app still works on your phone first, or you will lose the last copy of your keys.',
+        'The keys, chat history and settings of every account on this computer will be erased from the app. The encrypted old files are kept on this computer until you next sign out. You will need to sign in again and scan a code with your phone. Make sure the app still works on your phone first, or you may lose the last copy of your keys.',
     'local_store_wipe_action': 'Erase',
     'local_store_wipe_failed':
         'The data was not fully erased. Please try again.',
@@ -1484,16 +1492,20 @@ class AppText {
     'desktop_file_saved': '「ダウンロード/Bat Talk」に保存しました',
     'desktop_reveal_in_finder': 'Finder で表示',
     // 桌面版主动登出的确认框，note 是下方小字（3.3）
-    'desktop_logout_confirm': 'ログアウトすると、このパソコンの鍵とチャット履歴は消去されます。再度ログインするにはスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失います。',
+    'desktop_logout_confirm': 'ログアウトすると、このパソコンにあるこのアカウントの鍵とチャット履歴は消去されます。このパソコンのほかのアカウントには影響しません。再度ログインするにはスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失います。',
+    'desktop_logout_unfinished_title': 'ログアウトが完了していません',
+    'desktop_logout_unfinished_body': '前回、このアカウントの鍵とチャット履歴をこのパソコンから消去し終える前にアプリが終了したため、まだログインしたままです。消去を続けますか、それとも残してこのまま使いますか。消去した場合、再度ログインするにはスマートフォンでの QR コード承認が必要です。',
+    'desktop_logout_unfinished_keep': '残して続ける',
     'desktop_logout_confirm_action': '消去してログアウト',
     'desktop_logout_disk_note': 'SSD では削除したデータが残ることがあります。macOS の FileVault を有効にすることをおすすめします。',
     'desktop_wipe_unfinished': '前回ログアウトしたときのデータの消去が完了していません。アプリを終了して開き直してから、もう一度お試しください',
     // 桌面版启动时取不到本地数据的主钥，独立错误页（3.1）。重试按钮用 retry，取消用 cancel
     'local_store_error_title': 'このパソコンの鍵を読み込めません',
     'local_store_error_body': 'ローカルデータを開く鍵をシステムのキーチェーンから取得できなかったため、データは開いていません。チャット履歴と鍵はこのパソコンに残っており、変更されていません。Mac のロックが解除されていることを確認して、再試行してください。それでも読み込めない場合は、アプリを終了して開き直してください。',
-    'local_store_retry_failed': 'まだ読み込めません。アプリを終了して開き直してください',
+    'local_store_lost_body': 'ローカルデータを開く鍵がシステムのキーチェーンにないか、データと一致しないため、このパソコンのチャット履歴と鍵を開けません。データは変更されていません。別の Mac から移したデータの場合は、元の Mac で使用してください。それ以外の場合は、消去して再ログインできます。',
+    'local_store_retry_failed': 'まだ読み込めません。Mac のロックが解除されていることを確認して、再試行してください',
     'local_store_wipe': 'ローカルデータを消去して再ログイン',
-    'local_store_wipe_confirm': 'このパソコンの鍵、チャット履歴、設定は削除され、復元できません。その後、再ログインとスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失います。',
+    'local_store_wipe_confirm': 'このパソコンにあるすべてのアカウントの鍵、チャット履歴、設定がアプリから消去されます。暗号化された古いファイルは、次にログアウトするまでこのパソコンに残ります。その後、再ログインとスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失うおそれがあります。',
     'local_store_wipe_action': '消去',
     'local_store_wipe_failed': '消去が完了しませんでした。再試行してください',
     // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
@@ -2216,16 +2228,20 @@ class AppText {
     'desktop_file_saved': '已保存到「下载/Bat Talk」',
     'desktop_reveal_in_finder': '在访达中显示',
     // 桌面版主动登出的确认框，note 是下方小字（3.3）
-    'desktop_logout_confirm': '退出后，这台电脑上的密钥和聊天记录会被清除，再次登录需要用手机扫码授权。请先确认手机上仍能正常使用，否则会失去最后一份密钥。',
+    'desktop_logout_confirm': '退出后，这个账号在这台电脑上的密钥和聊天记录会被清除，本机其他账号不受影响。再次登录需要用手机扫码授权。请先确认手机上仍能正常使用，否则会失去最后一份密钥。',
+    'desktop_logout_unfinished_title': '上次退出登录没有完成',
+    'desktop_logout_unfinished_body': '上次还没清除完这个账号在这台电脑上的密钥和聊天记录，应用就退出了，所以现在仍是登录状态。要继续清除，还是保留并继续使用？清除后再次登录需要用手机扫码授权。',
+    'desktop_logout_unfinished_keep': '保留并继续使用',
     'desktop_logout_confirm_action': '清除并退出',
     'desktop_logout_disk_note': '固态硬盘上已删除的数据可能有残留，建议开启系统的「文件保险箱」。',
     'desktop_wipe_unfinished': '上次退出时的数据还没有清除干净，请退出应用后重新打开再试',
     // 桌面版启动时取不到本地数据的主钥，独立错误页（3.1）。重试按钮用 retry，取消用 cancel
     'local_store_error_title': '无法读取本机密钥库',
     'local_store_error_body': '没能从系统钥匙串取得打开本地数据的密钥，所以没有打开任何数据。聊天记录和密钥仍在这台电脑上，没有改动。请确认 Mac 已解锁，然后重试；仍然不行，请退出应用后重新打开。',
-    'local_store_retry_failed': '仍然无法读取，请退出应用后重新打开',
+    'local_store_lost_body': '系统钥匙串里已经没有打开本地数据的密钥，或者它和这份数据对不上，所以这台电脑上的聊天记录和密钥打不开。数据没有改动。如果数据是从另一台 Mac 搬来的，请在原来的 Mac 上使用；否则可以清除后重新登录。',
+    'local_store_retry_failed': '仍然无法读取，请确认 Mac 已解锁后再试',
     'local_store_wipe': '清除本机数据并重新登录',
-    'local_store_wipe_confirm': '这台电脑上的密钥、聊天记录和设置会被删除，无法恢复。之后需要重新登录，并用手机扫码授权。请先确认手机上仍能正常使用，否则会失去最后一份密钥。',
+    'local_store_wipe_confirm': '这台电脑上所有账号的密钥、聊天记录和设置会从应用里清除，加密的旧文件会留在本机，下次退出登录时删除。之后需要重新登录，并用手机扫码授权。请先确认手机上仍能正常使用，否则可能失去最后一份密钥。',
     'local_store_wipe_action': '清除',
     'local_store_wipe_failed': '清除没有完成，请重试',
     // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键

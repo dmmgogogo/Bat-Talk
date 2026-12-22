@@ -35,6 +35,7 @@ import 'services/update/update_coordinator.dart';
 import 'services/update_service.dart' show UpdateStatus;
 import 'ui/desktop/desktop_nav.dart';
 import 'ui/screens/local_store_error_screen.dart';
+import 'ui/screens/unfinished_logout_screen.dart';
 import 'ui/screens/call/incoming_call_overlay.dart';
 import 'utils/debug_log_buffer.dart';
 
@@ -281,8 +282,9 @@ Future<void> launchApp() async {
   } catch (e) {
     DebugLogBuffer.instance.add('❌ 本地数据打不开: $e');
     runApp(LocalStoreErrorScreen(
+      keyLost: e is LocalStoreUnavailable && e.keyLost,
       onRetry: () async {
-        await LocalStore.init();
+        await LocalStore.retry();
         await _startApp();
       },
       onWipe: LocalStore.wipeAll,
@@ -310,12 +312,27 @@ Future<void> _startApp() async {
 
   DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');
 
-  runApp(
-    const ProviderScope(
-      child: SecureChatApp(),
-    ),
-  );
+  if (LocalContentCleaner.unfinishedLogout) {
+    runApp(UnfinishedLogoutScreen(
+      onErase: () async {
+        await AuthService().logout(wipeKeys: true);
+        _runMainApp();
+      },
+      onKeep: () async {
+        await LocalContentCleaner.keepUnfinishedLogout();
+        _runMainApp();
+      },
+    ));
+    return;
+  }
+  _runMainApp();
 }
+
+void _runMainApp() => runApp(
+      const ProviderScope(
+        child: SecureChatApp(),
+      ),
+    );
 
 class SecureChatApp extends ConsumerStatefulWidget {
   const SecureChatApp({super.key});
