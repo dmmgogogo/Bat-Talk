@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpStatus, WebSocketException;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
@@ -166,6 +167,10 @@ class WebSocketService {
   /// 每次连接前先等它完成，由 AuthService 设置（给升级前的 token 换设备号）。
   Future<void> Function()? beforeConnect;
 
+  /// 握手时服务器不认这个 token（HTTP 401）时调用，由 AuthService 设置。改密码、被移除之后
+  /// 一直重连不上，又不一定有别的请求，不处理的话界面会停在已登录的样子。
+  void Function(String token)? onUnauthorized;
+
   /// 最近分发过的消息推送，按插入顺序淘汰最旧的。只在一次连接内有效：
   /// 重连和切换账号都会经过 [connect]，在那里清空。
   final _seenPushes = <Object>{};
@@ -288,6 +293,11 @@ class WebSocketService {
         _logger.e('WebSocket: 握手失败 - $_wsUrl', error: redactUrlToken(e));
         _teardownChannel();
         _scheduleReconnect();
+        if (gen == _connectGen &&
+            e is WebSocketException &&
+            e.httpStatusCode == HttpStatus.unauthorized) {
+          onUnauthorized?.call(token);
+        }
         return;
       }
 
