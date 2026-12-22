@@ -949,9 +949,12 @@ void main() {
       await settle();
       expect(alice.log, contains('stop stuck'));
       expect(alice.call.state, CallState.idle);
-      // 等清理超时，渲染器才会释放
-      await Future<void>.delayed(
-          kCallMediaCleanupTimeout + const Duration(milliseconds: 200));
+      // 卡住的步骤逐个超时之后，渲染器才会释放
+      for (var i = 0;
+          i < 50 && alice.platform.renderers.any((r) => !r.disposed);
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
     });
 
     for (final how in ['拒接', '忙线', '离线', '振铃超时']) {
