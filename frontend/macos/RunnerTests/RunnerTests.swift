@@ -1,12 +1,141 @@
 import Cocoa
 import FlutterMacOS
+import UniformTypeIdentifiers
 import XCTest
 
-class RunnerTests: XCTestCase {
+@testable import Bat_Talk
 
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/documentation/xctest for more information about using XCTest.
+/// 原生桥（docs/desktop-and-distribution-plan.md 2.1）。跑在真的应用进程里，带沙盒。
+/// 剪贴板用独立的一份，不动用户正在用的内容。
+@MainActor
+final class NativeBridgeTests: XCTestCase {
+  private let bridge = NativeBridge()
+  private var pasteboard: NSPasteboard!
+
+  override func setUp() async throws {
+    pasteboard = NSPasteboard.withUniqueName()
   }
 
+  override func tearDown() async throws {
+    pasteboard.releaseGlobally()
+    NSApp.dockTile.badgeLabel = nil
+  }
+
+  private func call(_ method: String, _ arguments: Any? = nil) -> Any? {
+    let done = expectation(description: method)
+    var reply: Any?
+    bridge.handle(FlutterMethodCall(methodName: method, arguments: arguments)) {
+      reply = $0
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 5)
+    return reply
+  }
+
+  private func readClipboard() -> Any? {
+    let done = expectation(description: "readClipboard")
+    var reply: Any?
+    bridge.readClipboard(from: pasteboard) {
+      reply = $0
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 20)
+    return reply
+  }
+
+  private func image(width: Int, height: Int) -> NSBitmapImageRep {
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)!
+  }
+
+  func testSimpleMethods() {
+    XCTAssertNil(call("getPushProvider"))
+    XCTAssertNil(call("getPushToken"))
+    XCTAssertEqual(call("requestPushPermission") as? Bool, false)
+    XCTAssertNil(call("getInitialNotificationTap"))
+    XCTAssertNil(call("setActiveConversation", 7))
+    XCTAssertNil(call("setActiveConversation", NSNull()))
+    XCTAssertNil(call("setActiveGroup"))
+    XCTAssertTrue(call("nope") as? NSObject === FlutterMethodNotImplemented)
+  }
+
+  func testBadArgumentsReturnErrors() {
+    for (method, args) in [
+      ("setBadge", "x" as Any), ("revealInFinder", 3), ("revealInFinder", "relative/path"),
+      ("showNotification", ["id": "a"]), ("showNotification", NSNull()),
+    ] {
+      XCTAssertEqual((call(method, args) as? FlutterError)?.code, "BAD_ARGS", method)
+    }
+    XCTAssertEqual(
+      (call("revealInFinder", "/no/such/file") as? FlutterError)?.code, "FILE_NOT_FOUND")
+  }
+
+  func testBadge() {
+    for (count, label) in [(1, "1"), (99, "99"), (100, "99+"), (0, nil), (-1, nil)] {
+      XCTAssertNil(call("setBadge", count))
+      XCTAssertEqual(NSApp.dockTile.badgeLabel ?? "", label ?? "")
+    }
+  }
+
+  func testPayloadKeepsOnlyPlainValues() {
+    let payload = NativeBridge.plainPayload(["a": 1, "b": "x", "c": NSNull(), "d": [1], 5: "y"])
+    XCTAssertEqual(Set(payload.keys), ["a", "b"])
+  }
+
+  func testClipboardEmptyAndText() {
+    XCTAssertNil(readClipboard())
+    pasteboard.clearContents()
+    pasteboard.setString("hello", forType: .string)
+    XCTAssertNil(readClipboard())
+  }
+
+  func testClipboardImages() throws {
+    let rep = image(width: 40, height: 20)
+    pasteboard.clearContents()
+    pasteboard.setData(rep.tiffRepresentation!, forType: .tiff)
+    var png = (readClipboard() as? [String: Any])?["imagePng"] as? FlutterStandardTypedData
+    let decoded = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(png).data))
+    XCTAssertEqual([decoded.pixelsWide, decoded.pixelsHigh], [40, 20])
+    XCTAssertEqual(Array(png!.data.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+
+    let raw = rep.representation(using: .png, properties: [:])!
+    pasteboard.clearContents()
+    pasteboard.setData(raw, forType: .png)
+    png = (readClipboard() as? [String: Any])?["imagePng"] as? FlutterStandardTypedData
+    XCTAssertEqual(png?.data, raw)
+
+    pasteboard.clearContents()
+    pasteboard.setData(Data("not an image".utf8), forType: .tiff)
+    XCTAssertEqual((readClipboard() as? FlutterError)?.code, "IMAGE_INVALID")
+
+    pasteboard.clearContents()
+    pasteboard.setData(Data(count: NativeBridge.maxImageBytes + 1), forType: .png)
+    XCTAssertEqual((readClipboard() as? FlutterError)?.code, "IMAGE_TOO_LARGE")
+  }
+
+  func testClipboardFiles() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("报告 1.pdf")
+    try Data("x".utf8).write(to: file)
+
+    // 访达复制文件时会附带图标，有文件就不能再当图片
+    pasteboard.clearContents()
+    let item = NSPasteboardItem()
+    item.setString(file.absoluteString, forType: .fileURL)
+    item.setData(image(width: 4, height: 4).tiffRepresentation!, forType: .tiff)
+    pasteboard.writeObjects([item, dir as NSURL])
+    let reply = readClipboard() as? [String: Any]
+    XCTAssertNil(reply?["imagePng"])
+    let files = try XCTUnwrap(reply?["files"] as? [String])
+    XCTAssertEqual(files.map { ($0 as NSString).lastPathComponent }, ["报告 1.pdf"])
+    XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: files[0])), Data("x".utf8))
+
+    pasteboard.clearContents()
+    pasteboard.writeObjects([dir.appendingPathComponent("gone.txt") as NSURL])
+    XCTAssertEqual((readClipboard() as? FlutterError)?.code, "FILE_ACCESS_DENIED")
+  }
 }

@@ -1,5 +1,9 @@
 import 'dart:async';
-import 'dart:typed_data';
+
+import 'package:flutter/services.dart';
+
+import '../platform/desktop_caps.dart';
+import '../utils/debug_log_buffer.dart';
 
 /// 剪贴板里的文件和图片。两样都没有时按文字粘贴。
 class DesktopClipboard {
@@ -19,10 +23,21 @@ class DesktopClipboard {
 /// 非桌面、原生端未实现或调用失败时，全部方法都是空操作，不抛异常。
 /// 同一通道只能有一个 handler，它在 main.dart 的 _PushTapRouter 里。这里只能
 /// 调用原生方法，**不要 setMethodCallHandler**，否则通知点击和推送 token 会失效。
-///
-/// 现在是空实现，D2 填写。
 class DesktopBridge {
   DesktopBridge._();
+
+  static const _channel = MethodChannel('secure_chat/push');
+
+  /// 失败时返回 null。日志只记方法名和错误，不记参数。
+  static Future<Object?> _invoke(String method, [Object? arguments]) async {
+    if (!DesktopCaps.isDesktop) return null;
+    try {
+      return await _channel.invokeMethod<Object?>(method, arguments);
+    } catch (e) {
+      DebugLogBuffer.instance.add('[DesktopBridge] $method 失败: $e');
+      return null;
+    }
+  }
 
   /// 显示本地通知，首次调用前由原生请求授权。同一个 [id] 后到的替换先到的。
   /// [payload] 与现有推送的形状一致（type、from_user_id、conversation_id、
@@ -32,22 +47,48 @@ class DesktopBridge {
     required String title,
     required String body,
     required Map<String, dynamic> payload,
-  }) async {}
+  }) async {
+    await _invoke('showNotification', {
+      'id': id,
+      'title': title,
+      'body': body,
+      'payload': {
+        for (final e in payload.entries)
+          if (e.value != null) e.key: e.value,
+      },
+    });
+  }
 
   /// 清掉通知中心里已投递的全部通知，登出时用。
-  static Future<void> clearNotifications() async {}
+  static Future<void> clearNotifications() async {
+    await _invoke('clearNotifications');
+  }
 
   /// Dock 角标。0 清空，超过 99 由原生显示 99+。
-  static Future<void> setBadge(int count) async {}
+  static Future<void> setBadge(int count) async {
+    await _invoke('setBadge', count);
+  }
 
-  static Future<DesktopClipboard> readClipboard() async =>
-      const DesktopClipboard();
+  /// 读不到或图片过大时按空处理，原因只进日志。文件夹不在 files 里。
+  static Future<DesktopClipboard> readClipboard() async {
+    final data = await _invoke('readClipboard');
+    if (data is! Map) return const DesktopClipboard();
+    final files = data['files'];
+    final image = data['imagePng'];
+    return DesktopClipboard(
+      files: files is List ? files.whereType<String>().toList() : const [],
+      imagePng: image is Uint8List && image.isNotEmpty ? image : null,
+    );
+  }
 
   /// 在访达中显示 [path]。
-  static Future<void> revealInFinder(String path) async {}
+  static Future<void> revealInFinder(String path) async {
+    await _invoke('revealInFinder', path);
+  }
 
   /// 打开 Sparkle 的检查更新窗口。返回 false 表示没有打开，调用方改为打开下载页。
-  static Future<bool> checkForUpdates() async => false;
+  static Future<bool> checkForUpdates() async =>
+      await _invoke('checkForUpdates') == true;
 
   static final _menuCommands = StreamController<String>.broadcast();
 
