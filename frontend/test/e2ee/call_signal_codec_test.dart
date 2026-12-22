@@ -176,6 +176,60 @@ void main() {
       expect(opened.calleeRandom, rB);
     });
 
+    test('视频通话的 offer、answer 与 Python 向量一致，语音向量不变', () async {
+      Future<DecryptedCallOffer> open(String content) => decryptCallOffer(
+            ciphertext: content,
+            sessionKey: session,
+            expectedCallId: callId,
+            expectedFromUserId: a,
+            expectedToUserId: b,
+            now: now,
+          );
+      final video = vector('offerVideo')['content'] as String;
+      expect(
+          await encryptCallOffer(
+            sdp: sdpA,
+            callerRandom: rA,
+            sessionKey: session,
+            callId: callId,
+            fromUserId: a,
+            toUserId: b,
+            media: CallMedia.video,
+            now: now,
+            fixedIv: FixedIv(iv),
+          ),
+          video);
+      expect((await open(video)).media, CallMedia.video);
+      expect((await open(offer)).media, CallMedia.voice);
+
+      Future<DecryptedCallAnswer> openVideo(String content) =>
+          decryptCallAnswer(
+            ciphertext: content,
+            sentOfferCiphertext: offer,
+            sessionKey: session,
+            expectedCallId: callId,
+            expectedFromUserId: b,
+            expectedToUserId: a,
+          );
+      final videoAnswer = vector('answerVideo')['content'] as String;
+      expect(
+          await encryptCallAnswer(
+            sdp: sdpB,
+            offerCiphertext: offer,
+            calleeRandom: rB,
+            sessionKey: session,
+            callId: callId,
+            fromUserId: b,
+            toUserId: a,
+            supportsVideo: true,
+            now: now,
+            fixedIv: FixedIv(iv),
+          ),
+          videoAnswer);
+      expect((await openVideo(videoAnswer)).supportsVideo, isTrue);
+      expect((await openVideo(answer)).supportsVideo, isFalse);
+    });
+
     test('call_sas 双向一致', () async {
       expect(await sealSas(), sas);
       expect(await openSas(sas), rA);
@@ -415,6 +469,42 @@ void main() {
         final content = await sealed(CallSignalType.offer, bad);
         await expectLater(() => openOffer(content), noLeak);
       }
+      String offerWith(Object? media) => jsonEncode({
+            'sdp': 'SECRET',
+            'sas_commit': base64Encode(commitment),
+            'media': media,
+          });
+      for (final bad in [1, true, null, ['video'], <String, Object?>{}]) {
+        final content = await sealed(CallSignalType.offer, offerWith(bad));
+        await expectLater(() => openOffer(content), noLeak, reason: '$bad');
+      }
+      // 不认识的类型按语音，不拒绝
+      final unknown = await decryptCallOffer(
+        ciphertext: await sealed(CallSignalType.offer, offerWith('hologram')),
+        sessionKey: session,
+        expectedCallId: callId,
+        expectedFromUserId: a,
+        expectedToUserId: b,
+        now: now,
+      );
+      expect(unknown.media, CallMedia.voice);
+      String answerWith(Object? video) => jsonEncode({
+            'sdp': 'SECRET',
+            'offer_sha256': base64Encode(callOfferHash(offer)),
+            'sas_random': base64Encode(rB),
+            'video': video,
+          });
+      for (final bad in ['true', 1, null, [true]]) {
+        final content = await sealed(CallSignalType.answer, answerWith(bad));
+        await expectLater(() => openAnswer(content, from: a, to: b), noLeak,
+            reason: '$bad');
+      }
+      expect(
+          await openAnswer(
+              await sealed(CallSignalType.answer, answerWith(false)),
+              from: a,
+              to: b),
+          'SECRET');
       for (final bad in [
         '{"sdp":"SECRET"}',
         '{"sdp":"SECRET","offer_sha256":"AAAA"}',
@@ -481,6 +571,96 @@ void main() {
     ]) {
       test('拒绝：$name', () => expect(() => parseDtlsFingerprint(sdp), rejected));
     }
+  });
+
+  group('全部媒体在同一个 BUNDLE 里', () {
+    // 按 libwebrtc 的写法手工拼的，不是真机样本
+    final print = List.filled(32, 'AB').join(':');
+    String videoSdp({
+      String bundle = 'a=group:BUNDLE 0 1 2\r\n',
+      String videoPort = '9',
+      String videoMid = 'a=mid:1\r\n',
+      String videoExtra = '',
+      String? videoPrint,
+    }) =>
+        'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n$bundle'
+        'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n'
+        'a=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n'
+        'a=fingerprint:sha-256 $print\r\n'
+        'm=video $videoPort UDP/TLS/RTP/SAVPF 96\r\n$videoMid$videoExtra'
+        'a=fingerprint:sha-256 ${videoPrint ?? print}\r\n'
+        'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:2\r\n'
+        'a=fingerprint:sha-256 $print\r\n';
+
+    test('三段同一条连接：通过，指纹仍是一条', () {
+      requireSingleBundle(videoSdp());
+      requireSingleBundle(videoSdp().replaceAll('\r\n', '\n'));
+      expect(parseDtlsFingerprint(videoSdp()), 'sha-256 $print');
+      requireSingleBundle(bundledSdp(sdpA));
+    });
+
+    test('视频段的指纹和别的段不同：拒绝', () {
+      expect(
+          () => parseDtlsFingerprint(
+              videoSdp(videoPrint: print.replaceFirst('AB', 'AC'))),
+          throwsType<E2eeDtlsFingerprintException>());
+    });
+
+    test('被拒绝的段（端口 0）不在 BUNDLE 里：通过', () {
+      requireSingleBundle(
+          videoSdp(bundle: 'a=group:BUNDLE 0 2\r\n', videoPort: '0'));
+    });
+
+    for (final (name, sdp) in [
+      ('没有 BUNDLE 行', videoSdp(bundle: '')),
+      ('BUNDLE 漏掉一个 mid', videoSdp(bundle: 'a=group:BUNDLE 0 2\r\n')),
+      (
+        '两行 BUNDLE',
+        videoSdp(bundle: 'a=group:BUNDLE 0 2\r\na=group:BUNDLE 0 1 2\r\n')
+      ),
+      (
+        'BUNDLE 写在媒体段里',
+        videoSdp(bundle: '', videoExtra: 'a=group:BUNDLE 0 1 2\r\n')
+      ),
+      ('BUNDLE 行写法不对', videoSdp(bundle: 'a=group:bundle 0 1 2\r\n')),
+      ('启用的段没有 mid', videoSdp(videoMid: '')),
+      ('两个段的 mid 相同', videoSdp(videoMid: 'a=mid:0\r\n')),
+      ('一个段有两个 mid', videoSdp(videoMid: 'a=mid:1\r\na=mid:9\r\n')),
+      (
+        '端口 0 但标了 bundle-only，不在 BUNDLE 里',
+        videoSdp(
+            bundle: 'a=group:BUNDLE 0 2\r\n',
+            videoPort: '0',
+            videoExtra: 'a=bundle-only\r\n')
+      ),
+      ('没有媒体段', 'v=0\r\na=group:BUNDLE 0\r\n'),
+      ('媒体段写法不对', videoSdp(videoPort: 'x')),
+      ('空 SDP', ''),
+    ]) {
+      test(
+          '拒绝：$name',
+          () => expect(() => requireSingleBundle(sdp),
+              throwsType<E2eeDtlsFingerprintException>()));
+    }
+
+    test('40 KB 的 SDP 加密后不超过上限，能原样解开', () async {
+      final padding = StringBuffer();
+      while (padding.length < 40 * 1024) {
+        padding.write('a=rtpmap:96 VP8/90000\r\n');
+      }
+      final big = videoSdp(videoExtra: '$padding');
+      final content = await encryptCallOffer(
+        sdp: big,
+        callerRandom: rA,
+        sessionKey: session,
+        callId: callId,
+        fromUserId: a,
+        toUserId: b,
+        media: CallMedia.video,
+        now: now,
+      );
+      expect(await openOffer(content), big);
+    });
   });
 
   group('通话校验码', () {

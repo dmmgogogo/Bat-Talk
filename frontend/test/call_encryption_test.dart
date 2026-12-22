@@ -25,8 +25,8 @@ import 'contact_key_test_helpers.dart';
 import 'e2ee/e2ee_test_helpers.dart';
 
 const aliceId = 1, bobId = 2;
-final sdpA = vectors['sdpA'] as String;
-final sdpB = vectors['sdpB'] as String;
+final sdpA = bundledSdp(vectors['sdpA'] as String);
+final sdpB = bundledSdp(vectors['sdpB'] as String);
 
 class _Fake {
   @override

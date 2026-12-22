@@ -4,8 +4,9 @@
 /// `ct` 是「AES-256-GCM 密文 + 16 字节标签」的标准 Base64，`ts` 是毫秒时间戳。
 ///
 /// 明文是 UTF-8 JSON，二进制都用标准 Base64：
-/// - `call_offer`：`{"sdp","sas_commit"}`
-/// - `call_answer`：`{"sdp","offer_sha256","sas_random"}`，sas_random 是 rB
+/// - `call_offer`：`{"sdp","sas_commit"}`，拨的是视频时再加 `"media":"video"`
+/// - `call_answer`：`{"sdp","offer_sha256","sas_random"}`，sas_random 是 rB；
+///   被叫支持视频控制通道时再加 `"video":true`
 /// - `call_ice`：`{"candidate","sdpMid","sdpMLineIndex"}`，后两个可以为 null
 /// - `call_sas`：`{"sas_random"}`，是 rA
 ///
@@ -54,7 +55,8 @@ const String _callLabel = 'BT-CALL-v1';
 const String _commitLabel = 'BT-CALL-COMMIT-v1';
 const String _sasLabel = 'BT-CALL-SAS-v2';
 
-/// ct 进 offer 哈希时长度只有 2 字节，超过就拒绝。只有音频的 SDP 只有几 KB。
+/// ct 进 offer 哈希时长度只有 2 字节，超过就拒绝。带视频段和数据通道的 SDP 估计
+/// 5 到 10 KB（docs/calls-video-desktop-plan.md 3.6），离上限还远。
 const int _maxCiphertextLength = 0xFFFF;
 
 final RegExp _callIdPattern = RegExp(r'^[0-9a-f]{32}$');
@@ -70,20 +72,38 @@ enum CallSignalType {
   const CallSignalType(this.wireName);
 }
 
+/// 主叫拨打时的意图，只影响被叫界面和通话记录，不决定 SDP 里有什么。
+enum CallMedia {
+  voice,
+  video;
+
+  static const String _videoWireName = 'video';
+}
+
 /// 解密后的 offer。[sasCommitment] 留到收到 call_sas 时核对。
 class DecryptedCallOffer {
   final String sdp;
   final Uint8List sasCommitment;
+  final CallMedia media;
 
-  const DecryptedCallOffer({required this.sdp, required this.sasCommitment});
+  const DecryptedCallOffer({
+    required this.sdp,
+    required this.sasCommitment,
+    this.media = CallMedia.voice,
+  });
 }
 
-/// 解密后的 answer。[calleeRandom] 是 rB。
+/// 解密后的 answer。[calleeRandom] 是 rB，[supportsVideo] 表示被叫支持视频控制通道。
 class DecryptedCallAnswer {
   final String sdp;
   final Uint8List calleeRandom;
+  final bool supportsVideo;
 
-  const DecryptedCallAnswer({required this.sdp, required this.calleeRandom});
+  const DecryptedCallAnswer({
+    required this.sdp,
+    required this.calleeRandom,
+    this.supportsVideo = false,
+  });
 }
 
 /// ICE 候选。
@@ -131,6 +151,7 @@ class CallerCallSession {
   String? _callerSdp;
   String? _offerCiphertext;
   List<String>? _emoji;
+  bool _peerSupportsVideo = false;
 
   CallerCallSession({
     required Uint8List sessionKey,
@@ -143,11 +164,15 @@ class CallerCallSession {
   /// 生成 `call_offer` 的密文，只能调用一次。
   ///
   /// [sdp] 必须是实际交给 setLocalDescription 的那一份。
-  Future<String> createOffer(String sdp, {DateTime? now}) async {
+  Future<String> createOffer(
+    String sdp, {
+    CallMedia media = CallMedia.voice,
+    DateTime? now,
+  }) async {
     if (_callerSdp != null) {
       throw const E2eeCallStateException('offer 已经生成过');
     }
-    parseDtlsFingerprint(sdp);
+    _requireSafeSdp(sdp);
     // 在 await 之前占住，并发的第二次调用不会再用同一个 rA 生成 offer
     _callerSdp = sdp;
     return _offerCiphertext = await encryptCallOffer(
@@ -157,6 +182,7 @@ class CallerCallSession {
       callId: callId,
       fromUserId: callerUserId,
       toUserId: calleeUserId,
+      media: media,
       now: now,
     );
   }
@@ -181,6 +207,7 @@ class CallerCallSession {
     );
     // 解密期间可能已经接受了另一条。从这里到赋值之间不能有 await
     _requireNotAccepted();
+    _requireSafeSdp(answer.sdp);
     _emoji = List.unmodifiable(callSasEmoji(
       sessionKey: _sessionKey,
       callId: callId,
@@ -189,8 +216,13 @@ class CallerCallSession {
       callerRandom: _callerRandom,
       calleeRandom: answer.calleeRandom,
     ));
+    _peerSupportsVideo = answer.supportsVideo;
     return answer.sdp;
   }
+
+  /// 被叫是否支持视频控制通道。接受 answer 之前为 false。
+  /// 为 false 时不能把摄像头轨挂到发送端。
+  bool get peerSupportsVideo => _peerSupportsVideo;
 
   /// 生成揭示 rA 的 `call_sas` 密文。还没接受 answer 时抛 [E2eeCallStateException]。
   Future<String> createSasReveal({DateTime? now}) async {
@@ -230,6 +262,9 @@ class CalleeCallSession {
   /// 要交给 setRemoteDescription 的 SDP。
   final String callerSdp;
 
+  /// 主叫拨的是语音还是视频。
+  final CallMedia media;
+
   final Uint8List _sessionKey;
   final String _offerCiphertext;
   final Uint8List _sasCommitment;
@@ -244,6 +279,7 @@ class CalleeCallSession {
     required this.callerUserId,
     required this.calleeUserId,
     required this.callerSdp,
+    required this.media,
     required Uint8List sessionKey,
     required String offerCiphertext,
     required Uint8List sasCommitment,
@@ -273,12 +309,13 @@ class CalleeCallSession {
       expectedToUserId: calleeUserId,
       now: now,
     );
-    parseDtlsFingerprint(offer.sdp);
+    _requireSafeSdp(offer.sdp);
     return CalleeCallSession._(
       callId: callId,
       callerUserId: callerUserId,
       calleeUserId: calleeUserId,
       callerSdp: offer.sdp,
+      media: offer.media,
       sessionKey: key,
       offerCiphertext: ciphertext,
       sasCommitment: offer.sasCommitment,
@@ -288,11 +325,16 @@ class CalleeCallSession {
   /// 生成 `call_answer` 的密文，只能调用一次。
   ///
   /// [sdp] 必须是实际交给 setLocalDescription 的那一份。
-  Future<String> createAnswer(String sdp, {DateTime? now}) async {
+  /// [supportsVideo] 告诉主叫本机支持视频控制通道。
+  Future<String> createAnswer(
+    String sdp, {
+    bool supportsVideo = false,
+    DateTime? now,
+  }) async {
     if (_calleeSdp != null) {
       throw const E2eeCallStateException('answer 已经生成过');
     }
-    parseDtlsFingerprint(sdp);
+    _requireSafeSdp(sdp);
     _calleeSdp = sdp;
     final ciphertext = await encryptCallAnswer(
       sdp: sdp,
@@ -302,6 +344,7 @@ class CalleeCallSession {
       callId: callId,
       fromUserId: calleeUserId,
       toUserId: callerUserId,
+      supportsVideo: supportsVideo,
       now: now,
     );
     _answered = true;
@@ -359,6 +402,7 @@ Future<String> encryptCallOffer({
   required String callId,
   required int fromUserId,
   required int toUserId,
+  CallMedia media = CallMedia.voice,
   DateTime? now,
   FixedIv? fixedIv,
 }) async =>
@@ -368,6 +412,8 @@ Future<String> encryptCallOffer({
         'sdp': sdp,
         'sas_commit': base64Encode(
             callSasCommitment(callId: callId, callerRandom: callerRandom)),
+        // 语音不写这个字段，与没有视频的版本逐字节相同
+        if (media == CallMedia.video) 'media': CallMedia._videoWireName,
       },
       seq: 0,
       sessionKey: sessionKey,
@@ -411,6 +457,11 @@ Future<DecryptedCallOffer> decryptCallOffer({
   return DecryptedCallOffer(
     sdp: signal.payload.string('sdp'),
     sasCommitment: signal.payload.bytes('sas_commit', length: 32),
+    // 不认识的类型按语音处理，以后加新类型时旧版仍能接听
+    media: signal.has('media') &&
+            signal.payload.string('media') == CallMedia._videoWireName
+        ? CallMedia.video
+        : CallMedia.voice,
   );
 }
 
@@ -438,6 +489,7 @@ Future<String> encryptCallAnswer({
   required String callId,
   required int fromUserId,
   required int toUserId,
+  bool supportsVideo = false,
   DateTime? now,
   FixedIv? fixedIv,
 }) async {
@@ -448,6 +500,7 @@ Future<String> encryptCallAnswer({
       'sdp': sdp,
       'offer_sha256': base64Encode(callOfferHash(offerCiphertext)),
       'sas_random': base64Encode(calleeRandom),
+      if (supportsVideo) 'video': true,
     },
     seq: 0,
     sessionKey: sessionKey,
@@ -488,6 +541,7 @@ Future<DecryptedCallAnswer> decryptCallAnswer({
     sdp: signal.payload.string('sdp'),
     calleeRandom:
         signal.payload.bytes('sas_random', length: kCallSasRandomLength),
+    supportsVideo: signal.has('video') && signal.payload.boolean('video'),
   );
 }
 
@@ -645,7 +699,12 @@ class _Signal {
   final int seq;
   final int ts;
   final StrictJson payload;
-  const _Signal(this.seq, this.ts, this.payload);
+  final Set<String> _fields;
+  const _Signal(this.seq, this.ts, this.payload, this._fields);
+
+  /// 明文里有没有这个字段。可缺省的字段先查这里再按类型取，写成 null 也算有，
+  /// 会在取值时被拒绝。
+  bool has(String field) => _fields.contains(field);
 }
 
 /// ICE 的 seq 从 1 开始，其余固定为 0。
@@ -721,8 +780,11 @@ Future<_Signal> _decryptSignal({
     iv: envelope.iv,
     ciphertext: envelope.ct,
   );
-  return _Signal(
-      seq, ts, StrictJson.parse(strictUtf8Decode(clear, '明文'), '明文'));
+  final text = strictUtf8Decode(clear, '明文');
+  final payload = StrictJson.parse(text, '明文');
+  // 上一行已经确认是 JSON 对象
+  final fields = (jsonDecode(text) as Map<String, dynamic>).keys.toSet();
+  return _Signal(seq, ts, payload, fields);
 }
 
 /// `"BT-CALL-v1" | from(8) | to(8)`
@@ -798,6 +860,73 @@ String parseDtlsFingerprint(String sdp) {
     throw const E2eeDtlsFingerprintException('SDP 里的 DTLS 指纹不是恰好一条');
   }
   return found.single;
+}
+
+final RegExp _sdpMediaPattern = RegExp(r'^m=\S+ (\d+)(?:/\d+)? ');
+final RegExp _sdpBundlePattern = RegExp(r'^a=group:BUNDLE((?: [^ ]+)+)$');
+final RegExp _sdpMidPattern = RegExp(r'^a=mid:([^ ]+)$');
+
+/// 要求整份 SDP 的媒体段都在同一个 BUNDLE 里，即全部走同一条 DTLS 连接。
+///
+/// 音频、视频和数据通道共用一条连接，[parseDtlsFingerprint] 取到的那条指纹和校验
+/// emoji 才覆盖得到视频。条件：
+/// - 会话级有且只有一行 `a=group:BUNDLE`；
+/// - 每个启用的媒体段有且只有一个 `a=mid`，互不相同，并且都列在 BUNDLE 里。
+///
+/// 被拒绝的媒体段（端口为 0）不要求。端口为 0 但带 `a=bundle-only` 的不是被拒绝，
+/// 是只能走 BUNDLE（RFC 8843 第 6 节），照样要求。
+/// 不满足抛 [E2eeDtlsFingerprintException]。写法不对的行同样拒绝，不跳过。
+void requireSingleBundle(String sdp) {
+  Set<String>? bundled;
+  final sections = <_SdpSection>[];
+  for (var line in sdp.split('\n')) {
+    if (line.endsWith('\r')) line = line.substring(0, line.length - 1);
+    final lower = line.toLowerCase();
+    if (lower.contains('a=group:bundle')) {
+      final match = _sdpBundlePattern.firstMatch(line);
+      if (match == null || bundled != null || sections.isNotEmpty) {
+        throw const E2eeDtlsFingerprintException('BUNDLE 行不是会话级恰好一条');
+      }
+      bundled = match.group(1)!.trim().split(' ').toSet();
+    } else if (line.startsWith('m=')) {
+      final match = _sdpMediaPattern.firstMatch(line);
+      if (match == null) {
+        throw const E2eeDtlsFingerprintException('媒体段写法不对');
+      }
+      sections.add(_SdpSection(rejected: int.tryParse(match.group(1)!) == 0));
+    } else if (lower.contains('a=mid')) {
+      final match = _sdpMidPattern.firstMatch(line);
+      if (match == null || sections.isEmpty || sections.last.mid != null) {
+        throw const E2eeDtlsFingerprintException('mid 行写法不对或重复');
+      }
+      sections.last.mid = match.group(1);
+    } else if (lower.trim() == 'a=bundle-only' && sections.isNotEmpty) {
+      sections.last.rejected = false;
+    }
+  }
+  final active = sections.where((s) => !s.rejected).toList();
+  if (bundled == null || active.isEmpty) {
+    throw const E2eeDtlsFingerprintException('SDP 没有 BUNDLE 或没有媒体段');
+  }
+  final mids = <String>{};
+  for (final section in active) {
+    final mid = section.mid;
+    if (mid == null || !mids.add(mid) || !bundled.contains(mid)) {
+      throw const E2eeDtlsFingerprintException('有媒体段不在 BUNDLE 里');
+    }
+  }
+}
+
+class _SdpSection {
+  bool rejected;
+  String? mid;
+  _SdpSection({required this.rejected});
+}
+
+/// 本端和对端的 SDP 都要过：指纹恰好一条，且全部媒体走同一条连接。
+void _requireSafeSdp(String sdp) {
+  parseDtlsFingerprint(sdp);
+  requireSingleBundle(sdp);
 }
 
 /// 通话校验码的摘要，布局见文件开头。
