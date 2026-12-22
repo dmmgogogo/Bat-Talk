@@ -19,6 +19,7 @@ import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:bat_talk/utils/message_clipboard.dart';
 import 'package:cryptography/cryptography.dart';
@@ -62,10 +63,10 @@ class _FakeSink implements WebSocketSink {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-String _jwt(String label) {
+String _jwt(String label, {int seconds = 86400}) {
   String seg(Map<String, dynamic> m) =>
       base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
-  final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 86400;
+  final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + seconds;
   return '${seg({'alg': 'none'})}.${seg({'exp': exp, 'l': label})}.$label';
 }
 
@@ -448,6 +449,44 @@ void main() {
     expect(requests, isNot(contains('/auth/logout')));
   });
 
+  /// 只连 WebSocket、不发别的请求，续期接口说被移除。
+  Future<void> reconnectRemoved() async {
+    await box(AppConfig.userBox).put('token', _jwt('old', seconds: 10));
+    respond = (path) => path == '/auth/refresh-token'
+        ? {'code': 2206, 'msg': 'x'}
+        : defaults(path);
+    await ws.connect();
+  }
+
+  test('被移除后只有 WebSocket 重连：续期得知，清掉这个账号的密钥，不再连接', () async {
+    final secrets = [await privateKey(), _secret];
+    var connections = 0;
+    ws.channelFactory = (_) {
+      connections++;
+      return channel = _FakeChannel();
+    };
+    await reconnectRemoved();
+    await until(() => AuthSession.token.isEmpty && !hasKey(account), '清密钥');
+    await until(() => pendingWipes().isEmpty, '清除做完');
+    expectAccountGone(secrets);
+    expect(requests, ['/auth/refresh-token']);
+    expect(connections, 0);
+  });
+
+  test('WebSocket 续期途中换了登录态：被移除的是旧的，新的不受影响', () async {
+    await box(AppConfig.userBox).put('token', _jwt('old', seconds: 10));
+    respond = (path) async {
+      if (path != '/auth/refresh-token') return defaults(path);
+      await AuthSession.save(token: fullToken, refreshToken: 'newer');
+      return {'code': 2206, 'msg': 'x'};
+    };
+    await ws.connect();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(requests, contains('/auth/refresh-token'));
+    expect(AuthSession.token, fullToken);
+    expect(hasKey(account), isTrue);
+  });
+
   test('没有传 wipeKeys 的登出只清内容，密钥保留', () async {
     await auth.logout();
     expect(logoutBodies, [
@@ -518,6 +557,18 @@ void main() {
         reason: '走的是原来的 token 失效流程');
   });
 
+  test('手机 WebSocket 续期收到同样的错误码：和以前一样不退出', () async {
+    await switchToPhone();
+    await box(AppConfig.keysBox).put('${account}local_keypair', 'k');
+    await saveFull();
+    await reconnectRemoved();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(requests, contains('/auth/refresh-token'));
+    expect(AuthSession.token, isNotEmpty);
+    expect(hasKey(account), isTrue);
+    expect(pendingWipes(), isEmpty);
+  });
+
   test('手机：传了 wipeKeys 也保留密钥，不留标记', () async {
     await switchToPhone();
     await box(AppConfig.keysBox).put('${account}local_keypair', 'k');
@@ -560,6 +611,57 @@ void main() {
       await restart();
       expect(hasKey(account), isTrue);
       expect(AuthSession.token, pendingToken);
+    });
+
+    test('只是解密缓存删不掉：密钥删干净就能登录，缓存下次启动再删', () async {
+      Process.runSync('chflags', ['uchg', image.path]);
+      addTearDown(() => Process.runSync('chflags', ['nouchg', image.path]));
+      Object? sharedPending() =>
+          box(AppConfig.settingsBox).get('shared_wipe_pending');
+
+      await auth.logout(wipeKeys: true);
+      expect(image.existsSync(), isTrue);
+      expect(hasKey(account), isFalse);
+      expect(pendingWipes(), isEmpty);
+      expect(sharedPending(), isTrue);
+      await auth.login('+6512345678', 1, 'm', 'p');
+      await LocalContentCleaner.beginSession(account);
+      expect(AuthSession.token, pendingToken);
+      await box(AppConfig.keysBox).put('${account}local_keypair', '新钥');
+
+      await restart();
+      expect(sharedPending(), isTrue, reason: '还是删不掉，继续记着');
+      Process.runSync('chflags', ['nouchg', image.path]);
+      await restart();
+      expect(image.existsSync(), isFalse);
+      expect(sharedPending(), isFalse);
+      expect(AuthSession.token, pendingToken);
+      expect(hasKey(account), isTrue, reason: '补做不碰新登录');
+    });
+
+    test('一个账号删不干净，不妨碍另一个解除', () async {
+      stuckBox();
+      await box(AppConfig.userBox).clear();
+      await LocalContentCleaner.markAccountWipe(account);
+      await LocalContentCleaner.wipeAccount(other);
+      expect(pendingWipes(), [account]);
+      expect(hasKey(other), isFalse);
+    });
+
+    test('解密缓存的文件名由附件密钥决定：同一地址、密钥不同就读不到', () {
+      const url = 'https://x/a.enc';
+      final mine = attachmentCacheKey(url, 'k1', 'iv');
+      expect(attachmentCacheKey(url, 'k2', 'iv'), isNot(mine));
+      expect(attachmentCacheKey(url, 'k1', 'iv2'), isNot(mine));
+      expect(attachmentCacheKey(url, null, null), isNot(mine));
+    });
+
+    test('清除后，拿着旧密钥 box 的写入会失败', () async {
+      final stale = box(AppConfig.keysBox);
+      await auth.logout(wipeKeys: true);
+      await expectLater(
+          stale.put('${account}local_keypair', 'k'), throwsA(isA<HiveError>()));
+      expect(hasKey(account), isFalse);
     });
 
     test('清除途中退出：没有登录时下次启动补做', () async {

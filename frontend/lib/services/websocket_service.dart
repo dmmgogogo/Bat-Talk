@@ -8,6 +8,7 @@ import '../utils/debug_log_buffer.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/app_config.dart';
 import '../platform/desktop_caps.dart';
+import 'api_service.dart';
 import 'device_identity.dart';
 
 /// WebSocket 消息类型（与后端一致）
@@ -604,6 +605,11 @@ class WebSocketService {
       );
       if (resp.data is! Map || resp.data['code'] != 200) {
         _logger.w('WebSocket: access token 续期失败');
+        // 离线期间被移除。退出登录会同步作废本次连接
+        if (resp.data is Map) {
+          ApiService.handleDeviceRemoved(
+              resp.data['code'], refreshToken.toString());
+        }
         return;
       }
 

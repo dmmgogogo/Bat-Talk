@@ -191,6 +191,28 @@ void main() {
     expect(dialog, findsNothing);
   });
 
+  testWidgets('重查时清单和服务器都连不上：不说已是最新，仍可下载、重试、关闭', (tester) async {
+    await start(tester);
+    await prompt(tester, _unverified);
+    next = const UpdateStatus(
+        checkFailed: true, storeUrl: 'https://chat.example.com/');
+    await tester.tap(find.text('Update Now'));
+    await tester.pumpAndSettle();
+    expect(coordinator.status.value, same(next));
+    expect(find.textContaining('latest version'), findsNothing);
+    expect(
+        find.text(
+            'Cannot verify the new version right now. Please try again later.'),
+        findsOneWidget);
+    expect(find.text('Update Now'), findsOneWidget);
+    await tester.tap(find.text('Download in Browser'));
+    await tester.pumpAndSettle();
+    expect(launched, ['https://chat.example.com/']);
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+  });
+
   testWidgets('安卓弹窗写明不要先卸载、签名不一致就停止', (tester) async {
     await start(tester);
     await prompt(tester, _newer());

@@ -55,6 +55,9 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
 
   UpdateStatus get _status => widget.status.value ?? const UpdateStatus();
 
+  /// 有新版，或者没核对成、不能说已是最新。后一种不看服务器怎么说：重查时它也可能连不上。
+  bool get _pending => _status.latest != null || _status.checkFailed;
+
   @override
   void dispose() {
     _download?.cancel();
@@ -140,7 +143,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
             : ('upgrade_title', 'upgrade_message')
         : (
             'update_check',
-            _status.available ? 'upgrade_recheck_failed' : 'update_latest'
+            _pending ? 'upgrade_recheck_failed' : 'update_latest'
           );
 
     return PopScope(
@@ -164,7 +167,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                   const SizedBox(height: 8),
                 ],
                 Text(t.t(_checking ? 'update_checking' : body)),
-                if (android && _status.available) ...[
+                if (android && _pending) ...[
                   const SizedBox(height: 8),
                   Text(t.t('upgrade_keep_app')),
                 ],
@@ -199,7 +202,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                 ),
               ]
             : [
-                if (latest == null ? _status.available : android)
+                if (latest == null ? _pending : android)
                   TextButton(
                     onPressed: _openInBrowser,
                     child: Text(t.t('upgrade_use_browser')),
@@ -208,9 +211,9 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
                     child: Text(t.t(
-                        _status.available ? 'upgrade_later' : 'patch_ready_ok')),
+                        _pending ? 'upgrade_later' : 'patch_ready_ok')),
                   ),
-                if (_status.available)
+                if (_pending)
                   FilledButton(
                     onPressed: _checking ? null : _update,
                     child: Text(t.t('upgrade_now')),
