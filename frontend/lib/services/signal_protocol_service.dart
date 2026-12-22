@@ -5,11 +5,14 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:encrypt/encrypt.dart' as encrypt_lib;
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../utils/sas_emoji.dart';
 import '../config/app_config.dart';
+import '../ui/i18n/app_language_provider.dart';
+import '../ui/i18n/app_text.dart';
 import 'key_service.dart';
 
 /// 在后台 Isolate 中生成 PreKey 密钥对（CPU 密集型，避免阻塞 UI 线程导致 ANR）
@@ -36,7 +39,7 @@ Future<List<Map<String, String>>> _generatePreKeyPairsInBackground(
 ///
 /// 加解密和 ECDH 路径只读本机已有的密钥，读不到就抛这个异常，绝不当场生成：
 /// 换新手机登录后如果在解密时悄悄生成一把新钥，之后就没法再从旧手机迁移密钥了。
-/// 新密钥只在 [SignalProtocolService.initializeKeys] 里生成。
+/// 新密钥只在 [SignalProtocolService.generateIdentityKey] 里生成。
 class NoIdentityKeyException implements Exception {
   final int? userId;
 
@@ -53,6 +56,64 @@ class GroupKeyUnwrapFailedException implements Exception {
 
   @override
   String toString() => 'Group key wrapped for a different identity key';
+}
+
+/// 本机身份钥当前不能用来发送（见 [SignalProtocolService.identityReadOnly]）。
+class IdentityReadOnlyException implements Exception {
+  const IdentityReadOnlyException();
+
+  @override
+  // 发送失败提示条会直接拼接 toString()，所以这里返回当前语言的文案
+  String toString() {
+    var language = AppLanguage.en;
+    if (Hive.isBoxOpen(AppConfig.settingsBox)) {
+      language = AppLanguageNotifier.currentLanguage();
+    }
+    return AppText(language).t('identity_read_only');
+  }
+}
+
+/// 身份钥操作进行中切换了账号或退出了登录，操作已中止。
+class IdentityAccountChangedException implements Exception {
+  const IdentityAccountChangedException();
+
+  @override
+  String toString() => 'Account changed during identity key operation';
+}
+
+/// 身份钥「待上传」标记的内容，与新钥一次写入，重传时原样使用。
+class PendingIdentityUpload {
+  /// 生成时服务器的指纹，服务器没有钥时为空串。
+  /// null 表示旧版本留下的标记（只有布尔值）或内容损坏：不知道期望值，
+  /// 必须先查服务器指纹，不能直接上传。
+  final String? expectedFingerprint;
+
+  /// 用户选择了重置身份：上传需要登录密码。
+  final bool reset;
+
+  const PendingIdentityUpload({
+    required this.expectedFingerprint,
+    this.reset = false,
+  });
+
+  String encode() => jsonEncode(
+      {'expected_fingerprint': expectedFingerprint, 'reset': reset});
+
+  static PendingIdentityUpload? decode(dynamic raw) {
+    if (raw == null || raw == false) return null;
+    if (raw is String) {
+      try {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        return PendingIdentityUpload(
+          expectedFingerprint: data['expected_fingerprint'] as String,
+          reset: data['reset'] as bool,
+        );
+      } catch (_) {
+        // 落到下面按「不知道期望值」处理
+      }
+    }
+    return const PendingIdentityUpload(expectedFingerprint: null);
+  }
 }
 
 /// 端到端加密服务
@@ -78,7 +139,7 @@ class SignalProtocolService {
   /// 内存缓存的密钥对，避免每次解密都从 Hive 读取
   SimpleKeyPair? _cachedKeyPair;
 
-  /// 身份密钥写入锁的队尾：initializeKeys 的「查无钥→生成→写盘」和
+  /// 身份密钥写入锁的队尾：generateIdentityKey 的「查无钥→生成→写盘」和
   /// 换机迁移的导入写入都排在这条链上，互不交错。
   Future<void> _keyWriteTail = Future.value();
 
@@ -105,57 +166,8 @@ class SignalProtocolService {
   }) async {
     _userId = userId;
     _cachedKeyPair = null;
+    identityMismatchNotifier.value = identityMismatch;
     _logger.i('加密服务初始化: user=$userId, device=$deviceId, keyPrefix=$_keyPrefix');
-  }
-
-  /// 上传本机身份公钥和 PreKeys 到服务器。
-  ///
-  /// 默认只上传已有的钥：本机无钥时抛 [NoIdentityKeyException]，不生成。
-  /// [allowGenerate] 为 true 时本机无钥会生成新钥——只有登录闸门
-  /// （IdentityKeyGate，ADR 0002）可以这样调用；别处无条件生成会让换机用户
-  /// 在迁移前就把服务器公钥换掉。
-  ///
-  /// 新生成的钥和「上传未完成」标记一起落盘，上传成功后才清标记；
-  /// 上传失败照常抛错，本机钥保留，冷启动见到标记会重传。
-  Future<void> initializeKeys({
-    required String deviceId,
-    bool allowGenerate = false,
-  }) async {
-    // 上传期间可能切了账号：标记键在入口按当前账号取定
-    final uploadPendingKey = '$_keyPrefix$_uploadPendingSuffix';
-    try {
-      // 加解密路径一律用 loadKeyPair()，无钥时抛异常
-      // 「查无钥→生成→写盘」在写入锁内完成，与迁移导入互斥；锁内再查一次本机
-      final keyPair = await runWithKeyWriteLock(() async {
-        try {
-          return await loadKeyPair();
-        } on NoIdentityKeyException {
-          if (!allowGenerate) rethrow;
-          return _createAndSaveKeyPair();
-        }
-      });
-      final publicKey = await keyPair.extractPublicKey();
-
-      // 清除当前用户的 session key 缓存
-      // 确保登录后首次通信使用最新的 ECDH 派生（对方可能更换了密钥对）
-      await _clearUserSessionCache();
-
-      // 上传 X25519 公钥到服务器（公钥可安全分享）
-      await _keyService.uploadIdentityKey(
-        deviceId: deviceId,
-        registrationId: DateTime.now().millisecondsSinceEpoch % 16383 + 1,
-        identityKey: base64Encode(publicKey.bytes),
-      );
-
-      // 生成并上传 PreKeys
-      await _uploadPreKeys(deviceId);
-
-      await Hive.box(AppConfig.keysBox).delete(uploadPendingKey);
-      _logger.i('X25519 密钥初始化完成');
-    } catch (e) {
-      _logger.e('密钥初始化失败', error: e);
-      rethrow;
-    }
   }
 
   /// 加密消息（AES-256-GCM + 密钥指纹）
@@ -167,6 +179,7 @@ class SignalProtocolService {
     required int recipientUserId,
     String? recipientDeviceId,
   }) async {
+    ensureIdentityWritable();
     try {
       final deviceId = recipientDeviceId ?? AppConfig.defaultDeviceId;
       final ecdhResult = await _performECDHWithFingerprints(
@@ -301,6 +314,7 @@ class SignalProtocolService {
 
   /// 生成随机 AES-256 群组密钥（32 字节）
   Future<Uint8List> generateGroupKey() async {
+    ensureIdentityWritable();
     final keyPair = await _x25519.newKeyPair();
     final bytes = await keyPair.extractPrivateKeyBytes();
     return Uint8List.fromList(bytes);
@@ -313,6 +327,7 @@ class SignalProtocolService {
     required int memberUserId,
     String? memberDeviceId,
   }) async {
+    ensureIdentityWritable();
     final sessionKey = await _getOrCreateSessionKey(
       memberUserId,
       memberDeviceId ?? AppConfig.defaultDeviceId,
@@ -378,6 +393,7 @@ class SignalProtocolService {
     required String plaintext,
     required Uint8List groupKey,
   }) async {
+    ensureIdentityWritable();
     final key = encrypt_lib.Key(groupKey);
     final iv = encrypt_lib.IV.fromSecureRandom(16);
     final encrypter = encrypt_lib.Encrypter(
@@ -810,7 +826,7 @@ class SignalProtocolService {
 
   /// 在身份密钥写入锁内执行 [action]。前一个任务失败不影响后续任务。
   ///
-  /// 不可重入：[action] 内不得再调用本方法或 [initializeKeys]，否则死锁。
+  /// 不可重入：[action] 内不得再调用本方法或 [generateIdentityKey] 等写入方法，否则死锁。
   Future<T> runWithKeyWriteLock<T>(Future<T> Function() action) {
     final previous = _keyWriteTail;
     final done = Completer<void>();
@@ -821,7 +837,10 @@ class SignalProtocolService {
   /// 当前初始化的用户 ID（未初始化为 null）
   int? get currentUserId => _userId;
 
+  static const String _localKeyPairSuffix = 'local_keypair';
   static const String _uploadPendingSuffix = 'identity_key_upload_pending';
+  static const String _mismatchSuffix = 'identity_mismatch';
+  static const String _archivedKeyPairPrefix = 'archived_keypair_';
 
   /// 本机是否有当前账号的身份钥（只读 Hive，不生成）。
   ///
@@ -834,16 +853,48 @@ class SignalProtocolService {
         null;
   }
 
-  /// 已初始化且本机有身份钥：WS、推送跳转、首页可以开始工作。
-  bool get isIdentityKeyReady => _userId != null && hasIdentityKey();
+  /// 已初始化、本机有身份钥且不是只读：推送跳转、推送 token 上报可以工作。
+  /// 只读时不上报：账号已在另一台设备上使用，上报会把那台的推送抢过来。
+  bool get isIdentityKeyReady =>
+      _userId != null && hasIdentityKey() && !identityReadOnly;
 
-  /// 新生成的身份钥还没成功上传到服务器（需要重传）。
-  bool get identityKeyUploadPending {
+  /// 本机身份公钥的指纹；没有钥返回 null，数据损坏抛异常（不能当成没有钥）。
+  String? localIdentityFingerprint() {
+    final raw =
+        Hive.box(AppConfig.keysBox).get('$_keyPrefix$_localKeyPairSuffix');
+    return raw == null ? null : _storedFingerprint(raw);
+  }
+
+  /// 本机身份钥的「待上传」信息，没有时为 null。
+  PendingIdentityUpload? get pendingIdentityUpload {
     if (_userId == null) {
       throw StateError('SignalProtocolService 未初始化');
     }
-    return Hive.box(AppConfig.keysBox).get('$_keyPrefix$_uploadPendingSuffix') ==
-        true;
+    return PendingIdentityUpload.decode(
+        Hive.box(AppConfig.keysBox).get('$_keyPrefix$_uploadPendingSuffix'));
+  }
+
+  /// 本机身份钥还没确认上传到服务器（需要重传）。
+  bool get identityKeyUploadPending => pendingIdentityUpload != null;
+
+  /// 服务器当前的身份钥不是本机这把（在其他设备上重置过）。按账号落盘。
+  bool get identityMismatch =>
+      _userId != null &&
+      Hive.box(AppConfig.keysBox).get('$_keyPrefix$_mismatchSuffix') == true;
+
+  /// [identityMismatch] 的变化通知，供界面显示提示条。
+  final ValueNotifier<bool> identityMismatchNotifier = ValueNotifier(false);
+
+  /// 只能看本机历史，不能加密、分发和发起通话：
+  /// 身份钥与服务器不一致，或重置还没完成（新钥还不是服务器当前的钥）。
+  bool get identityReadOnly =>
+      _userId != null &&
+      (identityMismatch || (pendingIdentityUpload?.reset ?? false));
+
+  /// 只读时抛 [IdentityReadOnlyException]。加密入口都会调；
+  /// 不经过加密、或先有别的副作用的操作（通话、建群、邀请）要自己先调。
+  void ensureIdentityWritable() {
+    if (identityReadOnly) throw const IdentityReadOnlyException();
   }
 
   /// 当前用户在 keys / sessions box 里的键前缀（如 "prod_u1_"）
@@ -854,8 +905,8 @@ class SignalProtocolService {
       _computeFingerprint(publicKeyBytes);
 
   /// 清除内存中的身份密钥缓存和当前用户的常规 session key 缓存
-  /// （与 initializeKeys 清的范围一致，指纹缓存保留）。
-  /// 本机身份密钥被迁移导入改写或回滚后调用。
+  /// （指纹缓存保留，用于解密历史消息）。
+  /// 本机身份密钥及其标记被改写后调用。
   Future<void> invalidateIdentityKeyCaches() async {
     _cachedKeyPair = null;
     await _clearUserSessionCache();
@@ -897,37 +948,178 @@ class SignalProtocolService {
     throw NoIdentityKeyException(userId: _userId);
   }
 
-  /// 生成新的 X25519 密钥对并保存到本机
-  /// 只能由 [initializeKeys]（allowGenerate: true）调用，加解密路径不得生成密钥
-  Future<SimpleKeyPair> _createAndSaveKeyPair() async {
-    final box = Hive.box(AppConfig.keysBox);
-    final prefixedKey = '${_keyPrefix}local_keypair';
-    final uploadPendingKey = '$_keyPrefix$_uploadPendingSuffix';
-    // 生成和写盘中间有 await，期间可能已切换账号；只有账号没变才写缓存
-    final ownerUserId = _userId;
+  /// 生成新的身份钥并落盘（写入锁内），不上传。
+  ///
+  /// 只能由登录闸门（IdentityKeyGate，ADR 0002）调用，加解密路径不得生成密钥：
+  /// 无条件生成会让换机用户在迁移前就把服务器公钥换掉。
+  /// 新钥、[expectedFingerprint]（服务器当前指纹，没有钥时为空串）和 [reset] 一次写入，
+  /// 上传和重传都原样使用。本机已有钥（包括损坏的）时抛 [StateError]，绝不覆盖。
+  Future<void> generateIdentityKey({
+    required int userId,
+    required String expectedFingerprint,
+    required bool reset,
+  }) {
+    return _runIdentityWrite(userId, (box, prefix) async {
+      if (box.get('$prefix$_localKeyPairSuffix') != null) {
+        throw StateError('本机已有身份钥，不能生成新钥覆盖');
+      }
+      _logger.w('本地无 X25519 密钥对 (user=$userId)，生成新的');
+      final keyPair = await _x25519.newKeyPair();
+      final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
+      final publicKey = await keyPair.extractPublicKey();
 
-    _logger.w('本地无 X25519 密钥对 (user=$_userId)，生成新的');
-    final keyPair = await _x25519.newKeyPair();
-    final privateKeyBytes = await keyPair.extractPrivateKeyBytes();
-    final publicKey = await keyPair.extractPublicKey();
-
-    // 钥和「上传未完成」标记一次写入：写钥后被杀，冷启动也知道要重传。
-    // 标记放在前面：万一只写进一半，宁可多重传一次，不能有钥没标记
-    await box.putAll({
-      uploadPendingKey: true,
-      prefixedKey: jsonEncode({
-        'publicKey': base64Encode(publicKey.bytes),
-        'privateKey': base64Encode(privateKeyBytes),
-      }),
+      // 钥和「待上传」标记一次写入：写钥后被杀，冷启动也知道要重传。
+      // 标记放在前面：万一只写进一半，宁可多重传一次，不能有钥没标记
+      await box.putAll({
+        '$prefix$_uploadPendingSuffix': PendingIdentityUpload(
+          expectedFingerprint: expectedFingerprint,
+          reset: reset,
+        ).encode(),
+        '$prefix$_localKeyPairSuffix': jsonEncode({
+          'publicKey': base64Encode(publicKey.bytes),
+          'privateKey': base64Encode(privateKeyBytes),
+        }),
+      });
+      _logger.i(
+          '已生成新的 X25519 密钥对 (user=$userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
     });
+  }
 
-    _logger.i(
-        '已生成新的 X25519 密钥对 (user=$_userId, 公钥: ${base64Encode(publicKey.bytes).substring(0, 8)}...)');
-    if (_userId == ownerUserId) _cachedKeyPair = keyPair;
-    return keyPair;
+  /// 本机已有钥、服务器没有钥：补写「待上传」标记（期望指纹为空串）。
+  Future<void> markIdentityUploadPending({
+    required int userId,
+    required String localFingerprint,
+  }) {
+    return _runIdentityWrite(userId, (box, prefix) async {
+      _requireLocalFingerprint(localFingerprint);
+      await box.put('$prefix$_uploadPendingSuffix',
+          const PendingIdentityUpload(expectedFingerprint: '').encode());
+    });
+  }
+
+  /// 服务器当前的钥已确认就是本机这把：清「待上传」和「不一致」标记。
+  Future<void> confirmIdentityKeyOnServer({
+    required int userId,
+    required String localFingerprint,
+  }) {
+    return _runIdentityWrite(userId, (box, prefix) async {
+      _requireLocalFingerprint(localFingerprint);
+      await box.deleteAll(
+          ['$prefix$_uploadPendingSuffix', '$prefix$_mismatchSuffix']);
+    });
+  }
+
+  /// 服务器当前的钥不是本机这把：记下来（重启后仍有效），之后不能加密和分发。
+  Future<void> markIdentityMismatch({
+    required int userId,
+    required String localFingerprint,
+  }) {
+    return _runIdentityWrite(userId, (box, prefix) async {
+      _requireLocalFingerprint(localFingerprint);
+      await box.put('$prefix$_mismatchSuffix', true);
+      // 冲突后不自动重传
+      await box.delete('$prefix$_uploadPendingSuffix');
+    });
+  }
+
+  /// 把本机当前钥改存为 archived_keypair_<指纹>，之后本机没有当前钥。
+  /// 归档钥只保留，不用于解密。
+  Future<void> archiveIdentityKey({required int userId}) {
+    return _runIdentityWrite(userId, (box, prefix) async {
+      final raw = box.get('$prefix$_localKeyPairSuffix');
+      if (raw == null) throw NoIdentityKeyException(userId: userId);
+      final fingerprint = _storedFingerprint(raw);
+      // 先写归档再删当前钥：中途被杀最多两份都在，不会丢钥
+      await box.put('$prefix$_archivedKeyPairPrefix$fingerprint', raw);
+      await box.deleteAll([
+        '$prefix$_localKeyPairSuffix',
+        '$prefix$_uploadPendingSuffix',
+        '$prefix$_mismatchSuffix',
+      ]);
+    });
+  }
+
+  /// 当前账号在本机有没有归档钥。
+  bool get hasArchivedIdentityKey {
+    final archivePrefix = '$_keyPrefix$_archivedKeyPairPrefix';
+    return Hive.box(AppConfig.keysBox)
+        .keys
+        .any((k) => k.toString().startsWith(archivePrefix));
+  }
+
+  /// 本机没有当前钥、且有指纹为 [fingerprint] 的归档钥时恢复它，返回是否恢复。
+  ///
+  /// 指纹从归档的私钥重新算，不信键名；对不上（数据损坏）就不恢复。
+  Future<bool> restoreArchivedIdentityKey({
+    required int userId,
+    required String fingerprint,
+  }) async {
+    var restored = false;
+    await _runIdentityWrite(userId, (box, prefix) async {
+      if (box.get('$prefix$_localKeyPairSuffix') != null) return;
+      final raw = box.get('$prefix$_archivedKeyPairPrefix$fingerprint');
+      if (raw == null) return;
+      try {
+        final data = jsonDecode(raw as String) as Map<String, dynamic>;
+        final derived = await _x25519
+            .newKeyPairFromSeed(base64Decode(data['privateKey'] as String));
+        final publicKey = await derived.extractPublicKey();
+        if (_computeFingerprint(publicKey.bytes) != fingerprint ||
+            _storedFingerprint(raw) != fingerprint) {
+          throw const FormatException('归档钥与指纹不符');
+        }
+      } catch (e) {
+        _logger.w('归档身份钥无法使用，不恢复: $e');
+        return;
+      }
+      await box.deleteAll(
+          ['$prefix$_uploadPendingSuffix', '$prefix$_mismatchSuffix']);
+      await box.put('$prefix$_localKeyPairSuffix', raw);
+      restored = true;
+    });
+    return restored;
+  }
+
+  /// 本机没有钥却留着标记（写盘写到一半）：清掉，免得套到之后导入的钥上。
+  Future<void> clearIdentityMarksWithoutKey({required int userId}) {
+    return _runIdentityWrite(userId, (box, prefix) async {
+      if (box.get('$prefix$_localKeyPairSuffix') != null) return;
+      await box.deleteAll(
+          ['$prefix$_uploadPendingSuffix', '$prefix$_mismatchSuffix']);
+    });
+  }
+
+  /// 在写入锁内改身份钥及其标记。账号已切换时抛 [IdentityAccountChangedException]，
+  /// 什么都不写；[action] 只能用传入的前缀。结束后清缓存、刷新「不一致」通知。
+  Future<void> _runIdentityWrite(int userId,
+      Future<void> Function(Box box, String prefix) action) {
+    return runWithKeyWriteLock(() async {
+      if (_userId != userId) throw const IdentityAccountChangedException();
+      try {
+        await action(Hive.box(AppConfig.keysBox), _keyPrefix);
+      } finally {
+        await invalidateIdentityKeyCaches();
+        identityMismatchNotifier.value = identityMismatch;
+      }
+    });
+  }
+
+  void _requireLocalFingerprint(String expected) {
+    if (localIdentityFingerprint() != expected) {
+      throw StateError('本机身份钥在核对期间已变化');
+    }
+  }
+
+  String _storedFingerprint(dynamic raw) {
+    final data = jsonDecode(raw as String) as Map<String, dynamic>;
+    return _computeFingerprint(base64Decode(data['publicKey'] as String));
   }
 
   // ============= PreKey 管理 =============
+
+  /// 生成并上传一批 PreKeys（登录闸门按需调用）。
+  Future<void> uploadPreKeys({required String deviceId}) =>
+      _uploadPreKeys(deviceId);
 
   /// 上传 PreKeys（每个也是 X25519 密钥对）
   ///

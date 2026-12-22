@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../services/auth_service.dart';
-import '../../../services/key_migration/identity_key_gate.dart';
-import 'migration_prompt_screen.dart';
+import 'key_gate_screen.dart';
 import '../../../models/user_model.dart';
 import '../../../config/app_config.dart';
 import '../../../providers/auth_provider.dart';
@@ -258,9 +257,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         isRegistration: _isRegister,
       );
       if (!mounted) return;
-      if (gate == KeyGateResult.needsMigrationPrompt) {
+      final gateScreen = keyGateScreen(gate);
+      if (gateScreen != null) {
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MigrationPromptScreen()),
+          MaterialPageRoute(builder: (_) => gateScreen),
         );
         return;
       }

@@ -197,6 +197,9 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
     try {
       showLoadingDialog(context, message: _text.t('inviting'));
 
+      // 先判断再邀请：下面逐人加密失败不会报错，会邀请进来却没分发密钥
+      SignalProtocolService().ensureIdentityWritable();
+
       // 1. 调用后端邀请 API
       await GroupService().inviteMember(
         groupId: widget.groupId,

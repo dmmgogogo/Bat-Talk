@@ -3,9 +3,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/key_migration/key_migration_service.dart';
 import 'package:bat_talk/services/key_migration/migration_codec.dart';
 import 'package:bat_talk/services/key_migration/migration_flow.dart';
+import 'package:bat_talk/services/key_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -140,6 +142,24 @@ void main() {
       StateError('x'): 'migration_err_generic',
     };
 
+    final resetCases = <Object, String>{
+      const IdentityServerUnreachableException():
+          'reset_identity_err_unreachable',
+      const IdentityKeyUploadException(null, ''): 'reset_identity_err_network',
+      const IdentityKeyUploadException(2702, ''): 'reset_identity_err_password',
+      const IdentityKeyUploadException(2704, ''): 'login_password_required',
+      const IdentityKeyUploadException(2701, ''): 'reset_identity_need_password',
+      const IdentityKeyUploadException(2105, ''):
+          'reset_identity_err_too_frequent',
+      const IdentityKeyUploadException(500, ''): 'reset_identity_err_generic',
+      StateError('x'): 'reset_identity_err_generic',
+    };
+
+    test('重置身份的异常映射到对应文案键', () {
+      resetCases.forEach((e, key) =>
+          expect(resetIdentityErrorTextKey(e), key, reason: '$e'));
+    });
+
     test('每种异常映射到对应文案键', () {
       cases.forEach((e, key) => expect(migrationErrorTextKey(e), key,
           reason: '${e.runtimeType}'));
@@ -151,6 +171,21 @@ void main() {
         'migration_err_too_many_attempts',
         'migration_err_camera',
         'group_key_wrong_identity',
+        ...resetCases.values,
+        'migration_prompt_reset',
+        'identity_read_only',
+        'identity_mismatch_heading',
+        'identity_mismatch_body',
+        'identity_mismatch_continue',
+        'identity_mismatch_view_history',
+        'identity_mismatch_continue_title',
+        'identity_mismatch_continue_body',
+        'identity_mismatch_failed',
+        'identity_mismatch_banner',
+        'reset_identity_title',
+        'reset_identity_resume',
+        'reset_identity_body',
+        'reset_identity_submit',
       };
       // t() 缺词时回退英文，所以中日文要和英文不同才算有
       const en = AppText(AppLanguage.en);

@@ -1,4 +1,4 @@
-// 身份密钥只在 initializeKeys 里生成；加解密 / ECDH 路径只读本机已有的钥。
+// 身份密钥只在 generateIdentityKey 里生成；加解密 / ECDH 路径只读本机已有的钥。
 //
 // 背景：换新手机登录后，如果首页解密消息或拉群密钥时悄悄生成一把新身份钥，
 // 之后就没法再从旧手机迁移密钥了。所以这些路径在本机无钥时必须抛
@@ -210,31 +210,22 @@ void main() {
     expect(sessions.toMap(), sessionsBefore);
   });
 
-  group('initializeKeys', () {
+  group('generateIdentityKey', () {
     test('本机无钥时生成并落盘，之后加解密路径读到的就是这把钥', () async {
       const userId = 301;
       await service.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
 
-      // 上传需要网络，这里会失败；只验证到「生成并落盘」为止
-      // （密钥先落盘再上传，上传失败钥仍留在本机，与改动前一致）
-      Object? uploadError;
-      try {
-        await service.initializeKeys(
-            deviceId: AppConfig.defaultDeviceId, allowGenerate: true);
-      } catch (e) {
-        uploadError = e;
-      }
-      expect(uploadError, isNotNull, reason: '测试里不该真的连上服务器');
-      expect(uploadError, isNot(isA<NoIdentityKeyException>()));
+      await service.generateIdentityKey(
+          userId: userId, expectedFingerprint: '', reset: false);
 
       final stored = keys.get(_keyPairKey(userId)) as String?;
-      expect(stored, isNotNull, reason: 'initializeKeys 在无钥时没有生成密钥');
+      expect(stored, isNotNull, reason: 'generateIdentityKey 在无钥时没有生成密钥');
       final data = jsonDecode(stored!) as Map<String, dynamic>;
       final publicKeyBytes = base64Decode(data['publicKey'] as String);
       expect(publicKeyBytes, hasLength(32));
       expect(base64Decode(data['privateKey'] as String), hasLength(32));
-      // 上传失败：「上传未完成」标记留着，冷启动据此重传
+      // 还没上传：标记和钥一起落盘，冷启动据此重传
       expect(service.identityKeyUploadPending, isTrue);
 
       // 重新初始化清掉内存缓存，确认从盘上读回的是同一把
@@ -244,38 +235,22 @@ void main() {
       expect((await loaded.extractPublicKey()).bytes, publicKeyBytes);
     });
 
-    test('不带 allowGenerate 时本机无钥只抛 NoIdentityKeyException，不生成', () async {
-      const userId = 303;
-      await service.initialize(
-          userId: userId, deviceId: AppConfig.defaultDeviceId);
-      final before = keys.toMap();
-      await expectLater(
-          service.initializeKeys(deviceId: AppConfig.defaultDeviceId),
-          throwsA(isA<NoIdentityKeyException>()));
-      expect(keys.toMap(), before);
-      expect(service.hasIdentityKey(), isFalse);
-    });
-
-    test('本机已有钥时沿用，不重新生成', () async {
+    test('本机已有钥时拒绝，不重新生成', () async {
       const userId = 302;
       await _seedKeyPair(keys, userId);
-      final before = keys.get(_keyPairKey(userId));
+      final before = keys.toMap();
       await service.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
-
-      try {
-        await service.initializeKeys(deviceId: AppConfig.defaultDeviceId);
-      } catch (_) {
-        // 上传失败，同上
-      }
-
-      expect(keys.get(_keyPairKey(userId)), before);
+      await expectLater(
+          service.generateIdentityKey(
+              userId: userId, expectedFingerprint: '', reset: true),
+          throwsStateError);
+      expect(keys.toMap(), before);
     });
 
     // 盘上的钥损坏时不能当成「无钥」去生成新钥覆盖：原值可能还能人工修复，
     // 覆盖了就再也没法从旧手机迁移。loadKeyPair 对损坏数据抛解析异常（不是
-    // NoIdentityKeyException），initializeKeys 原样抛出、不进生成分支。
-    // 测试里没有网络，initializeKeys 本来就会失败，起区分作用的是盒内原值逐字不变。
+    // NoIdentityKeyException），generateIdentityKey 见到盘上有值就拒绝。
     const corrupted = <String, String>{
       '不是 JSON': 'not json {',
       '空字符串': '',
@@ -306,13 +281,13 @@ void main() {
 
         Object? initError;
         try {
-          await service.initializeKeys(
-              deviceId: AppConfig.defaultDeviceId, allowGenerate: true);
+          await service.generateIdentityKey(
+              userId: userId, expectedFingerprint: '', reset: false);
         } catch (e) {
           initError = e;
         }
         expect(keys.get(_keyPairKey(userId)), raw,
-            reason: 'initializeKeys 覆盖了损坏的本机密钥');
+            reason: 'generateIdentityKey 覆盖了损坏的本机密钥');
         expect(keys.length, 1, reason: 'keys box 被写入了别的内容');
         expect(initError, isNotNull);
         expect(initError, isNot(isA<NoIdentityKeyException>()));

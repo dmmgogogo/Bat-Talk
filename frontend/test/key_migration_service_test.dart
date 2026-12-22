@@ -1,6 +1,6 @@
 // 换机密钥迁移 S3：导出计划与导入（服务层）。
 //
-// 不连任何服务器：服务器指纹由测试替身注入；initializeKeys 的上传会因为没打开
+// 不连任何服务器：服务器指纹由测试替身注入；generateIdentityKey 的上传会因为没打开
 // userBox 在发请求前就失败（与 identity_key_load_test.dart 相同的做法）。
 import 'dart:convert';
 import 'dart:io';
@@ -620,7 +620,7 @@ void main() {
     });
   });
 
-  test('并发：导入与 initializeKeys 同时进行，身份钥只写一次且一致', () async {
+  test('并发：导入与 generateIdentityKey 同时进行，身份钥只写一次且一致', () async {
     final uid = await freshUser();
     final id = await _newIdentity();
     final payload = MigrationPayload(
@@ -631,11 +631,11 @@ void main() {
 
     Future<void>? init;
     service.debugAfterLocalCheck = () async {
-      // 导入已确认本机无钥、还没写盘：此时让 initializeKeys 插进来
+      // 导入已确认本机无钥、还没写盘：此时让 generateIdentityKey 插进来
       init = signal
-          .initializeKeys(
-              deviceId: AppConfig.defaultDeviceId, allowGenerate: true)
-          .catchError((_) {}); // 上传会因没有 userBox 失败，忽略
+          .generateIdentityKey(
+              userId: uid, expectedFingerprint: '', reset: false)
+          .catchError((_) {}); // 导入先写了钥，生成会被拒绝
       await Future<void>.delayed(const Duration(milliseconds: 200));
     };
 

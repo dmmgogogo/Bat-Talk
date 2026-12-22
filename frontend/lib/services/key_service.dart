@@ -5,6 +5,24 @@ import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
 
+/// 上传身份公钥失败。[code] 是后端业务错误码，网络失败时为 null。
+class IdentityKeyUploadException implements Exception {
+  /// 与 backend/conf/error_code.go 一致
+  static const int codeTooFrequent = 2105;
+  static const int codeConflict = 2304;
+  static const int codePasswordNotSet = 2701;
+  static const int codePasswordIncorrect = 2702;
+  static const int codePasswordRequired = 2704;
+
+  final int? code;
+  final String message;
+
+  const IdentityKeyUploadException(this.code, this.message);
+
+  @override
+  String toString() => message;
+}
+
 /// 密钥管理服务（Signal Protocol 密钥）
 class KeyService {
   final ApiService _apiService = ApiService();
@@ -14,11 +32,19 @@ class KeyService {
   factory KeyService() => _instance;
   KeyService._internal();
 
-  /// 上传身份密钥
-  Future<bool> uploadIdentityKey({
+  /// 上传身份密钥，返回响应的 data（重置成功时带新 token）。
+  ///
+  /// [expectedFingerprint] 是服务器当前的指纹，没有钥时传空串。必须传：
+  /// 缺省会被后端当成旧版客户端，可能直接覆盖服务器上的公钥。
+  /// [password] 只在 [resetIdentity] 时需要，不得写日志或落盘。
+  /// 失败抛 [IdentityKeyUploadException]。
+  Future<Map<String, dynamic>> uploadIdentityKey({
     required String deviceId,
     required int registrationId,
     required String identityKey,
+    required String expectedFingerprint,
+    bool resetIdentity = false,
+    String? password,
   }) async {
     try {
       final response = await _apiService.post(
@@ -27,18 +53,27 @@ class KeyService {
           'device_id': deviceId,
           'registration_id': registrationId,
           'identity_key': identityKey,
+          'expected_fingerprint': expectedFingerprint,
+          if (resetIdentity) 'reset_identity': true,
+          if (resetIdentity) 'password': password ?? '',
         },
       );
 
       if (response.data['code'] == 200) {
         _logger.i('身份密钥上传成功');
-        return true;
+        final data = response.data['data'];
+        return data is Map ? Map<String, dynamic>.from(data) : {};
       } else {
-        throw Exception(response.data['msg'] ?? '上传失败');
+        throw IdentityKeyUploadException(
+            (response.data['code'] as num?)?.toInt(),
+            response.data['msg']?.toString() ?? '上传失败');
       }
     } on DioException catch (e) {
       _logger.e('上传身份密钥失败', error: e);
-      throw Exception(_handleError(e));
+      final data = e.response?.data;
+      final code = data is Map ? data['code'] : null;
+      throw IdentityKeyUploadException(
+          code is num ? code.toInt() : null, _handleError(e));
     }
   }
 

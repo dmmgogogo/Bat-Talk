@@ -9,7 +9,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'key_migration_service.dart';
 import 'migration_codec.dart';
+import '../key_service.dart';
 import '../signal_protocol_service.dart';
+import 'identity_key_gate.dart';
 
 /// 迁移码在旧手机上显示的有效时长（之后清掉码和 PIN，需重新生成）。
 const Duration kMigrationCodeTtl = Duration(seconds: 60);
@@ -114,4 +116,26 @@ String migrationErrorTextKey(Object error) {
   }
   if (error is NoIdentityKeyException) return 'migration_err_no_local_key';
   return 'migration_err_generic';
+}
+
+/// 把重置身份流程里可能出现的异常映射到 app_text 的文案键。
+String resetIdentityErrorTextKey(Object error) {
+  if (error is IdentityServerUnreachableException) {
+    return 'reset_identity_err_unreachable';
+  }
+  if (error is IdentityKeyUploadException) {
+    switch (error.code) {
+      case null:
+        return 'reset_identity_err_network';
+      case IdentityKeyUploadException.codePasswordIncorrect:
+        return 'reset_identity_err_password';
+      case IdentityKeyUploadException.codePasswordRequired:
+        return 'login_password_required';
+      case IdentityKeyUploadException.codePasswordNotSet:
+        return 'reset_identity_need_password';
+      case IdentityKeyUploadException.codeTooFrequent:
+        return 'reset_identity_err_too_frequent';
+    }
+  }
+  return 'reset_identity_err_generic';
 }

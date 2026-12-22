@@ -367,13 +367,37 @@ class AppText {
     'migration_prompt_title': 'Encryption Key',
     'migration_prompt_heading': 'This phone does not have your key yet',
     'migration_prompt_body':
-        'If you used this account on another phone, you can move your key over from the old phone. Your old chats and groups can then be decrypted on this phone.\n\nIf you do not migrate, this phone will create a new key. Old chats and group messages cannot be decrypted on this phone, and you can no longer move the old key here later.',
+        'If you used this account on another phone, you can move your key over from the old phone. Your old chats and groups can then be decrypted on this phone.\n\nIf the old phone is gone, you can reset your identity. This phone will create a new key, and earlier encrypted messages cannot be recovered on this phone.',
     'migration_prompt_migrate': 'Migrate from old phone',
-    'migration_prompt_decline': 'Do not migrate, use a new key',
-    'migration_prompt_decline_confirm_title': 'Skip migration?',
-    'migration_prompt_decline_confirm_body':
-        'After a new key is created, chats and group messages from your old phone can never be decrypted on this phone, and the old key can no longer be moved here.',
-    'migration_prompt_failed': 'Could not create a key. Please try again.',
+    'migration_prompt_reset': 'Reset identity',
+    'identity_read_only':
+        'Your identity was reset on another device. This phone is read-only.',
+    'identity_mismatch_heading': 'Your identity was reset on another device',
+    'identity_mismatch_body':
+        'The key on this phone is no longer the current key of your account. You can still read chats stored on this phone, but you cannot send messages, share group keys or start calls.\n\nTo keep using this account here, continue and either migrate the key from the other device or reset your identity again.\n\nIf you did not do this, change your password.',
+    'identity_mismatch_continue': 'Continue',
+    'identity_mismatch_view_history': 'View chats on this phone',
+    'identity_mismatch_continue_title': 'Continue?',
+    'identity_mismatch_continue_body':
+        'The old key will be kept on this phone but no longer used. Encrypted messages from before cannot be decrypted here until you migrate the current key, and some may never be recovered.',
+    'identity_mismatch_failed': 'Something went wrong. Please try again.',
+    'identity_mismatch_banner':
+        'Your identity was reset on another device. Read-only. Tap to fix.',
+    'reset_identity_title': 'Reset Identity',
+    'reset_identity_resume':
+        'Your last reset did not finish. Enter your password to complete it.',
+    'reset_identity_body':
+        'After resetting:\n\n• All your other devices will be signed out.\n• Earlier encrypted messages cannot be recovered on this phone.\n• Your contacts will be told that your key has changed.\n\nThis cannot be undone. Enter your login password to confirm.',
+    'reset_identity_need_password':
+        'You need a login password before you can reset your identity. Please set one first.',
+    'reset_identity_submit': 'Reset identity',
+    'reset_identity_err_unreachable':
+        'Could not reach the server to check your current key. Nothing was changed. Check your connection and try again.',
+    'reset_identity_err_network':
+        'Network error. The reset may not have finished. Please try again.',
+    'reset_identity_err_password': 'Incorrect password. Please try again.',
+    'reset_identity_err_too_frequent': 'Too many attempts. Please try again later.',
+    'reset_identity_err_generic': 'Reset failed. Please try again.',
     'migration_export_title': 'Migrate to new phone',
     'migration_export_heading': 'Move your key to a new phone',
     'migration_export_steps': 'On the new phone, sign in to this account and choose "Migrate from old phone". Then tap the button below and scan the code with the new phone, and enter the PIN shown here.',
@@ -820,13 +844,32 @@ class AppText {
     'migration_prompt_title': '暗号鍵',
     'migration_prompt_heading': 'この端末にはまだあなたの鍵がありません',
     'migration_prompt_body':
-        '以前ほかの端末でこのアカウントを使っていた場合は、古い端末から鍵を移行できます。移行すると、以前のチャットやグループをこの端末で復号できます。\n\n移行しない場合、この端末で新しい鍵を作成します。以前のチャットやグループのメッセージはこの端末で復号できず、あとから古い端末の鍵を移すこともできなくなります。',
+        '以前ほかの端末でこのアカウントを使っていた場合は、古い端末から鍵を移行できます。移行すると、以前のチャットやグループをこの端末で復号できます。\n\n古い端末が手元にない場合は、暗号化IDをリセットできます。この端末で新しい鍵を作成し、以前の暗号化メッセージはこの端末では復元できません。',
     'migration_prompt_migrate': '古い端末から移行',
-    'migration_prompt_decline': '移行せず新しい鍵を使う',
-    'migration_prompt_decline_confirm_title': '移行しなくてもよろしいですか？',
-    'migration_prompt_decline_confirm_body':
-        '新しい鍵を作成すると、古い端末のチャットやグループのメッセージはこの端末で二度と復号できず、古い鍵を移すこともできなくなります。',
-    'migration_prompt_failed': '鍵を作成できませんでした。もう一度お試しください。',
+    'migration_prompt_reset': '暗号化IDをリセット',
+    'identity_read_only': '暗号化IDが別の端末でリセットされました。この端末は閲覧のみです。',
+    'identity_mismatch_heading': '暗号化IDが別の端末でリセットされました',
+    'identity_mismatch_body':
+        'この端末の鍵は、アカウントの現在の鍵ではなくなりました。この端末に保存されたチャットは閲覧できますが、メッセージの送信、グループ鍵の配布、通話の発信はできません。\n\nこの端末で使い続けるには、続行して別の端末から鍵を移行するか、もう一度暗号化IDをリセットしてください。\n\n心当たりがない場合は、パスワードを変更してください。',
+    'identity_mismatch_continue': '続ける',
+    'identity_mismatch_view_history': 'この端末のチャットを見る',
+    'identity_mismatch_continue_title': '続けますか？',
+    'identity_mismatch_continue_body':
+        '古い鍵はこの端末に保管されますが、今後は使われません。現在の鍵を移行するまで以前の暗号化メッセージはこの端末で復号できず、一部は復元できない場合があります。',
+    'identity_mismatch_failed': '処理に失敗しました。もう一度お試しください。',
+    'identity_mismatch_banner': '暗号化IDが別の端末でリセットされました。閲覧のみです。タップして対処',
+    'reset_identity_title': '暗号化IDのリセット',
+    'reset_identity_resume': '前回のリセットが完了していません。パスワードを入力して完了してください。',
+    'reset_identity_body':
+        'リセットすると：\n\n• ほかの端末はすべてログアウトされます。\n• 以前の暗号化メッセージはこの端末では復元できません。\n• 連絡先に鍵が変わったことが通知されます。\n\nこの操作は取り消せません。確認のためログインパスワードを入力してください。',
+    'reset_identity_need_password': '暗号化IDをリセットするにはログインパスワードが必要です。先に設定してください。',
+    'reset_identity_submit': '暗号化IDをリセット',
+    'reset_identity_err_unreachable':
+        'サーバーに接続できず、現在の鍵を確認できませんでした。何も変更されていません。接続を確認してもう一度お試しください。',
+    'reset_identity_err_network': 'ネットワークエラーです。リセットが完了していない可能性があります。もう一度お試しください。',
+    'reset_identity_err_password': 'パスワードが正しくありません。もう一度お試しください。',
+    'reset_identity_err_too_frequent': '操作が多すぎます。しばらくしてからお試しください。',
+    'reset_identity_err_generic': 'リセットに失敗しました。もう一度お試しください。',
     'migration_export_title': '新しい端末へ移行',
     'migration_export_heading': '鍵を新しい端末へ移す',
     'migration_export_steps': '新しい端末でこのアカウントにログインし、「古い端末から移行」を選んでください。次に下のボタンを押し、新しい端末でコードを読み取って、ここに表示される PIN を入力します。',
@@ -1316,13 +1359,31 @@ class AppText {
     'migration_prompt_title': '加密密钥',
     'migration_prompt_heading': '这台手机还没有你的密钥',
     'migration_prompt_body':
-        '如果你之前在别的手机上用过这个账号，可以从旧手机把密钥迁移过来，旧的聊天记录和群就能在这台手机上解开。\n\n如果不迁移，这台手机会生成新的密钥：旧的聊天记录和群消息在这台手机上无法解密，之后也不能再从旧手机迁入。',
+        '如果你之前在别的手机上用过这个账号，可以从旧手机把密钥迁移过来，旧的聊天记录和群就能在这台手机上解开。\n\n如果旧手机已经不在了，可以重置身份：这台手机会生成新的密钥，以前的加密消息无法在本机恢复。',
     'migration_prompt_migrate': '从旧手机迁移',
-    'migration_prompt_decline': '不迁移，使用新密钥',
-    'migration_prompt_decline_confirm_title': '确定不迁移吗？',
-    'migration_prompt_decline_confirm_body':
-        '生成新密钥后，旧手机上的聊天记录和群消息在这台手机上将永远无法解密，之后也不能再从旧手机迁入。',
-    'migration_prompt_failed': '生成密钥失败，请重试',
+    'migration_prompt_reset': '重置身份',
+    'identity_read_only': '你的身份已在其他设备上重置，本机只能查看',
+    'identity_mismatch_heading': '你的身份已在其他设备上重置',
+    'identity_mismatch_body':
+        '这台手机上的密钥已经不是账号当前的密钥。你仍可以查看本机的聊天记录，但不能发送消息、分发群密钥或发起通话。\n\n要在这台手机上继续使用，请点「继续」，然后从另一台设备迁移密钥，或再次重置身份。\n\n如果不是你本人操作，请尽快修改密码。',
+    'identity_mismatch_continue': '继续',
+    'identity_mismatch_view_history': '查看本机聊天记录',
+    'identity_mismatch_continue_title': '确定继续吗？',
+    'identity_mismatch_continue_body':
+        '旧密钥会保留在这台手机上，但不再使用。迁移当前密钥之前，以前的加密消息在本机无法解密，其中一部分可能无法恢复。',
+    'identity_mismatch_failed': '操作失败，请重试',
+    'identity_mismatch_banner': '你的身份已在其他设备上重置，本机只能查看，点此处理',
+    'reset_identity_title': '重置身份',
+    'reset_identity_resume': '上次重置没有完成，请输入密码继续。',
+    'reset_identity_body':
+        '重置后：\n\n• 你的其他设备会全部退出登录。\n• 以前的加密消息无法在本机恢复。\n• 联系人会收到你的密钥已变化的提醒。\n\n此操作无法撤销。请输入登录密码确认。',
+    'reset_identity_need_password': '重置身份需要登录密码，请先设置密码。',
+    'reset_identity_submit': '重置身份',
+    'reset_identity_err_unreachable': '连不上服务器，无法确认你当前的密钥，没有做任何改动。请检查网络后重试。',
+    'reset_identity_err_network': '网络错误，重置可能没有完成，请重试。',
+    'reset_identity_err_password': '密码不正确，请重新输入。',
+    'reset_identity_err_too_frequent': '操作过于频繁，请稍后再试。',
+    'reset_identity_err_generic': '重置失败，请重试。',
     'migration_export_title': '迁移到新手机',
     'migration_export_heading': '把密钥迁移到新手机',
     'migration_export_steps': '先在新手机上登录这个账号，选「从旧手机迁移」。再点下面的按钮，用新手机扫码，并输入这里显示的 PIN。',

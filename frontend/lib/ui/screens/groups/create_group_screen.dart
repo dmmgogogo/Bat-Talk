@@ -162,6 +162,8 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
     try {
       showLoadingDialog(context, message: '创建中...');
 
+      // 先判断再建群：下面生成群密钥失败不会报错，会建出没有密钥的群
+      SignalProtocolService().ensureIdentityWritable();
       final groupId = await ref.read(groupListProvider.notifier).createGroup(
             groupName: _groupNameController.text.trim(),
             description: _descriptionController.text.trim().isNotEmpty

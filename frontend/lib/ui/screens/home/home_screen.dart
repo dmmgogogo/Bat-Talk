@@ -7,6 +7,7 @@ import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
 import '../groups/groups_screen.dart';
 import '../profile/profile_screen.dart';
+import '../auth/identity_mismatch_screen.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../../config/app_config.dart';
@@ -166,7 +167,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // 本来没连时它要先续期 token 再握手，握手没有超时，网络刚恢复时可能挂很久。
       // 真的新建了连接的话 onConnected 会再对齐一次（快照要在自己注册到 hub 之后算才准），多一次请求可以接受。
       _syncFriendPresence();
-      await WebSocketService().connect();
+      // 只读进首页时没启动过网络服务，保持离线，只看本机历史
+      if (!_signalService.identityMismatch) await WebSocketService().connect();
       await ref.read(conversationsProvider.notifier).refresh();
       await ref.read(groupListProvider.notifier).refresh();
       _logger.i('前台恢复后已完成会话/群组同步');
@@ -621,6 +623,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
+  /// 身份已在其他设备上重置：首页只读，点提示条去说明页处理。
+  Widget _buildIdentityMismatchBanner(ThemeData theme, AppText text) {
+    final colors = theme.colorScheme;
+    return Material(
+      color: colors.errorContainer,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const IdentityMismatchScreen()),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                Icon(Icons.gpp_maybe_outlined,
+                    size: 20, color: colors.onErrorContainer),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    text.t('identity_mismatch_banner'),
+                    style: TextStyle(color: colors.onErrorContainer),
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: colors.onErrorContainer),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 监听会话列表变化，更新底栏未读徽章
@@ -703,9 +738,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     return Scaffold(
       extendBody: true,
-      body: IndexedStack(
-        index: _currentIndex,
-        children: _pages,
+      body: ValueListenableBuilder<bool>(
+        valueListenable: _signalService.identityMismatchNotifier,
+        builder: (context, mismatch, _) => Column(
+          children: [
+            if (mismatch) _buildIdentityMismatchBanner(theme, text),
+            // 有无提示条时下面的结构不变，各标签页的状态才不会丢
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: mismatch,
+                child: IndexedStack(
+                  index: _currentIndex,
+                  children: _pages,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
       // 声呐底栏自己处理底部安全区（贴近 Home 指示条，参照 Telegram），不再套 SafeArea。
       bottomNavigationBar: sonar

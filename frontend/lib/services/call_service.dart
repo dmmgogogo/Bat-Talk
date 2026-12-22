@@ -8,6 +8,7 @@ import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
 import 'call_diagnostics_service.dart';
+import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 
 /// 通话状态
@@ -211,6 +212,8 @@ class CallService {
       _logger.w('当前正在通话中');
       return;
     }
+    // 通话信令不走加密入口，身份钥只读时要在这里单独拦
+    SignalProtocolService().ensureIdentityWritable();
 
     final callId = _newCallId();
     try {

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show MaterialPageRoute;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -17,6 +18,7 @@ import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 import '../main.dart' show navigatorKey;
+import '../ui/screens/auth/identity_mismatch_screen.dart';
 import '../ui/screens/call/incoming_call_overlay.dart';
 
 class AuthService {
@@ -30,6 +32,30 @@ class AuthService {
   factory AuthService() => _instance;
   AuthService._internal() {
     _subscribeTokenRefresh();
+    // 用 onConnected 而不是 onReconnected：离线冷启动时没比对就放行了，
+    // 之后第一次连上不算重连，但必须补查
+    WebSocketService().onConnected.listen((_) => _recheckIdentityKey());
+  }
+
+  /// WebSocket 连上后比对身份钥指纹，发现在其他设备上重置过就打开说明页。
+  Future<void> _recheckIdentityKey() async {
+    if (!isLoggedIn() || _signalService.currentUserId != getCurrentUserId()) {
+      return;
+    }
+    final knownMismatch = _signalService.identityMismatch;
+    try {
+      final gate = await IdentityKeyGate().onConnected(
+        onBackgroundError: (e) => _logger.w('核对身份公钥失败: $e'),
+      );
+      if (gate != KeyGateResult.identityMismatch || knownMismatch) return;
+      // 通话中不盖住通话页；首页的提示条仍会显示
+      if (CallService().state != CallState.idle) return;
+      navigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (_) => const IdentityMismatchScreen()),
+      );
+    } catch (e) {
+      _logger.w('核对身份公钥中止: $e');
+    }
   }
 
   StreamSubscription<PushRegistration>? _tokenRefreshSub;
@@ -278,11 +304,11 @@ class AuthService {
 
   /// 登录/注册成功后：初始化加密服务，过登录闸门（ADR 0002）。
   ///
-  /// 返回 [KeyGateResult.ready]：本机已有钥（注册时已生成），调用方再调
+  /// 返回 [KeyGateResult.ready]：本机的钥可用（注册时已生成），调用方再调
   /// [startPostLoginNetworkServices] 并进首页。
-  /// 返回 [KeyGateResult.needsMigrationPrompt]：进询问页，此时不启动 WS、不注册设备。
+  /// 其他结果：进 keyGateScreen 给出的页面，此时不启动 WS、不注册设备。
   ///
-  /// 不要在别处直接调 initializeKeys(allowGenerate: true)：换机用户迁移前生成新钥，
+  /// 不要在别处直接调 generateIdentityKey：换机用户迁移前生成新钥，
   /// 旧手机的群和单聊历史就再也迁不过来。
   Future<KeyGateResult> prepareIdentityKeyAfterAuth(
     int userId, {
@@ -294,7 +320,7 @@ class AuthService {
     );
     return IdentityKeyGate().afterAuth(
       isRegistration: isRegistration,
-      onBackgroundUploadError: (e) => _logger.w('重传身份公钥失败: $e'),
+      onBackgroundError: (e) => _logger.w('核对或上传身份公钥失败: $e'),
     );
   }
 
@@ -330,6 +356,7 @@ class AuthService {
   ///
   /// [deactivateDevice] 为 false 时不停用设备：迁移询问页上登出用。这台手机还没
   /// 注册过设备，后端按 (user_id, device_type) 定位，停用的会是旧手机那一行。
+  /// 身份钥只读时（账号已在另一台设备上使用）同理，不管传什么都不停用。
   Future<void> logout({
     bool notifyServer = true,
     bool deactivateDevice = true,
@@ -364,6 +391,7 @@ class AuthService {
         // 于是在 web 上登出会把用户真实 Android 手机那一行的 push_token 抹掉，
         // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
         if (deactivateDevice &&
+            !_signalService.identityReadOnly &&
             !kIsWeb &&
             (Platform.isIOS || Platform.isAndroid)) {
           try {

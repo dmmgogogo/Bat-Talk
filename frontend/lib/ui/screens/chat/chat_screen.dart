@@ -1595,6 +1595,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _startVoiceCall() async {
+    try {
+      _signalService.ensureIdentityWritable();
+    } on IdentityReadOnlyException catch (e) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(

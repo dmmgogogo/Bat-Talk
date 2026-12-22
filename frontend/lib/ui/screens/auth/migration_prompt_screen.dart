@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../providers/auth_provider.dart';
-import '../../../services/auth_service.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
-import '../../../utils/dialogs.dart';
+import '../../../services/key_migration/migration_flow.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../migration/import_migration_screen.dart';
+import 'key_gate_screen.dart';
+import 'reset_identity_screen.dart';
 
 /// 登录后本机没有身份钥时的询问页（ADR 0002）：要不要从旧手机迁移。
 ///
-/// 停在这一页期间不生成、不上传身份钥，也不启动 WS。只有选「不迁移」才生成新钥。
-/// 不能返回（唯一出口是「不迁移」、迁移或退出登录）。
+/// 停在这一页期间不生成、不上传身份钥，也不启动 WS。只有选「重置身份」才生成新钥。
+/// 不能返回（唯一出口是「重置身份」、迁移或退出登录）。
 class MigrationPromptScreen extends ConsumerStatefulWidget {
   const MigrationPromptScreen({super.key});
 
@@ -27,32 +27,28 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
-  Future<void> _decline() async {
+  /// 重置身份：服务器上有钥时去确认页输密码；没有钥（或归档钥就是服务器当前的钥）
+  /// 不算重置，处理完直接进首页。
+  Future<void> _reset() async {
     final text = _text;
-    final confirmed = await showConfirmDialog(
-      context,
-      text.t('migration_prompt_decline_confirm_title'),
-      text.t('migration_prompt_decline_confirm_body'),
-      confirmText: text.t('confirm'),
-      cancelText: text.t('cancel'),
-    );
-    if (confirmed != true || !mounted) return;
-
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
     try {
-      await IdentityKeyGate().declineMigration();
-      // 钥已在本机：现在才启动 WS、通话、设备注册；冷启动停在这页时跳过的
-      // 「是否已设密码」缓存刷新也补上（失败静默）
-      AuthService().startPostLoginNetworkServices();
-      AuthService().refreshHasPassword().catchError((Object _) => true);
+      final result = await IdentityKeyGate().beginReset();
       if (!mounted) return;
-      Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
-    } catch (_) {
+      if (result == KeyGateResult.needsResetPassword) {
+        // 压在询问页上面，返回时仍能选迁移
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const ResetIdentityScreen()),
+        );
+      } else {
+        leaveKeyGate(context, result);
+      }
+    } catch (e) {
       if (mounted) {
-        setState(() => _errorMessage = text.t('migration_prompt_failed'));
+        setState(() => _errorMessage = text.t(resetIdentityErrorTextKey(e)));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -64,24 +60,6 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const ImportMigrationScreen()),
     );
-  }
-
-  Future<void> _logout() async {
-    final text = _text;
-    final confirmed = await showConfirmDialog(
-      context,
-      text.t('logout_title'),
-      text.t('logout_confirm'),
-      confirmText: text.t('confirm'),
-      cancelText: text.t('cancel'),
-    );
-    if (confirmed != true || !mounted) return;
-
-    // 这台手机还没注册设备：不停用设备，否则停掉的是旧手机那一行
-    await AuthService().logout(deactivateDevice: false);
-    if (!mounted) return;
-    ref.read(currentUserProvider.notifier).state = null;
-    Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
   }
 
   @override
@@ -97,7 +75,8 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
           automaticallyImplyLeading: false,
           actions: [
             TextButton(
-              onPressed: _isLoading ? null : _logout,
+              onPressed:
+                  _isLoading ? null : () => logoutFromKeyGate(context, ref),
               child: Text(text.t('logout')),
             ),
           ],
@@ -132,18 +111,7 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                       ),
                       if (_errorMessage != null) ...[
                         const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.errorContainer,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            _errorMessage!,
-                            style: TextStyle(
-                                color: theme.colorScheme.onErrorContainer),
-                          ),
-                        ),
+                        KeyGateErrorBox(_errorMessage!),
                       ],
                       const SizedBox(height: 24),
                       ElevatedButton(
@@ -155,7 +123,7 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(
-                        onPressed: _isLoading ? null : _decline,
+                        onPressed: _isLoading ? null : _reset,
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
                         ),
@@ -166,7 +134,7 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : Text(text.t('migration_prompt_decline')),
+                            : Text(text.t('migration_prompt_reset')),
                       ),
                     ],
                   ),

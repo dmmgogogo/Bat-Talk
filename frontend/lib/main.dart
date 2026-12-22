@@ -10,7 +10,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'ui/screens/auth/login_screen.dart';
-import 'ui/screens/auth/migration_prompt_screen.dart';
+import 'ui/screens/auth/key_gate_screen.dart';
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/i18n/app_text.dart';
@@ -412,7 +412,7 @@ class AuthCheck extends StatefulWidget {
 
 class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
-  bool _needsMigrationPrompt = false;
+  KeyGateResult _keyGate = KeyGateResult.ready;
   bool _forceUpgrade = false;
   bool _shouldPromptUpgrade = false;
   bool _upgradePromptShown = false;
@@ -453,17 +453,24 @@ class _AuthCheckState extends State<AuthCheck> {
       await signalService.initialize(
           userId: userId, deviceId: AppConfig.defaultDeviceId);
 
-      // 登录闸门（ADR 0002）：本机有钥直接进首页、不上传；本机无钥（换机、重装、
-      // 上次停在询问页时被杀）回询问页，不在这里生成新钥
-      final gate = await IdentityKeyGate().onColdStart(
-        onBackgroundUploadError: (e) => logger.w('重传身份公钥失败: $e'),
-      );
-      _needsMigrationPrompt = gate == KeyGateResult.needsMigrationPrompt;
-      logger.i(_needsMigrationPrompt
-          ? '本机无身份钥 (user=$userId)，进入迁移询问页'
-          : '加密服务初始化成功（密钥对已存在, user=$userId）');
+      // 登录闸门（ADR 0002）：本机有钥时与服务器比对指纹（限时，查不到就放行，
+      // 连上 WS 后再查）；本机无钥（换机、重装、上次停在询问页时被杀）回询问页，
+      // 不在这里生成新钥
+      try {
+        _keyGate = await IdentityKeyGate().onColdStart(
+          onBackgroundError: (e) => logger.w('核对或上传身份公钥失败: $e'),
+        );
+      } catch (e) {
+        // 不能卡在启动页。比对时发现 token 已失效（如重置成功但响应丢失）也走到这里：
+        // 拦截器已清掉登录态并打开登录页
+        logger.w('登录闸门中止: $e');
+        _keyGate = IdentityKeyGate().localResult();
+      }
+      logger.i('加密服务初始化完成: user=$userId, gate=${_keyGate.name}');
     }
-    final bool keyReady = isLoggedIn && !_needsMigrationPrompt;
+    final bool keyReady = isLoggedIn &&
+        _keyGate == KeyGateResult.ready &&
+        AuthService().isLoggedIn();
 
     // 保证启动动画有最短展示时长（但首次密钥生成已经很慢，只在快速路径时补齐）
     final elapsed = DateTime.now().difference(startedAt);
@@ -471,6 +478,9 @@ class _AuthCheckState extends State<AuthCheck> {
     if (elapsed < minSplash) {
       await Future.delayed(minSplash - elapsed);
     }
+
+    // 比对指纹时 token 失效会直接跳到登录页，本页已不在
+    if (!mounted) return;
 
     // 先让 UI 渲染出来
     setState(() {
@@ -492,7 +502,7 @@ class _AuthCheckState extends State<AuthCheck> {
     }
 
     // ── 阶段2：延迟初始化（UI 已显示，后台完成网络连接） ──
-    // 停在迁移询问页时不连 WS，选完「不迁移」由询问页启动
+    // 停在询问页、说明页、重置页时不连 WS，处理完由对应页面启动
     if (keyReady) {
       // 使用 addPostFrameCallback 确保首帧已渲染
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -570,10 +580,9 @@ class _AuthCheckState extends State<AuthCheck> {
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
 
-    // 如果有 token，进入主页（本机无身份钥时先进迁移询问页），否则进入登录页
+    // 如果有 token，进入主页（身份钥要先处理时进对应页面），否则进入登录页
     if (token != null && token.isNotEmpty) {
-      if (_needsMigrationPrompt) return const MigrationPromptScreen();
-      return const HomeScreen();
+      return keyGateScreen(_keyGate) ?? const HomeScreen();
     } else {
       return const LoginScreen();
     }

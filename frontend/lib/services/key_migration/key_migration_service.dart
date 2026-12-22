@@ -4,7 +4,7 @@
 /// - 导出逐群校验，不合规的群跳过，不让整次出码失败；先带自己是群主的群，再按最近活跃。
 /// - 导入只在两条同时成立时写盘：①载荷指纹 = 服务器当前指纹；②本机无钥，或本机指纹 = 载荷指纹。
 /// - 导入不上传公钥（载荷指纹本来就等于服务器指纹）。
-/// - 写入与 [SignalProtocolService.initializeKeys] 共用同一把写入锁。
+/// - 写入与 [SignalProtocolService.generateIdentityKey] 共用同一把写入锁。
 library;
 
 import 'dart:convert';
@@ -688,7 +688,6 @@ class KeyMigrationService {
   ///
   /// 字段缺失（后端没部署新版本）或类型不对时抛 [FormatException]，
   /// 不能当成「服务器没有钥」，否则会误报指纹不符。
-  @visibleForTesting
   static String? parseServerFingerprint(Map<String, dynamic> status) {
     if (!status.containsKey('identity_key_fingerprint')) {
       throw const FormatException('keys/status 缺少 identity_key_fingerprint');
