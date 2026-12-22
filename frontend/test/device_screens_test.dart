@@ -330,7 +330,7 @@ void main() {
       expect(find.text('此设备'), findsOneWidget);
       expect(find.text('B机'), findsOneWidget);
       expect(find.text('待授权'), findsOneWidget, reason: '旧版设备不标待授权');
-      expect(find.text('下线'), findsOneWidget, reason: '本机和旧版不能下线');
+      expect(find.text('移除'), findsOneWidget, reason: '本机和旧版不能移除');
       expect(find.text('在线'), findsOneWidget);
       expect(find.textContaining('最后活跃：2026-12-22'), findsOneWidget,
           reason: '在线的不显示过时的时间');
@@ -354,7 +354,7 @@ void main() {
       expect(find.text('iOS 26.1'), findsNWidgets(3));
       expect(find.text('Mac'), findsOneWidget);
       expect(find.text('在线'), findsNWidgets(2));
-      await tester.tap(find.text('下线').first);
+      await tester.tap(find.text('移除').first);
       await tester.pumpAndSettle();
       expect(
           find.descendant(
@@ -382,7 +382,7 @@ void main() {
     testWidgets('下线要确认；取消不发请求；失败有提示', (tester) async {
       final api = _FakeListApi([_device('a', current: true), _device('b')]);
       await show(tester, DeviceListScreen(api: api));
-      await tap(tester, '下线');
+      await tap(tester, '移除');
       await tester.pumpAndSettle();
       expect(find.textContaining('它已经保存的密钥和聊天记录无法远程清除。'),
           findsOneWidget);
@@ -391,9 +391,9 @@ void main() {
       expect(api.removed, isEmpty);
 
       api.fail = true;
-      await tap(tester, '下线');
+      await tap(tester, '移除');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, '下线'));
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
       await tester.pumpAndSettle();
       expect(shown('下线失败，请重试'), isTrue);
       expect(shown('加载设备列表失败，请重试'), isTrue);
@@ -401,12 +401,12 @@ void main() {
       await tap(tester, '重试');
       await tester.pumpAndSettle(const Duration(seconds: 1));
 
-      await tap(tester, '下线');
+      await tap(tester, '移除');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, '下线'));
+      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
       await tester.pumpAndSettle();
       expect(api.removed, ['b']);
-      expect(find.text('下线'), findsNothing);
+      expect(find.text('移除'), findsNothing);
       expect(find.text('没有其他设备'), findsOneWidget);
     });
 
