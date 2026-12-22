@@ -30,6 +30,7 @@ type KeyController struct {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 401 {object} map[string]interface{} "未授权"
 // @Failure 2105 {object} map[string]interface{} "操作过于频繁"
+// @Failure 2201 {object} map[string]interface{} "token 已失效"
 // @Failure 2304 {object} map[string]interface{} "身份公钥与服务器当前的不一致"
 // @Failure 2305 {object} map[string]interface{} "客户端版本过低，需升级"
 // @Failure 2701 {object} map[string]interface{} "重置身份时账号未设置密码"
@@ -65,6 +66,7 @@ func (c *KeyController) UploadIdentityKey() {
 
 	result, err := key.UploadIdentityKey(key.UploadIdentityKeyParams{
 		UserID:               userID,
+		TokenVersion:         c.TokenVersion,
 		RegistrationID:       req.RegistrationID,
 		IdentityKey:          req.IdentityKey,
 		ExpectedFingerprint:  req.ExpectedFingerprint,
@@ -74,6 +76,10 @@ func (c *KeyController) UploadIdentityKey() {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, key.ErrTokenVersionStale):
+			// 与 BaseController.Prepare 校验失败时的响应一致，客户端走原有的重新登录流程
+			logs.Warn("[UploadIdentityKey] token 已失效: user=%d", userID)
+			c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		case errors.Is(err, key.ErrIdentityKeyConflict):
 			logs.Warn("[UploadIdentityKey] 身份公钥冲突: user=%d, reset=%v", userID, req.ResetIdentity)
 			c.Error(conf.IDENTITY_KEY_CONFLICT)

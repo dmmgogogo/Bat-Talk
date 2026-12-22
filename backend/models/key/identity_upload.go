@@ -24,13 +24,17 @@ var (
 	ErrIdentityKeyConflict = errors.New("身份公钥冲突")
 	// ErrClientUpgradeRequired 旧版客户端不允许再覆盖身份公钥
 	ErrClientUpgradeRequired = errors.New("客户端版本过低，不能覆盖身份公钥")
+	// ErrTokenVersionStale 请求所用 token 的版本已不是库里当前的版本
+	ErrTokenVersionStale = errors.New("token 已失效")
 	// ErrPasswordChanged 校验密码之后、提交重置之前，密码被改了（或调用方根本没校验密码）
 	ErrPasswordChanged = errors.New("登录密码已变更，需重新校验")
 )
 
 // UploadIdentityKeyParams 上传身份公钥的参数
 type UploadIdentityKeyParams struct {
-	UserID         int64
+	UserID int64
+	// TokenVersion 请求所用 token 的版本，持锁后与库里的比对
+	TokenVersion   int
 	RegistrationID int32
 	IdentityKey    string // Base64
 	// ExpectedFingerprint 客户端认为服务器当前的指纹。nil 表示没传（旧版客户端），空串表示认为没有钥。
@@ -87,6 +91,12 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 	).QueryRow(&tokenVersion, &passwordHash)
 	if err != nil {
 		return nil, err
+	}
+
+	// 入口处的 token 校验不够：等锁期间可能刚好有重置提交，token_version 缓存也可能被并发请求写回旧值。
+	// 不在这里复核，已作废的旧 token 仍能走旧版覆盖路径把公钥盖回去。
+	if p.TokenVersion != tokenVersion {
+		return nil, ErrTokenVersionStale
 	}
 
 	// 这里不加 FOR UPDATE：users 行锁已保证串行，再锁会在首次上传时产生间隙锁，

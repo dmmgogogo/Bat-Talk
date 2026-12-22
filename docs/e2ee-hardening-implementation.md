@@ -14,11 +14,11 @@
 
 - `expected_fingerprint`（字符串，可以缺省）：客户端认为服务器当前的指纹，没有钥时传空串。**缺省表示旧版客户端**，所以必须能区分「没传」和「传了空串」。
 - `reset_identity`（布尔）：用户明确选择重置身份。
-- `password`：`reset_identity=true` 时必填，校验当前登录密码，沿用登录的限流。没有设置密码的账号返回 `PASSWORD_NOT_SET`，先设密码。密码不得写进日志。
+- `password`：`reset_identity=true` 时必填，校验当前登录密码，沿用登录的限流。没有设置密码的账号返回 `PASSWORD_NOT_SET`，先设密码。密码不得写进日志。带 `reset_identity=true` 时一律先校验密码，再走下面的判断表，包括重传同一把公钥。
 
 服务端忽略请求里的设备号，身份密钥固定用 `default-device`；「当前钥」的定义与 `/keys/status` 一致。
 
-在一个事务里锁住该用户的行（锁 `users` 行，避免首次插入时没有行可锁），按顺序判断：
+在一个事务里锁住该用户的行（锁 `users` 行，避免首次插入时没有行可锁）。持锁后先比对请求 token 的版本与库里的 `token_version`，不一致就按 token 失效返回，所有分支都适用。然后按顺序判断：
 
 | 情况 | 结果 |
 |---|---|
@@ -157,3 +157,32 @@
 - 每一项安全检查都要有反例测试：去掉这项检查，测试必须失败。
 - 加密格式要有固定输入输出的测试向量。
 - 部署、抬高最低版本、打开开关都要先得到用户确认。
+
+## 部署前检查
+
+以下 SQL 只读，在线上库执行。第 1～4 项不为 0 时，先处理数据再上线。
+
+```sql
+-- 1. 设备号不是 default-device 的行数（新版只认 default-device）
+SELECT COUNT(*) AS non_default_device FROM identity_keys WHERE device_id <> 'default-device';
+
+-- 2. 停用的行数（新版只认在用的行）
+SELECT COUNT(*) AS inactive_rows FROM identity_keys WHERE is_active = 0;
+
+-- 3. 有多条在用公钥的用户数
+SELECT COUNT(*) AS users_with_multiple_active
+FROM (SELECT user_id FROM identity_keys WHERE is_active = 1 GROUP BY user_id HAVING COUNT(*) > 1) t;
+
+-- 4. 公钥不是 32 字节的行数（无法解码的也计入）
+SELECT COUNT(*) AS bad_key_length FROM identity_keys WHERE COALESCE(LENGTH(FROM_BASE64(identity_key)), 0) <> 32;
+
+-- 5. 唯一键：结果里有 user_id,device_id 就是有
+SELECT index_name, GROUP_CONCAT(column_name ORDER BY seq_in_index) AS key_columns
+FROM information_schema.statistics
+WHERE table_schema = DATABASE() AND table_name = 'identity_keys' AND non_unique = 0
+GROUP BY index_name;
+```
+
+- 第 5 项没有唯一键也可以上线，防重靠 `users` 行锁。有唯一键时，第 2 项必须为 0，否则只有停用行的用户首次上传会失败。
+- nginx 的 `client_max_body_size` 要略大于 50M（例如 52M），因为它把表单开销也算在内。
+- 后端必须先于客户端上线。旧后端会忽略 `expected_fingerprint` 和 `reset_identity`，直接覆盖公钥。

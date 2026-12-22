@@ -23,6 +23,8 @@ type BaseController struct {
 	UserId int64
 	// TokenDeviceID 当前 token 的 claims 里的设备号，重新签发 token 时沿用
 	TokenDeviceID string
+	// TokenVersion 当前 token 的 claims 里的 token_version，写入前需要持锁复核时用
+	TokenVersion int
 	// UserInfo *apiModel.User
 }
 
@@ -89,6 +91,7 @@ func (c *BaseController) Prepare() {
 	// 设置用户 ID
 	c.UserId = claims.UserID
 	c.TokenDeviceID = claims.DeviceID
+	c.TokenVersion = claims.TokenVersion
 	logs.Debug("[BaseController] 解析 Token 成功, UserID: %d", c.UserId)
 }
 

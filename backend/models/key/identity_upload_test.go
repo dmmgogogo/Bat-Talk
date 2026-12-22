@@ -173,7 +173,7 @@ func TestUploadIdentityKey_DecisionTable(t *testing.T) {
 			mustExec(t, o, `INSERT INTO signed_prekeys (user_id, device_id) VALUES (?, ?)`, uploadTestUserID, DefaultDeviceID)
 
 			res, err := UploadIdentityKey(UploadIdentityKeyParams{
-				UserID: uploadTestUserID, RegistrationID: 7, IdentityKey: tc.upload,
+				UserID: uploadTestUserID, TokenVersion: 5, RegistrationID: 7, IdentityKey: tc.upload,
 				ExpectedFingerprint: tc.expected, ResetIdentity: tc.reset,
 				VerifiedPasswordHash: tc.passHash, RejectOverwrite: tc.reject,
 			})
@@ -226,7 +226,7 @@ func TestUploadIdentityKey_ArchiveFailureRollsBack(t *testing.T) {
 			// 让 COUNT 正常、INSERT 失败
 			mustExec(t, o, `ALTER TABLE identity_key_history ADD CONSTRAINT ck_no_insert CHECK (user_id < 0)`)
 
-			params.UserID, params.IdentityKey = uploadTestUserID, testIdentityKeyB
+			params.UserID, params.TokenVersion, params.IdentityKey = uploadTestUserID, 5, testIdentityKeyB
 			if _, err := UploadIdentityKey(params); err == nil {
 				t.Fatal("归档失败时应返回错误")
 			}
@@ -243,7 +243,7 @@ func TestUploadIdentityKey_TokenVersionFailureRollsBack(t *testing.T) {
 	mustExec(t, o, `ALTER TABLE users ADD CONSTRAINT ck_tv CHECK (token_version <= 5)`)
 
 	_, err := UploadIdentityKey(UploadIdentityKeyParams{
-		UserID: uploadTestUserID, IdentityKey: testIdentityKeyB, ExpectedFingerprint: &fpA,
+		UserID: uploadTestUserID, TokenVersion: 5, IdentityKey: testIdentityKeyB, ExpectedFingerprint: &fpA,
 		ResetIdentity: true, VerifiedPasswordHash: uploadTestPassHash,
 	})
 	if err == nil {
@@ -263,8 +263,8 @@ func TestUploadIdentityKey_UserNotExist(t *testing.T) {
 }
 
 // runBlockedUploads 先由测试占住 users 行锁，让所有上传都停在锁上，再同时放行。
-// 这样竞争必然发生，不靠运气。
-func runBlockedUploads(t *testing.T, o orm.Ormer, params []UploadIdentityKeyParams) []error {
+// 这样竞争必然发生，不靠运气。beforeRelease 可为 nil，用于在放行前以持锁事务改数据。
+func runBlockedUploads(t *testing.T, o orm.Ormer, params []UploadIdentityKeyParams, beforeRelease func(tx orm.TxOrmer)) []error {
 	t.Helper()
 	holder, err := o.Begin()
 	if err != nil {
@@ -287,7 +287,10 @@ func runBlockedUploads(t *testing.T, o orm.Ormer, params []UploadIdentityKeyPara
 	if n := len(ch); n != 0 {
 		t.Errorf("users 行被锁住时不应有上传完成, 却完成了 %d 个", n)
 	}
-	if err := holder.Rollback(); err != nil {
+	if beforeRelease != nil {
+		beforeRelease(holder)
+	}
+	if err := holder.Commit(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -303,21 +306,22 @@ func runBlockedUploads(t *testing.T, o orm.Ormer, params []UploadIdentityKeyPara
 	return errs
 }
 
-func assertOneWinner(t *testing.T, errs []error) {
+// assertOneWinner 恰好一个成功，其余都是 wantLoser
+func assertOneWinner(t *testing.T, errs []error, wantLoser error) {
 	t.Helper()
-	success, conflict := 0, 0
+	success, rejected := 0, 0
 	for _, err := range errs {
 		switch {
 		case err == nil:
 			success++
-		case errors.Is(err, ErrIdentityKeyConflict):
-			conflict++
+		case errors.Is(err, wantLoser):
+			rejected++
 		default:
-			t.Errorf("只应成功或冲突, got %v", err)
+			t.Errorf("只应成功或 %v, got %v", wantLoser, err)
 		}
 	}
-	if success != 1 || conflict != len(errs)-1 {
-		t.Fatalf("应恰好 1 个成功、其余冲突, got 成功=%d 冲突=%d", success, conflict)
+	if success != 1 || rejected != len(errs)-1 {
+		t.Fatalf("应恰好 1 个成功、其余被拒, got 成功=%d 被拒=%d", success, rejected)
 	}
 }
 
@@ -329,11 +333,12 @@ func TestUploadIdentityKey_ConcurrentReset(t *testing.T) {
 	var params []UploadIdentityKeyParams
 	for _, k := range []string{testIdentityKeyB, testIdentityKeyC} {
 		params = append(params, UploadIdentityKeyParams{
-			UserID: uploadTestUserID, IdentityKey: k, ExpectedFingerprint: &fpA,
+			UserID: uploadTestUserID, TokenVersion: 5, IdentityKey: k, ExpectedFingerprint: &fpA,
 			ResetIdentity: true, VerifiedPasswordHash: uploadTestPassHash,
 		})
 	}
-	assertOneWinner(t, runBlockedUploads(t, o, params))
+	// 先提交的重置作废了旧 token，另一个因此按 token 失效被拒
+	assertOneWinner(t, runBlockedUploads(t, o, params, nil), ErrTokenVersionStale)
 
 	current, err := getActiveIdentityKey(o, uploadTestUserID, DefaultDeviceID)
 	if err != nil {
@@ -349,13 +354,53 @@ func TestUploadIdentityKey_ConcurrentFirstUpload(t *testing.T) {
 	o := setupUploadTestDB(t)
 	var params []UploadIdentityKeyParams
 	for _, k := range []string{testIdentityKeyA, testIdentityKeyB, testIdentityKeyC} {
-		params = append(params, UploadIdentityKeyParams{UserID: uploadTestUserID, IdentityKey: k, ExpectedFingerprint: strPtr("")})
+		params = append(params, UploadIdentityKeyParams{UserID: uploadTestUserID, TokenVersion: 5, IdentityKey: k, ExpectedFingerprint: strPtr("")})
 	}
-	assertOneWinner(t, runBlockedUploads(t, o, params))
+	assertOneWinner(t, runBlockedUploads(t, o, params, nil), ErrIdentityKeyConflict)
 
 	current, err := getActiveIdentityKey(o, uploadTestUserID, DefaultDeviceID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertUploadState(t, o, current.IdentityKey, 0, 5)
+}
+
+// 旧 token 的请求已通过入口校验、正在等锁时重置提交：放行后必须失败，公钥不变。
+func TestUploadIdentityKey_ResetWhileWaitingForLock(t *testing.T) {
+	o := setupUploadTestDB(t)
+	seedIdentityKey(t, o, uploadTestUserID, DefaultDeviceID, testIdentityKeyA, ComputeKeyFingerprint(testIdentityKeyA), true)
+
+	legacy := UploadIdentityKeyParams{UserID: uploadTestUserID, TokenVersion: 5, IdentityKey: testIdentityKeyC}
+	errs := runBlockedUploads(t, o, []UploadIdentityKeyParams{legacy}, func(tx orm.TxOrmer) {
+		// 等价于一次重置：换钥并自增 token_version
+		if _, err := tx.Raw(`UPDATE identity_keys SET identity_key = ?, key_fingerprint = ? WHERE user_id = ?`,
+			testIdentityKeyB, ComputeKeyFingerprint(testIdentityKeyB), uploadTestUserID).Exec(); err != nil {
+			t.Error(err)
+		}
+		if _, err := tx.Raw(`UPDATE users SET token_version = 6 WHERE id = ?`, uploadTestUserID).Exec(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !errors.Is(errs[0], ErrTokenVersionStale) {
+		t.Fatalf("err got %v, want %v", errs[0], ErrTokenVersionStale)
+	}
+	_, _ = redis.RDB().Del(uploadTestCacheKey())
+	assertUploadState(t, o, testIdentityKeyB, 0, 6)
+}
+
+// token 版本复核对首次上传和相同公钥同样生效。
+func TestUploadIdentityKey_StaleTokenRejectedOnEveryBranch(t *testing.T) {
+	for name, current := range map[string]string{"首次上传": "", "相同公钥": testIdentityKeyA} {
+		t.Run(name, func(t *testing.T) {
+			o := setupUploadTestDB(t)
+			if current != "" {
+				seedIdentityKey(t, o, uploadTestUserID, DefaultDeviceID, current, ComputeKeyFingerprint(current), true)
+			}
+			_, err := UploadIdentityKey(UploadIdentityKeyParams{UserID: uploadTestUserID, TokenVersion: 4, IdentityKey: testIdentityKeyA})
+			if !errors.Is(err, ErrTokenVersionStale) {
+				t.Fatalf("err got %v, want %v", err, ErrTokenVersionStale)
+			}
+			assertUploadState(t, o, current, 0, 5)
+		})
+	}
 }

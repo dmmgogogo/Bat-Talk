@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"secure-chat/conf"
 	"secure-chat/models/key"
@@ -241,6 +242,38 @@ func TestUploadIdentityKeyAPI_ResetPasswordNotSet(t *testing.T) {
 		t.Fatalf("code got %d, want %d", r.Code, conf.PASSWORD_NOT_SET)
 	}
 	assertCurrentKey(t, o, keyA)
+}
+
+// 重置后 token_version 缓存被并发请求写回旧值：旧 token 能通过入口校验，但不能覆盖公钥。
+func TestUploadIdentityKeyAPI_StaleTokenVersionCache(t *testing.T) {
+	o, h := setupKeyAPITest(t)
+	keyA, keyB := testKeyBase64(1), testKeyBase64(2)
+	oldToken := newKeyTestToken(t, 0)
+	postIdentity(t, h, oldToken, `{"identity_key":"`+keyA+`"}`)
+	r := postIdentity(t, h, oldToken, `{"identity_key":"`+keyB+`","expected_fingerprint":"`+key.ComputeKeyFingerprint(keyA)+`","reset_identity":true,"password":"`+keyTestPassword+`"}`)
+	if r.Code != conf.SUCCESS {
+		t.Fatalf("重置应成功, got %d", r.Code)
+	}
+
+	if err := redis.RDB().Set("user:tv:990101", "0", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateTokenFully(oldToken); err != nil {
+		t.Fatalf("前提不成立：缓存为旧值时旧 token 应能通过入口校验, got %v", err)
+	}
+	r = postIdentity(t, h, oldToken, `{"identity_key":"`+testKeyBase64(3)+`"}`)
+	assertCurrentKey(t, o, keyB)
+	if r.Code != conf.TOKEN_INVALID {
+		t.Fatalf("code got %d, want %d", r.Code, conf.TOKEN_INVALID)
+	}
+
+	// 与入口校验失败的响应完全一致
+	if _, err := redis.RDB().Del("user:tv:990101"); err != nil {
+		t.Fatal(err)
+	}
+	if entry := postIdentity(t, h, oldToken, `{}`); entry.Code != r.Code || entry.Msg != r.Msg {
+		t.Fatalf("响应应与入口一致: %d %q, %d %q", entry.Code, entry.Msg, r.Code, r.Msg)
+	}
 }
 
 // 连续猜密码要被限流，限流后即使密码正确也不放行。
