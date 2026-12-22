@@ -17,6 +17,7 @@ import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/identity_record_sync_service.dart';
+import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
@@ -288,6 +289,10 @@ void main() {
 
   setUpAll(() async {
     Hive.init((await Directory.systemTemp.createTemp('sending')).path);
+    // 桌面没有主钥时不让打开 box。和 main.dart 一样，在打开任何 box 之前取
+    DesktopLayout.debugOverride = true;
+    await LocalStore.init();
+    DesktopLayout.debugOverride = null;
     keys = await openMemoryBox(AppConfig.keysBox);
     await openMemoryBox(AppConfig.sessionsBox);
     await (await openMemoryBox(AppConfig.settingsBox)).put('app_language', 'zh');
@@ -297,6 +302,7 @@ void main() {
     await openMemoryBox('chat_local_state');
     await openMemoryBox('sync_state');
   });
+  tearDownAll(LocalStore.debugReset);
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 20; i++) {
