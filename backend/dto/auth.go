@@ -43,35 +43,6 @@ type MathChallengeResp struct {
 	MathToken string `json:"math_token"` // 提交时与 answer 一起回传
 }
 
-// ============= 发送短信 =============
-
-// SendSMSReq 发送短信验证码请求
-type SendSMSReq struct {
-	PhoneNumber string `json:"phone_number" valid:"Required"`
-	CodeType    string `json:"code_type"` // register, login, reset_password
-}
-
-// SendSMSResp 发送短信验证码响应
-type SendSMSResp struct {
-	SMSID     int64  `json:"sms_id"`
-	ExpiresAt int64  `json:"expires_at"` // Unix 时间戳
-	Message   string `json:"message"`
-}
-
-// ============= 注册 =============
-
-// RegisterReq 用户注册请求（第一步：发送验证码）
-type RegisterReq struct {
-	PhoneNumber string `json:"phone_number" valid:"Required"`
-}
-
-// RegisterResp 用户注册响应
-type RegisterResp struct {
-	VerificationID int64  `json:"verification_id"`
-	ExpiresIn      int    `json:"expires_in"` // 秒
-	Message        string `json:"message"`
-}
-
 // ============= 验证短信 =============
 
 // VerifySMSReq 注册请求。旧版客户端还会带 answer、math_token，不解析、直接忽略。

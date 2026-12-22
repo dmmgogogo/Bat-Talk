@@ -14,22 +14,28 @@ import (
 // 阈值刻意宽松，避免蜂窝网络 NAT 下大量用户共用同一出口 IP、
 // 或群聊初始化连续拉取多人 prekey-bundle 时误伤正常用户。
 const (
-	// 登录 / 验证：优先按手机号限流
-	authPhoneMaxPerMin = 10
-	// 登录 / 验证：按 IP 的宽松兜底，两处使用：
-	//   1. 手机号取不到时的降级限流（allowAuthByPhone）
-	//   2. 登录端在"按手机号限流"之外再叠一层（allowAuthByIP）——手机号分桶换个号就是新桶，
-	//      拦不住"轮换伪造手机号"的请求，而登录路径里有 bcrypt（约 50ms CPU），
-	//      没有 IP 维度兜底就是个未鉴权的 CPU 放大器。
-	// 阈值取 60（每秒 1 次）：远低于打满 CPU 所需的量，又高于 NAT 出口下正常用户的登录频次。
+	// 校验密码的入口（登录、注册、重置身份、改密码）共用下面几组桶，判断顺序见 allowAuthAttempt。
+	//
+	// 同一来源对同一号码：防撞库。小时上限不能省：只限每分钟 10 次的话，一个来源 20 分钟
+	// 就能占满号码每小时的总桶，让号码主人登录不了。
+	authPhoneIPMaxPerMin  = 10
+	authPhoneIPMaxPerHour = 40
+	// 一个号码所有来源合计：防换着 IP 撞同一个号码。取单个来源上限的 3 倍和 5 倍，
+	// 至少 3 个来源才能占满一分钟、5 个来源才能占满一小时；一天最多试 4800 次密码。
+	authPhoneMaxPerMin  = 30
+	authPhoneMaxPerHour = 200
+	// 同一来源不分号码合计。换个号码就是新的号码桶，而登录要跑 bcrypt（约 50ms CPU），
+	// 没有这一层就是个未鉴权的 CPU 放大器。每秒 1 次，高于共用出口下正常用户的登录频次。
 	authIPMaxPerMin = 60
+	// 没有密码的老账号，同一来源每小时最多放行登录 5 次、首次设密码 5 次，两者分开计数。
+	// 这两步都不需要凭据，只能靠限流拖慢批量夺号。同一出口超过 5 个这样的老用户时要等下一小时。
+	passwordlessIPMaxPerHour = 5
 	// 注册：按 IP 限流，与登录分开计数，批量注册不会占掉同一出口的登录次数。
 	// 登录和注册不再要求口算题，防批量注册只靠这里：换个手机号就是新的手机号桶，拦不住。
-	// 多人共用一个出口（公司、学校、蜂窝网络）时一分钟 30 次、一小时 200 次够用；
-	// 每次提交都计数，包括用户名重复这类失败的。
-	registerIPMaxPerMin  = 30
-	registerIPMaxPerHour = 200
-	// 口算题：按手机号限流（NAT-safe，避免蜂窝网络同出口 IP 误伤，与 login/verify 一致）
+	// 每次提交都计数，包括用户名重复这类失败的。它也是探测「手机号是否已注册」的唯一上限，所以取得较低；
+	// 代价是多人共用一个出口（公司、学校、蜂窝网络）集中注册时，超过 30 次的要等下一小时。
+	registerIPMaxPerHour = 30
+	// 口算题：按「手机号+IP」限流，只按手机号的话别人能让旧版客户端取不到题、登录不了
 	mathChallengePhoneMaxPerMin = 30
 	// prekey-bundle：按调用者 userID 限流。群聊初始化会对每个"缺密钥成员"连续取 bundle，
 	// 群上限 500 人，阈值必须高于单次批量补发量，否则大群密钥分发被截断（成员收不到密钥）
@@ -39,31 +45,35 @@ const (
 )
 
 var (
-	authPhoneLimiter      = ratelimit.New(authPhoneMaxPerMin, rateLimitWindow)
-	authIPLimiter         = ratelimit.New(authIPMaxPerMin, rateLimitWindow)
-	registerIPLimiter     = ratelimit.New(registerIPMaxPerMin, rateLimitWindow)
-	registerIPHourLimiter = ratelimit.New(registerIPMaxPerHour, time.Hour)
-	mathChallengeLimiter  = ratelimit.New(mathChallengePhoneMaxPerMin, rateLimitWindow)
-	prekeyBundleLimiter   = ratelimit.New(prekeyBundleUserMaxPerMin, rateLimitWindow)
+	authIPLimiter            = ratelimit.New(authIPMaxPerMin, rateLimitWindow)
+	authPhoneIPLimiter       = ratelimit.New(authPhoneIPMaxPerMin, rateLimitWindow)
+	authPhoneIPHourLimiter   = ratelimit.New(authPhoneIPMaxPerHour, time.Hour)
+	authPhoneLimiter         = ratelimit.New(authPhoneMaxPerMin, rateLimitWindow)
+	authPhoneHourLimiter     = ratelimit.New(authPhoneMaxPerHour, time.Hour)
+	registerIPLimiter        = ratelimit.New(registerIPMaxPerHour, time.Hour)
+	passwordlessLoginLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
+	firstPasswordLimiter     = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
+	mathChallengeLimiter     = ratelimit.New(mathChallengePhoneMaxPerMin, rateLimitWindow)
+	prekeyBundleLimiter      = ratelimit.New(prekeyBundleUserMaxPerMin, rateLimitWindow)
 )
 
-// allowAuthByPhone 按手机号限流；手机号为空时退回按 IP 兜底。
+// allowAuthAttempt 校验密码前的限流，不通过就不能再去比对密码。
+// ⚠️ 顺序不能换：前一级拒绝的请求不计入后一级，否则一个来源被拒后继续发，仍会占满别人号码的总桶。
+// ⚠️ 登录要在查用户之前调用：只对存在的用户限流，限流本身就成了枚举手机号的途径。
+func allowAuthAttempt(phone, ip string) bool {
+	return authIPLimiter.Allow("auth:ip:"+ip) && allowAuthByPhone(phone, ip)
+}
+
+// allowRegister 注册的限流，来源另用一个桶，号码的桶与登录共用。
+func allowRegister(phone, ip string) bool {
+	return registerIPLimiter.Allow("register:ip:"+ip) && allowAuthByPhone(phone, ip)
+}
+
+// allowAuthByPhone 按号码限流，只由上面两个函数在来源通过之后调用。
 func allowAuthByPhone(phone, ip string) bool {
-	if phone != "" {
-		return authPhoneLimiter.Allow("auth:phone:" + phone)
-	}
-	return allowAuthByIP(ip)
-}
-
-// allowAuthByIP 按来源 IP 限流，与 allowAuthByPhone 共用同一个桶（同一 key 前缀）。
-// 用于给"按手机号分桶"补一层兜底：攻击者轮换伪造手机号即可绕开手机号桶。
-func allowAuthByIP(ip string) bool {
-	return authIPLimiter.Allow("auth:ip:" + ip)
-}
-
-// allowRegisterByIP 注册按来源 IP 限流，分钟和小时两个窗口都不能超。
-func allowRegisterByIP(ip string) bool {
-	return registerIPLimiter.Allow("register:ip:"+ip) && registerIPHourLimiter.Allow("register:ip:"+ip)
+	source := "auth:phone:" + phone + "|" + ip
+	return authPhoneIPLimiter.Allow(source) && authPhoneIPHourLimiter.Allow(source) &&
+		authPhoneLimiter.Allow("auth:phone:"+phone) && authPhoneHourLimiter.Allow("auth:phone:"+phone)
 }
 
 // rateLimitIP 限流用的来源 IP。

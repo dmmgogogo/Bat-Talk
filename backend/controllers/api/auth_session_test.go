@@ -42,7 +42,7 @@ func setupSessionTest(t *testing.T) (orm.Ormer, http.Handler) {
 	cfg.CopyRequestBody = true
 	h := web.NewControllerRegisterWithCfg(&cfg)
 	for path, m := range map[string]string{
-		"login": "post:Login", "verify-sms": "post:VerifySMS", "register": "post:Register", "math-challenge": "post:MathChallenge", "refresh-token": "post:RefreshToken",
+		"login": "post:Login", "verify-sms": "post:VerifySMS", "math-challenge": "post:MathChallenge", "refresh-token": "post:RefreshToken",
 		"logout": "post:Logout", "password": "post:SetPassword", "device-session": "post:DeviceSession",
 	} {
 		h.Add("/api/v1/auth/"+path, &AuthController{}, web.WithRouterMethods(&AuthController{}, m))
