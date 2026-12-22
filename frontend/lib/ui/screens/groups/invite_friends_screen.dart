@@ -244,7 +244,8 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
       }
 
       if (mounted) {
-        Navigator.pop(context); // 关闭 loading
+        // 等待框在根导航上，桌面上用页面自己的导航会关掉页面
+        Navigator.of(context, rootNavigator: true).pop();
         Navigator.pop(context); // 返回群聊
         showSnackBar(
           context,
@@ -259,7 +260,8 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context); // 关闭 loading
+        // 等待框在根导航上，桌面上用页面自己的导航会关掉页面
+        Navigator.of(context, rootNavigator: true).pop();
         showErrorDialog(context, _text.t('invite_failed'), sendErrorText(e, _text));
       }
     } finally {
