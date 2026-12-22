@@ -698,6 +698,14 @@ func SaveGroupEncryptedKey(groupID, userID, distributorUserID int64, encryptedKe
 	return nil
 }
 
+// DeleteMemberEncryptedKey 删除某成员在这个群的全部包裹，删掉后他重新出现在「缺密钥成员」里。没有行也返回 nil
+func DeleteMemberEncryptedKey(groupID, userID int64) error {
+	_, err := orm.NewOrm().Raw(
+		"DELETE FROM group_encrypted_keys WHERE group_id = ? AND user_id = ?", groupID, userID,
+	).Exec()
+	return err
+}
+
 // GetGroupEncryptedKey 获取某成员的加密群密钥（最新版本）
 func GetGroupEncryptedKey(groupID, userID int64) (*GroupEncryptedKey, error) {
 	o := orm.NewOrm()

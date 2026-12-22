@@ -147,6 +147,7 @@ func init() {
 			web.NSRouter("/distribute-key", &api.GroupController{}, "post:DistributeGroupKey"),
 			web.NSRouter("/fetch-key", &api.GroupController{}, "get:FetchGroupKey"),
 			web.NSRouter("/key-status", &api.GroupController{}, "get:GetGroupKeyStatus"),
+			web.NSRouter("/rerequest-key", &api.GroupController{}, "post:RerequestGroupKey"),
 			// 群组消息
 			web.NSRouter("/messages/send", &api.GroupController{}, "post:SendGroupMessage"),
 			web.NSRouter("/messages/list", &api.GroupController{}, "get:GetGroupMessages"),

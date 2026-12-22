@@ -15,6 +15,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/models/social"
 	syncevent "secure-chat/models/sync"
+	"secure-chat/services/ratelimit"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
 
@@ -167,6 +168,8 @@ func setupSyncTest(t *testing.T) *syncTestEnv {
 		{"/groups/messages/mark-all-read", g, "post:MarkAllGroupMessagesRead"},
 		{"/groups/distribute-key", g, "post:DistributeGroupKey"},
 		{"/groups/update-role", g, "post:UpdateMemberRole"},
+		{"/groups/rerequest-key", g, "post:RerequestGroupKey"},
+		{"/groups/key-status", g, "get:GetGroupKeyStatus"},
 		{"/sync/events", s, "get:GetEvents"},
 	} {
 		h.Add("/api/v1"+r.path, r.c, web.WithRouterMethods(r.c, r.m))
@@ -724,4 +727,86 @@ func TestMarkGroupMessageAsRead_MembersOnly(t *testing.T) {
 	}
 	// 通知在后台协程里发，要等它发完再结束，否则它会和测试缝的还原竞争
 	e.expectSelfSync(t, map[int64]selfSyncCall{syncBob: {syncBob, syncDevice, map[string]interface{}{"kind": "events"}}})
+}
+
+func TestRerequestGroupKey(t *testing.T) {
+	setup := func(t *testing.T) *syncTestEnv {
+		e := setupSyncTest(t)
+		original := rerequestKeyLimiter
+		rerequestKeyLimiter = ratelimit.New(rerequestKeyMaxPerHour, time.Hour)
+		t.Cleanup(func() { rerequestKeyLimiter = original })
+		for _, uid := range []int64{syncAlice, syncBob, syncCarol} {
+			sessionExec(t, e.o, `INSERT INTO group_encrypted_keys (group_id, user_id, encrypted_key, distributor_user_id, key_version, created_at) VALUES (?, ?, 'x', ?, 1, NOW())`, syncGroup, uid, syncAlice)
+		}
+		// Bob 在别的群的包裹不能被删
+		sessionExec(t, e.o, `INSERT INTO group_encrypted_keys (group_id, user_id, encrypted_key, distributor_user_id, key_version, created_at) VALUES (2, ?, 'x', ?, 1, NOW())`, syncBob, syncAlice)
+		return e
+	}
+	rows := func(t *testing.T, e *syncTestEnv) string {
+		return strings.ReplaceAll(e.dump(t, `SELECT CONCAT(group_id, ':', user_id) FROM group_encrypted_keys ORDER BY group_id, user_id`), "\n", " ")
+	}
+	const all = "1:990401 1:990402 1:990403 2:990402"
+	body := map[string]interface{}{"group_id": syncGroup}
+
+	t.Run("只删自己在这个群的，重新出现在缺密钥成员里", func(t *testing.T) {
+		e := setup(t)
+		for i := 0; i < 2; i++ { // 第二次已经没有行，也要成功
+			if r := e.call(t, syncBob, "POST", "/groups/rerequest-key", body); r.Code != conf.SUCCESS {
+				t.Fatalf("第 %d 次: code=%d", i+1, r.Code)
+			}
+		}
+		if got := rows(t, e); got != "1:990401 1:990403 2:990402" {
+			t.Fatalf("剩下的包裹: %s", got)
+		}
+		missing := e.get(t, syncAlice, "/groups/key-status?group_id=1").Data["members_without_key"]
+		if !reflect.DeepEqual(missing, []interface{}{float64(syncBob)}) {
+			t.Fatalf("缺密钥成员 got %v", missing)
+		}
+		// 确认后能重新分发
+		if r := e.distribute(t, syncAlice, 1, syncBob); r.Code != conf.SUCCESS || rows(t, e) != all {
+			t.Fatalf("重新分发: code=%d 包裹=%s", r.Code, rows(t, e))
+		}
+	})
+
+	t.Run("无权的调用不删任何行", func(t *testing.T) {
+		e := setup(t)
+		sessionExec(t, e.o, `DELETE FROM group_members WHERE user_id = ?`, syncCarol)
+		pending, err := utils.GenerateToken(utils.TokenParams{UserID: syncBob, DeviceID: syncDevice, State: utils.TokenStatePending})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, token string
+			body        map[string]interface{}
+			want        int64
+		}{
+			{"群主", e.token(t, syncAlice), body, conf.GROUP_KEY_FORBIDDEN},
+			{"非成员", e.token(t, syncCarol), body, conf.FORBIDDEN},
+			{"待授权 token", pending, body, conf.DEVICE_NOT_AUTHORIZED},
+			{"没有 group_id", e.token(t, syncBob), map[string]interface{}{}, conf.PARAMS_ERROR},
+		} {
+			if r := post(t, e.h, "/groups/rerequest-key", tc.token, tc.body); r.Code != tc.want {
+				t.Errorf("%s: code got %d, want %d", tc.name, r.Code, tc.want)
+			}
+		}
+		if got := rows(t, e); got != all {
+			t.Errorf("包裹被删了: %s", got)
+		}
+	})
+
+	t.Run("每个账号每小时 20 次", func(t *testing.T) {
+		e := setup(t)
+		for i := 1; i <= 21; i++ {
+			want := conf.SUCCESS
+			if i == 21 {
+				want = conf.SMS_SEND_TOO_FREQUENT
+			}
+			if r := e.call(t, syncBob, "POST", "/groups/rerequest-key", body); r.Code != want {
+				t.Fatalf("第 %d 次: code got %d, want %d", i, r.Code, want)
+			}
+		}
+		if r := e.call(t, syncCarol, "POST", "/groups/rerequest-key", body); r.Code != conf.SUCCESS {
+			t.Fatalf("别的账号不受影响: code=%d", r.Code)
+		}
+	})
 }

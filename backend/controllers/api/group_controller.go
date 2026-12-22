@@ -16,6 +16,7 @@ import (
 	"secure-chat/models/social"
 	syncevent "secure-chat/models/sync"
 	"secure-chat/services/push"
+	"secure-chat/services/ratelimit"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
 	"strings"
@@ -23,6 +24,11 @@ import (
 
 	"github.com/beego/beego/v2/core/logs"
 )
+
+// 重新申请群密钥：每个账号每小时的上限
+const rerequestKeyMaxPerHour = 20
+
+var rerequestKeyLimiter = ratelimit.New(rerequestKeyMaxPerHour, time.Hour)
 
 // GroupController 群组控制器
 type GroupController struct {
@@ -1703,6 +1709,56 @@ func (c *GroupController) FetchGroupKey() {
 		"encrypted_key":       record.EncryptedKey,
 		"distributor_user_id": record.DistributorUserID,
 		"key_version":         record.KeyVersion,
+	})
+}
+
+// RerequestGroupKey 重新申请群密钥：删掉自己在这个群的包裹，重新出现在「待确认成员」里，等有权限的人确认后再分发
+// @Title 重新申请群密钥
+// @Description 群密钥解不开时调用，没有包裹也返回成功
+// @Param body body dto.RerequestGroupKeyReq true "请求参数"
+// @Success 200 {object} map[string]interface{} "已重新申请"
+// @Failure 403 {object} map[string]interface{} "不是群成员"
+// @Failure 2105 {object} map[string]interface{} "操作过于频繁"
+// @Failure 2506 {object} map[string]interface{} "群主不能重新申请"
+// @router /api/v1/groups/rerequest-key [post]
+func (c *GroupController) RerequestGroupKey() {
+	var req dto.RerequestGroupKeyReq
+	if err := c.ParseJson(&req); err != nil || req.GroupID <= 0 {
+		c.Error(conf.PARAMS_ERROR, "参数解析失败")
+		return
+	}
+
+	userID := c.GetCurrentUserID()
+	if userID == 0 {
+		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	if !rerequestKeyLimiter.Allow(fmt.Sprintf("rerequestkey:%d", userID)) {
+		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
+		return
+	}
+
+	member, err := social.GetGroupMember(req.GroupID, userID)
+	if err != nil || member == nil || member.IsBanned {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
+		return
+	}
+	// 群主只认自包，别人给不了他密钥，删掉就再也拿不回来
+	if member.Role == social.RoleOwner {
+		c.Error(conf.GROUP_KEY_FORBIDDEN)
+		return
+	}
+
+	if err := social.DeleteMemberEncryptedKey(req.GroupID, userID); err != nil {
+		logs.Error("[GroupKey] 重新申请群密钥失败: group=%d, user=%d, err=%v", req.GroupID, userID, err)
+		c.Error(conf.SERVER_ERROR, "重新申请群密钥失败")
+		return
+	}
+
+	logs.Info("[GroupKey] 重新申请群密钥: group=%d, user=%d", req.GroupID, userID)
+	c.Success(map[string]interface{}{
+		"msg": "已重新申请",
 	})
 }
 

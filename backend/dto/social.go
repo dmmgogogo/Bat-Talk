@@ -155,6 +155,11 @@ type GroupKeyDistribution struct {
 	EncryptedKey string `json:"encrypted_key" valid:"Required"`
 }
 
+// RerequestGroupKeyReq 重新申请群密钥请求
+type RerequestGroupKeyReq struct {
+	GroupID int64 `json:"group_id" valid:"Required"`
+}
+
 // GroupKeyRejection 没有保存的包裹
 type GroupKeyRejection struct {
 	UserID int64 `json:"user_id"`
