@@ -185,6 +185,28 @@ void main() {
     ws.disconnect(); // 取消真实重连定时器
   });
 
+  test('握手返回 401 时交出被拒的 token，其他失败不交', () async {
+    final ws = WebSocketService();
+    final rejected = <String>[];
+    ws.onUnauthorized = rejected.add;
+    addTearDown(() => ws.onUnauthorized = null);
+    for (final error in <Object>[
+      'dial failed',
+      const WebSocketException('x'),
+      const WebSocketException('x', 503),
+    ]) {
+      ws.channelFactory = (_) => FakeWebSocketChannel(readyError: error);
+      await ws.connect();
+      expect(rejected, isEmpty, reason: '$error');
+    }
+
+    ws.channelFactory = (_) =>
+        FakeWebSocketChannel(readyError: const WebSocketException('x', 401));
+    await ws.connect();
+    expect(rejected, [Hive.box(AppConfig.userBox).get('token')]);
+    expect(ws.isConnected, isFalse);
+  });
+
   test('T2: ready 持续失败时无限重连、退避封顶 60s、超过 12 次不停止', () {
     FakeAsync().run((async) {
       final ws = WebSocketService();
