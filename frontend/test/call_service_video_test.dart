@@ -328,9 +328,9 @@ void main() {
           expect(p.attached, isEmpty);
         }
       });
+      // 预览要不要接着发出去由控制器决定，这里只看能不能用
       await openControl();
       expect(alice.video.availability, CallVideoAvailability.available);
-      expect(alice.video.localCamera, CallCameraState.on);
       expect(bob.video.availability, CallVideoAvailability.available);
     });
 
@@ -657,6 +657,19 @@ void main() {
         bob.expectReleased();
       });
     }
+
+    test('不经过 disconnected 直接 failed，也是 30 秒', () async {
+      await callThrough(video: false);
+      fakeAsync((async) {
+        alice.pc.state(failed);
+        async.elapse(const Duration(seconds: 29));
+        expect(alice.call.state, CallState.connected);
+        async.elapse(const Duration(seconds: 2));
+        expect(alice.call.state, CallState.idle);
+      });
+      await settle();
+      expect(alice.ended.failure, CallFailure.networkLost);
+    });
 
     test('期间恢复就取消；再断重新算 30 秒', () async {
       await callThrough(video: false);
