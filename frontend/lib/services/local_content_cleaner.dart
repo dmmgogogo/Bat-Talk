@@ -163,6 +163,9 @@ class LocalContentCleaner {
   @visibleForTesting
   static bool? debugIsIOS;
 
+  /// 删掉解密后落在临时目录里的全部图片、语音、附件。有删不掉的，删完其余的再抛异常。
+  static Future<void> deleteDecryptedFiles() => _deleteFiles(() => false);
+
   static Future<void> _deleteFiles(bool Function() stopped) async {
     Object? error;
     Future<void> delete(FileSystemEntity entity) async {

@@ -10,6 +10,7 @@ import '../../utils/attachment_payload.dart' show tryDecodeJsonObject;
 import '../../utils/debug_log_buffer.dart';
 import '../chat_local_state.dart';
 import '../device_identity.dart';
+import '../local_store.dart';
 import '../message_cache_service.dart';
 import '../message_id_ledger.dart';
 import '../signal_protocol_service.dart';
@@ -469,7 +470,7 @@ class SyncCoordinator {
       _CacheStore<GroupMessage>(
         (change) async {
           // 本机「清除历史记录」的锚点，见 GroupMessagesNotifier
-          final local = await Hive.openBox('chat_local_state');
+          final local = await LocalStore.openBox('chat_local_state');
           await MessageCacheService(account: account.prefix)
               .updateGroupMessages(groupId, (current) {
             final v =

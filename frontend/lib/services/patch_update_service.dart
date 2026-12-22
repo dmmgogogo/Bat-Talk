@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
-import 'package:hive/hive.dart';
 import 'package:shorebird_code_push/shorebird_code_push.dart';
+
+import 'local_store.dart';
 
 /// 读补丁状态的最小入口。抽成接口是为了让测试注入假实现——
 /// 真的 ShorebirdUpdater 只在 `shorebird release` 出的包里有引擎，
@@ -51,7 +52,7 @@ class HivePromptedPatchStore implements PromptedPatchStore {
   @override
   Future<int?> load() async {
     try {
-      final box = await Hive.openBox(_boxName);
+      final box = await LocalStore.openBox(_boxName);
       final raw = box.get(_key);
       if (raw is num) return raw.toInt();
       return int.tryParse('$raw');
@@ -65,7 +66,7 @@ class HivePromptedPatchStore implements PromptedPatchStore {
   @override
   Future<void> save(int patchNumber) async {
     try {
-      final box = await Hive.openBox(_boxName);
+      final box = await LocalStore.openBox(_boxName);
       await box.put(_key, patchNumber);
     } catch (e) {
       // 存不下最多下次重复弹一次，不值得打断用户。

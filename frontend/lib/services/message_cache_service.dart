@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../config/app_config.dart';
 import 'chat_local_state.dart';
+import 'local_store.dart';
 import 'signal_protocol_service.dart';
 
 /// 消息本地缓存服务（基于 Hive）
@@ -125,7 +126,7 @@ class MessageCacheService {
     if (Hive.isBoxOpen(name)) {
       return Hive.box(name);
     }
-    return await Hive.openBox(name);
+    return await LocalStore.openBox(name);
   }
 
   static List<Map<String, dynamic>> _decode(Box box) {

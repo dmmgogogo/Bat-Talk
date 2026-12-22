@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 
 import '../../../../models/sticker.dart';
 import '../../../../services/auth_service.dart';
+import '../../../../services/local_store.dart';
 import '../../../i18n/app_text.dart';
 
 /// 单聊 / 群聊共用的表情面板（参照 Telegram）：底部「Emoji / 贴纸」两个标签，
@@ -89,7 +90,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
 
   Future<void> _openBoxAndRestore(String suffix) async {
     try {
-      final box = await Hive.openBox(_boxName);
+      final box = await LocalStore.openBox(_boxName);
       if (mounted && !_touched) setState(() => _applyLocalState(box, suffix));
     } catch (e) {
       debugPrint('读取表情面板本机状态失败: $e');
@@ -127,7 +128,7 @@ class _ExpressionPanelState extends State<ExpressionPanel> {
     final suffix = _keySuffix;
     if (suffix == null) return;
     try {
-      final box = await Hive.openBox(_boxName);
+      final box = await LocalStore.openBox(_boxName);
       await box.put('${key}_$suffix', value);
     } catch (e) {
       debugPrint('保存表情面板本机状态失败: $e');
