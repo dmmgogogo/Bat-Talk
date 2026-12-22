@@ -12,7 +12,7 @@ class DeviceService {
   factory DeviceService() => _instance;
   DeviceService._internal();
 
-  /// 注册设备
+  /// 注册设备。服务器按 token 里的设备号定位；升级前的 token 按 [deviceType] 定位。
   Future<Map<String, dynamic>> registerDevice({
     required String deviceId,
     required String deviceType,
@@ -27,8 +27,7 @@ class DeviceService {
       };
       if (deviceName != null) payload['device_name'] = deviceName;
       if (pushProvider != null) payload['push_provider'] = pushProvider;
-      // 空 token 不下发字段：后端按 (user_id, device_type) 更新，
-      // 带空值会把库里已有的有效 token 覆盖掉
+      // 空 token 不下发字段：带空值会把库里已有的有效 token 覆盖掉
       if (pushToken != null && pushToken.isNotEmpty) {
         payload['push_token'] = pushToken;
       }
@@ -51,7 +50,7 @@ class DeviceService {
     }
   }
 
-  /// 更新推送 token（按 device_type 定位）
+  /// 更新推送 token，定位方式同 [registerDevice]
   Future<bool> updatePushToken({
     required String deviceType,
     String? pushProvider,
@@ -99,7 +98,8 @@ class DeviceService {
     }
   }
 
-  /// 停用设备（按 device_type 定位，ios / android）
+  /// 停用设备（按 device_type 定位，ios / android）。
+  /// 只给升级前的 token 用；带设备号的 token 登出时由服务器停用本机那一行。
   Future<bool> deactivateDevice(String deviceType) async {
     try {
       final response =

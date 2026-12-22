@@ -99,9 +99,8 @@ class AppConfig {
   static const String sessionsBox = 'sessions'; // 会话
 
   // Signal Protocol / 设备标识配置
-  // 固定 device ID：当前密钥协商协议不支持多设备（sender 无法得知 recipient 的 device_id），
-  // 使用随机 UUID 会导致 GetPreKeyBundle 查不到对方密钥。
-  // 未来实现多设备时需要先改造协议（服务端返回所有设备列表 + 逐设备加密）。
+  // 身份密钥相关接口固定用这个 device ID：同账号的设备共用一把身份钥。
+  // 升级前登录的 token 也是它。本机真正的设备号见 DeviceIdentity.installId。
   static const String defaultDeviceId = 'default-device';
   static const int preKeyCount = 100; // 每次上传的 PreKey 数量
   static const int preKeyRefillThreshold = 20; // 低于此数量时补充

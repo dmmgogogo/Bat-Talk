@@ -654,6 +654,88 @@ class AppText {
     'group_security_upgrade_notice': 'Members on older versions may expose the group key',
     'group_security_upgrade_body':
         'Older app versions share the group key automatically with anyone on the server list. Until every member has updated, treat the key as possibly exposed.',
+    // ---- 多设备（docs/multi-device-implementation.md）----
+    // 登录设备列表（2.3）。{time} 最后活跃时间
+    'md_list_title': 'Logged-in Devices',
+    'md_list_current': 'This device',
+    'md_list_pending': 'Pending authorization',
+    'md_list_online': 'Online',
+    'md_list_offline': 'Offline',
+    'md_list_last_seen': 'Last active: {time}',
+    'md_list_self_reported':
+        'Device names are reported by the devices themselves and are not verified.',
+    'md_list_unnamed': 'Unnamed device',
+    'md_list_legacy':
+        "Old version. It can't be logged out individually. Changing your password logs out all devices.",
+    'md_list_load_failed': "Couldn't load the device list. Please try again.",
+    // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
+    'md_remove_action': 'Log out',
+    'md_remove_title': 'Log out this device?',
+    'md_remove_body':
+        "This device will need to log in again. Keys and chat history already saved on it can't be erased remotely.",
+    'md_remove_done': 'Device logged out',
+    'md_remove_failed': "Couldn't log out the device. Please try again.",
+    'md_removed_notice': 'This device has been removed',
+    // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
+    'md_auth_entry': 'Authorize New Device',
+    'md_auth_warning_title': 'Before you authorize',
+    'md_auth_warning_body':
+        "Once authorized, the new device can read your messages permanently, and this can't be undone remotely. Don't scan a QR code someone else sent you.",
+    'md_auth_warning_continue': 'I understand, scan',
+    'md_auth_scan_hint': 'Scan the QR code shown on the new device',
+    'md_auth_scan_invalid': 'This is not a device authorization QR code.',
+    'md_auth_scan_other_account': 'This QR code belongs to another account.',
+    'md_auth_not_found':
+        'The QR code has expired. Get a new one on the new device.',
+    'md_auth_peer': 'The device calls itself: {name} ({type})',
+    'md_auth_confirm': 'Authorize',
+    'md_auth_gate_blocked':
+        "There is a problem with this device's encryption key. Resolve it before authorizing a new device.",
+    'md_auth_waiting': 'Waiting for the new device...',
+    'md_auth_code_hint': 'Enter these 6 digits on the new device',
+    'md_auth_done': 'The new device has imported your key',
+    'md_auth_unconfirmed':
+        "Couldn't confirm whether the new device finished importing",
+    'md_auth_failed': 'Authorization failed. Please try again.',
+    // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
+    'md_pair_title': 'Authorize with a logged-in device',
+    'md_pair_qr_hint':
+        'On a logged-in device, open Me → Logged-in Devices → Authorize New Device and scan this QR code.',
+    'md_pair_code_title': 'Enter pairing code',
+    'md_pair_code_hint': 'Enter the 6 digits shown on the logged-in device',
+    'md_pair_code_format': 'Enter 6 digits',
+    'md_pair_code_wrong':
+        'Wrong pairing code. This authorization has been cancelled. Please start again.',
+    'md_pair_decrypt_failed':
+        "The received data couldn't be decrypted. This authorization has been cancelled. Please start again.",
+    'md_pair_mismatch':
+        "The received key doesn't match your account and was not saved. Please start again.",
+    'md_pair_expired': 'This authorization has expired. Please start again.',
+    'md_pair_too_frequent': 'Too many attempts. Please try again later.',
+    'md_pair_need_password':
+        'Authorizing a new device requires a login password. Please set one first.',
+    'md_pair_failed': 'Something went wrong. Please try again.',
+    'md_pair_restart': 'Start again',
+    'md_pair_success': 'This device has been authorized',
+    // 验证设备页：有钥但 token 待授权，正在走挑战（6.7）
+    'md_verify_title': 'Verifying device',
+    'md_verify_body': 'Confirming that this device holds your encryption key.',
+    'md_verify_network_failed': 'Network error. The device was not verified.',
+    'md_verify_retry': 'Retry',
+    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键。{version} 最低版本号
+    'md_prompt_authorize': 'Authorize with a logged-in device',
+    'md_prompt_authorize_version':
+        'The logged-in device must be updated to {version} or later',
+    'md_prompt_scan_migration': "Scan the old phone's migration code",
+    // 重置身份确认里补充的后果（4.1）
+    'md_reset_owned_groups':
+        'You will no longer be able to read or send messages in groups you created.',
+    // 公钥记录同步（5.3、5.5）
+    'md_record_conflict': 'Your other device has recorded a different key',
+    'md_record_server_invalid':
+        'The verification data returned by the server is abnormal',
+    // 来电（7.4）
+    'md_call_answered_elsewhere': 'Answered on another device',
   };
 
   static const Map<String, String> _ja = {
@@ -1222,6 +1304,76 @@ class AppText {
     'group_security_upgrade_notice': '旧バージョンのメンバーから鍵が漏れる可能性があります',
     'group_security_upgrade_body':
         '旧バージョンはサーバーの名簿に従ってグループ鍵を自動で配布します。全員が更新するまでは、鍵が漏れている可能性があるとお考えください。',
+    // ---- 多设备（docs/multi-device-implementation.md）----
+    // 登录设备列表（2.3）。{time} 最后活跃时间
+    'md_list_title': 'ログイン中のデバイス',
+    'md_list_current': 'この端末',
+    'md_list_pending': '承認待ち',
+    'md_list_online': 'オンライン',
+    'md_list_offline': 'オフライン',
+    'md_list_last_seen': '最終アクティブ：{time}',
+    'md_list_self_reported': 'デバイス名は各デバイスの自己申告で、確認されていません',
+    'md_list_unnamed': '名称未設定のデバイス',
+    'md_list_legacy': '旧バージョンのため個別にログアウトできません。パスワードを変更するとすべてのデバイスをログアウトできます',
+    'md_list_load_failed': 'デバイス一覧を読み込めませんでした。もう一度お試しください',
+    // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
+    'md_remove_action': 'ログアウトさせる',
+    'md_remove_title': 'このデバイスをログアウトさせますか？',
+    'md_remove_body':
+        'ログアウト後、このデバイスは再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
+    'md_remove_done': 'デバイスをログアウトさせました',
+    'md_remove_failed': 'ログアウトできませんでした。もう一度お試しください',
+    'md_removed_notice': 'このデバイスは削除されました',
+    // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
+    'md_auth_entry': '新しいデバイスを承認',
+    'md_auth_warning_title': '承認する前に',
+    'md_auth_warning_body':
+        '承認すると、新しいデバイスはあなたのメッセージを永続的に読めるようになり、リモートで取り消すことはできません。他人から送られてきたQRコードをスキャンしないでください。',
+    'md_auth_warning_continue': '理解してスキャンする',
+    'md_auth_scan_hint': '新しいデバイスに表示されたQRコードをスキャンしてください',
+    'md_auth_scan_invalid': 'デバイス承認用のQRコードではありません',
+    'md_auth_scan_other_account': 'このQRコードは別のアカウントのものです',
+    'md_auth_not_found': 'QRコードの有効期限が切れました。新しいデバイスで再表示してください',
+    'md_auth_peer': '相手デバイスの自己申告：{name}（{type}）',
+    'md_auth_confirm': '承認',
+    'md_auth_gate_blocked': 'この端末の鍵の状態に問題があります。解決するまで新しいデバイスを承認できません',
+    'md_auth_waiting': '新しいデバイスの受信を待っています…',
+    'md_auth_code_hint': '新しいデバイスでこの6桁の数字を入力してください',
+    'md_auth_done': '新しいデバイスへの取り込みが完了しました',
+    'md_auth_unconfirmed': '新しいデバイスで取り込まれたか確認できませんでした',
+    'md_auth_failed': '承認に失敗しました。もう一度お試しください',
+    // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
+    'md_pair_title': 'ログイン済みのデバイスで承認',
+    'md_pair_qr_hint':
+        'ログイン済みのデバイスで「マイページ → ログイン中のデバイス → 新しいデバイスを承認」を開き、このQRコードをスキャンしてください',
+    'md_pair_code_title': 'ペアリングコードを入力',
+    'md_pair_code_hint': 'ログイン済みのデバイスに表示された6桁の数字を入力してください',
+    'md_pair_code_format': '6桁の数字を入力してください',
+    'md_pair_code_wrong': 'ペアリングコードが正しくありません。今回の承認は無効になりました。最初からやり直してください',
+    'md_pair_decrypt_failed': '受信したデータを復号できません。今回の承認は無効になりました。最初からやり直してください',
+    'md_pair_mismatch': '受信した鍵がアカウントと一致しないため、保存しませんでした。最初からやり直してください',
+    'md_pair_expired': '今回の承認は期限切れです。最初からやり直してください',
+    'md_pair_too_frequent': '操作が多すぎます。しばらくしてからお試しください',
+    'md_pair_need_password': '新しいデバイスの承認にはログインパスワードが必要です。先に設定してください',
+    'md_pair_failed': 'エラーが発生しました。もう一度お試しください',
+    'md_pair_restart': '最初からやり直す',
+    'md_pair_success': 'このデバイスは承認されました',
+    // 验证设备页：有钥但 token 待授权，正在走挑战（6.7）
+    'md_verify_title': 'デバイスを確認しています',
+    'md_verify_body': 'このデバイスがあなたの鍵を持っていることを確認しています',
+    'md_verify_network_failed': 'ネットワークエラーのため、確認が完了しませんでした',
+    'md_verify_retry': '再試行',
+    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键。{version} 最低版本号
+    'md_prompt_authorize': 'ログイン済みのデバイスで承認',
+    'md_prompt_authorize_version': 'ログイン済みのデバイスを {version} 以上に更新する必要があります',
+    'md_prompt_scan_migration': '以前のスマートフォンの移行コードをスキャン',
+    // 重置身份确认里补充的后果（4.1）
+    'md_reset_owned_groups': 'あなたが作成したグループでは、メッセージの閲覧も送信もできなくなります',
+    // 公钥记录同步（5.3、5.5）
+    'md_record_conflict': 'あなたの別のデバイスに異なる鍵が記録されています',
+    'md_record_server_invalid': 'サーバーから返された検証データに異常があります',
+    // 来电（7.4）
+    'md_call_answered_elsewhere': '別のデバイスで応答しました',
   };
 
   static const Map<String, String> _zh = {
@@ -1823,5 +1975,72 @@ class AppText {
     'group_security_roster_body': '这个群可以凭邀请码或群号自行加入。成员名单来自服务器，分发密钥前请确认对方是谁。',
     'group_security_upgrade_notice': '旧版本成员可能泄露群密钥',
     'group_security_upgrade_body': '旧版本会按服务器名单自动分发群密钥。在所有成员都升级之前，请把群密钥视为可能已经泄露。',
+    // ---- 多设备（docs/multi-device-implementation.md）----
+    // 登录设备列表（2.3）。{time} 最后活跃时间
+    'md_list_title': '登录设备',
+    'md_list_current': '本机',
+    'md_list_pending': '待授权',
+    'md_list_online': '在线',
+    'md_list_offline': '离线',
+    'md_list_last_seen': '最后活跃：{time}',
+    'md_list_self_reported': '设备名称由各设备自己上报，未经核实',
+    'md_list_unnamed': '未命名设备',
+    'md_list_legacy': '旧版本，无法单独下线。修改密码可以让全部设备下线',
+    'md_list_load_failed': '加载设备列表失败，请重试',
+    // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
+    'md_remove_action': '下线',
+    'md_remove_title': '下线这台设备？',
+    'md_remove_body': '下线后这台设备需要重新登录。它已经保存的密钥和聊天记录无法远程清除。',
+    'md_remove_done': '设备已下线',
+    'md_remove_failed': '下线失败，请重试',
+    'md_removed_notice': '这台设备已被移除',
+    // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
+    'md_auth_entry': '授权新设备',
+    'md_auth_warning_title': '授权前请确认',
+    'md_auth_warning_body': '授权后，这台新设备可以永久读取你的消息，无法远程收回。不要扫描别人发给你的二维码。',
+    'md_auth_warning_continue': '我知道了，开始扫码',
+    'md_auth_scan_hint': '扫描新设备上显示的二维码',
+    'md_auth_scan_invalid': '这不是授权新设备的二维码',
+    'md_auth_scan_other_account': '这个二维码属于另一个账号',
+    'md_auth_not_found': '二维码已失效，请在新设备上换一张',
+    'md_auth_peer': '对方设备自称：{name}（{type}）',
+    'md_auth_confirm': '授权',
+    'md_auth_gate_blocked': '本机的密钥状态异常，处理之前不能授权新设备',
+    'md_auth_waiting': '正在等待新设备接收…',
+    'md_auth_code_hint': '在新设备上输入这 6 位数字',
+    'md_auth_done': '新设备已导入',
+    'md_auth_unconfirmed': '未能确认新设备是否导入',
+    'md_auth_failed': '授权失败，请重试',
+    // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
+    'md_pair_title': '用已登录的设备授权',
+    'md_pair_qr_hint': '在已登录的设备上打开「我的 → 登录设备 → 授权新设备」，扫描这个二维码',
+    'md_pair_code_title': '输入配对码',
+    'md_pair_code_hint': '输入已登录的设备上显示的 6 位数字',
+    'md_pair_code_format': '请输入 6 位数字',
+    'md_pair_code_wrong': '配对码不正确，本次授权已作废，请重新开始',
+    'md_pair_decrypt_failed': '收到的数据无法解密，本次授权已作废，请重新开始',
+    'md_pair_mismatch': '收到的密钥与你的账号不符，没有写入本机，请重新开始',
+    'md_pair_expired': '本次授权已过期，请重新开始',
+    'md_pair_too_frequent': '操作过于频繁，请稍后再试',
+    'md_pair_need_password': '授权新设备需要登录密码，请先设置密码',
+    'md_pair_failed': '操作失败，请重试',
+    'md_pair_restart': '重新开始',
+    'md_pair_success': '这台设备已授权',
+    // 验证设备页：有钥但 token 待授权，正在走挑战（6.7）
+    'md_verify_title': '正在验证设备',
+    'md_verify_body': '正在确认这台设备持有你的密钥',
+    'md_verify_network_failed': '网络错误，没有完成验证',
+    'md_verify_retry': '重试',
+    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键。{version} 最低版本号
+    'md_prompt_authorize': '用已登录的设备授权',
+    'md_prompt_authorize_version': '已登录的设备需要升级到 {version} 以上',
+    'md_prompt_scan_migration': '扫旧手机的迁移码',
+    // 重置身份确认里补充的后果（4.1）
+    'md_reset_owned_groups': '你创建的群将无法再读写',
+    // 公钥记录同步（5.3、5.5）
+    'md_record_conflict': '你的另一台设备记录了不同的密钥',
+    'md_record_server_invalid': '服务器返回的验证数据异常',
+    // 来电（7.4）
+    'md_call_answered_elsewhere': '已在其他设备接听',
   };
 }

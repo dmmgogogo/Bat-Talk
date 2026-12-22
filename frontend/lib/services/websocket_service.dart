@@ -7,6 +7,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/app_config.dart';
+import 'device_identity.dart';
 
 /// WebSocket 消息类型（与后端一致）
 class WsMessageType {
@@ -32,6 +33,12 @@ class WsMessageType {
   static const String conversationCleared = 'conversation_cleared';
   static const String messageBlocked = 'message_blocked';
 
+  /// 同账号的其他设备有新数据，去拉一次。metadata 只有 kind 和 id，不带内容。
+  static const String selfSync = 'self_sync';
+
+  /// 本设备已被移除，服务器随后断开连接。由 AuthService 处理。
+  static const String deviceRemoved = 'device_removed';
+
   // WebRTC 通话信令
   static const String callOffer = 'call_offer';
   static const String callAnswer = 'call_answer';
@@ -41,7 +48,14 @@ class WsMessageType {
   static const String callRinging = 'call_ringing';
   static const String callBusy = 'call_busy';
   static const String callReject = 'call_reject';
+
+  /// 来电已在其他设备处理或已超时，metadata.reason 为 answered、rejected 或 timeout。
+  static const String callHandledElsewhere = 'call_handled_elsewhere';
 }
+
+/// 写日志用：握手失败的异常文本里带完整的连接地址，去掉其中的 token。
+String redactUrlToken(Object? value) =>
+    '$value'.replaceAll(RegExp(r'token=[^&\s#]+'), 'token=***');
 
 /// WebSocket 消息结构（与后端一致）
 class WsMessage {
@@ -144,6 +158,9 @@ class WebSocketService {
   WebSocketChannel Function(Uri uri) channelFactory =
       (uri) => WebSocketChannel.connect(uri);
 
+  /// 每次连接前先等它完成，由 AuthService 设置（给升级前的 token 换设备号）。
+  Future<void> Function()? beforeConnect;
+
   /// 最近分发过的消息推送，按插入顺序淘汰最旧的。只在一次连接内有效：
   /// 重连和切换账号都会经过 [connect]，在那里清空。
   final _seenPushes = <Object>{};
@@ -208,29 +225,39 @@ class WebSocketService {
     // 或新的 connect()，代次会变化，本次连接必须放弃，绝不能把已关掉的重连开关重新打开。
     final gen = ++_connectGen;
     try {
-      final box = Hive.box(AppConfig.userBox);
-      final cachedToken = box.get('token');
-      if (cachedToken == null || cachedToken.toString().isEmpty) {
+      final prepare = beforeConnect;
+      if (prepare != null) {
+        await prepare();
+        if (gen != _connectGen) {
+          _logger.i('WebSocket: 连接前的准备期间已被取消，放弃本次连接');
+          return;
+        }
+      }
+
+      String token = AuthSession.token;
+      if (token.isEmpty) {
         _logger.w('WebSocket: 未登录，跳过连接');
         return;
       }
-      String token = cachedToken.toString();
+      if (!AuthSession.isAuthorized) {
+        _logger.i('WebSocket: 设备待授权，跳过连接');
+        return;
+      }
 
       // WebSocket 不经过 ApiService 拦截器，连接前主动续期一次，避免过期 token 重连死循环。
-      final refreshed = await _refreshAccessTokenIfNeeded(token);
+      await _refreshAccessTokenIfNeeded(token);
       // 续期期间被 disconnect()/新 connect() 作废：此时尚未创建本次 channel，直接放弃。
       if (gen != _connectGen) {
         _logger.i('WebSocket: 续期期间连接已被取消，放弃本次连接');
         return;
       }
-      if (refreshed != null && refreshed.isNotEmpty) {
-        token = refreshed;
-      }
+      // 续期期间 token 可能被别处换掉（改密码），以保存的为准
+      token = AuthSession.token;
 
-      const deviceId = AppConfig.defaultDeviceId;
-      final url = '$_wsUrl?token=$token&device_id=$deviceId';
+      // 设备号由服务器从 token 里取。call=1 表示这台设备能接电话
+      final url = '$_wsUrl?token=$token&call=1';
 
-      _logger.i('WebSocket: 正在连接 $url');
+      _logger.i('WebSocket: 正在连接 $_wsUrl');
       _logger.i('当前环境: ${AppConfig.environmentName}');
       _logger.i('BaseURL: ${AppConfig.baseUrl}');
 
@@ -252,7 +279,7 @@ class WebSocketService {
       try {
         await channel.ready;
       } catch (e) {
-        _logger.e('WebSocket: 握手失败 - $url', error: e);
+        _logger.e('WebSocket: 握手失败 - $_wsUrl', error: redactUrlToken(e));
         _teardownChannel();
         _scheduleReconnect();
         return;
@@ -290,10 +317,11 @@ class WebSocketService {
 
       _logger.i('WebSocket: 连接成功');
     } catch (e) {
-      _logger.e('WebSocket: 连接失败', error: e);
+      _logger.e('WebSocket: 连接失败', error: redactUrlToken(e));
       _scheduleReconnect();
     } finally {
-      _connecting = false;
+      // 已被作废时，标志属于新一轮连接
+      if (gen == _connectGen) _connecting = false;
     }
   }
 
@@ -437,7 +465,7 @@ class WebSocketService {
   }
 
   void _onError(dynamic error) {
-    _logger.e('WebSocket: 连接错误', error: error);
+    _logger.e('WebSocket: 连接错误', error: redactUrlToken(error));
     // 握手阶段（尚未 isConnected）的 error/done 由 connect() 的 ready 分支统一处理，
     // 这里提前返回，避免与 ready-catch 双路径叠加导致一次失败把重连计数 +2。
     if (!_isConnected) return;
@@ -542,14 +570,14 @@ class WebSocketService {
     channelFactory = (uri) => WebSocketChannel.connect(uri);
   }
 
-  Future<String?> _refreshAccessTokenIfNeeded(String token) async {
-    if (!_isTokenExpiringSoon(token)) return null;
+  Future<void> _refreshAccessTokenIfNeeded(String token) async {
+    if (!_isTokenExpiringSoon(token)) return;
 
     final box = Hive.box(AppConfig.userBox);
     final refreshToken = box.get('refresh_token');
     if (refreshToken == null || refreshToken.toString().isEmpty) {
       _logger.w('WebSocket: access token 即将过期，但 refresh_token 缺失');
-      return null;
+      return;
     }
 
     try {
@@ -564,26 +592,26 @@ class WebSocketService {
         data: {'refresh_token': refreshToken},
       );
       if (resp.data is! Map || resp.data['code'] != 200) {
-        _logger.w('WebSocket: access token 续期失败: ${resp.data}');
-        return null;
+        _logger.w('WebSocket: access token 续期失败');
+        return;
       }
 
       final data = resp.data['data'];
       if (data is! Map || data['token'] == null) {
-        _logger.w('WebSocket: access token 续期响应异常: ${resp.data}');
-        return null;
+        _logger.w('WebSocket: access token 续期响应缺少 token');
+        return;
       }
 
-      final newToken = data['token'].toString();
-      await box.put('token', newToken);
-      if (data['expires_in'] != null) {
-        await box.put('expires_in', data['expires_in']);
-      }
-      _logger.i('WebSocket: access token 续期成功');
-      return newToken;
+      final saved = await AuthSession.saveRefreshed(
+        usedRefreshToken: refreshToken.toString(),
+        token: data['token'].toString(),
+        expiresIn: data['expires_in'],
+      );
+      _logger.i(saved
+          ? 'WebSocket: access token 续期成功'
+          : 'WebSocket: 续期期间登录态已更换，丢弃续期结果');
     } catch (e) {
       _logger.w('WebSocket: access token 续期异常: $e');
-      return null;
     }
   }
 

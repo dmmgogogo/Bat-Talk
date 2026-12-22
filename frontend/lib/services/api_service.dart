@@ -6,6 +6,7 @@ import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import '../main.dart'; // 导入全局导航键
 import '../ui/i18n/app_language_provider.dart';
+import 'device_identity.dart';
 import 'websocket_service.dart';
 
 /// 写日志用：返回去掉 token、refresh_token 的副本，不改动 [data]。
@@ -33,7 +34,13 @@ Object? redactTokens(Object? data) => switch (data) {
 ///   * 2201: TOKEN_INVALID (Token 无效)
 ///   * 2202: TOKEN_EXPIRED (Token 已过期)
 ///   * 2203: TOKEN_PARSE_ERROR (Token 解析失败)
+/// - 2204: DEVICE_NOT_AUTHORIZED（设备待授权）：不登出，回登录闸门
 class ApiService {
+  static const int _codeDeviceNotAuthorized = 2204;
+
+  /// 本机以为 token 是正式的、服务器却说待授权时调用，由 AuthService 设置，用来回登录闸门。
+  static void Function()? onDeviceNotAuthorized;
+
   late final Dio _dio;
   final Logger _logger = createLogger();
   static final ApiService _instance = ApiService._internal();
@@ -82,18 +89,27 @@ class ApiService {
         if (response.data is Map) {
           final data = response.data as Map;
           final code = data['code'];
+          if (code == _codeDeviceNotAuthorized) {
+            _handleDeviceNotAuthorized(response.requestOptions).then(
+              (retryResp) => retryResp != null
+                  ? handler.resolve(retryResp)
+                  : handler.next(response),
+              onError: (Object _) => handler.next(response),
+            );
+            return;
+          }
           if (_shouldAutoLogout(code)) {
             _logger.w('🚨 检测到需要登出的错误: code=$code');
             if (_isRefreshRequest(response.requestOptions) ||
                 (response.requestOptions.extra['authRetry'] == true)) {
-              _handleTokenInvalid();
+              _handleTokenInvalid(response.requestOptions);
               return handler.next(response);
             }
             _retryAfterRefresh(response.requestOptions).then((retryResp) {
               if (retryResp != null) {
                 handler.resolve(retryResp);
               } else {
-                _handleTokenInvalid();
+                _handleTokenInvalid(response.requestOptions);
                 handler.next(response);
               }
             });
@@ -118,7 +134,7 @@ class ApiService {
         if (shouldHandleByRefresh &&
             (_isRefreshRequest(error.requestOptions) ||
                 error.requestOptions.extra['authRetry'] == true)) {
-          _handleTokenInvalid();
+          _handleTokenInvalid(error.requestOptions);
           return handler.next(error);
         }
 
@@ -127,7 +143,7 @@ class ApiService {
             if (retryResp != null) {
               handler.resolve(retryResp);
             } else {
-              _handleTokenInvalid();
+              _handleTokenInvalid(error.requestOptions);
               handler.next(error);
             }
           });
@@ -139,7 +155,7 @@ class ApiService {
 
           if (_shouldAutoLogout(code)) {
             _logger.w('🚨 检测到需要登出的错误: code=$code');
-            _handleTokenInvalid();
+            _handleTokenInvalid(error.requestOptions);
           }
         }
 
@@ -228,6 +244,29 @@ class ApiService {
     return _requestWithToken(requestOptions, token.toString());
   }
 
+  /// 请求发出后 token 已换过（刚授权完）：用新 token 重试一次。否则记下待授权并回闸门。
+  ///
+  /// 已知待授权时什么都不做：闸门里的页面也会调到不允许的接口，每次都跳转会把用户
+  /// 从当前页面带走，闸门放行的还会来回循环。
+  Future<Response<dynamic>?> _handleDeviceNotAuthorized(
+      RequestOptions requestOptions) async {
+    if (requestOptions.extra['authRetry'] != true) {
+      final rotated = await _retryWithRotatedToken(requestOptions);
+      if (rotated != null) return rotated;
+    }
+    if (requestOptions.headers['Authorization'] !=
+            'Bearer ${AuthSession.token}' ||
+        !AuthSession.isAuthorized) {
+      return null;
+    }
+    _logger.w('服务器返回设备待授权，回登录闸门');
+    final saved = AuthSession.markPending();
+    WebSocketService().disconnect();
+    onDeviceNotAuthorized?.call();
+    await saved;
+    return null;
+  }
+
   Future<Response<dynamic>> _requestWithToken(
       RequestOptions requestOptions, String token) {
     final headers = Map<String, dynamic>.from(requestOptions.headers);
@@ -302,9 +341,14 @@ class ApiService {
         return false;
       }
 
-      await box.put('token', data['token']);
-      if (data['expires_in'] != null) {
-        await box.put('expires_in', data['expires_in']);
+      final saved = await AuthSession.saveRefreshed(
+        usedRefreshToken: refreshToken.toString(),
+        token: data['token'].toString(),
+        expiresIn: data['expires_in'],
+      );
+      if (!saved) {
+        _logger.i('续期期间登录态已更换，丢弃续期结果');
+        return AuthSession.token.isNotEmpty;
       }
       _logger.i('access token 续期成功');
       return true;
@@ -314,22 +358,49 @@ class ApiService {
     }
   }
 
+  /// 作废一对已经换下来的 token。
+  ///
+  /// 不能用 [post]：拦截器会把 Authorization 换成当前 token，作废掉的就是刚换上的那个，
+  /// 服务器还会把本机的设备行一起停掉。
+  Future<void> revokeTokens({
+    required String token,
+    required String refreshToken,
+  }) async {
+    final dio = Dio(BaseOptions(
+      baseUrl: AppConfig.apiUrl,
+      connectTimeout: AppConfig.connectTimeout,
+      receiveTimeout: AppConfig.receiveTimeout,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    ));
+    final resp =
+        await dio.post('/auth/logout', data: {'refresh_token': refreshToken});
+    if (resp.data is! Map || resp.data['code'] != 200) {
+      throw Exception('作废 token 失败');
+    }
+  }
+
   /// 处理 Token 失效（清除登录态并返回登录页）
   ///
   /// 只清除 token，不清除 keysBox / sessionsBox。
   /// 密钥按 userId 隔离存储，永不删除。
-  void _handleTokenInvalid() {
+  /// [requestOptions] 用的已经不是当前 token 时什么都不做：失效的是换下来的那个。
+  void _handleTokenInvalid(RequestOptions requestOptions) {
+    final used = requestOptions.headers['Authorization'];
+    if (used != null &&
+        AuthSession.token.isNotEmpty &&
+        used != 'Bearer ${AuthSession.token}') {
+      return;
+    }
     _logger.w('🚨 Token 失效，自动退出登录');
 
     // 断开 WebSocket
     WebSocketService().disconnect();
 
     // 只清除登录态
-    final box = Hive.box(AppConfig.userBox);
-    box.delete('token');
-    box.delete('refresh_token');
-    box.delete('expires_in');
-    box.delete('user_id');
+    AuthSession.clear();
 
     // 导航到登录页（移除所有路由栈）
     final context = navigatorKey.currentContext;

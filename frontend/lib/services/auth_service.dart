@@ -4,7 +4,13 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart' show MaterialPageRoute;
+import 'package:flutter/material.dart'
+    show
+        MaterialPageRoute,
+        ScaffoldMessenger,
+        SnackBar,
+        Text,
+        WidgetsBinding;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
@@ -12,13 +18,17 @@ import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
 import 'call_service.dart';
+import 'device_identity.dart';
 import 'device_service.dart';
 import 'key_migration/identity_key_gate.dart';
 import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 import '../main.dart' show navigatorKey;
+import '../ui/i18n/app_language_provider.dart';
+import '../ui/i18n/app_text.dart';
 import '../ui/screens/auth/identity_mismatch_screen.dart';
+import '../ui/screens/auth/key_gate_screen.dart';
 import '../ui/screens/call/incoming_call_overlay.dart';
 
 class AuthService {
@@ -34,8 +44,169 @@ class AuthService {
     _subscribeTokenRefresh();
     // 用 onConnected 而不是 onReconnected：离线冷启动时没比对就放行了，
     // 之后第一次连上不算重连，但必须补查
-    WebSocketService().onConnected.listen((_) => _recheckIdentityKey());
+    final ws = WebSocketService();
+    ws.onConnected.listen((_) => _recheckIdentityKey());
+    ws.messageStream.listen((msg) {
+      if (msg.type == WsMessageType.deviceRemoved) _onDeviceRemoved();
+    });
+    // 放在连接之前而不是各个启动入口：冷启动、回前台、点来电推送都会直接去连
+    ws.beforeConnect = ensureDeviceSession;
+    ApiService.onDeviceNotAuthorized = _returnToKeyGate;
   }
+
+  /// 本机被另一台设备移除：服务器已停用本机的设备行、作废 token，只清本地登录态。
+  Future<void> _onDeviceRemoved() async {
+    if (!isLoggedIn() || _loggingOut) return;
+    _logger.w('这台设备已被移除，退出登录');
+    // 通话页会随路由一起关掉，不挂断的话麦克风还开着
+    if (CallService().state != CallState.idle) CallService().hangup();
+    await logout(notifyServer: false);
+    final navigator = navigatorKey.currentState;
+    if (navigator == null || !navigator.mounted) return;
+    navigator.pushNamedAndRemoveUntil('/login', (route) => false);
+    // 等登录页建好再提示，此刻还没有 Scaffold 能显示
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!navigator.mounted) return;
+      final text = AppText(AppLanguageNotifier.currentLanguage());
+      ScaffoldMessenger.of(navigator.context).showSnackBar(SnackBar(
+        content: Text(text.t('md_removed_notice')),
+        duration: const Duration(seconds: 6),
+      ));
+    });
+  }
+
+  /// 服务器说这台设备待授权：重新过闸门，需要处理就换到对应页面。
+  /// 闸门放行时停在原地：没有页面可去，跳转只会再次收到同样的错误。
+  Future<void> _returnToKeyGate() async {
+    if (!isLoggedIn() || _signalService.currentUserId != getCurrentUserId()) {
+      return;
+    }
+    try {
+      final gate = await IdentityKeyGate().onConnected(
+        onBackgroundError: (e) => _logger.w('核对身份公钥失败: $e'),
+      );
+      final screen = keyGateScreen(gate);
+      if (screen == null) return;
+      navigatorKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => screen),
+        (route) => false,
+      );
+    } catch (e) {
+      _logger.w('重新过登录闸门中止: $e');
+    }
+  }
+
+  /// 换证和改密码都会换掉一对 token，逐个执行，免得后返回的盖掉先返回的。
+  Future<void> _tokenChange = Future.value();
+
+  Future<T> _changeTokens<T>(Future<T> Function() action) {
+    final previous = _tokenChange;
+    final done = Completer<void>();
+    _tokenChange = done.future;
+    return previous.then((_) => action()).whenComplete(done.complete);
+  }
+
+  /// 本次启动的换证，只试一次，失败等下次启动。
+  Future<void>? _deviceSession;
+
+  static const Duration _deviceSessionTimeout = Duration(seconds: 10);
+
+  @visibleForTesting
+  void debugResetDeviceSession() => _deviceSession = null;
+
+  /// 给升级前登录的 token（设备号是 default-device）换成带本机设备号的（规格 1.4）。
+  /// 不需要换时立即返回；失败不抛异常，继续用旧 token。
+  ///
+  /// 闸门放行之后才换：服务器会把这台设备记成已授权，而停在询问页的手机还没有钥。
+  Future<void> ensureDeviceSession() {
+    final started = _deviceSession;
+    if (started != null) return started;
+    if (!_needsDeviceSession) return Future.value();
+    return _deviceSession = _changeTokens(() async {
+      try {
+        await _requestDeviceSession();
+      } catch (e) {
+        _logger.w('换设备号失败，下次启动再试: $e');
+      }
+    });
+  }
+
+  bool get _needsDeviceSession =>
+      isLoggedIn() &&
+      !_loggingOut &&
+      AuthSession.isLegacyDevice &&
+      AuthSession.isAuthorized &&
+      DeviceIdentity.deviceType != null &&
+      _signalService.currentUserId == getCurrentUserId() &&
+      _signalService.isIdentityKeyReady;
+
+  Future<void> _requestDeviceSession() async {
+    if (!_needsDeviceSession) return;
+    final replacing = AuthSession.refreshToken;
+    final device = await DeviceIdentity.requestFields();
+    final response = await _apiService
+        .post('/auth/device-session', data: device)
+        .timeout(_deviceSessionTimeout);
+    if (response.data['code'] != 200) {
+      throw Exception(response.data['msg'] ?? '换设备号失败');
+    }
+    final data = response.data['data'] as Map;
+    if (data['device_id'] != device['device_id']) {
+      throw Exception('返回的设备号不是本机的');
+    }
+    if (!_needsDeviceSession || !await replaceSession(data, replacing)) {
+      _logger.i('换设备号期间登录态已变化，丢弃结果');
+      return;
+    }
+    _logger.i('已换成带设备号的 token');
+    // 推送 token 可能已经报到旧版那一行上，要在新行上再报一次
+    unawaited(_registerCurrentDevice());
+  }
+
+  /// 换上服务器新签发的一对 token（[data] 是响应的 data），保存成功后作废换下来的那一对。
+  ///
+  /// [replacing] 是发请求之前的 [AuthSession.refreshToken]。它已经不是当前的
+  /// （期间登出、换账号、改密码）就什么都不做，返回 false。
+  /// 作废失败不影响结果，旧 token 会留到自然过期。
+  Future<bool> replaceSession(Map data, String replacing) async {
+    final oldToken = AuthSession.token;
+    final token = data['token'];
+    final refreshToken = data['refresh_token'];
+    final deviceId = data['device_id'];
+    final authState = data['auth_state'];
+    if (token is! String ||
+        token.isEmpty ||
+        token == oldToken ||
+        refreshToken is! String ||
+        refreshToken.isEmpty ||
+        refreshToken == replacing) {
+      throw const FormatException('响应里没有新的 token');
+    }
+    if (_loggingOut ||
+        replacing.isEmpty ||
+        AuthSession.refreshToken != replacing) {
+      return false;
+    }
+    await AuthSession.save(
+      token: token,
+      refreshToken: refreshToken,
+      expiresIn: data['expires_in'],
+      deviceId: deviceId is String ? deviceId : null,
+      authState: authState is String ? authState : AuthSession.stateFull,
+    );
+    // 换证前在途的上报不算数
+    _pushSession++;
+    _registeredPushToken = null;
+    _pushReportRetry = 0;
+    unawaited(_apiService
+        .revokeTokens(token: oldToken, refreshToken: replacing)
+        .catchError((Object e) => _logger.w('作废旧 token 失败: $e')));
+    return true;
+  }
+
+  /// 能不能上报设备和推送：待授权的设备不上报。
+  bool get _canReportDevice =>
+      isLoggedIn() && !_loggingOut && AuthSession.isAuthorized;
 
   /// WebSocket 连上后比对身份钥指纹，发现在其他设备上重置过就打开说明页。
   Future<void> _recheckIdentityKey() async {
@@ -95,9 +266,8 @@ class AuthService {
   void _subscribeTokenRefresh() {
     _tokenRefreshSub?.cancel();
     _tokenRefreshSub = _pushTokenService.tokenRefreshStream.listen((reg) async {
-      // 停在迁移询问页（本机无身份钥）时不上报：后端按 (user_id, device_type) 只记一台，
-      // 新机此时上报会把旧手机的推送抢走，而新机还解不开消息
-      if (!isLoggedIn() || !_signalService.isIdentityKeyReady) return;
+      // 停在迁移询问页（本机无身份钥）时不上报：收到推送也解不开消息
+      if (!_canReportDevice || !_signalService.isIdentityKeyReady) return;
       final token = reg.token;
       if (token == null || token.isEmpty) return;
       await _reportPushToken(token, reg.provider);
@@ -105,7 +275,7 @@ class AuthService {
 
     // 兜底：订阅完成后延迟主动注册一次（防止 stream 事件在订阅前已触发）
     Future.delayed(const Duration(seconds: 5), () async {
-      if (!isLoggedIn() ||
+      if (!_canReportDevice ||
           !_signalService.isIdentityKeyReady ||
           _registeredPushToken != null ||
           _reportingPushToken) {
@@ -142,7 +312,7 @@ class AuthService {
 
     _reportingPushToken = true;
     try {
-      while (isLoggedIn() && !_loggingOut) {
+      while (_canReportDevice) {
         final session = _pushSession;
         final next = _pendingPushToken;
         final nextProvider = _pendingPushProvider;
@@ -150,11 +320,10 @@ class AuthService {
           break;
         }
 
-        final deviceType = _resolveDeviceType();
         await _deviceService.registerDevice(
-          deviceId: AppConfig.defaultDeviceId,
-          deviceType: deviceType,
-          deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
+          deviceId: AuthSession.deviceId,
+          deviceType: _resolveDeviceType(),
+          deviceName: DeviceIdentity.deviceName,
           pushProvider: nextProvider,
           pushToken: next,
         );
@@ -186,7 +355,7 @@ class AuthService {
     final attempt = ++_pushReportRetry;
     final session = _pushSession;
     Future<void>.delayed(Duration(seconds: 10 * attempt), () async {
-      if (!isLoggedIn() || _loggingOut || session != _pushSession) return;
+      if (!_canReportDevice || session != _pushSession) return;
       final token = _pendingPushToken;
       final provider = _pendingPushProvider;
       if (token == null || provider == null || token == _registeredPushToken) {
@@ -241,18 +410,13 @@ class AuthService {
           'answer': answer,
           'math_token': mathToken,
           'password': password,
+          ...await DeviceIdentity.requestFields(),
         },
       );
 
       if (response.data['code'] == 200) {
         final data = response.data['data'];
-
-        final box = Hive.box(AppConfig.userBox);
-        await box.put('token', data['token']);
-        await box.put('refresh_token', data['refresh_token']);
-        await box.put('user_id', data['user_id']);
-        await box.put('expires_in', data['expires_in']);
-        await box.put('has_password', data['has_password'] as bool? ?? true);
+        await _saveLogin(data);
 
         return User(
           id: data['user_id'],
@@ -279,18 +443,13 @@ class AuthService {
           'answer': answer,
           'math_token': mathToken,
           'password': password,
+          ...await DeviceIdentity.requestFields(),
         },
       );
 
       if (response.data['code'] == 200) {
         final data = response.data['data'];
-
-        final box = Hive.box(AppConfig.userBox);
-        await box.put('token', data['token']);
-        await box.put('refresh_token', data['refresh_token']);
-        await box.put('user_id', data['user_id']);
-        await box.put('expires_in', data['expires_in']);
-        await box.put('has_password', data['has_password'] as bool? ?? true);
+        await _saveLogin(data);
 
         return User(
           id: data['user_id'],
@@ -305,6 +464,19 @@ class AuthService {
       throw Exception(_handleError(e));
     }
   }
+
+  /// 保存登录、注册的响应。响应里没有设备号的是旧版后端，token 属于 default-device。
+  Future<void> _saveLogin(Map data) => AuthSession.save(
+        token: data['token'] as String,
+        refreshToken: data['refresh_token'] as String,
+        expiresIn: data['expires_in'],
+        deviceId: data['device_id'] as String? ?? AppConfig.defaultDeviceId,
+        authState: data['auth_state'] as String? ?? AuthSession.stateFull,
+        extra: {
+          'user_id': data['user_id'],
+          'has_password': data['has_password'] as bool? ?? true,
+        },
+      );
 
   /// 登录/注册成功后：初始化加密服务，过登录闸门（ADR 0002）。
   ///
@@ -358,6 +530,9 @@ class AuthService {
   /// 注销账号那条路径要传 false —— 服务端删号时已经停用了全部设备，
   /// 此时再带着已失效的 token 发请求会触发 401 拦截器跳登录页，和这里的清理撞车。
   ///
+  /// 带设备号的 token 登出时，由服务器停用本机那一行（待授权的不停用），客户端不另发停用请求。
+  /// 下面的停用只针对升级前的 token。
+  ///
   /// [deactivateDevice] 为 false 时不停用设备：迁移询问页上登出用。这台手机还没
   /// 注册过设备，后端按 (user_id, device_type) 定位，停用的会是旧手机那一行。
   /// 身份钥只读时（账号已在另一台设备上使用）同理，不管传什么都不停用。
@@ -386,7 +561,8 @@ class AuthService {
       // 单例，拦截器在 access token 已失效、续期又没成功（网络抖动 / 5xx / 超时）时会走
       // _handleTokenInvalid()，把 token 和 refresh_token 从 box 里删掉；等到发登出请求时
       // 再读就只剩空串，那个仍然有效、还有 180 天寿命的 refresh token 就永远作废不掉了。
-      final refreshToken = box.get('refresh_token')?.toString() ?? '';
+      final refreshToken = AuthSession.refreshToken;
+      final legacyDevice = AuthSession.isLegacyDevice;
       if (notifyServer) {
         // 一、停用本设备（并清掉 push_token）。
         //
@@ -394,7 +570,8 @@ class AuthService {
         // 都兜底成 'android'，而后端只按 (user_id, device_type) 定位设备，
         // 于是在 web 上登出会把用户真实 Android 手机那一行的 push_token 抹掉，
         // 而且两端日志都只报"停用成功"（0 行受影响不算错误），问题会长期静默。
-        if (deactivateDevice &&
+        if (legacyDevice &&
+            deactivateDevice &&
             !_signalService.identityReadOnly &&
             (debugIsMobile ??
                 (!kIsWeb && (Platform.isIOS || Platform.isAndroid)))) {
@@ -422,10 +599,11 @@ class AuthService {
           // 先发登出就会让停用设备拿 2201），超时是累加的，而调用点没有 loading 遮罩。
           // 作废凭据在服务端只是一次 Redis 写，3 秒对能用的网络绰绰有余；
           // 真遇到 3 秒都不够的网络，上一步的 5 秒也早耗光了。
+          // 带设备号的没有上一步，停用设备行也靠这个请求，给 5 秒。
           await _apiService.post(
             '/auth/logout',
             data: {'refresh_token': refreshToken},
-          ).timeout(const Duration(seconds: 3));
+          ).timeout(Duration(seconds: legacyDevice ? 3 : 5));
         } catch (e) {
           // 同样不能阻塞登出。代价是这次的 token 会一直有效到自然过期——
           // 本地凭据已经清掉，用户无感，但服务端那边确实没作废成功。
@@ -530,7 +708,10 @@ class AuthService {
   Future<void> setPassword({
     String? oldPassword,
     required String newPassword,
-  }) async {
+  }) =>
+      _changeTokens(() => _setPassword(oldPassword, newPassword));
+
+  Future<void> _setPassword(String? oldPassword, String newPassword) async {
     try {
       final response = await _apiService.post(
         '/auth/password',
@@ -545,11 +726,13 @@ class AuthService {
       }
 
       final data = response.data['data'];
-      final box = Hive.box(AppConfig.userBox);
-      await box.put('token', data['token']);
-      await box.put('refresh_token', data['refresh_token']);
-      await box.put('expires_in', data['expires_in']);
-      await box.put('has_password', true);
+      // 设备号和授权状态沿用原来的
+      await AuthSession.save(
+        token: data['token'] as String,
+        refreshToken: data['refresh_token'] as String,
+        expiresIn: data['expires_in'],
+        extra: {'has_password': true},
+      );
       _logger.i('密码设置成功，本地 token 已更新');
     } on DioException catch (e) {
       _logger.e('设置密码失败', error: e);
@@ -597,6 +780,7 @@ class AuthService {
   }
 
   Future<void> _registerCurrentDevice() async {
+    if (!_canReportDevice) return;
     try {
       final registration = await _pushTokenService.getRegistration();
       if (registration == null) {
@@ -614,12 +798,14 @@ class AuthService {
       }
 
       // 没拿到 token 也要建设备行（device_id / 名称 / last_seen_at），但不携带
-      // push_token 字段：后端按 (user_id, device_type) 定位更新，送空值会覆盖掉
-      // 库里已有的有效 token（iOS 冷启动 APNs token 晚到就会踩到）。
+      // push_token 字段：送空值会覆盖掉库里已有的有效 token
+      // （iOS 冷启动 APNs token 晚到就会踩到）。
+      // 等授权弹窗期间可能已登出或变成待授权
+      if (!_canReportDevice) return;
       await _deviceService.registerDevice(
-        deviceId: AppConfig.defaultDeviceId,
+        deviceId: AuthSession.deviceId,
         deviceType: deviceType,
-        deviceName: deviceType == 'ios' ? 'iPhone' : 'Android',
+        deviceName: DeviceIdentity.deviceName,
         pushProvider: registration.provider,
       );
       _logger.i(
@@ -635,7 +821,7 @@ class AuthService {
   void _refreshPushTokenLater({required String deviceType}) {
     final session = _pushSession;
     Future<void>.delayed(const Duration(seconds: 10), () async {
-      if (!isLoggedIn() || _loggingOut || session != _pushSession) return;
+      if (!_canReportDevice || session != _pushSession) return;
       try {
         final registration = await _pushTokenService.getRegistration();
         final token = registration?.token;
@@ -663,9 +849,5 @@ class AuthService {
     });
   }
 
-  String _resolveDeviceType() {
-    if (kIsWeb) return 'android';
-    if (Platform.isIOS) return 'ios';
-    return 'android';
-  }
+  String _resolveDeviceType() => DeviceIdentity.deviceType ?? 'android';
 }
