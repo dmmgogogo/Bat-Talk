@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
 import '../../../services/key_migration/migration_flow.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -162,20 +163,29 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                         child: Text(text.t('md_prompt_scan_migration')),
                       ),
                       const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: _isLoading ? null : _reset,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                      if (DesktopCaps.resetIdentity)
+                        OutlinedButton(
+                          onPressed: _isLoading ? null : _reset,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                          ),
+                          child: _isLoading
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Text(text.t('migration_prompt_reset')),
+                        )
+                      else
+                        Text(
+                          text.t('desktop_reset_identity_on_phone'),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(text.t('migration_prompt_reset')),
-                      ),
                     ],
                   ),
                 ),

@@ -259,7 +259,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       if (!mounted) return;
       final gateScreen = keyGateScreen(gate);
       if (gateScreen != null) {
-        Navigator.of(context).pushReplacement(
+        Navigator.of(context, rootNavigator: true).pushReplacement(
           MaterialPageRoute(builder: (_) => gateScreen),
         );
         return;
@@ -268,7 +268,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       // WS / 通话 / 设备注册在后台启动（不 await）
       _authService.startPostLoginNetworkServices();
       // 老账号保持只凭手机号登录，不再强制补设密码；想设密码可在「我的 → 密码」里自行设置。
-      Navigator.of(context).pushReplacementNamed('/home');
+      Navigator.of(context, rootNavigator: true)
+          .pushReplacementNamed('/home');
     } catch (e) {
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));

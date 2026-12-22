@@ -457,7 +457,7 @@ class ApiService {
     // 导航到登录页（移除所有路由栈）
     final context = navigatorKey.currentContext;
     if (context != null) {
-      Navigator.of(context).pushNamedAndRemoveUntil(
+      Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil(
         '/login',
         (route) => false, // 移除所有路由
       );

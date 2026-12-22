@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'dart:math' as math;
 import '../../../utils/exceptions.dart';
 import '../../../models/user_profile.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/auth_service.dart';
@@ -13,6 +14,7 @@ import '../../../services/support_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../config/app_config.dart';
+import '../../desktop/desktop_logout_dialog.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
@@ -21,6 +23,7 @@ import '../../widgets/debug_tap_to_reveal.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/safety_waveform.dart';
+import '../../widgets/update_tile.dart';
 import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
 import '../devices/device_list_screen.dart';
@@ -219,6 +222,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ],
                   ),
+                  if (DesktopCaps.isDesktop) ...[
+                    const SizedBox(height: 16),
+                    _buildInfoCard(
+                      title: '',
+                      children: [
+                        Column(children: [
+                          _buildInfoTile(
+                            icon: Icons.info_outline,
+                            label: text.t('about_version'),
+                            value: AppConfig.appVersion,
+                            theme: theme,
+                          ),
+                          const UpdateTile(),
+                        ]),
+                      ],
+                    ),
+                  ] else
+                    const UpdateTile(),
 
                   // 登出 / 删除账号
                   const SizedBox(height: 24),
@@ -417,8 +438,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
         const SizedBox(height: 20),
         // 赞助入口：整条醒目卡片（免费项目靠赞助维持，需要高可见度）
-        _sonarSupportCard(profile, theme, text),
-        const SizedBox(height: 18),
+        if (DesktopCaps.iap) ...[
+          _sonarSupportCard(profile, theme, text),
+          const SizedBox(height: 18),
+        ],
         Divider(height: 1, thickness: 1, color: theme.dividerColor),
         const SizedBox(height: 20),
         // 身份波形区：指纹图标 + 标题 + 波形 + 提示（装饰性身份标记，非安全校验；不显示编造 hex）
@@ -522,17 +545,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ]),
         const SizedBox(height: 22),
         _sonarSection(text.t('section_support'), [
-          _sonarSettingRow(
-            icon: Icons.bolt,
-            label: text.t('support_me'),
-            onTap: () => _showSupportSheet(profile, text),
-          ),
+          if (DesktopCaps.iap)
+            _sonarSettingRow(
+              icon: Icons.bolt,
+              label: text.t('support_me'),
+              onTap: () => _showSupportSheet(profile, text),
+            ),
           _sonarSettingRow(
             icon: Icons.help_outline,
             label: text.t('help_feedback'),
             onTap: _openHelpFeedback,
           ),
         ]),
+        // UpdateTile 没有内容时不占位置，不能单独作为一行放进分组，否则多一条分隔线
+        if (DesktopCaps.isDesktop) ...[
+          const SizedBox(height: 22),
+          _sonarSection(text.t('about_title'), [
+            Column(children: [
+              _sonarSettingRow(
+                icon: Icons.info_outline,
+                label: text.t('about_version'),
+                value: AppConfig.appVersion,
+              ),
+              const UpdateTile(),
+            ]),
+          ]),
+        ] else
+          const UpdateTile(),
         const SizedBox(height: 28),
         // 退出登录（居中，muted）
         Center(
@@ -847,18 +886,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   style: const TextStyle(fontSize: 22),
                 ),
               ],
-              const SizedBox(width: 8),
-              if (isSupporter)
-                _AnimatedSupportBadge(
-                  level: supportLevel,
-                )
-              else
-                _ShakySupportBadge(
-                  label: text.t('support_me'),
-                  secondaryColor: theme.colorScheme.secondary,
-                  primaryColor: theme.colorScheme.primary,
-                  onTap: () => _showSupportSheet(profile, text),
-                ),
+              if (DesktopCaps.iap) ...[
+                const SizedBox(width: 8),
+                if (isSupporter)
+                  _AnimatedSupportBadge(
+                    level: supportLevel,
+                  )
+                else
+                  _ShakySupportBadge(
+                    label: text.t('support_me'),
+                    secondaryColor: theme.colorScheme.secondary,
+                    primaryColor: theme.colorScheme.primary,
+                    onTap: () => _showSupportSheet(profile, text),
+                  ),
+              ],
             ],
           ),
           const SizedBox(height: 4),
@@ -1054,6 +1095,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  /// 关掉 showLoadingDialog。它开在根导航上，桌面上本页在左栏的导航里，
+  /// 用 Navigator.pop(context) 关掉的是本页。
+  void _closeLoading() =>
+      Navigator.of(context, rootNavigator: true).pop();
+
   void _toggleNotificationPreview(bool value) async {
     try {
       await ref
@@ -1150,14 +1196,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             emojiStatus: result,
           );
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showSnackBar(context, result.isEmpty
             ? text.t('emoji_clear')
             : '$result');
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context);
+        _closeLoading();
         showErrorDialog(context, text.t('update_failed'), e.toString());
       }
     }
@@ -1198,12 +1244,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               nickname: result,
             );
         if (mounted) {
-          Navigator.pop(context); // 关闭loading
+          _closeLoading();
           showSnackBar(context, text.t('nickname_updated'));
         }
       } catch (e) {
         if (mounted) {
-          Navigator.pop(context); // 关闭loading
+          _closeLoading();
           showErrorDialog(context, text.t('update_failed'), e.toString());
         }
       }
@@ -1578,7 +1624,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         onDebugEvent: logStep,
       );
       if (mounted) {
-        Navigator.pop(context); // loading
+        _closeLoading();
       }
       if (sheetContext.mounted) {
         Navigator.pop(sheetContext); // support sheet
@@ -1592,7 +1638,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     } catch (e) {
       logStep('error=$e');
       if (mounted) {
-        Navigator.pop(context); // loading
+        _closeLoading();
         showSnackBar(
           context,
           '${text.t('support_payment_failed')}: ${errorText(e)}',
@@ -1676,14 +1722,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 await _pickAndUploadAvatar(ImageSource.gallery);
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.photo_camera),
-              title: Text(text.t('take_photo')),
-              onTap: () async {
-                Navigator.pop(context);
-                await _pickAndUploadAvatar(ImageSource.camera);
-              },
-            ),
+            if (DesktopCaps.camera)
+              ListTile(
+                leading: const Icon(Icons.photo_camera),
+                title: Text(text.t('take_photo')),
+                onTap: () async {
+                  Navigator.pop(context);
+                  await _pickAndUploadAvatar(ImageSource.camera);
+                },
+              ),
           ],
         ),
       ),
@@ -1706,12 +1753,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       showLoadingDialog(context, message: text.t('uploading_avatar'));
       await ref.read(userProfileProvider.notifier).updateAvatarFile(file);
       if (mounted) {
-        Navigator.pop(context); // 关闭loading
+        _closeLoading();
         showSnackBar(context, text.t('avatar_updated'));
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context); // 关闭loading
+        _closeLoading();
         showErrorDialog(context, text.t('upload_failed'), e.toString());
       }
     }
@@ -1833,12 +1880,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       showLoadingDialog(context, message: text.t('delete_account_loading'));
       await _authService.deleteAccount();
       if (!mounted) return;
-      Navigator.pop(context); // 关闭loading
+      _closeLoading();
       ref.read(currentUserProvider.notifier).state = null;
-      Navigator.pushReplacementNamed(context, '/login');
+      Navigator.of(context, rootNavigator: true)
+          .pushReplacementNamed('/login');
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context); // 关闭loading
+        _closeLoading();
         showErrorDialog(context, text.t('delete_account_failed'), e.toString());
       }
     }
@@ -1847,17 +1895,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   /// 退出登录
   Future<void> _handleLogout() async {
     final text = AppText(ref.read(appLanguageProvider));
-    final confirmed = await showConfirmDialog(
-      context,
-      text.t('logout_title'),
-      text.t('logout_confirm'),
-    );
+    final confirmed = await (DesktopCaps.isDesktop
+        ? showDesktopLogoutDialog(context, text)
+        : showConfirmDialog(
+            context,
+            text.t('logout_title'),
+            text.t('logout_confirm'),
+          ));
 
     if (confirmed == true && mounted) {
       await _authService.logout();
       if (!mounted) return;
       ref.read(currentUserProvider.notifier).state = null;
-      Navigator.pushReplacementNamed(context, '/login');
+      Navigator.of(context, rootNavigator: true)
+          .pushReplacementNamed('/login');
     }
   }
 

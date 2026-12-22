@@ -1,0 +1,283 @@
+// 桌面的「我的」页、登录闸门页：页面在左栏的嵌套导航里时，命名路由和关弹窗都走
+// 根导航；赞助、拍照、重置身份不显示；左栏宽 340 排得下。
+import 'dart:async';
+import 'dart:io';
+
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/models/user_profile.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/providers/user_provider.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/ui/desktop/desktop_logout_dialog.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
+import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
+import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
+import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
+import 'package:bat_talk/ui/screens/help/help_feedback_screen.dart';
+import 'package:bat_talk/ui/screens/migration/export_migration_screen.dart';
+import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
+import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/update_tile.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+
+import 'contact_key_test_helpers.dart';
+
+class _Profile extends UserProfileNotifier {
+  @override
+  Future<void> loadProfile() async => state = AsyncValue.data(UserProfile(
+        userId: 1,
+        username: 'alice_with_a_rather_long_name',
+        nickname: '名字很长很长很长很长很长很长很长很长',
+        avatarUrl: '',
+        phoneNumber: '13800138000',
+        createdAt: 1700000000,
+        lastLoginAt: 1700000000,
+      ));
+
+  @override
+  Future<void> updateProfile({
+    String? nickname,
+    String? avatarUrl,
+    String? emojiStatus,
+    bool? notificationPreview,
+  }) async {}
+}
+
+void main() {
+  const zh = AppText(AppLanguage.zh);
+
+  setUpAll(() async {
+    Hive.init((await Directory.systemTemp.createTemp('bat_talk_dp')).path);
+  });
+
+  setUp(() async {
+    DesktopLayout.debugOverride = true;
+    mockPlugins();
+    final settings = await openMemoryBox(AppConfig.settingsBox);
+    await settings.put('app_language', 'zh');
+    final user = await openMemoryBox(AppConfig.userBox);
+    await user.put('has_password', true);
+    await openMemoryBox(AppConfig.keysBox);
+    await openMemoryBox(AppConfig.sessionsBox);
+  });
+  tearDown(() async {
+    DesktopLayout.debugOverride = null;
+    await Hive.close();
+  });
+
+  /// [nested] 时与桌面左栏一样，页面在根导航首页里的另一个导航中。
+  Future<void> show(WidgetTester tester, Widget page,
+      {ThemeData? theme, bool nested = true, double height = 2600}) async {
+    tester.view.physicalSize = Size(340, height);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      key: UniqueKey(),
+      overrides: [userProfileProvider.overrideWith((ref) => _Profile())],
+      child: MaterialApp(
+        theme: theme ?? AppSkin.classicBlueTheme(),
+        routes: {
+          '/login': (_) => const Text('LOGIN'),
+          '/home': (_) => const Text('HOME'),
+        },
+        home: nested
+            ? Navigator(
+                onGenerateRoute: (_) =>
+                    MaterialPageRoute<void>(builder: (_) => page))
+            : page,
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(seconds: 10));
+    }
+  }
+
+  Future<void> waitFor(WidgetTester tester, Finder finder) async {
+    for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('我的页在左栏里登出：专用确认文案，确认后整窗回到登录页', (tester) async {
+    await show(tester, const ProfileScreen());
+    Future<void> openDialog() async {
+      await tester.tap(find.text('退出登录'));
+      await tester.pumpAndSettle();
+      expect(find.text(zh.t('desktop_logout_confirm')), findsOneWidget);
+      expect(find.text(zh.t('desktop_logout_disk_note')), findsOneWidget);
+    }
+
+    await openDialog();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileScreen), findsOneWidget);
+
+    await openDialog();
+    await tester.tap(find.text('清除并退出'));
+    await waitFor(tester, find.text('LOGIN'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('LOGIN'), findsOneWidget);
+    expect(find.byType(ProfileScreen), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('闸门页登出：同一个确认框，回到登录页', (tester) async {
+    await show(tester, const VerifyDeviceScreen());
+    await tester.tap(find.text('退出登录'));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.t('desktop_logout_confirm')), findsOneWidget);
+    await tester.tap(find.text('清除并退出'));
+    await waitFor(tester, find.text('LOGIN'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('LOGIN'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('在左栏里保存昵称：关掉的是加载框，不是本页', (tester) async {
+    await show(tester, const ProfileScreen());
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(ProfileScreen), findsOneWidget);
+    await close(tester);
+  });
+
+  for (final desktop in [true, false]) {
+    for (final (name, theme) in [
+      ('声呐', AppSkin.classicBlueTheme()),
+      ('现代商务', AppSkin.modernBusinessLightTheme()),
+    ]) {
+      testWidgets('我的页 ${desktop ? '桌面' : '手机'} $name：赞助、拍照、关于、检查更新',
+          (tester) async {
+        DesktopLayout.debugOverride = desktop;
+        await show(tester, const ProfileScreen(), theme: theme);
+        final onPhone = desktop ? findsNothing : findsAtLeastNWidgets(1);
+        expect(find.text(zh.t('support_me')), onPhone);
+        expect(find.byIcon(Icons.bolt), onPhone);
+        expect(find.text(zh.t('help_feedback')), findsOneWidget);
+        expect(find.byType(UpdateTile, skipOffstage: false), findsOneWidget);
+        expect(find.text(zh.t('about_version')),
+            desktop ? findsOneWidget : findsNothing);
+
+        await tester.tap(name == '声呐'
+            ? find.text('名字很长很长很长很长很长很长很长很长'.substring(0, 1))
+            : find.byIcon(Icons.camera_alt));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text(zh.t('pick_from_gallery')), findsOneWidget);
+        expect(find.text(zh.t('take_photo')),
+            desktop ? findsNothing : findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await close(tester);
+      });
+    }
+  }
+
+  testWidgets('询问页：桌面不显示重置身份，提示到手机上操作；手机照旧', (tester) async {
+    await show(tester, const MigrationPromptScreen(), nested: false);
+    expect(find.text(zh.t('migration_prompt_reset')), findsNothing);
+    expect(find.text(zh.t('desktop_reset_identity_on_phone')), findsOneWidget);
+    expect(find.text(zh.t('md_prompt_authorize')), findsOneWidget);
+
+    DesktopLayout.debugOverride = false;
+    await show(tester, const MigrationPromptScreen(), nested: false);
+    expect(find.text(zh.t('migration_prompt_reset')), findsOneWidget);
+    expect(find.text(zh.t('desktop_reset_identity_on_phone')), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('左栏 340 宽：设置类页面三种语言都没有溢出', (tester) async {
+    await tester.runAsync(() => SignalProtocolService()
+        .initialize(userId: 1, deviceId: AppConfig.defaultDeviceId));
+    final pages = <String, Widget Function()>{
+      '我的': () => const ProfileScreen(),
+      '密码': () => const SetPasswordScreen(isForced: false),
+      '设备': () => const DeviceListScreen(),
+      '迁移': () => const ExportMigrationScreen(),
+      '帮助': () => const HelpFeedbackScreen(),
+      '询问页': () => const MigrationPromptScreen(),
+      '登出确认': () => Builder(builder: (context) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(
+                showDesktopLogoutDialog(
+                    context, AppText(AppLanguageNotifier.currentLanguage()))));
+            return const Scaffold();
+          }),
+    };
+    for (final lang in AppLanguage.values) {
+      await tester.runAsync(
+          () => Hive.box(AppConfig.settingsBox).put('app_language', lang.code));
+      for (final theme in [
+        AppSkin.classicBlueTheme(),
+        AppSkin.modernBusinessLightTheme(),
+      ]) {
+        for (final page in pages.entries) {
+          await show(tester, page.value(), theme: theme, height: 560);
+          final list = find.byType(Scrollable);
+          if (page.key == '我的') {
+            for (var i = 0; i < 8; i++) {
+              await tester.drag(list.first, const Offset(0, -300));
+              await tester.pump();
+            }
+          }
+          expect(tester.takeException(), isNull,
+              reason: '${page.key} ${lang.code}');
+        }
+      }
+    }
+    await close(tester);
+  });
+
+  test('静态检查：命名路由都从根导航走', () {
+    final call = RegExp(r'\b\w*[pP]ush\w*Named\w*(<[^>]*>)?\(');
+    var checked = 0;
+    final bad = <String>[];
+    for (final f in Directory('lib').listSync(recursive: true)) {
+      if (f is! File || !f.path.endsWith('.dart')) continue;
+      final code = f
+          .readAsLinesSync()
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+      for (final m in call.allMatches(code)) {
+        checked++;
+        // 从语句开头到调用处
+        final start = code.lastIndexOf(RegExp(r'[;{}]'), m.start) + 1;
+        var receiver = code.substring(start, m.start);
+        final local = RegExp(r'(\w+)\??\.\s*$').firstMatch(receiver)?.group(1);
+        if (local != null) {
+          // 先存进局部变量的，看它是怎么来的
+          final from = code
+              .substring(0, start)
+              .lastIndexOf(RegExp('final $local\\s*='));
+          if (from >= 0) {
+            receiver += code.substring(from, code.indexOf(';', from));
+          }
+        }
+        if (!receiver.contains('rootNavigator: true') &&
+            !receiver.contains('navigatorKey')) {
+          final line = '\n'.allMatches(code.substring(0, m.start)).length + 1;
+          bad.add('${f.path}:$line');
+        }
+      }
+    }
+    expect(bad, isEmpty);
+    expect(checked, greaterThanOrEqualTo(10));
+  });
+}

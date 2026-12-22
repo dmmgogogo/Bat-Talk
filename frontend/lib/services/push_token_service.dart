@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:logger/logger.dart';
 
+import '../platform/desktop_caps.dart';
 import '../utils/debug_log_buffer.dart';
 
 class PushRegistration {
@@ -39,13 +40,14 @@ class PushTokenService {
 
   /// 由 main.dart 统一 MethodChannel handler 调用，分发原生 token 刷新事件
   void handleNativeTokenRefresh(String token) async {
+    if (!DesktopCaps.remotePush) return;
     final provider = await _resolveProvider();
     _logger.i('[PushToken] 原生 token 刷新: provider=$provider');
     _tokenRefreshController.add(PushRegistration(provider: provider, token: token));
   }
 
   Future<PushRegistration?> getRegistration() async {
-    if (kIsWeb) {
+    if (kIsWeb || !DesktopCaps.remotePush) {
       return null;
     }
 
