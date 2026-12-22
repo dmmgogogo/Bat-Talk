@@ -11,9 +11,6 @@ import '../migration/import_migration_screen.dart';
 import 'key_gate_screen.dart';
 import 'reset_identity_screen.dart';
 
-/// 已登录的设备从哪个版本起能授权新设备（规格 6.7）。发版时版本号有变要一起改。
-const String kPairingMinVersion = '1.10.0';
-
 /// 登录后本机没有身份钥时的询问页（ADR 0002、多端规格 6.7）：钥从哪里来。
 ///
 /// 停在这一页期间不生成、不上传身份钥，也不启动 WS。只有选「重置身份」才生成新钥。
@@ -150,9 +147,7 @@ class _MigrationPromptScreenState extends ConsumerState<MigrationPromptScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        text
-                            .t('md_prompt_authorize_version')
-                            .replaceAll('{version}', kPairingMinVersion),
+                        text.t('md_prompt_authorize_version'),
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,

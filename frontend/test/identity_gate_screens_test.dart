@@ -92,9 +92,7 @@ void main() {
             findsOneWidget,
             reason: '默认项');
         expect(
-            find.text(t('md_prompt_authorize_version')
-                .replaceAll('{version}', kPairingMinVersion)),
-            findsOneWidget);
+            find.text(t('md_prompt_authorize_version')), findsOneWidget);
         expect(find.text(t('md_prompt_scan_migration')), findsOneWidget);
         expect(find.text(t('migration_prompt_reset')), findsOneWidget);
         expect(find.text(t('logout')), findsOneWidget);

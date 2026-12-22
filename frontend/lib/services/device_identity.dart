@@ -117,23 +117,33 @@ class DeviceIdentity {
 
   /// 上报的设备名：平台名加系统版本或机型，好区分两台同类设备。
   /// 不用用户给设备起的名字，里面常有真实姓名。
-  static final String deviceName = _deviceName();
+  static String get deviceName => describeDevice(
+      deviceType,
+      deviceType == 'android'
+          ? _androidModel
+          // 测试指定了类型时，读到的是测试机的信息
+          : kIsWeb || debugDeviceType != null
+              ? ''
+              : Platform.operatingSystemVersion);
 
-  static String _deviceName() {
-    // 测试指定了类型时，读到的是测试机的信息
-    if (debugDeviceType != null || kIsWeb) return describeDevice(deviceType);
-    String detail = '';
+  static String _androidModel = '';
+
+  /// 启动时读一次 Android 机型，之后 [deviceName] 用缓存。读不到就只有平台名。
+  static Future<void> loadDeviceModel(
+      {@visibleForTesting Future<String> Function()? read}) async {
+    if (deviceType != 'android') return;
     try {
-      detail = Platform.isAndroid
-          ? Process.runSync('/system/bin/getprop', ['ro.product.model'])
-              .stdout
-              .toString()
-          : Platform.operatingSystemVersion;
+      _androidModel = await (read ?? _readAndroidModel)()
+          .timeout(const Duration(seconds: 1));
     } catch (e) {
-      createLogger().w('读不到机型或系统版本: ${e.runtimeType}');
+      createLogger().w('读不到机型: ${e.runtimeType}');
     }
-    return describeDevice(deviceType, detail);
   }
+
+  static Future<String> _readAndroidModel() async =>
+      (await Process.run('/system/bin/getprop', ['ro.product.model']))
+          .stdout
+          .toString();
 
   /// [detail] 在 Android 上是机型，其余平台是系统版本的原文，认不出就不带。
   @visibleForTesting

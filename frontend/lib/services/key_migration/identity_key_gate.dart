@@ -176,6 +176,10 @@ class IdentityKeyGate {
   /// 重传同一批编号后仍会报「需要补」，不限次数的话每次连上 WS 都会重传一整批。
   static final Set<int> _preKeysRefilled = {};
 
+  /// 界面测试每条用例一个假时钟，上一条留下的队尾不会再执行，要重新开始。
+  @visibleForTesting
+  static void debugResetQueue() => _tail = Future.value();
+
   static Future<T> _serialized<T>(Future<T> Function() action) {
     final previous = _tail;
     final done = Completer<void>();

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/device_identity.dart';
 import 'package:bat_talk/services/device_service.dart';
+import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/pairing/pairing_api.dart';
 import 'package:bat_talk/services/pairing/pairing_codec.dart';
 import 'package:bat_talk/services/pairing/pairing_receiver.dart';
@@ -12,6 +13,7 @@ import 'package:bat_talk/services/pairing/pairing_sender.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
 import 'package:bat_talk/ui/screens/auth/reset_identity_screen.dart';
 import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_authorize_screen.dart';
@@ -119,6 +121,7 @@ void main() {
 
   Future<void> show(WidgetTester tester, Widget screen,
       {ThemeData? theme}) async {
+    IdentityKeyGate.debugResetQueue(); // 要在用例的假时钟里重置
     tester.view.physicalSize = const Size(375, 667);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -218,6 +221,40 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(seconds: 10));
       }
+    });
+
+    testWidgets('钥已写入但没换成正式会话：去验证页，不提示已授权', (tester) async {
+      final user = Hive.box(AppConfig.userBox);
+      await tester.runAsync(() => user.putAll({
+            'token': 'pending-token-of-this-test',
+            'user_id': _uid,
+            'auth_state': 'pending',
+          }));
+      addTearDown(() => user.clear());
+      newLocal.onImport = () async => keys.put(
+          '${prefixOf(_uid)}local_keypair', await me.storedJson());
+      final (_, sender) = await toCode(tester);
+      await tester.enterText(find.byType(TextField), sender.shortCode!);
+      await tap(tester, '确定');
+      await until(
+          tester, () => find.byType(VerifyDeviceScreen).evaluate().isNotEmpty);
+      expect(shown('这台设备已授权'), isFalse);
+      await until(tester, () => sender.stage == PairingSenderStage.done);
+      await close(tester);
+    });
+
+    testWidgets('换会话时出错：可以重试，也可以退出登录', (tester) async {
+      // 假的导入没有写钥，completeMigration 会抛异常
+      final (_, sender) = await toCode(tester);
+      await tester.enterText(find.byType(TextField), sender.shortCode!);
+      await tap(tester, '确定');
+      await until(tester, () => shown('重试'));
+      expect(shown('这台设备已授权'), isFalse);
+      await tap(tester, '退出登录');
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await until(tester, () => sender.stage == PairingSenderStage.done);
+      await close(tester);
     });
 
     testWidgets('账号没有密码：引导先设密码', (tester) async {
@@ -362,6 +399,28 @@ void main() {
       }
     });
   }
+
+  test('Android 机型：启动时读一次；读不到、超时就用原名', () async {
+    DeviceIdentity.debugDeviceType = 'android';
+    addTearDown(() => DeviceIdentity.debugDeviceType = null);
+    await DeviceIdentity.loadDeviceModel(read: () => throw const OSError());
+    expect(DeviceIdentity.deviceName, 'Android');
+    await DeviceIdentity.loadDeviceModel(
+        read: () => Completer<String>().future);
+    expect(DeviceIdentity.deviceName, 'Android');
+    await DeviceIdentity.loadDeviceModel(read: () async => 'Pixel 9\n');
+    expect(DeviceIdentity.deviceName, 'Android (Pixel 9)');
+    await DeviceIdentity.loadDeviceModel(read: () async => '');
+  });
+
+  test('下线确认不会被看成下线本机；日文统一叫端末', () {
+    for (final key in ['md_remove_title', 'md_remove_body']) {
+      expect(const AppText(AppLanguage.en).t(key).toLowerCase(),
+          isNot(contains('this device')));
+      expect(const AppText(AppLanguage.ja).t(key), isNot(contains('この端末')));
+    }
+    expect(const AppText(AppLanguage.ja).t('md_list_title'), 'ログイン中の端末');
+  });
 
   test('上报的设备名：带系统版本或机型，读不到就只有平台名', () {
     const describe = DeviceIdentity.describeDevice;

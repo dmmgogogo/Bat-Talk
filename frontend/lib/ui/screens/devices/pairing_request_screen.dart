@@ -88,9 +88,12 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
     try {
       final result = await IdentityKeyGate().completeMigration();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              AppText(ref.read(appLanguageProvider)).t('md_pair_success'))));
+      // 其他结果是钥已写入、但还没换成正式会话
+      if (result == KeyGateResult.ready) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                AppText(ref.read(appLanguageProvider)).t('md_pair_success'))));
+      }
       leaveKeyGate(context, result);
     } catch (_) {
       if (mounted) setState(() => _finishFailed = true);
@@ -124,6 +127,11 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
                   KeyGateErrorBox(text.t('md_pair_failed')),
                   const SizedBox(height: 20),
                   _button(text.t('md_verify_retry'), _finish),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => logoutFromKeyGate(context, ref),
+                    child: Text(text.t('logout')),
+                  ),
                 ]
               : const [_Progress()],
           PairingReceiverStage.showingCode => _buildQr(text),

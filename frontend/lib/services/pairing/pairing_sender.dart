@@ -84,6 +84,9 @@ class PairingSender extends ChangeNotifier {
   PairingQr? _qr;
   PairingKeys? _keys;
   String? _rejected;
+
+  /// 密文可能已经到了服务器。第一次发出之前就记下：答复丢了也算。
+  bool _sent = false;
   bool _disposed = false;
 
   /// 回到扫码。
@@ -161,9 +164,14 @@ class PairingSender extends ChangeNotifier {
     } catch (e) {
       if (!identical(_run, run) || _disposed) return;
       _logger.w('授权新设备中止: ${e is PairingApiException ? e : e.runtimeType}');
-      final sent = _sent;
+      if (_sent) {
+        final id = _qr!.pairingId;
+        // 换了账号就不能通知：那会用新账号的 token 发请求
+        if (run.active) unawaited(_cancelQuietly(id));
+        _reset();
+        return _setStage(PairingSenderStage.unconfirmed);
+      }
       _reset();
-      if (sent) return _setStage(PairingSenderStage.unconfirmed);
       _fail(switch (e) {
         PairingApiException(
           code: PairingApiException.codeNotFound ||
@@ -175,9 +183,13 @@ class PairingSender extends ChangeNotifier {
     }
   }
 
-  bool get _sent =>
-      _stage == PairingSenderStage.waiting ||
-      _stage == PairingSenderStage.showingCode;
+  Future<void> _cancelQuietly(String id) async {
+    try {
+      await _api.cancel(id);
+    } catch (_) {
+      // 服务器上到期会自己删
+    }
+  }
 
   Future<Uint8List> _send(PairingRun run, PairingQr qr) async {
     final deadline = _now().add(_scanTtl);
@@ -202,11 +214,18 @@ class PairingSender extends ChangeNotifier {
       if (!run.active) keys.wipe();
       run.check();
       _keys = keys;
-      final ciphertext = await run.guard(keys.seal(payload.encode()));
+      final plaintext = payload.encode();
+      final Uint8List ciphertext;
+      try {
+        ciphertext = await run.guard(keys.seal(plaintext));
+      } finally {
+        plaintext.fillRange(0, plaintext.length, 0);
+      }
       if (ciphertext.length > kPairingMaxCiphertext) {
         throw const E2eeInvalidInputException('载荷超过上限');
       }
       var attempts = 0;
+      _sent = true;
       try {
         await run.retry(deadline, () {
           attempts++;
@@ -283,6 +302,7 @@ class PairingSender extends ChangeNotifier {
   void _reset() {
     _run?.stop();
     _run = null;
+    _sent = false;
     _qr?.secret.fillRange(0, 32, 0);
     _qr = null;
     _keys?.wipe();

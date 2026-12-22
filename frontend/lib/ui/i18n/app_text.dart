@@ -673,9 +673,9 @@ class AppText {
     'md_list_load_failed': "Couldn't load the device list. Please try again.",
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
     'md_remove_action': 'Log out',
-    'md_remove_title': 'Log out this device?',
+    'md_remove_title': 'Log out the selected device?',
     'md_remove_body':
-        "This device will need to log in again. Keys and chat history already saved on it can't be erased remotely.",
+        "The selected device will need to log in again. Keys and chat history already saved on it can't be erased remotely.",
     'md_remove_done': 'Device logged out',
     'md_remove_failed': "Couldn't log out the device. Please try again.",
     'md_removed_notice': 'This device has been removed',
@@ -725,10 +725,10 @@ class AppText {
     'md_verify_body': 'Confirming that this device holds your encryption key.',
     'md_verify_network_failed': 'Network error. The device was not verified.',
     'md_verify_retry': 'Retry',
-    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键。{version} 最低版本号
+    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': 'Authorize with a logged-in device',
     'md_prompt_authorize_version':
-        'The logged-in device must be updated to {version} or later',
+        'Update the logged-in device to the latest version first',
     'md_prompt_scan_migration': "Scan the old phone's migration code",
     // 重置身份确认里补充的后果（4.1）
     'md_reset_owned_groups':
@@ -1061,7 +1061,7 @@ class AppText {
     'migration_prompt_title': '暗号鍵',
     'migration_prompt_heading': 'この端末にはまだあなたの鍵がありません',
     'migration_prompt_body':
-        'ログイン済みのデバイスでこの端末を承認するか、古い端末から鍵を移行できます。完了すると、以前のチャットやグループをこの端末で復号できます。\n\nどのデバイスも手元にない場合は、暗号化IDをリセットできます。この端末で新しい鍵を作成し、以前の暗号化メッセージはこの端末では復元できません。',
+        'ログイン済みの端末でこの端末を承認するか、古い端末から鍵を移行できます。完了すると、以前のチャットやグループをこの端末で復号できます。\n\nどの端末も手元にない場合は、暗号化IDをリセットできます。この端末で新しい鍵を作成し、以前の暗号化メッセージはこの端末では復元できません。',
     'migration_prompt_migrate': '古い端末から移行',
     'migration_prompt_reset': '暗号化IDをリセット',
     'identity_read_only': '暗号化IDが別の端末でリセットされました。この端末は閲覧のみです。',
@@ -1321,82 +1321,82 @@ class AppText {
         '旧バージョンはサーバーの名簿に従ってグループ鍵を自動で配布します。全員が更新するまでは、鍵が漏れている可能性があるとお考えください。',
     // ---- 多设备（docs/multi-device-implementation.md）----
     // 登录设备列表（2.3）。{time} 最后活跃时间
-    'md_list_title': 'ログイン中のデバイス',
+    'md_list_title': 'ログイン中の端末',
     'md_list_current': 'この端末',
     'md_list_pending': '承認待ち',
     'md_list_online': 'オンライン',
     'md_list_offline': 'オフライン',
     'md_list_last_seen': '最終アクティブ：{time}',
-    'md_list_self_reported': 'デバイス名は各デバイスの自己申告で、確認されていません',
-    'md_list_unnamed': '名称未設定のデバイス',
-    'md_list_legacy': '旧バージョンのため個別にログアウトできません。パスワードを変更するとすべてのデバイスをログアウトできます',
-    'md_list_load_failed': 'デバイス一覧を読み込めませんでした。もう一度お試しください',
+    'md_list_self_reported': '端末名は各端末の自己申告で、確認されていません',
+    'md_list_unnamed': '名称未設定の端末',
+    'md_list_legacy': '旧バージョンのため個別にログアウトできません。パスワードを変更するとすべての端末をログアウトできます',
+    'md_list_load_failed': '端末一覧を読み込めませんでした。もう一度お試しください',
     // 移除设备（2.3）。md_removed_notice 显示在被移除的那台设备上
     'md_remove_action': 'ログアウトさせる',
-    'md_remove_title': 'このデバイスをログアウトさせますか？',
+    'md_remove_title': '選択した端末をログアウトさせますか？',
     'md_remove_body':
-        'ログアウト後、このデバイスは再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
-    'md_remove_done': 'デバイスをログアウトさせました',
+        'ログアウト後、選択した端末は再ログインが必要になります。すでに保存されている鍵とチャット履歴をリモートで消去することはできません。',
+    'md_remove_done': '端末をログアウトさせました',
     'md_remove_failed': 'ログアウトできませんでした。もう一度お試しください',
-    'md_removed_notice': 'このデバイスは削除されました',
+    'md_removed_notice': 'この端末は削除されました',
     // 授权新设备：已登录设备一侧，扫码并显示配对码（6.5 的 O）。{name}、{type} 是新设备自报的名称和类型
-    'md_auth_entry': '新しいデバイスを承認',
+    'md_auth_entry': '新しい端末を承認',
     'md_auth_warning_title': '承認する前に',
     'md_auth_warning_body':
-        '承認すると、新しいデバイスはあなたのメッセージを永続的に読めるようになり、リモートで取り消すことはできません。他人から送られてきたQRコードをスキャンしないでください。',
+        '承認すると、新しい端末はあなたのメッセージを永続的に読めるようになり、リモートで取り消すことはできません。他人から送られてきたQRコードをスキャンしないでください。',
     'md_auth_warning_continue': '理解してスキャンする',
-    'md_auth_scan_hint': '新しいデバイスに表示されたQRコードをスキャンしてください',
-    'md_auth_scan_invalid': 'デバイス承認用のQRコードではありません',
+    'md_auth_scan_hint': '新しい端末に表示されたQRコードをスキャンしてください',
+    'md_auth_scan_invalid': '端末承認用のQRコードではありません',
     'md_auth_scan_other_account': 'このQRコードは別のアカウントのものです',
-    'md_auth_not_found': 'QRコードの有効期限が切れました。新しいデバイスで再表示してください',
-    'md_auth_peer': '相手デバイスの自己申告：{name}（{type}）',
+    'md_auth_not_found': 'QRコードの有効期限が切れました。新しい端末で再表示してください',
+    'md_auth_peer': '相手の端末の自己申告：{name}（{type}）',
     'md_auth_confirm': '承認',
-    'md_auth_gate_blocked': 'この端末の鍵の状態に問題があります。解決するまで新しいデバイスを承認できません',
-    'md_auth_waiting': '新しいデバイスの受信を待っています…',
-    'md_auth_code_hint': '新しいデバイスでこの6桁の数字を入力してください',
-    'md_auth_done': '新しいデバイスへの取り込みが完了しました',
-    'md_auth_unconfirmed': '新しいデバイスで取り込まれたか確認できませんでした',
+    'md_auth_gate_blocked': 'この端末の鍵の状態に問題があります。解決するまで新しい端末を承認できません',
+    'md_auth_waiting': '新しい端末の受信を待っています…',
+    'md_auth_code_hint': '新しい端末でこの6桁の数字を入力してください',
+    'md_auth_done': '新しい端末への取り込みが完了しました',
+    'md_auth_unconfirmed': '新しい端末で取り込まれたか確認できませんでした',
     'md_auth_failed': '承認に失敗しました。もう一度お試しください',
     // 用已登录的设备授权：新设备一侧，显示二维码、输入配对码（6.5 的 N）
-    'md_pair_title': 'ログイン済みのデバイスで承認',
+    'md_pair_title': 'ログイン済みの端末で承認',
     'md_pair_qr_hint':
-        'ログイン済みのデバイスで「マイページ → ログイン中のデバイス → 新しいデバイスを承認」を開き、このQRコードをスキャンしてください',
+        'ログイン済みの端末で「マイページ → ログイン中の端末 → 新しい端末を承認」を開き、このQRコードをスキャンしてください',
     'md_pair_code_title': 'ペアリングコードを入力',
-    'md_pair_code_hint': 'ログイン済みのデバイスに表示された6桁の数字を入力してください',
+    'md_pair_code_hint': 'ログイン済みの端末に表示された6桁の数字を入力してください',
     'md_pair_code_format': '6桁の数字を入力してください',
     'md_pair_code_wrong': 'ペアリングコードが正しくありません。今回の承認は無効になりました。最初からやり直してください',
     'md_pair_decrypt_failed': '受信したデータを復号できません。今回の承認は無効になりました。最初からやり直してください',
     'md_pair_mismatch': '受信した鍵がアカウントと一致しないため、保存しませんでした。最初からやり直してください',
     'md_pair_expired': '今回の承認は期限切れです。最初からやり直してください',
     'md_pair_too_frequent': '操作が多すぎます。しばらくしてからお試しください',
-    'md_pair_need_password': '新しいデバイスの承認にはログインパスワードが必要です。先に設定してください',
+    'md_pair_need_password': '新しい端末の承認にはログインパスワードが必要です。先に設定してください',
     'md_pair_failed': 'エラーが発生しました。もう一度お試しください',
     'md_pair_restart': '最初からやり直す',
-    'md_pair_success': 'このデバイスは承認されました',
+    'md_pair_success': 'この端末は承認されました',
     // 验证设备页：有钥但 token 待授权，正在走挑战（6.7）
-    'md_verify_title': 'デバイスを確認しています',
-    'md_verify_body': 'このデバイスがあなたの鍵を持っていることを確認しています',
+    'md_verify_title': '端末を確認しています',
+    'md_verify_body': 'この端末があなたの鍵を持っていることを確認しています',
     'md_verify_network_failed': 'ネットワークエラーのため、確認が完了しませんでした',
     'md_verify_retry': '再試行',
-    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键。{version} 最低版本号
-    'md_prompt_authorize': 'ログイン済みのデバイスで承認',
-    'md_prompt_authorize_version': 'ログイン済みのデバイスを {version} 以上に更新する必要があります',
+    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
+    'md_prompt_authorize': 'ログイン済みの端末で承認',
+    'md_prompt_authorize_version': 'ログイン済みの端末を先に最新バージョンへ更新してください',
     'md_prompt_scan_migration': '以前のスマートフォンの移行コードをスキャン',
     // 重置身份确认里补充的后果（4.1）
     'md_reset_owned_groups': 'あなたが作成したグループでは、メッセージの閲覧も送信もできなくなります',
     // 公钥记录同步（5.3、5.5）
-    'md_record_conflict': 'あなたの別のデバイスに異なる鍵が記録されています',
+    'md_record_conflict': 'あなたの別の端末に異なる鍵が記録されています',
     'md_record_conflict_choose': '信頼できる方法で{name}さんに確認し、相手の画面と一致するコードを選んでください。',
-    'md_record_other_key': '別のデバイスの記録',
-    'md_record_local_key': 'このデバイスの記録',
-    'md_record_use_other': '別のデバイスの鍵を使う',
-    'md_record_keep_local': 'このデバイスの鍵を使い続ける',
+    'md_record_other_key': '別の端末の記録',
+    'md_record_local_key': 'この端末の記録',
+    'md_record_use_other': '別の端末の鍵を使う',
+    'md_record_keep_local': 'この端末の鍵を使い続ける',
     'md_record_keep_local_body':
-        'ほかのデバイスもこの鍵に切り替わります。「このデバイスの記録」のコードが{name}さんの画面と一致する場合だけ続けてください。',
-    'md_record_kept': 'このデバイスの鍵を保持しました',
+        'ほかの端末もこの鍵に切り替わります。「この端末の記録」のコードが{name}さんの画面と一致する場合だけ続けてください。',
+    'md_record_kept': 'この端末の鍵を保持しました',
     'md_record_server_invalid': 'サーバーから返された検証データに異常があります',
     // 来电（7.4）
-    'md_call_answered_elsewhere': '別のデバイスで応答しました',
+    'md_call_answered_elsewhere': '別の端末で応答しました',
   };
 
   static const Map<String, String> _zh = {
@@ -2057,9 +2057,9 @@ class AppText {
     'md_verify_body': '正在确认这台设备持有你的密钥',
     'md_verify_network_failed': '网络错误，没有完成验证',
     'md_verify_retry': '重试',
-    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键。{version} 最低版本号
+    // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': '用已登录的设备授权',
-    'md_prompt_authorize_version': '已登录的设备需要升级到 {version} 以上',
+    'md_prompt_authorize_version': '已登录的设备需要先升级到最新版',
     'md_prompt_scan_migration': '扫旧手机的迁移码',
     // 重置身份确认里补充的后果（4.1）
     'md_reset_owned_groups': '你创建的群将无法再读写',

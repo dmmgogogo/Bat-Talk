@@ -608,6 +608,25 @@ void main() {
           signal.loadKeyPair(), throwsA(isA<NoIdentityKeyException>()));
     });
 
+    test('公钥写对了、私钥写坏了：重算公钥发现不符，回滚', () async {
+      final before = snapshot();
+      service.debugPutAll = (box, entries) => box.putAll({
+            ...entries,
+            _idKey(uid): jsonEncode({
+              'publicKey': base64Encode(id.publicKey),
+              'privateKey': base64Encode(Uint8List(32)),
+            }),
+          });
+      await expectLater(
+          service.importPayload(payload,
+              currentUserId: uid,
+              fetchServerFingerprint: () async => id.fp),
+          throwsA(isA<StateError>()));
+      expect(snapshot(), before);
+      await expectLater(
+          signal.loadKeyPair(), throwsA(isA<NoIdentityKeyException>()));
+    });
+
     test('自检失败', () async {
       final before = snapshot();
       service.debugBeforeSelfCheck = () async => throw StateError('self check');
