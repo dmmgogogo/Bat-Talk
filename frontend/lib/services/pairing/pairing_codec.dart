@@ -54,7 +54,12 @@ class PairingQr {
       ..fixed(_pairingIdBytes(pairingId), _pairingIdLength)
       ..fixed(ephemeralPublicKey, 32)
       ..fixed(secret, 32);
-    return '$kPairingQrPrefix${base45Encode(body.toBytes())}';
+    final bytes = body.toBytes();
+    try {
+      return '$kPairingQrPrefix${base45Encode(bytes)}';
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
   }
 
   /// 前缀、版本、长度任一不对都抛 [E2eeException]。不要先去掉首尾空白：
@@ -71,15 +76,21 @@ class PairingQr {
     } on MigrationFormatException {
       throw const E2eeMalformedException('授权二维码不是合法的 Base45');
     }
-    if (bytes[0] != _version) throw E2eeUnsupportedVersionException(bytes[0]);
-    final userId = ByteData.sublistView(bytes).getInt64(1);
-    if (userId <= 0) throw const E2eeMalformedException('授权二维码的账号不合法');
-    return PairingQr(
-      userId: userId,
-      pairingId: hexLower(bytes.sublist(9, 25)),
-      ephemeralPublicKey: bytes.sublist(25, 57),
-      secret: bytes.sublist(57, 89),
-    );
+    try {
+      if (bytes[0] != _version) throw E2eeUnsupportedVersionException(bytes[0]);
+      final userId = ByteData.sublistView(bytes).getInt64(1);
+      if (userId <= 0) {
+        throw const E2eeMalformedException('授权二维码的账号不合法');
+      }
+      return PairingQr(
+        userId: userId,
+        pairingId: hexLower(bytes.sublist(9, 25)),
+        ephemeralPublicKey: bytes.sublist(25, 57),
+        secret: bytes.sublist(57, 89), // 是副本
+      );
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
   }
 }
 
@@ -145,22 +156,28 @@ class PairingKeys {
       remotePublicKey:
           SimplePublicKey(remotePublicKey, type: KeyPairType.x25519),
     );
-    final dh = await shared.extractBytes();
-    if (dh.every((b) => b == 0)) {
-      throw const E2eeMalformedException('X25519 结果全零');
-    }
+    final dh = Uint8List.fromList(await shared.extractBytes());
+    shared.destroy();
     final input = Uint8List.fromList([...dh, ...secret]);
-    final derived = await Hkdf(hmac: Hmac.sha256(), outputLength: 64).deriveKey(
-      secretKey: SecretKey(input),
-      nonce: const <int>[],
-      info: transcript,
-    );
-    final bytes = Uint8List.fromList(await derived.extractBytes());
-    final keys = PairingKeys._(
-        transcript, bytes.sublist(0, 32), bytes.sublist(32, 64));
-    input.fillRange(0, input.length, 0);
-    bytes.fillRange(0, bytes.length, 0);
-    return keys;
+    final isZero = dh.every((b) => b == 0);
+    dh.fillRange(0, dh.length, 0);
+    try {
+      if (isZero) throw const E2eeMalformedException('X25519 结果全零');
+      final derived =
+          await Hkdf(hmac: Hmac.sha256(), outputLength: 64).deriveKey(
+        secretKey: SecretKey(input),
+        nonce: const <int>[],
+        info: transcript,
+      );
+      final bytes = Uint8List.fromList(await derived.extractBytes());
+      derived.destroy();
+      final keys = PairingKeys._(
+          transcript, bytes.sublist(0, 32), bytes.sublist(32, 64));
+      bytes.fillRange(0, bytes.length, 0);
+      return keys;
+    } finally {
+      input.fillRange(0, input.length, 0);
+    }
   }
 
   static final _aes = AesGcm.with256bits(nonceLength: kE2eeIvLength);
@@ -262,7 +279,8 @@ class PairingPayload {
 
   String get fingerprint => identityKeyFingerprint(publicKey);
 
-  List<int> encode() => utf8.encode(jsonEncode({
+  /// 含私钥，用完由调用方清零。
+  Uint8List encode() => utf8.encode(jsonEncode({
         'v': _version,
         'uid': userId,
         'identity': {

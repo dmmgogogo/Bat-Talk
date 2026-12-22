@@ -25,6 +25,7 @@ import 'services/signal_protocol_service.dart';
 import 'services/key_migration/identity_key_gate.dart';
 import 'services/websocket_service.dart';
 import 'services/auth_service.dart';
+import 'services/device_identity.dart';
 import 'services/call_service.dart';
 import 'services/push_token_service.dart';
 import 'services/update_service.dart';
@@ -252,6 +253,7 @@ void main() {
         Hive.openBox(AppConfig.settingsBox),
         Hive.openBox(AppConfig.keysBox),
         Hive.openBox(AppConfig.sessionsBox),
+        DeviceIdentity.loadDeviceModel(),
         initializeDateFormatting('en_US', null),
         initializeDateFormatting('zh_CN', null),
         initializeDateFormatting('ja_JP', null),

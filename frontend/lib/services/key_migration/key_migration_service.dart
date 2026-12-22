@@ -573,6 +573,12 @@ class KeyMigrationService {
         if (checkFp != payloadFp) {
           throw StateError('导入后自检失败：本机指纹与载荷不符');
         }
+        // 上面比的是存下来的公钥；私钥写坏了要重算公钥才看得出来
+        if (writeIdentity &&
+            await _publicFingerprintOf(await check.extractPrivateKeyBytes()) !=
+                payloadFp) {
+          throw StateError('导入后自检失败：写入的私钥与公钥不符');
+        }
         await alsoWrite?.call();
       } catch (_) {
         // 逐键还原；某个键还原失败也继续还原其余键，最后一定清缓存，
@@ -603,6 +609,12 @@ class KeyMigrationService {
         untouchedUnreadableGroups: unreadable,
       );
     });
+  }
+
+  Future<String> _publicFingerprintOf(List<int> privateKey) async {
+    final pair = await _x25519.newKeyPairFromSeed(privateKey);
+    return _signal
+        .computeKeyFingerprint((await pair.extractPublicKey()).bytes);
   }
 
   /// 判断本机身份钥：本机无钥返回 false；本机钥指纹等于 [payloadFp] 返回 true；

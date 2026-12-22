@@ -430,6 +430,21 @@ void main() {
       await receiverAt(PairingReceiverStage.showingCode);
       expect(receiver.qr, isNot(first));
     });
+    test('核对期间（还没查到指纹）作废，回来换新码', () async {
+      newLocal.offline = true;
+      await scan();
+      unawaited(sender.authorize());
+      await receiverAt(PairingReceiverStage.verifying);
+      receiver.onBackground();
+      expect(receiver.stage, PairingReceiverStage.creating);
+      await until(() => server.sessions.isEmpty);
+      newLocal.offline = false;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(server.calls, isNot(contains('received')));
+      receiver.onForeground();
+      await receiverAt(PairingReceiverStage.showingCode);
+      await until(() => server.calls.where((c) => c == 'create').length == 2);
+    });
     test('输入短码时不作废，能继续完成', () async {
       await toCode();
       receiver
@@ -477,6 +492,48 @@ void main() {
       expect(lost, {'payload', 'received'});
       await receiver.submitCode(sender.shortCode!);
       expect(receiver.stage, PairingReceiverStage.imported);
+    });
+    test('断网后才取到密文：输入期限仍按服务器收到密文的时间算', () async {
+      var down = false;
+      server.failure = (call, _) =>
+          down && call == 'get' ? const PairingNetworkException() : null;
+      await scan();
+      down = true;
+      unawaited(sender.authorize());
+      await senderAt(PairingSenderStage.waiting);
+      clock = clock.add(const Duration(seconds: 60));
+      down = false;
+      await senderAt(PairingSenderStage.showingCode);
+      await receiverAt(PairingReceiverStage.enterCode);
+      final code = sender.shortCode!;
+      // 服务器上的会话在第 120 秒过期
+      clock = clock.add(const Duration(seconds: 61));
+      await receiver.submitCode(code);
+      await receiverFails('md_pair_expired');
+    });
+    test('密文发出去就没有答复：显示未能确认，并通知服务器作废', () async {
+      server.failure = (call, _) =>
+          call == 'payload' ? const PairingNetworkException() : null;
+      await scan();
+      unawaited(sender.authorize());
+      await until(() => server.calls.contains('payload'));
+      expect(sender.stage, PairingSenderStage.sending);
+      clock = clock.add(const Duration(seconds: 121));
+      await senderAt(PairingSenderStage.unconfirmed);
+      expect(sender.errorKey, isNull);
+      await until(() => server.calls.contains('cancel'));
+    });
+    test('答复丢了、重试时会话已经没了：不能说二维码失效', () async {
+      server.failure = (call, handled) {
+        if (call != 'payload' || !handled) return null;
+        server.sessions.clear();
+        return const PairingNetworkException();
+      };
+      await scan();
+      unawaited(sender.authorize());
+      await senderAt(PairingSenderStage.unconfirmed);
+      expect(server.calls.where((c) => c == 'payload').length, 2);
+      await until(() => server.calls.contains('cancel'));
     });
     test('完成通知一直发不出去：本机照样算导入成功，旧设备显示未能确认', () async {
       await toCode();

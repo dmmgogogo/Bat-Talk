@@ -80,6 +80,9 @@ class PairingReceiver extends ChangeNotifier {
   PairingKeys? _keys;
   PairingPayload? _payload;
   String? _shortCode;
+
+  /// 服务器还没收到密文的最晚时刻，按本机发出请求的时间算。
+  late DateTime _lastWaiting;
   DateTime? _codeDeadline;
   bool _suspended = false;
   bool _disposed = false;
@@ -134,7 +137,8 @@ class PairingReceiver extends ChangeNotifier {
   Future<({Uint8List ephemeralPublicKey, Uint8List ciphertext})?> _offer(
       PairingRun run) async {
     // 从发请求前开始计时，保证本机不会比服务器更晚过期
-    final deadline = _now().add(sessionTtl);
+    _lastWaiting = _now();
+    final deadline = _lastWaiting.add(sessionTtl);
     final id = (await run.guard(_api.createSession()))['pairing_id'];
     if (!isValidPairingId(id)) throw const PairingNetworkException();
     _sessionId = id as String;
@@ -151,6 +155,7 @@ class PairingReceiver extends ChangeNotifier {
     while (_now().isBefore(deadline)) {
       await run.wait(_pollInterval);
       final Map<String, dynamic> session;
+      final askedAt = _now();
       try {
         session = await run.guard(_api.getSession(id));
       } on PairingNetworkException {
@@ -162,7 +167,10 @@ class PairingReceiver extends ChangeNotifier {
         }
         rethrow;
       }
-      if (session['status'] == 'waiting') continue;
+      if (session['status'] == 'waiting') {
+        _lastWaiting = askedAt;
+        continue;
+      }
       // 还没交出随机数，状态只可能是 delivered
       if (session['status'] != 'delivered') {
         throw const _PairingFailure('md_pair_failed');
@@ -184,7 +192,9 @@ class PairingReceiver extends ChangeNotifier {
   /// 解密并核对载荷，都通过才交出随机数、让用户输入短码。
   Future<void> _verify(PairingRun run,
       ({Uint8List ephemeralPublicKey, Uint8List ciphertext}) delivery) async {
-    final deadline = _codeDeadline = _now().add(sessionTtl);
+    // 服务器从收到密文起计时，那一刻不早于上一次答复 waiting；断网后才取到时，
+    // 从现在起算会比服务器晚
+    final deadline = _codeDeadline = _lastWaiting.add(sessionTtl);
     final id = _sessionId!;
     _qr = null;
     _setStage(PairingReceiverStage.verifying);
@@ -201,7 +211,7 @@ class PairingReceiver extends ChangeNotifier {
 
     final PairingPayload payload;
     try {
-      final keys = await run.guard(PairingKeys.derive(
+      final keys = await PairingKeys.derive(
         privateKey: _ephemeralPrivateKey!,
         remotePublicKey: delivery.ephemeralPublicKey,
         secret: _secret!,
@@ -213,11 +223,14 @@ class PairingReceiver extends ChangeNotifier {
           oldDevicePublicKey: delivery.ephemeralPublicKey,
           identityFingerprint: fingerprint,
         ),
-      ));
+      );
+      if (!run.active) keys.wipe(); // 派生期间停止了，_wipe 清不到它
+      run.check();
       _keys = keys;
       _wipeEphemeral(); // 之后只用派生出来的密钥
-      final plaintext = await run.guard(keys.open(delivery.ciphertext));
+      final plaintext = await keys.open(delivery.ciphertext);
       try {
+        run.check();
         payload = _payload = PairingPayload.decode(plaintext);
       } finally {
         plaintext.fillRange(0, plaintext.length, 0);
@@ -332,10 +345,12 @@ class PairingReceiver extends ChangeNotifier {
     _setStage(PairingReceiverStage.imported);
   }
 
-  /// App 切到后台。只有等待扫码期间才作废：输入短码时用户可能要去另一台设备看数字。
+  /// App 切到后台。等待扫码和核对期间作废；输入短码时不作废，用户可能要去
+  /// 另一台设备看数字。
   void onBackground() {
     if (_stage != PairingReceiverStage.creating &&
-        _stage != PairingReceiverStage.showingCode) {
+        _stage != PairingReceiverStage.showingCode &&
+        _stage != PairingReceiverStage.verifying) {
       return;
     }
     _suspended = true;

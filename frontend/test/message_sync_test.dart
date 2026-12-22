@@ -147,6 +147,23 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  Future<void> until(bool Function() done) async {
+    final watch = Stopwatch()..start();
+    while (!done() && watch.elapsed < const Duration(seconds: 20)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(done(), isTrue, reason: '等不到：${server.calls} ${host.log}');
+  }
+
+  /// 触发的同步在合并窗口之后才开始，要写几次盘，慢的时候远不止几百毫秒，不能等固定
+  /// 时间：先等到它发出请求（这时占着 [key] 的锁），再排在它后面，轮到时它已写完。
+  Future<void> finished(String key, String call, {int calls = 1}) async {
+    await until(
+        () => server.calls.where((c) => c.startsWith(call)).length >= calls);
+    await sync.runExclusive(key, () async {});
+    await pumpEventQueue();
+  }
+
   Future<List<int>> cached([int conv = _conv]) async =>
       [for (final m in await cache.getChatMessages(conv)) m['message_id'] as int];
   Future<void> seed(List<Message> messages, {required int cursor}) async {
@@ -348,8 +365,9 @@ void main() {
     }
 
     Future<void> pull() async {
+      final before = server.calls.where((c) => c.startsWith('events')).length;
       sync.requestEvents();
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await finished('events', 'events', calls: before + 1);
     }
 
     setUp(() async {
@@ -462,7 +480,9 @@ void main() {
       server.private[_conv]!.removeWhere((m) => m.id == 4);
       server.addEvent(1, 'message_deleted', {'conversation_id': _conv, 'message_id': 4});
       sync.requestEvents();
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      // 事件已取到，正等着会话的锁
+      await until(() => server.calls.any((c) => c.startsWith('events')));
+      await pumpEventQueue(times: 200);
       gate.complete();
       await syncing;
       await pumpEventQueue(times: 200);
@@ -477,7 +497,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         sync.handleSelfSync(m);
       }
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await finished('pc_$_conv', 'p$_conv');
       expect(privateCalls(), hasLength(1));
 
       server.calls.clear();
@@ -517,7 +537,9 @@ void main() {
         ..handleSelfSync(selfSync({'kind': 'private'}))
         ..handleSelfSync(selfSync({'kind': 'future'}))
         ..handleSelfSync(WsMessage(type: WsMessageType.selfSync, timestamp: 0));
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await until(() => host.log.length >= 3);
+      await finished('pc_$_conv', 'p$_conv');
+      await finished('gc_$_gid', 'g$_gid');
       expect(await cached(), [1]);
       expect(await cache.getGroupMessages(_gid), hasLength(1));
       expect(host.log, unorderedEquals(['conversations', 'groups', 'key 7']));
@@ -571,7 +593,7 @@ void main() {
       server.addEvent(3, 'group_read', {'group_id': _gid, 'up_to_message_id': 1});
       server.onCall = (_) async => account = _other;
       sync.requestEvents();
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await finished('events', 'events');
       expect(server.calls, ['events 0']);
       expect(host.log, isEmpty);
       expect(state.cursorOf('ev'), 0);
