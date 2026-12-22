@@ -473,33 +473,3 @@ func TestValidateTokenFully_DeviceSession(t *testing.T) {
 		}
 	}
 }
-
-// 留给后续任务的空实现必须明确报错，不能看起来成功。实现之后从这里删掉对应的行。
-func TestPlaceholdersReportNotImplemented(t *testing.T) {
-	setupSessionTest(t)
-	token, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
-	cfg := *web.BConfig
-	h := web.NewControllerRegisterWithCfg(&cfg)
-	for _, r := range []struct {
-		path, method string
-		c            web.ControllerInterface
-	}{
-		{"/sync/events", "get:GetEvents", &SyncController{}},
-		{"/record-sync", "get:GetRecordSync;put:PutRecordSync", &RecordSyncController{}},
-		{"/lookup", "post:LookupIdentityKeys", &KeyLookupController{}},
-		{"/pairing", "post:CreateSession;get:GetSession", &PairingController{}},
-		{"/pairing/received", "post:MarkReceived", &PairingController{}},
-		{"/pairing/complete", "post:Complete", &PairingController{}},
-		{"/pairing/peer", "get:GetPeer", &PairingController{}},
-		{"/pairing/payload", "post:SubmitPayload", &PairingController{}},
-		{"/pairing/cancel", "post:Cancel", &PairingController{}},
-	} {
-		h.Add(r.path, r.c, web.WithRouterMethods(r.c, r.method))
-		for _, m := range strings.Split(r.method, ";") {
-			verb := strings.ToUpper(strings.Split(m, ":")[0])
-			if got := doKeyTestRequest(t, h, httptest.NewRequest(verb, r.path, nil), token); got.Code != conf.NOT_IMPLEMENTED {
-				t.Errorf("%s %s: code got %d", verb, r.path, got.Code)
-			}
-		}
-	}
-}

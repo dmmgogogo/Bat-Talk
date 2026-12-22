@@ -3,9 +3,12 @@ package social
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	syncevent "secure-chat/models/sync"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
@@ -621,47 +624,77 @@ func IsGroupOwner(groupID, userID int64) bool {
 // 群组密钥分发方法
 // ==========================================
 
-// SaveGroupEncryptedKey 保存（或更新）某成员的加密群密钥
+// GroupKeyVersion 目前唯一允许的群密钥版本。取密钥时取最大版本，放开的话任一成员写一个版本 2 就能让全群取到假密钥。
+const GroupKeyVersion = 1
+
+// 群密钥包裹被拒的原因，也是返回给客户端的 reason
+var (
+	ErrGroupKeyNotMember   = errors.New("not_member")          // 目标不是群成员
+	ErrGroupKeyOwnerOnly   = errors.New("owner_only")          // 目标是群主，只能群主自己写
+	ErrGroupKeyNoOverwrite = errors.New("overwrite_forbidden") // 目标已有包裹，分发者不是原分发者、群主或管理员
+)
+
+// SaveGroupEncryptedKey 保存（或更新）某成员的加密群密钥。检查和写入在同一事务里，不通过返回上面三个错误之一。
 func SaveGroupEncryptedKey(groupID, userID, distributorUserID int64, encryptedKey string, keyVersion int) error {
-	o := orm.NewOrm()
-
-	existing := &GroupEncryptedKey{}
-	err := o.QueryTable(new(GroupEncryptedKey)).
-		Filter("group_id", groupID).
-		Filter("user_id", userID).
-		Filter("key_version", keyVersion).
-		One(existing)
-
-	if err == orm.ErrNoRows {
-		record := &GroupEncryptedKey{
-			GroupID:           groupID,
-			UserID:            userID,
-			EncryptedKey:      encryptedKey,
-			DistributorUserID: distributorUserID,
-			KeyVersion:        keyVersion,
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		// ⚠️ 必须是事务里的第一条语句：锁住目标的成员行，让同一目标的并发分发串行；
+		// 否则两个人同时看到「还没有包裹」，后写的会绕过覆盖检查。快照也要在拿到锁之后才建立。
+		var targetRole string
+		err := tx.Raw(
+			"SELECT role FROM group_members WHERE group_id = ? AND user_id = ? AND is_banned = false FOR UPDATE", groupID, userID,
+		).QueryRow(&targetRole)
+		if err == orm.ErrNoRows {
+			return ErrGroupKeyNotMember
 		}
-		_, err = o.Insert(record)
 		if err != nil {
-			logs.Error("[GroupKey] 保存群密钥失败: group=%d, user=%d, err=%v", groupID, userID, err)
 			return err
 		}
-		logs.Info("[GroupKey] 密钥已分发: group=%d, user=%d, version=%d", groupID, userID, keyVersion)
-		return nil
-	}
-	if err != nil {
-		logs.Error("[GroupKey] 查询群密钥失败: %v", err)
-		return err
-	}
+		if MemberRole(targetRole) == RoleOwner && distributorUserID != userID {
+			return ErrGroupKeyOwnerOnly
+		}
 
-	// 更新已有记录
-	existing.EncryptedKey = encryptedKey
-	existing.DistributorUserID = distributorUserID
-	_, err = o.Update(existing, "encrypted_key", "distributor_user_id")
+		var existingID, existingDistributor int64
+		err = tx.Raw(
+			"SELECT id, distributor_user_id FROM group_encrypted_keys WHERE group_id = ? AND user_id = ? AND key_version = ?",
+			groupID, userID, keyVersion,
+		).QueryRow(&existingID, &existingDistributor)
+		if err == orm.ErrNoRows {
+			_, err = tx.Insert(&GroupEncryptedKey{
+				GroupID:           groupID,
+				UserID:            userID,
+				EncryptedKey:      encryptedKey,
+				DistributorUserID: distributorUserID,
+				KeyVersion:        keyVersion,
+			})
+			return err
+		}
+		if err != nil {
+			return err
+		}
+
+		if existingDistributor != distributorUserID {
+			var role string
+			err = tx.Raw(
+				"SELECT role FROM group_members WHERE group_id = ? AND user_id = ? AND is_banned = false", groupID, distributorUserID,
+			).QueryRow(&role)
+			if err != nil && err != orm.ErrNoRows {
+				return err
+			}
+			if MemberRole(role) != RoleOwner && MemberRole(role) != RoleAdmin {
+				return ErrGroupKeyNoOverwrite
+			}
+		}
+		_, err = tx.Raw(
+			"UPDATE group_encrypted_keys SET encrypted_key = ?, distributor_user_id = ? WHERE id = ?",
+			encryptedKey, distributorUserID, existingID,
+		).Exec()
+		return err
+	})
 	if err != nil {
-		logs.Error("[GroupKey] 更新群密钥失败: %v", err)
+		logs.Error("[GroupKey] 保存群密钥失败: group=%d, user=%d, err=%v", groupID, userID, err)
 		return err
 	}
-	logs.Info("[GroupKey] 密钥已更新: group=%d, user=%d, version=%d", groupID, userID, keyVersion)
+	logs.Info("[GroupKey] 密钥已保存: group=%d, user=%d, version=%d", groupID, userID, keyVersion)
 	return nil
 }
 

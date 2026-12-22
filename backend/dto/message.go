@@ -39,6 +39,10 @@ type ConversationItem struct {
 	LastMessageType    int    `json:"last_message_type"` // 最后消息类型 1=文本 2=图片 3=视频 4=文件 5=音频
 	LastActiveAt       int64  `json:"last_active_at"`    // 最后活跃时间
 	UnreadCount        int    `json:"unread_count"`      // 未读消息数
+
+	// 最后一条消息的 id 和发送者，客户端用来核对预览是不是重放
+	LastMessageID     int64 `json:"last_message_id"`
+	LastMessageSender int64 `json:"last_message_sender_id"`
 }
 
 // ConversationListResp 会话列表响应
@@ -75,6 +79,8 @@ type MessageItem struct {
 type MessageHistoryResp struct {
 	Messages []MessageItem `json:"messages"`
 	HasMore  bool          `json:"has_more"` // 是否还有更多历史消息
+	// 增量游标可以安全推进到的 id；本页最小 id 的消息创建不满 5 秒时不返回，客户端不动游标
+	NextAfterID *int64 `json:"next_after_id,omitempty"`
 }
 
 // ============= 消息送达/已读 =============

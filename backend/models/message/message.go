@@ -1,12 +1,21 @@
 package message
 
 import (
-	"context"
 	"encoding/base64"
+	"errors"
+	"strings"
 	"time"
+
+	syncevent "secure-chat/models/sync"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
+	"github.com/go-sql-driver/mysql"
+)
+
+const (
+	mysqlErrNoSuchTable = 1146
+	readEventMaxIDs     = 50 // 一条 messages_read 事件最多带的消息 id 数，受 sync_events.payload 长度限制
 )
 
 func init() {
@@ -332,47 +341,165 @@ func GetMessageByID(messageID int64) (*Message, error) {
 	return msg, nil
 }
 
-// DeleteMessageByID 物理删除消息及关联状态（事务）
-func DeleteMessageByID(messageID int64) error {
-	o := orm.NewOrm()
-	return o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
-		// 清理关联的送达状态
-		_, _ = txOrm.QueryTable(new(MessageDeliveryStatus)).
-			Filter("message_id", messageID).
-			Delete()
-		// 删除消息主记录
-		_, err := txOrm.Delete(&Message{ID: messageID})
-		return err
+// deleteDeliveryStatus 清理关联的送达状态。这张表不是每个环境都有，缺表时跳过；
+// 其他错误必须中止：死锁会让 MySQL 回滚整个事务，忽略它继续执行，后面的语句就不在事务里了。
+func deleteDeliveryStatus(tx *syncevent.Tx, cond string, args ...interface{}) error {
+	_, err := tx.Raw("DELETE FROM message_delivery_status WHERE "+cond, args...).Exec()
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrNoSuchTable {
+		return nil
+	}
+	return err
+}
+
+// DeleteMessage 物理删除消息及关联状态，同一事务里给会话双方写同步事件。消息已被别人删掉时不写事件。
+func DeleteMessage(m *Message) error {
+	return syncevent.WithTx(func(tx *syncevent.Tx) error {
+		if err := deleteDeliveryStatus(tx, "message_id = ?", m.ID); err != nil {
+			return err
+		}
+		result, err := tx.Raw("DELETE FROM messages WHERE id = ?", m.ID).Exec()
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return tx.AppendEvents(eventsForBoth(m.FromUserID, m.ToUserID, syncevent.TypeMessageDeleted, syncevent.Payload{
+			"conversation_id": m.ConversationID,
+			"message_id":      m.ID,
+		})...)
 	})
 }
 
-// DeleteAllMessagesInConversation 删除指定会话中双方的全部消息（事务），参照 Telegram「为我和对方删除」
-func DeleteAllMessagesInConversation(conversationID int64) (int64, error) {
-	return deleteConversationMessages(conversationID, 0)
+// eventsForBoth 给会话双方各一条相同的事件
+func eventsForBoth(userA, userB int64, eventType string, payload syncevent.Payload) []syncevent.Event {
+	events := []syncevent.Event{{UserID: userA, Type: eventType, Payload: payload}}
+	if userB != userA {
+		events = append(events, syncevent.Event{UserID: userB, Type: eventType, Payload: payload})
+	}
+	return events
+}
+
+// MarkMessagesRead 把发给该用户的这些消息标为已读，同一事务里写同步事件，只含这次真正改动的 id。返回改动的条数。
+func MarkMessagesRead(messageIDs []int64, userID int64, now time.Time) (int64, error) {
+	var ids []int64
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		args := make([]interface{}, 0, len(messageIDs)+1)
+		for _, id := range messageIDs {
+			args = append(args, id)
+		}
+		if _, err := tx.Raw(
+			"SELECT id FROM messages WHERE id IN ("+placeholders(len(messageIDs))+") AND to_user_id = ? AND read_at IS NULL ORDER BY id FOR UPDATE",
+			append(args, userID)...,
+		).QueryRows(&ids); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		args = []interface{}{now}
+		for _, id := range ids {
+			args = append(args, id)
+		}
+		if _, err := tx.Raw("UPDATE messages SET read_at = ? WHERE id IN ("+placeholders(len(ids))+")", args...).Exec(); err != nil {
+			return err
+		}
+		var events []syncevent.Event
+		for start := 0; start < len(ids); start += readEventMaxIDs {
+			chunk := ids[start:min(start+readEventMaxIDs, len(ids))]
+			events = append(events, syncevent.Event{
+				UserID: userID, Type: syncevent.TypeMessagesRead, Payload: syncevent.Payload{"message_ids": chunk},
+			})
+		}
+		return tx.AppendEvents(events...)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(ids)), nil
+}
+
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// MarkConversationRead 把会话里发给该用户、id 大于 clearedUpTo 的未读消息全部标为已读，同一事务里写同步事件。
+// 返回改动的条数和其中最大的消息 id，没有未读时都是 0，也不写事件。
+func MarkConversationRead(conversationID, userID, clearedUpTo int64, now time.Time) (count, maxReadID int64, err error) {
+	const cond = "conversation_id = ? AND to_user_id = ? AND read_at IS NULL AND id > ?"
+	err = syncevent.WithTx(func(tx *syncevent.Tx) error {
+		// 先定下上限再改：不带上限的话，这期间到达的新消息会被改成已读却不在事件范围里
+		if err := tx.Raw(
+			"SELECT COALESCE(MAX(id), 0) FROM messages WHERE "+cond+" FOR UPDATE", conversationID, userID, clearedUpTo,
+		).QueryRow(&maxReadID); err != nil || maxReadID == 0 {
+			return err
+		}
+		result, err := tx.Raw(
+			"UPDATE messages SET read_at = ? WHERE "+cond+" AND id <= ?", now, conversationID, userID, clearedUpTo, maxReadID,
+		).Exec()
+		if err != nil {
+			return err
+		}
+		if count, err = result.RowsAffected(); err != nil {
+			return err
+		}
+		return tx.AppendEvents(syncevent.Event{UserID: userID, Type: syncevent.TypeConversationRead, Payload: syncevent.Payload{
+			"conversation_id":  conversationID,
+			"up_to_message_id": maxReadID,
+		}})
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return count, maxReadID, nil
+}
+
+// DeleteAllMessagesInConversation 删除指定会话中双方的全部消息（事务），参照 Telegram「为我和对方删除」。
+// userA、userB 是会话双方，用来写同步事件。
+func DeleteAllMessagesInConversation(conversationID, userA, userB int64) (int64, error) {
+	return deleteConversationMessages(conversationID, 0, userA, userB)
 }
 
 // DeleteMyMessagesInConversation 删除指定会话中我发送的全部消息（事务）。
 // 只给旧版客户端（≤1.9.0 build 1）的「为我和对方删除」用，它的确认框写的是「删除你发送的消息」，行为保持不变。
-func DeleteMyMessagesInConversation(conversationID, userID int64) (int64, error) {
-	return deleteConversationMessages(conversationID, userID)
+func DeleteMyMessagesInConversation(conversationID, userID, otherUserID int64) (int64, error) {
+	return deleteConversationMessages(conversationID, userID, userID, otherUserID)
 }
 
 // ClearConversationForUser 只为该用户删除整段对话（参照 Telegram 不勾选「为我和对方删除」）：
 // 把他在会话里的删除水位推到会话当前最大消息 id，id 不大于水位的消息此后对他不可见，对方不受影响。
 // 一条语句完成「取最大 id + 写水位」，重复调用只升不降（GREATEST），返回写入后的水位。
+// 同一事务里给他自己写同步事件；水位为 0（会话里没有消息）时没有东西可清，不写。
 func ClearConversationForUser(conversationID, userID int64) (int64, error) {
-	now := time.Now()
-	if _, err := orm.NewOrm().Raw(
-		`INSERT INTO conversation_user_clears (conversation_id, user_id, cleared_up_to_message_id, created_at, updated_at)
-		 SELECT ?, ?, COALESCE(MAX(id), 0), ?, ? FROM messages WHERE conversation_id = ?
-		 ON DUPLICATE KEY UPDATE
-			cleared_up_to_message_id = GREATEST(cleared_up_to_message_id, VALUES(cleared_up_to_message_id)),
-			updated_at = VALUES(updated_at)`,
-		conversationID, userID, now, now, conversationID,
-	).Exec(); err != nil {
+	var upTo int64
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		now := time.Now()
+		if _, err := tx.Raw(
+			`INSERT INTO conversation_user_clears (conversation_id, user_id, cleared_up_to_message_id, created_at, updated_at)
+			 SELECT ?, ?, COALESCE(MAX(id), 0), ?, ? FROM messages WHERE conversation_id = ?
+			 ON DUPLICATE KEY UPDATE
+				cleared_up_to_message_id = GREATEST(cleared_up_to_message_id, VALUES(cleared_up_to_message_id)),
+				updated_at = VALUES(updated_at)`,
+			conversationID, userID, now, now, conversationID,
+		).Exec(); err != nil {
+			return err
+		}
+		if err := tx.Raw(
+			"SELECT cleared_up_to_message_id FROM conversation_user_clears WHERE conversation_id = ? AND user_id = ?",
+			conversationID, userID,
+		).QueryRow(&upTo); err != nil || upTo == 0 {
+			return err
+		}
+		return tx.AppendEvents(syncevent.Event{UserID: userID, Type: syncevent.TypeConversationCleared, Payload: syncevent.Payload{
+			"conversation_id":  conversationID,
+			"up_to_message_id": upTo,
+		}})
+	})
+	if err != nil {
 		return 0, err
 	}
-	return GetClearedUpTo(conversationID, userID)
+	return upTo, nil
 }
 
 // GetClearedUpTo 返回该用户在会话里的删除水位；没有只为自己删除过返回 0，即全部消息可见。
@@ -390,29 +517,41 @@ func GetClearedUpTo(conversationID, userID int64) (int64, error) {
 
 // deleteConversationMessages fromUserID 为 0 时删除会话内全部消息，否则只删该用户发的。
 // 物理删除而非软删除：端到端加密的「删除」要让密文从服务器上消失。
-func deleteConversationMessages(conversationID, fromUserID int64) (int64, error) {
-	cond, args := "conversation_id = ?", []interface{}{conversationID}
-	if fromUserID > 0 {
-		cond, args = "conversation_id = ? AND from_user_id = ?", []interface{}{conversationID, fromUserID}
-	}
-	o := orm.NewOrm()
+// 同一事务里给会话双方（userA、userB）写同步事件，一条都没删到时不写。
+func deleteConversationMessages(conversationID, fromUserID, userA, userB int64) (int64, error) {
 	var count int64
-	err := o.DoTx(func(ctx context.Context, txOrm orm.TxOrmer) error {
+	err := syncevent.WithTx(func(tx *syncevent.Tx) error {
+		// 先定下上限再删，删除范围和事件里的 up_to_message_id 才一致；这之后到达的新消息不受影响
+		var upTo int64
+		if err := tx.Raw("SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = ?", conversationID).QueryRow(&upTo); err != nil || upTo == 0 {
+			return err
+		}
+		cond, args := "conversation_id = ? AND id <= ?", []interface{}{conversationID, upTo}
+		if fromUserID > 0 {
+			cond += " AND from_user_id = ?"
+			args = append(args, fromUserID)
+		}
 		// 用子查询删除关联的送达状态
-		_, _ = txOrm.Raw(
-			"DELETE FROM message_delivery_status WHERE message_id IN (SELECT id FROM messages WHERE "+cond+")",
-			args...,
-		).Exec()
-
-		// 批量删除消息
-		result, err := txOrm.Raw("DELETE FROM messages WHERE "+cond, args...).Exec()
+		if err := deleteDeliveryStatus(tx, "message_id IN (SELECT id FROM messages WHERE "+cond+")", args...); err != nil {
+			return err
+		}
+		result, err := tx.Raw("DELETE FROM messages WHERE "+cond, args...).Exec()
 		if err != nil {
 			return err
 		}
-		count, _ = result.RowsAffected()
-		return nil
+		if count, err = result.RowsAffected(); err != nil || count == 0 {
+			return err
+		}
+		return tx.AppendEvents(eventsForBoth(userA, userB, syncevent.TypeConversationDeleted, syncevent.Payload{
+			"conversation_id":  conversationID,
+			"up_to_message_id": upTo,
+			"from_user_id":     fromUserID,
+		})...)
 	})
-	return count, err
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // CheckConversationAccess 检查用户是否有权访问会话

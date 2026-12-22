@@ -82,7 +82,7 @@ func TestClearConversationForUser_OnlyRises(t *testing.T) {
 	}
 
 	// 之后双方的消息被整段删掉，会话里没消息了（MAX 为空、COALESCE 成 0）：再删一次水位也不能退回 0
-	if _, err := DeleteAllMessagesInConversation(1); err != nil {
+	if _, err := DeleteAllMessagesInConversation(1, 100, 200); err != nil {
 		t.Fatalf("删除双方消息失败: %v", err)
 	}
 	upTo, err = ClearConversationForUser(1, 100)

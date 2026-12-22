@@ -15,6 +15,12 @@ func setupDeleteConvTestDB(t *testing.T) orm.Ormer {
 	o := orm.NewOrm()
 	for _, stmt := range []string{
 		`DROP TABLE IF EXISTS message_delivery_status`,
+		`DROP TABLE IF EXISTS sync_events`,
+		// 与 022 迁移一致
+		`CREATE TABLE sync_events (
+			id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id BIGINT NOT NULL, type VARCHAR(32) NOT NULL,
+			payload VARCHAR(1000) NOT NULL, created_at DATETIME NOT NULL
+		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS messages`,
 		`CREATE TABLE messages (
 			id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -50,7 +56,7 @@ func countRows(t *testing.T, o orm.Ormer, query string, args ...interface{}) int
 func TestDeleteAllMessagesInConversation_DeletesBothSides(t *testing.T) {
 	o := setupDeleteConvTestDB(t)
 
-	count, err := DeleteAllMessagesInConversation(1)
+	count, err := DeleteAllMessagesInConversation(1, 100, 200)
 	if err != nil {
 		t.Fatalf("删除失败: %v", err)
 	}
@@ -75,7 +81,7 @@ func TestDeleteAllMessagesInConversation_DeletesBothSides(t *testing.T) {
 func TestDeleteMyMessagesInConversation_OnlyMine(t *testing.T) {
 	o := setupDeleteConvTestDB(t)
 
-	count, err := DeleteMyMessagesInConversation(1, 100)
+	count, err := DeleteMyMessagesInConversation(1, 100, 200)
 	if err != nil {
 		t.Fatalf("删除失败: %v", err)
 	}
