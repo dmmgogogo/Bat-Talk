@@ -25,7 +25,7 @@ class _Service implements CallService {
   final ValueNotifier<CallSecurity> security =
       ValueNotifier(const CallSecurity(CallSecurityPhase.none));
   @override
-  Future<void> makeCall(int userId) async =>
+  Future<void> makeCall(int userId, {bool video = false}) async =>
       log.add('拨打 $userId 已监听=${states.hasListener}');
   @override
   Future<void> answerCall() async => log.add('接听');

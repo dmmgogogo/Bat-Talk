@@ -8,7 +8,9 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
+import 'call_control.dart';
 import 'call_diagnostics_service.dart';
+import 'call_media.dart';
 import 'call_signaling.dart';
 import 'contact_key_service.dart';
 import 'e2ee/call_signal_codec.dart';
@@ -51,6 +53,37 @@ enum CallNotice {
   microphoneDenied, // 没有麦克风权限
 }
 
+/// 出错结束时更具体的原因，见 [CallStateEvent.failure]。
+/// 不写进通话记录；[CallEndReason] 和 [CallNotice] 不变，不认识它的界面照旧提示。
+enum CallFailure {
+  /// 打开麦克风一直没有结果，多半是权限框没有处理。同时带
+  /// [CallNotice.microphoneDenied]。
+  microphoneTimeout,
+
+  /// 建立连接的某一步一直没有返回。
+  setupTimeout,
+}
+
+/// 通话中关于视频的提示，见 [CallService.videoNotice]。通话不受影响。
+enum CallVideoNotice {
+  /// 拨视频时没有摄像头权限，已改拨语音。
+  cameraDenied,
+
+  /// 拨视频时没有摄像头或打不开，已改拨语音。
+  cameraFailed,
+}
+
+/// 建立连接的每一步最多等多久。Mac 上麦克风权限没有决定时，原生调用可能很久不返回。
+const Duration kCallNegotiationTimeout = Duration(seconds: 20);
+
+class _CallTimeout implements Exception {
+  final CallFailure failure;
+  const _CallTimeout(this.failure);
+
+  @override
+  String toString() => '通话准备超时: ${failure.name}';
+}
+
 /// 自动回绝来电时 `call_reject` 的 metadata.reason。服务器只看有没有：
 /// 没有就当成用户手动拒接，会让这个账号的所有设备停止响铃。
 abstract final class CallRejectReason {
@@ -82,6 +115,10 @@ class CallStateEvent {
   final bool? wasConnected;
   final bool? isOutgoing;
   final CallNotice? notice;
+  final CallFailure? failure;
+
+  /// 只在结束时有意义：通话记录要不要写成视频通话。
+  final bool isVideoCall;
 
   /// 结束之前对方响过铃。
   final bool peerRang;
@@ -94,6 +131,8 @@ class CallStateEvent {
     this.wasConnected,
     this.isOutgoing,
     this.notice,
+    this.failure,
+    this.isVideoCall = false,
     this.peerRang = false,
   });
 
@@ -111,7 +150,7 @@ class CallStateEvent {
           }.contains(endReason));
 }
 
-/// WebRTC 语音通话服务
+/// WebRTC 通话服务。视频部分在 [CallMediaController]，这里只接线。
 class CallService {
   final Logger _logger = createLogger();
   static final CallService _instance = CallService._internal();
@@ -127,6 +166,7 @@ class CallService {
     SignalProtocolService? signalService,
     Future<RTCPeerConnection> Function(Map<String, dynamic>)? peerConnection,
     Future<MediaStream> Function(Map<String, dynamic>)? userMedia,
+    CallMediaPlatform mediaPlatform = const CallMediaPlatform(),
     bool sendEncryptedCall = kSendEncryptedCall,
   })  : _wsService = wsService ?? WebSocketService(),
         _apiService = apiService ?? ApiService(),
@@ -136,6 +176,7 @@ class CallService {
         _getUserMedia = userMedia ??
             ((constraints) =>
                 navigator.mediaDevices.getUserMedia(constraints)),
+        _mediaPlatform = mediaPlatform,
         _sendEncryptedCall = sendEncryptedCall;
 
   final WebSocketService _wsService;
@@ -145,8 +186,9 @@ class CallService {
   final Future<RTCPeerConnection> Function(Map<String, dynamic>)
       _newPeerConnection;
   final Future<MediaStream> Function(Map<String, dynamic>) _getUserMedia;
+  final CallMediaPlatform _mediaPlatform;
 
-  /// 主动拨打用密文，同时拒绝明文信令。
+  /// 拨语音用密文，同时拒绝明文信令。拨视频总是密文，不看它。
   final bool _sendEncryptedCall;
   final Random _random = Random();
 
@@ -163,6 +205,12 @@ class CallService {
   /// 当前这通电话的信令。每通新建一个，也用来在每个 await 之后确认仍是同一通：
   /// `_call != call` 就说明已经挂断，或已经是另一通了。
   CallSignaling? _call;
+
+  /// 当前这通电话的视频部分，和 [_call] 同时建立和结束。
+  CallMediaController? _media;
+
+  /// 上一通的摄像头和连接释放完。不抛异常，最多等 [kCallMediaCleanupTimeout]。
+  Future<void> _mediaCleanup = Future.value();
 
   /// 正在解密、还没响铃的来电，键是「发送者|call_id」。
   final Map<String, OpeningOffer> _openingOffers = {};
@@ -221,6 +269,24 @@ class CallService {
   ValueListenable<CallSecurity> get security => _security;
   final ValueNotifier<CallSecurity> _security =
       ValueNotifier(const CallSecurity(CallSecurityPhase.none));
+
+  /// 当前通话的视频状态，结束后是 [CallVideoState.none]。来电响铃时
+  /// [CallVideoState.intent] 已经是对方拨的类型。
+  ValueListenable<CallVideoState> get videoState => _videoState;
+  final ValueNotifier<CallVideoState> _videoState =
+      ValueNotifier(CallVideoState.none);
+
+  /// 本机画面，只在摄像头开着时有。
+  ValueListenable<RTCVideoRenderer?> get localVideo => _localVideo;
+  final ValueNotifier<RTCVideoRenderer?> _localVideo = ValueNotifier(null);
+
+  /// 对方画面。要不要显示看 [CallVideoState.remoteCamera]。
+  ValueListenable<RTCVideoRenderer?> get remoteVideo => _remoteVideo;
+  final ValueNotifier<RTCVideoRenderer?> _remoteVideo = ValueNotifier(null);
+
+  /// 关于视频的提示，null 是没有。会随通话进展出现和消失，结束时清空。
+  ValueListenable<CallVideoNotice?> get videoNotice => _videoNotice;
+  final ValueNotifier<CallVideoNotice?> _videoNotice = ValueNotifier(null);
 
   /// 通话状态流
   Stream<CallStateEvent> get stateStream => _stateController.stream;
@@ -352,8 +418,9 @@ class CallService {
 
   // ============= 发起通话 =============
 
-  /// 发起语音通话
-  Future<void> makeCall(int recipientUserId) async {
+  /// 发起通话。[video] 为真时先打开摄像头在本机预览，对方接听并支持视频之后才发出去；
+  /// 摄像头打不开就改拨语音，原因在 [videoNotice]。
+  Future<void> makeCall(int recipientUserId, {bool video = false}) async {
     if (_state != CallState.idle) {
       _logger.w('当前正在通话中');
       return;
@@ -362,13 +429,15 @@ class CallService {
     _signalService.ensureIdentityWritable();
 
     final call = CallSignaling.outgoing(
-      encrypted: _sendEncryptedCall,
+      // 视频一律用密文。不能去改 _sendEncryptedCall，它还决定收不收明文来电
+      encrypted: video || _sendEncryptedCall,
       localUserId: _signalService.currentUserId ?? 0,
       remoteUserId: recipientUserId,
       callId: _newCallId(),
     );
     // 第一个 await 之前就占住，准备期间挂断才能生效
-    _beginCall(call);
+    final media =
+        _beginCall(call, video ? CallMedia.video : CallMedia.voice);
     _isSpeakerOn = true;
     try {
       if (call.encrypted) {
@@ -387,18 +456,24 @@ class CallService {
         remoteUserId: recipientUserId,
       );
 
+      if (video) {
+        await _openPreview(call, media);
+        if (_call != call) return;
+      }
+
       // 1. 创建 PeerConnection，打开麦克风
-      final pc = await _prepareMedia(call);
+      final pc = await _prepareMedia(call, media);
       if (pc == null) return;
+      await _negotiate(media.prepareOffer(pc));
+      if (_call != call) return;
 
       // 2. 创建 Offer。先加密再 setLocalDescription，用的是同一份 SDP
-      final offer = await pc.createOffer({
-        'offerToReceiveAudio': true,
-        'offerToReceiveVideo': false,
-      });
-      final content = await call.createOffer(offer.sdp!);
+      final offer = await _negotiate(pc.createOffer(media.sdpOptions));
       if (_call != call) return;
-      await pc.setLocalDescription(offer);
+      final content = await call.createOffer(offer.sdp!,
+          media: media.state.value.intent);
+      if (_call != call) return;
+      await _negotiate(pc.setLocalDescription(offer));
 
       // 上面几步都是异步的，期间用户点了挂断的话，这里再发 offer，
       // 对方会对着一通已取消的电话响铃。
@@ -426,7 +501,79 @@ class CallService {
     }
   }
 
-  void _beginCall(CallSignaling call) {
+  /// 拨视频时先在本机预览。打不开就把这通改成语音，照常拨打。
+  Future<void> _openPreview(
+      CallSignaling call, CallMediaController media) async {
+    // 上一通刚挂断时摄像头可能还没放开
+    await _mediaCleanup;
+    if (_call != call) return;
+    final result = await media.setCameraEnabled(true);
+    if (_call != call) return;
+    if (result == CallCameraResult.permissionDenied ||
+        result == CallCameraResult.failed) {
+      media.downgradeToVoice();
+      _videoNotice.value = result == CallCameraResult.failed
+          ? CallVideoNotice.cameraFailed
+          : CallVideoNotice.cameraDenied;
+    }
+  }
+
+  /// 建立连接的一步，超时抛 [_CallTimeout]，由调用方结束通话。
+  Future<T> _negotiate<T>(Future<T> step) =>
+      step.timeout(kCallNegotiationTimeout,
+          onTimeout: () => throw const _CallTimeout(CallFailure.setupTimeout));
+
+  /// 每通电话一个，明文通话也建（什么都不做）。只登记，不碰设备和连接。
+  CallMediaController _createMedia(CallSignaling call, CallMedia intent) {
+    final media = CallMediaController(
+      encrypted: call.encrypted,
+      isOutgoing: call.isOutgoing,
+      intent: intent,
+      platform: _mediaPlatform,
+    );
+    _media = media;
+    void mirror<T>(ValueListenable<T> from, ValueNotifier<T> to) {
+      to.value = from.value;
+      from.addListener(() {
+        if (_media == media) to.value = from.value;
+      });
+    }
+
+    mirror(media.state, _videoState);
+    mirror(media.localView, _localVideo);
+    mirror(media.remoteView, _remoteVideo);
+    return media;
+  }
+
+  /// 停摄像头，然后关闭连接。界面先放手，再释放渲染器。
+  void _closeMedia(RTCPeerConnection? pc) {
+    final media = _media;
+    _media = null;
+    _videoNotice.value = null;
+    _videoState.value = CallVideoState.none;
+    _localVideo.value = null;
+    _remoteVideo.value = null;
+    if (media == null || !media.encrypted) {
+      pc?.close();
+      return;
+    }
+    // 某一步卡住也要关掉连接
+    final released =
+        media.dispose().timeout(kCallMediaCleanupTimeout, onTimeout: () {});
+    _mediaCleanup = () async {
+      try {
+        await released;
+      } catch (e) {
+        _logger.w('[Call] 释放视频失败: $e');
+      }
+      // 不等它：权限未决定时原生端可能很久不返回
+      unawaited(Future.sync(() => pc?.close()).catchError((Object e) {
+        _logger.w('[Call] 关闭连接失败: $e');
+      }));
+    }();
+  }
+
+  CallMediaController _beginCall(CallSignaling call, CallMedia intent) {
     _call = call;
     _callId = call.callId;
     _callInitTime = DateTime.now();
@@ -437,7 +584,9 @@ class CallService {
     _remoteCandidateTypeCounts.clear();
     _security.value = CallSecurity(
         call.encrypted ? CallSecurityPhase.pending : CallSecurityPhase.plain);
+    final media = _createMedia(call, intent);
     _setState(call.isOutgoing ? CallState.outgoing : CallState.incoming);
+    return media;
   }
 
   void _sendSignal(CallSignaling call, String type, [String? ciphertext]) {
@@ -490,6 +639,8 @@ class CallService {
         E2eeUnsupportedVersionException() =>
           CallNotice.contactKeyUnreadable,
         E2eeException() => CallNotice.securityCheckFailed,
+        _CallTimeout(failure: CallFailure.microphoneTimeout) =>
+          CallNotice.microphoneDenied,
         // flutter_webrtc 在 iOS、安卓上都把权限被拒报成这个名字，外面包的类型不一样
         _ when '$error'.contains('NotAllowedError') =>
           CallNotice.microphoneDenied,
@@ -520,17 +671,29 @@ class CallService {
         _sendSignal(call, WsMessageType.callHangup);
       }
     }
-    _endCall(CallEndReason.error, notice: notice);
+    _endCall(CallEndReason.error, notice: notice, failure: _failureFor(error));
   }
 
+  static CallFailure? _failureFor(Object error) =>
+      error is _CallTimeout ? error.failure : null;
+
   /// 创建 PeerConnection 并接上麦克风。期间通话已结束时释放刚建出来的资源，返回 null。
-  Future<RTCPeerConnection?> _prepareMedia(CallSignaling call) async {
-    final pc = await _createPeerConnection(call);
+  ///
+  /// 麦克风必须在协商之前拿到，否则 Mac 上协商会卡住（方案 9.1.1 第 4 条）。
+  Future<RTCPeerConnection?> _prepareMedia(
+      CallSignaling call, CallMediaController media) async {
+    final pc = await _createPeerConnection(call, media);
     if (pc == null) return null;
     await _configureCallAudioSession();
-    final stream = _call == call
-        ? await _getUserMedia({'audio': true, 'video': false})
-        : null;
+    MediaStream? stream;
+    if (_call == call) {
+      try {
+        stream = await acquireMedia(
+            () => _getUserMedia({'audio': true, 'video': false}));
+      } on TimeoutException {
+        throw const _CallTimeout(CallFailure.microphoneTimeout);
+      }
+    }
     if (_call != call || stream == null) {
       // pc 已经由 _endCall 关掉。可能已经是另一通电话，不能动它的字段
       stream?.getTracks().forEach((track) => track.stop());
@@ -539,10 +702,10 @@ class CallService {
       return null;
     }
 
-    _localStream = stream;
-    stream.getAudioTracks().forEach((track) {
+    final mic = _localStream = stream;
+    mic.getAudioTracks().forEach((track) {
       track.enabled = true;
-      pc.addTrack(track, stream);
+      pc.addTrack(track, mic);
       _logger.i(
           '[Call] local track added: id=${track.id}, enabled=${track.enabled}');
     });
@@ -801,7 +964,7 @@ class CallService {
     // 响铃期间只记在内存，接听或结束时才落盘（见 [_markRungHandled]）：
     // 响铃时 App 被杀掉，重启连上后补投的 offer 还要能响
     _markHandled(call.remoteUserId, call.callId, authenticated: false);
-    _beginCall(call);
+    _beginCall(call, call.media);
     _diagService.startCallSession(
       callId: call.callId,
       direction: 'incoming',
@@ -855,7 +1018,7 @@ class CallService {
       if (_call != call) return;
 
       // 1. 创建 PeerConnection，打开麦克风
-      final pc = await _prepareMedia(call);
+      final pc = await _prepareMedia(call, _media!);
       if (pc == null) return;
 
       // 2. 设置远程 Offer
@@ -1258,7 +1421,8 @@ class CallService {
   // ============= 内部方法 =============
 
   /// 期间通话已结束时返回 null，不碰当前通话的字段。
-  Future<RTCPeerConnection?> _createPeerConnection(CallSignaling call) async {
+  Future<RTCPeerConnection?> _createPeerConnection(
+      CallSignaling call, CallMediaController media) async {
     _recordDiag(event: 'pc_create_start', stage: 'call_setup');
     final resolvedIceServers = await _resolveIceServers();
     if (_call != call) return null;
@@ -1266,6 +1430,7 @@ class CallService {
       'iceServers': resolvedIceServers,
       'sdpSemantics': 'unified-plan',
       if (AppConfig.forceRelayOnly) 'iceTransportPolicy': 'relay',
+      ...media.connectionOptions,
     };
 
     final pc = await _newPeerConnection(config);
@@ -1668,7 +1833,8 @@ class CallService {
     );
   }
 
-  void _endCall(CallEndReason reason, {CallNotice? notice}) {
+  void _endCall(CallEndReason reason,
+      {CallNotice? notice, CallFailure? failure}) {
     final hadActiveCall = _state != CallState.idle ||
         _peerConnection != null ||
         _localStream != null ||
@@ -1687,9 +1853,11 @@ class CallService {
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 
-    // 关闭 PeerConnection
-    _peerConnection?.close();
+    // 停摄像头、关闭 PeerConnection。清空之前先取通话类型
+    final wasVideo = _videoState.value.isVideoCall;
+    final pc = _peerConnection;
     _peerConnection = null;
+    _closeMedia(pc);
 
     // 停止本地媒体流
     _localStream?.getTracks().forEach((track) => track.stop());
@@ -1726,6 +1894,8 @@ class CallService {
       wasConnected: hadConnected,
       isOutgoing: outgoing,
       notice: notice,
+      failure: failure,
+      isVideoCall: wasVideo,
       peerRang: prevState == CallState.ringing || hadConnected,
     ));
 

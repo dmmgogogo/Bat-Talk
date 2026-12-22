@@ -197,9 +197,36 @@ class FakePc extends _Fake implements RTCPeerConnection {
       FakeSender();
   @override
   Future<void> close() async => closed = true;
+
+  // 密文通话会带上视频段和控制通道，这里只要求调用不出错
+  @override
+  Future<RTCRtpTransceiver> addTransceiver(
+          {MediaStreamTrack? track,
+          RTCRtpMediaType? kind,
+          RTCRtpTransceiverInit? init}) async =>
+      FakeTransceiver();
+  @override
+  Future<RTCDataChannel> createDataChannel(
+          String label, RTCDataChannelInit init) async =>
+      FakeChannel();
+  @override
+  Future<List<RTCRtpTransceiver>> getTransceivers() async => [];
 }
 
-class FakeSender extends _Fake implements RTCRtpSender {}
+class FakeSender extends _Fake implements RTCRtpSender {
+  @override
+  String get senderId => 'video';
+}
+
+class FakeTransceiver extends _Fake implements RTCRtpTransceiver {
+  @override
+  RTCRtpSender get sender => FakeSender();
+}
+
+class FakeChannel extends _Fake implements RTCDataChannel {
+  @override
+  Future<void> close() async {}
+}
 
 /// 一台手机。
 class Phone {
