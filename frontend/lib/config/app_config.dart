@@ -14,10 +14,22 @@ class AppConfig {
   // App 信息
   static const String appName = 'Bat Talk';
   static const String appVersion = '1.9.0+15';
-  static const String appStoreUrl =
-      'https://apps.apple.com/app/id6824183136';
-  static const String playStoreUrl =
-      'https://play.google.com/store/apps/details?id=com.iamxmm.battalk';
+
+  // 发版（docs/desktop-and-distribution-plan.md 4.2）。全部写死，不采用服务器下发的值
+  /// 下载站，也是版本清单和安装包的来源。末尾不带斜杠。
+  static const String releaseBaseUrl = 'https://chat.example.com';
+
+  /// 版本清单的签名公钥：32 字节 Ed25519 公钥的 Base64。
+  static const String releaseManifestPublicKey =
+      'IbiwupCeJq6osTkip1b2fETs4Hd0RqKfyTm0c93zrjU=';
+
+  /// iOS 的 TestFlight 公开链接。
+  static const String testFlightUrl =
+      'https://testflight.apple.com/join/YOURCODE';
+
+  /// 安卓签名证书的 SHA-256，发版脚本核对用，客户端不用。
+  static const String androidSignerSha256 =
+      '162341c1541f3143efba5d7e4ed4d2651251e61758aec577e5a4f63c272ff103';
 
   // 官方账号（帮助与反馈页展示，用户可一键发送好友请求）
   static const String officialAccountPrimary = 'official';

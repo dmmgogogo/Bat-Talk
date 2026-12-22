@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 
 import '../config/app_config.dart';
 import '../utils/debug_log_buffer.dart';
+import 'update/release_manifest.dart';
 
 class UpgradeCheckResult {
   final bool updateAvailable;
@@ -22,8 +23,52 @@ class UpgradeCheckResult {
   });
 }
 
+/// 合并最低版本（/api/health）和版本清单两个来源的检查结果。
+class UpdateStatus {
+  const UpdateStatus({
+    this.force = false,
+    this.belowMinimum = false,
+    this.latest,
+    this.message,
+    this.storeUrl,
+  });
+
+  /// 必须升级才能继续用：低于最低版本，且服务器要求强制。
+  final bool force;
+
+  /// 低于服务器给的最低版本。
+  final bool belowMinimum;
+
+  /// 清单里比本机新的版本，没有为 null。
+  final ReleaseInfo? latest;
+
+  /// 服务器给的提示文字，可能为空。
+  final String? message;
+
+  /// 用浏览器打开的升级地址（TestFlight 或下载站），macOS 为 null。
+  final String? storeUrl;
+
+  bool get available => belowMinimum || latest != null;
+
+  /// 更新说明，每项一条，没有时为空。
+  List<String> notesFor(String languageCode) =>
+      latest?.notesFor(languageCode) ?? const [];
+}
+
 class UpdateService {
   final _logger = createLogger();
+
+  /// 查一次更新。不抛异常，查不到按没有新版处理。
+  /// 现在只有最低版本一个来源，U1 加上版本清单和 macOS 的最低版本。
+  Future<UpdateStatus> check() async {
+    final result = await checkForceUpgrade();
+    return UpdateStatus(
+      force: result.forceUpgrade,
+      belowMinimum: result.updateAvailable,
+      message: result.message,
+      storeUrl: result.storeUrl,
+    );
+  }
 
   Future<UpgradeCheckResult> checkForceUpgrade() async {
     try {
@@ -108,10 +153,12 @@ class UpdateService {
     return (upgrade['min_android_version'] as String? ?? '').trim();
   }
 
-  /// 商店地址只用内置常量，不采用服务器下发的地址，避免被引到假的下载页
+  /// 升级地址只用内置常量，不采用服务器下发的地址，避免被引到假的下载页
   String? _storeUrl() {
     if (!Platform.isAndroid && !Platform.isIOS) return null;
-    return Platform.isIOS ? AppConfig.appStoreUrl : AppConfig.playStoreUrl;
+    return Platform.isIOS
+        ? AppConfig.testFlightUrl
+        : '${AppConfig.releaseBaseUrl}/';
   }
 
   int _compareVersion(String current, String target) {
