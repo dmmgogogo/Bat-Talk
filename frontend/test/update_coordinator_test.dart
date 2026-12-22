@@ -15,7 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
-UpdateStatus _newer([int build = 20]) => UpdateStatus(
+UpdateStatus _newer([int build = 20, bool force = false]) => UpdateStatus(
+      force: force,
       storeUrl: 'https://chat.example.com/',
       latest: ReleaseInfo(
         platform: ReleasePlatform.android,
@@ -30,8 +31,13 @@ UpdateStatus _newer([int build = 20]) => UpdateStatus(
       ),
     );
 
-const _forced = UpdateStatus(
-    force: true, belowMinimum: true, storeUrl: 'https://chat.example.com/');
+final _forced = _newer(20, true);
+
+/// 清单取不到，服务器说本机版本过低。
+const _unverified = UpdateStatus(
+    belowMinimum: true,
+    checkFailed: true,
+    storeUrl: 'https://chat.example.com/');
 
 class _FakeInstaller implements AndroidApkInstaller {
   final result = Completer<ApkInstallResult>();
@@ -81,6 +87,8 @@ void main() {
   }
 
   Future<void> prompt(WidgetTester tester, UpdateStatus status) async {
+    next = status;
+    await coordinator.checkOnLaunch();
     unawaited(coordinator.promptIfNeeded(navigatorKey.currentContext!, status));
     await tester.pumpAndSettle();
   }
@@ -123,17 +131,72 @@ void main() {
     expect(dialog, findsOneWidget);
   });
 
-  testWidgets('可选弹窗开着时查到强制升级，关掉后接着弹强制的', (tester) async {
+  testWidgets('弹窗开着时查到强制升级，原地变成关不掉的；解除后又能关', (tester) async {
     await start(tester);
-    next = _newer();
-    await coordinator.checkOnLaunch();
-    await prompt(tester, next);
-    next = _forced;
-    await coordinator.checkOnLaunch();
+    await prompt(tester, _newer());
+    final shown = tester.state(dialog);
+    await prompt(tester, _forced);
+    expect(find.text('Later'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(tester.state(dialog), same(shown));
+    await prompt(tester, _newer());
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
-    expect(dialog, findsOneWidget);
-    expect(find.text('Later'), findsNothing);
+    expect(dialog, findsNothing);
+  });
+
+  testWidgets('清单取不到：弹窗不强制、可关闭；立即更新先重查，核对到新版才下载', (tester) async {
+    await start(tester);
+    final installer = _FakeInstaller();
+    UpgradeDialog.installer = installer;
+    await prompt(tester, _unverified);
+    const failed =
+        'Cannot verify the new version right now. Please try again later.';
+    expect(find.text(failed), findsOneWidget);
+    final before = checks;
+    await tester.tap(find.text('Update Now'));
+    await tester.pumpAndSettle();
+    expect(checks, before + 1);
+    expect(find.text(failed), findsOneWidget);
+    expect(installer.cancelToken, isNull);
+    await tester.tap(find.text('Download in Browser'));
+    await tester.pumpAndSettle();
+    expect(launched, ['https://chat.example.com/']);
+
+    next = _newer();
+    await tester.tap(find.text('Update Now'));
+    await tester.pump();
+    await tester.pump();
+    expect(installer.cancelToken, isNotNull);
+    expect(find.text('Version 1.10.0'), findsOneWidget);
+    installer.result.complete(ApkInstallResult.cancelled);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+  });
+
+  testWidgets('清单取不到时的提示每装一版只弹一次；重查后没有新版就显示已是最新', (tester) async {
+    await start(tester);
+    await prompt(tester, _unverified);
+    next = const UpdateStatus(belowMinimum: true);
+    await tester.tap(find.text('Update Now'));
+    await tester.pumpAndSettle();
+    expect(find.text('You are on the latest version'), findsOneWidget);
+    expect(find.text('Update Now'), findsNothing);
+    await tester.tap(find.text('Got it'));
+    await tester.pumpAndSettle();
+    await prompt(tester, _unverified);
+    expect(dialog, findsNothing);
+  });
+
+  testWidgets('安卓弹窗写明不要先卸载、签名不一致就停止', (tester) async {
+    await start(tester);
+    await prompt(tester, _newer());
+    expect(find.textContaining('Do not uninstall'), findsOneWidget);
+    expect(find.textContaining('signatures do not match, stop installing'),
+        findsOneWidget);
   });
 
   testWidgets('时机：每 6 小时一次；回到前台超过 1 小时才查；start 可以重复调用', (tester) async {
@@ -169,14 +232,14 @@ void main() {
 
   testWidgets('启动时没取到清单，进入应用后马上补查；断网不会丢掉已知的新版', (tester) async {
     await start(tester);
-    next = const UpdateStatus(manifestFailed: true);
+    next = const UpdateStatus(checkFailed: true);
     await coordinator.checkOnLaunch();
     next = _newer();
     coordinator.start();
     await tester.pumpAndSettle();
     expect(checks, 2);
     expect(dialog, findsOneWidget);
-    next = const UpdateStatus(manifestFailed: true);
+    next = const UpdateStatus(checkFailed: true);
     expect((await coordinator.checkOnLaunch()).latest, isNotNull);
     expect(coordinator.status.value!.available, isTrue);
     coordinator.debugReset();
@@ -192,11 +255,12 @@ void main() {
     ScaffoldMessenger.of(tester.element(find.byType(UpdateTile)))
         .removeCurrentSnackBar();
 
-    next = const UpdateStatus(manifestFailed: true);
+    next = const UpdateStatus(checkFailed: true);
     await tester.tap(find.byType(UpdateTile));
     await tester.pumpAndSettle();
     expect(find.textContaining('latest version'), findsNothing);
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('Could not check for updates. Please try again later.'),
+        findsOneWidget);
 
     next = _newer();
     for (var i = 0; i < 2; i++) {
@@ -271,12 +335,24 @@ void main() {
     await tester.pumpAndSettle();
 
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    // 真的通道在假时钟下不会返回，这里模拟原生没有打开 Sparkle
+    final bridge = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('secure_chat/push'), (call) async {
+      bridge.add(call.method);
+      return false;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('secure_chat/push'), null));
     await prompt(tester, _newer(30));
     expect(dialog, findsNothing);
     launched.clear();
+    checks = 0;
     await tester.tap(find.byType(UpdateTile));
     await tester.pumpAndSettle();
     expect(checks, 0);
+    expect(bridge, ['checkForUpdates']);
     expect(launched, ['https://chat.example.com/']);
     debugDefaultTargetPlatformOverride = null;
   });

@@ -12,8 +12,13 @@ import '../../ui/i18n/app_text.dart';
 import '../../ui/widgets/upgrade_dialog.dart';
 import '../desktop_bridge.dart';
 import '../update_service.dart';
+import 'android_apk_installer.dart';
+import 'release_manifest.dart';
 
 /// 升级检查的时机和弹窗（方案 4.6）。main.dart 只调这里的方法。
+///
+/// 强制升级只看签名清单的 min_build。服务器说版本过低而清单核对不了时，只弹一个
+/// 可以关掉的提示。
 ///
 /// macOS 的可选升级由 Sparkle 自己提示，这里只更新红点；强制升级仍由这里弹窗。
 class UpdateCoordinator {
@@ -27,7 +32,8 @@ class UpdateCoordinator {
   /// 启动页最多为清单等这么久，没取到就进入应用后再查。
   static const Duration _launchTimeout = Duration(seconds: 4);
 
-  /// 已经提示过的版本，存在 settingsBox：一个来自清单，一个是服务器的最低版本。
+  /// 都存在 settingsBox：清单里已提示过的版本；「核对不了新版本」是在本机哪个版本上
+  /// 提示过的，每装一版最多一次，服务器改最低版本也不会反复弹。
   static const String _promptedVersionKey = 'update_prompted_version';
   static const String _promptedMinimumKey = 'update_prompted_minimum';
 
@@ -79,12 +85,7 @@ class UpdateCoordinator {
     final result = await runCheck(manifestTimeout);
     final known = _status.value;
     // 这次没查到不代表没有，保留之前查到的新版
-    if (result.manifestFailed &&
-        !result.available &&
-        known != null &&
-        known.available) {
-      return known;
-    }
+    if (result.checkFailed && known?.latest != null) return known!;
     return _status.value = result;
   }
 
@@ -95,13 +96,15 @@ class UpdateCoordinator {
     await promptIfNeeded(context, status);
   }
 
-  /// [status] 有新版时弹窗：强制升级的弹窗关不掉；可选升级每个版本只弹一次。
+  /// 有新版时弹窗：强制升级的弹窗关不掉；可选升级每个版本只弹一次。
+  /// 弹窗显示的是最新的检查结果，[status] 只在还没查过时使用。
   Future<void> promptIfNeeded(BuildContext context, UpdateStatus status) async {
-    if (!status.available || _dialogOpen) return;
-    if (!status.force && (DesktopCaps.isDesktop || !_markPrompted(status))) {
+    final current = _status.value ??= status;
+    if (!current.available || _dialogOpen) return;
+    if (!current.force && (DesktopCaps.isDesktop || !_markPrompted(current))) {
       return;
     }
-    await _showDialog(context, status);
+    await _showDialog(context);
   }
 
   bool get _dialogOpen => _dialog?.isActive ?? false;
@@ -110,45 +113,47 @@ class UpdateCoordinator {
   bool _markPrompted(UpdateStatus status) {
     final latest = status.latest;
     final key = latest != null ? _promptedVersionKey : _promptedMinimumKey;
-    final version = latest?.version ?? status.minVersion ?? '';
+    final version = latest?.version ?? AppConfig.appVersion;
     final box = Hive.box(AppConfig.settingsBox);
     if (box.get(key) == version) return false;
     unawaited(box.put(key, version));
     return true;
   }
 
-  Future<void> _showDialog(BuildContext context, UpdateStatus status) async {
+  /// 弹窗自己监听 [status]，途中变成强制升级就关不掉了，不用另开一个。
+  Future<void> _showDialog(BuildContext context) {
     final navigator = Navigator.of(context, rootNavigator: true);
     final dialog = _dialog = DialogRoute<void>(
       context: navigator.context,
-      barrierDismissible: !status.force,
       builder: (_) => UpgradeDialog(
-        status: status,
-        onRemoved: status.force ? () => _restoreForced(status) : null,
+        status: _status,
+        recheck: _check,
+        onRemoved: _restoreForced,
       ),
     );
-    await navigator.push(dialog);
-    // 可选弹窗开着时查到了强制升级，关掉后接着弹
-    final latest = _status.value;
-    if (!status.force && latest != null && latest.force && navigator.mounted) {
-      await promptIfNeeded(navigator.context, latest);
-    }
+    return navigator.push(dialog);
   }
 
   /// 登录失效等情况会把整个页面栈换掉，强制升级的弹窗跟着没了，要重新弹出来。
-  void _restoreForced(UpdateStatus status) {
+  void _restoreForced() {
+    final status = _status.value;
+    if (status == null || !status.force) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = navigatorKey.currentContext;
       if (context != null && context.mounted) promptIfNeeded(context, status);
     });
   }
 
-  /// 首屏显示后调用一次，启动每 6 小时一次的检查。可以重复调用。
+  /// 首屏显示后调用一次：启动每 6 小时一次的检查，清理下载过的安装包。可以重复调用。
   void start() {
     if (_timer != null) return;
     _timer = Timer.periodic(_interval, (_) => _checkInBackground());
+    final status = _status.value;
+    if (UpdateService.platform == ReleasePlatform.android) {
+      unawaited(AndroidApkInstaller.cleanUp(keep: status?.latest?.file));
+    }
     // 启动页等的时间短，没取到清单就现在补查
-    if (_status.value?.manifestFailed ?? false) _checkInBackground();
+    if (status?.checkFailed ?? false) _checkInBackground();
   }
 
   /// 应用回到前台时调用，距上次检查超过 1 小时就再查一次。
@@ -174,13 +179,13 @@ class UpdateCoordinator {
     if (status.available) {
       if (!status.force) _markPrompted(status);
       // 不等弹窗关闭，「检查更新」行到这里就算查完
-      unawaited(_showDialog(context, status));
+      unawaited(_showDialog(context));
       return;
     }
     final t = AppText(AppLanguageNotifier.currentLanguage());
     messenger?.showSnackBar(SnackBar(
       content: Text(
-          t.t(status.manifestFailed ? 'update_check_failed' : 'update_latest')),
+          t.t(status.checkFailed ? 'update_check_failed' : 'update_latest')),
     ));
   }
 }

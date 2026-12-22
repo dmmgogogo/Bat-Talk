@@ -9,6 +9,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
 
 /// 固定向量：种子是字节 0 到 31，签名由下面这份清单的原始字节算出。
 final _seed = List<int>.generate(32, (i) => i);
@@ -38,7 +39,7 @@ Future<ReleaseInfo> _verifyEdited(void Function(Map<String, dynamic> m) edit,
       manifestBytes: bytes,
       signatureBytes: await _sign(bytes),
       platform: platform,
-      publicKeyBase64: _publicKey);
+      publicKeys: const [_publicKey]);
 }
 
 Matcher _rejects(String reason) => throwsA(isA<ReleaseManifestException>()
@@ -54,7 +55,7 @@ void main() {
           manifestBytes: manifest ?? utf8.encode(_manifest),
           signatureBytes: utf8.encode(signature),
           platform: platform,
-          publicKeyBase64: publicKey);
+          publicKeys: [publicKey]);
 
   test('固定向量通过，各平台字段正确', () async {
     final android = await verify();
@@ -131,7 +132,7 @@ void main() {
             manifestBytes: big,
             signatureBytes: await _sign(big),
             platform: ReleasePlatform.android,
-            publicKeyBase64: _publicKey),
+            publicKeys: const [_publicKey]),
         _rejects('大小'));
   });
 
@@ -146,7 +147,7 @@ void main() {
 
   test('正式来源是 https，明文 http 和相对地址都不允许', () {
     expect(ReleaseSource.baseUrl, AppConfig.releaseBaseUrl);
-    expect(ReleaseSource.publicKeyBase64, AppConfig.releaseManifestPublicKey);
+    expect(ReleaseSource.publicKeys, AppConfig.releaseManifestPublicKeys);
     expect(ReleaseSource.isAllowed(ReleaseSource.manifestUri), isTrue);
     for (final bad in [
       'http://chat.example.com/releases/latest.json',
@@ -158,36 +159,174 @@ void main() {
     }
   });
 
-  group('UpdateService.check', () {
-    const none =
-        UpgradeCheckResult(updateAvailable: false, forceUpgrade: false);
+  test('多把公钥：任一把通过即可，格式不对的跳过；都不对才拒绝', () async {
+    Future<ReleaseInfo> withKeys(List<String> keys) => verifyReleaseManifest(
+        manifestBytes: utf8.encode(_manifest),
+        signatureBytes: utf8.encode(_signature),
+        platform: ReleasePlatform.android,
+        publicKeys: keys);
+    const other = AppConfig.releaseManifestPublicKey;
+    await expectLater(withKeys([other, _publicKey]), completes);
+    await expectLater(withKeys([_publicKey, other]), completes);
+    await expectLater(withKeys(['坏的', _publicKey]), completes);
+    await expectLater(withKeys([other]), _rejects('签名'));
+    await expectLater(withKeys([]), _rejects('签名'));
+    for (final key in AppConfig.releaseManifestPublicKeys) {
+      expect(base64Decode(key), hasLength(32));
+    }
+  });
 
-    test('验签不过按没有新版处理，不算没查到；清单取不到要标出来', () async {
+  test('min_build：小于它才强制；任一平台写错整份作废', () async {
+    final release = await _verifyEdited(
+        (m) => m['platforms']['android']['min_build'] = 18);
+    expect(release.minBuild, 18);
+    expect(isForcedRelease(release, currentVersion: '1.9.0+17'), isTrue);
+    expect(isForcedRelease(release, currentVersion: '1.9.0+18'), isFalse);
+    final none = await _verifyEdited((_) {});
+    expect(isForcedRelease(none, currentVersion: '1.9.0+1'), isFalse);
+    final ios = await _verifyEdited(
+        (m) => m['platforms']['ios']['min_build'] = 20,
+        platform: ReleasePlatform.ios);
+    expect(ios.minBuild, 20);
+
+    for (final platform in ['android', 'macos', 'ios']) {
+      for (final bad in [21, 0, -1, '18', 18.5, null]) {
+        await expectLater(
+            _verifyEdited((m) => m['platforms'][platform]['min_build'] = bad),
+            _rejects('min_build'),
+            reason: '$platform $bad');
+      }
+    }
+  });
+
+  test('AppConfig.appVersion 与 pubspec.yaml 一致', () {
+    final version =
+        RegExp(r'^version:\s*(\S+)\s*$', multiLine: true)
+            .firstMatch(File('pubspec.yaml').readAsStringSync())!
+            .group(1);
+    expect(AppConfig.appVersion, version);
+  });
+
+  group('UpdateService.check', () {
+    setUp(() => Hive.openBox(AppConfig.settingsBox, bytes: Uint8List(0)));
+    tearDown(Hive.close);
+
+    Future<bool> notBelow() async => false;
+
+    /// 服务器给出改过的清单，签名正确。
+    Future<UpdateStatus> check(void Function(Map<String, dynamic> m) edit,
+        {bool below = false}) async {
+      final m = jsonDecode(_manifest) as Map<String, dynamic>;
+      edit(m);
+      final bytes = utf8.encode(jsonEncode(m));
+      final signature = await _sign(bytes);
+      return UpdateService(
+        belowMinimum: () async => below,
+        publicKeys: const [_publicKey],
+        fetchManifestFile: (uri) async => Uint8List.fromList(
+            uri.path.endsWith('.sig') ? signature : bytes),
+      ).check();
+    }
+
+    void setBuild(Map<String, dynamic> m, int build) =>
+        m['platforms']['android']['version'] = '1.10.0+$build';
+
+    test('验签不过、取不到、超时都算检查失败', () async {
       // 正式公钥不认测试签名
       final forged = await UpdateService(
-        minimumCheck: () async => none,
+        belowMinimum: notBelow,
         fetchManifestFile: (uri) async => Uint8List.fromList(
             utf8.encode(uri.path.endsWith('.sig') ? _signature : _manifest)),
       ).check();
-      expect((forged.available, forged.manifestFailed), (false, false));
+      expect((forged.available, forged.checkFailed), (false, true));
 
       final offline = await UpdateService(
-        minimumCheck: () async => none,
+        belowMinimum: notBelow,
         fetchManifestFile: (_) async => throw const SocketException('test'),
       ).check();
-      expect((offline.available, offline.manifestFailed), (false, true));
+      expect((offline.available, offline.checkFailed), (false, true));
 
       final slow = await UpdateService(
-        minimumCheck: () async => const UpgradeCheckResult(
-            updateAvailable: true,
-            forceUpgrade: true,
-            message: 'm',
-            minRequiredVersion: '1.10.0'),
+        belowMinimum: notBelow,
         fetchManifestFile: (_) => Completer<Uint8List>().future,
       ).check(manifestTimeout: const Duration(milliseconds: 20));
-      expect((slow.force, slow.belowMinimum, slow.manifestFailed),
-          (true, true, true));
-      expect((slow.minVersion, slow.message), ('1.10.0', 'm'));
+      expect((slow.available, slow.checkFailed), (false, true));
+    });
+
+    test('强制只认清单的 min_build，服务器说版本过低不算数', () async {
+      final optional = await check((_) {}, below: true);
+      expect((optional.latest?.buildNumber, optional.force), (20, false));
+      final forced =
+          await check((m) => m['platforms']['android']['min_build'] = 20);
+      expect(forced.force, isTrue);
+
+      // 清单核对过没有新版：服务器说什么都不提示
+      await Hive.box(AppConfig.settingsBox).clear();
+      final latest = await check((m) => setBuild(m, 1), below: true);
+      expect((latest.available, latest.force, latest.checkFailed),
+          (false, false, false));
+      // 清单取不到：可以提示，但不强制
+      final blocked = await UpdateService(
+        belowMinimum: () async => true,
+        fetchManifestFile: (_) async => throw const SocketException('test'),
+      ).check();
+      expect((blocked.available, blocked.force, blocked.latest),
+          (true, false, null));
+    });
+
+    test('重放见过的更旧的清单：算检查失败；同一版和更新的照常', () async {
+      expect((await check((m) => setBuild(m, 25))).latest?.buildNumber, 25);
+      final replay = await check((m) => setBuild(m, 20));
+      expect((replay.latest, replay.checkFailed), (null, true));
+      expect((await check((m) => setBuild(m, 25))).latest?.buildNumber, 25);
+      expect((await check((m) => setBuild(m, 26))).latest?.buildNumber, 26);
+      expect(Hive.box(AppConfig.settingsBox).get(UpdateService.highestSeenKey),
+          26);
+    });
+
+    test('验签不过的清单不会改动见过的最高构建号', () async {
+      await UpdateService(
+        belowMinimum: notBelow,
+        fetchManifestFile: (uri) async => Uint8List.fromList(
+            utf8.encode(uri.path.endsWith('.sig') ? _signature : _manifest)),
+      ).check();
+      expect(Hive.box(AppConfig.settingsBox).get(UpdateService.highestSeenKey),
+          isNull);
+    });
+
+    test('最低版本查询有总时长上限，超时或出错不影响清单', () async {
+      final watch = Stopwatch()..start();
+      for (final below in <Future<bool> Function()>[
+        () => Completer<bool>().future,
+        () async => throw Exception('test'),
+      ]) {
+        final status = await UpdateService(
+          belowMinimum: below,
+          healthTimeout: const Duration(milliseconds: 50),
+          publicKeys: const [_publicKey],
+          fetchManifestFile: (uri) async => Uint8List.fromList(
+              utf8.encode(uri.path.endsWith('.sig') ? _signature : _manifest)),
+        ).check();
+        expect((status.latest?.buildNumber, status.belowMinimum), (20, false));
+      }
+      expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
+      expect(UpdateService().healthTimeout, const Duration(seconds: 5));
+    });
+
+    test('从 /api/health 取本平台的最低版本，形状不对时为空', () {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const body = {
+        'data': {
+          'upgrade': {'min_android_version': ' 1.9 ', 'min_macos_version': '2.0'}
+        }
+      };
+      expect(UpdateService.minVersionFrom(body), '1.9');
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      expect(UpdateService.minVersionFrom(body), '2.0');
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      for (final bad in [body, null, 'x', const {'data': 1}, const {}]) {
+        expect(UpdateService.minVersionFrom(bad), '');
+      }
     });
 
     test('升级地址按平台取内置值', () async {
@@ -199,7 +338,7 @@ void main() {
       ]) {
         debugDefaultTargetPlatformOverride = platform;
         final status = await UpdateService(
-          minimumCheck: () async => none,
+          belowMinimum: notBelow,
           fetchManifestFile: (_) async => Uint8List(0),
         ).check();
         expect(status.storeUrl, url);

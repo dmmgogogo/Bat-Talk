@@ -6,7 +6,11 @@
 //   dart run tool/release_sign.dart verify <清单文件> [公钥]      按客户端的规则校验每个平台
 //   dart run tool/release_sign.dart check-key <种子文件>         种子与 AppConfig 里的公钥是否配对
 //
-// 公钥不填时用 AppConfig.releaseManifestPublicKey。任何情况下都不打印种子。
+// 公钥不填时用 AppConfig.releaseManifestPublicKeys，任一把通过即可。任何情况下都不打印种子。
+//
+// 清单每个平台可以带可选字段 min_build（正整数）：本机构建号小于它的客户端必须升级，
+// 弹窗关不掉。它不能大于同一平台 version 的构建号；任何一个平台写错，整份清单作废，
+// sign 会拒绝并删掉签名。不强制时不要写这个字段（写 null 也算错）。
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,8 +28,8 @@ Future<void> main(List<String> args) async {
       ['keygen', final seed] => _keygen(File(seed)),
       ['sign', final seed, final manifest] => _sign(File(seed), File(manifest)),
       ['verify', final manifest] =>
-        _verify(File(manifest), AppConfig.releaseManifestPublicKey),
-      ['verify', final manifest, final key] => _verify(File(manifest), key),
+        _verify(File(manifest), AppConfig.releaseManifestPublicKeys),
+      ['verify', final manifest, final key] => _verify(File(manifest), [key]),
       ['check-key', final seed] => _checkKey(File(seed)),
       _ => _fail(_usage, 64),
     };
@@ -62,13 +66,13 @@ Future<int> _sign(File seedFile, File manifest) async {
   await signatureFile.writeAsString('${base64Encode(signature.bytes)}\n');
   // 用刚算出的公钥校验一遍，客户端不接受的清单不能发出去
   final code = await _verify(
-      manifest, base64Encode((await pair.extractPublicKey()).bytes));
+      manifest, [base64Encode((await pair.extractPublicKey()).bytes)]);
   if (code != 0) await signatureFile.delete();
   return code;
 }
 
 /// 清单里有哪些平台就校验哪些，至少要有一个。
-Future<int> _verify(File manifest, String publicKey) async {
+Future<int> _verify(File manifest, List<String> publicKeys) async {
   final bytes = await manifest.readAsBytes();
   final signature = await File('${manifest.path}.sig').readAsBytes();
   Object? platforms;
@@ -89,9 +93,11 @@ Future<int> _verify(File manifest, String publicKey) async {
         manifestBytes: bytes,
         signatureBytes: signature,
         platform: platform,
-        publicKeyBase64: publicKey,
+        publicKeys: publicKeys,
       );
-      stdout.writeln('$name ${release.version} 通过');
+      final minBuild = release.minBuild;
+      stdout.writeln('$name ${release.version} 通过'
+          '${minBuild == null ? '' : '，低于构建号 $minBuild 的强制升级'}');
     } on ReleaseManifestException catch (e) {
       return _fail('$name 不通过: ${e.reason}', 1);
     }
@@ -102,8 +108,8 @@ Future<int> _verify(File manifest, String publicKey) async {
 Future<int> _checkKey(File seedFile) async {
   final pair = await _readKey(seedFile);
   final matches = pair != null &&
-      base64Encode((await pair.extractPublicKey()).bytes) ==
-          AppConfig.releaseManifestPublicKey;
+      AppConfig.releaseManifestPublicKeys
+          .contains(base64Encode((await pair.extractPublicKey()).bytes));
   stdout.writeln(matches ? '一致' : '不一致');
   return matches ? 0 : 1;
 }

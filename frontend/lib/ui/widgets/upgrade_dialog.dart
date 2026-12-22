@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart' show CancelToken;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,11 +11,19 @@ import '../../services/update_service.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 
-/// 升级弹窗，只由 UpdateCoordinator 打开。强制升级时关不掉。
+/// 升级弹窗，只由 UpdateCoordinator 打开。跟着 [status] 重建，强制升级时关不掉。
 class UpgradeDialog extends StatefulWidget {
-  const UpgradeDialog({super.key, required this.status, this.onRemoved});
+  const UpgradeDialog({
+    super.key,
+    required this.status,
+    required this.recheck,
+    this.onRemoved,
+  });
 
-  final UpdateStatus status;
+  final ValueListenable<UpdateStatus?> status;
+
+  /// 马上重新查一次，结果同时更新到 [status]。
+  final Future<UpdateStatus> Function() recheck;
 
   /// 弹窗从界面上消失时调用，包括所在页面被整个替换掉。
   final VoidCallback? onRemoved;
@@ -41,9 +50,10 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
   /// 正在下载时不为 null。
   CancelToken? _download;
   int _percent = 0;
+  bool _checking = false;
   String? _error;
 
-  UpdateStatus get _status => widget.status;
+  UpdateStatus get _status => widget.status.value ?? const UpdateStatus();
 
   @override
   void dispose() {
@@ -54,9 +64,17 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
 
   Future<void> _update() async {
     setState(() => _error = null);
+    if (_status.latest == null) {
+      // 没有核对过的清单就没有可装的版本，先重查
+      setState(() => _checking = true);
+      await widget.recheck();
+      if (!mounted) return;
+      setState(() => _checking = false);
+    }
     final latest = _status.latest;
+    if (latest == null) return; // 界面按 _status 显示核对不了或已是最新
     switch (UpdateService.platform) {
-      case ReleasePlatform.android when latest != null:
+      case ReleasePlatform.android:
         await _downloadAndInstall(latest);
       case ReleasePlatform.macos:
         if (!await DesktopBridge.checkForUpdates()) await _openInBrowser();
@@ -101,7 +119,12 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<UpdateStatus?>(
+        valueListenable: widget.status,
+        builder: (context, _, __) => _buildDialog(context),
+      );
+
+  Widget _buildDialog(BuildContext context) {
     final language = AppLanguageNotifier.currentLanguage();
     final t = AppText(language);
     final theme = Theme.of(context);
@@ -110,18 +133,21 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     final latest = _status.latest;
     final downloading = _download != null;
     final notes = _status.notesFor(language.code);
-    // 服务器的提示是写给没有应用内升级的旧版的，清单里有新版时用内置文案
-    final serverMessage = _status.message?.trim() ?? '';
-    final body = latest == null && serverMessage.isNotEmpty
-        ? serverMessage
-        : t.t(force ? 'upgrade_force_message' : 'upgrade_message');
+    final android = UpdateService.platform == ReleasePlatform.android;
+    final (title, body) = latest != null
+        ? force
+            ? ('upgrade_force_title', 'upgrade_force_message')
+            : ('upgrade_title', 'upgrade_message')
+        : (
+            'update_check',
+            _status.available ? 'upgrade_recheck_failed' : 'update_latest'
+          );
 
     return PopScope(
       canPop: !force && !downloading,
       child: AlertDialog(
         icon: Icon(Icons.system_update_alt, size: 40, color: cs.primary),
-        title: Text(t.t(force ? 'upgrade_force_title' : 'upgrade_title'),
-            textAlign: TextAlign.center),
+        title: Text(t.t(title), textAlign: TextAlign.center),
         content: SizedBox(
           width: 320,
           child: SingleChildScrollView(
@@ -137,7 +163,11 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                Text(body),
+                Text(t.t(_checking ? 'update_checking' : body)),
+                if (android && _status.available) ...[
+                  const SizedBox(height: 8),
+                  Text(t.t('upgrade_keep_app')),
+                ],
                 if (notes.isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text(t.t('upgrade_notes_title'),
@@ -169,8 +199,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                 ),
               ]
             : [
-                if (UpdateService.platform == ReleasePlatform.android &&
-                    latest != null)
+                if (latest == null ? _status.available : android)
                   TextButton(
                     onPressed: _openInBrowser,
                     child: Text(t.t('upgrade_use_browser')),
@@ -178,12 +207,14 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                 if (!force)
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: Text(t.t('upgrade_later')),
+                    child: Text(t.t(
+                        _status.available ? 'upgrade_later' : 'patch_ready_ok')),
                   ),
-                FilledButton(
-                  onPressed: _update,
-                  child: Text(t.t('upgrade_now')),
-                ),
+                if (_status.available)
+                  FilledButton(
+                    onPressed: _checking ? null : _update,
+                    child: Text(t.t('upgrade_now')),
+                  ),
               ],
       ),
     );

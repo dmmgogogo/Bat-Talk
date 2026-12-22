@@ -25,9 +25,9 @@ class ReleaseSource {
   static const String baseUrl =
       _debugBaseUrl == '' ? AppConfig.releaseBaseUrl : _debugBaseUrl;
 
-  static const String publicKeyBase64 = _debugPublicKey == ''
-      ? AppConfig.releaseManifestPublicKey
-      : _debugPublicKey;
+  static const List<String> publicKeys = _debugPublicKey == ''
+      ? AppConfig.releaseManifestPublicKeys
+      : [_debugPublicKey];
 
   static Uri get manifestUri => Uri.parse('$baseUrl/releases/latest.json');
   static Uri get signatureUri => Uri.parse('$baseUrl/releases/latest.json.sig');
@@ -67,6 +67,7 @@ class ReleaseInfo {
     this.file,
     this.size,
     this.sha256,
+    this.minBuild,
     this.notes = const {},
   });
 
@@ -83,6 +84,9 @@ class ReleaseInfo {
   final String? file;
   final int? size;
   final String? sha256;
+
+  /// 构建号低于它的必须升级，没有为 null。不大于 [buildNumber]。
+  final int? minBuild;
 
   /// 更新说明，键是语言代码（zh、en），每项一条。
   final Map<String, List<String>> notes;
@@ -109,14 +113,14 @@ Future<ReleaseInfo> verifyReleaseManifest({
   required List<int> manifestBytes,
   required List<int> signatureBytes,
   required ReleasePlatform platform,
-  String publicKeyBase64 = AppConfig.releaseManifestPublicKey,
+  List<String> publicKeys = AppConfig.releaseManifestPublicKeys,
 }) async {
   if (manifestBytes.length > releaseManifestMaxBytes ||
       signatureBytes.length > releaseManifestMaxBytes) {
     throw const ReleaseManifestException('文件超过大小上限');
   }
   // 先验签，通过之前不解析清单的任何内容
-  if (!await _signatureValid(manifestBytes, signatureBytes, publicKeyBase64)) {
+  if (!await _signatureValid(manifestBytes, signatureBytes, publicKeys)) {
     throw const ReleaseManifestException('签名不正确');
   }
   final Object? root;
@@ -129,6 +133,7 @@ Future<ReleaseInfo> verifyReleaseManifest({
     throw const ReleaseManifestException('schema 不是 1');
   }
   final platforms = root['platforms'];
+  _checkMinBuilds(platforms);
   final entry = platforms is Map ? platforms[platform.name] : null;
   if (entry is! Map) {
     throw ReleaseManifestException('没有 ${platform.name} 的条目');
@@ -138,10 +143,15 @@ Future<ReleaseInfo> verifyReleaseManifest({
   if (version is! String || build == null) {
     throw const ReleaseManifestException('version 格式不对');
   }
+  final minBuild = entry['min_build'] as int?; // _checkMinBuilds 已核对
   final notes = _parseNotes(root['notes']);
   if (platform == ReleasePlatform.ios) {
     return ReleaseInfo(
-        platform: platform, version: version, buildNumber: build, notes: notes);
+        platform: platform,
+        version: version,
+        buildNumber: build,
+        minBuild: minBuild,
+        notes: notes);
   }
 
   final file = entry['file'];
@@ -164,6 +174,7 @@ Future<ReleaseInfo> verifyReleaseManifest({
     file: file,
     size: size,
     sha256: sha256.toLowerCase(),
+    minBuild: minBuild,
     notes: notes,
   );
 }
@@ -176,6 +187,31 @@ bool isNewerRelease(
 }) {
   final current = _buildNumberOf(currentVersion);
   return current != null && release.buildNumber > current;
+}
+
+/// 是否必须升级才能继续用：本机构建号小于清单的 min_build。强制升级只认这一处，
+/// 服务器的 /api/health 说了不算。
+bool isForcedRelease(
+  ReleaseInfo release, {
+  String currentVersion = AppConfig.appVersion,
+}) {
+  final current = _buildNumberOf(currentVersion);
+  final minBuild = release.minBuild;
+  return current != null && minBuild != null && current < minBuild;
+}
+
+/// 任何一个平台的 min_build 不合格，整份清单都作废。
+void _checkMinBuilds(Object? platforms) {
+  if (platforms is! Map) return;
+  for (final entry in platforms.values) {
+    if (entry is! Map || !entry.containsKey('min_build')) continue;
+    final minBuild = entry['min_build'];
+    final version = entry['version'];
+    final build = version is String ? _buildNumberOf(version) : null;
+    if (minBuild is! int || minBuild < 1 || build == null || minBuild > build) {
+      throw const ReleaseManifestException('min_build 不合格');
+    }
+  }
 }
 
 const int _minPackageBytes = 1024 * 1024;
@@ -192,22 +228,27 @@ int? _buildNumberOf(String version) {
   return match == null ? null : int.parse(match.group(1)!);
 }
 
+/// 任一把公钥验过即可。
 Future<bool> _signatureValid(List<int> message, List<int> signatureBytes,
-    String publicKeyBase64) async {
-  try {
-    final signature = base64Decode(ascii.decode(signatureBytes).trimRight());
-    final publicKey = base64Decode(publicKeyBase64);
-    if (signature.length != 64 || publicKey.length != 32) return false;
-    return await Ed25519().verify(
-      message,
-      signature: Signature(
-        signature,
-        publicKey: SimplePublicKey(publicKey, type: KeyPairType.ed25519),
-      ),
-    );
-  } catch (_) {
-    return false; // 签名或公钥的格式不对，与验签不过同样处理
+    List<String> publicKeys) async {
+  for (final key in publicKeys) {
+    try {
+      final signature = base64Decode(ascii.decode(signatureBytes).trimRight());
+      final publicKey = base64Decode(key);
+      if (signature.length != 64 || publicKey.length != 32) continue;
+      final valid = await Ed25519().verify(
+        message,
+        signature: Signature(
+          signature,
+          publicKey: SimplePublicKey(publicKey, type: KeyPairType.ed25519),
+        ),
+      );
+      if (valid) return true;
+    } catch (_) {
+      // 签名或公钥的格式不对，与验签不过同样处理
+    }
   }
+  return false;
 }
 
 /// 更新说明只用于显示，格式不对的部分略过，不影响升级。
