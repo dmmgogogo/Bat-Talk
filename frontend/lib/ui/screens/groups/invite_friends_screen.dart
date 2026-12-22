@@ -4,6 +4,7 @@ import '../../../config/app_config.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
+import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
 import '../../../providers/contact_key_provider.dart';
 import '../../../services/group_key_distributor.dart';
 import '../../../services/signal_protocol_service.dart';
@@ -224,6 +225,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
         groupId: widget.groupId,
         userIds: invited.toList(),
       );
+      if (mounted) ref.read(syncCoordinatorProvider).requestGroupList();
       await signal.contactKeys.markContacted(invited, asUserId: myId);
 
       // 2. 给刚才选的人分发群密钥。只按自己勾选的名单，不看服务器返回的

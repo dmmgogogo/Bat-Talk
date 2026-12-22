@@ -122,6 +122,29 @@ class ConversationsNotifier
     state = AsyncValue.data(conversations);
   }
 
+  /// 自己发出一条消息后更新预览、时间和排序，不算未读。
+  void onMessageSent(Message message, {required int contactUserId}) {
+    Conversation? known;
+    for (final c in state.valueOrNull ?? const <Conversation>[]) {
+      if (c.contactUserId == contactUserId) known = c;
+    }
+    if (known == null) {
+      // 新会话，或列表还在加载、拿到的可能是发出之前的
+      unawaited(refreshQuietly().catchError(
+          (Object e) => debugPrint('发出消息后刷新会话列表失败: $e')));
+      return;
+    }
+    // 等响应期间已经显示了对方更新的消息。服务器的时间按秒取整，留 1 秒
+    if (known.lastActiveAt > message.sentAt + 1) return;
+    onNewMessage(
+      fromUserId: contactUserId,
+      lastMessage: MessageService.messagePreview(
+          message.decryptedContent ?? '', message.messageType),
+      timestamp: message.sentAt,
+      countUnread: false,
+    );
+  }
+
   /// 清除指定会话的未读数（本地 + 通知后端标记已读）。
   /// 身份钥只读时只清本地：账号在另一台设备上使用，不能把那台的未读清掉。
   /// 返回 false 表示当前列表还没就绪、什么都没做，调用方别报「已标记为已读」。

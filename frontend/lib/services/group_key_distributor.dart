@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../models/group_model.dart';
@@ -97,6 +98,11 @@ class GroupKeyDistributor {
   final SignalProtocolService _signal;
   final _logger = createLogger();
 
+  static final _distributed = StreamController<int>.broadcast();
+
+  /// 本机刚给成员分发过群密钥的群。服务器只通知收到密钥的人，界面靠它更新。
+  static Stream<int> get distributed => _distributed.stream;
+
   /// 把本机最高版本的群密钥分发给 [memberIds]，返回没有分发成功的成员和原因。
   ///
   /// [memberIds] 必须是用户亲手选的，不能取自服务器的响应或推送。
@@ -144,6 +150,7 @@ class GroupKeyDistributor {
         for (final MapEntry(key: id, value: reason) in rejected.entries)
           id: GroupKeyRejectedException(reason),
       });
+      _distributed.add(groupId);
     }
     return failures;
   }

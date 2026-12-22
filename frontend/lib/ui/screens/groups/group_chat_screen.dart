@@ -38,6 +38,7 @@ import '../../../services/attachment_service.dart';
 import '../../../services/message_id_ledger.dart';
 import '../chat/widgets/encrypted_image.dart';
 import '../chat/widgets/chat_composer.dart';
+import '../chat/widgets/composer_sending.dart';
 import '../chat/widgets/expression_panel.dart';
 import '../chat/widgets/chat_date_separator.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -81,8 +82,10 @@ class GroupChatScreen extends ConsumerStatefulWidget {
   ConsumerState<GroupChatScreen> createState() => _GroupChatScreenState();
 }
 
-class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
+class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _messageController = TextEditingController();
+  late final _draft = ComposerDraft(_messageController);
   final ScrollController _scrollController = ScrollController();
   final MessageService _messageService = MessageService();
   final SignalProtocolService _cryptoService = SignalProtocolService();
@@ -94,8 +97,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   late final GroupService _groupService;
   late final SyncCoordinator _sync;
   late final GroupListNotifier _groupList;
+  late final ProviderContainer _container;
 
-  bool _isSending = false;
+  /// 排队和正在发送的文字、贴纸条数
+  int _pendingSends = 0;
+  bool get _isSending => _pendingSends > 0;
   bool _isUploading = false;
   double _uploadProgress = 0.0;
   bool _showEmojiPicker = false;
@@ -111,6 +117,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   /// 在等群密钥、而且本机可以分发给他们的成员（见待确认成员页）
   Set<int> _waitingMembers = const {};
+  int _waitingQuery = 0;
+  Timer? _waitingCheck;
+  StreamSubscription<int>? _distributedSubscription;
   Uint8List? _groupKey;
 
   /// 已解开的消息，见 [_openMissing]；群密钥变化后清空重解
@@ -123,6 +132,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _container = ProviderScope.containerOf(context, listen: false);
     _groupService = ref.read(groupServiceProvider);
     _sync = ref.read(syncCoordinatorProvider);
     // 保持监听：autoDispose 的 provider 没人监听会重建，取到的就作废了
@@ -143,6 +154,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       GroupService().markAllGroupMessagesRead(widget.groupId);
     }
     _loadGroupKey().then((_) => _checkWaitingMembers());
+    // 本机分发成功（邀请好友、待确认成员页）
+    _distributedSubscription =
+        GroupKeyDistributor.distributed.listen((groupId) {
+      if (groupId == widget.groupId) _recheckWaitingMembers();
+    });
     // 用户核对了分发者的新公钥后，重新领取群密钥
     _contactKeySubscription =
         _cryptoService.contactKeys.changes.listen((contactId) {
@@ -207,6 +223,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   /// 不自动分发：名单由服务器给，可能混进假成员，要用户在待确认成员页勾选。
   Future<void> _checkWaitingMembers() async {
     if (!mounted || _groupKey == null) return;
+    // 分发之前发出的查询可能后返回，只用最新一次的结果
+    final query = ++_waitingQuery;
     try {
       final service = ref.read(groupServiceProvider);
       final group = await ref.read(groupDetailProvider(widget.groupId).future);
@@ -214,7 +232,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           .membersWaiting(widget.groupId, ownerId: group.ownerId);
       final grant = GroupKeyGrant.of(myRole: group.myRole, hasKey: true);
       final keys = _cryptoService.contactKeys;
-      if (!mounted) return;
+      if (!mounted || query != _waitingQuery) return;
       setState(() => _waitingMembers = {
             for (final id in waiting)
               if (grant.allows(keys.stateOf(id).status)) id,
@@ -224,11 +242,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     }
   }
 
+  /// 名单可能变了：重新查一次，短时间内的多次合并。
+  void _recheckWaitingMembers() =>
+      _waitingCheck ??= Timer(const Duration(milliseconds: 300), () {
+        _waitingCheck = null;
+        _checkWaitingMembers();
+      });
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _recheckWaitingMembers();
+  }
+
   Future<void> _openPendingMembers() async {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => PendingMembersScreen(groupId: widget.groupId),
     ));
-    await _checkWaitingMembers();
+    if (mounted) _recheckWaitingMembers();
   }
 
   /// 待上报的已读，2 秒内收到的多条合并成一次。
@@ -265,7 +295,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
         if (gid != null) {
           final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
           if (groupId == widget.groupId) {
-            _loadGroupKey();
+            _loadGroupKey().then((_) => _checkWaitingMembers());
           }
         }
         return;
@@ -328,7 +358,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                   wsMsg.timestamp);
             }
 
-            _checkWaitingMembers();
+            _recheckWaitingMembers();
           }
         }
         return;
@@ -341,6 +371,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
           if (groupId == widget.groupId) {
             ref.invalidate(groupMembersProvider(widget.groupId));
             ref.invalidate(groupDetailProvider(widget.groupId));
+            _recheckWaitingMembers();
 
             // 构建系统通知
             final removedUsername =
@@ -418,6 +449,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
             ref
                 .read(groupMessagesProvider(widget.groupId).notifier)
                 .addMessage(newMessage);
+            // 能发消息说明已经有群密钥了（可能是别的管理员给的）
+            if (_waitingMembers.contains(newMessage.fromUserId)) {
+              _recheckWaitingMembers();
+            }
             MessageSoundService().playReceiveSound();
             // 正在看的当场就读了，否则退出后、以及在另一台设备上仍算未读
             final lifecycle = WidgetsBinding.instance.lifecycleState;
@@ -491,6 +526,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _waitingCheck?.cancel();
+    _distributedSubscription?.cancel();
     unawaited(_refreshListOnLeave());
     WebSocketService().activeGroupId = null;
     const MethodChannel('secure_chat/push')
@@ -506,79 +544,94 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
   // ============= 发送逻辑 =============
 
-  /// 发送文本消息
-  Future<void> _sendMessage() async {
-    final text = _messageController.text.trim();
-    if (text.isEmpty || _isSending) return;
-
-    _messageController.clear();
-    setState(() => _isSending = true);
-
-    try {
-      if (_groupKey == null) {
-        // 密钥未就绪：恢复用户输入、给出明确提示并后台重试加载，而不是静默失败
-        _messageController.text = text;
-        _reportMissingKey();
-        return;
-      }
-      final encoded = await _cryptoService.encryptGroupMessage(
-        plaintext: text,
-        groupId: widget.groupId,
-        messageType: AppConfig.messageTypeText,
-      );
-      final messageKey =
-          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
-
-      await ref
-          .read(groupMessagesProvider(widget.groupId).notifier)
-          .sendMessage(
-            messageType: AppConfig.messageTypeText,
-            ciphertext: encoded,
-            messageKey: messageKey,
-          );
-      _scrollToBottom();
-      if (mounted) _focusNode.requestFocus();
-    } catch (e) {
-      if (mounted) {
-        showSnackBar(context, '${_text.t('send_failed')}: $e');
-        _messageController.text = text;
-      }
-    } finally {
-      if (mounted) setState(() => _isSending = false);
+  /// 点了发送就取走文字，可以接着输入下一条；连续点的按顺序排队发。
+  void _sendMessage() {
+    if (_messageController.text.trim().isEmpty) return;
+    if (_groupKey == null) {
+      // 密钥未就绪：文字留在输入框，给出明确提示并后台重试加载，而不是静默失败
+      _reportMissingKey();
+      return;
     }
+    final text = _draft.take();
+    _focusNode.requestFocus();
+    unawaited(_sendText(text, AppConfig.messageTypeText));
   }
 
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样用群密钥加密。
   /// 返回是否发出去了。
   Future<bool> _sendSticker(StickerRef sticker) async {
-    if (_isSending) return false;
     if (_groupKey == null) {
       _reportMissingKey();
       return false;
     }
-    setState(() => _isSending = true);
+    return _sendText(
+        StickerCodec.encode(sticker), AppConfig.messageTypeSticker);
+  }
+
+  /// 排队发送一条文字或贴纸，返回是否发出去了。离开页面后排着的照样发完。
+  Future<bool> _sendText(String plaintext, int messageType) async {
+    final myId = _cryptoService.currentUserId;
+    final messenger = ScaffoldMessenger.of(context);
+    final text = _text;
+    // 排队期间可能换了账号，不能用新账号发出去
+    void checkAccount() {
+      if (myId == null || _cryptoService.currentUserId != myId) {
+        throw const IdentityAccountChangedException();
+      }
+    }
+
+    setState(() => _pendingSends++);
     try {
-      final encoded = await _cryptoService.encryptGroupMessage(
-        plaintext: StickerCodec.encode(sticker),
-        groupId: widget.groupId,
-        messageType: AppConfig.messageTypeSticker,
-      );
-      final messageKey =
-          'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
-      await ref
-          .read(groupMessagesProvider(widget.groupId).notifier)
-          .sendMessage(
-            messageType: AppConfig.messageTypeSticker,
+      await SendQueue.run('group_${myId}_${widget.groupId}', () async {
+        checkAccount();
+        final encoded = await _cryptoService.encryptGroupMessage(
+          plaintext: plaintext,
+          groupId: widget.groupId,
+          messageType: messageType,
+        );
+        checkAccount();
+        final messageKey =
+            'group-${widget.groupId}-${DateTime.now().millisecondsSinceEpoch}';
+        if (mounted) {
+          await ref
+              .read(groupMessagesProvider(widget.groupId).notifier)
+              .sendMessage(
+                messageType: messageType,
+                ciphertext: encoded,
+                messageKey: messageKey,
+              );
+        } else {
+          await _groupService.sendGroupMessage(
+            groupId: widget.groupId,
+            messageType: messageType,
             ciphertext: encoded,
             messageKey: messageKey,
           );
-      _scrollToBottom();
+          _container
+              .read(groupActivityProvider.notifier)
+              .touch(widget.groupId, DateTime.now());
+        }
+      });
+      if (mounted) {
+        _scrollToBottom();
+      } else {
+        // 离开后又打开了这个群：新页面的列表里还没有这一条
+        final messages = groupMessagesProvider(widget.groupId);
+        if (_container.exists(messages)) {
+          unawaited(_container.read(messages.notifier).syncNewMessages());
+        }
+      }
       return true;
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_failed')}: $e');
+      debugPrint('发送群消息失败: $e');
+      if (_cryptoService.currentUserId != myId) return false;
+      final isText = messageType == AppConfig.messageTypeText;
+      final restored = isText && mounted && _draft.putBack(plaintext);
+      showSendFailure(messenger, text, '$e',
+          unsent: isText && !restored ? plaintext : null);
       return false;
     } finally {
-      if (mounted) setState(() => _isSending = false);
+      if (mounted) setState(() => _pendingSends--);
     }
   }
 
@@ -1655,7 +1708,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
 
         if (hasText || _isSending) {
           return ComposerSendButton(
-            isSending: _isSending,
+            isSending: _isSending && !hasText,
             onPressed: _sendMessage,
           );
         }
@@ -3029,6 +3082,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       );
       ref.invalidate(groupMembersProvider(widget.groupId));
       ref.invalidate(groupDetailProvider(widget.groupId));
+      _sync.requestGroupList();
       if (screenContext.mounted) {
         showSnackBar(
           screenContext,

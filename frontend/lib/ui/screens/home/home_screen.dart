@@ -417,15 +417,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     '{group_name}', groupName));
           }
           _logger.i('收到入群通知，已刷新群组列表: $groupName');
+        } else {
+          _sync.requestGroupList();
         }
-        // 别人加入时不自动分发群密钥：成员名单由服务器给，要用户确认（见 GroupKeyDistributor）
+        // 别人加入：只更新列表上的人数。
+        // 不自动分发群密钥：成员名单由服务器给，要用户确认（见 GroupKeyDistributor）
         return;
       }
 
       if (wsMsg.type == WsMessageType.groupMemberRemoved) {
         if (mounted) {
-          ref.read(groupListProvider.notifier).refresh();
-          _logger.i('收到群组成员变动通知，已刷新群组列表');
+          _sync.requestGroupList();
+          _logger.i('收到群组成员变动通知，刷新群组列表');
         }
         return;
       }

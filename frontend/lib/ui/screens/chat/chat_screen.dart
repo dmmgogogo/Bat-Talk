@@ -36,6 +36,7 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import 'image_viewer_screen.dart';
 import 'widgets/chat_composer.dart';
+import 'widgets/composer_sending.dart';
 import 'widgets/chat_date_separator.dart';
 import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
@@ -70,12 +71,16 @@ class ChatScreen extends ConsumerStatefulWidget {
   final String contactName; // 联系人名称（必需）
   final String? contactAvatar;
 
+  /// 打开时输入框里的文字
+  final String draft;
+
   const ChatScreen({
     super.key,
     this.conversationId,
     required this.contactId,
     required this.contactName,
     this.contactAvatar,
+    this.draft = '',
   });
 
   @override
@@ -84,15 +89,25 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
-  final TextEditingController _messageController = TextEditingController();
+  late final TextEditingController _messageController =
+      TextEditingController(text: widget.draft);
+  late final _draft = ComposerDraft(_messageController);
   final ScrollController _scrollController = ScrollController();
-  final MessageService _messageService = MessageService();
+
+  // 离开页面后还要用（发送中的消息），那时不能再用 ref，先取出来
+  late final MessageService _messageService;
+  late final ProviderContainer _container;
   final SignalProtocolService _signalService = SignalProtocolService();
   final WebSocketService _wsService = WebSocketService();
   final _logger = createLogger();
   final ImagePicker _imagePicker = ImagePicker();
 
-  bool _isSending = false;
+  /// 排队和正在发送的文字、贴纸条数
+  int _pendingSends = 0;
+  bool get _isSending => _pendingSends > 0;
+
+  /// 从没有会话的页面发出首条消息后得到的会话 id，见 [_openNewConversation]
+  int? _newConversationId;
   bool _isUploading = false;
   double _uploadProgress = 0.0;
   bool _isDownloading = false;
@@ -114,6 +129,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   void initState() {
     super.initState();
+    _messageService = ref.read(messageServiceProvider);
+    _container = ProviderScope.containerOf(context, listen: false);
+    if (widget.draft.isNotEmpty) _focusNode.requestFocus();
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
@@ -398,95 +416,87 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  Future<void> _sendMessage() async {
-    final text = _messageController.text.trim();
-    if (text.isEmpty || _isSending || _blockedByContactKey()) return;
-
-    setState(() => _isSending = true);
-
-    try {
-      // 加密消息
-      final encryptedContent = await _signalService.encryptMessage(
-        plaintext: text,
-        recipientUserId: widget.contactId,
-        messageType: AppConfig.messageTypeText,
-      );
-
-      // 发送消息
-      final result = await _messageService.sendMessage(
-        recipientUserId: widget.contactId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeText,
-      );
-
-      // 创建本地消息对象并添加到列表
-      final message = Message(
-        id: result['message_id'],
-        messageKey: result['message_key'],
-        senderUserId: ref.read(userIdProvider)!,
-        senderDeviceId: AppConfig.defaultDeviceId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeText,
-        isPreKeyMessage: false,
-        sentAt: result['sent_at'],
-        decryptedContent: text,
-      );
-
-      _handleSentMessage(message, result);
-      _messageController.clear();
-      _scrollToBottom();
-      if (mounted) _focusNode.requestFocus();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_text.t('send_failed')}: ${sendErrorText(e, _text)}')),
-        );
-      }
-    } finally {
-      setState(() => _isSending = false);
+  /// 点了发送就取走文字，可以接着输入下一条；连续点的按顺序排队发。
+  void _sendMessage() {
+    if (_messageController.text.trim().isEmpty || _blockedByContactKey()) {
+      return;
     }
+    final text = _draft.take();
+    _focusNode.requestFocus();
+    unawaited(_sendText(text, AppConfig.messageTypeText));
   }
 
   /// 发送贴纸：明文是 `[贴纸] 组id/贴纸id`（见 [StickerCodec]），和文字一样端到端加密。
   /// 返回是否发出去了。
   Future<bool> _sendSticker(StickerRef sticker) async {
-    if (_isSending || _blockedByContactKey()) return false;
-    setState(() => _isSending = true);
-    final plaintext = StickerCodec.encode(sticker);
+    if (_blockedByContactKey()) return false;
+    return _sendText(
+        StickerCodec.encode(sticker), AppConfig.messageTypeSticker);
+  }
+
+  /// 排队发送一条文字或贴纸，返回是否发出去了。离开页面后排着的照样发完。
+  Future<bool> _sendText(String plaintext, int messageType) async {
+    final myId = _signalService.currentUserId;
+    final messenger = ScaffoldMessenger.of(context);
+    final text = _text;
+    // 排队期间可能换了账号，不能用新账号发出去
+    void checkAccount() {
+      if (myId == null || _signalService.currentUserId != myId) {
+        throw const IdentityAccountChangedException();
+      }
+    }
+
+    setState(() => _pendingSends++);
     try {
-      final encryptedContent = await _signalService.encryptMessage(
-        plaintext: plaintext,
-        recipientUserId: widget.contactId,
-        messageType: AppConfig.messageTypeSticker,
-      );
-      final result = await _messageService.sendMessage(
-        recipientUserId: widget.contactId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeSticker,
-      );
-      final message = Message(
-        id: result['message_id'],
-        messageKey: result['message_key'],
-        senderUserId: ref.read(userIdProvider)!,
-        senderDeviceId: AppConfig.defaultDeviceId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeSticker,
-        isPreKeyMessage: false,
-        sentAt: result['sent_at'],
-        decryptedContent: plaintext,
-      );
-      _handleSentMessage(message, result);
-      _scrollToBottom();
+      final (encryptedContent, result) = await SendQueue.run(
+          'private_${myId}_${widget.contactId}', () async {
+        checkAccount();
+        final encryptedContent = await _signalService.encryptMessage(
+          plaintext: plaintext,
+          recipientUserId: widget.contactId,
+          messageType: messageType,
+        );
+        checkAccount();
+        final result = await _messageService.sendMessage(
+          recipientUserId: widget.contactId,
+          encryptedContent: encryptedContent,
+          messageType: messageType,
+        );
+        return (encryptedContent, result);
+      });
+      // 服务端已经收下：后面出错也不能算发送失败，否则用户重发就重复了
+      try {
+        _handleSentMessage(
+            Message(
+              id: result['message_id'],
+              messageKey: result['message_key'],
+              senderUserId: myId!,
+              senderDeviceId: AppConfig.defaultDeviceId,
+              encryptedContent: encryptedContent,
+              messageType: messageType,
+              isPreKeyMessage: false,
+              sentAt: result['sent_at'],
+              decryptedContent: plaintext,
+            ),
+            result);
+        if (mounted) _scrollToBottom();
+      } catch (e) {
+        _logger.w('消息已发出，更新界面失败: $e');
+      }
       return true;
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_text.t('send_failed')}: ${sendErrorText(e, _text)}')),
-        );
-      }
+      _logger.w('发送失败: $e');
+      if (_signalService.currentUserId != myId) return false;
+      final isText = messageType == AppConfig.messageTypeText;
+      final restored = isText && mounted && _draft.putBack(plaintext);
+      showSendFailure(messenger, text, sendErrorText(e, text),
+          unsent: isText && !restored ? plaintext : null);
       return false;
     } finally {
-      if (mounted) setState(() => _isSending = false);
+      if (mounted) {
+        setState(() => _pendingSends--);
+        _openNewConversation();
+      }
     }
   }
 
@@ -534,7 +544,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final message = Message(
         id: result['message_id'],
         messageKey: result['message_key'],
-        senderUserId: ref.read(userIdProvider)!,
+        senderUserId: _signalService.currentUserId!,
         senderDeviceId: AppConfig.defaultDeviceId,
         encryptedContent: encryptedContent,
         messageType: AppConfig.messageTypeImage,
@@ -554,10 +564,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() {
-        _isUploading = false;
-        _uploadProgress = 0.0;
-      });
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+          _uploadProgress = 0.0;
+        });
+      }
     }
   }
 
@@ -605,7 +617,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final message = Message(
         id: result['message_id'],
         messageKey: result['message_key'],
-        senderUserId: ref.read(userIdProvider)!,
+        senderUserId: _signalService.currentUserId!,
         senderDeviceId: AppConfig.defaultDeviceId,
         encryptedContent: encryptedContent,
         messageType: AppConfig.messageTypeFile,
@@ -624,10 +636,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() {
-        _isUploading = false;
-        _uploadProgress = 0.0;
-      });
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+          _uploadProgress = 0.0;
+        });
+      }
     }
   }
 
@@ -693,7 +707,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       final message = Message(
         id: result['message_id'],
         messageKey: result['message_key'],
-        senderUserId: ref.read(userIdProvider)!,
+        senderUserId: _signalService.currentUserId!,
         senderDeviceId: AppConfig.defaultDeviceId,
         encryptedContent: encryptedContent,
         messageType: AppConfig.messageTypeAudio,
@@ -713,42 +727,68 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         );
       }
     } finally {
-      setState(() {
-        _isUploading = false;
-        _uploadProgress = 0.0;
-      });
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+          _uploadProgress = 0.0;
+        });
+      }
     }
   }
 
-  /// 处理发送成功后的消息（共用逻辑）
+  /// 处理发送成功后的消息（共用逻辑）。这时页面可能已经关了，不能用 ref。
   void _handleSentMessage(Message message, Map<String, dynamic> result) {
-    if (widget.conversationId != null) {
-      final notifier = ref.read(messagesProvider(_chatKey).notifier);
+    if (_signalService.currentUserId != message.senderUserId) return;
+    if (_container.exists(conversationsProvider)) {
+      _container
+          .read(conversationsProvider.notifier)
+          .onMessageSent(message, contactUserId: widget.contactId);
+    }
+    final int? conversationId =
+        widget.conversationId ?? result['conversation_id'];
+    if (conversationId == null) return;
+    final messages =
+        messagesProvider(ChatKey(conversationId, widget.contactId));
+    if (_container.exists(messages)) {
+      final notifier = _container.read(messages.notifier);
       notifier.addMessage(message);
       unawaited(notifier.confirmSent(message));
-    } else {
-      final conversationId = result['conversation_id'];
-      if (conversationId != null && mounted) {
-        ref.invalidate(conversationsProvider);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_text.t('message_send_success')),
-            duration: const Duration(seconds: 1),
-          ),
-        );
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => ChatScreen(
-              conversationId: conversationId,
-              contactId: widget.contactId,
-              contactName: widget.contactName,
-              contactAvatar: widget.contactAvatar,
-            ),
-          ),
-        );
-      }
     }
+    if (widget.conversationId == null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_text.t('message_send_success')),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+      _newConversationId = conversationId;
+      _openNewConversation();
+    }
+  }
+
+  /// 本页打开时还没有会话，现在有了：换成带 id 的聊天页，没发出去的文字带过去。
+  /// 还有排着的消息就等它们发完，失败的要能放回输入框。
+  void _openNewConversation() {
+    final conversationId = _newConversationId;
+    if (conversationId == null || _pendingSends > 0 || !mounted) return;
+    // pushReplacement 替换的是最顶层路由：先关掉本页上方的菜单/对话框，换掉的才是本页。
+    // 用户已经返回（退场动画还没放完）就不用换了
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    _newConversationId = null;
+    navigator.popUntil((r) => r == route);
+    navigator.pushReplacement(
+      MaterialPageRoute(
+        builder: (context) => ChatScreen(
+          conversationId: conversationId,
+          contactId: widget.contactId,
+          contactName: widget.contactName,
+          contactAvatar: widget.contactAvatar,
+          draft: _messageController.text,
+        ),
+      ),
+    );
   }
 
   /// 清掉当前会话的未读并上报已读。会话不在列表里时（刚从好友页进来、列表正在重新加载，
@@ -785,20 +825,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       }
       if (conversationId == null) return;
       ref.invalidate(conversationsProvider);
-      // pushReplacement 替换的是最顶层路由：先关掉本页上方的菜单/对话框，换掉的才是本页
-      final navigator = Navigator.of(context);
-      final route = ModalRoute.of(context);
-      if (route != null) navigator.popUntil((r) => r == route);
-      navigator.pushReplacement(
-        MaterialPageRoute(
-          builder: (context) => ChatScreen(
-            conversationId: conversationId,
-            contactId: widget.contactId,
-            contactName: widget.contactName,
-            contactAvatar: widget.contactAvatar,
-          ),
-        ),
-      );
+      _newConversationId = conversationId;
+      _openNewConversation();
     } catch (e) {
       debugPrint('查找会话失败: $e');
     } finally {
@@ -1509,7 +1537,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         if (hasText || _isSending) {
           // 有文字时显示发送按钮
           return ComposerSendButton(
-            isSending: _isSending,
+            isSending: _isSending && !hasText,
             onPressed: _sendMessage,
           );
         }
