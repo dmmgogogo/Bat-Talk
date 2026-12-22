@@ -220,10 +220,11 @@ class MessageService {
         }
 
         // 解密每个会话的最后一条消息预览
-        final decrypted = await _ledger.batch(() async => [
+        // 同时发起：要查的联系人公钥由 ContactKeySource 合并成一次请求
+        final decrypted = await _ledger.batch(() => Future.wait([
               for (final json in conversationsList)
-                await _withPreview(json as Map<String, dynamic>),
-            ]);
+                _withPreview(json as Map<String, dynamic>),
+            ]));
 
         _logger.i('获取会话列表成功: ${decrypted.length} 个');
         return decrypted;

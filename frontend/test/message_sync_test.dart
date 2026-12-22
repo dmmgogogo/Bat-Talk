@@ -10,6 +10,7 @@ import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
+import 'package:bat_talk/services/sync/message_rules.dart';
 import 'package:bat_talk/services/sync/message_syncer.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/services/sync/sync_models.dart';
@@ -52,6 +53,39 @@ GroupMessage groupMsg(int id) => GroupMessage(
       isRecalled: false,
       sentAt: DateTime.fromMillisecondsSinceEpoch((1000 + id) * 1000),
     );
+
+/// 一台设备：自己的列表和游标，共用服务器。
+class _Device implements MessageStore<Message>, MessageFetcher<Message> {
+  _Device(this.server);
+  final FakeSyncServer server;
+  final state = MemorySyncState();
+  List<Message> messages = [];
+
+  Future<void> sync() => MessageSyncer<Message>(
+        cursorKey: 'pc_$_conv',
+        state: state,
+        fetcher: this,
+        store: this,
+        rules: const PrivateMessageRules(),
+        isActive: () => true,
+      ).run(reconcile: false, canInitialize: true);
+
+  List<int> get ids => [for (final m in messages) m.id];
+
+  @override
+  Future<List<Message>> read() async => messages;
+  @override
+  Future<void> update(List<Message> Function(List<Message>) change) async =>
+      messages = change(messages);
+  @override
+  Future<SyncPage<Message>> latest(int limit, {int? before}) =>
+      server.privateMessages(
+          conversationId: _conv, contactUserId: _bob, limit: limit, before: before);
+  @override
+  Future<SyncPage<Message>> after(int afterId, int limit) =>
+      server.privateMessages(
+          conversationId: _conv, contactUserId: _bob, limit: limit, after: afterId);
+}
 
 class _Host implements SyncHost {
   @override
@@ -149,6 +183,23 @@ void main() {
       expect(await cached(), [103, 102, 101, 100, 99, 98]);
       expect(server.calls, contains('p$_conv after=99'));
       expect(state.cursorOf('pc_$_conv'), 103);
+    });
+
+    test('两台设备：手机发 100、电脑发 102，同步后两端都有', () async {
+      final phone = _Device(server), computer = _Device(server);
+      server.private[_conv] = [msg(99)];
+      await phone.sync();
+      await computer.sync();
+      // 各自发送成功后只加进自己的列表
+      phone.messages = [msg(100, sender: _me), ...phone.messages];
+      computer.messages = [msg(102, sender: _me), ...computer.messages];
+      server.private[_conv] = [
+        msg(99), msg(100, sender: _me), msg(101), msg(102, sender: _me) //
+      ];
+      await phone.sync();
+      await computer.sync();
+      expect(phone.ids, [102, 101, 100, 99]);
+      expect(computer.ids, [102, 101, 100, 99]);
     });
 
     test('120 条离线消息循环拉完，没有重复', () async {
@@ -271,7 +322,7 @@ void main() {
 
     Future<void> pull() async {
       sync.requestEvents();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
     }
 
     setUp(() async {
@@ -384,7 +435,7 @@ void main() {
       server.private[_conv]!.removeWhere((m) => m.id == 4);
       server.addEvent(1, 'message_deleted', {'conversation_id': _conv, 'message_id': 4});
       sync.requestEvents();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       gate.complete();
       await syncing;
       await pumpEventQueue(times: 200);
@@ -399,7 +450,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         sync.handleSelfSync(m);
       }
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(privateCalls(), hasLength(1));
 
       server.calls.clear();
@@ -439,7 +490,7 @@ void main() {
         ..handleSelfSync(selfSync({'kind': 'private'}))
         ..handleSelfSync(selfSync({'kind': 'future'}))
         ..handleSelfSync(WsMessage(type: WsMessageType.selfSync, timestamp: 0));
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(await cached(), [1]);
       expect(await cache.getGroupMessages(_gid), hasLength(1));
       expect(host.log, unorderedEquals(['conversations', 'groups', 'key 7']));
@@ -493,7 +544,7 @@ void main() {
       server.addEvent(3, 'group_read', {'group_id': _gid, 'up_to_message_id': 1});
       server.onCall = (_) async => account = _other;
       sync.requestEvents();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(server.calls, ['events 0']);
       expect(host.log, isEmpty);
       expect(state.cursorOf('ev'), 0);

@@ -68,6 +68,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _sync.attachHost(_syncHost);
+    // 不等 WebSocket，也要赶在会话列表加载之前：预览会首次记录联系人的公钥，
+    // 要先拿到其他设备已有的记录
+    if (_sync.canSync) _syncIdentityRecord();
     _listenWebSocket();
     _listenConnected();
     _loadInitialFriendRequestCount();
@@ -135,11 +138,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 身份只读和待授权时都不做。
   void _syncAfterConnect() {
     if (!mounted || !_sync.canSync) return;
+    _syncIdentityRecord(); // 放在最前，理由同 initState
     unawaited(_sync.syncAll());
     unawaited(_runQuietly('群密钥自包', () => GroupKeySelfWrapService().run()));
-    unawaited(_runQuietly(
-        '公钥记录同步', () => IdentityRecordSyncService().sync()));
   }
+
+  void _syncIdentityRecord() => unawaited(
+      _runQuietly('公钥记录同步', () => IdentityRecordSyncService().sync()));
 
   Future<void> _runQuietly(String what, Future<void> Function() action) async {
     try {
@@ -549,7 +554,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 分发者还没有公钥记录时只在群列表标记，要用户进群后确认，这里不接受。
   Future<void> _tryFetchGroupKey(int groupId) async {
     try {
-      await GroupKeyDistributor(ref.read(groupServiceProvider)).receive(groupId);
+      final receipt = await GroupKeyDistributor(ref.read(groupServiceProvider))
+          .receive(groupId);
+      if (mounted && receipt == GroupKeyReceipt.ready) {
+        markGroupKeyNeedsTrust(ref, groupId, false);
+      }
     } on GroupKeyNeedsTrustException {
       if (mounted) markGroupKeyNeedsTrust(ref, groupId, true);
     } catch (e) {

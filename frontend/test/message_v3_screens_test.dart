@@ -17,6 +17,7 @@ import 'package:bat_talk/services/attachment_service.dart';
 import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_service.dart';
+import 'package:bat_talk/services/identity_record_sync_service.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
@@ -43,6 +44,13 @@ const _gid = 77, _bob = 900, _conv = 55;
 
 class _Groups extends GroupService {
   List<GroupMessage> messages = [];
+  final keyRequests = <int>[];
+
+  @override
+  Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async {
+    keyRequests.add(groupId);
+    return null;
+  }
 
   @override
   Future<Group> getGroup(int groupId) async => Group(
@@ -171,6 +179,7 @@ void main() {
       await openMemoryBox(MessageIdLedger.boxName(prefixOf(uid)));
       me = await Person.create();
       bob = await Person.create();
+      IdentityRecordSyncService().dispose(); // 单例，下次 sync 重新接上
       signal.contactKeys
         ..resetForTest()
         ..source = (FakeKeySource()..current[_bob] = bob.key.base64);
@@ -606,6 +615,8 @@ void main() {
     await show(tester, const HomeScreen(), overrides: [
       syncCoordinatorProvider.overrideWithValue(syncWith(server))
     ]);
+    // 首次记录联系人之前会先拉其他设备的公钥记录
+    expect(signal.contactKeys.beforeFirstRecord, isNotNull);
     // 挂载前就连上了，也要补拉一遍
     expect(server.calls, ['events init', 'p$_conv latest=100']);
 
@@ -624,7 +635,37 @@ void main() {
     final cached = await tester
         .runAsync(() => MessageCacheService().getChatMessages(_conv));
     expect(cached!.single['message_id'], 1);
+
+    // 另一台设备传了群密钥自包：没开群聊页也去领
+    const newGroup = 78;
+    channel.incoming.add(jsonEncode({
+      'type': WsMessageType.selfSync,
+      'timestamp': 0,
+      'metadata': {'kind': 'group_key', 'group_id': newGroup},
+    }));
+    await settle(tester);
+    expect(groups.keyRequests, [newGroup]);
     await close(tester);
+  });
+
+  testWidgets('首页一挂载就开始同步公钥记录，不等 WebSocket；只读时不做', (tester) async {
+    for (final writable in [true, false]) {
+      await prepare(tester);
+      WebSocketService().resetForTest();
+      Object? atFirstLoad;
+      await show(tester, const HomeScreen(), overrides: [
+        syncCoordinatorProvider.overrideWithValue(SyncCoordinator.test(
+            api: FakeSyncServer(),
+            currentAccount: () =>
+                writable ? (prefix: prefixOf(uid), userId: uid) : null)),
+        conversationsProvider.overrideWith((ref) {
+          atFirstLoad ??= signal.contactKeys.beforeFirstRecord ?? 'none';
+          return conversations = _Conversations();
+        }),
+      ]);
+      expect(atFirstLoad, writable ? isA<Function>() : 'none');
+      await close(tester);
+    }
   });
 
   testWidgets('搜索：密钥未确认的消息不出现在结果里', (tester) async {

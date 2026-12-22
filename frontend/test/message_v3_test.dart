@@ -14,8 +14,11 @@ import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
+import 'package:bat_talk/services/contact_key_service.dart';
+import 'package:bat_talk/services/device_identity.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
+import 'package:bat_talk/services/sync/sync_models.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -558,6 +561,55 @@ void main() {
       expect((await settled(openChat())).map((m) => (m.id, m.decryptedContent)),
           [(9, 'y')]);
       expect(await MessageCacheService().getChatMessages(convId), hasLength(1));
+    });
+
+    test('会话列表预览：多个没记录过的联系人，公钥合并成一次查，顺序不变', () async {
+      final people = <int, Person>{};
+      final batches = <List<int>>[];
+      conversations = [];
+      for (var id = 910; id < 914; id++) {
+        final p = people[id] = await Person.create();
+        conversations.add({
+          'conversation_id': id,
+          'contact_user_id': id,
+          'last_message': await p.sealTo(me.key, 'hi$id'),
+          'last_message_type': 1,
+        });
+      }
+      contacts.source = ServerContactKeySource(lookup: (ids) async {
+        batches.add(ids);
+        return {for (final id in ids) id: people[id]!.key.base64};
+      });
+      final list = await MessageService().getConversations();
+      expect([for (final c in list) c.lastMessage],
+          ['hi910', 'hi911', 'hi912', 'hi913']);
+      expect(batches, [
+        [910, 911, 912, 913]
+      ]);
+    });
+
+    test('能不能同步：正式登录、账号一致、身份可写，缺一不可', () async {
+      final box = Hive.box(AppConfig.userBox);
+      addTearDown(box.clear);
+      SyncAccount? now() => SyncCoordinator.defaultAccount();
+      Future<void> full() =>
+          box.putAll({'token': 't', 'user_id': uid, 'auth_state': 'full'});
+      final ok = (prefix: prefixOf(uid), userId: uid);
+      expect(now(), isNull, reason: '没有登录');
+      await full();
+      expect(now(), ok);
+      await AuthSession.markPending();
+      expect(now(), isNull, reason: '待授权');
+      await full();
+      await box.put('user_id', uid + 1);
+      expect(now(), isNull, reason: 'token 已是新账号，加密服务还是旧账号');
+      await full();
+      await keys.put('${prefixOf(uid)}identity_mismatch', true);
+      expect(now(), isNull, reason: '身份只读');
+      await keys.delete('${prefixOf(uid)}identity_mismatch');
+      expect(now(), ok);
+      await keys.delete('${prefixOf(uid)}local_keypair');
+      expect(now(), isNull, reason: '本机没有身份钥');
     });
 
     test('会话列表预览：核对发送者和重放；旧后端没有这两个字段时照旧', () async {
