@@ -582,12 +582,13 @@ void main() {
         await LocalContentCleaner.idle;
         expect(await cache.getChatMessages(5), hasLength(1));
 
+        final token = _jwt('renewed'); // 只生成一次，跨秒时两次的过期时间不同
         refreshReply = () {
           renewed = true;
-          return ok({'token': _jwt('renewed'), 'expires_in': 1});
+          return ok({'token': token, 'expires_in': 1});
         };
         expect((await ApiService().get('/probe')).data['code'], 200);
-        expect(AuthSession.token, _jwt('renewed'));
+        expect(AuthSession.token, token);
       });
     }
 

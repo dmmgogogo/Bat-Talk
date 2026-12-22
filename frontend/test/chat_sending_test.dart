@@ -13,10 +13,12 @@ import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/attachment_service.dart';
+import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/identity_record_sync_service.dart';
+import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
@@ -31,9 +33,12 @@ import 'package:bat_talk/ui/screens/chat/image_viewer_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
+import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
+import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
+import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/desktop/chat_drop_region.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/attachment_payload.dart';
@@ -44,7 +49,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
-import 'package:image_picker/image_picker.dart' show XFile;
+// 只用来替换系统选择框，随 image_picker 一起装
+// ignore: depend_on_referenced_packages
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
@@ -153,16 +160,51 @@ class _Groups extends GroupService {
         memberCount: 2,
         maxMembers: 500,
         isPrivate: false,
-        myRole: GroupRole.admin,
+        myRole: role,
         createdAt: DateTime(2026),
       );
+  GroupRole role = GroupRole.admin;
   @override
   Future<Group> getGroup(int groupId) async =>
       offline ? throw Exception('无法连接到服务器') : _group(groupId);
   @override
   Future<List<Group>> getUserGroups() async {
     listLoads++;
-    return [_group(_gid)];
+    return [_group(_gid), if (second) _group(_gid + 1)];
+  }
+
+  /// 群列表里有没有第二个群（编号加一）
+  bool second = false;
+
+  /// 设置后，退群、邀请等它完成才返回
+  Completer<void>? slow;
+  final invited = <int>[];
+
+  @override
+  Future<void> dissolveGroup(int groupId) => slow!.future;
+  @override
+  Future<String> uploadGroupAvatar(int groupId, XFile file) async {
+    await slow!.future;
+    return '/uploads/a.png';
+  }
+
+  @override
+  Future<void> updateGroup(
+      {required int groupId,
+      String? groupName,
+      String? description,
+      String? avatar}) async {
+    if (avatar == null) await slow!.future;
+  }
+
+  @override
+  Future<void> leaveGroup(int groupId) =>
+      slow?.future ?? super.leaveGroup(groupId);
+  @override
+  Future<void> inviteMember(
+      {required int groupId, required List<int> userIds}) async {
+    invited.addAll(userIds);
+    await slow?.future;
   }
 
   @override
@@ -193,11 +235,15 @@ class _Groups extends GroupService {
           {required int groupId,
           int limit = 20,
           int offset = 0,
-          int? afterMessageId}) async =>
-      offline ? throw Exception('无法连接到服务器') : [
+          int? afterMessageId}) async {
+    // 清除历史先取最新一条
+    if (limit == 1) await slow?.future;
+    return offline ? throw Exception('无法连接到服务器') : [
         for (final m in messages.reversed)
           if ((m['id'] as int) > (afterMessageId ?? 0)) GroupMessage.fromJson(m)
       ];
+  }
+
   @override
   Future<int> sendGroupMessage({
     required int groupId,
@@ -248,8 +294,18 @@ class _SyncApi extends GroupServiceSyncApi {
 }
 
 class _NoFriends extends FriendService {
+  static List<Friend> friends = [];
   @override
-  Future<List<Friend>> getFriendList() async => [];
+  Future<List<Friend>> getFriendList() async => friends;
+}
+
+class _Picker extends ImagePickerPlatform {
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async =>
+      XFile('/tmp/a.png');
 }
 
 class _Channel implements WebSocketChannel {
@@ -288,6 +344,10 @@ void main() {
 
   setUpAll(() async {
     Hive.init((await Directory.systemTemp.createTemp('sending')).path);
+    // 桌面没有主钥时不让打开 box。和 main.dart 一样，在打开任何 box 之前取
+    DesktopLayout.debugOverride = true;
+    await LocalStore.init();
+    DesktopLayout.debugOverride = null;
     keys = await openMemoryBox(AppConfig.keysBox);
     await openMemoryBox(AppConfig.sessionsBox);
     await (await openMemoryBox(AppConfig.settingsBox)).put('app_language', 'zh');
@@ -297,6 +357,7 @@ void main() {
     await openMemoryBox('chat_local_state');
     await openMemoryBox('sync_state');
   });
+  tearDownAll(LocalStore.debugReset);
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 20; i++) {
@@ -360,6 +421,7 @@ void main() {
 
   setUp(() {
     groups = _Groups();
+    _NoFriends.friends = [];
     private = [];
   });
 
@@ -1165,11 +1227,13 @@ void main() {
     expect(composerFocused(tester), isTrue);
 
     // 盖着下级页时再点同一个会话：回到聊天，焦点给输入框
-    await tester.tap(find.byType(ChatDesktopHeader));
+    await tester.tap(find.descendant(
+        of: find.byType(ChatDesktopHeader), matching: find.text('U$_bob')));
     await settle(tester);
-    expect(DesktopNav.detailKey.currentState!.canPop(), isTrue);
+    expect(find.byType(ContactSecurityScreen), findsOneWidget);
     await tester.tap(inList('U$_bob'));
     await settle(tester);
+    expect(find.byType(ContactSecurityScreen), findsNothing);
     expect(composerFocused(tester), isTrue);
 
     tester.view.physicalSize = const Size(460, 900);
@@ -1657,6 +1721,453 @@ void main() {
     expect(tester.takeException(), isNull);
     await close(tester);
   });
+
+  // ============= 群聊 =============
+
+  Map<String, dynamic> groupMessage(int id, String cipher,
+          {int type = 1, int from = _bob}) =>
+      {
+        'id': id,
+        'group_id': _gid,
+        'from_user_id': from,
+        'from_username': 'bob',
+        'message_type': type,
+        'ciphertext': cipher,
+        'message_key': 'g$id',
+        'sent_at': 1700000000 + id,
+      };
+
+  Future<Map<String, dynamic>> fromBob(WidgetTester tester, int id, String text,
+          {int type = 1}) async =>
+      groupMessage(
+          id,
+          (await tester.runAsync(() => encryptGroupV3(
+                plaintext: text,
+                groupKey: groupKey,
+                groupId: _gid,
+                senderId: _bob,
+                messageType: type,
+                mid: newMessageId(),
+                keyVersion: 1,
+              )))!,
+          type: type);
+
+  final groupPage = find.byType(GroupChatScreen);
+  final groupInput =
+      find.descendant(of: groupPage, matching: find.byType(TextField));
+  bool groupFocused(WidgetTester tester) =>
+      tester.widget<TextField>(groupInput).focusNode!.hasFocus;
+
+  Future<void> openGroup(WidgetTester tester, {int id = _gid}) async {
+    unawaited(openChatRoute<void>(null,
+        target: DetailTarget.group(id),
+        builder: (_) => GroupChatScreen(groupId: id)));
+    await settle(tester);
+  }
+
+  final menuButton = find.byIcon(Icons.more_horiz_rounded);
+
+  testWidgets('桌面群聊：切换会话后标记是新会话的，输入框有焦点；双栏没有返回键，单栏有', (tester) async {
+    groups.second = true;
+    await showDesktop(tester);
+    final native = recordNative(tester);
+    Object? marked(String method) =>
+        native.lastWhere((c) => c.method == method).arguments;
+    final ws = WebSocketService();
+    await openGroup(tester);
+    expect(ws.activeGroupId, _gid);
+    expect(groupFocused(tester), isTrue);
+    expect(back, findsNothing);
+    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(341, 1));
+    expect(find.descendant(of: groupPage, matching: find.text('2 人')),
+        findsOneWidget);
+
+    await openGroup(tester, id: _gid + 1);
+    expect(ws.activeGroupId, _gid + 1);
+    expect(marked('setActiveGroup'), _gid + 1);
+    expect(groupFocused(tester), isTrue);
+
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    expect(ws.activeGroupId, isNull);
+    expect(ws.activeContactId, _bob);
+    expect(marked('setActiveConversation'), _bob);
+
+    await openGroup(tester);
+    expect(ws.activeContactId, isNull);
+    expect(ws.activeGroupId, _gid);
+    expect(marked('setActiveGroup'), _gid);
+
+    tester.view.physicalSize = const Size(460, 900);
+    await settle(tester);
+    await tester.tap(back);
+    await settle(tester);
+    expect(groupPage, findsNothing);
+    expect(ws.activeGroupId, isNull);
+    expect(marked('setActiveGroup'), isNull);
+    await close(tester);
+  });
+
+  testWidgets('桌面群聊：菜单弹在按钮下方；群信息、成员、邀请、待确认成员都在右栏里打开',
+      (tester) async {
+    await showDesktop(tester);
+    await openGroup(tester);
+    Future<void> choose(String key) async {
+      await tester.tap(menuButton);
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsNothing, reason: '菜单是卡片');
+      expect(tester.getRect(find.byType(ListTile).last).bottom, lessThan(900));
+      await tester.tap(find.text(t.t(key)));
+      await settle(tester);
+    }
+
+    void inRightPane(Finder f) {
+      expect(f, findsOneWidget);
+      expect(tester.getRect(f).left, greaterThanOrEqualTo(340));
+      expect(inList('U$_bob'), findsOneWidget, reason: '左栏还在');
+    }
+
+    await tester.tap(find.descendant(of: groupPage, matching: find.text('2 人')));
+    await settle(tester);
+    inRightPane(find.byType(BottomSheet));
+    expect(find.text(t.t('group_edit_info')), findsOneWidget);
+    tester.view.physicalSize = const Size(1700, 900);
+    await settle(tester);
+    expect(
+        tester
+            .getSize(find.widgetWithText(FilledButton, t.t('group_edit_info')))
+            .width,
+        lessThanOrEqualTo(560),
+        reason: '右栏很宽时不拉满');
+    tester.view.physicalSize = const Size(1080, 900);
+    await settle(tester);
+    await tester.tapAt(const Offset(700, 30));
+    await settle(tester);
+    await choose('group_members');
+    inRightPane(find.byType(BottomSheet));
+    await tester.tap(find.byIcon(Icons.close));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    await choose('group_pending_title');
+    inRightPane(find.byType(PendingMembersScreen));
+    // 盖着下级页时再点同一个群：回到聊天
+    await openGroup(tester);
+    expect(find.byType(PendingMembersScreen), findsNothing);
+    expect(groupFocused(tester), isTrue);
+    await choose('group_invite');
+    inRightPane(find.byType(InviteFriendsScreen));
+
+    // 群被解散：盖着下级页时也要关掉群聊页本身
+    await push(tester, 'group_dissolved', {'group_id': _gid, 'group_name': 'G'});
+    await settle(tester);
+    expect(groupPage, findsNothing);
+    expect(find.byType(InviteFriendsScreen), findsNothing);
+    expect(find.byType(DesktopEmptyDetail), findsOneWidget);
+    expect(DesktopNav.current.value, isNull);
+    await close(tester);
+  });
+
+  testWidgets('桌面邀请好友：成功后关掉等待框和邀请页，群聊页还在', (tester) async {
+    _NoFriends.friends = [
+      Friend(
+          userId: _bob,
+          username: 'bob',
+          status: FriendStatus.accepted,
+          isInitiator: true,
+          createdAt: DateTime(2026)),
+    ];
+    await showDesktop(tester);
+    await openGroup(tester);
+    await tester.tap(menuButton);
+    await settle(tester);
+    await tester.tap(find.text(t.t('group_invite')));
+    await settle(tester);
+    await tester.tap(find.byType(Checkbox));
+    await settle(tester);
+    groups.slow = Completer();
+    await tester.tap(find.text('${t.t('invite_confirm')} (1)'));
+    await settle(tester);
+    expect(find.text(t.t('inviting')), findsOneWidget);
+    groups.slow!.complete();
+    await settle(tester);
+    expect(groups.invited, [_bob]);
+    expect(find.text(t.t('inviting')), findsNothing);
+    expect(find.byType(InviteFriendsScreen), findsNothing);
+    expect(groupPage, findsOneWidget);
+    await close(tester);
+  });
+
+  // 五处等待框：打开它的步骤、等待时的文字、失败的提示、成功后群聊页关不关
+  final waits = <String,
+      (Future<void> Function(WidgetTester), String, String, bool)>{
+    '清除历史': (
+      (tester) async {
+        await tester.tap(menuButton);
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_clear_history')));
+        await settle(tester);
+        await tester.tap(find.widgetWithText(
+            FilledButton, t.t('group_clear_history_action')));
+      },
+      'group_clear_history',
+      'operation_failed',
+      false
+    ),
+    '解散群': (
+      (tester) async {
+        await tester.tap(menuButton);
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_dissolve')));
+        await settle(tester);
+        await tester
+            .tap(find.widgetWithText(FilledButton, t.t('group_dissolve')));
+      },
+      'group_dissolving',
+      'group_dissolve_failed',
+      true
+    ),
+    '换群头像': (
+      (tester) async {
+        final picker = ImagePickerPlatform.instance;
+        ImagePickerPlatform.instance = _Picker();
+        addTearDown(() => ImagePickerPlatform.instance = picker);
+        await tester
+            .tap(find.descendant(of: groupPage, matching: find.text('2 人')));
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_set_avatar')));
+      },
+      'uploading_avatar',
+      'group_avatar_upload_failed',
+      false
+    ),
+    '改群资料': (
+      (tester) async {
+        await tester
+            .tap(find.descendant(of: groupPage, matching: find.text('2 人')));
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_edit_info')));
+        await settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, t.t('save')));
+      },
+      'saving',
+      'group_info_update_failed',
+      false
+    ),
+    '退群': (
+      (tester) async {
+        await tester.tap(menuButton);
+        await settle(tester);
+        await tester.tap(find.text(t.t('group_leave')));
+        await settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+      },
+      'group_leaving',
+      'group_leave_failed',
+      true
+    ),
+  };
+  for (final MapEntry(key: name, value: (start, waiting, failed, closes))
+      in waits.entries) {
+    testWidgets('桌面$name的等待框：失败、途中换了会话、成功都只关它自己', (tester) async {
+      if (name == '解散群') groups.role = GroupRole.owner;
+      await showDesktop(tester);
+      await openGroup(tester);
+      final box = find.byType(CircularProgressIndicator);
+      Future<void> begin() async {
+        groups.slow = Completer();
+        await start(tester);
+        await settle(tester);
+        expect(find.text(t.t(waiting)), findsOneWidget);
+        expect(box, findsOneWidget);
+      }
+
+      await begin();
+      groups.slow!.completeError(Exception('断网'));
+      await settle(tester);
+      expect(box, findsNothing);
+      expect(find.text(t.t(failed)), findsOneWidget);
+      expect(groupPage, findsOneWidget);
+      if (find.text('确定').evaluate().isNotEmpty) {
+        await tester.tap(find.text('确定'));
+      }
+      await waitForSnackBar(tester);
+
+      // 等待时点了通知
+      await begin();
+      unawaited(openChatRoute<void>(null,
+          target: const DetailTarget.chat(_bob), builder: (_) => chat));
+      await settle(tester);
+      groups.slow!.complete();
+      await settle(tester);
+      expect(box, findsNothing);
+      expect(find.byType(ChatScreen), findsOneWidget, reason: '新会话不受影响');
+
+      await openGroup(tester);
+      await begin();
+      groups.slow!.complete();
+      await settle(tester);
+      expect(box, findsNothing);
+      expect(groupPage, closes ? findsNothing : findsOneWidget);
+      expect(find.byType(DesktopShell), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+  }
+
+  testWidgets('桌面群聊右键：文字能复制和举报；附件只能在访达中显示和举报，不给复制', (tester) async {
+    groups.messages = [
+      await fromBob(tester, 1, '在吗'),
+      await fromBob(
+          tester, 2, jsonEncode({'url': '/uploads/messages/g.bin', 'name': '合同.pdf'}),
+          type: AppConfig.messageTypeFile),
+    ];
+    final downloads = Directory.systemTemp.createTempSync('m6_downloads');
+    final fetch = AttachmentService.fetch;
+    final directory = AttachmentService.downloadsDirectory;
+    AttachmentService.fetch = (_) async => Uint8List.fromList([1, 2, 3]);
+    AttachmentService.downloadsDirectory = () async => downloads;
+    addTearDown(() {
+      AttachmentService.fetch = fetch;
+      AttachmentService.downloadsDirectory = directory;
+      downloads.deleteSync(recursive: true);
+    });
+    await showDesktop(tester);
+    final native = recordNative(tester);
+    await openGroup(tester);
+    await rightClick(tester, find.text('在吗'));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text(t.t('copy')), findsOneWidget);
+    expect(find.text(t.t('desktop_reveal_in_finder')), findsNothing);
+    await tester.tap(find.text(t.t('report_message')));
+    await settle(tester);
+    await tester.tap(find.text(t.t('cancel')));
+    await settle(tester);
+    expect(groupPage, findsOneWidget);
+    expect(groupFocused(tester), isTrue);
+
+    await rightClick(tester, find.text('合同.pdf'));
+    expect(find.text(t.t('copy')), findsNothing, reason: '明文里有解密密钥');
+    expect(find.text(t.t('report_message')), findsOneWidget);
+    await tester.tap(find.text(t.t('desktop_reveal_in_finder')));
+    await settle(tester);
+    expect(native.lastWhere((c) => c.method == 'revealInFinder').arguments,
+        '${downloads.path}/Bat Talk/合同.pdf');
+    await close(tester);
+  });
+
+  testWidgets('手机群聊：有拍照入口，文字长按是底部弹层、附件没有菜单，返回键和回车不变', (tester) async {
+    groups.messages = [
+      await fromBob(tester, 1, '在吗'),
+      await fromBob(
+          tester, 2, jsonEncode({'url': '/uploads/messages/g.bin', 'name': '合同.pdf'}),
+          type: AppConfig.messageTypeFile),
+    ];
+    await show(tester, group);
+    expect(back, findsOneWidget);
+    expect(menuButton, findsNothing);
+    expect(find.byType(ChatDesktopHeader), findsNothing);
+    expect(groupFocused(tester), isFalse);
+    expect(tester.widget<TextField>(input).textInputAction, TextInputAction.send);
+    await tester.longPress(find.text('在吗'));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await settle(tester);
+    expect(find.text(t.t('take_photo')), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await tester.longPress(find.text('合同.pdf'));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('桌面群聊输入：组字中回车不发，回车发送，Shift+回车换行；没有拍照入口', (tester) async {
+    await showDesktop(tester);
+    await openGroup(tester);
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await settle(tester);
+    expect(find.text(t.t('take_photo')), findsNothing);
+    expect(find.text(t.t('attach_file')), findsOneWidget);
+    await tester.tapAt(const Offset(700, 30));
+    await settle(tester);
+
+    TextEditingController controller() =>
+        tester.widget<TextField>(groupInput).controller!;
+    controller().value = const TextEditingValue(
+      text: 'nihao',
+      selection: TextSelection.collapsed(offset: 5),
+      composing: TextRange(start: 0, end: 5),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(groups.requests, isEmpty);
+    controller().value = const TextEditingValue(
+        text: '你好', selection: TextSelection.collapsed(offset: 2));
+    await press(tester, LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.enter);
+    expect(controller().text, '你好\n');
+    expect(groups.requests, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(groups.requests, hasLength(1));
+    expect(controller().text, '');
+    groups.requests.single.done.complete(1);
+    await settle(tester);
+    await close(tester);
+  });
+
+  testWidgets('桌面群聊：粘贴图片先确认；拖入超限的不发；切走后剩下的照发、发完删副本', (tester) async {
+    final dir = useTempDir(tester);
+    await showDesktop(tester);
+    final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+    recordNative(tester,
+        reply: (call) =>
+            call.method == 'readClipboard' ? {'imagePng': png} : null);
+    await openGroup(tester);
+    await press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyV);
+    expect(find.text(t.t('desktop_send_images_title')), findsOneWidget);
+    expect(messages.uploads, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(messages.uploads.single, endsWith('.png'));
+    groups.requests.single.done.complete(1);
+    await settle(tester);
+
+    final a = File('${dir.path}/a.txt')..writeAsStringSync('a');
+    final b = File('${dir.path}/b.txt')..writeAsStringSync('b');
+    final big = File('${dir.path}/big.zip');
+    big.openSync(mode: FileMode.write)
+      ..truncateSync(AppConfig.maxFileSize + 1)
+      ..closeSync();
+    await dragCall(tester, 'entered', [700.0, 400.0]);
+    expect(find.text(t.t('desktop_drop_hint')), findsOneWidget);
+    await drop(tester, [a, big, b]);
+    expect(find.text(t.t('desktop_send_too_large')), findsOneWidget);
+    final uploading = Completer<void>();
+    messages.upload = (_) => uploading.future;
+    await tester
+        .tap(find.widgetWithText(FilledButton, t.t('desktop_send_confirm')));
+    await settle(tester);
+    expect(messages.uploads.skip(1), ['a.txt']);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    expect(groupPage, findsNothing);
+    uploading.complete();
+    await settle(tester);
+    for (var i = 1; i < 3; i++) {
+      expect(groups.requests, hasLength(i + 1));
+      groups.requests[i].done.complete(i + 1);
+      await settle(tester);
+    }
+    expect(messages.uploads.skip(1), ['a.txt', 'b.txt']);
+    expect(messages.requests, isEmpty, reason: '不能发到新打开的会话');
+    expect(copiesIn(dir), isEmpty);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('忙线的通话记录：主叫看到对方忙，被叫看到自己忙', (tester) async {
     const busy = '{"connected":false,"duration":0,"reason":"busy"}';

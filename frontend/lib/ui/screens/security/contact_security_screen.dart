@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../../providers/contact_key_provider.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../services/contact_key_service.dart';
 import '../../../services/e2ee/e2ee_exceptions.dart';
 import '../../../services/e2ee/identity_key_record.dart';
@@ -455,11 +456,12 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
                 ),
                 const SizedBox(height: 8),
               ],
-              OutlinedButton.icon(
-                onPressed: _busy ? null : () => _scan(shown),
-                icon: const Icon(Icons.qr_code_scanner, size: 18),
-                label: Text(text.t('safety_scan')),
-              ),
+              if (DesktopCaps.scan)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _scan(shown),
+                  icon: const Icon(Icons.qr_code_scanner, size: 18),
+                  label: Text(text.t('safety_scan')),
+                ),
               const SizedBox(height: 20),
               // 二维码固定白底黑码，任何皮肤下都能被扫
               Center(

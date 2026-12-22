@@ -13,8 +13,10 @@ import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../models/sticker.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/group_provider.dart';
-import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
+import '../../../providers/message_provider.dart'
+    show messageServiceProvider, syncCoordinatorProvider;
 import '../../../services/auth_service.dart';
 import '../../../services/e2ee/e2ee_exceptions.dart';
 import '../../../services/group_key_distributor.dart';
@@ -32,10 +34,14 @@ import '../../../utils/message_clipboard.dart';
 import '../../contact_key_text.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
+import '../../desktop/adaptive_sheet.dart';
+import '../../desktop/chat_drop_region.dart';
+import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
-import '../chat/image_viewer_screen.dart';
+import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/message_id_ledger.dart';
@@ -90,7 +96,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   final TextEditingController _messageController = TextEditingController();
   late final _draft = ComposerDraft(_messageController);
   final ScrollController _scrollController = ScrollController();
-  final MessageService _messageService = MessageService();
   final SignalProtocolService _cryptoService = SignalProtocolService();
   final ImagePicker _imagePicker = ImagePicker();
   final FocusNode _focusNode = FocusNode();
@@ -98,6 +103,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   // dispose 里不能再用 ref，先取出来
   late final GroupService _groupService;
+  late final MessageService _messageService;
   late final SyncCoordinator _sync;
   late final GroupListNotifier _groupList;
   late final ProviderContainer _container;
@@ -131,6 +137,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   int _openGeneration = 0;
   bool _isOpening = false;
 
+  /// 「正在查看」标记现在属于哪一页。换页时新页 initState 先于旧页 dispose。
+  static _GroupChatScreenState? _activeOwner;
+
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
@@ -139,10 +148,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     WidgetsBinding.instance.addObserver(this);
     _container = ProviderScope.containerOf(context, listen: false);
     _groupService = ref.read(groupServiceProvider);
+    _messageService = ref.read(messageServiceProvider);
     _sync = ref.read(syncCoordinatorProvider);
     // 保持监听：autoDispose 的 provider 没人监听会重建，取到的就作废了
     ref.listenManual(groupListProvider, (_, __) {});
     _groupList = ref.read(groupListProvider.notifier);
+    if (DesktopLayout.enabled) _focusNode.requestFocus();
+    DesktopCommands.focusComposer.addListener(_focusComposer);
+    _activeOwner = this;
     WebSocketService().activeGroupId = widget.groupId;
     WebSocketService().activeContactId = null;
     const MethodChannel('secure_chat/push')
@@ -197,8 +210,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       _reads.schedule();
     });
     // 断线重连后的消息补拉由首页的 SyncCoordinator.syncAll 统一做，打开着的群排在最前
+    // 桌面没有软键盘，焦点和表情面板同时在
     _focusNode.addListener(() {
-      if (_focusNode.hasFocus && _showEmojiPicker) {
+      if (_focusNode.hasFocus && _showEmojiPicker && !DesktopLayout.enabled) {
         setState(() => _showEmojiPicker = false);
       }
     });
@@ -437,7 +451,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               context,
               _text.t('group_dissolved_notice').replaceAll('{name}', groupName),
             );
-            Navigator.pop(context);
+            _closePage();
           }
         }
         return;
@@ -552,9 +566,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _distributedSubscription?.cancel();
     _connectedSubscription?.cancel();
     unawaited(_refreshListOnLeave());
-    WebSocketService().activeGroupId = null;
-    const MethodChannel('secure_chat/push')
-        .invokeMethod('setActiveGroup', null);
+    DesktopCommands.focusComposer.removeListener(_focusComposer);
+    // 已经换成别的聊天页时不清，那是新页的
+    if (identical(_activeOwner, this)) {
+      _activeOwner = null;
+      WebSocketService().activeGroupId = null;
+      const MethodChannel('secure_chat/push')
+          .invokeMethod('setActiveGroup', null);
+    }
     _wsSubscription?.cancel();
     _contactKeySubscription?.cancel();
     _keyConflictSubscription?.cancel();
@@ -563,6 +582,24 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _scrollController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// 关掉本页。桌面上先收起盖在上面的成员页等，否则关掉的是它们。
+  void _closePage() {
+    if (DesktopLayout.enabled) _popToThisPage();
+    Navigator.pop(context);
+  }
+
+  void _popToThisPage() {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context).popUntil((r) => r == route);
+  }
+
+  /// 再次点了已经打开的群：收起盖在上面的下级页，焦点给输入框。
+  void _focusComposer() {
+    _popToThisPage();
+    _focusNode.requestFocus();
   }
 
   // ============= 发送逻辑 =============
@@ -621,25 +658,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           mid: message.mid,
         );
         checkAccount();
-        if (mounted) {
-          await ref
-              .read(groupMessagesProvider(widget.groupId).notifier)
-              .sendMessage(
-                messageType: messageType,
-                ciphertext: encoded,
-                messageKey: message.clientId,
-              );
-        } else {
-          await _groupService.sendGroupMessage(
-            groupId: widget.groupId,
-            messageType: messageType,
-            ciphertext: encoded,
-            messageKey: message.clientId,
-          );
-          _container
-              .read(groupActivityProvider.notifier)
-              .touch(widget.groupId, DateTime.now());
-        }
+        await _post(messageType, encoded, message.clientId);
       }
 
       await SendQueue.run(conversation, () async {
@@ -655,11 +674,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       if (mounted) {
         _scrollToBottom();
       } else {
-        // 离开后又打开了这个群：新页面的列表里还没有这一条
-        final messages = groupMessagesProvider(widget.groupId);
-        if (_container.exists(messages)) {
-          unawaited(_container.read(messages.notifier).syncNewMessages());
-        }
+        _syncReopened();
       }
       return true;
     } catch (e) {
@@ -680,8 +695,40 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     }
   }
 
+  /// 发出已加密的消息。页面已经关了就不经过它的消息列表。
+  Future<void> _post(int messageType, String ciphertext, String key) async {
+    if (mounted) {
+      await ref
+          .read(groupMessagesProvider(widget.groupId).notifier)
+          .sendMessage(
+            messageType: messageType,
+            ciphertext: ciphertext,
+            messageKey: key,
+          );
+      return;
+    }
+    await _groupService.sendGroupMessage(
+      groupId: widget.groupId,
+      messageType: messageType,
+      ciphertext: ciphertext,
+      messageKey: key,
+    );
+    _container
+        .read(groupActivityProvider.notifier)
+        .touch(widget.groupId, DateTime.now());
+  }
+
+  /// 离开后又打开了这个群：新页面的列表里还没有刚发的这一条。
+  void _syncReopened() {
+    final messages = groupMessagesProvider(widget.groupId);
+    if (_container.exists(messages)) {
+      unawaited(_container.read(messages.notifier).syncNewMessages());
+    }
+  }
+
   /// 没有可用的群密钥时提示，并在后台重试领取；密钥与另一个群相同时重试没有用。
   void _reportMissingKey() {
+    if (!mounted) return;
     final reused = _groupKeyIssue == _GroupKeyIssue.reused;
     showSnackBar(context,
         _text.t(reused ? 'group_key_reused' : 'group_key_unavailable'));
@@ -698,13 +745,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
-  /// 发送图片消息
-  Future<void> _sendImageMessage(XFile imageFile) async {
-    if (_blockedFromSending()) return;
-    setState(() {
-      _isUploading = true;
-      _uploadProgress = 0.0;
-    });
+  /// 发送图片消息，返回是否发出去了。排在后面的文件轮到时页面可能已经关了。
+  Future<bool> _sendImageMessage(XFile imageFile) async {
+    if (_blockedFromSending()) return false;
+    final checkAccount = sendingAccountGuard();
+    if (mounted) {
+      setState(() {
+        _isUploading = true;
+        _uploadProgress = 0.0;
+      });
+    }
     try {
       final uploadResult = await _messageService.uploadEncryptedFile(
         imageFile,
@@ -720,20 +770,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         'file_key': uploadResult['file_key'],
         'file_iv': uploadResult['file_iv'],
       });
+      checkAccount();
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeImage);
-      final messageKey = newClientMsgId();
-
-      await ref
-          .read(groupMessagesProvider(widget.groupId).notifier)
-          .sendMessage(
-            messageType: AppConfig.messageTypeImage,
-            ciphertext: encoded,
-            messageKey: messageKey,
-          );
-      _scrollToBottom();
+      checkAccount();
+      await _post(AppConfig.messageTypeImage, encoded, newClientMsgId());
+      if (mounted) {
+        _scrollToBottom();
+      } else {
+        _syncReopened();
+      }
+      return true;
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: ${errorText(e)}');
+      return false;
     } finally {
       if (mounted)
         setState(() {
@@ -743,13 +793,50 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     }
   }
 
-  /// 发送文件消息
-  Future<void> _sendFileMessage(XFile file) async {
-    if (_blockedFromSending()) return;
-    setState(() {
-      _isUploading = true;
-      _uploadProgress = 0.0;
-    });
+  /// 把本机文件逐个发出去，图片按图片消息，其余按文件消息。拖放和粘贴共用。
+  /// 全部发完才返回；中途离开页面，剩下的照样发。
+  Future<void> sendLocalFiles(List<String> paths) async {
+    final myId = _cryptoService.currentUserId;
+    if (myId == null || _blockedFromSending()) return;
+    if (_groupKey == null) {
+      _reportMissingKey();
+      return;
+    }
+    final checkAccount = sendingAccountGuard();
+    final messenger = mounted ? ScaffoldMessenger.of(context) : null;
+    final text = mounted ? _text : null;
+    try {
+      await SendQueue.run('group_files_${myId}_${widget.groupId}', () async {
+        for (final path in paths) {
+          checkAccount();
+          final file = XFile(path);
+          final isImage = isImageFileName(file.name);
+          final sent = isImage
+              ? await _sendImageMessage(file)
+              : await _sendFileMessage(file);
+          // 页面还在时，发送的方法自己提示
+          if (!sent && !mounted && text != null && messenger!.mounted) {
+            messenger.showSnackBar(SnackBar(
+                content: Text(
+                    '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}')));
+          }
+        }
+      });
+    } on IdentityAccountChangedException {
+      debugPrint('账号已变，剩下的文件不再发送');
+    }
+  }
+
+  /// 发送文件消息，返回是否发出去了
+  Future<bool> _sendFileMessage(XFile file) async {
+    if (_blockedFromSending()) return false;
+    final checkAccount = sendingAccountGuard();
+    if (mounted) {
+      setState(() {
+        _isUploading = true;
+        _uploadProgress = 0.0;
+      });
+    }
     try {
       final uploadResult = await _messageService.uploadEncryptedFile(
         file,
@@ -765,20 +852,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         'file_key': uploadResult['file_key'],
         'file_iv': uploadResult['file_iv'],
       });
+      checkAccount();
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeFile);
-      final messageKey = newClientMsgId();
-
-      await ref
-          .read(groupMessagesProvider(widget.groupId).notifier)
-          .sendMessage(
-            messageType: AppConfig.messageTypeFile,
-            ciphertext: encoded,
-            messageKey: messageKey,
-          );
-      _scrollToBottom();
+      checkAccount();
+      await _post(AppConfig.messageTypeFile, encoded, newClientMsgId());
+      if (mounted) {
+        _scrollToBottom();
+      } else {
+        _syncReopened();
+      }
+      return true;
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: ${errorText(e)}');
+      return false;
     } finally {
       if (mounted)
         setState(() {
@@ -862,7 +949,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       return true;
     }
     if (!_cryptoService.identityReadOnly) return false;
-    showSnackBar(context, _text.t('identity_read_only'));
+    if (mounted) showSnackBar(context, _text.t('identity_read_only'));
     return true;
   }
 
@@ -871,6 +958,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _dismissInputUi();
     showModalBottomSheet(
       context: context,
+      constraints:
+          DesktopLayout.enabled ? const BoxConstraints(maxWidth: 420) : null,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -880,15 +969,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              _AttachmentOption(
-                icon: Icons.camera_alt,
-                label: _text.t('take_photo'),
-                color: Colors.blue,
-                onTap: () {
-                  Navigator.pop(context);
-                  _pickImageFromCamera();
-                },
-              ),
+              if (DesktopCaps.camera)
+                _AttachmentOption(
+                  icon: Icons.camera_alt,
+                  label: _text.t('take_photo'),
+                  color: Colors.blue,
+                  onTap: () {
+                    Navigator.pop(context);
+                    _pickImageFromCamera();
+                  },
+                ),
               _AttachmentOption(
                 icon: Icons.photo_library,
                 label: _text.t('pick_from_gallery'),
@@ -959,6 +1049,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   // ============= 表情 =============
 
   void _toggleEmojiPicker() {
+    if (DesktopLayout.enabled) {
+      setState(() => _showEmojiPicker = !_showEmojiPicker);
+      _focusNode.requestFocus();
+      return;
+    }
     if (_showEmojiPicker) {
       setState(() => _showEmojiPicker = false);
       _focusNode.requestFocus();
@@ -985,8 +1080,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
+  /// 桌面没有软键盘要收，点消息区之后焦点仍在输入框，可以接着打字。
   void _dismissInputUi() {
-    hideKeyboard(_focusNode);
+    if (DesktopLayout.enabled) {
+      _focusNode.requestFocus();
+    } else {
+      hideKeyboard(_focusNode);
+    }
     if (_showEmojiPicker) {
       setState(() => _showEmojiPicker = false);
     }
@@ -1151,10 +1251,26 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       if (!opened && mounted) {
         final name =
             displayFileName(payload.name, fallback: _text.t('unknown_file'));
-        showSnackBar(context, '${_text.t('file_downloaded')}: $name');
+        final key =
+            DesktopLayout.enabled ? 'desktop_file_saved' : 'file_downloaded';
+        showSnackBar(context, '${_text.t(key)}: $name');
       }
     } catch (e) {
       if (mounted) showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _isDownloading = false);
+    }
+  }
+
+  Future<void> _revealAttachment(AttachmentPayload payload) async {
+    if (_isDownloading) return;
+    setState(() => _isDownloading = true);
+    try {
+      await revealAttachment(payload);
+    } catch (e) {
+      if (mounted) {
+        showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+      }
     } finally {
       if (mounted) setState(() => _isDownloading = false);
     }
@@ -1185,100 +1301,108 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final topInset = MediaQuery.paddingOf(context).top +
         headerRowHeight +
         noticeRowHeight * (_waitingMembers.isEmpty ? 1 : 2);
-    final header = Padding(
-      padding:
-          EdgeInsets.fromLTRB(10, MediaQuery.paddingOf(context).top + 4, 10, 4),
-      child: Row(
-        children: [
-          ComposerCircleButton(
-            icon: Icons.arrow_back_ios_new_rounded,
-            iconColor: theme.colorScheme.onSurface,
-            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: () => Navigator.pop(context),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Center(
-              child: GestureDetector(
-                onTap: groupAsync.hasValue
-                    ? () => _showGroupInfoDialog(context)
-                    : null,
-                child: GlassSurface(
-                  radius: ChatComposerStyle.buttonSize / 2,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 150,
-                      minHeight: ChatComposerStyle.buttonSize,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 22),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            groupAsync.when(
-                              skipError: true,
-                              data: (group) => group.groupName,
-                              loading: () => text.t('loading'),
-                              error: (_, __) => text.t('tab_groups'),
-                            ),
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: theme.colorScheme.onSurface,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+    final backButton = ComposerCircleButton(
+      icon: Icons.arrow_back_ios_new_rounded,
+      iconColor: theme.colorScheme.onSurface,
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: () => Navigator.pop(context),
+    );
+    final header = DesktopLayout.enabled
+        ? _buildDesktopHeader(
+            theme,
+            text,
+            groupAsync,
+            DesktopNav.showBackButton(context) ? backButton : null,
+          )
+        : Padding(
+            padding:
+                EdgeInsets.fromLTRB(10, MediaQuery.paddingOf(context).top + 4, 10, 4),
+            child: Row(
+              children: [
+                backButton,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Center(
+                    child: GestureDetector(
+                      onTap: groupAsync.hasValue
+                          ? () => _showGroupInfoDialog(context)
+                          : null,
+                      child: GlassSurface(
+                        radius: ChatComposerStyle.buttonSize / 2,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minWidth: 150,
+                            minHeight: ChatComposerStyle.buttonSize,
                           ),
-                          if (groupAsync.valueOrNull != null)
-                            Text(
-                              text.t('groups_people_count').replaceAll(
-                                  '{count}',
-                                  groupAsync.value!.memberCount.toString()),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 22),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  groupAsync.when(
+                                    skipError: true,
+                                    data: (group) => group.groupName,
+                                    loading: () => text.t('loading'),
+                                    error: (_, __) => text.t('tab_groups'),
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.colorScheme.onSurface,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (groupAsync.valueOrNull != null)
+                                  Text(
+                                    text.t('groups_people_count').replaceAll(
+                                        '{count}',
+                                        groupAsync.value!.memberCount.toString()),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
                             ),
-                        ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                GestureDetector(
+                  onTap: () => _showGroupMenu(context),
+                  behavior: HitTestBehavior.opaque,
+                  child: Builder(builder: (context) {
+                    final group = groupAsync.valueOrNull;
+                    if (group == null) {
+                      return const SizedBox(width: ChatComposerStyle.buttonSize);
+                    }
+                    // 与群组列表同一 seed，颜色一致
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: ChatComposerStyle.shadow(theme),
+                      ),
+                      child: SkinAvatar(
+                        seed: 'group-${group.id}-${group.groupName}',
+                        label: group.groupName.isNotEmpty
+                            ? group.groupName[0].toUpperCase()
+                            : '#',
+                        size: ChatComposerStyle.buttonSize,
+                        fontSize: 17,
+                        avatarUrl: group.avatar,
+                      ),
+                    );
+                  }),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: () => _showGroupMenu(context),
-            behavior: HitTestBehavior.opaque,
-            child: Builder(builder: (context) {
-              final group = groupAsync.valueOrNull;
-              if (group == null) {
-                return const SizedBox(width: ChatComposerStyle.buttonSize);
-              }
-              // 与群组列表同一 seed，颜色一致
-              return DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: ChatComposerStyle.shadow(theme),
-                ),
-                child: SkinAvatar(
-                  seed: 'group-${group.id}-${group.groupName}',
-                  label: group.groupName.isNotEmpty
-                      ? group.groupName[0].toUpperCase()
-                      : '#',
-                  size: ChatComposerStyle.buttonSize,
-                  fontSize: 17,
-                  avatarUrl: group.avatar,
-                ),
-              );
-            }),
-          ),
-        ],
-      ),
-    );
+          );
 
     return Scaffold(
       backgroundColor: theme.extension<ChatBubbleMeta>()?.chatBackgroundColor,
@@ -1287,145 +1411,199 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         value: theme.brightness == Brightness.dark
             ? SystemUiOverlayStyle.light
             : SystemUiOverlayStyle.dark,
-        child: AppSkin.background(
-          child: Column(
-            children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
-                    Positioned.fill(
-                      child: GestureDetector(
-                        onTap: _dismissInputUi,
-                        behavior: HitTestBehavior.opaque,
-                        child: messagesAsync.when(
-                          data: (allMessages) {
-                            final messages = _visibleMessages(allMessages);
-                            if (messages.isEmpty) {
-                              return Padding(
-                                padding: EdgeInsets.only(top: topInset),
-                                child: EmptyState(
-                                  icon: Icons.forum_rounded,
-                                  title: text.t('no_messages'),
-                                  subtitle: text.t('start_chatting'),
-                                ),
-                              );
-                            }
+        child: ChatDropRegion(
+          onFiles: sendLocalFiles,
+          child: AppSkin.background(
+            child: Column(
+              children: [
+                Expanded(
+                  child: Stack(
+                    children: [
+                      // 消息列表（点击此区域关闭键盘，不影响输入栏按钮）
+                      Positioned.fill(
+                        child: GestureDetector(
+                          onTap: _dismissInputUi,
+                          behavior: HitTestBehavior.opaque,
+                          child: messagesAsync.when(
+                            data: (allMessages) {
+                              final messages = _visibleMessages(allMessages);
+                              if (messages.isEmpty) {
+                                return Padding(
+                                  padding: EdgeInsets.only(top: topInset),
+                                  child: EmptyState(
+                                    icon: Icons.forum_rounded,
+                                    title: text.t('no_messages'),
+                                    subtitle: text.t('start_chatting'),
+                                  ),
+                                );
+                              }
 
-                            return ListView.builder(
-                              controller: _scrollController,
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              reverse: true,
-                              padding:
-                                  EdgeInsets.fromLTRB(16, topInset + 8, 16, 16),
-                              itemCount: messages.length,
-                              itemBuilder: (context, index) {
-                                final message = messages[index];
-                                // reverse 列表：index + 1 是更早的一条，index - 1 是更新的一条
-                                final older = index + 1 < messages.length
-                                    ? messages[index + 1]
-                                    : null;
-                                final newer =
-                                    index > 0 ? messages[index - 1] : null;
-                                final bubble = _buildMessageBubble(
-                                  message,
-                                  memberAvatarMap,
-                                  isRunStart: !_isSameRun(message, older),
-                                  isRunEnd: !_isSameRun(message, newer),
-                                );
-                                // 跨天时在这条上方插日期条
-                                if (older != null &&
-                                    DateUtils.isSameDay(
-                                        message.sentAt, older.sentAt)) {
-                                  return bubble;
-                                }
-                                return Column(
-                                  children: [
-                                    ChatDateSeparator(
-                                      date: message.sentAt,
-                                      language: language,
-                                      text: text,
-                                    ),
-                                    bubble,
-                                  ],
-                                );
-                              },
-                            );
-                          },
-                          loading: () =>
-                              const Center(child: CircularProgressIndicator()),
-                          error: (error, stack) => Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.error_outline, size: 48),
-                                const SizedBox(height: 16),
-                                Text('${text.t('load_failed')}: ${errorText(error)}'),
-                                const SizedBox(height: 16),
-                                ElevatedButton(
-                                  onPressed: () => ref
-                                      .read(
-                                          groupMessagesProvider(widget.groupId)
-                                              .notifier)
-                                      .refresh(),
-                                  child: Text(text.t('retry')),
-                                ),
-                              ],
+                              return ListView.builder(
+                                controller: _scrollController,
+                                // 触控板滚动也算拖动，桌面滚动时焦点要留在输入框
+                                keyboardDismissBehavior: DesktopLayout.enabled
+                                    ? ScrollViewKeyboardDismissBehavior.manual
+                                    : ScrollViewKeyboardDismissBehavior.onDrag,
+                                reverse: true,
+                                padding:
+                                    EdgeInsets.fromLTRB(16, topInset + 8, 16, 16) +
+                                        _sideInset,
+                                itemCount: messages.length,
+                                itemBuilder: (context, index) {
+                                  final message = messages[index];
+                                  // reverse 列表：index + 1 是更早的一条，index - 1 是更新的一条
+                                  final older = index + 1 < messages.length
+                                      ? messages[index + 1]
+                                      : null;
+                                  final newer =
+                                      index > 0 ? messages[index - 1] : null;
+                                  final bubble = _buildMessageBubble(
+                                    message,
+                                    memberAvatarMap,
+                                    isRunStart: !_isSameRun(message, older),
+                                    isRunEnd: !_isSameRun(message, newer),
+                                  );
+                                  // 跨天时在这条上方插日期条
+                                  if (older != null &&
+                                      DateUtils.isSameDay(
+                                          message.sentAt, older.sentAt)) {
+                                    return bubble;
+                                  }
+                                  return Column(
+                                    children: [
+                                      ChatDateSeparator(
+                                        date: message.sentAt,
+                                        language: language,
+                                        text: text,
+                                      ),
+                                      bubble,
+                                    ],
+                                  );
+                                },
+                              );
+                            },
+                            loading: () =>
+                                const Center(child: CircularProgressIndicator()),
+                            error: (error, stack) => Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(Icons.error_outline, size: 48),
+                                  const SizedBox(height: 16),
+                                  Text('${text.t('load_failed')}: ${errorText(error)}'),
+                                  const SizedBox(height: 16),
+                                  ElevatedButton(
+                                    onPressed: () => ref
+                                        .read(
+                                            groupMessagesProvider(widget.groupId)
+                                                .notifier)
+                                        .refresh(),
+                                    child: Text(text.t('retry')),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: Column(
-                        children: [
-                          header,
-                          _buildNotice(
-                            theme,
-                            height: noticeRowHeight,
-                            icon: Icons.info_outline,
-                            label: text.t(_isSelfJoinable(groupAsync.valueOrNull)
-                                ? 'group_roster_notice'
-                                : 'group_security_upgrade_notice'),
-                            onTap: _showGroupSecurityDialog,
-                          ),
-                          if (_waitingMembers.isNotEmpty)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: Column(
+                          children: [
+                            Padding(padding: _sideInset, child: header),
                             _buildNotice(
                               theme,
                               height: noticeRowHeight,
-                              icon: Icons.person_add_alt,
-                              label: text.t('group_pending_banner').replaceAll(
-                                  '{count}', '${_waitingMembers.length}'),
-                              onTap: _openPendingMembers,
-                              highlight: true,
+                              icon: Icons.info_outline,
+                              label: text.t(_isSelfJoinable(groupAsync.valueOrNull)
+                                  ? 'group_roster_notice'
+                                  : 'group_security_upgrade_notice'),
+                              onTap: _showGroupSecurityDialog,
                             ),
-                        ],
+                            if (_waitingMembers.isNotEmpty)
+                              _buildNotice(
+                                theme,
+                                height: noticeRowHeight,
+                                icon: Icons.person_add_alt,
+                                label: text.t('group_pending_banner').replaceAll(
+                                    '{count}', '${_waitingMembers.length}'),
+                                onTap: _openPendingMembers,
+                                highlight: true,
+                              ),
+                          ],
+                        ),
                       ),
+                    ],
+                  ),
+                ),
+
+                // 输入框
+                _buildInputArea(theme, text),
+
+                // 表情 / 贴纸面板
+                if (_showEmojiPicker)
+                  ChatComposerStyle.panel(
+                    context,
+                    ExpressionPanel(
+                      text: text,
+                      onEmojiSelected: _onEmojiSelected,
+                      onStickerSelected: _sendSticker,
                     ),
-                  ],
-                ),
-              ),
-
-              // 输入框
-              _buildInputArea(theme, text),
-
-              // 表情 / 贴纸面板
-              if (_showEmojiPicker)
-                ExpressionPanel(
-                  text: text,
-                  onEmojiSelected: _onEmojiSelected,
-                  onStickerSelected: _sendSticker,
-                ),
-            ],
+                  ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  /// 桌面顶栏：点头像和群名看群信息，右侧按钮出群菜单。
+  Widget _buildDesktopHeader(ThemeData theme, AppText text,
+      AsyncValue<Group> groupAsync, Widget? backButton) {
+    final group = groupAsync.valueOrNull;
+    final name =
+        group?.groupName ?? text.t(groupAsync.hasError ? 'tab_groups' : 'loading');
+    return ChatDesktopHeader(
+      backButton: backButton,
+      // 与群组列表同一 seed，颜色一致
+      avatar: SkinAvatar(
+        seed: 'group-${widget.groupId}-$name',
+        label: group != null && name.isNotEmpty ? name[0].toUpperCase() : '#',
+        size: ChatComposerStyle.buttonSize,
+        fontSize: 17,
+        avatarUrl: group?.avatar,
+      ),
+      title: name,
+      subtitle: group == null
+          ? ''
+          : text
+              .t('groups_people_count')
+              .replaceAll('{count}', '${group.memberCount}'),
+      onTap: group == null ? null : () => _showGroupInfoDialog(context),
+      actions: [
+        Builder(
+          builder: (button) => ComposerCircleButton(
+            icon: Icons.more_horiz_rounded,
+            iconColor: theme.colorScheme.onSurface,
+            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+            onPressed: () {
+              final box = button.findRenderObject()! as RenderBox;
+              _showGroupMenu(context,
+                  anchor: box.localToGlobal(
+                      box.size.bottomRight(const Offset(0, 6))));
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 桌面右栏很宽时，消息、顶栏、输入栏收在中间一列。手机为 0。
+  EdgeInsets get _sideInset => EdgeInsets.symmetric(
+      horizontal: ChatComposerStyle.sideInset(context));
 
   /// 能不经邀请自行加入：公开群可以凭群号，有邀请码的群可以凭码。
   bool _isSelfJoinable(Group? group) =>
@@ -1448,7 +1626,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       height: height,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
       alignment: Alignment.center,
-      child: GestureDetector(
+      child: ChatComposerStyle.clickable(GestureDetector(
         onTap: onTap,
         child: GlassSurface(
           radius: 14,
@@ -1467,7 +1645,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -1665,23 +1843,26 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (mounted) await _loadGroupKey();
   }
 
+  void _endRecording() {
+    setState(() => _isRecording = false);
+    if (DesktopLayout.enabled) _focusNode.requestFocus();
+  }
+
   /// 输入区域（与私聊同款）
   Widget _buildInputArea(ThemeData theme, AppText text) {
     if (_isRecording) {
       return VoiceRecordingPanel(
         onSend: (result) {
-          setState(() => _isRecording = false);
+          _endRecording();
           _sendVoiceMessage(result);
         },
-        onCancel: () {
-          setState(() => _isRecording = false);
-        },
+        onCancel: _endRecording,
       );
     }
 
     // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8) + _sideInset,
       child: SafeArea(
         top: false,
         // 表情面板打开时，底部安全区由面板自己留
@@ -1704,13 +1885,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 // 语音录制按钮（最左侧）
-                VoiceRecorderButton(
-                  onTap: () {
-                    if (_blockedFromSending()) return;
-                    setState(() => _isRecording = true);
-                  },
-                ),
-                const SizedBox(width: 8),
+                if (DesktopCaps.voiceRecord) ...[
+                  VoiceRecorderButton(
+                    onTap: () {
+                      if (_blockedFromSending()) return;
+                      setState(() => _isRecording = true);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1720,6 +1903,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     showEmojiPicker: _showEmojiPicker,
                     onToggleEmoji: _toggleEmojiPicker,
                     onSubmitted: _sendMessage,
+                    onFiles: sendLocalFiles,
                     showEmojiButton: false,
                   ),
                 ),
@@ -1864,15 +2048,22 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   ),
                 // 文字消息参照 Telegram：昵称在气泡内顶部、时间和勾在气泡内右下角
                 if (isInlineText)
-                  _buildTextBubble(
-                    message,
-                    isMe,
-                    theme,
-                    senderName: (!isMe && isRunStart) ? senderName : null,
-                    meta: _buildInlineMeta(message, isMe, theme),
+                  ConstrainedBox(
+                    constraints: DesktopLayout.enabled
+                        ? BoxConstraints(
+                            maxWidth: ChatComposerStyle.bubbleMaxWidth(context))
+                        : const BoxConstraints(),
+                    child: _buildTextBubble(
+                      message,
+                      isMe,
+                      theme,
+                      senderName: (!isMe && isRunStart) ? senderName : null,
+                      meta: _buildInlineMeta(message, isMe, theme),
+                    ),
                   )
                 else
-                  _buildBubbleContent(message, isMe, theme),
+                  _withDesktopMenu(
+                      message, isMe, _buildBubbleContent(message, isMe, theme)),
                 for (final note in _notesOf(message))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
@@ -1926,6 +2117,82 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           ),
         ],
       ),
+    );
+  }
+
+  /// 消息菜单，长按和右键共用。[copyText] 只能传文字消息：附件的明文带着解密密钥。
+  /// [anchor] 是桌面上点击的位置（全局坐标）。
+  Future<void> _showMessageMenu(GroupMessage message, bool isMe,
+      {String copyText = '',
+      AttachmentPayload? attachment,
+      Offset? anchor}) async {
+    final canCopy = copyText.trim().isNotEmpty;
+    if (!canCopy && attachment == null && isMe) return;
+    _dismissInputUi();
+    final action = await showAdaptiveSheet<String>(
+      context: context,
+      anchor: anchor,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (canCopy)
+              ListTile(
+                leading: const Icon(Icons.copy),
+                title: Text(_text.t('copy')),
+                onTap: () => Navigator.pop(ctx, 'copy'),
+              ),
+            if (attachment != null)
+              ListTile(
+                leading: const Icon(Icons.folder_open),
+                title: Text(_text.t('desktop_reveal_in_finder')),
+                onTap: () => Navigator.pop(ctx, 'reveal'),
+              ),
+            if (!isMe)
+              ListTile(
+                leading: const Icon(Icons.flag, color: Colors.orange),
+                title: Text(_text.t('report_message')),
+                onTap: () => Navigator.pop(ctx, 'report'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'copy') {
+      await MessageClipboard.copy(copyText);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_text.t('copied_to_clipboard')),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    } else if (!mounted) {
+      return;
+    } else if (action == 'reveal') {
+      await _revealAttachment(attachment!);
+    } else if (action == 'report') {
+      await _showReportDialog(
+        reportedUserId: message.fromUserId,
+        messageId: message.id,
+      );
+    }
+  }
+
+  /// 图片、文件、语音、贴纸：手机没有长按菜单，桌面加右键菜单。
+  Widget _withDesktopMenu(GroupMessage message, bool isMe, Widget child) {
+    if (!DesktopLayout.enabled || message.isRecalled) return child;
+    final parsed = message.messageType == AppConfig.messageTypeFile ||
+            message.messageType == AppConfig.messageTypeImage
+        ? AttachmentPayload.parse(_contentOf(message)?.text)
+        : null;
+    final attachment = parsed != null && parsed.isTrusted ? parsed : null;
+    void openMenu(Offset anchor) => _showMessageMenu(message, isMe,
+        attachment: attachment, anchor: anchor);
+    return GestureDetector(
+      onLongPressStart: (details) => openMenu(details.globalPosition),
+      onSecondaryTapUp: (details) => openMenu(details.globalPosition),
+      child: child,
     );
   }
 
@@ -1992,14 +2259,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
     }
 
-    return VoiceMessageBubble(
+    return ChatComposerStyle.clickable(VoiceMessageBubble(
       audioUrl: payload.url,
       duration: payload.duration,
       isMine: isMe,
       fileKey: payload.fileKey,
       fileIv: payload.fileIv,
       fileName: payload.name,
-    );
+    ));
   }
 
   /// 文本消息气泡。传了 [meta] 时时间/勾放进气泡右下角，
@@ -2027,48 +2294,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               : theme.colorScheme.onSurface),
       fontSize: 16,
     );
+    final desktop = DesktopLayout.enabled;
+    void openMenu([Offset? anchor]) =>
+        _showMessageMenu(message, isMe, copyText: content, anchor: anchor);
     return GestureDetector(
-      onLongPress: () async {
-        if (content.trim().isEmpty && isMe) return;
-        _dismissInputUi();
-        final action = await showModalBottomSheet<String>(
-          context: context,
-          builder: (ctx) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (content.trim().isNotEmpty)
-                  ListTile(
-                    leading: const Icon(Icons.copy),
-                    title: Text(_text.t('copy')),
-                    onTap: () => Navigator.pop(ctx, 'copy'),
-                  ),
-                if (!isMe)
-                  ListTile(
-                    leading: const Icon(Icons.flag, color: Colors.orange),
-                    title: Text(_text.t('report_message')),
-                    onTap: () => Navigator.pop(ctx, 'report'),
-                  ),
-              ],
-            ),
-          ),
-        );
-        if (action == 'copy') {
-          await MessageClipboard.copy(content);
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_text.t('copied_to_clipboard')),
-              duration: const Duration(seconds: 1),
-            ),
-          );
-        } else if (action == 'report') {
-          _showReportDialog(
-            reportedUserId: message.fromUserId,
-            messageId: message.id,
-          );
-        }
-      },
+      onLongPress: desktop ? null : openMenu,
+      onLongPressStart:
+          desktop ? (details) => openMenu(details.globalPosition) : null,
+      onSecondaryTapUp:
+          desktop ? (details) => openMenu(details.globalPosition) : null,
       child: Container(
         padding: meta != null
             ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
@@ -2197,22 +2431,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
     }
 
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ImageViewerScreen(
-              imageUrl: payload.url,
-              heroTag: 'grp_img_${message.id}',
-              fileKey: payload.fileKey,
-              fileIv: payload.fileIv,
-            ),
-          ),
-        );
-      },
+    return ChatComposerStyle.clickable(GestureDetector(
+      onTap: () => openChatImage(context,
+          payload: payload, heroTag: 'grp_img_${message.id}'),
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 220, maxHeight: 300),
+        constraints: DesktopLayout.enabled
+            ? const BoxConstraints(maxWidth: 320, maxHeight: 360)
+            : const BoxConstraints(maxWidth: 220, maxHeight: 300),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.only(
             topLeft: const Radius.circular(18),
@@ -2257,7 +2482,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           ),
         ),
       ),
-    );
+    ));
   }
 
   /// 文件消息气泡
@@ -2272,7 +2497,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final name =
         displayFileName(payload.name, fallback: _text.t('unknown_file'));
 
-    return GestureDetector(
+    return ChatComposerStyle.clickable(GestureDetector(
       onTap: () {
         if (!_isDownloading) _downloadAndOpenFile(payload);
       },
@@ -2377,7 +2602,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           ],
         ),
       ),
-    );
+    ));
   }
 
   /// 密钥加载中的占位气泡
@@ -2526,18 +2751,19 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (confirmed != true || !mounted) return;
 
     // 要等服务端返回最新一条消息（最多 8 秒），期间挡住界面，避免用户以为没点上又点一次或中途离开
-    showLoadingDialog(screenContext, message: _text.t('group_clear_history'));
+    final closeLoading =
+        showLoadingDialog(screenContext, message: _text.t('group_clear_history'));
     try {
       await ref
           .read(groupMessagesProvider(widget.groupId).notifier)
           .clearHistory();
+      closeLoading();
       if (!mounted) return;
-      Navigator.pop(screenContext); // dismiss loading
       showSnackBar(screenContext, _text.t('group_history_cleared'));
     } catch (e) {
       debugPrint('清除群聊历史失败: $e');
+      closeLoading();
       if (!mounted) return;
-      Navigator.pop(screenContext); // dismiss loading
       showSnackBar(screenContext, _text.t('operation_failed'));
     }
   }
@@ -2564,20 +2790,21 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     if (confirmed != true || !mounted) return;
 
+    _isDissolving = true;
+    final closeLoading =
+        showLoadingDialog(screenContext, message: _text.t('group_dissolving'));
     try {
-      _isDissolving = true;
-      showLoadingDialog(screenContext, message: _text.t('group_dissolving'));
-      await GroupService().dissolveGroup(widget.groupId);
-      ref.invalidate(groupListProvider);
+      await _groupService.dissolveGroup(widget.groupId);
+      closeLoading();
+      _container.invalidate(groupListProvider);
       if (mounted) {
-        Navigator.pop(screenContext); // dismiss loading
         Navigator.pop(screenContext); // back to group list
         showSnackBar(screenContext, _text.t('group_dissolved_success'));
       }
     } catch (e) {
       _isDissolving = false;
+      closeLoading();
       if (mounted) {
-        Navigator.pop(screenContext);
         showErrorDialog(
             screenContext, _text.t('group_dissolve_failed'), e.toString());
       }
@@ -2593,26 +2820,32 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
     if (picked == null || !mounted) return;
 
+    final closeLoading =
+        showLoadingDialog(screenContext, message: _text.t('uploading_avatar'));
     try {
-      showLoadingDialog(screenContext, message: _text.t('uploading_avatar'));
       final avatarUrl =
-          await GroupService().uploadGroupAvatar(widget.groupId, picked);
-      await GroupService()
+          await _groupService.uploadGroupAvatar(widget.groupId, picked);
+      await _groupService
           .updateGroup(groupId: widget.groupId, avatar: avatarUrl);
+      closeLoading();
       if (mounted) {
         ref.invalidate(groupDetailProvider(widget.groupId));
         ref.read(groupListProvider.notifier).refresh();
-        Navigator.pop(screenContext);
         showSnackBar(screenContext, _text.t('group_avatar_updated'));
       }
     } catch (e) {
+      closeLoading();
       if (mounted) {
-        Navigator.pop(screenContext);
         showErrorDialog(
             screenContext, _text.t('group_avatar_upload_failed'), e.toString());
       }
     }
   }
+
+  /// 群信息、成员弹层：桌面右栏很宽时限宽居中。手机用默认的。
+  BoxConstraints? get _sheetConstraints => DesktopLayout.enabled
+      ? const BoxConstraints(maxWidth: kDesktopContentWidth)
+      : null;
 
   void _showGroupInfoDialog(BuildContext screenContext) {
     final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
@@ -2626,6 +2859,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     showModalBottomSheet(
       context: screenContext,
       isScrollControlled: true,
+      constraints: _sheetConstraints,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -2771,22 +3005,23 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 return;
               }
               Navigator.pop(ctx);
+              final closeLoading =
+                  showLoadingDialog(screenContext, message: _text.t('saving'));
               try {
-                showLoadingDialog(screenContext, message: _text.t('saving'));
-                await GroupService().updateGroup(
+                await _groupService.updateGroup(
                   groupId: widget.groupId,
                   groupName: name,
                   description: desc.isEmpty ? null : desc,
                 );
+                closeLoading();
                 if (mounted) {
                   ref.invalidate(groupDetailProvider(widget.groupId));
                   ref.read(groupListProvider.notifier).refresh();
-                  Navigator.pop(screenContext);
                   showSnackBar(screenContext, _text.t('group_info_updated'));
                 }
               } catch (e) {
+                closeLoading();
                 if (mounted) {
-                  Navigator.pop(screenContext);
                   showErrorDialog(screenContext,
                       _text.t('group_info_update_failed'), e.toString());
                 }
@@ -2799,10 +3034,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
-  void _showGroupMenu(BuildContext screenContext) {
+  /// [anchor] 是桌面上菜单按钮的位置（全局坐标）。
+  void _showGroupMenu(BuildContext screenContext, {Offset? anchor}) {
     _dismissInputUi();
-    showModalBottomSheet(
+    showAdaptiveSheet(
       context: screenContext,
+      anchor: anchor,
       builder: (sheetContext) => ListView(
         shrinkWrap: true,
         children: [
@@ -2898,21 +3135,21 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 );
 
                 if (confirmed == true && mounted) {
+                  final closeLoading =
+                      showLoadingDialog(screenContext, message: _text.t('group_leaving'));
                   try {
-                    showLoadingDialog(screenContext,
-                        message: _text.t('group_leaving'));
                     await ref
                         .read(groupListProvider.notifier)
                         .leaveGroup(widget.groupId);
+                    closeLoading();
                     if (mounted) {
-                      Navigator.pop(screenContext);
                       Navigator.pop(screenContext);
                       showSnackBar(
                           screenContext, _text.t('group_left_success'));
                     }
                   } catch (e) {
+                    closeLoading();
                     if (mounted) {
-                      Navigator.pop(screenContext);
                       showErrorDialog(screenContext,
                           _text.t('group_leave_failed'), e.toString());
                     }
@@ -2999,6 +3236,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     showModalBottomSheet(
       context: screenContext,
       isScrollControlled: true,
+      constraints: _sheetConstraints,
       builder: (sheetContext) => Consumer(
         builder: (consumerContext, ref, _) {
           final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
@@ -3161,7 +3399,7 @@ class _AttachmentOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return ChatComposerStyle.clickable(GestureDetector(
       onTap: onTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3179,6 +3417,6 @@ class _AttachmentOption extends StatelessWidget {
           Text(label, style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
-    );
+    ));
   }
 }
