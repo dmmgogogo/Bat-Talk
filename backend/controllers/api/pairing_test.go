@@ -408,7 +408,7 @@ func TestPairing_CreateReplacesOldAndLimits(t *testing.T) {
 	p.want("get", third, conf.SUCCESS)
 
 	// 已建 7 次，上限按账号累计
-	for range 3 {
+	for range pairingSessionMaxPerHour - 7 {
 		p.create(third)
 	}
 	if r := b5Call(h, "POST", "/pairing/sessions", p.n, nil); r.Code != conf.SMS_SEND_TOO_FREQUENT {
