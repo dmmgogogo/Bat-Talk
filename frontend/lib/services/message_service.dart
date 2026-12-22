@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show compute, visibleForTesting;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:image_picker/image_picker.dart';
 import 'package:logger/logger.dart';
 import '../utils/attachment_name.dart';
@@ -175,7 +175,6 @@ class MessageService {
   ///
   /// 对于文本消息，解密后截取前 30 字符
   /// 对于图片/文件消息，显示 [图片] / [文件] 等占位符
-  @visibleForTesting
   static String messagePreview(String decryptedContent, int messageType) {
     switch (messageType) {
       case AppConfig.messageTypeImage:

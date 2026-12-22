@@ -516,9 +516,9 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
       messageKey: messageKey,
       encryptedMetadata: encryptedMetadata,
     );
-    _onSent?.call();
 
     try {
+      _onSent?.call();
       if (state is AsyncData<List<GroupMessage>>) {
         await syncNewMessages();
       } else {

@@ -274,8 +274,15 @@ class SyncCoordinator {
       case 'group_key' when groupId != null:
         _schedule('group_key_$groupId',
             () async => _host?.fetchGroupKey(groupId));
+        // 在另一台设备上新建的群，那边只会发这一条
+        if (!(_host?.groupIds.contains(groupId) ?? true)) requestGroupList();
     }
   }
+
+  /// 稍后刷新一次群列表。多次触发合并，刷新逐个执行，免得旧结果后到盖掉新的。
+  void requestGroupList() => _schedule(
+      'group_list',
+      () => runExclusive('group_list', () async => _host?.refreshGroups()));
 
   /// 收到对方的 `message` 推送。推送本身由页面显示，这里补拉并推进游标。
   void onPrivatePush(int contactUserId) =>
