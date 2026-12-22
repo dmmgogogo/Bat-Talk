@@ -100,7 +100,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
       );
 
   /// 只能打给好友；已经删除或屏蔽的提示原因。
-  Future<void> _call(_Contact contact) async {
+  Future<void> _call(_Contact contact, {required bool video}) async {
     final friends = _friends;
     if (friends == null) {
       showSnackBar(context, _text.t('load_friends_failed'));
@@ -123,6 +123,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
       contactId: contact.id,
       contactName: contact.name,
       contactAvatar: contact.avatar,
+      video: video,
     );
     // 把刚发出的通话记录拉回本机
     if (called && mounted) sync.onPrivatePush(contact.id);
@@ -138,14 +139,8 @@ class _CallsTabState extends ConsumerState<CallsTab> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (DesktopCaps.calls)
-              ListTile(
-                leading: const Icon(Icons.call),
-                title: Text(text.t('voice_call')),
-                onTap: () {
-                  Navigator.pop(sheet);
-                  _call(contact);
-                },
-              ),
+              ...callMenuTiles(sheet, text,
+                  onCall: (video) => _call(contact, video: video)),
             ListTile(
               leading: const Icon(Icons.chat_bubble_outline),
               title: Text(text.t('calls_open_chat')),
@@ -191,8 +186,27 @@ class _CallsTabState extends ConsumerState<CallsTab> {
         ),
       ),
     );
-    if (picked != null && mounted) await _call(_contactOf(picked));
+    if (picked != null && mounted) _chooseKind(_contactOf(picked));
   }
+
+  /// 新通话选好人之后，选语音还是视频。
+  void _chooseKind(_Contact contact) => showAdaptiveSheet<void>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: _avatar(contact, 36),
+                title: Text(contact.name,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+              ...callMenuTiles(sheet, _text,
+                  onCall: (video) => _call(contact, video: video)),
+            ],
+          ),
+        ),
+      );
 
   Widget _friendList(BuildContext sheet, WidgetRef ref, Widget? _) {
     final text = _text;
@@ -382,7 +396,10 @@ class _CallsTabState extends ConsumerState<CallsTab> {
       target: DetailTarget.chat(contact.id),
       onMenu: (anchor) => _showMenu(contact, anchor: anchor),
       child: InkWell(
-        onTap: () => DesktopCaps.calls ? _call(contact) : _openChat(contact),
+        // 按这条记录的类型回拨
+        onTap: () => DesktopCaps.calls
+            ? _call(contact, video: first.media == CallMedia.video)
+            : _openChat(contact),
         onLongPress: () => _showMenu(contact),
         child: Padding(
           padding: desktop

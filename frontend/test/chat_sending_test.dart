@@ -30,6 +30,8 @@ import 'package:bat_talk/services/unsent_messages.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
@@ -1517,7 +1519,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('桌面没有拍照和通话入口，点通话记录只提示；手机都在', (tester) async {
+  testWidgets('桌面没有拍照和通话入口，点通话记录没有反应；手机都在', (tester) async {
     final call = received(3,
         text: '{"connected":false,"duration":0,"reason":"busy"}',
         type: AppConfig.messageTypeCall);
@@ -1526,7 +1528,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsOneWidget);
-    for (final k in ['voice_call', 'block_user', 'report_user']) {
+    for (final k in ['voice_call', 'call_video', 'block_user', 'report_user']) {
       expect(find.text(t.t(k)), findsNothing, reason: '回形针只放附件');
     }
     await tester.tapAt(const Offset(200, 20));
@@ -1538,7 +1540,13 @@ void main() {
         .last);
     await settle(tester);
     expect(find.byType(BottomSheet), findsOneWidget);
-    for (final k in ['safety_title', 'voice_call', 'block_user', 'report_user']) {
+    for (final k in [
+      'safety_title',
+      'voice_call',
+      'call_video',
+      'block_user',
+      'report_user'
+    ]) {
       expect(find.text(t.t(k)), findsOneWidget, reason: k);
     }
     await tester.tapAt(const Offset(200, 20));
@@ -1554,10 +1562,12 @@ void main() {
     await showDesktop(tester);
     await tester.tap(inList('U$_bob'));
     await settle(tester);
-    await tester.tap(find.text('忙线未接'));
-    await settle(tester);
-    expect(find.text(t.t('desktop_call_unsupported')), findsOneWidget);
-    await waitForSnackBar(tester);
+    if (!DesktopCaps.calls) {
+      await tester.tap(find.text('语音通话 · 忙线未接'));
+      await settle(tester);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byType(CallScreen), findsNothing);
+    }
     await tester.tap(find.byIcon(Icons.attach_file_rounded));
     await settle(tester);
     expect(find.text(t.t('take_photo')), findsNothing);
@@ -2607,6 +2617,44 @@ void main() {
     await close(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('通话记录标明类型，点了按原类型回拨；菜单里两种都有', (tester) async {
+    await tester.runAsync(() => Hive.box(AppConfig.settingsBox)
+        .put('call_camera_intro_confirmed', true));
+    final calls = <(int, bool)>[];
+    presentCall = (_, call, {onReady}) async =>
+        calls.add((call.contactId, call.video));
+    addTearDown(() => presentCall = pushCallScreen);
+    String record(String rest) => '{"duration":65,"connected":$rest}';
+    private = [
+      received(1, text: record('true'), type: AppConfig.messageTypeCall),
+      received(2,
+          text: record('true,"media":"video"'),
+          type: AppConfig.messageTypeCall),
+      received(3,
+          text: record('false,"reason":"timeout","media":"video"'),
+          type: AppConfig.messageTypeCall),
+    ];
+    await show(tester, chat);
+    for (final label in ['语音通话 · 1分5秒', '视频通话 · 1分5秒', '视频通话 · 未接来电']) {
+      await tester.tap(find.text(label));
+      await settle(tester);
+    }
+    expect(calls, [(_bob, false), (_bob, true), (_bob, true)]);
+
+    calls.clear();
+    for (final key in ['voice_call', 'call_video']) {
+      await tester.tap(find
+          .descendant(
+              of: find.byType(ChatScreen), matching: find.byType(SkinAvatar))
+          .last);
+      await settle(tester);
+      await tester.tap(find.text(t.t(key)));
+      await settle(tester);
+    }
+    expect(calls, [(_bob, false), (_bob, true)]);
+    await close(tester);
+  });
+
   testWidgets('忙线的通话记录：主叫看到对方忙，被叫看到自己忙', (tester) async {
     const busy = '{"connected":false,"duration":0,"reason":"busy"}';
     await show(tester, chat);
@@ -2618,8 +2666,8 @@ void main() {
         .read(syncCoordinatorProvider)
         .syncPrivate(_conv, _bob));
     await settle(tester);
-    expect(find.text('忙线未接'), findsOneWidget);
-    expect(find.text('对方忙线'), findsOneWidget);
+    expect(find.text('语音通话 · 忙线未接'), findsOneWidget);
+    expect(find.text('语音通话 · 对方忙线'), findsOneWidget);
     for (final language in AppLanguage.values) {
       final text = AppText(language);
       expect(text.t('call_record_busy_self'), isNot('call_record_busy_self'));

@@ -1162,14 +1162,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             },
           ),
           if (DesktopCaps.calls)
-            ListTile(
-              leading: const Icon(Icons.call),
-              title: Text(text.t('voice_call')),
-              onTap: () {
-                Navigator.pop(sheet);
-                _startVoiceCall();
-              },
-            ),
+            ...callMenuTiles(sheet, text,
+                onCall: (video) => _startCall(video: video)),
           const Divider(),
           ListTile(
             leading: Icon(isBlocked ? Icons.block_outlined : Icons.block),
@@ -2000,13 +1994,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     ));
   }
 
-  Future<void> _startVoiceCall() async {
+  Future<void> _startCall({required bool video}) async {
     final called = await startCall(
       context,
       _text,
       contactId: widget.contactId,
       contactName: widget.contactName,
       contactAvatar: widget.contactAvatar,
+      video: video,
     );
     if (called && mounted && widget.conversationId != null) {
       ref.read(messagesProvider(_chatKey).notifier).loadMessages();
@@ -2015,7 +2010,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Widget _buildAppBar(ThemeData theme, AppText text) {
     // 参照 Telegram：名字 + 在线状态放在居中的玻璃胶囊里，头像放右侧；
-    // 安全码、语音通话、拉黑、举报都在联系人菜单里（_showContactMenu）。
+    // 安全码、通话、拉黑、举报都在联系人菜单里（_showContactMenu）。
     // 只订阅当前联系人的在线状态：好友列表会随任何一个好友的上下线事件更新，
     // 整个 watch 的话每条事件都会让整个聊天页（含消息列表）重建
     final (isOnline, lastSeenAt) = ref.watch(
@@ -2273,6 +2268,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onMenu: (msg, mine, anchor) =>
                         _showMessageActionMenu(context, msg, mine, anchor),
                     onViewUnconfirmed: _askViewUnconfirmed,
+                    onCallBack: DesktopCaps.calls
+                        ? (video) {
+                            _dismissInputUi();
+                            _startCall(video: video);
+                          }
+                        : null,
                   );
                   if (olderDate != null &&
                       DateUtils.isSameDay(sentDate, olderDate)) {
@@ -2424,6 +2425,9 @@ class _MessageBubble extends StatefulWidget {
   final void Function(Message message, bool isMine, Offset? anchor)? onMenu;
   final void Function(Message message)? onViewUnconfirmed;
 
+  /// 点通话记录回拨，为空的不能点
+  final void Function(bool video)? onCallBack;
+
   const _MessageBubble({
     super.key,
     required this.message,
@@ -2435,6 +2439,7 @@ class _MessageBubble extends StatefulWidget {
     this.onReport,
     this.onMenu,
     this.onViewUnconfirmed,
+    this.onCallBack,
   });
 
   @override
@@ -2700,13 +2705,7 @@ class _MessageBubbleState extends State<_MessageBubble>
       case AppConfig.messageTypeAudio:
         return _buildVoiceContent(context, theme);
       case AppConfig.messageTypeCall:
-        final call = _buildCallContent(context, theme);
-        if (DesktopCaps.calls) return call;
-        return ChatComposerStyle.clickable(GestureDetector(
-          onTap: () =>
-              showSnackBar(context, widget.text.t('desktop_call_unsupported')),
-          child: call,
-        ));
+        return _buildCallContent(context, theme);
       case AppConfig.messageTypeSticker:
         return _buildStickerContent(context, theme);
       default:
@@ -2722,38 +2721,39 @@ class _MessageBubbleState extends State<_MessageBubble>
     final duration = nonNegativeInt(callData?['duration'],
         max: maxDurationSeconds);
     final reason = callData?['reason'];
+    // 没有这一项的都是语音，包括旧版本发的
+    final video = callData?['media'] == 'video';
 
     String statusText;
     IconData icon;
     Color iconColor;
 
     if (connected) {
-      statusText =
-          '${widget.text.t('call_voice')} · ${_formatCallDuration(duration)}';
-      icon = Icons.call;
+      statusText = _formatCallDuration(duration);
+      icon = video ? Icons.videocam : Icons.call;
       iconColor = Colors.green;
     } else if (reason == 'rejected') {
       statusText = widget.text.t('call_record_rejected');
-      icon = Icons.call_missed;
+      icon = video ? Icons.missed_video_call : Icons.call_missed;
       iconColor = Colors.orange;
     } else if (reason == 'timeout' || reason == 'offline') {
       statusText = widget.text.t(
           widget.isMine ? 'call_record_no_answer' : 'call_record_missed');
-      icon = Icons.call_missed;
+      icon = video ? Icons.missed_video_call : Icons.call_missed;
       iconColor = Colors.orange;
     } else if (reason == 'busy') {
       // 记录由主叫发出：我收到的，忙线的是我自己
       statusText = widget.text.t(
           widget.isMine ? 'call_record_busy' : 'call_record_busy_self');
-      icon = Icons.phone_disabled;
+      icon = video ? Icons.videocam_off : Icons.phone_disabled;
       iconColor = Colors.orange;
     } else {
       statusText = widget.text.t('call_record_cancelled');
-      icon = Icons.call_end;
+      icon = video ? Icons.videocam_off : Icons.call_end;
       iconColor = Colors.red;
     }
 
-    return Container(
+    final bubble = Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: bubbleTheme.decoration,
       child: Stack(
@@ -2769,11 +2769,14 @@ class _MessageBubbleState extends State<_MessageBubble>
               children: [
                 Icon(icon, size: 20, color: iconColor),
                 const SizedBox(width: 8),
-                Text(
-                  statusText,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: bubbleTheme.textColor,
-                    height: 1.1,
+                Flexible(
+                  child: Text(
+                    '${widget.text.t(video ? 'call_video' : 'call_voice')}'
+                    ' · $statusText',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: bubbleTheme.textColor,
+                      height: 1.1,
+                    ),
                   ),
                 ),
               ],
@@ -2787,6 +2790,12 @@ class _MessageBubbleState extends State<_MessageBubble>
         ],
       ),
     );
+    final callBack = widget.onCallBack;
+    if (callBack == null) return bubble;
+    return ChatComposerStyle.clickable(GestureDetector(
+      onTap: () => callBack(video),
+      child: bubble,
+    ));
   }
 
   String _formatCallDuration(int seconds) {

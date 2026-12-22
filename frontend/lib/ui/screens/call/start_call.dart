@@ -71,6 +71,24 @@ Future<bool> startCall(
   return true;
 }
 
+/// 菜单里的「语音通话」「视频通话」两行。先关掉菜单 [sheet] 再拨。
+List<Widget> callMenuTiles(BuildContext sheet, AppText text,
+        {required void Function(bool video) onCall}) =>
+    [
+      for (final (video, icon, key) in const [
+        (false, Icons.call, 'voice_call'),
+        (true, Icons.videocam, 'call_video'),
+      ])
+        ListTile(
+          leading: Icon(icon),
+          title: Text(text.t(key)),
+          onTap: () {
+            Navigator.pop(sheet);
+            onCall(video);
+          },
+        ),
+    ];
+
 bool _refused(BuildContext context, AppText text) {
   final reason = SignalProtocolService().identityReadOnly
       ? 'identity_read_only'

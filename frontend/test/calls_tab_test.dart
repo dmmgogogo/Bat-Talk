@@ -22,6 +22,7 @@ import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/calls_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -424,8 +425,45 @@ void main() {
       await refused('周远', '你已屏蔽对方，取消屏蔽后才能呼叫');
       await tester.tap(find.text('林小满').first);
       final call = opened(tester) as CallScreen;
-      expect((call.contactId, call.contactName, call.isOutgoing),
-          (1, '林小满', true));
+      expect((call.contactId, call.contactName, call.isOutgoing, call.video),
+          (1, '林小满', true, false));
+    });
+
+    /// 只记下要拨什么，不真的拨。确认过摄像头说明。
+    Future<List<(int, bool)>> recordCalls() async {
+      await Hive.box(AppConfig.settingsBox)
+          .put('call_camera_intro_confirmed', true);
+      final calls = <(int, bool)>[];
+      presentCall = (_, call, {onReady}) async =>
+          calls.add((call.contactId, call.video));
+      addTearDown(() => presentCall = pushCallScreen);
+      return calls;
+    }
+
+    testWidgets('按记录的类型回拨；长按菜单两种都能选', (tester) async {
+      final calls = await recordCalls();
+      await _save([
+        _msg(52, '{"duration":9,"reason":"hangup","connected":true,"media":"video"}',
+            from: 2, at: at(1)),
+        _msg(51, _plain(true, 'hangup', 80), from: 2, at: at(5)),
+      ], conv: 2);
+      await show(tester);
+      final rows = find.text('Marcus Chen');
+      expect(rows, findsNWidgets(2), reason: '视频和语音不合并');
+      await tester.tap(rows.first);
+      await tester.pumpAndSettle();
+      await tester.tap(rows.last);
+      await tester.pumpAndSettle();
+      expect(calls, [(2, true), (2, false)]);
+
+      calls.clear();
+      for (final kind in ['语音通话', '视频通话']) {
+        await tester.longPress(rows.last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(kind));
+        await tester.pumpAndSettle();
+      }
+      expect(calls, [(2, false), (2, true)]);
     });
 
     testWidgets('身份只读时不拨，提示与聊天页相同', (tester) async {
@@ -474,9 +512,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('@u4'), findsNothing, reason: '已屏蔽的不能选');
       routes.pushed.clear();
+      final calls = await recordCalls();
       await tester.tap(find.text('@u2'));
-      await tester.idle(); // 不 pump：通话页一建出来就真的开始呼叫
-      expect((opened(tester) as CallScreen).contactId, 2);
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty, reason: '还要选语音或视频');
+      await tester.tap(find.text('视频通话'));
+      await tester.pumpAndSettle();
+      expect(calls, [(2, true)]);
     });
 
     testWidgets('电脑不支持通话时：没有新通话，点行和右键菜单都是打开聊天', (tester) async {
