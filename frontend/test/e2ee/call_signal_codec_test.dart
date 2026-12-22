@@ -675,6 +675,14 @@ void main() {
       }
     }
 
+    test('真实样本 ios 收集完候选后的 offer：候选不影响检查', () {
+      final sdp = (samples['ios'] as Map)['offer_gathered'] as String;
+      expect(sdp, contains('a=candidate:'));
+      expect(utf8.encode(sdp).length, inInclusiveRange(3000, 6 * 1024));
+      requireSingleBundle(sdp);
+      expect(parseDtlsFingerprint(sdp), startsWith('sha-256 '));
+    });
+
     test('max-bundle 的另一种写法：后面的段端口 0 加 bundle-only，也通过', () {
       // 这三端没有这样写，按 RFC 8843 由真实样本改成
       final sdp = ((samples['android'] as Map)['offer'] as String)

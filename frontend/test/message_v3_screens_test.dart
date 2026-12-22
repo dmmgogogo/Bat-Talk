@@ -595,9 +595,9 @@ void main() {
         tester,
         const ChatScreen(
             conversationId: _conv, contactId: _bob, contactName: 'Bob'));
-    expect(find.text('未接来电'), findsNWidgets(2));
-    expect(find.text('未接听'), findsOneWidget);
-    expect(find.text('已取消'), findsOneWidget);
+    expect(find.text('语音通话 · 未接来电'), findsNWidgets(2));
+    expect(find.text('语音通话 · 未接听'), findsOneWidget);
+    expect(find.text('语音通话 · 已取消'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();

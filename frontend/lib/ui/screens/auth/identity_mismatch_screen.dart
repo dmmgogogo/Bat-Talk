@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../services/call_service.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/websocket_service.dart';
@@ -48,7 +49,10 @@ class _IdentityMismatchScreenState
     try {
       final result = await IdentityKeyGate().archiveMismatchedKey();
       // 归档后本机没有当前钥，询问页期间不连 WS
-      if (result != KeyGateResult.ready) WebSocketService().disconnect();
+      if (result != KeyGateResult.ready) {
+        CallService().endForDeviceRemoval();
+        WebSocketService().disconnect();
+      }
       if (!mounted) return;
       await leaveKeyGate(context, result);
     } catch (_) {

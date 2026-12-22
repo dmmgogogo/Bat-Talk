@@ -86,6 +86,9 @@ enum CallVideoNotice {
 
   /// 进后台或关窗口时自动关了摄像头，回来不自动打开。
   cameraClosedOnHide,
+
+  /// 关了摄像头，但系统没有确认停下来，指示灯可能还亮着。对方已经看不到画面。
+  cameraStopFailed,
 }
 
 /// 静音和外放的真实状态，见 [CallService.audioState]。
@@ -110,6 +113,9 @@ class CallAudioState {
 
 /// 建立连接的每一步最多等多久。Mac 上麦克风权限没有决定时，原生调用可能很久不返回。
 const Duration kCallNegotiationTimeout = Duration(seconds: 20);
+
+/// 接通后多久媒体还没有连通过就结束通话。
+const Duration kCallMediaConnectTimeout = Duration(seconds: 45);
 
 /// 接通后连续断线多久就结束通话。期间恢复则重新算。
 const Duration kCallReconnectTimeout = Duration(seconds: 30);
@@ -147,6 +153,9 @@ class RefusedCall {
 /// 通话状态变化事件
 class CallStateEvent {
   final CallState state;
+
+  /// 属于哪一通。
+  final String? callId;
   final int? remoteUserId;
   final CallEndReason? endReason;
   final int? durationSeconds;
@@ -163,6 +172,7 @@ class CallStateEvent {
 
   CallStateEvent({
     required this.state,
+    this.callId,
     this.remoteUserId,
     this.endReason,
     this.durationSeconds,
@@ -250,6 +260,12 @@ class CallService {
   /// 上一通的视频部分释放完。不抛异常，最多等 [kCallMediaCleanupTimeout]。
   Future<void> _mediaCleanup = Future.value();
 
+  /// 没能停下来的摄像头，跨通话保留，见 [CallMediaController]。
+  final List<MediaStreamTrack> _unstoppedCameras = [];
+
+  /// 用户选过的声音设备（Mac）。原生端一直用着，下一通也要如实显示。
+  String? _microphoneId, _speakerId;
+
   /// 正在解密、还没响铃的来电，键是「发送者|call_id」。
   final Map<String, OpeningOffer> _openingOffers = {};
   static const int _maxOpeningOffers = 8;
@@ -295,6 +311,7 @@ class CallService {
       _audioState.value = CallAudioState(muted: _isMuted, speakerOn: value);
   Timer? _ringTimer;
   Timer? _disconnectTimer;
+  Timer? _mediaTimer;
   DateTime? _callStartTime;
   DateTime? _callInitTime;
   DateTime? _iceGatheringStartedAt;
@@ -373,6 +390,9 @@ class CallService {
 
   /// 远程用户 ID
   int? get remoteUserId => _remoteUserId;
+
+  /// 当前这通电话，没有通话时为 null。
+  String? get callId => _callId;
 
   StreamSubscription<WsMessage>? _wsSub;
 
@@ -599,19 +619,30 @@ class CallService {
       isOutgoing: call.isOutgoing,
       intent: intent,
       platform: _mediaPlatform,
+      microphoneId: _microphoneId,
+      speakerId: _speakerId,
+      unstoppedCameras: _unstoppedCameras,
       // 多半在挂断之后才到，要记在这一通名下。只上报有没有停下，不带轨的编号
-      onDiagnostic: (event, payload) => _recordDiag(
-        callId: call.callId,
-        event: event,
-        stage: 'media',
-        important: true,
-        payload: {
-          if (payload.containsKey('stopped'))
-            'stopped': payload['stopped'] == true,
-        },
-      ),
+      onDiagnostic: (event, payload) {
+        if (_call == call) _onCameraStop(event);
+        _recordDiag(
+          callId: call.callId,
+          event: event,
+          stage: 'media',
+          important: true,
+          payload: {
+            if (payload.containsKey('stopped'))
+              'stopped': payload['stopped'] == true,
+          },
+        );
+      },
     );
     _media = media;
+    media.devices.addListener(() {
+      if (_media != media) return;
+      _microphoneId = media.devices.value.microphoneId;
+      _speakerId = media.devices.value.speakerId;
+    });
     void mirror<T>(ValueListenable<T> from, ValueNotifier<T> to) {
       to.value = from.value;
       from.addListener(() {
@@ -635,6 +666,14 @@ class CallService {
       });
     }
     return media;
+  }
+
+  void _onCameraStop(String event) {
+    if (event == 'camera_stop_failed') {
+      _videoNotice.value = CallVideoNotice.cameraStopFailed;
+    } else if (_unstoppedCameras.isEmpty) {
+      _clearVideoNotice(const {CallVideoNotice.cameraStopFailed});
+    }
   }
 
   /// 停摄像头并释放视频部分。不等它完成：停止采集的调用在返回前已经发出，
@@ -791,6 +830,12 @@ class CallService {
       return null;
     }
 
+    // 选过的声音设备可能已经不在，列一次设备，不在就换回系统默认。
+    // 要在拿到麦克风权限之后，否则原生端会卡住（方案 9.1.1 第 5 条）
+    if (_microphoneId != null || _speakerId != null) {
+      unawaited(media.watchDevices());
+    }
+
     final mic = _localStream = stream;
     mic.getAudioTracks().forEach((track) {
       // 等麦克风期间可能已经按了静音
@@ -834,7 +879,11 @@ class CallService {
         _wsService.sendCallSignal(
           type: WsMessageType.callRinging,
           toUserId: from,
-          metadata: {'call_id': callId},
+          // 第一条回执可能丢了，标记要一样，见 [_ring]
+          metadata: {
+            'call_id': callId,
+            if (!isPlainCallSignal(content)) 'video': 1,
+          },
         );
       }
       return;
@@ -1093,7 +1142,18 @@ class CallService {
     _markHandled(call.remoteUserId, call.callId, authenticated: true);
   }
 
-  /// 接听通话
+  /// 接听界面上显示的那一通。它已经结束、现在响的是另一通时什么都不做。
+  Future<void> answerIncoming(String? callId) async {
+    if (callId == null || callId == _callId) return answerCall();
+    _logger.w('[Call] 要接听的来电已经不在了');
+  }
+
+  /// 拒接界面上显示的那一通，同 [answerIncoming]。
+  void rejectIncoming(String? callId) {
+    if (callId == null || callId == _callId) rejectCall();
+  }
+
+  /// 接听当前的来电
   Future<void> answerCall() async {
     final call = _call;
     if (_state != CallState.incoming || call == null || _answering) return;
@@ -1319,11 +1379,9 @@ class CallService {
       final failure = _failureFor(e);
       if (notice != null) {
         _abortCall(call, notice);
-      } else if (failure != null) {
+      } else {
         // 对方已经接通，要告诉它
         _hangup(CallEndReason.error, failure: failure);
-      } else {
-        _endCall(CallEndReason.error);
       }
     }
   }
@@ -1407,7 +1465,7 @@ class CallService {
       final candidateType = typeMatch?.group(1) ?? 'unknown';
       _remoteCandidateTypeCounts[candidateType] =
           (_remoteCandidateTypeCounts[candidateType] ?? 0) + 1;
-      _logger.i('[ICE] 收到远程候选: type=$candidateType, candidate=$candidateStr');
+      _logger.i('[ICE] 收到远程候选: ${_candidateKind(candidateStr)}');
 
       // PeerConnection 还未创建（被叫方来电振铃阶段），先缓存
       final pc = _peerConnection;
@@ -1424,14 +1482,23 @@ class CallService {
       await pc.addCandidate(candidate);
     } catch (e) {
       if (_call != call) return;
-      _logger.e('添加 ICE 候选失败', error: e);
+      // 错误原文里可能有候选地址
+      _logger.e('添加 ICE 候选失败: ${e.runtimeType}');
       _recordDiag(
         event: 'remote_candidate_add_failed',
         stage: 'ice_checking',
         important: true,
-        payload: {'error': e.toString()},
+        payload: {'error': '${e.runtimeType}'},
       );
     }
+  }
+
+  /// 写日志用：只留类型和传输协议。候选里有双方的公网和内网地址。
+  static String _candidateKind(String candidate) {
+    final type = RegExp(r'typ (\w+)').firstMatch(candidate)?.group(1);
+    final protocol =
+        RegExp(r'^(?:a=)?candidate:\S+ \d+ (\w+)').firstMatch(candidate);
+    return 'type=${type ?? 'unknown'}, protocol=${protocol?.group(1) ?? 'unknown'}';
   }
 
   void _queueRemoteCandidate(RTCIceCandidate candidate, String why) {
@@ -1458,7 +1525,7 @@ class CallService {
       try {
         await pc.addCandidate(candidate);
       } catch (e) {
-        _logger.w('[Call] flush ICE candidate failed: $e');
+        _logger.w('[Call] flush ICE candidate failed: ${e.runtimeType}');
       }
       if (_call != call) return;
     }
@@ -1482,7 +1549,7 @@ class CallService {
       if (_call != call) return;
       _sendSignal(call, WsMessageType.callIce, content);
     } catch (e) {
-      _logger.w('[Call] 发送 ICE 候选失败: $e');
+      _logger.w('[Call] 发送 ICE 候选失败: ${e.runtimeType}');
     }
   }
 
@@ -1637,7 +1704,9 @@ class CallService {
         'force_relay_only': AppConfig.forceRelayOnly,
       },
     );
-    _logger.i('WebRTC ICE servers: $resolvedIceServers');
+    // 里面有中继的用户名和密码，只记地址
+    _logger.i('WebRTC ICE servers: '
+        '${[for (final s in resolvedIceServers) s['urls'] ?? s['url']]}');
     _logger.i('[Call] force relay only: ${AppConfig.forceRelayOnly}');
 
     // 监听 ICE 候选
@@ -1649,7 +1718,7 @@ class CallService {
       final candidateType = typeMatch?.group(1) ?? 'unknown';
       _localCandidateTypeCounts[candidateType] =
           (_localCandidateTypeCounts[candidateType] ?? 0) + 1;
-      _logger.i('[ICE] 本地候选: type=$candidateType, candidate=$c');
+      _logger.i('[ICE] 本地候选: ${_candidateKind(c)}');
 
       if (c.isEmpty) return; // 收集结束的标记，对端用不到
       final local = CallIceCandidate(
@@ -1711,6 +1780,7 @@ class CallService {
       );
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _mediaConnected = true;
+        _mediaTimer?.cancel();
         media.mediaConnected();
         _disconnectTimer?.cancel();
         _disconnectTimer = null;
@@ -1767,10 +1837,10 @@ class CallService {
       }
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        // 断线计时不在这里取消：ICE 通了而加密通道没恢复，仍然没有声音
         _mediaConnected = true;
+        _mediaTimer?.cancel();
         media.mediaConnected();
-        _disconnectTimer?.cancel();
-        _disconnectTimer = null;
         _logger.i('[Call] ICE 已连通');
         _logSelectedCandidatePair();
         _recordDiag(
@@ -1805,9 +1875,19 @@ class CallService {
     _disconnectTimer ??= Timer(kCallReconnectTimeout, () {
       if (_call != call) return;
       _logger.w('[Call] 断线超过 ${kCallReconnectTimeout.inSeconds} 秒，结束通话');
-      // 对方可能还连着服务器，告诉它；发不出去时它自己也会超时
-      _hangup(CallEndReason.error, failure: CallFailure.networkLost);
+      _endForNetworkLoss(call);
     });
+  }
+
+  void _endForNetworkLoss(CallSignaling call) {
+    if (!call.isOutgoing && !_mediaConnected) {
+      // 可能是另一台设备抢先接听、通知没收到。这时发挂断会断掉那台正在进行的通话；
+      // 真是这台接的，主叫也会因为没连通自己结束
+      _endCall(CallEndReason.error, failure: CallFailure.networkLost);
+      return;
+    }
+    // 对方可能还连着服务器，告诉它；发不出去时它自己也会超时
+    _hangup(CallEndReason.error, failure: CallFailure.networkLost);
   }
 
   /// 通话中当前的音量 0～1，取自己和对方里较大的那个；没接通或取不到返回 null。
@@ -1854,43 +1934,32 @@ class CallService {
           selectedPair ??= {
             'local_candidate_id': values['localCandidateId'],
             'remote_candidate_id': values['remoteCandidateId'],
-            'nominated': values['nominated'],
           };
-          _logger.i('[ICE] 选中的候选对: local=${values['localCandidateId']}, '
-              'remote=${values['remoteCandidateId']}, '
-              'nominated=${values['nominated']}');
         }
         if (values['type'] == 'local-candidate' ||
             values['type'] == 'remote-candidate') {
           final id = (values['id'] ?? '').toString();
+          // 只留类型和协议，不留地址和端口
           if (id.isNotEmpty) {
             candidateByID[id] = {
-              'type': values['type'],
               'candidate_type': values['candidateType'],
               'protocol': values['protocol'],
-              'address': values['address'],
-              'port': values['port'],
             };
           }
-          _logger.i('[ICE] ${values['type']}: id=${values['id']}, '
-              'candidateType=${values['candidateType']}, '
-              'protocol=${values['protocol']}, '
-              'address=${values['address']}:${values['port']}');
         }
       }
       if (selectedPair != null) {
-        final localID = (selectedPair['local_candidate_id'] ?? '').toString();
-        final remoteID = (selectedPair['remote_candidate_id'] ?? '').toString();
-        if (candidateByID.containsKey(localID)) {
-          selectedPair['local_candidate'] = candidateByID[localID];
-        }
-        if (candidateByID.containsKey(remoteID)) {
-          selectedPair['remote_candidate'] = candidateByID[remoteID];
-        }
+        final payload = {
+          'local_candidate':
+              candidateByID['${selectedPair['local_candidate_id']}'],
+          'remote_candidate':
+              candidateByID['${selectedPair['remote_candidate_id']}'],
+        };
+        _logger.i('[ICE] 选中的候选对: $payload');
         _recordDiag(
           event: 'selected_candidate_pair',
           stage: 'ice_checking',
-          payload: selectedPair,
+          payload: payload,
         );
       }
     } catch (e) {
@@ -1949,6 +2018,13 @@ class CallService {
 
     _setState(CallState.connected);
     if (alreadyLost) _waitForReconnect(call);
+    if (!_mediaConnected) {
+      _mediaTimer = Timer(kCallMediaConnectTimeout, () {
+        if (_call != call || _mediaConnected) return;
+        _logger.w('[Call] 接通后媒体一直没有连通，结束通话');
+        _endForNetworkLoss(call);
+      });
+    }
     _callStartTime = DateTime.now();
     _wasConnected = true;
     _recordDiag(
@@ -2034,6 +2110,7 @@ class CallService {
     _state = newState;
     _stateController.add(CallStateEvent(
       state: newState,
+      callId: _callId,
       remoteUserId: _remoteUserId,
     ));
   }
@@ -2067,10 +2144,14 @@ class CallService {
 
     final call = _call;
     if (call != null) _markRungHandled(call);
+    final prevState = _state;
     _call = null;
+    // 先改状态：下面几个可监听的值一变，界面就会来读
+    _state = CallState.idle;
     _security.value = const CallSecurity(CallSecurityPhase.none);
     _ringTimer?.cancel();
     _sasTimer?.cancel();
+    _mediaTimer?.cancel();
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 
@@ -2096,7 +2177,6 @@ class CallService {
     _answering = false;
     _mediaConnected = false;
 
-    final prevState = _state;
     final hadConnected = _wasConnected;
     final setupMs = _elapsedMs(_callInitTime);
     final connectedSeconds = callDuration;
@@ -2107,9 +2187,9 @@ class CallService {
     _isSpeakerOn = false;
     _lastAppliedSpeakerState = null;
     _audioRoute = Future.value();
-    _state = CallState.idle;
     _stateController.add(CallStateEvent(
       state: CallState.ended,
+      callId: _callId,
       remoteUserId: _remoteUserId,
       endReason: reason,
       durationSeconds: connectedSeconds,
