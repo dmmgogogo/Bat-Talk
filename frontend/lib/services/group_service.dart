@@ -5,6 +5,20 @@ import '../utils/debug_log_buffer.dart';
 import '../models/group_model.dart';
 import 'api_service.dart';
 
+/// 重新申请群密钥失败。
+class GroupKeyRerequestException implements Exception {
+  /// 与 backend/conf/error_code.go 一致
+  static const int codeTooFrequent = 2105;
+
+  final int? code;
+  final String message;
+
+  const GroupKeyRerequestException(this.code, this.message);
+
+  @override
+  String toString() => message;
+}
+
 class GroupService {
   final ApiService _apiService = ApiService();
   final Logger _logger = createLogger();
@@ -552,8 +566,8 @@ class GroupService {
 
   // ============= 群组密钥 API =============
 
-  /// 分发群密钥给指定成员
-  Future<int> distributeGroupKey({
+  /// 分发群密钥给指定成员，返回服务器没有保存的成员和原因。全部没保存时抛异常。
+  Future<Map<int, String>> distributeGroupKey({
     required int groupId,
     required int keyVersion,
     required List<Map<String, dynamic>> keys,
@@ -572,13 +586,35 @@ class GroupService {
         final data = response.data['data'] as Map<String, dynamic>;
         final count = (data['distributed_count'] as num?)?.toInt() ?? 0;
         _logger.i('群密钥分发成功: groupId=$groupId, count=$count');
-        return count;
+        return {
+          for (final r in data['rejected'] as List? ?? const [])
+            (r['user_id'] as num).toInt(): '${r['reason']}',
+        };
       } else {
         throw Exception(response.data['msg'] ?? '分发群密钥失败');
       }
     } on DioException catch (e) {
       _logger.e('分发群密钥失败', error: e);
       throw Exception(_handleError(e));
+    }
+  }
+
+  /// 删掉服务器上给自己的群密钥包裹，重新等群主或管理员确认。
+  /// 失败抛 [GroupKeyRerequestException]。
+  Future<void> rerequestGroupKey(int groupId) async {
+    try {
+      final response = await _apiService
+          .post('/groups/rerequest-key', data: {'group_id': groupId});
+      if (response.data['code'] != 200) {
+        throw GroupKeyRerequestException(
+            (response.data['code'] as num?)?.toInt(),
+            response.data['msg']?.toString() ?? '');
+      }
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      final code = data is Map ? data['code'] : null;
+      throw GroupKeyRerequestException(
+          code is num ? code.toInt() : null, _handleError(e));
     }
   }
 

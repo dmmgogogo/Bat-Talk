@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../providers/group_provider.dart';
+import '../../../services/group_key_selfwrap_service.dart';
 import '../../../services/group_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
@@ -164,6 +166,8 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
 
       // 先判断再建群：下面生成群密钥失败不会报错，会建出没有密钥的群
       SignalProtocolService().ensureIdentityWritable();
+      final selfWrap =
+          GroupKeySelfWrapService(groups: ref.read(groupServiceProvider));
       final groupId = await ref.read(groupListProvider.notifier).createGroup(
             groupName: _groupNameController.text.trim(),
             description: _descriptionController.text.trim().isNotEmpty
@@ -186,9 +190,12 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       // 生成群密钥并保存到本地
       try {
         final crypto = SignalProtocolService();
+        await selfWrap.markCreated(groupId);
         final groupKey = await crypto.generateGroupKey();
         const keyVersion = 1;
         await crypto.saveGroupKey(groupId, groupKey, keyVersion);
+        // 不等结果：失败了启动和重连时会重试
+        unawaited(selfWrap.uploadCreated(groupId));
       } catch (e) {
         debugPrint('群密钥生成失败（不影响群组创建）: $e');
       }

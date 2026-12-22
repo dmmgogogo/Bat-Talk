@@ -14,6 +14,7 @@ import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
+import 'package:bat_talk/services/group_key_selfwrap_service.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
@@ -41,6 +42,20 @@ const _gid = 77, _bob = 900, _fake = 666;
 
 class _FakeGroups extends GroupService {
   GroupRole role = GroupRole.owner;
+  int ownerId = 1;
+  bool infoOffline = false;
+  bool uploadFails = false;
+  final Map<int, String> rejected = {};
+  Object? rerequestError;
+  final List<int> rerequests = [];
+
+  @override
+  Future<void> rerequestGroupKey(int groupId) async {
+    rerequests.add(groupId);
+    if (rerequestError case final e?) throw e;
+    myKey = null;
+  }
+
   List<int> withoutKey = [];
   Map<String, dynamic>? myKey;
   int fetches = 0;
@@ -62,16 +77,18 @@ class _FakeGroups extends GroupService {
   Iterable<Object?> get recipients => uploads.map((k) => k['user_id']);
 
   @override
-  Future<Group> getGroup(int groupId) async => Group(
-        id: groupId,
-        groupName: 'G',
-        ownerId: 1,
-        memberCount: 3,
-        maxMembers: 500,
-        isPrivate: false,
-        myRole: role,
-        createdAt: DateTime(2026),
-      );
+  Future<Group> getGroup(int groupId) async => infoOffline
+      ? throw Exception('offline')
+      : Group(
+          id: groupId,
+          groupName: 'G',
+          ownerId: ownerId,
+          memberCount: 3,
+          maxMembers: 500,
+          isPrivate: false,
+          myRole: role,
+          createdAt: DateTime(2026),
+        );
 
   @override
   Future<List<Group>> getUserGroups() async => [await getGroup(_gid)];
@@ -100,14 +117,15 @@ class _FakeGroups extends GroupService {
   }
 
   @override
-  Future<int> distributeGroupKey({
+  Future<Map<int, String>> distributeGroupKey({
     required int groupId,
     required int keyVersion,
     required List<Map<String, dynamic>> keys,
   }) async {
+    if (uploadFails) throw Exception('offline');
     version = keyVersion;
-    uploads.addAll(keys);
-    return keys.length;
+    uploads.addAll(keys.where((k) => !rejected.containsKey(k['user_id'])));
+    return rejected;
   }
 
   @override
@@ -243,12 +261,35 @@ void main() {
           groupId: _gid, memberIds: {_bob, uid}, requireVerified: false);
       expect(failures, isEmpty);
       expect(groups.recipients, [_bob]);
-      expect(contacts.hasContacted(_bob), isTrue);
+      // 批准进群不算主动联系过，否则之后他给的群密钥会自动接受
+      expect(contacts.hasContacted(_bob), isFalse);
       expect(groups.version, 1);
       final wrapped = groups.uploads.single['encrypted_key'] as String;
       expect(await bob.openFrom(me.key, wrapped), base64Encode(groupKey));
       expect((jsonDecode(utf8.decode(base64Decode(wrapped))) as Map).keys,
           ['iv', 'ciphertext']);
+    });
+
+    test('服务器没有保存的算失败', () async {
+      groups.rejected[_fake] = 'not_member';
+      final failures = await distributor.distribute(
+          groupId: _gid, memberIds: {_bob, _fake}, requireVerified: false);
+      expect(failures.keys, [_fake]);
+      expect(groups.recipients, [_bob]);
+    });
+
+    test('给很多人分发：查公钥合并成一次请求', () async {
+      final batches = <List<int>>[];
+      contacts.source = ServerContactKeySource(lookup: (ids) async {
+        batches.add(ids);
+        return {for (final id in ids) id: bob.key.base64};
+      });
+      await distributor.distribute(
+          groupId: _gid,
+          memberIds: {for (var i = 1; i <= 40; i++) i},
+          requireVerified: false);
+      expect(batches.map((b) => b.length), [40]);
+      expect(groups.uploads.length, 40);
     });
 
     test('服务器换了公钥的成员分不到，其他人不受影响', () async {
@@ -424,6 +465,155 @@ void main() {
     });
   });
 
+  test('分发者已不在群里、查不到公钥：按解不开处理，可以重新申请', () async {
+    await prepare();
+    server.onCurrent = (id) async => throw ContactKeyUnavailableException(id);
+    groups.myKey = await wrappedBy(mallory);
+    final failed = throwsA(isA<GroupKeyUnwrapFailedException>());
+    await expectLater(distributor.receive(_gid), failed);
+    server.onCurrent = null;
+    await contacts.refresh(_bob);
+    server.onCurrent = (id) async => throw ContactKeyUnavailableException(id);
+    await expectLater(distributor.receive(_gid), failed);
+  });
+
+  group('群主自包', () {
+    late GroupKeySelfWrapService selfWrap;
+    late int? session;
+    setUp(() async {
+      await prepare();
+      groups.ownerId = uid;
+      session = uid;
+      selfWrap = GroupKeySelfWrapService(
+          groups: groups,
+          sessionUserId: () => session,
+          interval: Duration.zero);
+    });
+    tearDown(() => signal.sendV3 = false);
+
+    Object? mark(String name) => keys.get('${prefixOf(uid)}$name');
+    String done(int gid) => 'gk_selfwrap_done_${me.fp}_$gid';
+    Map<String, dynamic> served({int from = 12345, String? content}) => {
+          'encrypted_key': content ?? groups.uploads.last['encrypted_key'],
+          'distributor_user_id': from,
+          'key_version': 1,
+        };
+
+    for (final v3 in [false, true]) {
+      test('${v3 ? 'v3' : '旧格式'}：建群后上传，另一台设备领得到；不建自己的公钥记录',
+          () async {
+        signal.sendV3 = v3;
+        await selfWrap.markCreated(_gid);
+        await signal.saveGroupKey(_gid, groupKey, 1);
+        await selfWrap.uploadCreated(_gid);
+        expect(groups.recipients, [uid]);
+        final content = groups.uploads.single['encrypted_key'] as String;
+        expect(SignalProtocolService.isV3(content), v3);
+        expect(mark('gk_selfwrap_pending_$_gid'), isNull);
+        expect(mark(done(_gid)), true);
+
+        // 另一台设备：没有群密钥也没有本机标记；分发者字段不看；读取不受发送开关影响
+        signal.sendV3 = !v3;
+        await signal.deleteGroupKey(_gid);
+        await keys.delete('${prefixOf(uid)}gk_owner_$_gid');
+        groups.myKey = served();
+        expect(await distributor.receive(_gid), GroupKeyReceipt.ready);
+        expect(await signal.getGroupKey(_gid), groupKey);
+        expect(contacts.hasRecord(uid), isFalse);
+        expect(server.calls, 0);
+      });
+    }
+
+    test('只认自己包的：已验证联系人包的也不收，当作没有密钥', () async {
+      await verifyBob();
+      await contactBob();
+      for (final from in [_bob, uid]) {
+        groups.myKey = await wrappedBy(bob, from: from);
+        expect(await distributor.receive(_gid), GroupKeyReceipt.waiting);
+      }
+      groups.myKey = served(content: 'broken');
+      expect(await distributor.receive(_gid), GroupKeyReceipt.waiting);
+      expect(await signal.getGroupKey(_gid), isNull);
+    });
+
+    test('本机建的群：服务器谎称我不是群主也只认自包', () async {
+      await verifyBob();
+      await signal.markOwnGroup(_gid);
+      groups.ownerId = 1;
+      groups.myKey = await wrappedBy(bob);
+      expect(await distributor.receive(_gid), GroupKeyReceipt.waiting);
+      // 没有标记的群按普通成员的规则
+      expect(await distributor.receive(_gid + 1), GroupKeyReceipt.ready);
+    });
+
+    test('查不到谁是群主：不接受，也不按普通成员处理', () async {
+      await verifyBob();
+      groups
+        ..infoOffline = true
+        ..myKey = await wrappedBy(bob);
+      await expectLater(distributor.receive(_gid), throwsException);
+      expect(await signal.getGroupKey(_gid), isNull);
+    });
+
+    test('建群时上传失败：留下标记，下次补传', () async {
+      groups.uploadFails = true;
+      await selfWrap.markCreated(_gid);
+      await signal.saveGroupKey(_gid, groupKey, 1);
+      await selfWrap.uploadCreated(_gid);
+      expect(mark('gk_selfwrap_pending_$_gid'), true);
+      expect(mark(done(_gid)), isNull);
+      groups
+        ..uploadFails = false
+        ..ownerId = 1; // 不靠服务器说我是群主
+      await selfWrap.run();
+      expect(groups.recipients, [uid]);
+      expect(mark('gk_selfwrap_pending_$_gid'), isNull);
+    });
+
+    test('存量补传：没有或解不开就上传，之后不再检查', () async {
+      await signal.saveGroupKey(_gid, groupKey, 1);
+      groups.myKey = await wrappedBy(bob);
+      await Future.wait([selfWrap.run(), selfWrap.run()]);
+      expect((groups.fetches, groups.uploads.length), (1, 1));
+      await selfWrap.run();
+      expect(groups.fetches, 1);
+
+      // 换了身份钥要重新传
+      await signal.archiveIdentityKey(userId: uid);
+      await keys.put('${prefixOf(uid)}local_keypair', await bob.storedJson());
+      await signal.invalidateIdentityKeyCaches();
+      groups.myKey = served();
+      await selfWrap.run();
+      expect(groups.uploads.length, 2);
+    });
+
+    test('已有能用的自包：只记下，不上传；密钥与本机不同：不覆盖', () async {
+      await signal.saveGroupKey(_gid, groupKey, 1);
+      Future<String> own(Uint8List key) => signal.wrapGroupKeyForSelf(
+          groupKey: key, groupId: _gid, keyVersion: 1);
+      groups.myKey = served(content: await own(Uint8List(32)));
+      await selfWrap.run();
+      expect((groups.uploads.length, mark(done(_gid))), (0, null));
+      groups.myKey = served(content: await own(groupKey));
+      await selfWrap.run();
+      expect((groups.uploads.length, mark(done(_gid))), (0, true));
+    });
+
+    test('不处理：不是群主、本机没有密钥、没有正式登录、只读', () async {
+      await selfWrap.run();
+      await signal.saveGroupKey(_gid, groupKey, 1);
+      groups.ownerId = 1;
+      await selfWrap.run();
+      groups.ownerId = uid;
+      session = null;
+      await selfWrap.run();
+      session = uid;
+      await makeReadOnly(uid);
+      await selfWrap.run();
+      expect((groups.fetches, groups.uploads.length), (0, 0));
+    });
+  });
+
   group('两个群的密钥相同', () {
     const a = _gid, b = _gid + 1;
     final reused = throwsA(isA<GroupKeyReusedException>());
@@ -472,6 +662,17 @@ void main() {
       await send(a);
       groups.myKey = await wrappedBy(bob, key: other);
       expect(await distributor.receive(b), GroupKeyReceipt.ready);
+      await send(b);
+    });
+
+    test('处理过的群又和第三个群冲突：指向没处理的那一组，能恢复发送', () async {
+      await signal.discardLaterGroupKey(b);
+      await signal.saveGroupKey(b, other, 1);
+      groups.myKey = await wrappedBy(bob, key: other);
+      await expectLater(distributor.receive(b + 1), reused);
+      await expectLater(send(b), reused);
+      expect(signal.groupKeyConflictOf(b)!.later, b + 1);
+      await signal.discardLaterGroupKey(signal.groupKeyConflictOf(b)!.later);
       await send(b);
     });
 
@@ -737,6 +938,62 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('群聊页：密钥解不开可以重新申请，之后等待确认；群主没有这个按钮',
+        (tester) async {
+      await tester.runAsync(prepare);
+      groups.role = GroupRole.member;
+      await tester.runAsync(() async {
+        await contacts.refresh(_bob);
+        groups.myKey = await wrappedBy(mallory);
+      });
+      final button = find.text(t.t('group_key_rerequest'));
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      expect(find.text(t.t('group_key_wrong_identity')), findsOneWidget);
+
+      for (final (error, key) in [
+        (
+          const GroupKeyRerequestException(
+              GroupKeyRerequestException.codeTooFrequent, ''),
+          'md_pair_too_frequent'
+        ),
+        (const GroupKeyRerequestException(null, ''), 'group_key_rerequest_failed'),
+      ]) {
+        groups.rerequestError = error;
+        await tester.tap(button);
+        await settle(tester);
+        expect(find.text(t.t(key)), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await settle(tester);
+      }
+      groups.rerequestError = null;
+      await tester.tap(button);
+      await settle(tester);
+      expect(groups.rerequests, [_gid, _gid, _gid]);
+      expect(find.text(t.t('group_key_waiting')), findsOneWidget);
+      expect(button, findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('群聊页：群主解不开时没有「重新申请」', (tester) async {
+      await tester.runAsync(prepare);
+      groups.ownerId = uid;
+      groups.myKey = await tester.runAsync(() => wrappedBy(mallory));
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      expect(find.text(t.t('group_key_unavailable')), findsOneWidget);
+      expect(find.text(t.t('group_key_rerequest')), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('只读时不能重新申请：包裹可能是给另一台设备的', (tester) async {
+      await tester.runAsync(prepare);
+      await tester.runAsync(() => makeReadOnly(uid));
+      expect(() => distributor.rerequest(_gid),
+          throwsA(isA<IdentityReadOnlyException>()));
+      expect(groups.rerequests, isEmpty);
+    });
+
     testWidgets('群聊页：另一个群收到相同的密钥后停止发送，没有重试；用户处理后恢复',
         (tester) async {
       await tester.runAsync(prepare);
@@ -883,6 +1140,10 @@ void main() {
           await tester.tap(find.byIcon(Icons.check));
           await settle(tester);
           expect(groups.created, readOnly ? isEmpty : ['G']);
+          // 建群时记下是本机建的，并留下自包待上传的标记（测试里没有登录态，传不出去）
+          expect(signal.isOwnGroup(79), !readOnly);
+          expect(keys.get('${prefixOf(uid)}gk_selfwrap_pending_79'),
+              readOnly ? isNull : true);
           expect(find.text(t.t('identity_read_only')),
               readOnly ? findsOneWidget : findsNothing);
           await close(tester);

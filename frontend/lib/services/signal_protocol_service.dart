@@ -577,6 +577,42 @@ class SignalProtocolService {
     if (requireVerified && !session.verified) {
       throw const ContactNotVerifiedException();
     }
+    return _wrapGroupKey(session, groupKey, groupId, keyVersion, memberUserId);
+  }
+
+  /// 群主给自己包群密钥，供自己的其他设备领取。不建立自己的公钥记录。
+  Future<String> wrapGroupKeyForSelf({
+    required Uint8List groupKey,
+    required int groupId,
+    required int keyVersion,
+  }) async {
+    ensureIdentityWritable();
+    return _wrapGroupKey(await contactKeys.selfSession(), groupKey, groupId,
+        keyVersion, _userId!);
+  }
+
+  /// 解开自己包给自己的群密钥，不是自己包的（或内容不合法）返回 null。
+  /// 只有持有本机私钥的人才包得出来，所以不看服务器说的分发者是谁。
+  Future<Uint8List?> unwrapOwnGroupKey({
+    required String encryptedGroupKey,
+    required int groupId,
+    required int keyVersion,
+  }) async {
+    final session = await contactKeys.selfSession();
+    try {
+      return await unwrapGroupKey(encryptedGroupKey, session,
+          distributorUserId: _userId!,
+          groupId: groupId,
+          keyVersion: keyVersion);
+    } on E2eeException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<String> _wrapGroupKey(ContactSession session, Uint8List groupKey,
+      int groupId, int keyVersion, int memberUserId) async {
     if (sendV3) {
       return wrapGroupKeyV3(
         groupKey: groupKey,
@@ -648,7 +684,12 @@ class SignalProtocolService {
       return groupKey;
     }
     _logger.w('群密钥包裹解不开: distributor=$distributorUserId');
-    final state = await contactKeys.refresh(distributorUserId);
+    final ContactKeyState state;
+    try {
+      state = await contactKeys.refresh(distributorUserId);
+    } on ContactKeyUnavailableException {
+      throw const GroupKeyUnwrapFailedException(); // 分发者已不在这个群
+    }
     throw state.blocked
         ? GroupKeyDistributorChangedException(distributorUserId)
         : const GroupKeyUnwrapFailedException();
@@ -964,16 +1005,18 @@ class SignalProtocolService {
     }
   }
 
-  /// 与 [groupId] 有关的一组相同密钥：[later] 是后收到的群，[earlier] 是先有这把密钥的群。
+  /// 与 [groupId] 有关的一组相同密钥，先找还没处理的：同一个群可能处理过一次，
+  /// 又和第三个群冲突。
+  ///
+  /// [later] 是后收到的群，[earlier] 是先有这把密钥的群。
   ({int later, Set<int> earlier})? groupKeyConflictOf(int groupId) {
     final conflicts = _keyConflicts();
-    final later = conflicts.any((c) => c.later == groupId)
-        ? groupId
-        : conflicts
-            .where((c) => !c.resolved && c.earlier == groupId)
-            .firstOrNull
-            ?.later;
-    if (later == null) return null;
+    final open = conflicts.where((c) => !c.resolved);
+    final match = open.where((c) => c.later == groupId).firstOrNull ??
+        open.where((c) => c.earlier == groupId).firstOrNull ??
+        conflicts.where((c) => c.later == groupId).firstOrNull;
+    if (match == null) return null;
+    final later = match.later;
     return (
       later: later,
       earlier: {
@@ -1022,6 +1065,16 @@ class SignalProtocolService {
   /// 获取群密钥版本
   Future<int> getGroupKeyVersion(int groupId) async =>
       (await currentGroupKey(groupId))?.version ?? 0;
+
+  String _ownGroupKey(int groupId) => '${_keyPrefix}gk_owner_$groupId';
+
+  /// 这个群是不是在本机创建的。群主不能转让，所以一直有效；不依赖服务器。
+  bool isOwnGroup(int groupId) =>
+      Hive.box(AppConfig.keysBox).get(_ownGroupKey(groupId)) == true;
+
+  /// 本机建群成功后调用。
+  Future<void> markOwnGroup(int groupId) =>
+      Hive.box(AppConfig.keysBox).put(_ownGroupKey(groupId), true);
 
   /// 删除群密钥（退群时调用）
   Future<void> deleteGroupKey(int groupId) async {

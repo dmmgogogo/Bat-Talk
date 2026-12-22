@@ -101,22 +101,23 @@ class GroupKeyDistributor {
   ///
   /// [memberIds] 必须是用户亲手选的，不能取自服务器的响应或推送。
   /// [requireVerified]：成员现在不是已验证就不分发。
-  /// 单个成员失败不影响其他人；上传失败抛异常。成功的记为本机主动联系过。
+  /// 单个成员失败、被服务器拒绝不影响其他人；上传失败抛异常。
+  /// 不算本机主动联系过：批准陌生人进群不等于信任他给的群密钥。
   /// 这个群的密钥与另一个群相同、用户还没处理时抛 [GroupKeyReusedException]。
   Future<Map<int, Object>> distribute({
     required int groupId,
     required Set<int> memberIds,
     required bool requireVerified,
   }) async {
-    final myId = _signal.currentUserId;
     _signal.ensureNoGroupKeyConflict(groupId);
     final groupKey = await _signal.currentGroupKey(groupId);
     if (groupKey == null) throw StateError('本机没有这个群的密钥');
     final failures = <int, Object>{};
     final keys = <Map<String, dynamic>>[];
-    for (final id in memberIds) {
-      // 自己的密钥不上传服务器
-      if (id == _signal.currentUserId) continue;
+    // 同时包：查公钥的请求会合并，逐个查很快就超过接口的次数限制
+    await Future.wait(memberIds.map((id) async {
+      // 给自己的由 GroupKeySelfWrapService 上传，只有群主需要
+      if (id == _signal.currentUserId) return;
       try {
         keys.add({
           'user_id': id,
@@ -132,16 +133,17 @@ class GroupKeyDistributor {
         _logger.w('群密钥没有分发: group=$groupId, user=$id, err=$e');
         failures[id] = e;
       }
-    }
+    }));
     if (keys.isNotEmpty) {
-      await _groups.distributeGroupKey(
+      final rejected = await _groups.distributeGroupKey(
         groupId: groupId,
         keyVersion: groupKey.version,
         keys: keys,
       );
-      await _signal.contactKeys.markContacted(
-          [for (final k in keys) k['user_id'] as int],
-          asUserId: myId);
+      failures.addAll({
+        for (final MapEntry(key: id, value: reason) in rejected.entries)
+          id: GroupKeyRejectedException(reason),
+      });
     }
     return failures;
   }
@@ -152,6 +154,7 @@ class GroupKeyDistributor {
   /// 与其他群的密钥相同抛 [GroupKeyReusedException]（用户处理之前不再领取），
   /// 不该用旧格式的抛 [GroupKeyLegacyWrapException]，分发者是我自己或版本不对抛
   /// [GroupKeyRejectedException]。
+  /// 我是群主的群只认自包，解不开就当没有包裹。
   /// 分发者没有验证过、本机也没有主动联系过时抛 [GroupKeyNeedsTrustException]，
   /// 什么都不记录、不保存。
   Future<GroupKeyReceipt> receive(int groupId) async {
@@ -164,14 +167,23 @@ class GroupKeyDistributor {
     final encryptedGroupKey = data['encrypted_key'] as String;
     final distributorUserId = (data['distributor_user_id'] as num).toInt();
     final keyVersion = (data['key_version'] as num).toInt();
-    // 我自己不会给自己分发。群主自包（批二）加进来时要单独处理，不能走询问
-    if (distributorUserId == _signal.currentUserId) {
-      throw const GroupKeyRejectedException('distributed by myself');
-    }
     // 现在的客户端只会生成版本 1。放行更高的版本，服务器就能用它顶掉发送用的密钥
     // （发送取最高版本）。以后做群密钥更换时再放开，那时要一并核对换钥的人有没有权限
     if (keyVersion != 1) {
       throw GroupKeyRejectedException('version $keyVersion');
+    }
+    final myId = _signal.currentUserId!;
+    if (await _ownedByMe(groupId, myId)) {
+      final own = await _signal.unwrapOwnGroupKey(
+          encryptedGroupKey: encryptedGroupKey,
+          groupId: groupId,
+          keyVersion: keyVersion);
+      if (own == null) return GroupKeyReceipt.waiting;
+      return _save(myId, groupId, own, keyVersion);
+    }
+    // 我不会给别人的群自包
+    if (distributorUserId == myId) {
+      throw const GroupKeyRejectedException('distributed by myself');
     }
     final Uint8List groupKey;
     try {
@@ -185,8 +197,13 @@ class GroupKeyDistributor {
       final userId = _signal.currentUserId!;
       var distributorKey = e.recordedKey;
       if (distributorKey == null) {
-        final session =
-            await _signal.contactKeys.previewFirstKey(distributorUserId);
+        final ContactSession session;
+        try {
+          session =
+              await _signal.contactKeys.previewFirstKey(distributorUserId);
+        } on ContactKeyUnavailableException {
+          throw const GroupKeyUnwrapFailedException(); // 分发者已不在这个群
+        }
         // 用这把公钥解不开就不用问了
         final unwrapped = await _signal.unwrapGroupKey(
             encryptedGroupKey, session,
@@ -207,8 +224,34 @@ class GroupKeyDistributor {
         keyVersion: keyVersion,
       ));
     }
+    return _save(myId, groupId, groupKey, keyVersion);
+  }
+
+  Future<GroupKeyReceipt> _save(
+      int asUserId, int groupId, Uint8List groupKey, int keyVersion) async {
+    if (_signal.currentUserId != asUserId) {
+      throw const IdentityAccountChangedException();
+    }
     await _signal.saveGroupKey(groupId, groupKey, keyVersion);
     return GroupKeyReceipt.ready;
+  }
+
+  /// 我是不是群主。查不到就抛异常，不能按「不是」处理。
+  ///
+  /// 服务器会说谎：谎称我是群主，我只会领不到密钥，因为自包造不出来；谎称我不是，
+  /// 本机建的群有本机标记，不受影响，其他设备上则退回普通成员的规则，仍要分发者
+  /// 已验证、主动联系过或经用户同意。
+  Future<bool> _ownedByMe(int groupId, int myId) async =>
+      _signal.isOwnGroup(groupId) ||
+      (await _groups.getGroup(groupId)).ownerId == myId;
+
+  /// 包裹解不开时重新申请：服务器删掉给我的包裹，我重新出现在「待确认成员」里，
+  /// 仍要群主或管理员确认。群主自己的群不能申请。
+  ///
+  /// 本机身份只读时抛 [IdentityReadOnlyException]：那份包裹可能是给另一台设备的。
+  Future<void> rerequest(int groupId) {
+    _signal.ensureIdentityWritable();
+    return _groups.rerequestGroupKey(groupId);
   }
 
   /// 用户同意信任 [offer] 的分发者：记录询问时的那把公钥，解开询问时的那份包裹并保存。
@@ -236,7 +279,7 @@ class GroupKeyDistributor {
   }
 
   /// 还没有群密钥的成员 ID。名单来自服务器，只用来显示，不能据此直接分发。
-  /// 不含自己和群主：群主的密钥只存在他本机，服务器上本来就没有记录。
+  /// 不含自己和群主：群主只认自己包的，别人给不了。
   Future<Set<int>> membersWaiting(int groupId, {required int ownerId}) async {
     final status = await _groups.getGroupKeyStatus(groupId);
     final raw = status['members_without_key'];
