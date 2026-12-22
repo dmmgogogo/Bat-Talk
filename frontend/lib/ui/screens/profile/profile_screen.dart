@@ -221,6 +221,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
             ),
           ),
         ),
+        // 首页的底栏浮在列表上面，列表已按它的高度留白，这里再离开一段
+        const SizedBox(height: 16),
       ],
     );
   }

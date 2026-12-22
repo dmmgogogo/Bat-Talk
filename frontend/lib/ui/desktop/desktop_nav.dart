@@ -28,8 +28,8 @@ class DetailTarget {
   String toString() => isGroup ? 'group:$id' : 'chat:$id';
 }
 
-/// 首页的四个标签，顺序与 HomeScreen 的标签下标一致。
-enum DesktopTab { messages, friends, groups, me }
+/// 首页的四个标签，手机和电脑相同。顺序就是底栏从左到右、⌘1 到 ⌘4 的顺序。
+enum DesktopTab { contacts, calls, chats, settings }
 
 /// 一个没有参数的界面命令：发出方调 [fire]，处理方 addListener。
 class DesktopCommand extends ChangeNotifier {
@@ -40,7 +40,7 @@ class DesktopCommand extends ChangeNotifier {
 class DesktopCommands {
   DesktopCommands._();
 
-  /// ⌘F、⌘K：外壳先切到消息标签再发出，ConversationsTab 打开会话搜索。
+  /// ⌘F、⌘K：外壳先切到聊天标签再发出，ConversationsTab 打开搜索。
   static final search = DesktopCommand();
 
   /// 再次点了已经打开的会话：右栏的聊天页把焦点给输入框。
@@ -69,8 +69,8 @@ class DesktopNav {
   /// 与 [current] 不会同时有值。手机和单栏恒为 null。
   static final ValueNotifier<String?> settingsPage = ValueNotifier(null);
 
-  /// 各标签列表当前的显示顺序，切换上一个 / 下一个会话时用。消息标签和群标签在
-  /// build 里写入自己那一项。四个标签同时挂载，所以按标签分开存。只存值，不触发重建。
+  /// 各标签列表当前的显示顺序，切换上一个 / 下一个会话时用。聊天标签在 build 里写入，
+  /// 其他标签没有。只存值，不触发重建。
   static final Map<DesktopTab, List<DetailTarget>> visibleOrder = {};
 
   /// 是否双栏。没有外壳（手机）时为 false。在 build 里调用，宽窄变化时会重建。

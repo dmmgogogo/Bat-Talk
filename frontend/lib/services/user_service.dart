@@ -28,10 +28,6 @@ class UserService {
     return result['data'] as Map<String, dynamic>;
   }
 
-  /// 让服务器发的推送只写「您收到一条新消息」，不带发送者名字。
-  Future<void> hidePushSender() =>
-      _apiService.put('/auth/profile', data: {'notification_preview': false});
-
   /// 上传头像文件
   Future<String> uploadAvatar(XFile file) async {
     final bytes = await file.readAsBytes();

@@ -506,6 +506,7 @@ class _AuthCheckState extends State<AuthCheck> {
 
   Future<void> _initializeApp() async {
     final startedAt = DateTime.now();
+    var serverUnreachable = false;
     final logger = createLogger();
 
     _update = await UpdateCoordinator.instance.checkOnLaunch();
@@ -533,7 +534,10 @@ class _AuthCheckState extends State<AuthCheck> {
       // 不在这里生成新钥
       try {
         _keyGate = await IdentityKeyGate().onColdStart(
-          onBackgroundError: (e) => logger.w('核对或上传身份公钥失败: $e'),
+          onBackgroundError: (e) {
+            serverUnreachable = true;
+            logger.w('核对或上传身份公钥失败: $e');
+          },
         );
       } catch (e) {
         // 不能卡在启动页。比对时发现 token 已失效（如重置成功但响应丢失）也走到这里：
@@ -543,8 +547,10 @@ class _AuthCheckState extends State<AuthCheck> {
       }
       logger.i('加密服务初始化完成: user=$userId, gate=${_keyGate.name}');
     }
-    // 没有密码的老账号先设密码再进首页。停在闸门页时由 leaveKeyGate 处理
+    // 没有密码的老账号先设密码再进首页。停在闸门页时由 leaveKeyGate 处理。
+    // 刚才核对身份钥就没连上服务器：不再等一次超时，连上 WebSocket 后会补查
     if (isLoggedIn &&
+        !serverUnreachable &&
         _keyGate == KeyGateResult.ready &&
         AuthService().isLoggedIn()) {
       _mustSetPassword = await AuthService().mustSetPassword();

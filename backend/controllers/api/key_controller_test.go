@@ -150,10 +150,12 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 	exec(`INSERT INTO devices (user_id, device_id, install_id, device_type, created_at, updated_at) VALUES (?, ?, ?, 'ios', NOW(), NOW())`,
 		keyTestUserID, keyTestDeviceID, keyTestDeviceID)
 	// 登录限流在进程内累计，每个用例重建，避免互相影响
-	authPhoneLimiter = ratelimit.New(authPhoneMaxPerMin, rateLimitWindow)
-	authIPLimiter = ratelimit.New(authIPMaxPerMin, rateLimitWindow)
-	registerIPLimiter = ratelimit.New(registerIPMaxPerMin, rateLimitWindow)
-	registerIPHourLimiter = ratelimit.New(registerIPMaxPerHour, time.Hour)
+	resetAuthMinuteLimiters()
+	authPhoneIPHourLimiter = ratelimit.New(authPhoneIPMaxPerHour, time.Hour)
+	authPhoneHourLimiter = ratelimit.New(authPhoneMaxPerHour, time.Hour)
+	registerIPLimiter = ratelimit.New(registerIPMaxPerHour, time.Hour)
+	passwordlessLoginLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
+	firstPasswordLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
 
 	for _, lang := range []string{"zh", "en", "ja"} {
 		if !i18n.IsExist(lang) {
@@ -313,7 +315,7 @@ func TestUploadIdentityKeyAPI_ResetRateLimited(t *testing.T) {
 	token := newKeyTestToken(t, 0)
 	postIdentity(t, h, token, `{"identity_key":"`+keyA+`"}`)
 	body := `{"identity_key":"` + testKeyBase64(2) + `","expected_fingerprint":"` + key.ComputeKeyFingerprint(keyA) + `","reset_identity":true,"password":"`
-	for i := 0; i < authPhoneMaxPerMin; i++ {
+	for i := 0; i < authPhoneIPMaxPerMin; i++ {
 		if r := postIdentity(t, h, token, body+`Wrong-pass-1"}`); r.Code != conf.PASSWORD_INCORRECT {
 			t.Fatalf("第 %d 次应为密码错误, got %d", i+1, r.Code)
 		}

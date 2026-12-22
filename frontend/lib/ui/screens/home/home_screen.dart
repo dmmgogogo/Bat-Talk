@@ -3,9 +3,9 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/debug_log_buffer.dart';
+import 'calls_tab.dart';
 import 'conversations_tab.dart';
 import '../friends/friends_screen.dart';
-import '../groups/groups_screen.dart';
 import '../profile/profile_screen.dart';
 import '../auth/identity_mismatch_screen.dart';
 import '../../i18n/app_language_provider.dart';
@@ -14,6 +14,7 @@ import '../../../config/app_config.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/friend_provider.dart';
+import '../../../providers/chat_list_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/desktop_bridge.dart';
@@ -46,7 +47,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
-  int _currentIndex = 0;
+  DesktopTab _currentTab = DesktopTab.chats;
   StreamSubscription<WsMessage>? _wsSubscription;
   StreamSubscription<void>? _connectedSubscription;
   late final SyncCoordinator _sync = ref.read(syncCoordinatorProvider);
@@ -61,10 +62,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 总未读消息数
   int _totalUnread = 0;
 
+  /// 顺序同 [DesktopTab]。
   final List<Widget> _pages = const [
-    ConversationsTab(),
     FriendsScreen(),
-    GroupsScreen(),
+    CallsTab(),
+    ConversationsTab(),
     ProfileScreen(),
   ];
 
@@ -83,7 +85,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // 过期意图（可能是被登录页/设密码页顶掉后没人消费的残留）直接忽略，交给 FriendsScreen 清理。
     final initialIntent = ref.read(friendsTabIntentProvider);
     if (initialIntent != null && !initialIntent.isExpired) {
-      _currentIndex = 1;
+      _currentTab = DesktopTab.contacts;
       // 只有目标是「新的好友」才算红点已被推送消费，落在好友列表的 friend_accepted 不算
       if (initialIntent.tab == FriendsTab.requests) {
         _friendBadgeConsumedByPush = true;
@@ -589,7 +591,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
-  /// 底栏群组角标：不计本机静音的群
+  /// 角标里群聊的部分：不计本机静音的群
   static int _unmutedGroupUnread(Map<int, int> unread, Set<int> muted) {
     var total = 0;
     unread.forEach((gid, n) {
@@ -598,14 +600,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return total;
   }
 
-  /// Dock 角标：私聊加群聊的未读，不含静音的群。手机上是空操作。
-  void _updateDockBadge() =>
-      unawaited(DesktopBridge.setBadge(_totalUnread + _groupTotalUnread));
+  /// 聊天标签和 Dock 的角标：私聊加群聊的未读，不含静音的群。
+  int get _chatUnread => _totalUnread + _groupTotalUnread;
+
+  /// 手机上是空操作。
+  void _updateDockBadge() => unawaited(DesktopBridge.setBadge(_chatUnread));
 
   /// 统计群组总未读数：群列表里的，加上之后推来的，与列表上显示的一致
   void _updateGroupUnread() {
     final unread = {...ref.read(groupUnreadProvider)};
-    for (final g in ref.read(groupListProvider).valueOrNull ?? const <Group>[]) {
+    // 刷新途中和失败时列表还显示着上次的群，角标也照旧
+    for (final g
+        in ref.read(loadedGroupsProvider)?.values ?? const <Group>[]) {
       unread[g.id] = (unread[g.id] ?? 0) + (g.unreadCount ?? 0);
     }
     // 正开着的群当场就读了
@@ -622,11 +628,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 切换底栏标签：底栏点击和推送跳转共用，保证清红点等副作用一致。
   /// [clearFriendBadge] 为 false 时只切标签不清红点，用于 friend_accepted 这类
   /// 落在「好友列表」子标签的推送——用户压根没看到「新的好友」，待处理请求的红点不能清。
-  void _selectTab(int index, {bool clearFriendBadge = true}) {
+  void _selectTab(DesktopTab tab, {bool clearFriendBadge = true}) {
     setState(() {
-      _currentIndex = index;
-      // 切换到好友标签时清除好友请求未读数
-      if (index == 1 && clearFriendBadge) {
+      _currentTab = tab;
+      // 切换到联系人标签时清除好友请求未读数
+      if (tab == DesktopTab.contacts && clearFriendBadge) {
         _friendRequestUnread = 0;
       }
     });
@@ -682,6 +688,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
+  Widget _badged(IconData icon, int count, {int max = 99}) => Badge(
+        isLabelVisible: count > 0,
+        label: Text(count > max ? '$max+' : '$count'),
+        child: Icon(icon),
+      );
+
   @override
   Widget build(BuildContext context) {
     // 监听会话列表变化，更新底栏未读徽章
@@ -700,18 +712,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       });
     });
 
-    // 监听好友类推送的跳转意图：切到好友标签（内部子标签由 FriendsScreen 消费）
+    // 监听好友类推送的跳转意图：切到联系人标签（内部子标签由 FriendsScreen 消费）
     ref.listen(friendsTabIntentProvider, (prev, next) {
       if (next == null || !mounted || next.isExpired) return;
       // 目标是「新的好友」才清红点；已经停在好友标签时也要走一遍，否则红点清不掉
       final isRequests = next.tab == FriendsTab.requests;
       if (isRequests) _friendBadgeConsumedByPush = true;
-      _selectTab(1, clearFriendBadge: isRequests);
+      _selectTab(DesktopTab.contacts, clearFriendBadge: isRequests);
     });
 
     // 监听群组未读数变化
     ref.listen(groupUnreadProvider, (prev, next) => _updateGroupUnread());
-    ref.listen(groupListProvider, (prev, next) => _updateGroupUnread());
+    ref.listen(loadedGroupsProvider, (prev, next) => _updateGroupUnread());
     // 切换群静音后底栏角标立刻重算（静音的群不计入）
     ref.listen(groupMuteProvider, (prev, next) => _updateGroupUnread());
 
@@ -733,7 +745,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final navIndicatorColor = isLightTheme
         ? theme.colorScheme.primary.withValues(alpha: 0.14)
         : theme.colorScheme.primary.withValues(alpha: 0.2);
-    final meTabLabel = text.t('tab_me');
+    final meTabLabel = text.t('settings');
     final meDisplayName = profileAsync.valueOrNull?.displayName ?? '';
     final meMonogram = meDisplayName.trim().isNotEmpty
         ? meDisplayName.trim()[0].toUpperCase()
@@ -777,7 +789,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 context: context,
                 removeTop: mismatch,
                 child: IndexedStack(
-                  index: _currentIndex,
+                  index: _currentTab.index,
                   children: _pages,
                 ),
               ),
@@ -788,17 +800,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       // 声呐底栏自己处理底部安全区（贴近 Home 指示条，参照 Telegram），不再套 SafeArea。
       bottomNavigationBar: sonar
           ? SonarBottomNav(
-              currentIndex: _currentIndex,
-              onTap: _selectTab,
+              currentIndex: _currentTab.index,
+              onTap: (index) => _selectTab(DesktopTab.values[index]),
               items: [
-                // 图标参照 Telegram：双气泡 / 圆形人像 / 多人；「我的」直接用自己的头像
-                SonarNavItem(icon: Icons.forum, label: text.t('messages')),
+                // 图标参照 Telegram：圆形人像 / 电话 / 双气泡；「设置」用自己的头像
                 SonarNavItem(
-                    icon: Icons.account_circle, label: text.t('tab_friends')),
-                SonarNavItem(icon: Icons.groups, label: text.t('tab_groups')),
+                    icon: Icons.account_circle,
+                    label: text.t('tab_contacts'),
+                    badge: _friendRequestUnread),
+                SonarNavItem(icon: Icons.call, label: text.t('calls_title')),
                 SonarNavItem(
-                  icon: Icons.account_circle,
-                  label: text.t('tab_me'),
+                    icon: Icons.forum,
+                    label: text.t('tab_chats'),
+                    badge: _chatUnread),
+                SonarNavItem(
+                  icon: Icons.settings,
+                  label: meTabLabel,
                   // 与个人页同一 seed（用户名），颜色一致
                   avatar: profileAsync.valueOrNull == null
                       ? null
@@ -846,67 +863,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 child: NavigationBar(
                   labelBehavior:
                       NavigationDestinationLabelBehavior.alwaysShow,
-                  selectedIndex: _currentIndex,
-                  onDestinationSelected: _selectTab,
+                  selectedIndex: _currentTab.index,
+                  onDestinationSelected: (index) =>
+                      _selectTab(DesktopTab.values[index]),
                   destinations: [
                     NavigationDestination(
-                      icon: Badge(
-                        isLabelVisible: _totalUnread > 0,
-                        label: Text(
-                          _totalUnread > 99 ? '99+' : _totalUnread.toString(),
-                        ),
-                        child: const Icon(Icons.chat_bubble_outline),
-                      ),
-                      selectedIcon: Badge(
-                        isLabelVisible: _totalUnread > 0,
-                        label: Text(
-                          _totalUnread > 99 ? '99+' : _totalUnread.toString(),
-                        ),
-                        child: const Icon(Icons.chat_bubble),
-                      ),
-                      label: text.t('messages'),
+                      icon: _badged(Icons.people_outline, _friendRequestUnread,
+                          max: 9),
+                      selectedIcon:
+                          _badged(Icons.people, _friendRequestUnread, max: 9),
+                      label: text.t('tab_contacts'),
                     ),
                     NavigationDestination(
-                      icon: Badge(
-                        isLabelVisible: _friendRequestUnread > 0,
-                        label: Text(
-                          _friendRequestUnread > 9
-                              ? '9+'
-                              : _friendRequestUnread.toString(),
-                        ),
-                        child: const Icon(Icons.people_outline),
-                      ),
-                      selectedIcon: Badge(
-                        isLabelVisible: _friendRequestUnread > 0,
-                        label: Text(
-                          _friendRequestUnread > 9
-                              ? '9+'
-                              : _friendRequestUnread.toString(),
-                        ),
-                        child: const Icon(Icons.people),
-                      ),
-                      label: text.t('tab_friends'),
+                      icon: const Icon(Icons.call_outlined),
+                      selectedIcon: const Icon(Icons.call),
+                      label: text.t('calls_title'),
                     ),
                     NavigationDestination(
-                      icon: Badge(
-                        isLabelVisible: _groupTotalUnread > 0,
-                        label: Text(
-                          _groupTotalUnread > 99
-                              ? '99+'
-                              : _groupTotalUnread.toString(),
-                        ),
-                        child: const Icon(Icons.groups_outlined),
-                      ),
-                      selectedIcon: Badge(
-                        isLabelVisible: _groupTotalUnread > 0,
-                        label: Text(
-                          _groupTotalUnread > 99
-                              ? '99+'
-                              : _groupTotalUnread.toString(),
-                        ),
-                        child: const Icon(Icons.groups),
-                      ),
-                      label: text.t('tab_groups'),
+                      icon: _badged(Icons.chat_bubble_outline, _chatUnread),
+                      selectedIcon: _badged(Icons.chat_bubble, _chatUnread),
+                      label: text.t('tab_chats'),
                     ),
                     NavigationDestination(
                       icon: meIcon,
@@ -924,8 +900,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (!DesktopLayout.enabled) return home;
     return DesktopShell(
       master: home,
-      currentTab: DesktopTab.values[_currentIndex],
-      onSelectTab: (tab) => _selectTab(tab.index),
+      currentTab: _currentTab,
+      onSelectTab: _selectTab,
     );
   }
 }

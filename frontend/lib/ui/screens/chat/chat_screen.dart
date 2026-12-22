@@ -54,7 +54,7 @@ import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
-import '../call/call_screen.dart';
+import '../call/start_voice_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/empty_state.dart';
@@ -2000,19 +2000,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _startVoiceCall() async {
-    if (!DesktopCaps.calls || _blockedByReadOnly()) return;
-    await Navigator.push(
+    final called = await startVoiceCall(
       context,
-      MaterialPageRoute(
-        builder: (_) => CallScreen(
-          contactId: widget.contactId,
-          contactName: widget.contactName,
-          contactAvatar: widget.contactAvatar,
-          isOutgoing: true,
-        ),
-      ),
+      _text,
+      contactId: widget.contactId,
+      contactName: widget.contactName,
+      contactAvatar: widget.contactAvatar,
     );
-    if (mounted && widget.conversationId != null) {
+    if (called && mounted && widget.conversationId != null) {
       ref.read(messagesProvider(_chatKey).notifier).loadMessages();
     }
   }
