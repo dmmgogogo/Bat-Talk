@@ -345,6 +345,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   Expanded(
                                     child: Text(
                                       _selectedDialCode,
+                                      textAlign: TextAlign.center,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -642,9 +643,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Flexible(
+                                  Expanded(
                                     child: Text(
                                       _selectedDialCode,
+                                      textAlign: TextAlign.center,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: sonarMono(
@@ -674,6 +676,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 decoration: _sonarInput(
                                   context,
                                   icon: Icons.phone_outlined,
+                                  hint: text.t('login_phone_hint'),
                                 ),
                               ),
                             ),
@@ -979,9 +982,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       filled: true,
       fillColor: cs.surfaceContainerHighest,
       hintText: hint,
+      hintStyle:
+          TextStyle(color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
       prefixIcon: Icon(icon, size: 20, color: cs.onSurfaceVariant),
       suffixIcon: suffixIcon,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(13),
         borderSide: BorderSide(color: cs.outline),
