@@ -165,6 +165,7 @@ func setupSyncTest(t *testing.T) *syncTestEnv {
 		{"/groups/messages/mark-read", g, "post:MarkGroupMessageAsRead"},
 		{"/groups/messages/mark-all-read", g, "post:MarkAllGroupMessagesRead"},
 		{"/groups/distribute-key", g, "post:DistributeGroupKey"},
+		{"/groups/update-role", g, "post:UpdateMemberRole"},
 		{"/sync/events", s, "get:GetEvents"},
 	} {
 		h.Add("/api/v1"+r.path, r.c, web.WithRouterMethods(r.c, r.m))
@@ -675,4 +676,42 @@ func TestDistributeGroupKey_Checks(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestUpdateMemberRole_OnlyAdminOrMember(t *testing.T) {
+	e := setupSyncTest(t)
+	for _, tc := range []struct {
+		role string
+		code int64
+		want string // 之后 Bob 的角色
+	}{
+		{"owner", conf.PARAMS_ERROR, "member"},
+		{"", conf.PARAMS_ERROR, "member"},
+		{"Owner", conf.PARAMS_ERROR, "member"},
+		{"admin", conf.SUCCESS, "admin"},
+		{"member", conf.SUCCESS, "member"},
+	} {
+		r := e.call(t, syncAlice, "POST", "/groups/update-role", map[string]interface{}{"group_id": syncGroup, "user_id": syncBob, "role": tc.role})
+		got := e.dump(t, fmt.Sprintf(`SELECT role FROM group_members WHERE user_id = %d`, syncBob))
+		if r.Code != tc.code || got != tc.want {
+			t.Errorf("role=%q: code got %d, 角色 got %s", tc.role, r.Code, got)
+		}
+	}
+}
+
+func TestMarkGroupMessageAsRead_MembersOnly(t *testing.T) {
+	e := setupSyncTest(t)
+	e.insertGroupMessage(t, 1, syncAlice, 1, false, time.Minute)
+	sessionExec(t, e.o, `DELETE FROM group_members WHERE user_id = ?`, syncCarol)
+	before := e.data(t)
+	body := map[string]interface{}{"group_id": syncGroup, "message_id": 1}
+	if r := e.call(t, syncCarol, "POST", "/groups/messages/mark-read", body); r.Code != conf.FORBIDDEN {
+		t.Errorf("非成员: code got %d", r.Code)
+	}
+	if e.data(t) != before || e.events(t) != "" {
+		t.Error("非成员不应写入已读记录或事件")
+	}
+	if r := e.call(t, syncBob, "POST", "/groups/messages/mark-read", body); r.Code != conf.SUCCESS {
+		t.Errorf("成员: code got %d", r.Code)
+	}
 }

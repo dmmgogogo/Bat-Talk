@@ -16,7 +16,9 @@
 --          应只有版本 1。有别的版本要先处理：取密钥时取的是最大版本，会盖过正常的版本 1。
 --        SHOW INDEX FROM group_encrypted_keys;
 --          已有 (group_id, user_id, key_version) 的唯一键就跳过下面的 ALTER，不论它叫什么名字。
---   3. 本脚本仅供人工执行，执行前要得到确认。
+--   3. 建表和占位事件可以重复执行；ALTER 重复执行会报唯一键已存在，不影响数据。
+--   4. 占位事件要在新二进制上线前至少 5 秒写入，按本脚本的顺序执行即满足。
+--   5. 本脚本仅供人工执行，执行前要得到确认。
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS sync_events (
@@ -28,5 +30,10 @@ CREATE TABLE IF NOT EXISTS sync_events (
     KEY idx_sync_events_user (user_id, id),
     KEY idx_sync_events_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 占位事件：表里没有满 5 秒的行时，初始游标只能取「最小 id 减 1」，会越过还没提交的更小 id。
+-- 预置一行就不会出现这种情况。user_id 0 不是任何用户，谁都拉不到它。表里已有行时不再插入，可以重复执行。
+INSERT INTO sync_events (user_id, type, payload, created_at)
+SELECT 0, 'placeholder', '{}', NOW() FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM sync_events);
 
 ALTER TABLE group_encrypted_keys ADD UNIQUE KEY uk_group_user_version (group_id, user_id, key_version);

@@ -1072,8 +1072,14 @@ func (c *GroupController) UpdateMemberRole() {
 		return
 	}
 
-	// 更新成员角色
+	// 只能设为管理员或普通成员：设出第二个群主，群主密钥包裹「只能群主自己写」的检查就不可靠了
 	role := social.MemberRole(req.Role)
+	if role != social.RoleAdmin && role != social.RoleMember {
+		c.Error(conf.PARAMS_ERROR, "无效的成员角色")
+		return
+	}
+
+	// 更新成员角色
 	err := social.UpdateMemberRole(req.GroupID, req.UserID, role)
 	if err != nil {
 		logs.Error("[GroupController] 更新成员角色失败: %v", err)
@@ -1498,6 +1504,12 @@ func (c *GroupController) MarkGroupMessageAsRead() {
 	userID := c.GetCurrentUserID()
 	if userID == 0 {
 		c.Error(conf.UNAUTHORIZED, "请先登录")
+		return
+	}
+
+	// 检查是否是群成员
+	if !social.IsGroupMember(req.GroupID, userID) {
+		c.Error(conf.FORBIDDEN, "您不是群组成员")
 		return
 	}
 

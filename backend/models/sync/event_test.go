@@ -75,7 +75,23 @@ func setupDB(t *testing.T) (orm.Ormer, time.Time) {
 		id BIGINT AUTO_INCREMENT PRIMARY KEY, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, encrypted_key TEXT NOT NULL,
 		distributor_user_id BIGINT NOT NULL, key_version INT NOT NULL DEFAULT 1, created_at DATETIME NOT NULL
 	) ENGINE=InnoDB`)
-	raw, err := os.ReadFile("../../database/migrations/022_create_sync_events.sql")
+	for _, stmt := range migration022(t) {
+		exec(t, o, stmt)
+	}
+	exec(t, o, `TRUNCATE TABLE sync_events`) // 占位事件单独测，其余用例自己指定 id
+	now := time.Now().Truncate(time.Second)
+	original := Now
+	Now = func() time.Time { return now }
+	t.Cleanup(func() { Now = original })
+	return o, now
+}
+
+const migration022Path = "../../database/migrations/022_create_sync_events.sql"
+
+// migration022 迁移 022 的各条语句
+func migration022(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(migration022Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,16 +101,13 @@ func setupDB(t *testing.T) (orm.Ormer, time.Time) {
 			lines = append(lines, line)
 		}
 	}
+	var stmts []string
 	for _, stmt := range strings.Split(strings.Join(lines, "\n"), ";") {
 		if strings.TrimSpace(stmt) != "" {
-			exec(t, o, stmt)
+			stmts = append(stmts, stmt)
 		}
 	}
-	now := time.Now().Truncate(time.Second)
-	original := Now
-	Now = func() time.Time { return now }
-	t.Cleanup(func() { Now = original })
-	return o, now
+	return stmts
 }
 
 func insertEvent(t *testing.T, o orm.Ormer, id, userID int64, createdAt time.Time) {
@@ -119,6 +132,50 @@ func TestMigration022_UniqueKey(t *testing.T) {
 		t.Fatalf("重复的包裹应撞唯一键, got %v", err)
 	}
 	exec(t, o, insert, testUserB)
+}
+
+// 表里只有占位事件时，初始游标不能越过还没提交的小 id；占位事件重复执行不多插，也没人拉得到
+func TestMigration022_Placeholder(t *testing.T) {
+	o, now := setupDB(t)
+	exec(t, o, `DROP TABLE sync_events`)
+	for i := 0; i < 2; i++ {
+		for _, stmt := range migration022(t) {
+			if !strings.Contains(stmt, "ALTER TABLE") {
+				exec(t, o, stmt)
+			}
+		}
+	}
+	if ids := eventIDs(t, o); !reflect.DeepEqual(ids, []int64{1}) {
+		t.Fatalf("应只有一行占位事件, got %v", ids)
+	}
+	Now = func() time.Time { return now.Add(10 * time.Second) } // 占位事件已满 5 秒
+
+	event := Event{UserID: testUserA, Type: TypeMessageDeleted, Payload: Payload{"message_id": 1}}
+	var initial *Page
+	if err := WithTx(func(tx *Tx) error {
+		if err := tx.AppendEvents(event); err != nil { // id 2，还没提交
+			return err
+		}
+		if err := WithTx(func(tx2 *Tx) error { return tx2.AppendEvents(event) }); err != nil { // id 3
+			return err
+		}
+		var err error
+		initial, err = List(testUserA, nil, 10)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := List(testUserA, initial.NextAfterID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *initial.NextAfterID != 1 || len(page.Events) != 2 {
+		t.Fatalf("后提交的 id 2 被漏掉: 初始游标=%d events=%+v", *initial.NextAfterID, page.Events)
+	}
+	zero := int64(0)
+	if page, err = List(testUserA, &zero, 10); err != nil || len(page.Events) != 2 {
+		t.Fatalf("占位事件不应返回给用户: %+v err=%v", page, err)
+	}
 }
 
 func TestList(t *testing.T) {
