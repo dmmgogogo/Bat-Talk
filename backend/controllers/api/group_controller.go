@@ -13,6 +13,7 @@ import (
 	"secure-chat/dto"
 	"secure-chat/models/auth"
 	"secure-chat/models/social"
+	syncevent "secure-chat/models/sync"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
@@ -1263,6 +1264,17 @@ func (c *GroupController) SendGroupMessage() {
 		return
 	}
 
+	deviceID := c.requestDeviceID()
+
+	// 发送者的其他设备只收 self_sync，不收 group_message，避免响提示音
+	utils.SafeGo("GroupController.sendGroupMessage.selfSync", func() {
+		notifySelfSync(userID, deviceID, map[string]interface{}{
+			"kind":       "group",
+			"group_id":   req.GroupID,
+			"message_id": message.ID,
+		})
+	})
+
 	// 通过 WebSocket 广播给所有群成员（排除发送者自己）
 	utils.SafeGo("GroupController.sendGroupMessage.broadcast", func() {
 		members, err := social.GetGroupMembers(req.GroupID)
@@ -1291,7 +1303,7 @@ func (c *GroupController) SendGroupMessage() {
 		pushEnabled := pushManager != nil && pushManager.IsEnabled()
 		for _, member := range members {
 			if member.UserID == userID {
-				continue // 跳过发送者
+				continue // 发送者的其他设备走上面的 self_sync
 			}
 
 			wsMsg := &websocket.WebSocketMessage{
@@ -1315,9 +1327,9 @@ func (c *GroupController) SendGroupMessage() {
 				if wsDelivered {
 					logs.Info("[GroupMessage] WebSocket 推送成功: group=%d, to=%d", req.GroupID, member.UserID)
 				} else {
-					hub.QueueOfflineNotification(member.UserID, wsMsg)
 					logs.Info("[GroupMessage] 接收方 WebSocket 不在线: group=%d, to=%d", req.GroupID, member.UserID)
 				}
+				hub.QueueOfflineNotification(member.UserID, wsMsg)
 			}
 
 			// 永远发 Push（Telegram 模式：由客户端决定是否展示通知）
@@ -1377,8 +1389,12 @@ func (c *GroupController) GetGroupMessages() {
 	if offset < 0 {
 		offset = 0
 	}
-	afterMessageID, _ := c.GetInt64("after_message_id", 0)
+	afterMessageID, incremental := c.afterIDParam("after_message_id")
+	if !incremental {
+		afterMessageID = -1
+	}
 
+	queriedAt := syncevent.Now()
 	// 获取群组消息（多取一条用于判断是否还有更多，客户端据此循环续拉）
 	messages, err := social.GetGroupMessages(groupID, limit+1, offset, afterMessageID)
 	if err != nil {
@@ -1392,11 +1408,19 @@ func (c *GroupController) GetGroupMessages() {
 		messages = messages[:limit]
 	}
 
-	c.Success(map[string]interface{}{
+	cursorRows := make([]syncevent.Row, 0, len(messages))
+	for _, m := range messages {
+		cursorRows = append(cursorRows, syncevent.Row{ID: m.ID, CreatedAt: m.SentAt})
+	}
+	resp := map[string]interface{}{
 		"messages": messages,
 		"total":    len(messages),
 		"has_more": hasMore,
-	})
+	}
+	if next := syncevent.NextAfterID(cursorRows, queriedAt); next != nil {
+		resp["next_after_id"] = *next
+	}
+	c.Success(resp)
 }
 
 // RecallGroupMessage 撤回群组消息

@@ -20,6 +20,7 @@ import (
 	"secure-chat/models/auth"
 	msg "secure-chat/models/message"
 	"secure-chat/models/social"
+	syncevent "secure-chat/models/sync"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
@@ -99,6 +100,17 @@ func (c *MessageController) SendMessage() {
 		logs.Error("[SendMessage]Failed to update conversation updated_at: %v", err)
 	}
 
+	deviceID := c.requestDeviceID()
+
+	// 通知发送者的其他设备来拉这条消息
+	utils.SafeGo("SendMessage.selfSync", func() {
+		notifySelfSync(senderUserID, deviceID, map[string]interface{}{
+			"kind":            "private",
+			"conversation_id": conversationID,
+			"message_id":      messageID,
+		})
+	})
+
 	// 通过 WebSocket 实时推送给接收方
 	utils.SafeGo("SendMessage.notify", func() {
 		hub := websocket.GetHub()
@@ -114,6 +126,7 @@ func (c *MessageController) SendMessage() {
 			MessageKey:      messageKey,
 			ChatMessageType: req.MessageType,
 			Timestamp:       now.Unix(),
+			Metadata:        map[string]interface{}{"message_id": messageID},
 		}
 
 		// WebSocket 实时推送（尽力而为，不影响 Push 决策）
@@ -197,7 +210,9 @@ const getConversationsSQL = `
 		 AND m.read_at IS NULL
 		 AND m.id > COALESCE(cuc.cleared_up_to_message_id, 0)) as unread_count,
 		lm.ciphertext as last_message,
-		lm.message_type as last_message_type
+		lm.message_type as last_message_type,
+		lm.id as last_message_id,
+		lm.from_user_id as last_message_sender_id
 	FROM conversations c
 	LEFT JOIN conversation_user_clears cuc ON cuc.conversation_id = c.id AND cuc.user_id = ?
 	LEFT JOIN users u ON (
@@ -263,6 +278,8 @@ func (c *MessageController) GetConversations() {
 		UnreadCount        int       `orm:"column(unread_count)"`
 		LastMessage        string    `orm:"column(last_message)"`
 		LastMessageType    int       `orm:"column(last_message_type)"`
+		LastMessageID      int64     `orm:"column(last_message_id)"`
+		LastMessageSender  int64     `orm:"column(last_message_sender_id)"`
 	}
 
 	// 查询会话列表（SQL 见包级常量 getConversationsSQL）
@@ -287,6 +304,8 @@ func (c *MessageController) GetConversations() {
 			UnreadCount:        row.UnreadCount,
 			LastMessage:        row.LastMessage,
 			LastMessageType:    row.LastMessageType,
+			LastMessageID:      row.LastMessageID,
+			LastMessageSender:  row.LastMessageSender,
 		}
 
 		conversations = append(conversations, item)
@@ -307,7 +326,7 @@ func (c *MessageController) GetConversations() {
 // @Description 获取指定会话的消息历史
 // @Param conversation_id query int64 true "会话 ID"
 // @Param before_message_id query int64 false "在此消息之前（分页）"
-// @Param after_message_id query int64 false "在此消息之后（增量同步）"
+// @Param after_message_id query int64 false "在此消息之后（增量同步，按 id 升序返回；不传则按 id 倒序）"
 // @Param limit query int false "数量限制"
 // @Success 200 {object} dto.MessageHistoryResp "消息历史"
 // @Failure 400 {object} map[string]interface{} "参数错误"
@@ -381,22 +400,22 @@ func (c *MessageController) GetMessages() {
 
 	args := []interface{}{query.ConversationID, clearedUpTo}
 
+	afterMessageID, incremental := c.afterIDParam("after_message_id")
+
 	if query.BeforeMessageID > 0 {
 		messagesQuery += " AND id < ?"
 		args = append(args, query.BeforeMessageID)
 	}
-	if query.AfterMessageID > 0 {
-		messagesQuery += " AND id > ?"
-		args = append(args, query.AfterMessageID)
-	}
-
-	if query.AfterMessageID > 0 {
-		messagesQuery += " ORDER BY created_at ASC LIMIT ?"
+	// 排序必须和游标一样用 id：按 created_at 排序再截断，会让 id 介于中间的消息被永久跳过
+	if incremental {
+		messagesQuery += " AND id > ? ORDER BY id ASC LIMIT ?"
+		args = append(args, afterMessageID)
 	} else {
-		messagesQuery += " ORDER BY created_at DESC LIMIT ?"
+		messagesQuery += " ORDER BY id DESC LIMIT ?"
 	}
 	args = append(args, query.Limit+1) // 多取一条判断是否有更多
 
+	queriedAt := syncevent.Now()
 	var rows []MessageRow
 	_, err = dbase.Orm().Raw(messagesQuery, args...).QueryRows(&rows)
 	if err != nil {
@@ -405,9 +424,17 @@ func (c *MessageController) GetMessages() {
 		return
 	}
 
+	// 判断是否有更多
+	hasMore := len(rows) > query.Limit
+	if hasMore {
+		rows = rows[:query.Limit]
+	}
+
 	// 历史消息不做屏蔽过滤，保证双方消息都返回（左右布局正确）；屏蔽仅对新消息生效（WebSocket 已过滤）
 	messages := make([]dto.MessageItem, 0, len(rows))
+	cursorRows := make([]syncevent.Row, 0, len(rows))
 	for _, row := range rows {
+		cursorRows = append(cursorRows, syncevent.Row{ID: row.ID, CreatedAt: row.CreatedAt})
 		item := dto.MessageItem{
 			MessageID:        row.ID,
 			MessageKey:       row.MessageKey,
@@ -423,15 +450,10 @@ func (c *MessageController) GetMessages() {
 		messages = append(messages, item)
 	}
 
-	// 判断是否有更多
-	hasMore := len(messages) > query.Limit
-	if hasMore {
-		messages = messages[:query.Limit]
-	}
-
 	c.Success(dto.MessageHistoryResp{
-		Messages: messages,
-		HasMore:  hasMore,
+		Messages:    messages,
+		HasMore:     hasMore,
+		NextAfterID: syncevent.NextAfterID(cursorRows, queriedAt),
 	})
 }
 
@@ -876,7 +898,7 @@ func (c *MessageController) ClearConversationForMe() {
 		return
 	}
 
-	// 通知我自己的其他设备清掉本机缓存并重拉；不在线就进离线队列，上线后补投
+	// 通知我自己的其他设备清掉本机缓存并重拉；要不要进离线队列由 QueueOfflineNotification 判断
 	utils.SafeGo("MessageController.clearConversationForMe.notify", func() {
 		hub := websocket.GetHub()
 		if hub == nil {
@@ -892,9 +914,8 @@ func (c *MessageController) ClearConversationForMe() {
 				"cleared_up_to_message_id": clearedUpTo,
 			},
 		}
-		if !hub.SendToUser(wsMsg) {
-			hub.QueueOfflineNotification(userID, wsMsg)
-		}
+		hub.SendToUser(wsMsg)
+		hub.QueueOfflineNotification(userID, wsMsg)
 	})
 
 	logs.Info("[MessageController] 只为我删除对话: conversation=%d, user=%d, cleared_up_to=%d", req.ConversationID, userID, clearedUpTo)
@@ -966,7 +987,7 @@ func (c *MessageController) deleteConversationMessages(both bool) {
 		return
 	}
 
-	// 通知对方和自己的其他设备清掉这段对话；不在线就进离线队列，上线后补投，
+	// 通知对方和自己的其他设备清掉这段对话；要不要进离线队列由 QueueOfflineNotification 判断，
 	// 否则对方本机缓存里被删的消息会在下次进会话时重新显示
 	utils.SafeGo("MessageController.deleteConversation.notify", func() {
 		hub := websocket.GetHub()
@@ -985,9 +1006,8 @@ func (c *MessageController) deleteConversationMessages(both bool) {
 				Timestamp:  time.Now().Unix(),
 				Metadata:   meta,
 			}
-			if !hub.SendToUser(wsMsg) {
-				hub.QueueOfflineNotification(to, wsMsg)
-			}
+			hub.SendToUser(wsMsg)
+			hub.QueueOfflineNotification(to, wsMsg)
 		}
 	})
 
@@ -1052,7 +1072,7 @@ func (c *MessageController) DeleteMessage() {
 			// 客户端据此在聊天页没打开时也能把这条从本机缓存里删掉
 			"conversation_id": conversationID,
 		}
-		// 通知对方；对方不在线就排进离线队列，上线后照样能把这条从本机缓存里删掉
+		// 通知对方；离线队列让对方上线后照样能把这条从本机缓存里删掉，要不要入队由 QueueOfflineNotification 判断
 		peerMsg := &websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeMessageDeleted,
 			ToUserID:   peerID,
@@ -1060,9 +1080,8 @@ func (c *MessageController) DeleteMessage() {
 			Timestamp:  time.Now().Unix(),
 			Metadata:   meta,
 		}
-		if !hub.SendToUser(peerMsg) {
-			hub.QueueOfflineNotification(peerID, peerMsg)
-		}
+		hub.SendToUser(peerMsg)
+		hub.QueueOfflineNotification(peerID, peerMsg)
 		// 通知删除者自己的其他设备
 		hub.SendToUser(&websocket.WebSocketMessage{
 			Type:       websocket.MessageTypeMessageDeleted,

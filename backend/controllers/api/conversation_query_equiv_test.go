@@ -21,7 +21,7 @@ var registerConvTestDB sync.Once
 // 并用 EXISTS 只保留有消息的会话（与线上语义一致）。用它对照 getConversationsSQL 的单子查询 + 主键 JOIN
 // 写法，证明两种写法结果逐行一致。
 // 「只为我删除」的水位在这里每处都用标量子查询单独取（不 JOIN），和正式 SQL 的 LEFT JOIN 写法互相印证。
-// 占位符顺序：userID×9, PageSize, offset。
+// 占位符顺序：userID×11, PageSize, offset。
 const legacyGetConversationsSQL = `
 	SELECT
 		c.id as conversation_id,
@@ -45,7 +45,17 @@ const legacyGetConversationsSQL = `
 		 WHERE m2.conversation_id = c.id
 		 AND m2.id > IFNULL((SELECT x.cleared_up_to_message_id FROM conversation_user_clears x
 		                     WHERE x.conversation_id = c.id AND x.user_id = ?), 0)
-		 ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) as last_message_type
+		 ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) as last_message_type,
+		(SELECT m2.id FROM messages m2
+		 WHERE m2.conversation_id = c.id
+		 AND m2.id > IFNULL((SELECT x.cleared_up_to_message_id FROM conversation_user_clears x
+		                     WHERE x.conversation_id = c.id AND x.user_id = ?), 0)
+		 ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) as last_message_id,
+		(SELECT m2.from_user_id FROM messages m2
+		 WHERE m2.conversation_id = c.id
+		 AND m2.id > IFNULL((SELECT x.cleared_up_to_message_id FROM conversation_user_clears x
+		                     WHERE x.conversation_id = c.id AND x.user_id = ?), 0)
+		 ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) as last_message_sender_id
 	FROM conversations c
 	LEFT JOIN users u ON (
 		CASE WHEN c.user_1_id = ? THEN c.user_2_id ELSE c.user_1_id END = u.id
@@ -68,6 +78,8 @@ type convEquivRow struct {
 	UnreadCount        int       `orm:"column(unread_count)"`
 	LastMessage        string    `orm:"column(last_message)"`
 	LastMessageType    int       `orm:"column(last_message_type)"`
+	LastMessageID      int64     `orm:"column(last_message_id)"`
+	LastMessageSender  int64     `orm:"column(last_message_sender_id)"`
 }
 
 func setupConvEquivTestDB(t *testing.T) {
@@ -188,6 +200,9 @@ func TestGetConversationsSQL_EquivalentToLegacy(t *testing.T) {
 	if optimized[1].LastMessage != "c-reply2" || optimized[1].LastMessageType != 2 {
 		t.Fatalf("conv1 last_message 应为 c-reply2/type2: %+v", optimized[1])
 	}
+	if optimized[1].LastMessageID != 12 || optimized[1].LastMessageSender != 200 {
+		t.Fatalf("conv1 最后一条应为 id 12、发送者 200: %+v", optimized[1])
+	}
 	// conv1 未读 = 2（id 10、12 均 to=100 未读）；对方只为他自己删除，不影响我这边
 	if optimized[1].UnreadCount != 2 {
 		t.Fatalf("conv1 未读应为 2: %+v", optimized[1])
@@ -242,7 +257,7 @@ func queryConversationsBothWays(t *testing.T, userID int64, pageSize, offset int
 	t.Helper()
 	o := orm.NewOrm()
 	if _, err := o.Raw(legacyGetConversationsSQL,
-		userID, userID, userID, userID, userID, userID, userID, userID, userID, pageSize, offset).QueryRows(&legacy); err != nil {
+		userID, userID, userID, userID, userID, userID, userID, userID, userID, userID, userID, pageSize, offset).QueryRows(&legacy); err != nil {
 		t.Fatalf("legacy 查询失败: %v", err)
 	}
 	if _, err := o.Raw(getConversationsSQL,
