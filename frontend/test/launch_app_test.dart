@@ -3,12 +3,14 @@ import 'dart:io';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/update/release_manifest.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/local_store_error_screen.dart';
+import 'package:bat_talk/ui/screens/unfinished_logout_screen.dart';
 import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,7 +83,7 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(calls, 2);
-    expect(find.text('Still cannot be read. Please quit and reopen the app.'),
+    expect(find.text('Still cannot be read. Make sure your Mac is unlocked, then try again.'),
         findsOneWidget);
     expect(dir.listSync(), isEmpty);
 
@@ -102,6 +104,7 @@ void main() {
     var retries = 0;
     var wipeFails = true;
     await tester.pumpWidget(LocalStoreErrorScreen(
+      keyLost: true,
       onRetry: () async => retries++,
       onWipe: () async {
         wipes++;
@@ -123,6 +126,57 @@ void main() {
     wipeFails = false;
     await wipe('Erase');
     expect((wipes, retries), (2, 1));
+  });
+
+  testWidgets('读取出错不给「清除」；重试后确定主钥没了才给', (tester) async {
+    const wipe = 'Erase Local Data and Sign In Again';
+    Object error = const LocalStoreUnavailable('锁定');
+    await tester.pumpWidget(LocalStoreErrorScreen(
+        onRetry: () async => throw error, onWipe: () async {}));
+    expect(find.text(wipe), findsNothing);
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(find.text(wipe), findsNothing);
+    error = const LocalStoreUnavailable('没有', keyLost: true);
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(find.text(wipe), findsOneWidget);
+    error = const LocalStoreUnavailable('又锁定了');
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+    expect(find.text(wipe), findsNothing);
+  });
+
+  testWidgets('上次登出没清完：启动先问，选保留后进入应用，不再问', (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('unfinished')))!;
+    Hive.init(dir.path);
+    DesktopLayout.debugOverride = true;
+    addTearDown(() async {
+      DesktopLayout.debugOverride = null;
+      await Hive.close();
+      LocalStore.debugReset();
+      await dir.delete(recursive: true);
+    });
+    await tester.runAsync(() async {
+      LocalStore.debugReset();
+      await LocalStore.init();
+      await (await LocalStore.openBox(AppConfig.settingsBox))
+          .put('account_wipe_pending', ['prod_u42_']);
+      await (await LocalStore.openBox(AppConfig.userBox))
+          .putAll({'token': 't', 'user_id': 42});
+      await launchApp();
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(UnfinishedLogoutScreen), findsOneWidget);
+    expect(find.byType(SecureChatApp), findsNothing);
+    await tester.runAsync(() => tester.tap(find.text('Keep and Continue')));
+    await waitForApp(tester);
+    expect(find.byType(SecureChatApp), findsOneWidget);
+    expect(LocalContentCleaner.unfinishedLogout, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+    UpdateCoordinator.instance.debugReset(); // 停掉定时检查
   });
 
   testWidgets('升级弹窗：没有新版不弹；强制时没有「稍后」，点外面也关不掉', (tester) async {

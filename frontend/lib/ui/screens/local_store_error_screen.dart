@@ -3,6 +3,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../../services/local_store.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../theme/app_skin.dart';
@@ -16,7 +17,11 @@ class LocalStoreErrorScreen extends StatelessWidget {
     super.key,
     required this.onRetry,
     required this.onWipe,
+    this.keyLost = false,
   });
+
+  /// 见 [LocalStoreUnavailable.keyLost]。为 false 时不给「清除」：密钥多半还在，只是暂时读不到。
+  final bool keyLost;
 
   /// 重新取主钥并启动应用。成功后本页被应用替换，仍然取不到就抛异常。
   final Future<void> Function() onRetry;
@@ -42,7 +47,10 @@ class LocalStoreErrorScreen extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       home: _ErrorBody(
-          text: AppText(language), onRetry: onRetry, onWipe: onWipe),
+          text: AppText(language),
+          keyLost: keyLost,
+          onRetry: onRetry,
+          onWipe: onWipe),
     );
   }
 }
@@ -50,11 +58,13 @@ class LocalStoreErrorScreen extends StatelessWidget {
 class _ErrorBody extends StatefulWidget {
   const _ErrorBody({
     required this.text,
+    required this.keyLost,
     required this.onRetry,
     required this.onWipe,
   });
 
   final AppText text;
+  final bool keyLost;
   final Future<void> Function() onRetry;
   final Future<void> Function() onWipe;
 
@@ -65,6 +75,7 @@ class _ErrorBody extends StatefulWidget {
 class _ErrorBodyState extends State<_ErrorBody> {
   bool _busy = false;
   String? _failure;
+  late bool _keyLost = widget.keyLost;
 
   AppText get _text => widget.text;
 
@@ -77,6 +88,7 @@ class _ErrorBodyState extends State<_ErrorBody> {
       _failure = null;
     });
     String? failure;
+    var keyLost = _keyLost;
     for (final (action, failureKey) in steps) {
       try {
         await action();
@@ -84,6 +96,9 @@ class _ErrorBodyState extends State<_ErrorBody> {
         // main.dart 的 Zone 会把它写进日志缓冲区
         debugPrint('[LocalStore] $failureKey: $e');
         failure = _text.t(failureKey);
+        if (action == widget.onRetry) {
+          keyLost = e is LocalStoreUnavailable && e.keyLost;
+        }
         break;
       }
     }
@@ -91,6 +106,7 @@ class _ErrorBodyState extends State<_ErrorBody> {
     setState(() {
       _busy = false;
       _failure = failure;
+      _keyLost = keyLost;
     });
   }
 
@@ -148,7 +164,9 @@ class _ErrorBodyState extends State<_ErrorBody> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    _text.t('local_store_error_body'),
+                    _text.t(_keyLost
+                        ? 'local_store_lost_body'
+                        : 'local_store_error_body'),
                     style: theme.textTheme.bodyMedium,
                   ),
                   if (failure != null) ...[
@@ -164,13 +182,15 @@ class _ErrorBodyState extends State<_ErrorBody> {
                     onPressed: _busy ? null : _retry,
                     child: Text(_text.t('retry')),
                   ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: _busy ? null : _wipe,
-                    style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.error),
-                    child: Text(_text.t('local_store_wipe')),
-                  ),
+                  if (_keyLost) ...[
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: _busy ? null : _wipe,
+                      style: TextButton.styleFrom(
+                          foregroundColor: theme.colorScheme.error),
+                      child: Text(_text.t('local_store_wipe')),
+                    ),
+                  ],
                 ],
               ),
             ),

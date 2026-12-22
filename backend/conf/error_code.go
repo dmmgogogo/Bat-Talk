@@ -31,6 +31,7 @@ const (
 	TOKEN_PARSE_ERROR     int64 = 2203 // Token 解析失败
 	DEVICE_NOT_AUTHORIZED int64 = 2204 // 设备待授权，不能调用该接口
 	ACTIVATE_FAILED       int64 = 2205 // 设备授权校验未通过
+	DEVICE_REMOVED        int64 = 2206 // 设备已被移除，只在续期接口对桌面设备返回
 
 	// 密钥相关 2300-2399
 	PREKEY_NOT_FOUND        int64 = 2301 // PreKey 不存在

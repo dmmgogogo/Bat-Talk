@@ -7,6 +7,7 @@ import '../../../../services/device_identity.dart';
 import '../../../../services/signal_protocol_service.dart';
 import '../../../../services/unsent_messages.dart';
 import '../../../i18n/app_text.dart';
+import '../../../../utils/message_clipboard.dart';
 
 /// 记下现在的账号，返回的函数在账号变了之后抛 [IdentityAccountChangedException]。
 ///
@@ -280,7 +281,7 @@ void showSendFailure(ScaffoldMessengerState messenger, AppText text,
       ),
       TextButton(
         onPressed: () {
-          Clipboard.setData(ClipboardData(text: message.plaintext));
+          MessageClipboard.copy(message.plaintext);
           dismiss();
         },
         child: Text(text.t('copy')),

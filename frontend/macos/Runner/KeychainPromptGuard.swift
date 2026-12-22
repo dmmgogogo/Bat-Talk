@@ -11,6 +11,9 @@ import flutter_secure_storage_macos
 final class KeychainPromptGuard {
   private var blockedStatus: OSStatus?
 
+  /// 用户点「重试」时调用。交互仍然是关着的，不会弹窗。
+  func reset() { blockedStatus = nil }
+
   /// [operation] 必须同步完成。被拒绝过一次之后不再执行，直接返回当时的错误码。
   func run(_ operation: () -> OSStatus) -> OSStatus {
     if let blockedStatus = blockedStatus { return blockedStatus }
@@ -46,6 +49,12 @@ final class NonInteractiveSecureStorage: NSObject, FlutterPlugin {
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    // 本应用自己加的，原插件没有
+    if call.method == "resetPromptGuard" {
+      promptGuard.reset()
+      result(nil)
+      return
+    }
     // 唯一异步返回的方法，不访问钥匙串
     if call.method == "isProtectedDataAvailable" {
       storage.handle(call, result: result)

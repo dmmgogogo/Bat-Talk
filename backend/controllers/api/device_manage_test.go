@@ -413,3 +413,55 @@ func TestLogout_InvalidatesEveryTokenOfDevice(t *testing.T) {
 		t.Error("重新登录后应回到列表里")
 	}
 }
+
+// TestRefresh_DeviceRemovedCode 桌面被移除时续期返回 DEVICE_REMOVED，其余一律 TOKEN_INVALID：
+// 旧版手机不认识新错误码；主动登出保留密钥的、改密码的、移除后又登录过的都不能让客户端清密钥。
+func TestRefresh_DeviceRemovedCode(t *testing.T) {
+	removeB := func(t *testing.T, h http.Handler) {
+		if got := remove(t, h, b2Formal(t, b2DeviceA), b2DeviceB); got != conf.SUCCESS {
+			t.Fatalf("移除 got %d", got)
+		}
+	}
+	changePassword := func(t *testing.T, o orm.Ormer) {
+		sessionExec(t, o, `UPDATE users SET token_version = token_version + 1 WHERE id = ?`, b2User)
+	}
+	for _, tc := range []struct {
+		name, deviceType string
+		act              func(t *testing.T, o orm.Ormer, h http.Handler)
+		want             int64
+	}{
+		{"Mac 被移除", "macos", func(t *testing.T, _ orm.Ormer, h http.Handler) { removeB(t, h) }, conf.DEVICE_REMOVED},
+		{"Mac 被移除后又改了密码", "macos", func(t *testing.T, o orm.Ormer, h http.Handler) { removeB(t, h); changePassword(t, o) }, conf.DEVICE_REMOVED},
+		{"手机被移除", "ios", func(t *testing.T, _ orm.Ormer, h http.Handler) { removeB(t, h) }, conf.TOKEN_INVALID},
+		{"只改了密码", "macos", func(t *testing.T, o orm.Ormer, _ http.Handler) { changePassword(t, o) }, conf.TOKEN_INVALID},
+		{"移除后又登录过", "macos", func(t *testing.T, _ orm.Ormer, h http.Handler) {
+			removeB(t, h)
+			if _, err := auth.UpsertInstallDevice(b2User, b2DeviceB, "", "macos"); err != nil {
+				t.Fatal(err)
+			}
+		}, conf.TOKEN_INVALID},
+		{"主动登出，保留密钥", "macos", func(t *testing.T, _ orm.Ormer, _ http.Handler) {
+			if ok, err := auth.DeactivateInstallDevice(b2User, b2DeviceB, 2, false); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		}, conf.TOKEN_INVALID},
+		{"没有变化", "macos", func(*testing.T, orm.Ormer, http.Handler) {}, conf.SUCCESS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, h := setupB2Test(t)
+			stubHub(t, nil, nil, nil)
+			sessionExec(t, o, `UPDATE devices SET device_type = ?, identity_fp = 'fp' WHERE install_id = ?`, tc.deviceType, b2DeviceB)
+			refresh, err := utils.GenerateRefreshToken(utils.TokenParams{UserID: b2User, DeviceID: b2DeviceB, DeviceVersion: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 同一秒内签出的 token 串相同，别的用例登出时可能拉黑过它
+			sum := sha256.Sum256([]byte(refresh))
+			_, _ = redis.RDB().Del("jwt:blacklist:" + hex.EncodeToString(sum[:]))
+			tc.act(t, o, h)
+			if r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": refresh}); r.Code != tc.want {
+				t.Errorf("续期 got %d, want %d", r.Code, tc.want)
+			}
+		})
+	}
+}

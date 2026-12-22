@@ -28,6 +28,7 @@ import '../../../services/message_sound_service.dart';
 import '../../../utils/attachment_name.dart';
 import '../../../utils/attachment_payload.dart';
 import '../../../utils/json_utils.dart';
+import '../../../utils/message_clipboard.dart';
 import '../../contact_key_text.dart';
 import '../../../utils/dialogs.dart';
 import '../../../services/report_service.dart';
@@ -2053,7 +2054,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           ),
         );
         if (action == 'copy') {
-          await Clipboard.setData(ClipboardData(text: content));
+          await MessageClipboard.copy(content);
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(

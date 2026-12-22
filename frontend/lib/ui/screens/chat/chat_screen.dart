@@ -18,6 +18,7 @@ import '../../../utils/attachment_payload.dart';
 import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../../utils/last_seen.dart';
+import '../../../utils/message_clipboard.dart';
 import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../platform/desktop_caps.dart';
@@ -1456,8 +1457,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 title: Text(text.t('copy')),
                 onTap: () async {
                   Navigator.pop(sheetCtx);
-                  await Clipboard.setData(
-                      ClipboardData(text: message.decryptedContent!));
+                  await MessageClipboard.copy(message.decryptedContent!);
                   if (ctx.mounted) {
                     ScaffoldMessenger.of(ctx).showSnackBar(
                       SnackBar(
