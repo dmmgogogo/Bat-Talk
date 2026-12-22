@@ -24,6 +24,7 @@ import '../../../platform/desktop_caps.dart';
 import '../../../models/sticker.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../services/chat_drafts.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/chat_local_state.dart';
 import '../../../services/desktop_bridge.dart';
@@ -141,11 +142,8 @@ class ChatScreen extends ConsumerStatefulWidget {
   final String contactName; // 联系人名称（必需）
   final String? contactAvatar;
 
-  /// 打开时输入框里的文字
-  final String draft;
-
-  /// [draft] 是这几条发送失败、放回输入框的消息
-  final List<OutgoingMessage> unsent;
+  /// 打开时焦点直接给输入框（换页前正在输入）
+  final bool focusComposer;
 
   const ChatScreen({
     super.key,
@@ -153,8 +151,7 @@ class ChatScreen extends ConsumerStatefulWidget {
     required this.contactId,
     required this.contactName,
     this.contactAvatar,
-    this.draft = '',
-    this.unsent = const [],
+    this.focusComposer = false,
   });
 
   @override
@@ -163,9 +160,8 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
-  late final TextEditingController _messageController =
-      TextEditingController(text: widget.draft);
-  late final _draft = ComposerDraft(_messageController);
+  final TextEditingController _messageController = TextEditingController();
+  late final ComposerDraft _draft;
   final ScrollController _scrollController = ScrollController();
 
   // 离开页面后还要用（发送中的消息），那时不能再用 ref，先取出来
@@ -214,11 +210,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     super.initState();
     _messageService = ref.read(messageServiceProvider);
     _container = ProviderScope.containerOf(context, listen: false);
-    if (widget.draft.isNotEmpty || DesktopLayout.enabled) {
+    if (widget.focusComposer || DesktopLayout.enabled) {
       _focusNode.requestFocus();
     }
     DesktopCommands.focusComposer.addListener(_focusComposer);
-    _draft.adopt(widget.unsent);
+    _draft = ComposerDraft(
+        _messageController,
+        ChatDrafts.of(_signalService.currentUserId,
+            isGroup: false, id: widget.contactId));
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
@@ -986,7 +985,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 本页打开时还没有会话，现在有了：换成带 id 的聊天页，没发出去的文字带过去。
+  /// 本页打开时还没有会话，现在有了：换成带 id 的聊天页，没发出去的文字在草稿里，新页接着用。
   /// 还有排着的消息就等它们发完，失败的要能放回输入框。
   void _openNewConversation() {
     final conversationId = _newConversationId;
@@ -1008,16 +1007,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return;
     }
     _newConversationId = null;
-    final draft = _messageController.text;
-    final unsent = _draft.handOver();
     navigator.popUntil((r) => r == route);
     final page = ChatScreen(
       conversationId: conversationId,
       contactId: widget.contactId,
       contactName: widget.contactName,
       contactAvatar: widget.contactAvatar,
-      draft: draft,
-      unsent: unsent,
+      focusComposer: _messageController.text.isNotEmpty,
     );
     navigator.pushReplacement(
       // 桌面直接换，不要转场

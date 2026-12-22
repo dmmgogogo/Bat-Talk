@@ -11,6 +11,7 @@ import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/unread_badge.dart';
+import '../../widgets/draft_preview.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/chat_screen.dart';
 
@@ -139,10 +140,10 @@ class _ArchivedConversationsScreenState
                   subtitle: Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          conversation.lastMessage,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: DraftPreview(
+                          target: DetailTarget.chat(conversation.contactUserId),
+                          preview: conversation.lastMessage,
+                          text: text,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

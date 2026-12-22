@@ -14,6 +14,7 @@ import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/attachment_service.dart';
+import 'package:bat_talk/services/chat_drafts.dart';
 import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
@@ -2645,9 +2646,175 @@ void main() {
     await close(tester);
   });
 
+  for (final isGroup in [false, true]) {
+    final where = isGroup ? '群聊' : '私聊';
+    final page = isGroup ? group : chat;
+    String saved() => ChatDrafts.textOf(uid,
+        isGroup: isGroup, id: isGroup ? _gid : _bob);
+    Future<void> reopen(WidgetTester tester) async {
+      unawaited(navigatorKeyOf(tester).pushReplacement(
+          MaterialPageRoute<void>(builder: (_) => page)));
+      await settle(tester);
+    }
+
+    testWidgets('$where草稿：离开后保留，回来恢复；发送或清空后去掉', (tester) async {
+      await show(tester, page);
+      await tester.enterText(input, '写到一半');
+      await leave(tester);
+      expect(saved(), '写到一半');
+      // 另一种会话的同号 id 不受影响
+      expect(
+          ChatDrafts.textOf(uid,
+              isGroup: !isGroup, id: isGroup ? _gid : _bob),
+          '');
+      await reopen(tester);
+      expect(typed(tester), '写到一半');
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await settle(tester);
+      final requests = isGroup ? groups.requests : messages.requests;
+      expect(requests, hasLength(1));
+      // 发送中切走再回来：不能又出现在输入框里
+      await leave(tester);
+      expect(saved(), '');
+      await reopen(tester);
+      expect(typed(tester), '');
+      requests[0].done.complete(8);
+      await settle(tester);
+      await tester.enterText(input, '不要了');
+      await tester.enterText(input, '');
+      await leave(tester);
+      expect(saved(), '');
+      expect(requests, hasLength(1));
+      await close(tester);
+    });
+
+    testWidgets('$where草稿：放回的原文离开再回来，重发沿用 id；期间同步回来就清掉', (tester) async {
+      await show(tester, page);
+      final requests = isGroup ? groups.requests : messages.requests;
+      await send(tester, '好的');
+      await settle(tester);
+      requests[0].done.completeError(Exception('网络连接超时'));
+      await settle(tester);
+      await leave(tester);
+      expect(saved(), '好的');
+      await reopen(tester);
+      expect(typed(tester), '好的');
+      await waitForSnackBar(tester);
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await settle(tester);
+      expect(requests, hasLength(2));
+      expect(requests[1].clientId, requests[0].clientId);
+      requests[1].done.completeError(Exception('网络连接超时'));
+      await settle(tester);
+      await leave(tester);
+      expect(saved(), '好的');
+      UnsentMessages.onReceived(uid,
+          messageKey: 'x-c-${requests[1].clientId}');
+      expect(saved(), '');
+      await reopen(tester);
+      expect(typed(tester), '');
+      await close(tester);
+    });
+
+    testWidgets('$where草稿：退出登录时清空，还没关的页面不会再写回，下一个账号看不到', (tester) async {
+      await show(tester, page);
+      final old = uid;
+      String savedOf(int user) => ChatDrafts.textOf(user,
+          isGroup: isGroup, id: isGroup ? _gid : _bob);
+      await tester.enterText(input, '机密');
+      signal.endSession(old);
+      await tester.pump();
+      expect(typed(tester), '');
+      await tester.enterText(input, '机密二');
+      expect(savedOf(old), '');
+      await tester.runAsync(() => signal.initialize(
+          userId: old + 1000, deviceId: AppConfig.defaultDeviceId));
+      expect(savedOf(old + 1000), '');
+      await leave(tester);
+      expect(savedOf(old), '');
+      expect(savedOf(old + 1000), '');
+      // 没有经过退出、直接换了账号
+      ChatDrafts.of(old + 1000, isGroup: isGroup, id: 1).edit('机密三');
+      await tester.runAsync(() => signal.initialize(
+          userId: old, deviceId: AppConfig.defaultDeviceId));
+      expect(ChatDrafts.textOf(old + 1000, isGroup: isGroup, id: 1), '');
+      await close(tester);
+    });
+  }
+
+  testWidgets('桌面草稿：切换会话各自保留，列表显示「草稿」；Esc 关会话也留着；开着的不显示', (tester) async {
+    await showDesktop(tester);
+    final label = '${t.t('draft_label')}: ';
+    Finder row(String s) => find.descendant(
+        of: find.byKey(DesktopNav.masterKey),
+        matching: find.text(s, findRichText: true));
+    final box = find.descendant(
+        of: find.byKey(DesktopNav.detailKey), matching: input);
+    String inBox() => tester.widget<TextField>(box).controller!.text;
+    await tester.tap(inList('U$_carol'));
+    await settle(tester);
+    await tester.enterText(box, '给甲\n第二行');
+    await settle(tester);
+    expect(row('$label给甲 第二行'), findsNothing);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    expect(inBox(), '');
+    expect(row('$label给甲 第二行'), findsOneWidget);
+    final rich = tester.widget<RichText>(row('$label给甲 第二行'));
+    Color? red;
+    rich.text.visitChildren((s) {
+      if (s is TextSpan && s.text == label) red = s.style?.color;
+      return true;
+    });
+    expect(red, AppSkin.classicBlueTheme().colorScheme.error);
+
+    await tester.enterText(box, '给乙');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(find.byType(ChatScreen), findsNothing);
+    expect(row('$label给乙'), findsOneWidget);
+    await tester.tap(inList('U$_carol'));
+    await settle(tester);
+    expect(inBox(), '给甲\n第二行');
+    expect(row('$label给甲 第二行'), findsNothing);
+    await tester.enterText(box, '');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(row('旧消息'), findsOneWidget);
+
+    // 群列表
+    await press(
+        tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.digit3);
+    await tester.tap(inList('G'));
+    await settle(tester);
+    await tester.enterText(box, '给群');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(row('$label给群'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('手机草稿：返回后马上再点进去，文字还在；列表显示草稿', (tester) async {
+    await show(tester, const HomeScreen());
+    await tester.tap(find.text('U$_bob'));
+    await settle(tester);
+    await tester.enterText(input.last, '没写完');
+    navigatorKey.currentState!.pop();
+    await tester.pump(const Duration(milliseconds: 20)); // 退场动画还没放完
+    unawaited(navigatorKey.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => chat)));
+    await settle(tester);
+    expect(tester.widget<TextField>(input.last).controller!.text, '没写完');
+    navigatorKey.currentState!.pop();
+    await settle(tester);
+    expect(find.text('${t.t('draft_label')}: 没写完', findRichText: true),
+        findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('贴纸：30 秒内重点同一个沿用 id，过后或换一个都是新消息', (tester) async {
     final controller = TextEditingController();
-    final draft = ComposerDraft(controller);
+    final draft = ComposerDraft(controller, ChatDraft());
     OutgoingMessage tap(String s) => draft.takeSticker(s, userId: 1, type: 7);
     final a = tap('a')..closeNotice = null;
     draft.stickerFailed(a);

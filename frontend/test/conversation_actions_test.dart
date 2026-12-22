@@ -12,12 +12,15 @@ import 'package:hive/hive.dart';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
+import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
+import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 
 import 'sync_test_helpers.dart';
 
@@ -360,4 +363,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Alice'), findsNothing);
   });
+
+  for (final (name, theme) in [
+    ('经典蓝', AppSkin.classicBlueTheme()),
+    ('现代商务', AppSkin.modernBusinessLightTheme()),
+  ]) {
+    testWidgets('搜索结果的头像和会话列表同色：$name', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          conversationsProvider.overrideWith((ref) => notifier),
+          messageServiceProvider.overrideWithValue(_SearchMessages()),
+        ],
+        child: MaterialApp(theme: theme, home: const ConversationsTab()),
+      ));
+      await tester.pumpAndSettle();
+      Object? colorOf(String letter) {
+        final text = find.text(letter);
+        final skin = find.ancestor(of: text, matching: find.byType(SkinAvatar));
+        if (skin.evaluate().isEmpty) {
+          return tester
+              .widget<CircleAvatar>(
+                  find.ancestor(of: text, matching: find.byType(CircleAvatar)))
+              .backgroundColor;
+        }
+        final box = tester.widget<Container>(
+            find.descendant(of: skin, matching: find.byType(Container)).first);
+        return (box.decoration! as BoxDecoration).gradient;
+      }
+
+      final inList = [colorOf('A'), colorOf('B')];
+      expect(inList, everyElement(isNotNull));
+      await tester.tap(find.text('搜索'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '找');
+      await tester.pumpAndSettle();
+      expect(find.text('找到了'), findsNWidgets(2));
+      expect([colorOf('A'), colorOf('B')], inList);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+}
+
+/// 每个会话里都有一条能搜到的消息。
+class _SearchMessages implements MessageService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName != #getMessages) {
+      return super.noSuchMethod(invocation);
+    }
+    return Future.value([
+      Message(
+        id: 1,
+        messageKey: 'k',
+        senderUserId: 1,
+        senderDeviceId: 'd',
+        encryptedContent: '',
+        messageType: 1,
+        isPreKeyMessage: false,
+        sentAt: 1,
+        decryptedContent: '找到了',
+      ),
+    ]);
+  }
 }
