@@ -41,16 +41,26 @@ void main() {
     ));
     expect(levels().every((v) => v == 0), isTrue);
 
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
     expect(levels().last, 0.3);
+    expect(reads, 1);
+    Animation<double> shift() => (tester
+            .widget<CustomPaint>(find.descendant(
+                of: find.byType(CallVoiceWave),
+                matching: find.byType(CustomPaint)))
+            .painter as CallVoiceWavePainter)
+        .shift;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(shift().value, closeTo(0.5, 0.1), reason: '两次取值之间在平移');
 
     level = null;
     for (var i = 0; i < 45; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 200));
     }
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 199));
     expect(levels().every((v) => v == 0), isTrue);
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: '安静时不重绘');
 
     await tester.pumpWidget(const SizedBox());
     final before = reads;

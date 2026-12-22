@@ -21,11 +21,17 @@ class CallVoiceWave extends StatefulWidget {
   State<CallVoiceWave> createState() => _CallVoiceWaveState();
 }
 
-class _CallVoiceWaveState extends State<CallVoiceWave> {
+class _CallVoiceWaveState extends State<CallVoiceWave>
+    with SingleTickerProviderStateMixin {
   static const _barCount = 40;
-  static const _interval = Duration(milliseconds: 100);
+  static const _interval = Duration(milliseconds: 200);
 
-  final List<double> _levels = List.filled(_barCount, 0, growable: true);
+  /// 比显示的多一条：最左边那条正在移出去。
+  final List<double> _levels = List.filled(_barCount + 1, 0, growable: true);
+
+  /// 两次取值之间把波形平移一格，到头就停；只重绘画布，不重建。
+  late final AnimationController _shift =
+      AnimationController(vsync: this, duration: _interval, value: 1);
   late final Timer _timer;
   bool _reading = false;
 
@@ -48,6 +54,7 @@ class _CallVoiceWaveState extends State<CallVoiceWave> {
           ..removeAt(0)
           ..add(level);
       });
+      _shift.forward(from: 0);
     } finally {
       _reading = false;
     }
@@ -56,6 +63,7 @@ class _CallVoiceWaveState extends State<CallVoiceWave> {
   @override
   void dispose() {
     _timer.cancel();
+    _shift.dispose();
     super.dispose();
   }
 
@@ -65,7 +73,7 @@ class _CallVoiceWaveState extends State<CallVoiceWave> {
       child: RepaintBoundary(
         child: CustomPaint(
           size: Size(double.infinity, widget.height),
-          painter: CallVoiceWavePainter(List.of(_levels), widget.color),
+          painter: CallVoiceWavePainter(List.of(_levels), widget.color, _shift),
         ),
       ),
     );
@@ -77,18 +85,23 @@ class CallVoiceWavePainter extends CustomPainter {
   final List<double> levels;
   final Color color;
 
-  CallVoiceWavePainter(this.levels, this.color);
+  /// 0 到 1：最新一条移进来多少。
+  final Animation<double> shift;
+
+  CallVoiceWavePainter(this.levels, this.color, this.shift)
+      : super(repaint: shift);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final step = size.width / levels.length;
+    canvas.clipRect(Offset.zero & size);
+    final step = size.width / (levels.length - 1);
     final paint = Paint()
       ..color = color
       ..strokeCap = StrokeCap.round
       ..strokeWidth = step * 0.45;
     final maxBar = size.height - paint.strokeWidth;
     for (var i = 0; i < levels.length; i++) {
-      final x = step * (i + 0.5);
+      final x = step * (i + 0.5 - shift.value);
       final half = barHeight(levels[i], maxBar) / 2;
       canvas.drawLine(Offset(x, size.height / 2 - half),
           Offset(x, size.height / 2 + half), paint);

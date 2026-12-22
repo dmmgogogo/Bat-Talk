@@ -10,13 +10,16 @@ import 'message_cache_service.dart';
 class ChatLocalState {
   /// [account] 默认当前账号，创建时取定；没有登录时 [key] 和 [open] 抛 [StateError]。
   ChatLocalState({String? account})
-      : _account = account ?? MessageCacheService.currentAccount;
+      : this._(account ?? MessageCacheService.currentAccount);
+  ChatLocalState._(this._account)
+      : _revision = MessageCacheService.revisionOf(_account);
 
   static const String boxName = 'chat_local_state';
   static const String _hidden = 'hidden_msgs_';
   static const String _legacyPinnedMessage = 'pinned_msg_';
 
   final String? _account;
+  final int _revision;
 
   String key(String name) =>
       '${_account ?? (throw StateError('没有登录，不能读写聊天的本机状态'))}$name';
@@ -27,6 +30,15 @@ class ChatLocalState {
   /// [chat] 是 `conv_<会话 id>`，还没有会话时是 `contact_<联系人 id>`。
   String pinnedMessage(String chat) => key('pinned_msg_$chat');
   String hiddenMessages(String chat) => key('$_hidden$chat');
+
+  /// 保存 [chat] 的置顶消息，null 表示取消置顶。里面有明文，创建之后已经退出登录的不写。
+  Future<void> savePinnedMessage(String chat, Map<String, Object?>? message) async {
+    final box = await open();
+    if (_revision != MessageCacheService.revisionOf(_account)) return;
+    message == null
+        ? await box.delete(pinnedMessage(chat))
+        : await box.put(pinnedMessage(chat), message);
+  }
 
   /// 删掉全部置顶消息，并压缩文件：Hive 的删除只追加一条记录，明文还留在文件里。
   Future<void> clearPinned() async {

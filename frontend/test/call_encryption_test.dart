@@ -12,6 +12,9 @@ import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/call/call_security_view.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -749,6 +752,40 @@ void main() {
       expect(p.phase, CallSecurityPhase.none);
       expect(p.call.security.value.emoji, isEmpty);
     }
+  });
+
+  test('主叫没有麦克风权限：提示去开权限，对方没响过铃，不留通话记录', () async {
+    connect();
+    final gate = alice.hold('mic');
+    unawaited(alice.call.makeCall(bobId));
+    await settle();
+    gate.completeError(
+        'Unable to getUserMedia: DOMException, NotAllowedError');
+    await settle();
+    expect(alice.endNotice, CallNotice.microphoneDenied);
+    expect(alice.events.last.leavesRecord, isFalse);
+    expect(server.log, isEmpty);
+    for (final lang in AppLanguage.values) {
+      expect(callNoticeText(CallNotice.microphoneDenied, AppText(lang)),
+          contains('Bat Talk'));
+    }
+  });
+
+  test('通话记录：响过铃再取消的发，没响过就取消的不发，被叫一律不发', () async {
+    connect();
+    await alice.call.makeCall(bobId);
+    await settle();
+    expect(alice.call.state, CallState.ringing);
+    alice.call.hangup();
+    await settle();
+    expect(alice.events.last.leavesRecord, isTrue);
+    expect(bob.events.last.leavesRecord, isFalse);
+
+    server.online.remove(bobId);
+    await alice.call.makeCall(bobId);
+    await settle();
+    alice.call.hangup();
+    expect(alice.events.last.leavesRecord, isFalse);
   });
 
   test('被叫麦克风打不开：主叫也结束，不会一直响', () async {

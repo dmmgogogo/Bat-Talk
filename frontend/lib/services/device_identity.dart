@@ -191,6 +191,13 @@ class AuthSession {
   /// 当前 access token，未登录为空串。
   static String get token => _box.get(_tokenKey)?.toString() ?? '';
 
+  /// 登录着的用户，没有登录时为 null。
+  static int? get userId {
+    if (token.isEmpty) return null;
+    final id = _box.get('user_id');
+    return id is num ? id.toInt() : (id is String ? int.tryParse(id) : null);
+  }
+
   static String get refreshToken =>
       _box.get(_refreshTokenKey)?.toString() ?? '';
 
