@@ -136,12 +136,20 @@ class CallWake {
       _held.any((e) => e is SystemCallAnswer) ||
       (_coordinator?.hasPendingAnswer ?? false);
 
+  final _pendingAnswer = ValueNotifier(false);
+
+  /// [hasPendingAnswer] 变化时通知。通话结束的事件先到别的监听者那里时，它还没变，要等这里。
+  ValueListenable<bool> get pendingAnswer => _pendingAnswer;
+
+  void _syncPendingAnswer() => _pendingAnswer.value = hasPendingAnswer;
+
   /// 开始接收原生的事件。不碰本机数据，越早越好。
   void attach() {
     _eventSub ??= _alert.events.listen((event) {
       if (event is! SystemCallSignal) return;
       if (_held.length >= _maxHeld) _held.removeAt(0);
       _held.add(event);
+      _syncPendingAnswer();
       unawaited(ensureStarted());
     });
   }
@@ -155,8 +163,10 @@ class CallWake {
     if (_held.isNotEmpty) await ensureStarted();
   }
 
-  void _hold(PendingSystemCalls pending) =>
-      _held.addAll([...pending.incoming, ...pending.actions]);
+  void _hold(PendingSystemCalls pending) {
+    _held.addAll([...pending.incoming, ...pending.actions]);
+    _syncPendingAnswer();
+  }
 
   /// 可以重复调用。返回是否已经启动；没登录、身份钥要先处理、要先设密码时不启动，
   /// 正在响的系统来电以失败结束。
@@ -211,6 +221,7 @@ class CallWake {
     for (final event in _takeHeld()) {
       _coordinator?.handle(event);
     }
+    _syncPendingAnswer();
     return true;
   }
 
@@ -251,6 +262,7 @@ class CallWake {
     _suspended = false;
     _passwordChecked = false;
     _held.clear();
+    _syncPendingAnswer();
   }
 
   /// 界面联网核对后发现不能进首页：停掉已经启动的，正在响的来电以失败结束。
@@ -327,6 +339,7 @@ class CallWake {
         presentAnsweredCall: (callId, from) =>
             (presentAnsweredCall ?? _answerOnly)(callId, from),
         onAnswerFailed: (callId, from) => onAnswerFailed(callId, from),
+        onPendingAnswerChanged: _syncPendingAnswer,
         lifecycle: WidgetsBinding.instance.lifecycleState,
       );
       _lifecycle =
@@ -356,6 +369,7 @@ class CallWake {
     }
     _hold(await _alert.takePending());
     final events = _takeHeld();
+    _syncPendingAnswer();
     final ids = {
       for (final event in events)
         if (event is! SystemCallDecline) event.callId
@@ -398,5 +412,6 @@ class CallWake {
     _suspended = false;
     _passwordChecked = false;
     _busy = null;
+    _syncPendingAnswer();
   }
 }

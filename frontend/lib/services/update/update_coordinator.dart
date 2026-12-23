@@ -75,6 +75,7 @@ class UpdateCoordinator {
     _running = null;
     _lastCheck = null;
     _dialog = null;
+    ApkDownload.instance.debugReset();
     _menuCommands?.cancel();
     _menuCommands = null;
     ChatVisibility.changes.removeListener(_keepForcedOnTop);
@@ -113,6 +114,8 @@ class UpdateCoordinator {
                 latest.version
         ? null
         : latest;
+    // 强制升级时弹窗不在也接着下载，不再强制就没人管了
+    if (!status.force && !_dialogOpen) UpgradeDialog.cancelDownload();
   }
 
   /// 关掉提醒，这个版本不再显示；红点还在。
@@ -148,6 +151,7 @@ class UpdateCoordinator {
   void onCallChanged() {
     _inCall.value = isInCall();
     _promptForced();
+    _keepForcedOnTop(); // 通话中打开的整页可能还盖着弹窗
   }
 
   /// 点聊天列表上的提醒时调用。
@@ -174,12 +178,15 @@ class UpdateCoordinator {
   }
 
   /// 登录失效等情况会把整个页面栈换掉，强制升级的弹窗跟着没了，要重新弹出来。
-  void _restoreForced() =>
-      WidgetsBinding.instance.addPostFrameCallback((_) => _promptForced());
+  void _restoreForced() => _afterFrame(_promptForced);
+
+  static void _afterFrame(VoidCallback action) => WidgetsBinding.instance
+    ..addPostFrameCallback((_) => action())
+    ..ensureVisualUpdate();
 
   /// 点通知等会在弹窗上面打开整页，等于绕过了强制升级：关掉重弹，回到最上面。
   void _keepForcedOnTop() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _afterFrame(() {
       final dialog = _dialog;
       if (dialog == null ||
           !dialog.isActive ||
@@ -192,9 +199,10 @@ class UpdateCoordinator {
     });
   }
 
-  /// 首屏显示后调用一次：启动每 6 小时一次的检查，接收应用菜单的「检查更新…」，清理
+  /// 启动流程走完时调用：弹出强制升级，启动每 6 小时一次的检查，接收应用菜单的「检查更新…」，清理
   /// 下载过的安装包。可以重复调用。
   void start() {
+    _afterFrame(_promptForced);
     if (_timer != null) return;
     _timer = Timer.periodic(_interval, (_) => _checkInBackground());
     ChatVisibility.changes.addListener(_keepForcedOnTop);

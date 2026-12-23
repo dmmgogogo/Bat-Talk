@@ -149,8 +149,14 @@ class DesktopBridge {
 
   /// 让 Sparkle 下载、验签并准备安装，进度看 [updatePhase]。已经在进行就只把进度再发一次。
   /// 返回 false 表示用不了（没有配置更新地址等），调用方改为打开下载页。
-  static Future<bool> startUpdate() async =>
-      await _invoke('startUpdate') == true;
+  /// 下载好之后没有点安装就退出应用：[force] 时退出后装上，否则不装。
+  static Future<bool> startUpdate({required bool force}) async =>
+      await _invoke('startUpdate', force) == true;
+
+  /// 已经下载好了但不装，只在 [DesktopUpdatePhase.ready] 时有效。之后还能再更新。
+  static Future<void> discardUpdate() async {
+    await _invoke('discardUpdate');
+  }
 
   /// 安装并重新打开应用，只在 [DesktopUpdatePhase.ready] 时有效。
   static Future<void> installUpdate() async {

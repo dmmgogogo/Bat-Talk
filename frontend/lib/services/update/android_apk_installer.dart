@@ -3,7 +3,8 @@ import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -27,6 +28,56 @@ enum ApkInstallResult {
 
   /// 校验通过但打不开系统安装器。
   openFailed,
+}
+
+/// 正在进行的安卓下载，同时最多一份。放在弹窗外面：强制升级的弹窗被盖住后重弹，下载不停，
+/// 新的弹窗接着显示进度。
+class ApkDownload extends ChangeNotifier {
+  ApkDownload._();
+
+  static final ApkDownload instance = ApkDownload._();
+
+  CancelToken? _cancel;
+  int _percent = 0;
+  ApkInstallResult? _result;
+
+  bool get active => _cancel != null;
+  int get percent => _percent;
+
+  /// 最近一次的结果，没有结束时为 null。
+  ApkInstallResult? get result => _result;
+
+  /// 已经在下载时什么都不做。
+  Future<void> start(AndroidApkInstaller installer, ReleaseInfo release) async {
+    if (active) return;
+    final cancel = _cancel = CancelToken();
+    _percent = 0;
+    _result = null;
+    notifyListeners();
+    final result = await installer.downloadAndInstall(
+      release,
+      cancelToken: cancel,
+      onProgress: (progress) {
+        final percent = (progress * 100).floor();
+        if (_cancel != cancel || percent == _percent) return;
+        _percent = percent;
+        notifyListeners();
+      },
+    );
+    if (_cancel != cancel) return;
+    _cancel = null;
+    _result = result;
+    notifyListeners();
+  }
+
+  void cancel() => _cancel?.cancel();
+
+  /// 只给 UpdateCoordinator.debugReset 用。
+  void debugReset() {
+    _cancel = null;
+    _percent = 0;
+    _result = null;
+  }
 }
 
 /// 安卓应用内升级（方案 4.4）：下载 APK，核对大小、SHA-256、包名和签名证书，

@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart' show Listenable, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -35,6 +34,14 @@ class UpgradeDialog extends StatefulWidget {
   @visibleForTesting
   static AndroidApkInstaller installer = const AndroidApkInstaller();
 
+  /// 取消检查和下载；Mac 上已经下载好的也不装。
+  static void cancelDownload() {
+    ApkDownload.instance.cancel();
+    final phase = DesktopBridge.updatePhase.value.$1;
+    if (phase.cancellable) DesktopBridge.cancelUpdate();
+    if (phase == DesktopUpdatePhase.ready) DesktopBridge.discardUpdate();
+  }
+
   /// 用系统浏览器（或 TestFlight）打开。不先问 canLaunchUrl：它在 Android 11 以上
   /// 可能误报打不开。
   static Future<bool> openExternal(String url) async {
@@ -51,8 +58,7 @@ class UpgradeDialog extends StatefulWidget {
 }
 
 class _UpgradeDialogState extends State<UpgradeDialog> {
-  /// 正在下载时不为 null。
-  CancelToken? _download;
+  final _apk = ApkDownload.instance;
   int _percent = 0;
   bool _checking = false;
   String? _error;
@@ -74,6 +80,17 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     }
     _percent = DesktopBridge.updatePhase.value.$2;
     DesktopBridge.updatePhase.addListener(_onPhase);
+    _apk.addListener(_onApk);
+  }
+
+  void _onApk() {
+    final t = AppText(AppLanguageNotifier.currentLanguage());
+    setState(() => _error = switch (_apk.result) {
+          ApkInstallResult.downloadFailed => t.t('upgrade_download_failed'),
+          ApkInstallResult.verifyFailed => t.t('upgrade_verify_failed'),
+          ApkInstallResult.openFailed => t.t('upgrade_open_failed'),
+          _ => null,
+        });
   }
 
   void _onPhase() {
@@ -93,8 +110,9 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
   @override
   void dispose() {
     DesktopBridge.updatePhase.removeListener(_onPhase);
-    if (_phase.cancellable) DesktopBridge.cancelUpdate();
-    _download?.cancel();
+    _apk.removeListener(_onApk);
+    // 强制升级的弹窗会重新弹出，下载接着走；可选的关掉就是不更新了
+    if (!_status.force) UpgradeDialog.cancelDownload();
     widget.onRemoved?.call();
     super.dispose();
   }
@@ -112,9 +130,11 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     if (latest == null) return; // 界面按 _status 显示核对不了或已是最新
     switch (UpdateService.platform) {
       case ReleasePlatform.android:
-        await _downloadAndInstall(latest);
+        await _apk.start(UpgradeDialog.installer, latest);
       case ReleasePlatform.macos:
-        if (!await DesktopBridge.startUpdate()) await _openInBrowser();
+        if (!await DesktopBridge.startUpdate(force: _status.force)) {
+          await _openInBrowser();
+        }
       default:
         await _openInBrowser();
     }
@@ -126,33 +146,6 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     if (!await UpgradeDialog.openExternal(url) && mounted) {
       setState(() => _error = url);
     }
-  }
-
-  Future<void> _downloadAndInstall(ReleaseInfo release) async {
-    final cancel = CancelToken();
-    setState(() {
-      _download = cancel;
-      _percent = 0;
-    });
-    final result = await UpgradeDialog.installer.downloadAndInstall(
-      release,
-      cancelToken: cancel,
-      onProgress: (progress) {
-        final percent = (progress * 100).floor();
-        if (mounted && percent != _percent) setState(() => _percent = percent);
-      },
-    );
-    if (!mounted) return;
-    final t = AppText(AppLanguageNotifier.currentLanguage());
-    setState(() {
-      _download = null;
-      _error = switch (result) {
-        ApkInstallResult.installerOpened || ApkInstallResult.cancelled => null,
-        ApkInstallResult.downloadFailed => t.t('upgrade_download_failed'),
-        ApkInstallResult.verifyFailed => t.t('upgrade_verify_failed'),
-        ApkInstallResult.openFailed => t.t('upgrade_open_failed'),
-      };
-    });
   }
 
   @override
@@ -169,8 +162,9 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     final force = _status.force && !(widget.inCall?.value ?? false);
     final latest = _status.latest;
     final downloading =
-        _download != null || _phase == DesktopUpdatePhase.downloading;
-    final busy = _download != null || _phase.busy;
+        _apk.active || _phase == DesktopUpdatePhase.downloading;
+    final busy = _apk.active || _phase.busy;
+    final percent = _apk.active ? _apk.percent : _percent;
     final ready = _phase == DesktopUpdatePhase.ready;
     final notes = _status.notesFor(language.code);
     final android = UpdateService.platform == ReleasePlatform.android;
@@ -218,7 +212,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                 if (busy) ...[
                   const SizedBox(height: 16),
                   LinearProgressIndicator(
-                      value: downloading ? _percent / 100 : null),
+                      value: downloading ? percent / 100 : null),
                   const SizedBox(height: 6),
                   Text(t
                       .t(downloading
@@ -230,11 +224,12 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                                 'upgrade_installing',
                               _ => 'update_checking',
                             })
-                      .replaceAll('{percent}', '$_percent')),
+                      .replaceAll('{percent}', '$percent')),
                 ],
                 if (ready) ...[
                   const SizedBox(height: 16),
-                  Text(t.t('upgrade_ready')),
+                  Text(t.t(
+                      _status.force ? 'upgrade_ready_force' : 'upgrade_ready')),
                 ],
                 if (_error != null) ...[
                   const SizedBox(height: 16),
@@ -246,12 +241,9 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
         ),
         actions: busy
             ? [
-                if (_download != null || _phase.cancellable)
+                if (_apk.active || _phase.cancellable)
                   TextButton(
-                    onPressed: () {
-                      _download?.cancel();
-                      if (_phase.cancellable) DesktopBridge.cancelUpdate();
-                    },
+                    onPressed: UpgradeDialog.cancelDownload,
                     child: Text(t.t('upgrade_cancel_download')),
                   ),
               ]

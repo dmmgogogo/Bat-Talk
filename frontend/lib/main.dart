@@ -37,7 +37,6 @@ import 'services/desktop_call_notifier.dart';
 import 'services/desktop_notifier.dart';
 import 'services/local_store.dart';
 import 'services/update/update_coordinator.dart';
-import 'services/update_service.dart' show UpdateStatus;
 import 'ui/desktop/desktop_call_overlay.dart';
 import 'ui/desktop/desktop_nav.dart';
 import 'ui/screens/local_store_error_screen.dart';
@@ -400,6 +399,26 @@ void _runMainApp() {
   );
 }
 
+/// 来电和通话中不弹强制升级，结束后补弹。返回的函数用来停止。
+///
+/// 从系统界面接听的，通话结束的事件先到这里时 [CallWake.hasPendingAnswer] 还没收掉；点了接听
+/// 却没等到来电的，根本没有通话事件。所以两边都要听。
+@visibleForTesting
+VoidCallback followCallsForUpdate({CallWake? wake, CallService? calls}) {
+  final callWake = wake ?? CallWake();
+  final callService = calls ?? CallService();
+  final updates = UpdateCoordinator.instance;
+  updates.isInCall = () =>
+      callWake.hasPendingAnswer || callService.state != CallState.idle;
+  final events =
+      callService.stateStream.listen((_) => updates.onCallChanged());
+  callWake.pendingAnswer.addListener(updates.onCallChanged);
+  return () {
+    events.cancel();
+    callWake.pendingAnswer.removeListener(updates.onCallChanged);
+  };
+}
+
 class SecureChatApp extends ConsumerStatefulWidget {
   const SecureChatApp({super.key});
 
@@ -409,7 +428,7 @@ class SecureChatApp extends ConsumerStatefulWidget {
 
 class _SecureChatAppState extends ConsumerState<SecureChatApp>
     with WidgetsBindingObserver {
-  StreamSubscription<CallStateEvent>? _callEvents;
+  VoidCallback? _unfollowCalls;
 
   @override
   void didChangeDependencies() {
@@ -422,11 +441,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pushTapRouter.init();
-    UpdateCoordinator.instance.isInCall = () =>
-        CallWake().hasPendingAnswer || CallService().state != CallState.idle;
-    _callEvents = CallService()
-        .stateStream
-        .listen((_) => UpdateCoordinator.instance.onCallChanged());
+    _unfollowCalls = followCallsForUpdate();
     if (DesktopCaps.isDesktop) {
       DesktopNotifier.instance
           .start(container: ProviderScope.containerOf(context, listen: false));
@@ -441,7 +456,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _callEvents?.cancel();
+    _unfollowCalls?.call();
     super.dispose();
   }
 
@@ -553,7 +568,6 @@ class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
   KeyGateResult _keyGate = KeyGateResult.ready;
   bool _mustSetPassword = false;
-  UpdateStatus _update = const UpdateStatus();
 
   @override
   void initState() {
@@ -566,7 +580,7 @@ class _AuthCheckState extends State<AuthCheck> {
     var serverUnreachable = false;
     final logger = createLogger();
 
-    _update = await UpdateCoordinator.instance.checkOnLaunch();
+    await UpdateCoordinator.instance.checkOnLaunch();
 
     await _warmUpLocalNetworkPermission(logger);
 
@@ -645,6 +659,9 @@ class _AuthCheckState extends State<AuthCheck> {
       canEnterHome = false;
     }
 
+    // 本页已经被登录页换掉时也要：强制升级照样挡住，定时检查和菜单照样可用
+    UpdateCoordinator.instance.start();
+
     // 比对指纹时 token 失效会直接跳到登录页，本页已不在
     if (!mounted) return;
 
@@ -652,11 +669,6 @@ class _AuthCheckState extends State<AuthCheck> {
     setState(() {
       _isInitializing = false;
     });
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) UpdateCoordinator.instance.promptIfNeeded(context, _update);
-    });
-    UpdateCoordinator.instance.start();
 
     if (canEnterHome) {
       // 冷启动场景：用户点击通知启动 App

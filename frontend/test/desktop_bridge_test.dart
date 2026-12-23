@@ -110,7 +110,8 @@ void main() {
     await DesktopBridge.setCallActive(true);
     await DesktopBridge.confirmQuit();
     expect((await DesktopBridge.readClipboard()).isEmpty, isTrue);
-    expect(await DesktopBridge.startUpdate(), isFalse);
+    expect(await DesktopBridge.startUpdate(force: false), isFalse);
+    await DesktopBridge.discardUpdate();
     await DesktopBridge.installUpdate();
     await DesktopBridge.cancelUpdate();
   }
@@ -173,7 +174,7 @@ void main() {
     test('原生报错时全部不抛异常', () async {
       native = (_) => throw PlatformException(code: 'X');
       await callAll();
-      expect(calls, hasLength(13));
+      expect(calls, hasLength(14));
     });
 
     test('没有原生端时全部不抛异常', () async {
@@ -200,11 +201,13 @@ void main() {
 
     test('升级：原生回 true 才算开始了；进度认不出来的不理会', () async {
       native = (_) => true;
-      expect(await DesktopBridge.startUpdate(), isTrue);
+      expect(await DesktopBridge.startUpdate(force: true), isTrue);
+      expect(calls.single.arguments, isTrue);
+      await DesktopBridge.discardUpdate();
       await DesktopBridge.installUpdate();
       await DesktopBridge.cancelUpdate();
       expect(calls.map((c) => c.method),
-          ['startUpdate', 'installUpdate', 'cancelUpdate']);
+          ['startUpdate', 'discardUpdate', 'installUpdate', 'cancelUpdate']);
       DesktopBridge.dispatchUpdatePhase({'phase': 'downloading', 'percent': 7});
       for (final bad in [null, 'x', {'phase': 'nope'}, {}]) {
         DesktopBridge.dispatchUpdatePhase(bad);

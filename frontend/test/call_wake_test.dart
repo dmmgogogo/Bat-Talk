@@ -13,9 +13,11 @@ import 'package:bat_talk/services/device_identity.dart';
 import 'package:bat_talk/services/push_token_service.dart';
 import 'package:bat_talk/services/system_call_alert.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
+import 'package:bat_talk/services/update/release_manifest.dart';
 import 'package:bat_talk/services/update_service.dart' show UpdateStatus;
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
+import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -234,6 +236,102 @@ void main() {
       calls.ring();
       await pumpEventQueue();
       expect(calls.log, ['answer $id']);
+    });
+
+    group('强制升级', () {
+      final updates = UpdateCoordinator.instance;
+      final dialog = find.byType(UpgradeDialog);
+
+      /// 真实的顺序：升级先订阅通话状态，[CallWake] 启动时协调器后订阅。
+      Future<void> follow(WidgetTester tester) async {
+        // setUp 里建的走真实时钟，这里要跟着用例的时钟走
+        wake.debugReset();
+        wake = CallWake.withDependencies(
+            alert: alert, callService: calls, wsService: ws, startCalls: () {})
+          ..onAnswerFailed = ((_, __) => failed++)
+          ..attach();
+        final stop = followCallsForUpdate(wake: wake, calls: calls);
+        addTearDown(() {
+          stop();
+          updates.debugReset();
+        });
+        updates.runCheck = (_) async => const UpdateStatus(
+            force: true,
+            latest: ReleaseInfo(
+                platform: ReleasePlatform.ios,
+                version: '1.10.0+99',
+                buildNumber: 99));
+        await tester.pumpWidget(
+            MaterialApp(navigatorKey: navigatorKey, home: const Scaffold()));
+      }
+
+      Future<void> check(WidgetTester tester) async {
+        await updates.checkOnLaunch();
+        updates.onCallChanged();
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> answer(WidgetTester tester) async {
+        alert.controller.add(const SystemCallAnswer(id, 7));
+        for (var i = 0; i < 20 && !wake.started; i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        await tester.pump();
+        expect(wake.started, isTrue);
+        expect(wake.pendingAnswer.value, isTrue);
+      }
+
+      void end() {
+        calls.state = CallState.idle;
+        calls.states.add(CallStateEvent(
+            state: CallState.ended, callId: id, remoteUserId: 7));
+      }
+
+      testWidgets('从系统界面接听的通话：途中不弹，结束后补弹', (tester) async {
+        await follow(tester);
+        await answer(tester);
+        calls.ring();
+        await tester.pump();
+        calls.state = CallState.connected;
+        await check(tester);
+        expect(dialog, findsNothing);
+        end();
+        await tester.pumpAndSettle();
+        expect(wake.hasPendingAnswer, isFalse);
+        expect(dialog, findsOneWidget);
+        expect(find.text('Later'), findsNothing);
+        wake.debugReset();
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('已经弹着时从系统界面接听：通话中可以关，结束后又关不掉', (tester) async {
+        await follow(tester);
+        await check(tester);
+        expect(find.text('Later'), findsNothing);
+        await answer(tester);
+        calls.ring();
+        await tester.pumpAndSettle();
+        expect(find.text('Later'), findsOneWidget);
+        end();
+        await tester.pumpAndSettle();
+        expect(dialog, findsOneWidget);
+        expect(find.text('Later'), findsNothing);
+        wake.debugReset();
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      testWidgets('点了接听却等不到来电，没有任何通话事件：放弃后补弹', (tester) async {
+        await follow(tester);
+        await answer(tester);
+        await check(tester);
+        expect(dialog, findsNothing);
+        await tester.pump(const Duration(seconds: 11));
+        await tester.pumpAndSettle();
+        expect(failed, 1);
+        expect(dialog, findsOneWidget);
+        wake.debugReset();
+        debugDefaultTargetPlatformOverride = null;
+      });
     });
 
     test('没有待办：不抢在界面前面启动', () async {
