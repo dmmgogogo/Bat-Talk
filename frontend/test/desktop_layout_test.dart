@@ -736,6 +736,11 @@ void main() {
       await shoot('$skin-空');
       await openAlice(tester);
       await shoot('$skin-聊天');
+      await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
+      await lists.settleLists(tester);
+      await shoot('$skin-表情');
+      await tester.tap(find.byIcon(Icons.keyboard));
+      await lists.settleLists(tester);
       await tester.tap(find.descendant(
           of: find.byType(ChatDesktopHeader), matching: find.text('Alice')));
       await lists.settleLists(tester);

@@ -1352,6 +1352,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             ),
           );
 
+    final expressions = _showEmojiPicker
+        ? ExpressionPanel(
+            text: text,
+            onEmojiSelected: _onEmojiSelected,
+            onStickerSelected: _sendSticker,
+          )
+        : null;
+
     return Scaffold(
       // 电脑上透出整窗的背景
       backgroundColor: ChatWallpaper.isWindowWide(context)
@@ -1486,6 +1494,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                           ],
                         ),
                       ),
+                      if (expressions != null && DesktopLayout.enabled)
+                        ChatComposerStyle.floatingPanel(context, expressions),
                     ],
                   ),
                 ),
@@ -1496,15 +1506,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 ToastObstacle(child: _buildInputArea(theme, text)),
 
                 // 表情 / 贴纸面板
-                if (_showEmojiPicker)
-                  ChatComposerStyle.panel(
-                    context,
-                    ExpressionPanel(
-                      text: text,
-                      onEmojiSelected: _onEmojiSelected,
-                      onStickerSelected: _sendSticker,
-                    ),
-                  ),
+                if (expressions != null && !DesktopLayout.enabled) expressions,
               ],
             ),
           ),

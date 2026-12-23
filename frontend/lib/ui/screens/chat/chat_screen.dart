@@ -2316,6 +2316,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 会话页主体：消息区铺满（可滚到悬浮顶栏下面），顶栏浮在上层，下面接输入栏和表情面板。
   Widget _buildChatBody(ThemeData theme, AppText text, Widget content) {
     _measureTopOverlay();
+    final expressions = _showEmojiPicker
+        ? ExpressionPanel(
+            text: text,
+            onEmojiSelected: _onEmojiSelected,
+            onStickerSelected: _sendSticker,
+          )
+        : null;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       // 没有 AppBar 后由这里决定状态栏文字颜色，避免浅色背景上出现白字。
       value: theme.brightness == Brightness.dark
@@ -2340,6 +2347,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                         child: _buildTopOverlay(theme, text),
                       ),
                     ),
+                    if (expressions != null && DesktopLayout.enabled)
+                      ChatComposerStyle.floatingPanel(context, expressions),
                   ],
                 ),
               ),
@@ -2347,15 +2356,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               // 输入框
               ToastObstacle(child: _buildInputArea(theme, text)),
               // 表情 / 贴纸面板
-              if (_showEmojiPicker)
-                ChatComposerStyle.panel(
-                  context,
-                  ExpressionPanel(
-                    text: text,
-                    onEmojiSelected: _onEmojiSelected,
-                    onStickerSelected: _sendSticker,
-                  ),
-                ),
+              if (expressions != null && !DesktopLayout.enabled) expressions,
             ],
           ),
         ),

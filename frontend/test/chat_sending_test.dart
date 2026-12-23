@@ -55,6 +55,7 @@ import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_header.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/expression_panel.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/screens/groups/group_info_screen.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
@@ -67,6 +68,7 @@ import 'package:bat_talk/ui/screens/profile/appearance_screen.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/desktop/chat_drop_region.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/theme/tg_mac_metrics.dart';
 import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
@@ -2109,6 +2111,44 @@ void main() {
     await settle(tester);
     expect(find.byType(ChatScreen), findsNothing);
     await close(tester);
+  });
+
+  testWidgets('电脑：表情面板浮在输入栏右上方，不顶动输入栏，点消息区收起',
+      (tester) async {
+    for (final screen in [chat, group]) {
+      await show(tester, screen);
+      tester.view.physicalSize = const Size(760, 560);
+      await settle(tester);
+      final input = tester.getRect(find.byType(TextField));
+      await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
+      await settle(tester);
+      expect(tester.getRect(find.byType(TextField)), input, reason: '输入栏不动');
+      final panel = tester.getRect(find.byType(ExpressionPanel));
+      expect(panel.bottom, lessThan(input.top));
+      expect(panel.right, 760 - TgMac.chatInset);
+      expect(panel.width, 400);
+      expect(panel.top, greaterThan(TgMac.chatInset + TgMac.chatButton));
+      expect(tester.takeException(), isNull);
+      await tester.tapAt(const Offset(60, 300));
+      await settle(tester);
+      expect(find.byType(ExpressionPanel), findsNothing);
+      await close(tester);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('手机：表情面板仍在输入栏下面，和屏幕一样宽', (tester) async {
+    for (final screen in [chat, group]) {
+      await show(tester, screen);
+      await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
+      await settle(tester);
+      final panel = tester.getRect(find.byType(ExpressionPanel));
+      expect(panel.top,
+          greaterThanOrEqualTo(tester.getRect(find.byType(TextField)).bottom));
+      expect(panel.left, 0);
+      expect(panel.width, 400);
+      expect(panel.bottom, 1200);
+      await close(tester);
+    }
   });
 
   /// 临时目录和测试用的文件都放这里，结束时删掉。

@@ -112,18 +112,38 @@ class ChatComposerStyle {
       ? const BoxConstraints(maxWidth: 320, maxHeight: 360)
       : const BoxConstraints(maxWidth: 260, maxHeight: 320);
 
-  /// 表情面板：桌面收成输入栏下方靠右的卡片，不随窗口拉宽。手机原样返回 [child]。
-  static Widget panel(BuildContext context, Widget child) {
-    if (!DesktopLayout.enabled) return child;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-            TgMac.chatInset, 0, TgMac.chatInset, 8),
+  /// 桌面的表情面板：浮在消息上面、输入栏右上方的圆角卡片，不把输入栏顶上去。
+  /// 放在消息区的 Stack 里；手机的面板在输入栏下面，不用它。
+  static Widget floatingPanel(BuildContext context, Widget child) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(TgMac.cardRadius);
+    return Positioned(
+      left: TgMac.chatInset,
+      right: TgMac.chatInset,
+      bottom: 6,
+      child: Align(
+        alignment: Alignment.bottomRight,
+        heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: ClipRRect(
-              borderRadius: BorderRadius.circular(16), child: child),
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Container(
+            decoration: BoxDecoration(borderRadius: radius, boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.5 : 0.18),
+                blurRadius: 24,
+                offset: const Offset(0, 6),
+              ),
+            ]),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(
+                  color: (dark ? Colors.white : Colors.black)
+                      .withValues(alpha: dark ? 0.12 : 0.06),
+                  width: 0.5),
+            ),
+            child: ClipRRect(borderRadius: radius, child: child),
+          ),
         ),
       ),
     );

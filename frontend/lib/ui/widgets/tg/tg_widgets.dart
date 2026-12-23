@@ -131,9 +131,13 @@ class TgButton extends StatelessWidget {
             fixedSize: const Size.square(TgMac.header),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          icon: Icon(icon,
-              size: iconSize * 0.9,
-              color: Theme.of(context).colorScheme.primary),
+          icon: icon == Icons.edit_square
+              ? TgLineIcon(icon,
+                  size: iconSize * 0.9,
+                  color: Theme.of(context).colorScheme.primary)
+              : Icon(icon,
+                  size: iconSize * 0.9,
+                  color: Theme.of(context).colorScheme.primary),
         ),
       );
 }

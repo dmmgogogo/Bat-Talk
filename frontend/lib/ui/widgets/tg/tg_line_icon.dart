@@ -9,12 +9,16 @@ class TgLineIcon extends Icon {
 
   static const double stroke = 2;
 
+  /// 电脑顶栏的图标小，线也细。
+  static const double thinStroke = 1.5;
+
   @override
   Widget build(BuildContext context) {
     final glyph = switch (icon) {
       Icons.add_rounded => _plus,
       Icons.arrow_back_ios_new_rounded => _back,
       Icons.photo_camera_outlined => _camera,
+      Icons.edit_square => _compose,
       _ => null,
     };
     if (glyph == null) return super.build(context);
@@ -22,7 +26,8 @@ class TgLineIcon extends Icon {
     return SizedBox.square(
       dimension: size ?? theme.size ?? 24,
       child: CustomPaint(
-          painter: _LinePainter(glyph, color ?? theme.color ?? Colors.black)),
+          painter: _LinePainter(glyph, color ?? theme.color ?? Colors.black,
+              glyph == _compose ? thinStroke : stroke)),
     );
   }
 
@@ -38,6 +43,22 @@ class TgLineIcon extends Icon {
     ..moveTo(3, -8)
     ..lineTo(-5, 0)
     ..lineTo(3, 8);
+
+  /// 写新消息，照 Mac 版 Telegram：右上角缺口的方框，一支笔从缺口伸进来。
+  static Path _compose() => Path()
+    ..moveTo(2.5, -7)
+    ..lineTo(-6, -7)
+    ..arcToPoint(const Offset(-8.5, -4.5),
+        radius: const Radius.circular(2.5), clockwise: false)
+    ..lineTo(-8.5, 6)
+    ..arcToPoint(const Offset(-6, 8.5),
+        radius: const Radius.circular(2.5), clockwise: false)
+    ..lineTo(4.5, 8.5)
+    ..arcToPoint(const Offset(7, 6),
+        radius: const Radius.circular(2.5), clockwise: false)
+    ..lineTo(7, -2.5)
+    ..moveTo(-2, 2)
+    ..lineTo(8.5, -8.5);
 
   static Path _camera() => Path()
     // 机身，上边中间凸起
@@ -59,10 +80,11 @@ class TgLineIcon extends Icon {
 }
 
 class _LinePainter extends CustomPainter {
-  _LinePainter(this.glyph, this.color);
+  _LinePainter(this.glyph, this.color, this.stroke);
 
   final Path Function() glyph;
   final Color color;
+  final double stroke;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -74,7 +96,7 @@ class _LinePainter extends CustomPainter {
           Paint()
             ..color = color
             ..style = PaintingStyle.stroke
-            ..strokeWidth = TgLineIcon.stroke
+            ..strokeWidth = stroke
             ..strokeCap = StrokeCap.round
             ..strokeJoin = StrokeJoin.round)
       ..restore();
@@ -82,5 +104,7 @@ class _LinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LinePainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.glyph != glyph;
+      oldDelegate.color != color ||
+      oldDelegate.glyph != glyph ||
+      oldDelegate.stroke != stroke;
 }
