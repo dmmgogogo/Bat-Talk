@@ -641,7 +641,7 @@ type callSession struct {
 
 **振铃、忙线、拒接**
 
-- `call_ringing`：转给 `callerDevice`。
+- `call_ringing`：转给 `callerDevice`。发起时被叫没有设备在线，服务器自己给主叫发一条，没有发送方，`metadata.callee_offline = 1`：主叫显示「对方可能不在线」，收到设备发来的振铃后改为「对方振铃中」。
 - `call_busy`，以及 `metadata.reason` 非空的 `call_reject`（批一规格 1.5 的 `clock_skew`、`upgrade_required`）是单台设备的自动回复：只把这台记入 `declined`，不转给主叫。下面这个集合里的设备都已回绝时，才把最后一条转给主叫并结束；否则等其他设备或到期。集合是：`is_active` 且 `push_token` 非空的手机设备行对应的设备（旧版行对应 `default-device`），加上当前在线的连接。升级后留下的、推送 token 已被清空的旧版行不算，否则永远凑不齐。
 - `reason` 为空的 `call_reject` 是用户手动拒接：转给主叫，给被叫其他已投递的设备发 `call_handled_elsewhere`（`metadata.reason = "rejected"`），结束。
 - 30 秒到期没人接：按现有逻辑通知主叫，并给被叫已投递的设备发 `call_handled_elsewhere`（`reason = "timeout"`），结束。

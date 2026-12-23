@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/api_service.dart' show redactTokens;
+import 'package:bat_talk/services/audio_service.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
@@ -335,6 +336,32 @@ void main() {
   }
 
   group('A5b 接听与应答', () {
+    test('正在录语音消息：响铃时不动它，接听后先停录音再开麦克风', () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const record = MethodChannel('com.llfbandit.record/messages');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(paths, (_) async => '/tmp');
+      messenger.setMockMethodCallHandler(record, (call) async {
+        if (call.method == 'stop') bob.log.add('停录音');
+        return call.method == 'hasPermission' ? true : null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(record, null);
+        messenger.setMockMethodCallHandler(paths, null);
+      });
+      // 主叫也在这个进程里，拨出时会停录音，所以响铃后才开始录
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(await AudioService().startRecording(), isTrue);
+      expect(bob.call.state, CallState.incoming);
+      expect(bob.log, isNot(contains('停录音')));
+      await bob.call.answerCall();
+      await settle();
+      expect(bob.log.where((l) => l == '停录音' || l == 'mic'), ['停录音', 'mic']);
+      expect(AudioService.microphoneInUse, isFalse);
+    });
+
     test('拨视频接通：控制通道打开后主叫画面才发出，被叫摄像头一直没碰过', () async {
       await callThrough();
       expect(alice.attached, isEmpty);
@@ -1074,13 +1101,14 @@ void main() {
   });
 
   group('A5c 振铃标记与陌生人', () {
-    void ring({int? from = bobId, Object? video}) => server.deliver(WsMessage(
+    void ring({int? from = bobId, Object? video, Object? offline}) => server.deliver(WsMessage(
           type: 'call_ringing',
           fromUserId: from,
           toUserId: aliceId,
           metadata: {
             'call_id': server.sent('call_offer').last.metadata!['call_id'],
             if (video != null) 'video': video,
+            if (offline != null) 'callee_offline': offline,
           },
           timestamp: 0,
         ));
@@ -1101,6 +1129,37 @@ void main() {
       await settle();
       expect(alice.events.where((e) => e.state == CallState.ringing),
           hasLength(1));
+    });
+
+    test('对方没有设备在线：先标明可能不在线，有设备响铃后撤掉，不再出现', () async {
+      server.intercept = (m) => m.type == 'call_ringing' ? [] : [m];
+      await alice.call.makeCall(bobId);
+      await settle();
+      ring(from: null, offline: 1);
+      ring(from: null);
+      ring();
+      ring();
+      ring(from: null, offline: 1);
+      await settle();
+      expect(
+          alice.events
+              .where((e) => e.state == CallState.ringing)
+              .map((e) => e.peerMayBeOffline),
+          [true, false]);
+      alice.call.hangup();
+      await settle();
+
+      // 上一通停在「可能不在线」，不能带到下一通；设备不能自称不在线
+      for (final from in [null, bobId]) {
+        await alice.call.makeCall(bobId);
+        await settle();
+        alice.events.clear();
+        ring(from: from, offline: from);
+        await settle();
+        expect(alice.events.single.peerMayBeOffline, isFalse);
+        alice.call.hangup();
+        await settle();
+      }
     });
 
     test('提示不影响结果：没有标记但 answer 声明支持，照常视频', () async {

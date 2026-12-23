@@ -10,6 +10,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
+import 'audio_service.dart';
 import 'call_control.dart';
 import 'call_diagnostics_service.dart';
 import 'call_media.dart';
@@ -181,6 +182,10 @@ class CallStateEvent {
   /// 结束之前对方响过铃。
   final bool peerRang;
 
+  /// 只在 [CallState.ringing] 时有意义：对方没有设备在线，服务器在等推送唤醒，还没有真的响。
+  /// 有设备响铃后会再发一次为 false 的。
+  final bool peerMayBeOffline;
+
   CallStateEvent({
     required this.state,
     this.callId,
@@ -193,6 +198,7 @@ class CallStateEvent {
     this.failure,
     this.isVideoCall = false,
     this.peerRang = false,
+    this.peerMayBeOffline = false,
   });
 
   /// 结束后主叫要不要发通话记录。对方没响过铃就取消或出错的（没有麦克风权限等）不发，
@@ -304,6 +310,9 @@ class CallService {
 
   /// 有一台响铃的设备声明支持视频。
   bool _peerRangWithVideo = false;
+
+  /// 见 [CallStateEvent.peerMayBeOffline]。
+  bool _peerMayBeOffline = false;
 
   /// 这通电话期间进过后台或关过窗口，不再自动打开预览。
   bool _hiddenDuringCall = false;
@@ -728,6 +737,7 @@ class CallService {
     _isMuted = false;
     _isSpeakerOn = false;
     _peerRangWithVideo = false;
+    _peerMayBeOffline = false;
     _hiddenDuringCall = false;
     _localCandidateTypeCounts.clear();
     _remoteCandidateTypeCounts.clear();
@@ -835,6 +845,7 @@ class CallService {
       CallSignaling call, CallMediaController media) async {
     final pc = await _createPeerConnection(call, media);
     if (pc == null) return null;
+    await AudioService.interruptRecording();
     await _configureCallAudioSession();
     MediaStream? stream;
     if (_call == call) {
@@ -1607,9 +1618,18 @@ class CallService {
   }
 
   void _handleRinging(WsMessage msg) {
+    final fromServer = msg.fromUserId == null;
     if (_state == CallState.outgoing) {
+      _peerMayBeOffline =
+          fromServer && msg.metadata?['callee_offline'] == 1;
       _setState(CallState.ringing);
       _recordDiag(event: 'remote_ringing', stage: 'signaling');
+      _logger.i(_peerMayBeOffline ? '对方可能不在线，等推送唤醒' : '对方振铃中...');
+    } else if (_state == CallState.ringing &&
+        _peerMayBeOffline &&
+        !fromServer) {
+      _peerMayBeOffline = false;
+      _setState(CallState.ringing);
       _logger.i('对方振铃中...');
     }
     _updateVideoSupportHint(msg);
@@ -2154,6 +2174,7 @@ class CallService {
       state: newState,
       callId: _callId,
       remoteUserId: _remoteUserId,
+      peerMayBeOffline: newState == CallState.ringing && _peerMayBeOffline,
     ));
   }
 
@@ -2287,6 +2308,12 @@ class CallService {
 
   Future<void> _deactivateAudioSession() async {
     if (_mediaPlatform.isDesktop) return;
+    // 没启用过就不用停。iOS 上还会有害：audio_session 没配置过时会先切成播放类别，
+    // 响着的铃声不再理会静音开关，正在录的语音也会失效。
+    // 安卓照常停：要归还铃声、回铃音占用的音频焦点
+    if (!_audioSessionActive && defaultTargetPlatform == TargetPlatform.iOS) {
+      return;
+    }
     try {
       final session = await AudioSession.instance;
       await session.setActive(false);

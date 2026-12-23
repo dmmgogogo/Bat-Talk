@@ -17,6 +17,7 @@ import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/incoming_call_overlay.dart';
 import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,6 +71,8 @@ void main() {
   final navigatorKey = GlobalKey<NavigatorState>();
   late _Channel channel;
   late AppText t;
+  final alerts = <String>[];
+  final sessionCalls = <String>[];
 
   setUpAll(() {
     final messenger =
@@ -81,15 +84,24 @@ void main() {
         (call) async => call.method == 'init'
             ? await Completer<Object?>().future
             : <String, dynamic>{});
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('secure_chat/ringtone'), (call) async {
+      alerts.add(call.method);
+      return true;
+    });
     for (final name in [
       'com.ryanheise.audio_session',
       'com.ryanheise.av_audio_session',
       'com.ryanheise.android_audio_manager',
     ]) {
-      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+      messenger.setMockMethodCallHandler(MethodChannel(name), (call) async {
+        sessionCalls.add(call.method);
+        return null;
+      });
     }
   });
   setUp(() async {
+    alerts.clear();
     // 测试字体是等宽方块，英文文案会超出弹窗宽度
     final settings = await openMemoryBox(AppConfig.settingsBox);
     await settings.put('app_language', AppLanguage.zh.code);
@@ -149,6 +161,21 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   }
 
+  // 必须是第一个：全局音频会话在一个进程里只配置一次
+  testWidgets('iOS 第一次用音频就是来电：结束时不把会话配置成播放类别', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await ring(tester, 'first');
+    await deliver(tester, 'call_hangup', {'call_id': 'first'});
+    expect(CallService().state, CallState.idle);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await finish(tester);
+    debugDefaultTargetPlatformOverride = null;
+    expect(alerts, containsAllInOrder(['startAlert', 'stopAlert']));
+    expect(sessionCalls, isNot(contains('setConfiguration')));
+  });
+
   for (final (reason, shown) in [
     ('answered', true),
     ('rejected', false),
@@ -167,6 +194,41 @@ void main() {
       expect(find.text(t.t('md_call_answered_elsewhere')),
           shown ? findsOneWidget : findsNothing);
       expect(channel.sent, isEmpty);
+      await finish(tester);
+    });
+  }
+
+  // 响铃途中切到后台就不再画帧，弹窗关不掉，所以都不 pump
+  for (final (name, end) in <(String, Future<void> Function(WidgetTester))>[
+    ('接听', (tester) => tester.tap(find.byIcon(Icons.call_rounded))),
+    ('拒接', (tester) => tester.tap(find.byIcon(Icons.call_end_rounded))),
+    ('对方取消', (tester) => deliver(tester, 'call_hangup', {'call_id': '对方取消'})),
+    (
+      '其他设备接听',
+      (tester) => deliver(tester, 'call_handled_elsewhere',
+          {'call_id': '其他设备接听', 'reason': 'answered'})
+    ),
+    (
+      '响铃超时',
+      (tester) async => CallService().debugEmit(CallStateEvent(
+          state: CallState.ended, endReason: CallEndReason.timeout))
+    ),
+    // 登出、被踢下线、切换账号都调用它
+    ('登出', (tester) async => CallService().endForDeviceRemoval()),
+  ]) {
+    testWidgets('$name：不等下一帧就停铃、停震动', (tester) async {
+      presentCall = (_, __, {onReady}) async {};
+      addTearDown(() => presentCall = pushCallScreen);
+      await ring(tester, name);
+      expect(alerts, ['startAlert']);
+      await end(tester);
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      expect(alerts, ['startAlert', 'stopAlert']);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(alerts, ['startAlert', 'stopAlert'], reason: '不会又响起来');
       await finish(tester);
     });
   }

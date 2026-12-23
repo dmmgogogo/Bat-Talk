@@ -63,6 +63,7 @@ class CallSessionController extends ChangeNotifier {
   ]);
 
   CallState _state = CallState.idle;
+  bool _peerMayBeOffline = false;
   int _duration = 0;
   Timer? _durationTimer;
   Timer? _closeTimer;
@@ -198,6 +199,7 @@ class CallSessionController extends ChangeNotifier {
   void _onStateChanged(CallStateEvent event) {
     if (_disposed || _ended) return;
     _state = event.state;
+    _peerMayBeOffline = event.peerMayBeOffline;
     if (event.state == CallState.ended) {
       _ended = true;
       _noticeTimer?.cancel();
@@ -323,7 +325,8 @@ class CallSessionController extends ChangeNotifier {
           text.t('call_preparing'),
         CallState.outgoing => text.t('call_calling'),
         CallState.incoming => text.t('call_incoming'),
-        CallState.ringing => text.t('call_ringing'),
+        CallState.ringing => text.t(
+            _peerMayBeOffline ? 'call_ringing_offline' : 'call_ringing'),
         CallState.connected => formatDuration(_duration),
         CallState.ended => text.t('call_ended'),
       };
