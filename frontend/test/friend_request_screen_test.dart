@@ -216,6 +216,11 @@ void main() {
                   find.descendant(of: row, matching: find.byType(UnreadBadge)))
               .count,
           1);
+      final pill = tester.widget<Container>(find.descendant(
+          of: find.descendant(of: row, matching: find.byType(UnreadBadge)),
+          matching: find.byType(Container)));
+      expect((pill.decoration! as BoxDecoration).color, const Color(0xFFFF3B30),
+          reason: '和底栏角标一样的红色');
       await tester.tap(row);
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 100));

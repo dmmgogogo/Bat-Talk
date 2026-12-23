@@ -4,12 +4,13 @@ import '../desktop/desktop_row.dart';
 import '../theme/tg_metrics.dart';
 
 /// 列表里的未读数（参照 Telegram）：实底白字，一位数是正圆，多位数变胶囊，超过 99 显示 99+。
-/// 免打扰的用灰色。没有未读时不占位，与左边内容的间距 [gap] 也算在里面。
+/// 免打扰的用灰色，[alert] 用和底栏角标一样的红色（等着处理的好友申请）。没有未读时不占位，与左边内容的间距 [gap] 也算在里面。
 class UnreadBadge extends StatelessWidget {
   const UnreadBadge({
     super.key,
     required this.count,
     this.muted = false,
+    this.alert = false,
     this.gap = 8,
   }) : _label = null;
 
@@ -20,11 +21,13 @@ class UnreadBadge extends StatelessWidget {
     this.gap = 8,
     required String label,
   })  : count = 0,
+        alert = false,
         _label = label;
 
   final int count;
   final String? _label;
   final bool muted;
+  final bool alert;
   final double gap;
 
   static const double size = Tg.badge;
@@ -34,9 +37,12 @@ class UnreadBadge extends StatelessWidget {
     if (count <= 0 && _label == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final onSelected = desktopRowForeground(context);
-    final color = onSelected ?? (!muted
-        ? theme.colorScheme.primary
-        : TgColors.of(context).mark);
+    final color = onSelected ??
+        (alert
+            ? const Color(0xFFFF3B30)
+            : !muted
+                ? theme.colorScheme.primary
+                : TgColors.of(context).mark);
     return Padding(
       padding: EdgeInsetsDirectional.only(start: gap),
       child: Container(

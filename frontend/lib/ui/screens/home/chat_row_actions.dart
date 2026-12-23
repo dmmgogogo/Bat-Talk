@@ -78,11 +78,10 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
             target: target,
             fullDivider: fullDivider,
             onTap: () => openListedChat(context, ref, target),
-            onLongPress: !menu
+            // 桌面的长按由 desktopRow 处理
+            onLongPress: !menu || DesktopLayout.enabled
                 ? null
-                : DesktopLayout.enabled
-                    ? () => _showDesktopMenu(target)
-                    : () => _showPreviewMenu(context, target),
+                : () => _showPreviewMenu(context, target),
             trailing: trailing,
           );
           if (DesktopLayout.enabled) {
@@ -164,8 +163,8 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         onOpen: () => openListedChat(context, ref, target),
       );
 
-  /// 电脑上的长按和右键菜单。[anchor] 是右键位置。
-  void _showDesktopMenu(DetailTarget target, {Offset? anchor}) {
+  /// 电脑上的长按和右键菜单。[anchor] 是点击的位置（全局坐标）。
+  void _showDesktopMenu(DetailTarget target, {required Offset anchor}) {
     final row = ref.read(chatRowProvider(target));
     if (row == null) return;
     final text = _text;
