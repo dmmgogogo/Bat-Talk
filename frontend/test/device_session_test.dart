@@ -967,8 +967,13 @@ void main() {
       requests.clear();
       channels.last.incoming.add(jsonEncode({'type': 'device_removed'}));
       await until(() => user.isEmpty, '清登录态');
-      await settle();
     });
+    // 清理完才回登录页，机器忙时要很久
+    for (var i = 0; i < 500 && find.text('login').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
     expect(find.text('login'), findsOneWidget);
     expect(find.text('home'), findsNothing);
