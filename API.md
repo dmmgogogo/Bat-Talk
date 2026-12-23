@@ -132,7 +132,8 @@
 }
 ```
 - `password`：注册密码。强度规则见「密码规则」，不合规返回 `2703`。
-- 过渡期开关 `reject_register_without_password` 为 `false` 时，不传 `password` 仍可注册（老客户端兼容），创建出的账号 `has_password=false`；开关为 `true` 时不传返回 `2704`。
+- 不传 `password` 返回 `2704`。开关 `reject_register_without_password` 默认 `true`，显式配成 `false` 才允许，创建出的账号 `has_password=false`。
+- 不传 `device_id` 返回 `2305`（提示升级）。开关 `require_device_id` 默认 `true`，登录相同。
 
 响应：
 ```json
@@ -150,7 +151,7 @@
   "password": "<登录密码>"
 }
 ```
-- `password`：登录密码。老用户（`password_hash` 为空）尚未设置密码时该字段被忽略；此时是否放行由过渡期开关 `reject_login_without_password` 决定，开关为 `true` 时返回 `2701`。
+- `password`：登录密码。老用户（`password_hash` 为空）尚未设置密码时返回 `2701`。开关 `reject_login_without_password` 默认 `true`，显式配成 `false` 才放行，此时忽略该字段。
 
 响应：
 ```json
