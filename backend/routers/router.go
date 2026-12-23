@@ -1,6 +1,7 @@
 package routers
 
 import (
+	"secure-chat/controllers/admin"
 	"secure-chat/controllers/api"
 
 	"github.com/beego/beego/v2/server/web"
@@ -14,6 +15,21 @@ func init() {
 
 	// API 健康检查
 	web.Router("/api/health", &api.DefaultController{}, "get:Get")
+
+	// 管理后台：名单外的来源在 Prepare 里返回与不存在的路径相同的 404，见 docs/admin-console.md
+	web.Router("/admin", &admin.PageController{}, "get:Index")
+	web.Router("/admin/app.css", &admin.PageController{}, "get:CSS")
+	web.Router("/admin/app.js", &admin.PageController{}, "get:JS")
+	web.Router("/admin/api/login", &admin.AuthController{}, "post:Login")
+	web.Router("/admin/api/logout", &admin.AuthController{}, "post:Logout")
+	web.Router("/admin/api/overview", &admin.SystemController{}, "get:Overview")
+	web.Router("/admin/api/upgrade", &admin.SystemController{}, "get:GetUpgrade;post:SaveUpgrade")
+	web.Router("/admin/api/audit", &admin.SystemController{}, "get:AuditLogs")
+	web.Router("/admin/api/users", &admin.UserController{}, "get:Search")
+	web.Router("/admin/api/users/:id", &admin.UserController{}, "get:Detail")
+	web.Router("/admin/api/users/:id/ban", &admin.UserController{}, "post:Ban")
+	web.Router("/admin/api/users/:id/unban", &admin.UserController{}, "post:Unban")
+	web.Router("/admin/api/users/:id/reset-password", &admin.UserController{}, "post:ResetPassword")
 
 	// API 命名空间
 	ns := web.NewNamespace("/api/v1",

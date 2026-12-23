@@ -11,6 +11,7 @@ require (
 	github.com/sideshow/apns2 v0.23.0
 	github.com/ylywyn/jpush-api-go-client v0.0.0-20190906031852-8c4466c6e369
 	golang.org/x/crypto v0.24.0
+	golang.org/x/term v0.21.0
 	std-library-slim v0.0.0-00010101000000-000000000000
 )
 

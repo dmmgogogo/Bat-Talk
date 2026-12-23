@@ -536,6 +536,19 @@ func (h *Hub) IsUserOnline(userID int64) bool {
 	return ok && len(devices) > 0
 }
 
+// OnlineUserCount 当前在线的用户数，同一用户多台设备只算一个
+func (h *Hub) OnlineUserCount() int {
+	h.clientsMu.RLock()
+	defer h.clientsMu.RUnlock()
+	n := 0
+	for _, devices := range h.clients {
+		if len(devices) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // GetStats 获取统计信息
 func (h *Hub) GetStats() *ConnectionStats {
 	return &ConnectionStats{

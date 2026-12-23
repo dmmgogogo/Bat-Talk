@@ -62,6 +62,9 @@ func maskPhone(phone string) string {
 	}
 }
 
+// MaskPhone 供管理后台的列表使用
+func MaskPhone(phone string) string { return maskPhone(phone) }
+
 // MathChallenge 获取口算题。
 // 登录、注册已不要求口算题。1.9.0 及更早的客户端仍会先取题再提交，取不到题就停在第一步，
 // 所以保留这个接口；它们带来的答案和 math_token 直接忽略。
