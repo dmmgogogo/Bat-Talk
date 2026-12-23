@@ -36,7 +36,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'contact_key_test_helpers.dart';
 
 final now = DateTime.now();
-const names = ['产品讨论组', '新加坡本地套利机器人通知群名字很长很长', '周末爬山', '家人', '读书会', '新建的群'];
+const names = ['产品讨论组', '城南读书会活动报名通知群名字很长很长', '周末爬山', '家人', '读书会', '新建的群'];
 class FakeGroups extends GroupService {
   @override
   Future<List<Group>> getUserGroups() async => [
@@ -52,10 +52,10 @@ class FakePreviews extends GroupPreviewNotifier {
     DateTime at(int h) => now.subtract(Duration(hours: h));
     state = {
       1: GroupPreview(sentAt: at(0), sender: '小明', text: '今天下午三点开会，记得带上昨天改好的那份原型文档，我们一起过'),
-      2: GroupPreview(sentAt: at(1), sender: 'mm的套利', text: 'taoli 套利汇报 2026-12-22 23:40'),
+      2: GroupPreview(sentAt: at(1), sender: '小林', text: '活动安排 2026-12-22 23:40'),
       3: GroupPreview(sentAt: at(26), isMine: true, messageType: AppConfig.messageTypeImage, text: ''),
-      4: GroupPreview(sentAt: at(80), sender: 'yitest01'),
-      5: GroupPreview(sentAt: at(300), notice: '{"action":"joined","name":"yitest01"}'),
+      4: GroupPreview(sentAt: at(80), sender: '阿青'),
+      5: GroupPreview(sentAt: at(300), notice: '{"action":"joined","name":"阿青"}'),
       6: null,
     };
   }
@@ -69,7 +69,7 @@ class FakeConvs extends ConversationsNotifier {
   Future<List<Conversation>> fetchConversations() async => [
         for (var i = 0; i < 6; i++)
           Conversation(id: i + 1, contactUserId: 100 + i, contactUsername: 'u$i',
-            contactDisplayName: ['Alice', '小红', 'Bob', '名字很长很长很长很长很长很长的朋友', 'yitest01', '归档的人'][i],
+            contactDisplayName: ['Alice', '小红', 'Bob', '名字很长很长很长很长很长很长的朋友', '阿青', '归档的人'][i],
             lastMessage: ['晚上一起吃饭吗？', '[图片]', '好的', '今天下午三点开会，记得带上昨天改好的那份原型文档', '[加密消息]', 'x'][i],
             lastMessageType: 1, unreadCount: [1, 23, 0, 100, 0, 5][i],
             lastActiveAt: now.subtract(Duration(hours: i * 20)).millisecondsSinceEpoch ~/ 1000),
