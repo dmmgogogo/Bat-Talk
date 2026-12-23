@@ -4,14 +4,15 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"
 	_ "github.com/go-sql-driver/mysql"
 
+	"secure-chat/services/push"
 	"secure-chat/services/ratelimit"
 	"secure-chat/utils"
 )
@@ -37,7 +38,22 @@ type callEnv struct {
 	*testing.T
 	h      *Hub
 	phones []string // 被叫能收到推送的手机
-	pushes int32
+
+	pushMu sync.Mutex
+	pushed []push.IncomingCall
+}
+
+// pushCount 等排队的推送都发完，返回一共发了几次来电推送
+func (e *callEnv) pushCount() int {
+	e.Helper()
+	waitFor(e.T, "推送发完", func() bool {
+		e.h.calls.mu.Lock()
+		defer e.h.calls.mu.Unlock()
+		return len(e.h.calls.pushTail) == 0
+	})
+	e.pushMu.Lock()
+	defer e.pushMu.Unlock()
+	return len(e.pushed)
 }
 
 func newCallEnv(t *testing.T) *callEnv {
@@ -47,12 +63,19 @@ func newCallEnv(t *testing.T) *callEnv {
 	e.h.calls.offersPerCallee = ratelimit.New(1<<20, time.Minute)
 	e.h.calls.offersPerCaller = ratelimit.New(1<<20, time.Minute)
 	stubIsBlocked(t, func(int64, int64) bool { return false })
-	origPhones, origPush := phoneDeviceIDs, sendCallPush
+	origPhones, origPush, origCaller, origEnabled := phoneDeviceIDs, sendCallPush, describeCaller, callPushEnabled
+	callPushEnabled = func(*Hub) bool { return true }
 	phoneDeviceIDs = func(int64) ([]string, error) { return e.phones, nil }
-	sendCallPush = func(*Hub, int64, int64) { atomic.AddInt32(&e.pushes, 1) }
+	describeCaller = func(int64, int64) (string, bool) { return "甲", true }
+	sendCallPush = func(_ *Hub, call push.IncomingCall) {
+		e.pushMu.Lock()
+		defer e.pushMu.Unlock()
+		e.pushed = append(e.pushed, call)
+	}
 	t.Cleanup(func() {
-		phoneDeviceIDs, sendCallPush = origPhones, origPush
 		e.h.stopAllCalls()
+		e.pushCount()
+		phoneDeviceIDs, sendCallPush, describeCaller, callPushEnabled = origPhones, origPush, origCaller, origEnabled
 	})
 	return e
 }
@@ -143,8 +166,8 @@ func (e *callEnv) ring() (a1, a2, b1, b2 *Client) {
 func TestCall_AnswerStopsOtherDevices(t *testing.T) {
 	e := newCallEnv(t)
 	a1, a2, b1, b2 := e.ring()
-	if e.pushes != 1 {
-		t.Fatalf("在线也要推送, got %d", e.pushes)
+	if got := e.pushCount(); got != 1 {
+		t.Fatalf("在线也要推送, got %d", got)
 	}
 
 	e.send(b1, callerID, MessageTypeCallRinging, "c1", "")
@@ -254,7 +277,7 @@ func TestCall_Timeout(t *testing.T) {
 	e.expect(a2, "主叫的其他设备")
 }
 
-func TestCall_RedeliverUntilConfirmed(t *testing.T) {
+func TestCall_RedeliverOnNewConnection(t *testing.T) {
 	e := newCallEnv(t)
 	_, _, b1, b2 := e.ring()
 
@@ -262,18 +285,28 @@ func TestCall_RedeliverUntilConfirmed(t *testing.T) {
 	e.h.callDeviceConnected(b1)
 	e.expect(b1, "同一条连接")
 
-	// 没回应过：每次重连都再投
+	// 每次重连都再投
 	e.disconnect(b1)
 	b1 = e.connect(calleeID, "b1")
 	e.expect(b1, "断开后重连", MessageTypeCallOffer)
 	b1 = e.connect(calleeID, "b1")
 	e.expect(b1, "顶替旧连接", MessageTypeCallOffer)
 
-	// 回应过：不再投，但仍能收到后续信令
+	// 回过振铃的也再投：可能是进程被杀后又被推送唤醒
 	e.send(b2, callerID, MessageTypeCallRinging, "c1", "")
+	e.h.callDeviceConnected(b2)
+	e.expect(b2, "同一条连接回过振铃")
 	e.disconnect(b2)
 	b2 = e.connect(calleeID, "b2")
-	e.expect(b2, "已回应的设备重连")
+	e.expect(b2, "回过振铃的设备重连", MessageTypeCallOffer)
+
+	// 回绝过的不再投
+	b5 := e.connect(calleeID, "b5")
+	e.expect(b5, "新上线", MessageTypeCallOffer)
+	e.send(b5, callerID, MessageTypeCallBusy, "c1", "")
+	e.disconnect(b5)
+	b5 = e.connect(calleeID, "b5")
+	e.expect(b5, "回绝过的设备重连")
 
 	// 响铃途中才上线的设备
 	b3 := e.connect(calleeID, "b3")
@@ -289,10 +322,11 @@ func TestCall_NobodyOnline(t *testing.T) {
 	e := newCallEnv(t)
 	a1 := e.connect(callerID, "a1")
 	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
-	e.expectRinging(a1, true)
-	if e.pushes != 1 {
-		t.Fatalf("应推送, got %d", e.pushes)
+	if got := e.pushCount(); got != 1 {
+		t.Fatalf("应推送, got %d", got)
 	}
+	// 推送发出去不代表对方在响，主叫仍然只有「可能不在线」这一条
+	e.expectRinging(a1, true)
 	b1 := e.connect(calleeID, "b1")
 	e.expect(b1, "唤醒后补投", MessageTypeCallOffer)
 	e.send(b1, callerID, MessageTypeCallRinging, "c1", "")
@@ -339,8 +373,8 @@ func TestCall_DesktopOnlineDoesNotAffectPhone(t *testing.T) {
 	e.phones = []string{"b1"}
 	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
 	e.expect(phone, "来电", MessageTypeCallOffer)
-	if e.pushes != 1 {
-		t.Fatalf("电脑在线时仍应给手机推送, got %d", e.pushes)
+	if got := e.pushCount(); got != 1 {
+		t.Fatalf("电脑在线时仍应给手机推送, got %d", got)
 	}
 
 	for _, typ := range []MessageType{MessageTypeCallBusy, MessageTypeCallReject, MessageTypeCallAnswer, MessageTypeCallHangup} {
@@ -368,8 +402,8 @@ func TestCall_SecondCallerGetsBusy(t *testing.T) {
 	e.send(other, calleeID, MessageTypeCallOffer, "c9", "")
 	e.expect(other, "被叫正在响铃", MessageTypeCallBusy)
 	e.expect(b1, "不同主叫的 offer 不投递")
-	if e.pushes != 1 {
-		t.Fatalf("回忙线的来电不应推送, got %d", e.pushes)
+	if got := e.pushCount(); got != 1 {
+		t.Fatalf("回忙线的来电不应推送, got %d", got)
 	}
 	// 第三个人不能替别人挂断。没有他的记录，按无记录转发，由客户端核对发送方
 	e.send(other, calleeID, MessageTypeCallHangup, "", "")
@@ -447,9 +481,11 @@ func TestCall_OfferRateLimit(t *testing.T) {
 		e.h.calls.offersPerCallee, e.h.calls.offersPerCaller = real.offersPerCallee, real.offersPerCaller
 		return e, e.connect(callerID, "a1")
 	}
+	calls := 0
 	dial := func(e *callEnv, c *Client, to int64) MessageType {
 		e.Helper()
-		e.send(c, to, MessageTypeCallOffer, "c", "")
+		calls++
+		e.send(c, to, MessageTypeCallOffer, "c"+strconv.Itoa(calls), "")
 		got := drainTypes(c)
 		if len(got) != 1 {
 			e.Fatalf("应恰好回一条, got %v", got)
@@ -467,9 +503,10 @@ func TestCall_OfferRateLimit(t *testing.T) {
 			if got := dial(e, a, calleeID); got != want {
 				t.Fatalf("第 %d 次 got %s, want %s", i, got, want)
 			}
+			e.pushCount() // 等这一次发完，否则会和下一次合并
 		}
-		if e.pushes != 6 {
-			t.Fatalf("超过上限不应推送, got %d", e.pushes)
+		if got := e.pushCount(); got != 6 {
+			t.Fatalf("超过上限不应推送, got %d", got)
 		}
 		if got := dial(e, a, thirdID); got != MessageTypeCallRinging {
 			t.Fatalf("打给别人不受影响, got %s", got)
@@ -692,7 +729,7 @@ func TestCall_ConcurrentReconnect(t *testing.T) {
 
 var registerCallTestDB sync.Once
 
-// TestPhoneDeviceIDs 需真实 MySQL：只算在用、有推送 token 的手机，旧版行算 default-device。
+// TestPhoneDeviceIDs 需真实 MySQL：只算在用、有推送 token（iPhone 有 voip_token 也行）的手机，旧版行算 default-device。
 func TestPhoneDeviceIDs(t *testing.T) {
 	const user = int64(990320)
 	dsn := os.Getenv("TEST_MYSQL_DSN")
@@ -716,7 +753,8 @@ func TestPhoneDeviceIDs(t *testing.T) {
 		device_name VARCHAR(100), device_type VARCHAR(50), push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
 		push_token VARCHAR(500), is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL, last_seen_at DATETIME, install_id CHAR(32), session_version INT NOT NULL DEFAULT 0,
-		identity_fp VARCHAR(16) NOT NULL DEFAULT '', UNIQUE KEY uk_devices_user_install (user_id, install_id)
+		identity_fp VARCHAR(16) NOT NULL DEFAULT '', voip_token VARCHAR(200) NOT NULL DEFAULT '',
+		call_push TINYINT NOT NULL DEFAULT 0, UNIQUE KEY uk_devices_user_install (user_id, install_id)
 	) ENGINE=InnoDB`)
 	clear := func() { exec(`DELETE FROM devices WHERE user_id = ?`, user) }
 	clear()
@@ -738,12 +776,17 @@ func TestPhoneDeviceIDs(t *testing.T) {
 		exec(`INSERT INTO devices (user_id, device_id, device_type, push_token, is_active, install_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`, user, i, d.typ, d.token, d.activated, d.install)
 	}
+	// 没给通知权限的 iPhone 只有 voip_token；安卓不看这一列
+	for i, typ := range map[int]string{6: "ios", 7: "android"} {
+		exec(`INSERT INTO devices (user_id, device_id, device_type, voip_token, install_id, created_at, updated_at)
+			VALUES (?, ?, ?, 'aa', ?, NOW(), NOW())`, user, i, typ, testDeviceID(i))
+	}
 	ids, err := phoneDeviceIDs(user)
 	if err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(ids)
-	if want := []string{testDeviceID(1), testDeviceID(2), utils.DefaultDeviceID}; !slices.Equal(ids, want) {
+	if want := []string{testDeviceID(1), testDeviceID(2), testDeviceID(6), utils.DefaultDeviceID}; !slices.Equal(ids, want) {
 		t.Fatalf("got %v, want %v", ids, want)
 	}
 }
@@ -875,4 +918,135 @@ func TestCall_RevokedWhileRinging(t *testing.T) {
 	e.h.DisconnectUser(calleeID, "")
 	e.expect(a1, "账号删了", MessageTypeCallBusy)
 	e.expectRecords("账号删了", 0, 0)
+}
+
+func TestCall_PushContent(t *testing.T) {
+	e := newCallEnv(t)
+	if e.h.calls.ringTimeout != 45*time.Second {
+		t.Fatalf("响铃时限 %v", e.h.calls.ringTimeout)
+	}
+	e.ring()
+	if e.pushCount() != 1 {
+		t.Fatal("应推送一次")
+	}
+	c := e.pushed[0]
+	if left := time.Until(c.RingUntil); left > 45*time.Second || left < 40*time.Second {
+		t.Errorf("响铃剩余 %v", left)
+	}
+	c.RingUntil = time.Time{}
+	if want := (push.IncomingCall{CalleeID: calleeID, CallerID: callerID, CallerName: "甲", CallID: "c1", IsFriend: true}); c != want {
+		t.Errorf("got %+v", c)
+	}
+}
+
+// 同一通重复的 offer：补投给在线设备，但不再推送、不重新计时
+func TestCall_DuplicateOffer(t *testing.T) {
+	e := newCallEnv(t)
+	a1, _, b1, b2 := e.ring()
+	s := e.h.calls.ringing[calleeID]
+	until, timer := s.ringUntil, s.timer
+	e.send(b2, callerID, MessageTypeCallBusy, "c1", "")
+	for range 3 {
+		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+		e.expect(b1, "重复的 offer", MessageTypeCallOffer)
+		e.expect(b2, "回绝过的不再投")
+	}
+	e.expect(a1, "有设备在线")
+	if got := e.pushCount(); got != 1 {
+		t.Errorf("同一通只推一次, got %d", got)
+	}
+	if now := e.h.calls.ringing[calleeID]; now != s || !now.ringUntil.Equal(until) || now.timer != timer {
+		t.Error("重复的 offer 不能延长响铃")
+	}
+	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
+	e.expect(a1, "仍能接听", MessageTypeCallAnswer)
+}
+
+// 推送很慢时，信令照常处理；期间的快速重拨只推最后一通，已挂断的不推
+func TestCall_SlowPush(t *testing.T) {
+	e := newCallEnv(t)
+	entered, release := make(chan struct{}, 10), make(chan struct{})
+	describeCaller = func(int64, int64) (string, bool) {
+		entered <- struct{}{}
+		<-release
+		return "甲", true
+	}
+	a1, b1 := e.connect(callerID, "a1"), e.connect(calleeID, "b1")
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+		<-entered
+		for _, id := range []string{"c2", "c3", "c4"} {
+			e.send(a1, calleeID, MessageTypeCallOffer, id, "")
+		}
+		e.send(b1, callerID, MessageTypeCallRinging, "c4", "")
+	}()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("推送拖住了信令，可能是在锁内发的")
+	}
+	e.expect(a1, "振铃", MessageTypeCallRinging)
+	close(release)
+	if got := e.pushCount(); got != 1 || e.pushed[0].CallID != "c4" {
+		t.Fatalf("只应推最后一通: %+v", e.pushed)
+	}
+
+	// 发出去之前就挂断了
+	e.send(a1, calleeID, MessageTypeCallHangup, "c4", "")
+	release = make(chan struct{})
+	e.send(a1, calleeID, MessageTypeCallOffer, "c5", "")
+	<-entered
+	<-entered
+	e.send(a1, calleeID, MessageTypeCallHangup, "c5", "")
+	close(release)
+	if got := e.pushCount(); got != 1 {
+		t.Fatalf("已挂断的不应推送, got %d", got)
+	}
+}
+
+// 旧版客户端 30 秒就自己超时，服务器等 45 秒
+func TestCall_LegacyRingTimeout(t *testing.T) {
+	setup := func(t *testing.T) *callEnv {
+		e := newCallEnv(t)
+		e.h.calls.ringTimeout, e.h.calls.legacyRingTimeout = 450*time.Millisecond, 100*time.Millisecond
+		return e
+	}
+	t.Run("旧版主叫先挂断", func(t *testing.T) {
+		e := setup(t)
+		a, b := e.connect(callerID, utils.DefaultDeviceID), e.connect(calleeID, "b1")
+		e.send(a, calleeID, MessageTypeCallOffer, "c1", "")
+		e.expect(b, "来电", MessageTypeCallOffer)
+		time.Sleep(120 * time.Millisecond)
+		e.send(a, calleeID, MessageTypeCallHangup, "c1", "")
+		e.expect(b, "主叫超时挂断", MessageTypeCallHangup)
+		e.expectRecords("挂断后", 0, 0)
+		time.Sleep(450 * time.Millisecond)
+		e.expect(a, "服务器的超时不应再触发")
+		e.expect(b, "服务器的超时不应再触发")
+	})
+	legacyCallee := func(t *testing.T, wait time.Duration) (*callEnv, *Client, *Client) {
+		e := setup(t)
+		a, legacy, b := e.connect(callerID, "a1"), e.connect(calleeID, utils.DefaultDeviceID), e.connect(calleeID, "b1")
+		e.send(a, calleeID, MessageTypeCallOffer, "c1", "")
+		drainTypes(b)
+		time.Sleep(wait)
+		e.send(legacy, callerID, MessageTypeCallReject, "c1", "")
+		return e, a, b
+	}
+	t.Run("旧版被叫到时限，另一台继续响", func(t *testing.T) {
+		e, a, b := legacyCallee(t, 120*time.Millisecond)
+		e.expect(a, "旧版到时限")
+		e.expect(b, "旧版到时限")
+		e.expectRecords("旧版到时限", 1, 0)
+		e.send(b, callerID, MessageTypeCallAnswer, "c1", "")
+		e.expect(a, "另一台接听", MessageTypeCallAnswer)
+	})
+	t.Run("旧版被叫手动拒接", func(t *testing.T) {
+		e, a, b := legacyCallee(t, 0)
+		e.expect(a, "拒接", MessageTypeCallReject)
+		e.expectElsewhere(b, callElsewhereRejected)
+	})
 }

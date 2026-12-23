@@ -155,22 +155,6 @@ func (m *Manager) SendMessageNotification(toUserID int64, fromUsername, messageP
 	return m.SendChatNotification(toUserID, 0, 0, fromUsername, messagePreview)
 }
 
-// SendCallNotification 发送来电推送通知
-// data 携带 type=call，前端收到后只重连 WebSocket，不跳转聊天页
-func (m *Manager) SendCallNotification(toUserID int64, callerUserID int64, callerName string) error {
-	if !m.enabled {
-		return nil
-	}
-
-	title, body := callNotificationText(callerName)
-	data := map[string]interface{}{
-		"type":         "call",
-		"from_user_id": callerUserID,
-	}
-
-	return m.SendToUser(toUserID, title, body, data)
-}
-
 // IncomingCall 一通正在响铃的来电
 type IncomingCall struct {
 	CalleeID, CallerID int64
@@ -250,6 +234,7 @@ func (m *Manager) SendCallPush(call IncomingCall) error {
 	if !rings {
 		plainBody = privateBody()
 	}
+	// type=call：前端收到后只重连 WebSocket，不跳转聊天页
 	data := map[string]interface{}{"type": "call", "from_user_id": call.CallerID}
 
 	return m.eachCallDevice(call.CalleeID, "来电", func(d *auth.Device) (bool, error) {

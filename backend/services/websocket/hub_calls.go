@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -23,16 +24,20 @@ import (
 // 锁：通话记录全部由 callRegistry.mu 保护，加锁顺序固定为 calls.mu → clientsMu（读）→ Client.mu，
 // 持有后两把锁时不能再取 calls.mu。发信令只是放进连接的发送通道，在 calls.mu 内完成：
 // 放到锁外的话，「已在其他设备接听」可能抢在补投的 offer 之前到达，那台设备会一直响。
-// 查库和推送必须在锁外做，回来后重新确认记录还在。
+// 查库和推送必须在锁外做，回来后重新确认记录还在。推送经 enqueuePush 放到后台，不耽误信令。
 
 const (
-	callRingTimeout   = 30 * time.Second // 响铃多久没人接算超时
+	callRingTimeout   = 45 * time.Second // 响铃多久没人接算超时。留出推送唤醒手机和冷启动的时间
+	legacyRingTimeout = 30 * time.Second // 旧版客户端自己的响铃时限
 	callResumeTimeout = 60 * time.Second // 通话中的设备断线后，等它重连多久
 	callMaxDuration   = 4 * time.Hour    // 已接听记录最多保留多久
 
 	// 主叫每分钟最多发起多少次，超过按忙线回。每次来电都会给被叫的全部手机发推送
 	callOffersPerCallee = 6
 	callOffersPerCaller = 20
+
+	// 同一被叫的推送按顺序发，前一条最多等这么久
+	callPushMaxWait = 10 * time.Second
 )
 
 // call_handled_elsewhere 的 metadata.reason
@@ -57,10 +62,13 @@ type callSession struct {
 	callID             string            // offer 的 metadata.call_id，旧版客户端可能没有
 	offer              *WebSocketMessage // 只在响铃期间保留
 
-	delivered   map[string]*Client // 已向它投递过 offer 的被叫设备，值是当时的连接
-	confirmed   map[string]bool    // 有过回应、确定收到了的被叫设备
-	declined    map[string]bool    // 自动回绝的被叫设备
-	lastDecline *WebSocketMessage  // 最后一条自动回绝
+	delivered   map[string]*Client   // 已向它投递过 offer 的被叫设备，值是当时的连接
+	deliveredAt map[string]time.Time // 第一次向它投递的时刻
+	declined    map[string]bool      // 自动回绝的被叫设备
+	lastDecline *WebSocketMessage    // 最后一条自动回绝
+
+	ringUntil time.Time                         // 响铃到期的时刻
+	pushed    atomic.Pointer[push.IncomingCall] // 已经发出的来电推送，没发过是 nil。不受 mu 保护
 
 	answeredBy string // 接听的那台
 
@@ -98,22 +106,57 @@ type callRegistry struct {
 	ringing  map[int64]*callSession      // 被叫 → 响铃中的来电，每个被叫最多一条
 	answered map[callPair][]*callSession // 已接听的通话。同一对账号可以用不同的设备同时有几通
 
+	pushTail map[int64]chan struct{} // 被叫 → 排在最后的那条推送，发完时关闭
+
 	offersPerCallee, offersPerCaller *ratelimit.Limiter
 
 	// 时限只在测试里改短
-	ringTimeout, resumeTimeout, maxDuration time.Duration
+	ringTimeout, legacyRingTimeout, resumeTimeout, maxDuration time.Duration
 }
 
 func newCallRegistry() *callRegistry {
 	return &callRegistry{
-		ringing:         make(map[int64]*callSession),
-		answered:        make(map[callPair][]*callSession),
-		offersPerCallee: ratelimit.New(callOffersPerCallee, time.Minute),
-		offersPerCaller: ratelimit.New(callOffersPerCaller, time.Minute),
-		ringTimeout:     callRingTimeout,
-		resumeTimeout:   callResumeTimeout,
-		maxDuration:     callMaxDuration,
+		ringing:           make(map[int64]*callSession),
+		answered:          make(map[callPair][]*callSession),
+		pushTail:          make(map[int64]chan struct{}),
+		offersPerCallee:   ratelimit.New(callOffersPerCallee, time.Minute),
+		offersPerCaller:   ratelimit.New(callOffersPerCaller, time.Minute),
+		ringTimeout:       callRingTimeout,
+		legacyRingTimeout: legacyRingTimeout,
+		resumeTimeout:     callResumeTimeout,
+		maxDuration:       callMaxDuration,
 	}
+}
+
+// enqueuePush 在后台执行 send，同一被叫的按入队顺序一条接一条：「结束」不能抢在「来电」前面到，
+// 重拨的新来电也要等旧的先结束，否则手机会把它当成响铃中的第二通忽略掉。调用方持有 mu，send 执行时不持有。
+func (r *callRegistry) enqueuePush(calleeID int64, send func()) {
+	previous := r.pushTail[calleeID]
+	done := make(chan struct{})
+	r.pushTail[calleeID] = done
+	utils.SafeGo("Hub.callPush", func() {
+		defer func() {
+			close(done)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.pushTail[calleeID] == done {
+				delete(r.pushTail, calleeID)
+			}
+		}()
+		if previous != nil {
+			select {
+			case <-previous:
+			case <-time.After(callPushMaxWait):
+			}
+		}
+		send()
+	})
+}
+
+func (r *callRegistry) isRinging(s *callSession) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ringing[s.calleeID] == s
 }
 
 // allowOffer 发起频率是否在上限内
@@ -196,7 +239,8 @@ func callMetadata(msg *WebSocketMessage, key string) string {
 	return strings.TrimSpace(v)
 }
 
-// phoneDeviceIDs 该用户能收到来电推送的手机的设备号，旧版行算 default-device。测试缝，用途同 isBlocked。
+// phoneDeviceIDs 该用户能收到来电推送的手机的设备号，旧版行算 default-device。
+// 没给通知权限的 iPhone 没有 push_token，只有 voip_token，也算。测试缝，用途同 isBlocked。
 var phoneDeviceIDs = func(userID int64) ([]string, error) {
 	devices, err := auth.GetUserDevices(userID)
 	if err != nil {
@@ -204,7 +248,10 @@ var phoneDeviceIDs = func(userID int64) ([]string, error) {
 	}
 	var ids []string
 	for _, d := range devices {
-		if d.PushToken == "" || (d.DeviceType != push.DeviceTypeIOS && d.DeviceType != push.DeviceTypeAndroid) {
+		if d.DeviceType != push.DeviceTypeIOS && d.DeviceType != push.DeviceTypeAndroid {
+			continue
+		}
+		if d.PushToken == "" && (d.DeviceType != push.DeviceTypeIOS || d.VoIPToken == "") {
 			continue
 		}
 		if d.InstallID == nil {
@@ -216,17 +263,47 @@ var phoneDeviceIDs = func(userID int64) ([]string, error) {
 	return ids, nil
 }
 
+// callPushEnabled 推送服务是否启用。测试缝，用途同 isBlocked。
+var callPushEnabled = func(h *Hub) bool { return h.pushManager != nil && h.pushManager.IsEnabled() }
+
+// describeCaller 来电推送要用的主叫名字，以及是不是被叫的好友。测试缝，用途同 isBlocked。
+var describeCaller = func(calleeID, callerID int64) (name string, isFriend bool) {
+	name, err := social.GetUsernameByID(callerID)
+	if err != nil || name == "" {
+		name = "新联系人"
+	}
+	return name, social.IsFriend(calleeID, callerID)
+}
+
 // sendCallPush 给被叫全部在用的手机推送来电，不看是否在线：连接在线不代表手机在前台。测试缝，用途同 isBlocked。
-var sendCallPush = func(h *Hub, calleeID, callerID int64) {
-	if h.pushManager == nil || !h.pushManager.IsEnabled() {
+var sendCallPush = func(h *Hub, call push.IncomingCall) {
+	if err := h.pushManager.SendCallPush(call); err != nil {
+		logs.Warn("[WebSocket Hub] 来电推送失败: from=%d, to=%d, error=%v", call.CallerID, call.CalleeID, err)
+	}
+}
+
+// pushIncoming 推送来电。轮到它发时已经不在响铃的不发：主叫连续快速重拨，只有最后一通会推。
+// 主叫看到的状态不因推送改变，要等真有设备回振铃。调用方持有 calls.mu。
+func (h *Hub) pushIncoming(s *callSession) {
+	if !callPushEnabled(h) {
 		return
 	}
-	utils.SafeGo("Hub.SendCallNotification", func() {
-		callerName, err := social.GetUsernameByID(callerID)
-		if err != nil || callerName == "" {
-			callerName = "新联系人"
+	r := h.calls
+	r.enqueuePush(s.calleeID, func() {
+		if !r.isRinging(s) {
+			return
 		}
-		h.pushManager.SendCallNotification(calleeID, callerID, callerName)
+		name, isFriend := describeCaller(s.calleeID, s.callerID)
+		// 查库期间可能已经挂断，再晚一步就会让手机白响
+		if !r.isRinging(s) {
+			return
+		}
+		call := push.IncomingCall{
+			CalleeID: s.calleeID, CallerID: s.callerID, CallerName: name,
+			CallID: s.callID, RingUntil: s.ringUntil, IsFriend: isFriend,
+		}
+		s.pushed.Store(&call)
+		sendCallPush(h, call)
 	})
 }
 
@@ -261,12 +338,10 @@ func (h *Hub) handleCallOffer(client *Client, msg *WebSocketMessage) {
 	// 回的内容与下面真的忙线相同，发起方分辨不出自己被屏蔽。发起太频繁也按忙线回。
 	if !h.calls.allowOffer(client.userID, msg.ToUserID) || isBlocked(msg.ToUserID, client.userID) || !h.startRinging(client, msg) {
 		client.Send(serverCallSignal(MessageTypeCallBusy, client.userID, callMetadata(msg, "call_id"), ""))
-		return
 	}
-	sendCallPush(h, msg.ToUserID, client.userID)
 }
 
-// startRinging 建响铃记录并投递 offer。被叫正在为另一个人响铃时返回 false。
+// startRinging 建响铃记录、投递 offer 并推送。被叫正在为另一个人响铃时返回 false。
 func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 	r := h.calls
 	r.mu.Lock()
@@ -279,12 +354,19 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 		callID:       callMetadata(msg, "call_id"),
 		offer:        msg,
 		delivered:    make(map[string]*Client),
-		confirmed:    make(map[string]bool),
+		deliveredAt:  make(map[string]time.Time),
 		declined:     make(map[string]bool),
+		ringUntil:    time.Now().Add(r.ringTimeout),
 	}
 	if old := r.ringing[s.calleeID]; old != nil {
 		if old.callerID != s.callerID {
 			return false
+		}
+		if old.callID != "" && old.callID == s.callID {
+			// 同一通重复发来：补投给在线的设备，不重新计时，也不再推送
+			old.callerDevice, old.offer = client.deviceID, msg
+			h.deliverToCallees(old, client)
+			return true
 		}
 		r.remove(old)
 		// 主叫没挂断就重拨（应用重启、换了一台设备）：旧记录一删就没人通知这些设备停止响铃了，
@@ -297,10 +379,20 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 	}
 
 	r.ringing[s.calleeID] = s
-	for _, c := range h.callClients(s.calleeID) {
-		s.deliverOffer(c)
-	}
 	s.timer = callTimer("Hub.expireRinging", r.ringTimeout, func() { h.expireRinging(s) })
+	h.deliverToCallees(s, client)
+	h.pushIncoming(s)
+	logs.Info("[WebSocket Hub] 来电响铃: from=%d, to=%d, delivered=%d", s.callerID, s.calleeID, len(s.delivered))
+	return true
+}
+
+// deliverToCallees 把 offer 投给被叫在线、没有回绝过的设备。调用方持有 calls.mu。
+func (h *Hub) deliverToCallees(s *callSession, caller *Client) {
+	for _, c := range h.callClients(s.calleeID) {
+		if !s.declined[c.deviceID] {
+			s.deliverOffer(c)
+		}
+	}
 
 	// 没有设备在线：告诉发起方正在响铃，等推送把手机唤醒。
 	// 带上标记，客户端才不会显示成对方已经在响；旧版客户端不认识，照旧显示
@@ -310,15 +402,16 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 			ringing.Metadata = map[string]interface{}{}
 		}
 		ringing.Metadata[callCalleeOffline] = 1
-		client.Send(ringing)
+		caller.Send(ringing)
 	}
-	logs.Info("[WebSocket Hub] 来电响铃: from=%d, to=%d, delivered=%d", s.callerID, s.calleeID, len(s.delivered))
-	return true
 }
 
 func (s *callSession) deliverOffer(c *Client) {
 	if c.Send(s.offer) {
 		s.delivered[c.deviceID] = c
+		if s.deliveredAt[c.deviceID].IsZero() {
+			s.deliveredAt[c.deviceID] = time.Now()
+		}
 	}
 }
 
@@ -362,14 +455,12 @@ func (h *Hub) routeFromRingingCallee(s *callSession, client *Client, msg *WebSoc
 	case MessageTypeCallICE:
 		h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 	case MessageTypeCallRinging:
-		s.confirmed[client.deviceID] = true
 		h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 	case MessageTypeCallAnswer:
 		h.answerCall(s, client, msg)
 	case MessageTypeCallBusy, MessageTypeCallReject, MessageTypeCallHangup:
-		s.confirmed[client.deviceID] = true
 		if msg.Type == MessageTypeCallBusy ||
-			(msg.Type == MessageTypeCallReject && callMetadata(msg, "reason") != "") {
+			(msg.Type == MessageTypeCallReject && (callMetadata(msg, "reason") != "" || h.legacyRingExpired(s, client.deviceID))) {
 			// 单台设备的自动回复，其他设备继续响
 			s.declined[client.deviceID] = true
 			s.lastDecline = msg
@@ -381,6 +472,13 @@ func (h *Hub) routeFromRingingCallee(s *callSession, client *Client, msg *WebSoc
 		h.calls.remove(s)
 	}
 	return false
+}
+
+// legacyRingExpired 旧版客户端响满自己的 30 秒也发不带原因的 call_reject，和手动拒接一样。
+// 到了它的时限就当成没人接：只算这一台不响了，其他设备继续响满服务器的时限。
+func (h *Hub) legacyRingExpired(s *callSession, deviceID string) bool {
+	at := s.deliveredAt[deviceID]
+	return deviceID == utils.DefaultDeviceID && !at.IsZero() && time.Since(at) >= h.calls.legacyRingTimeout
 }
 
 // answerCall 第一台接听的设备：记录移到已接听表，其他设备停止响铃
@@ -400,7 +498,7 @@ func (h *Hub) answerCall(s *callSession, client *Client, msg *WebSocketMessage) 
 
 	h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 	h.notifyHandledElsewhere(s, client.deviceID, callElsewhereAnswered)
-	s.offer, s.lastDecline, s.delivered, s.confirmed, s.declined = nil, nil, nil, nil, nil
+	s.offer, s.lastDecline, s.delivered, s.deliveredAt, s.declined = nil, nil, nil, nil, nil
 
 	// 响铃期间就断线的不会再有断线事件，在这里补上宽限
 	h.startGraceIfGone(s, s.callerID, s.callerDevice)
@@ -493,14 +591,15 @@ func (h *Hub) dropAnsweredCall(s *callSession) {
 	h.calls.remove(s)
 }
 
-// callDeviceConnected 支持通话的设备连上：补投还没回应过的来电；正在通话的取消断线宽限
+// callDeviceConnected 支持通话的设备连上：补投正在响铃、它没有回绝过的来电；正在通话的取消断线宽限。
+// 回过振铃的也要补投：进程可能在那之后被杀，又被推送唤醒成新进程。同一进程收到重复的，客户端按 call_id 去重
 func (h *Hub) callDeviceConnected(client *Client) {
 	r := h.calls
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	// 同一条连接已经投过的不重复投：offer 可能正好在它登记之后、走到这里之前到达
-	if s := r.ringing[client.userID]; s != nil && !s.confirmed[client.deviceID] && s.delivered[client.deviceID] != client {
+	if s := r.ringing[client.userID]; s != nil && !s.declined[client.deviceID] && s.delivered[client.deviceID] != client {
 		s.deliverOffer(client)
 	}
 	for _, calls := range r.answered {
