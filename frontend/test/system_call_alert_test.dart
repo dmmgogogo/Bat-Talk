@@ -43,6 +43,9 @@ void main() {
     }
     await alert.connected(id);
     await alert.startOutgoing(id, 8);
+    await alert.setMuted(true);
+    await alert.setBusy(false);
+    await alert.ackPending(id);
     expect([
       for (final c in calls) (c.method, '${c.arguments}')
     ], [
@@ -59,6 +62,9 @@ void main() {
         ('end', '{callId: $id, reason: $r}'),
       ('connected', id),
       ('startOutgoing', '{callId: $id, toUserId: 8}'),
+      ('setMuted', 'true'),
+      ('setBusy', 'false'),
+      ('ackPending', id),
     ]);
     expect((calls[1].arguments as Map).keys.single, isA<String>());
   });
@@ -78,6 +84,8 @@ void main() {
     expect(
         ((await native('onAudioActive', true)).single as SystemCallAudioActive)
             .active,
+        isTrue);
+    expect(((await native('onSetMuted', true)).single as SystemCallSetMuted).muted,
         isTrue);
     for (final (args, token) in [('abc', 'abc'), ('', ''), (null, '')]) {
       expect(
@@ -102,7 +110,7 @@ void main() {
     }
   });
 
-  test('takePending：解析来电和操作，坏的一项不影响其他', () async {
+  test('takePending：iOS 的列表格式，解析来电和操作，坏的一项不影响其他', () async {
     reply = {
       'incoming': [
         {'callId': id, 'fromUserId': 7, 'expMs': 5},
@@ -123,7 +131,7 @@ void main() {
     expect((await alert.takePending()).isEmpty, isTrue);
   });
 
-  test('takePending：iOS 的单通格式', () async {
+  test('takePending：安卓的单通格式', () async {
     for (final (action, type) in [
       (null, null),
       ('answer', SystemCallAnswer),
@@ -139,6 +147,20 @@ void main() {
       expect(pending.incoming.single.fromUserId, 7);
       expect(pending.actions.map((e) => e.runtimeType), [if (type != null) type]);
     }
+  });
+
+  test('系统有没有在响、接没接受拨出：明确为假、出错、没实现都算没有', () async {
+    for (final (answer, want) in [(true, true), (null, true), (false, false)]) {
+      reply = answer;
+      expect(await alert.show(id, 7, 1), want);
+      expect(await alert.startOutgoing(id, 7), want);
+    }
+    messenger.setMockMethodCallHandler(
+        channel, (_) async => throw PlatformException(code: 'x'));
+    expect(await alert.show(id, 7, 1), isFalse);
+    messenger.setMockMethodCallHandler(channel, null);
+    expect(await alert.show(id, 7, 1), isFalse);
+    expect(await alert.startOutgoing(id, 7), isFalse);
   });
 
   test('能力和 token', () async {

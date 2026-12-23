@@ -12,15 +12,18 @@ import '../utils/debug_log_buffer.dart';
 ///
 /// 两端原生照这里的格式实现：
 /// - 只有一个参数的方法直接传值：`setReady(bool)`、`setFriendNames(Map)`、`connected(String)`、
-///   `onDecline(String)`、`onAudioActive(bool)`、`onVoipToken(String)`；
+///   `setMuted(bool)`、`setBusy(bool)`、`ackPending(String)`、
+///   `onDecline(String)`、`onAudioActive(bool)`、`onSetMuted(bool)`、`onVoipToken(String)`；
 ///   多个参数的传 Map，键就是参数名：`{callId, fromUserId, expMs}`、`{callId, reason}` 等。
 /// - `setFriendNames` 的键是用户号的十进制字符串，值是名字。
 /// - `expMs` 是本机时钟的 Unix 毫秒。
 /// - `capabilities` 返回 `{system: bool, reason: String?}`。
 /// - `takePending` 没有时返回 null。两端的格式不同，都认：
-///   iOS 是一通来电 `{callId, fromUserId, expMs, action?}`；
-///   安卓是 `{incoming: [{callId, fromUserId, expMs}], actions: [{type, callId, fromUserId}]}`。
-///   `action`、`type` 是 `answer` 或 `decline`。还在响的每次都会返回，收的一方要能重复处理。
+///   安卓是单独一通 `{callId, fromUserId, expMs, action?}`；
+///   iOS 是 `{incoming: [{callId, fromUserId, expMs}], actions: [{type, callId, fromUserId}]}`。
+///   `action`、`type` 是 `answer` 或 `decline`。读取不算交付，到期前每次都会返回，
+///   收的一方要能重复处理，处理完调 `ackPending(callId)`。
+/// - `show` 返回系统是不是真的在响，为 false 时改由应用内响铃。
 abstract class SystemCallAlert {
   static final SystemCallAlert _instance = _supported
       ? ChannelSystemCallAlert()
@@ -40,11 +43,27 @@ abstract class SystemCallAlert {
   Future<SystemCallCapabilities> capabilities();
   Future<void> setReady(bool ready);
   Future<void> setFriendNames(Map<int, String> names);
-  Future<void> show(String callId, int fromUserId, int expMs);
+
+  /// 返回系统是不是真的在响。为假时要改由应用内响铃。
+  Future<bool> show(String callId, int fromUserId, int expMs);
   Future<void> end(String callId, SystemCallEndReason reason);
+
+  /// 每一通电话接通时都要调，包括应用内接听的和旧格式通话号的：
+  /// iOS 据此决定音频由系统还是由 WebRTC 激活，漏了会没有声音。
   Future<void> connected(String callId);
-  Future<void> startOutgoing(String callId, int toUserId);
+
+  /// 返回是否交给了系统。为假时音频照旧由应用自己管理。
+  Future<bool> startOutgoing(String callId, int toUserId);
+
+  /// 应用内现在是否静音。收到 [SystemCallSetMuted] 后即使没变也要调。
+  Future<void> setMuted(bool muted);
+
+  /// 正在呼出、接听或通话：这期间的来电推送不响铃。
+  Future<void> setBusy(bool busy);
   Future<PendingSystemCalls> takePending();
+
+  /// 用户在系统界面上的操作已经处理完，[takePending] 不必再返回。
+  Future<void> ackPending(String callId);
 
   /// iOS 的 PushKit token，没有返回空串。
   Future<String> voipToken();
@@ -97,6 +116,12 @@ class SystemCallAudioActive extends SystemCallEvent {
   const SystemCallAudioActive(this.active);
 }
 
+/// 用户在系统界面上按了静音。
+class SystemCallSetMuted extends SystemCallEvent {
+  final bool muted;
+  const SystemCallSetMuted(this.muted);
+}
+
 /// token 失效时为空串。
 class SystemCallVoipToken extends SystemCallEvent {
   final String token;
@@ -133,13 +158,19 @@ class NoSystemCallAlert implements SystemCallAlert {
   @override
   Future<void> setFriendNames(Map<int, String> names) async {}
   @override
-  Future<void> show(String callId, int fromUserId, int expMs) async {}
+  Future<bool> show(String callId, int fromUserId, int expMs) async => false;
   @override
   Future<void> end(String callId, SystemCallEndReason reason) async {}
   @override
   Future<void> connected(String callId) async {}
   @override
-  Future<void> startOutgoing(String callId, int toUserId) async {}
+  Future<bool> startOutgoing(String callId, int toUserId) async => false;
+  @override
+  Future<void> setMuted(bool muted) async {}
+  @override
+  Future<void> setBusy(bool busy) async {}
+  @override
+  Future<void> ackPending(String callId) async {}
   @override
   Future<PendingSystemCalls> takePending() async => const PendingSystemCalls();
   @override
@@ -188,8 +219,8 @@ class ChannelSystemCallAlert implements SystemCallAlert {
       'setFriendNames', {for (final e in names.entries) '${e.key}': e.value});
 
   @override
-  Future<void> show(String callId, int fromUserId, int expMs) => _invoke('show',
-      {'callId': callId, 'fromUserId': fromUserId, 'expMs': expMs});
+  Future<bool> show(String callId, int fromUserId, int expMs) => _accepted(
+      'show', {'callId': callId, 'fromUserId': fromUserId, 'expMs': expMs});
 
   @override
   Future<void> end(String callId, SystemCallEndReason reason) =>
@@ -199,8 +230,17 @@ class ChannelSystemCallAlert implements SystemCallAlert {
   Future<void> connected(String callId) => _invoke('connected', callId);
 
   @override
-  Future<void> startOutgoing(String callId, int toUserId) =>
-      _invoke('startOutgoing', {'callId': callId, 'toUserId': toUserId});
+  Future<bool> startOutgoing(String callId, int toUserId) =>
+      _accepted('startOutgoing', {'callId': callId, 'toUserId': toUserId});
+
+  @override
+  Future<void> setMuted(bool muted) => _invoke('setMuted', muted);
+
+  @override
+  Future<void> setBusy(bool busy) => _invoke('setBusy', busy);
+
+  @override
+  Future<void> ackPending(String callId) => _invoke('ackPending', callId);
 
   @override
   Future<PendingSystemCalls> takePending() async {
@@ -239,16 +279,25 @@ class ChannelSystemCallAlert implements SystemCallAlert {
     return token is String ? token.trim() : '';
   }
 
-  Future<Object?> _invoke(String method, [Object? arguments]) async {
+  static const Object _failed = Object();
+
+  /// 出错、超时、没有实现都算没有接受。旧的原生没有返回值，算接受。
+  Future<bool> _accepted(String method, Object arguments) async {
+    final result = await _invoke(method, arguments, _failed);
+    return result != false && result != _failed;
+  }
+
+  Future<Object?> _invoke(String method,
+      [Object? arguments, Object? onError]) async {
     try {
       return await _channel
           .invokeMethod<Object?>(method, arguments)
           .timeout(_timeout);
     } on MissingPluginException {
-      return null;
+      return onError;
     } catch (e) {
       _logger.w('[CallAlert] $method 失败: $e');
-      return null;
+      return onError;
     }
   }
 
@@ -258,6 +307,8 @@ class ChannelSystemCallAlert implements SystemCallAlert {
     switch (method) {
       case 'onAudioActive':
         return args is bool ? SystemCallAudioActive(args) : null;
+      case 'onSetMuted':
+        return args is bool ? SystemCallSetMuted(args) : null;
       case 'onVoipToken':
         return SystemCallVoipToken(args is String ? args.trim() : '');
     }
