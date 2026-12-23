@@ -702,7 +702,7 @@ class _AuthCheckState extends State<AuthCheck> {
   @override
   Widget build(BuildContext context) {
     if (_isInitializing) {
-      return const _BootSplashScreen();
+      return const BootSplashScreen();
     }
 
     final box = Hive.box(AppConfig.userBox);
@@ -720,14 +720,15 @@ class _AuthCheckState extends State<AuthCheck> {
   }
 }
 
-class _BootSplashScreen extends StatefulWidget {
-  const _BootSplashScreen();
+@visibleForTesting
+class BootSplashScreen extends StatefulWidget {
+  const BootSplashScreen({super.key});
 
   @override
-  State<_BootSplashScreen> createState() => _BootSplashScreenState();
+  State<BootSplashScreen> createState() => _BootSplashScreenState();
 }
 
-class _BootSplashScreenState extends State<_BootSplashScreen>
+class _BootSplashScreenState extends State<BootSplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _logoOpacity;
@@ -796,25 +797,11 @@ class _BootSplashScreenState extends State<_BootSplashScreen>
                     opacity: _logoOpacity,
                     child: Transform.scale(
                       scale: _logoScale.value,
-                      child: Container(
-                        width: 140,
-                        height: 140,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.28),
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF00C8FF).withValues(alpha: 0.22),
-                              blurRadius: 38,
-                              spreadRadius: 8,
-                            ),
-                          ],
-                        ),
-                        padding: const EdgeInsets.all(16),
-                        child: Image.asset(
-                          'assets/icon/app_icon.png',
-                          fit: BoxFit.contain,
-                        ),
+                      // 图是黑底的，和背景一样黑；周围不要加光晕，会把方形的边透出来
+                      child: Image.asset(
+                        'assets/icon/app_icon.png',
+                        width: 108,
+                        height: 108,
                       ),
                     ),
                   ),
