@@ -62,6 +62,9 @@ type Claims struct {
 	DeviceVersion int `json:"dv,omitempty"`
 	// State 为 TokenStatePending 表示待授权，用 IsPending() 判断。
 	State int `json:"st,omitempty"`
+	// MustChangePassword 用一次性密码登录签发的，改密码之前只能调用少数接口。
+	// 写在 token 里就够：重置密码和改密码都会让 token_version 加一，标记不会过时。
+	MustChangePassword bool `json:"mc,omitempty"`
 	// Type 是 tokenTypeAccess 或 tokenTypeRefresh。2026-12 之前签发的没有这个字段，用 IsRefresh() 判断。
 	Type string `json:"typ,omitempty"`
 	jwt.RegisteredClaims
@@ -99,6 +102,8 @@ type TokenParams struct {
 	TokenVersion  int // users.token_version
 	DeviceVersion int // devices.session_version，default-device 会被忽略
 	State         int // 0 正式，TokenStatePending 待授权
+	// MustChangePassword 账号当前是一次性密码（users.must_change_password）
+	MustChangePassword bool
 }
 
 // GenerateToken 生成 JWT token
@@ -125,7 +130,10 @@ func signToken(p TokenParams, tokenType string, ttl time.Duration) (string, erro
 		TokenVersion:  p.TokenVersion,
 		DeviceVersion: p.DeviceVersion,
 		State:         p.State,
-		Type:          tokenType,
+
+		MustChangePassword: p.MustChangePassword,
+
+		Type: tokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			IssuedAt:  jwt.NewNumericDate(now),
