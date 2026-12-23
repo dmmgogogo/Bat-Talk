@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/conversation_model.dart';
@@ -10,7 +11,9 @@ import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/auth_provider.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
+import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/providers/user_provider.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/safety_number.dart';
 import 'package:bat_talk/services/friend_service.dart';
@@ -20,6 +23,7 @@ import 'package:bat_talk/services/e2ee/identity_key_record.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
@@ -40,6 +44,7 @@ import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -142,6 +147,21 @@ class _Sink implements WebSocketSink {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+const _shot = ValueKey('shot');
+
+class _Me extends UserProfileNotifier {
+  _Me() {
+    state = AsyncValue.data(UserProfile(
+        userId: 1,
+        username: 'chenyu',
+        nickname: '陈雨',
+        avatarUrl: '',
+        phoneNumber: '',
+        createdAt: 0,
+        lastLoginAt: 0));
+  }
+}
+
 void main() {
   const bobId = 900, convId = 55;
   final signal = SignalProtocolService();
@@ -189,9 +209,12 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester, Widget screen,
-      {ThemeData? theme, List<Override> overrides = const []}) async {
+      {ThemeData? theme,
+      List<Override> overrides = const [],
+      Size size = const Size(400, 1400),
+      bool settled = true}) async {
     mockPlugins();
-    tester.view.physicalSize = const Size(400, 1400);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -199,12 +222,21 @@ void main() {
       overrides: [
         userIdProvider.overrideWithValue(uid),
         friendServiceProvider.overrideWithValue(_NoFriends()),
+        userProfileProvider.overrideWith((ref) => _Me()),
         ...overrides,
       ],
-      child: MaterialApp(
-          theme: theme ?? AppSkin.classicBlueTheme(), home: screen),
+      child: RepaintBoundary(
+        key: _shot,
+        child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: theme ?? AppSkin.classicBlueTheme(),
+            home: Consumer(builder: (_, ref, __) {
+              ref.watch(userProfileProvider); // 首页一直开着它
+              return screen;
+            })),
+      ),
     ));
-    await settle(tester);
+    if (settled) await settle(tester);
   }
 
   Future<void> close(WidgetTester tester) async {
@@ -238,6 +270,7 @@ void main() {
     expect(find.byType(QrImageView), findsNothing);
     expect(find.text(t.t('safety_confirm_change')), findsNothing);
     expect(find.text(t.t('safety_mark_verified')), findsNothing);
+    expect(find.text(t.t('safety_digits_match')), findsNothing);
     expect(find.text(t.t('safety_scan')), findsNothing);
   }
 
@@ -256,7 +289,7 @@ void main() {
       expectDigits(bob);
       expect(find.byType(QrImageView), findsOneWidget);
       expect(find.text(t.t('contact_unverified')), findsOneWidget);
-      await tester.tap(find.text(t.t('safety_mark_verified')));
+      await tester.tap(find.text(t.t('safety_digits_match')));
       await settle(tester);
       expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
       await tester.tap(confirm);
@@ -283,6 +316,7 @@ void main() {
       expect(find.text(l.t('contact_key_changed_chip')), findsOneWidget);
       expect(find.text(l.t('contact_verified')), findsNothing);
       expect(find.text(l.t('safety_mark_verified')), findsNothing);
+      expect(find.text(l.t('safety_digits_match')), findsNothing);
       expect(find.byType(QrImageView), findsNothing);
       expect(tester.takeException(), isNull);
     }
@@ -399,7 +433,7 @@ void main() {
   testWidgets('询问弹窗开着时公钥变了又换回来：点确认也不生效', (tester) async {
     await prepare(tester);
     await show(tester, security);
-    await tester.tap(find.text(t.t('safety_mark_verified')));
+    await tester.tap(find.text(t.t('safety_digits_match')));
     await settle(tester);
     await changeKey(tester, mallory);
     server.current[bobId] = bob.key.base64;
@@ -496,6 +530,7 @@ void main() {
         'contact_verified',
         'safety_verified_body',
         'safety_mark_verified',
+        'safety_digits_match',
         'safety_mark_done',
         'safety_scan_match',
         'group_pending_hint_member',
@@ -1138,4 +1173,341 @@ void main() {
     expect(find.text(t.t('msg_unconfirmed_label')), findsNothing);
     await close(tester);
   });
+
+  group('安全码页布局', () {
+    void useMac(bool mac) {
+      DesktopLayout.debugOverride = mac;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+    }
+
+    double extent(WidgetTester tester) => tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .maxScrollExtent;
+
+    Finder qr() => find.byType(QrImageView);
+    Finder digit() => find.textContaining(RegExp(r'^\d{5}$')).first;
+
+    // 窗口本身，以及去掉左栏后的右栏
+    for (final size in const [
+      Size(1298, 779),
+      Size(1000, 667),
+      Size(966, 779),
+      Size(668, 667),
+    ]) {
+      testWidgets('Mac ${size.width}×${size.height}：左二维码右数字，三种语言都不用滚动',
+          (tester) async {
+        useMac(true);
+        // 测试字体的字母是整格宽，会多折行；用打包的等宽字体，仍比系统字体宽
+        await tester.runAsync(() => (FontLoader('IBM Plex Mono')
+              ..addFont(File('assets/fonts/IBMPlexMono-Regular.ttf')
+                  .readAsBytes()
+                  .then((b) => ByteData.sublistView(b))))
+            .load());
+        final base = AppSkin.classicBlueTheme();
+        final theme = base.copyWith(
+            textTheme: base.textTheme.apply(fontFamily: 'IBM Plex Mono'));
+        await prepare(tester);
+        await tester.runAsync(() => contacts.refresh(bobId));
+        for (final verified in [false, true]) {
+          if (verified) {
+            unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
+            await settle(tester);
+          }
+          for (final lang in AppLanguage.values) {
+            await tester.runAsync(() => settings.put('app_language', lang.code));
+            await show(tester, security, size: size, theme: theme);
+            expect(tester.takeException(), isNull);
+            expect(extent(tester), 0, reason: '$lang');
+            expect(tester.getRect(qr()).right,
+                lessThan(tester.getRect(digit()).left));
+            final button = find.text(
+                AppText(lang).t(verified ? 'safety_scan' : 'safety_digits_match'));
+            expect(tester.getRect(button).bottom, lessThan(size.height));
+          }
+        }
+        await close(tester);
+      });
+    }
+
+    testWidgets('手机：上下排列；三种语言、超长名字、两倍字号都不溢出，能滚到按钮', (tester) async {
+      useMac(false);
+      await prepare(tester);
+      await tester.runAsync(() => contacts.refresh(bobId));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      for (final lang in AppLanguage.values) {
+        await tester.runAsync(() => settings.put('app_language', lang.code));
+        await show(
+            tester,
+            ContactSecurityScreen(
+                contactId: bobId, contactName: 'Bartholomew' * 12),
+            size: const Size(375, 667));
+        expect(tester.takeException(), isNull);
+        expect(tester.getRect(qr()).bottom,
+            lessThan(tester.getRect(digit()).top));
+        await tester
+            .ensureVisible(find.text(AppText(lang).t('safety_digits_match')));
+        expect(tester.takeException(), isNull);
+      }
+      await close(tester);
+    });
+
+    testWidgets('没核对过时，除了标记按钮哪里都不出现「已验证」和对勾', (tester) async {
+      await prepare(tester);
+      for (final lang in AppLanguage.values) {
+        await tester.runAsync(() => settings.put('app_language', lang.code));
+        final l = AppText(lang);
+        await show(tester, security);
+        expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+        expect(find.text(l.t('contact_unverified')), findsOneWidget);
+        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        final word = l.t('contact_verified').toLowerCase();
+        final hits = [
+          for (final e in find.byType(Text).evaluate())
+            if (((e.widget as Text).data ?? '').toLowerCase().contains(word) &&
+                (e.widget as Text).data != l.t('contact_unverified'))
+              (e.widget as Text).data
+        ];
+        expect(hits, [l.t('safety_digits_match')], reason: '$lang');
+      }
+      await close(tester);
+    });
+
+    testWidgets('取消确认不会标记；验证后显示对勾，没有标记按钮', (tester) async {
+      await prepare(tester);
+      await show(tester, security);
+      await tester.tap(find.text(t.t('safety_digits_match')));
+      await settle(tester);
+      await tester.tap(find.text(t.t('cancel')));
+      await settle(tester);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
+      await settle(tester);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      expect(find.text(t.t('safety_digits_match')), findsNothing);
+      expect(find.text(t.t('safety_scan')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('变更、记录损坏、没有密钥、只读：不画锁和对勾', (tester) async {
+      void expectNoLock() {
+        expect(find.byIcon(Icons.lock_rounded), findsNothing);
+        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        expect(qr(), findsNothing);
+        expect(find.text(t.t('safety_digits_match')), findsNothing);
+      }
+
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await contacts.markVerified(bobId, verifiedKey: bob.key);
+      });
+      await changeKey(tester, mallory);
+      await show(tester, security);
+      expect(find.text(t.t('contact_key_changed_chip')), findsOneWidget);
+      expect(
+          find.text(
+              t.t('safety_changed_body').replaceAll('{name}', 'Bob')),
+          findsOneWidget);
+      expectNoLock();
+      unawaited(keys.put(recordKey(uid, bobId), 'broken'));
+      await show(tester, security);
+      expect(find.text(t.t('contact_key_unreadable_chip')), findsOneWidget);
+      expect(find.text(t.t('safety_rebuild')), findsOneWidget);
+      expectNoLock();
+      await close(tester);
+
+      await prepare(tester);
+      server.offline = true;
+      await show(tester, security);
+      expect(find.text(t.t('safety_unknown_body')), findsOneWidget);
+      expect(find.text(t.t('retry')), findsOneWidget);
+      expectNoLock();
+      await close(tester);
+
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await contacts.markVerified(bobId, verifiedKey: bob.key);
+        await makeReadOnly(uid);
+      });
+      await show(tester, security);
+      expect(find.text(t.t('contact_verified')), findsNothing);
+      expectNoLock();
+      await close(tester);
+    });
+
+    testWidgets('读屏一组一组念，每组逐位念', (tester) async {
+      final handle = tester.ensureSemantics();
+      await prepare(tester);
+      await show(tester, security);
+      expect(find.bySemanticsLabel(RegExp(r'^\d( \d){4}$')), findsNWidgets(12));
+      handle.dispose();
+      await close(tester);
+    });
+
+    testWidgets('减弱动态效果时连线直接到位', (tester) async {
+      await prepare(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await show(tester, security);
+      expect(
+          tester
+              .widget<TweenAnimationBuilder<double>>(
+                  find.byType(TweenAnimationBuilder<double>).first)
+              .duration,
+          Duration.zero);
+      await close(tester);
+    });
+  });
+
+  // SAFETY_SHOTS 是输出目录，SAFETY_FONTS 是放真实字体的目录，都给了才跑
+  final shots = Platform.environment['SAFETY_SHOTS'];
+  final fonts = Platform.environment['SAFETY_FONTS'];
+  testWidgets('安全码页截图', (tester) async {
+    await tester.runAsync(() async {
+      Future<void> font(String family, List<String> files) async {
+        final loader = FontLoader(family);
+        for (final f in files) {
+          loader.addFont(
+              File(f).readAsBytes().then((b) => ByteData.sublistView(b)));
+        }
+        await loader.load();
+      }
+
+      for (final f in ['SF', 'PF']) {
+        await font(f, [for (final w in [400, 500, 600]) '$fonts/$f$w.ttf']);
+      }
+      await font('IBM Plex Mono', [
+        for (final w in ['Regular', 'Medium']) 'assets/fonts/IBMPlexMono-$w.ttf'
+      ]);
+      await font('MaterialIcons', [
+        '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf'
+      ]);
+    });
+    addTearDown(() => DesktopLayout.debugOverride = null);
+    final sizes = {
+      'mac1298': const Size(1298, 779),
+      'mac1000': const Size(1000, 667),
+      'phone390': const Size(390, 844),
+      'phone375': const Size(375, 667),
+    };
+    Future<void> refresh() => contacts.refresh(bobId);
+    Future<void> verify() async {
+      await refresh();
+      await contacts.markVerified(bobId, verifiedKey: bob.key);
+    }
+
+    final states = <String, Future<void> Function()>{
+      '未验证': refresh,
+      '未验证en': refresh,
+      '未验证ja': refresh,
+      '加载中': refresh,
+      '已验证': verify,
+      '曾变更': () async {
+        await verify();
+        server.current[bobId] = mallory.key.base64;
+        await contacts.refresh(bobId).then((_) {}, onError: (_) {});
+        server.current[bobId] = bob.key.base64;
+        await contacts.refresh(bobId);
+      },
+      '变更': () async {
+        await verify();
+        server.current[bobId] = mallory.key.base64;
+        await contacts.refresh(bobId).then((_) {}, onError: (_) {});
+      },
+      '两台设备不同': () async {
+        await refresh();
+        await contacts.mergeRemoteRecords(
+            {bobId: SyncedIdentityRecord(current: mallory.key)},
+            asUserId: uid);
+      },
+      '离线': () async {
+        await refresh();
+        server.offline = true;
+      },
+      '没有密钥': () async => server.offline = true,
+      '记录损坏': () async {
+        await refresh();
+        await keys.put(recordKey(uid, bobId), 'broken');
+      },
+      '只读': () async {
+        await refresh();
+        await makeReadOnly(uid);
+      },
+      '查看期间变了': refresh,
+    };
+    for (final (skin, base) in [
+      ('日', AppSkin.classicBlueTheme()),
+      ('夜', AppSkin.classicNightTheme()),
+    ]) {
+      final theme = base.copyWith(
+          textTheme: base.textTheme
+              .apply(fontFamily: 'SF', fontFamilyFallback: ['PF']),
+          primaryTextTheme: base.primaryTextTheme
+              .apply(fontFamily: 'SF', fontFamilyFallback: ['PF']));
+      for (final MapEntry(key: device, value: size) in sizes.entries) {
+        final mac = device.startsWith('mac');
+        DesktopLayout.debugOverride = mac;
+        tester.view.padding = mac
+            ? FakeViewPadding.zero
+            : FakeViewPadding(
+                top: size.height > 700 ? 47 : 20,
+                bottom: size.height > 700 ? 34 : 0);
+        for (final MapEntry(key: state, value: setUp) in states.entries) {
+          // 其余状态只在最紧的两个尺寸拍
+          if (!{'未验证', '已验证'}.contains(state) &&
+              !{'mac1000', 'phone390'}.contains(device)) {
+            continue;
+          }
+          await prepare(tester);
+          await tester.runAsync(setUp);
+          for (final lang in ['en', 'ja']) {
+            if (state.endsWith(lang)) {
+              await tester.runAsync(() => settings.put('app_language', lang));
+            }
+          }
+          const page =
+              ContactSecurityScreen(contactId: bobId, contactName: '林小满');
+          await show(
+              tester,
+              mac
+                  ? const Row(children: [
+                      SizedBox(width: 332),
+                      Expanded(
+                          child: DesktopPaneScope(isWide: true, child: page)),
+                    ])
+                  : page,
+              theme: theme,
+              size: size,
+              settled: state != '加载中');
+          if (state == '查看期间变了') await changeKey(tester, mallory);
+          expect(tester.takeException(), isNull);
+          await tester.runAsync(() async {
+            final image = await tester
+                .renderObject<RenderRepaintBoundary>(find.byKey(_shot))
+                .toImage(pixelRatio: 2);
+            final png = await image.toByteData(format: ui.ImageByteFormat.png);
+            await File('$shots/$skin-$device-$state.png')
+                .writeAsBytes(png!.buffer.asUint8List());
+          });
+          final scroll = find.byType(Scrollable);
+          final extent = scroll.evaluate().isEmpty
+              ? null
+              : tester
+                  .state<ScrollableState>(scroll.first)
+                  .position
+                  .maxScrollExtent;
+          debugPrint('$skin $device $state 可滚动 $extent');
+          if (mac) expect(extent, 0, reason: state);
+          await close(tester);
+        }
+      }
+    }
+  },
+      skip: shots == null || fonts == null,
+      timeout: const Timeout(Duration(minutes: 10)));
 }
