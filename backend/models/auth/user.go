@@ -333,10 +333,38 @@ func CreateLegacyUserWithoutPassword(phoneNumber, username string) (*User, error
 // oldHash 是调用方刚读到（并校验过旧密码）的 hash，空串表示账号没有密码。库里已经不是它就不写，
 // 返回 ErrPasswordChanged：否则两个人同时给无密码账号设密码，后写的会盖掉先写的。
 //
+// keepDeviceID 是发起请求的设备号，它的会话会续上；其他设备都被踢下线，同一事务里清掉它们的推送凭据，
+// 否则被踢下线的手机还会收到推送，来电会全屏响铃。
+//
 // 返回 ErrTokenVersionCacheNotInvalidated 时密码已经改成功，只是缓存没删掉，
 // 调用方不要当作失败回滚，见该错误的注释。
-func SetUserPassword(userID int64, oldHash, passwordHash string) (int, error) {
-	o := orm.NewOrm()
+func SetUserPassword(userID int64, oldHash, passwordHash, keepDeviceID string) (int, error) {
+	var newTV int
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error {
+		var err error
+		if newTV, err = updatePassword(tx, userID, oldHash, passwordHash); err != nil {
+			return err
+		}
+		return ClearOtherDevicesPush(tx, userID, keepDeviceID)
+	})
+	if err == orm.ErrNoRows {
+		return 0, ErrPasswordChanged
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	// 顺序不能反：必须"先提交自增、再删缓存"。
+	// 若先删缓存再提交，两步之间的请求会把旧 token_version 重新写回缓存，
+	// 旧 token 将在整个缓存 TTL 内继续有效。
+	if err := InvalidateUserTokenVersionCache(userID); err != nil {
+		return newTV, ErrTokenVersionCacheNotInvalidated
+	}
+	return newTV, nil
+}
+
+// updatePassword 写入新密码并自增 token_version，返回自增后的值
+func updatePassword(o orm.TxOrmer, userID int64, oldHash, passwordHash string) (int, error) {
 	now := time.Now()
 
 	// token_version 用 SQL 自增，避免"读-改-写"在并发下丢更新；
@@ -372,15 +400,7 @@ func SetUserPassword(userID int64, oldHash, passwordHash string) (int, error) {
 		}
 		newTV64 = int64(fallbackTV)
 	}
-	newTV := int(newTV64)
-
-	// 顺序不能反：必须"先 UPDATE 自增、再删缓存"。
-	// 若先删缓存再 UPDATE，两步之间的请求会把旧 token_version 重新写回缓存，
-	// 旧 token 将在整个缓存 TTL 内继续有效。
-	if err := InvalidateUserTokenVersionCache(userID); err != nil {
-		return newTV, ErrTokenVersionCacheNotInvalidated
-	}
-	return newTV, nil
+	return int(newTV64), nil
 }
 
 // IsDuplicatePhoneError 是否为手机号唯一约束冲突
@@ -425,8 +445,18 @@ func UpdateUser(user *User, fields ...string) error {
 
 // SoftDeleteUser 软删除用户（匿名化个人数据，停用账号）
 func SoftDeleteUser(userID int64) error {
-	o := orm.NewOrm()
+	if err := withUserRowLock(userID, func(tx orm.TxOrmer, _ int) error { return softDeleteUser(tx, userID) }); err != nil {
+		return err
+	}
+	// 必须在提交之后删缓存（顺序同 SetUserPassword），否则旧 token 还能在一个缓存 TTL 内通过校验。
+	// 删除失败只告警不失败：账号已经注销了，回滚不了，最坏是旧 token 多有效一个 TTL（60 秒）。
+	if err := InvalidateUserTokenVersionCache(userID); err != nil {
+		logs.Warn("[SoftDeleteUser] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d error=%v", userID, err)
+	}
+	return nil
+}
 
+func softDeleteUser(o orm.TxOrmer, userID int64) error {
 	user := &User{ID: userID}
 	err := o.Read(user)
 	if err != nil {
@@ -459,18 +489,11 @@ func SoftDeleteUser(userID int64) error {
 		return err
 	}
 
-	// 必须在 UPDATE 之后删缓存（顺序同 SetUserPassword），否则旧 token 还能在一个缓存 TTL 内通过校验。
-	// 删除失败只告警不失败：账号已经注销了，回滚不了，最坏是旧 token 多有效一个 TTL（60 秒）。
-	if err := InvalidateUserTokenVersionCache(userID); err != nil {
-		logs.Warn("[SoftDeleteUser] token_version 缓存未失效，旧 token 短时间内仍可能有效: userID=%d error=%v", userID, err)
-	}
-
-	// 停用所有设备
-	_, _ = o.QueryTable(new(Device).TableName()).
+	// 停用所有设备。不能忽略失败：留下的推送凭据会让已注销的账号继续响铃
+	_, err = o.QueryTable(new(Device).TableName()).
 		Filter("user_id", userID).
 		Update(deactivateDeviceParams(now))
-
-	return nil
+	return err
 }
 
 // AddSupportByTransaction 累加赞助金额（按 transaction_id 幂等）

@@ -799,7 +799,7 @@ func (c *AuthController) SetPassword() {
 		return
 	}
 
-	newTV, err := auth.SetUserPassword(userID, user.PasswordHash, newHash)
+	newTV, err := auth.SetUserPassword(userID, user.PasswordHash, newHash, claims.DeviceID)
 	if err != nil {
 		if errors.Is(err, auth.ErrTokenVersionCacheNotInvalidated) {
 			// 密码与 token_version 已落库，仅缓存没删掉：旧 token 的作废会延迟最多一个缓存 TTL。

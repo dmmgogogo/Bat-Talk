@@ -13,6 +13,28 @@ func clearPushTokenParams(now time.Time) orm.Params {
 	return orm.Params{"push_token": "", "voip_token": "", "call_push": 0, "updated_at": now}
 }
 
+// ClearOtherDevicesPush 清掉该用户除 keepDeviceID 以外所有设备的推送凭据，在让其他设备登录失效的同一事务里调用。
+// 只清推送、不停用：重新登录会再上报。旧版设备之间分不清是哪台，保留的是旧版时，旧版行都保留。
+func ClearOtherDevicesPush(tx orm.TxOrmer, userID int64, keepDeviceID string) error {
+	others := orm.NewCondition().And("install_id__isnull", false)
+	if keepDeviceID != "" && keepDeviceID != utils.DefaultDeviceID {
+		others = orm.NewCondition().Or("install_id__isnull", true).OrNot("install_id", keepDeviceID)
+	}
+	_, err := tx.QueryTable(new(Device).TableName()).
+		SetCond(orm.NewCondition().And("user_id", userID).AndCond(others)).
+		Update(clearPushTokenParams(time.Now()))
+	return err
+}
+
+// ClearVoIPToken 苹果说 token 已失效时清掉。只清仍是这个 token 的行，设备可能刚上报了新的。
+func ClearVoIPToken(deviceRowID int64, token string) error {
+	_, err := orm.NewOrm().QueryTable(new(Device).TableName()).
+		Filter("id", deviceRowID).
+		Filter("voip_token", token).
+		Update(orm.Params{"voip_token": "", "updated_at": time.Now()})
+	return err
+}
+
 // ClearInstallPushToken 新版设备自己调停用接口时用：停止推送，但设备仍在登录设备列表里。
 // 不能把 is_active 置 0：它的 token 还有效，从列表里消失就等于隐身。
 func ClearInstallPushToken(userID int64, installID string) error {

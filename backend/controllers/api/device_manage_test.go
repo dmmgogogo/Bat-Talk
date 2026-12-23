@@ -14,6 +14,7 @@ import (
 	"secure-chat/conf"
 	"secure-chat/dto"
 	"secure-chat/models/auth"
+	"secure-chat/models/key"
 	"secure-chat/utils"
 
 	"std-library-slim/redis"
@@ -468,7 +469,7 @@ func TestRefresh_DeviceRemovedCode(t *testing.T) {
 
 // 两个上报入口都能写入、清空来电推送能力；不传时保留已有值；取值不合法时整个请求不生效
 func TestCallPushAPI(t *testing.T) {
-	const voip = "0a1B2c3d"
+	voip := strings.Repeat("0a1B2c3d", 8)
 	for path, method := range map[string]string{"/devices/register": http.MethodPost, "/devices/push-token": http.MethodPut} {
 		t.Run(path, func(t *testing.T) {
 			o, h := setupB2Test(t)
@@ -509,7 +510,8 @@ func TestCallPushAPI(t *testing.T) {
 			sessionExec(t, o, `UPDATE devices SET push_token = 'keep', voip_token = 'aa', call_push = 1 WHERE install_id = ?`, b2DeviceB)
 			for name, fields := range map[string]string{
 				"超长":     `,"voip_token":"` + strings.Repeat("a", 201) + `"`,
-				"不是十六进制": `,"voip_token":"xyz"`,
+				"太短":     `,"voip_token":"` + strings.Repeat("a", 63) + `"`,
+				"不是十六进制": `,"voip_token":"` + strings.Repeat("z", 64) + `"`,
 				"类型不对":   `,"voip_token":1`,
 				"负数":     `,"call_push":-1`,
 				"太大":     `,"call_push":128`,
@@ -530,11 +532,76 @@ func TestCallPushAPI(t *testing.T) {
 func TestCallPushAPI_LegacyIgnored(t *testing.T) {
 	o, h := setupB2Test(t)
 	token := b2Token(t, utils.TokenParams{UserID: b2User, DeviceID: utils.DefaultDeviceID})
-	body := map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "tk", "voip_token": "aa", "call_push": 1}
+	body := map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "tk", "voip_token": strings.Repeat("a", 64), "call_push": 1}
 	if r := post(t, h, "/devices/register", token, body); r.Code != conf.SUCCESS {
 		t.Fatalf("code got %d", r.Code)
 	}
 	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = ? AND install_id IS NULL AND push_token = 'tk' AND voip_token = '' AND call_push = 0`, b2User); n != 1 {
 		t.Error("旧版行不应写入来电推送能力")
+	}
+}
+
+// 改密码、重置身份、注销账号会让其他设备的登录失效，它们的推送凭据必须一起清掉，否则来电还会全屏响铃
+func TestKickedDevicesLosePush(t *testing.T) {
+	for name, tc := range map[string]struct {
+		do   func(t *testing.T, o orm.Ormer, h http.Handler)
+		want string
+	}{
+		"改密码": {func(t *testing.T, _ orm.Ormer, h http.Handler) {
+			body := map[string]interface{}{"old_password": keyTestPassword, "new_password": "Brand-new-pass-1"}
+			if r := post(t, h, "/auth/password", b2Formal(t, b2DeviceA), body); r.Code != conf.SUCCESS {
+				t.Fatalf("改密码 code got %d", r.Code)
+			}
+		}, b2DeviceA},
+		"改密码失败不清": {func(t *testing.T, _ orm.Ormer, _ http.Handler) {
+			if _, err := auth.SetUserPassword(b2User, "不是当前的", "x", b2DeviceA); err != auth.ErrPasswordChanged {
+				t.Fatalf("got %v", err)
+			}
+		}, b2DeviceA + "," + b2DeviceB},
+		"重置身份": {func(t *testing.T, o orm.Ormer, _ http.Handler) {
+			resetIdentityForTest(t, o, b2User, b2DeviceA)
+		}, b2DeviceA},
+		"注销账号": {func(t *testing.T, _ orm.Ormer, _ http.Handler) {
+			if err := auth.SoftDeleteUser(b2User); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o, h := setupB2Test(t)
+			stubHub(t, nil, nil, nil)
+			sessionExec(t, o, `UPDATE devices SET voip_token = install_id, call_push = 1`)
+			tc.do(t, o, h)
+			var got string
+			if err := o.Raw(`SELECT COALESCE(GROUP_CONCAT(install_id ORDER BY install_id), '') FROM devices
+				WHERE user_id = ? AND (push_token <> '' OR voip_token <> '' OR call_push <> 0)`, b2User).QueryRow(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("还能收到推送的设备 %q, want %q", got, tc.want)
+			}
+			if b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = ? AND voip_token <> ''`, b2OtherUser) != 1 {
+				t.Error("别的账号不该受影响")
+			}
+		})
+	}
+}
+
+func resetIdentityForTest(t *testing.T, o orm.Ormer, userID int64, installID string) {
+	t.Helper()
+	upload := key.UploadIdentityKeyParams{UserID: userID, InstallID: installID, DeviceVersion: 2, IdentityKey: testKeyBase64(1)}
+	first, err := key.UploadIdentityKey(upload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = ? AND voip_token <> ''`, userID); n != 2 {
+		t.Fatalf("首次上传公钥不踢设备，不应清推送, 剩 %d", n)
+	}
+	if err := o.Raw(`SELECT password_hash FROM users WHERE id = ?`, userID).QueryRow(&upload.VerifiedPasswordHash); err != nil {
+		t.Fatal(err)
+	}
+	upload.IdentityKey, upload.ExpectedFingerprint, upload.ResetIdentity = testKeyBase64(2), &first.Fingerprint, true
+	if res, err := key.UploadIdentityKey(upload); err != nil || !res.Reset {
+		t.Fatalf("重置失败: %v", err)
 	}
 }

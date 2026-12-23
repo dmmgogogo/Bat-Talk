@@ -177,6 +177,10 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 		if err = markDeviceIdentity(tx, p.UserID, p.InstallID, result.Fingerprint); err != nil {
 			return nil, err
 		}
+		// 其他设备都被踢下线了，不清掉推送凭据它们还会收到推送，来电会全屏响铃
+		if err = auth.ClearOtherDevicesPush(tx, p.UserID, p.InstallID); err != nil {
+			return nil, err
+		}
 		// 这两样都是用旧钥加密的，新钥解不开。群密钥包裹删掉后，他会重新出现在各群的「待确认成员」里
 		for _, query := range []string{
 			`DELETE FROM identity_record_sync WHERE user_id = ?`,

@@ -357,8 +357,9 @@ func installSession(claims *utils.Claims) auth.InstallSession {
 	return auth.InstallSession{TokenVersion: claims.TokenVersion, InstallID: claims.DeviceID, DeviceVersion: claims.DeviceVersion}
 }
 
-// voipTokenPattern PushKit token 是十六进制串，长度上限与 devices.voip_token 一致
-var voipTokenPattern = regexp.MustCompile(`^[0-9a-fA-F]{0,200}$`)
+// voipTokenPattern PushKit token 是十六进制串，目前 64 位；上限与 devices.voip_token 一致。空串表示清空。
+// 下限挡住随手填的短串：写入会把同一个 token 从别的设备行上摘掉
+var voipTokenPattern = regexp.MustCompile(`^([0-9a-fA-F]{64,200})?$`)
 
 // isValidCallPush 来电推送能力的取值是否合法，没传算合法
 func isValidCallPush(req dto.CallPushReq) bool {

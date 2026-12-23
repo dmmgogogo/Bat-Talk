@@ -492,3 +492,51 @@ func TestUpdateInstallCallPush_ConcurrentTakeover(t *testing.T) {
 		}
 	}
 }
+
+func TestClearOtherDevicesPush(t *testing.T) {
+	for _, tc := range []struct {
+		name, keep string
+		want       []string // 还留着推送凭据的设备
+	}{
+		{"新版设备发起", installA, []string{"100/A", "200/A"}},
+		{"旧版设备发起", "default-device", []string{"100/旧android", "100/旧ios", "200/A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := setupDeviceTestDB(t)
+			for _, d := range []*Device{mustUpsert(t, 100, installA, "A", "ios"), mustUpsert(t, 100, installB, "B", "ios"), mustUpsert(t, 200, installA, "A", "ios")} {
+				seedCallPush(t, o, d.ID)
+			}
+			seedDevice(t, o, 100, "ios", "old1")
+			seedDevice(t, o, 100, "android", "old2")
+			execForTest(t, o, `UPDATE devices SET device_name = CONCAT('旧', device_type) WHERE install_id IS NULL`)
+			if err := withUserRowLock(100, func(tx orm.TxOrmer, _ int) error { return ClearOtherDevicesPush(tx, 100, tc.keep) }); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			if _, err := o.Raw(`SELECT CONCAT(user_id, '/', device_name) FROM devices WHERE push_token <> '' OR voip_token <> '' OR call_push <> 0 ORDER BY 1`).QueryRows(&got); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+			if n := queryIntForTest(t, o, `SELECT COUNT(*) FROM devices WHERE is_active = 0`); n != 0 {
+				t.Error("只清推送，不应停用")
+			}
+		})
+	}
+}
+
+func TestClearVoIPToken(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	d := mustUpsert(t, 100, installA, "", "ios")
+	seedCallPush(t, o, d.ID)
+	if err := ClearVoIPToken(d.ID, "old"); err != nil || readInstall(t, o, 100, installA).VoIPToken != "aabb" {
+		t.Fatalf("刚换上的新 token 不能清, err=%v", err)
+	}
+	if err := ClearVoIPToken(d.ID, "aabb"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readInstall(t, o, 100, installA); got.VoIPToken != "" || got.PushToken == "" || got.CallPush != 1 {
+		t.Errorf("只应清 voip_token: %+v", got)
+	}
+}

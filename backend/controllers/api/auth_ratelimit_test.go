@@ -218,20 +218,20 @@ func TestSetUserPassword_Conditional(t *testing.T) {
 	}
 	for _, empty := range []string{"NULL", "''"} {
 		sessionExec(t, o, `UPDATE users SET password_hash = `+empty+` WHERE id = ?`, keyTestUserID)
-		if _, err := auth.SetUserPassword(keyTestUserID, "", "HashA"); err != nil {
+		if _, err := auth.SetUserPassword(keyTestUserID, "", "HashA", keyTestDeviceID); err != nil {
 			t.Fatalf("首次设置（%s）: %v", empty, err)
 		}
 	}
 	_, tv := state()
 	for what, old := range map[string]string{"首次设置但已有密码": "", "旧密码不对": "HashX", "只差大小写": "hasha"} {
-		if _, err := auth.SetUserPassword(keyTestUserID, old, "HashB"); !errors.Is(err, auth.ErrPasswordChanged) {
+		if _, err := auth.SetUserPassword(keyTestUserID, old, "HashB", keyTestDeviceID); !errors.Is(err, auth.ErrPasswordChanged) {
 			t.Errorf("%s: err=%v", what, err)
 		}
 		if h, v := state(); h != "HashA" || v != tv {
 			t.Errorf("%s: 不应写入，hash=%s tv=%d", what, h, v)
 		}
 	}
-	if got, err := auth.SetUserPassword(keyTestUserID, "HashA", "HashB"); err != nil || got != tv+1 {
+	if got, err := auth.SetUserPassword(keyTestUserID, "HashA", "HashB", keyTestDeviceID); err != nil || got != tv+1 {
 		t.Errorf("改密码: tv=%d err=%v", got, err)
 	}
 }

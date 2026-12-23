@@ -67,6 +67,15 @@ func setupUploadTestDB(t *testing.T) orm.Ormer {
 		`DROP TABLE IF EXISTS signed_prekeys`,
 		`CREATE TABLE signed_prekeys (id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS users`,
+		`DROP TABLE IF EXISTS devices`,
+		`CREATE TABLE devices (
+			id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL,
+			device_name VARCHAR(100), device_type VARCHAR(50), push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
+			push_token VARCHAR(500), is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
+			updated_at DATETIME NOT NULL, last_seen_at DATETIME, install_id CHAR(32), session_version INT NOT NULL DEFAULT 0,
+			identity_fp VARCHAR(16) NOT NULL DEFAULT '', voip_token VARCHAR(200) NOT NULL DEFAULT '',
+			call_push TINYINT NOT NULL DEFAULT 0, UNIQUE KEY uk_devices_user_install (user_id, install_id)
+		) ENGINE=InnoDB`,
 		`CREATE TABLE users (
 			id BIGINT PRIMARY KEY AUTO_INCREMENT,
 			password_hash VARCHAR(255) NULL,
