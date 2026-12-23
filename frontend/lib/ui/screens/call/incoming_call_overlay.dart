@@ -23,7 +23,7 @@ import 'start_call.dart';
 class _Ring {
   final String? callId;
 
-  /// 导航还没有挂载时没有弹窗。
+  /// 导航还没有挂载时没有弹窗，挂载之后补上。
   Route<void>? dialog;
   _Ring(this.callId);
 }
@@ -153,7 +153,13 @@ class IncomingCallManager {
   /// 按钮只对 [ring] 这一通有效：它结束后马上又有别的来电时，不能接错。
   void _showIncomingCallDialog(_Ring ring, int callerUserId) {
     final context = navigatorKey?.currentContext;
-    if (context == null) return;
+    if (context == null) {
+      // 导航还没有挂载：铃已经在响，挂载之后补弹
+      afterNextFrame(() {
+        if (_ring == ring) _showIncomingCallDialog(ring, callerUserId);
+      });
+      return;
+    }
 
     // 类型和信令格式在响铃时已经定下，之后不变
     final video = _callService.videoState.value.intent == CallMedia.video;
@@ -162,21 +168,25 @@ class IncomingCallManager {
       settings: const IndependentRoute(),
       barrierDismissible: false,
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
-      builder: (_) => _IncomingCallDialog(
-        callerId: callerUserId,
-        callerName: getFriendName(callerUserId),
-        callerAvatar: getFriendAvatar(callerUserId),
-        video: video,
-        security: _callService.security.value.phase,
-        text: AppText(AppLanguageNotifier.currentLanguage()),
-        onAccept: () => _accept(ring, callerUserId, video: video),
-        onAcceptVideo: () =>
-            _accept(ring, callerUserId, video: video, openCamera: true),
-        onReject: () => _reject(ring),
+      // 安卓返回键不能关掉它：关了就没有地方接听和拒绝
+      builder: (_) => PopScope(
+        canPop: false,
+        child: _IncomingCallDialog(
+          callerId: callerUserId,
+          callerName: getFriendName(callerUserId),
+          callerAvatar: getFriendAvatar(callerUserId),
+          video: video,
+          security: _callService.security.value.phase,
+          text: AppText(AppLanguageNotifier.currentLanguage()),
+          onAccept: () => _accept(ring, callerUserId, video: video),
+          onAcceptVideo: () =>
+              _accept(ring, callerUserId, video: video, openCamera: true),
+          onReject: () => _reject(ring),
+        ),
       ),
     );
     navigatorKey!.currentState!.push(route).then((_) {
-      // 弹窗被别的途径关掉（安卓返回键）；这时可能已经在响下一通
+      // 弹窗被别的途径关掉（登出时清空页面）；这时可能已经在响下一通
       if (_ring == ring) _stopRinging();
     });
   }

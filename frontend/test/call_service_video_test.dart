@@ -6,15 +6,22 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/api_service.dart' show redactTokens;
 import 'package:bat_talk/services/audio_service.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
-
+import 'package:bat_talk/services/desktop_bridge.dart';
+import 'package:bat_talk/services/desktop_call_notifier.dart';
+import 'package:bat_talk/services/ringtone_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
+import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/call/call_session_controller.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
@@ -256,6 +263,15 @@ class VideoPhone {
     expect(call.remoteVideo.value, isNull);
     expect(call.videoNotice.value, isNull);
   }
+}
+
+class _Silent implements RingtoneService {
+  @override
+  Future<void> stopAll() async {}
+  @override
+  Future<void> stopRingtone() async {}
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 void main() {
@@ -641,6 +657,127 @@ void main() {
       expect(bob.video.availability, CallVideoAvailability.available);
       expect(bob.call.takeCameraRequest(), isFalse, reason: '恢复后要自己点');
     });
+
+    /// 真实的界面控制器接在被叫这边，和通话页一样。
+    CallSessionController attach(Future<bool> Function() confirm) {
+      final c = CallSessionController(
+        contactId: aliceId,
+        isOutgoing: false,
+        callService: bob.call,
+        ringtoneService: _Silent(),
+        onConfirmCamera: confirm,
+        keepAwake: (_) async {},
+      )..start();
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('真实服务加控制器：点视频接听后自动打开，对方看得到，只开一次', () async {
+      var asked = 0;
+      final c = attach(() async {
+        asked++;
+        return true;
+      });
+      await videoAnswer();
+      expect(asked, 0);
+      await openControl();
+      await settle();
+      expect(asked, 1);
+      expect(c.video.localCamera, CallCameraState.on);
+      expect(alice.video.remoteCamera, isTrue);
+      // 自己关掉之后不会又打开
+      await c.toggleCamera();
+      await settle();
+      expect(bob.platform.running, 0);
+      expect(bob.platform.captures, hasLength(1));
+      expect(asked, 1);
+    });
+
+    test('真实服务加控制器：语音接听不开；看说明时切后台、挂断都不开', () async {
+      var answer = Completer<bool>();
+      var asked = 0;
+      Future<bool> confirm() {
+        asked++;
+        return answer.future;
+      }
+
+      attach(confirm);
+      await callThrough();
+      await openControl();
+      await settle();
+      expect(asked, 0);
+      alice.call.hangup();
+      await settle();
+
+      const text = AppText(AppLanguage.zh);
+      for (final how in ['切后台', '挂断']) {
+        answer = Completer<bool>();
+        final c = attach(confirm);
+        await videoAnswer();
+        await openControl();
+        await settle();
+        if (how == '切后台') {
+          lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+          lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+        } else {
+          alice.call.hangup();
+          await settle();
+        }
+        answer.complete(true);
+        await settle();
+        expect(bob.platform.constraints, isEmpty, reason: how);
+        if (how == '切后台') {
+          expect(c.noticeText(text), text.t('call_camera_turned_off'));
+        }
+        alice.call.hangup();
+        await settle();
+      }
+      expect(asked, 2);
+    });
+
+    test('Mac：点视频接听后、接通前关窗口，接通后不打开', () async {
+      bob.platform.desktop = true;
+      DesktopLayout.debugOverride = true;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      final notifier = DesktopCallNotifier(
+          service: bob.call, ringtone: _Silent(), nameOf: (_) => 'Alice')
+        ..start();
+      addTearDown(notifier.stop);
+      var asked = 0;
+      attach(() async {
+        asked++;
+        return true;
+      });
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      expect(bob.call.state, CallState.incoming);
+      DesktopBridge.dispatchMenuCommand(DesktopBridge.windowHidden);
+      await settle();
+      await bob.call.answerCall();
+      await settle();
+      await openControl();
+      await settle();
+      expect(bob.video.availability, CallVideoAvailability.available);
+      expect(asked, 0);
+      expect(bob.platform.constraints, isEmpty);
+    });
+
+    for (final video in [true, false]) {
+      test('来电没有视频段，点${video ? '视频' : '语音'}接听：${video ? '提示已转为语音' : '不提示'}',
+          () async {
+        bob.offerHasVideo = false;
+        await alice.call.makeCall(bobId, video: true);
+        await settle();
+        if (video) bob.call.openCameraOnConnect(bob.call.callId);
+        await bob.call.answerCall();
+        await settle();
+        expect(bob.call.state, CallState.connected);
+        expect(bob.call.videoNotice.value,
+            video ? CallVideoNotice.peerUnsupported : isNull);
+        expect(bob.call.takeCameraRequest(), isFalse);
+      });
+    }
 
     for (final how in ['自己挂断', '对方挂断', '切到后台']) {
       test('视频接听，等摄像头权限时$how：迟到的摄像头当场停掉', () async {
