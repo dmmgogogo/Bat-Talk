@@ -346,6 +346,37 @@ class WebSocketService {
     }
   }
 
+  /// 回到前台时调用：没连着就立刻连；以为连着的，发一次心跳确认，[timeout] 内没有回应
+  /// 就当连接已经断了，马上重连。
+  ///
+  /// 应用在后台时系统会掐断连接，本机不一定收到通知，[isConnected] 仍是 true。只等定时心跳的话
+  /// 最多要一分多钟才发现，这期间的来电不会响。
+  Future<void> ensureAlive({Duration timeout = const Duration(seconds: 2)}) async {
+    if (!_isConnected) return connect();
+    final channel = _channel;
+    final reply = _probe ??= Completer<void>();
+    _sendPing();
+    final alive = await reply.future
+        .then((_) => true)
+        .timeout(timeout, onTimeout: () => false);
+    if (identical(_probe, reply)) _probe = null;
+    // 等的时候已经断开或换了连接，由那边处理
+    if (alive || !_isConnected || !identical(channel, _channel)) return;
+    _logger.w('WebSocket: 回到前台后心跳没有回应，立刻重连');
+    _teardownChannel();
+    _reconnectTimer?.cancel();
+    _reconnectAttempts = 0;
+    await connect();
+  }
+
+  /// 等着确认连接还活着，收到心跳回应就完成。
+  Completer<void>? _probe;
+
+  void _sendPing() => _send(WsMessage(
+        type: WsMessageType.ping,
+        timestamp: nowProvider().millisecondsSinceEpoch ~/ 1000,
+      ));
+
   /// 断开 WebSocket
   void disconnect() {
     _shouldReconnect = false;
@@ -444,6 +475,8 @@ class WebSocketService {
         case WsMessageType.pong:
           // 心跳响应：刷新 pong 时间戳，用于半开连接检测
           _lastPongAt = nowProvider();
+          _probe?.complete();
+          _probe = null;
           break;
         case WsMessageType.ack:
           _logger.d('WebSocket: 消息确认 ${msg.messageKey} -> ${msg.status}');
@@ -523,10 +556,7 @@ class WebSocketService {
         return;
       }
 
-      _send(WsMessage(
-        type: WsMessageType.ping,
-        timestamp: nowProvider().millisecondsSinceEpoch ~/ 1000,
-      ));
+      _sendPing();
     });
   }
 

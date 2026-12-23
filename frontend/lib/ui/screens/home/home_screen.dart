@@ -189,15 +189,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _resumeSyncRunning = true;
     _lastResumeSyncAt = now;
     try {
-      // 先按快照对齐一次再去连，不能等 connect()：本来就连着时它什么都不做、onConnected 不会触发，
-      // 而连接可能已在后台被断成半开，要等 pong 超时（约 65 秒）才重连，这期间收不到上下线事件；
-      // 本来没连时它要先续期 token 再握手，握手没有超时，网络刚恢复时可能挂很久。
+      // 先按快照对齐一次再去连，不能等 ensureAlive()：连接还好着时 onConnected 不会触发；
+      // 本来没连时要先续期 token 再握手，握手没有超时，网络刚恢复时可能挂很久。
+      // 连接可能已在后台被断成半开，ensureAlive 会当场确认，断了马上重连，响着的来电由服务器补投。
       // 真的新建了连接的话 onConnected 会再对齐一次（快照要在自己注册到 hub 之后算才准），多一次请求可以接受。
       _syncFriendPresence();
       final ws = WebSocketService();
       final wasConnected = ws.isConnected;
       // 只读进首页时没启动过网络服务，保持离线，只看本机历史
-      if (!_signalService.identityMismatch) await ws.connect();
+      if (!_signalService.identityMismatch) await ws.ensureAlive();
       if (!mounted) return;
       if (ws.isConnected && _sync.canSync) {
         // 新建的连接由 onConnected 触发同步

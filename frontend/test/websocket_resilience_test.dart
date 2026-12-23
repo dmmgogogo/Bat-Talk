@@ -264,6 +264,56 @@ void main() {
     });
   });
 
+  test('回到前台：以为连着、其实已断，2 秒内没有心跳回应就马上重连', () {
+    fakeAsync((async) {
+      final channels = <FakeWebSocketChannel>[];
+      final ws = WebSocketService();
+      ws.channelFactory = (_) {
+        final c = FakeWebSocketChannel();
+        channels.add(c);
+        return c;
+      };
+      ws.connect();
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue);
+
+      ws.ensureAlive();
+      async.flushMicrotasks();
+      expect(channels.single.sent.last, contains('ping'));
+      async.elapse(const Duration(milliseconds: 1900));
+      expect(channels, hasLength(1));
+      async.elapse(const Duration(milliseconds: 200));
+      expect(channels, hasLength(2), reason: '不等 30 秒一次的定时心跳');
+      expect(channels.first.sinkClosed, isTrue);
+      expect(ws.isConnected, isTrue);
+      ws.disconnect();
+    });
+  });
+
+  test('回到前台：有心跳回应就不重连，没连着就立刻连', () {
+    fakeAsync((async) {
+      final channels = <FakeWebSocketChannel>[];
+      final ws = WebSocketService();
+      ws.channelFactory = (_) {
+        final c = FakeWebSocketChannel();
+        channels.add(c);
+        return c;
+      };
+      ws.ensureAlive();
+      async.flushMicrotasks();
+      expect(channels, hasLength(1));
+      var done = false;
+      ws.ensureAlive().then((_) => done = true);
+      async.flushMicrotasks();
+      channels.single.emit('{"type":"pong","timestamp":1}');
+      async.flushMicrotasks();
+      expect(done, isTrue, reason: '有回应就不用等满 2 秒');
+      async.elapse(const Duration(seconds: 5));
+      expect(channels, hasLength(1));
+      ws.disconnect();
+    });
+  });
+
   test('T3b: 持续收到 pong 时不应误判半开', () {
     FakeAsync().run((async) {
       final base = DateTime(2020, 1, 1);
