@@ -621,7 +621,12 @@ class _AuthCheckState extends State<AuthCheck> {
 
     if (_update.available) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        // 从来电启动的，不盖住通话页，下次启动再提示
+        if (!mounted ||
+            CallWake().hasPendingAnswer ||
+            CallService().state != CallState.idle) {
+          return;
+        }
         UpdateCoordinator.instance.promptIfNeeded(context, _update);
       });
     }

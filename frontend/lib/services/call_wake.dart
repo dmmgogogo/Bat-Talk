@@ -92,11 +92,12 @@ class CallWake {
 
   CallService get _calls => _callService ?? CallService();
 
-  /// 接听并推出通话页。默认只接听；界面起来后由来电管理器换成会推页面的（任务 D4）。
+  /// 接听并推出通话页，由来电管理器设置。默认只接听。
   Future<void> Function(String callId, int remoteUserId)? presentAnsweredCall;
 
   /// 点了接听但没能接通，由界面提示。
-  void Function(String callId, int fromUserId)? onAnswerFailed;
+  void Function(String callId, int fromUserId) onAnswerFailed =
+      (_, __) => IncomingCallManager().showAnswerFailed();
 
   StreamSubscription<SystemCallEvent>? _eventSub;
   AppLifecycleListener? _lifecycle;
@@ -218,6 +219,11 @@ class CallWake {
     return ready;
   }
 
+  /// 好友名的镜像，系统来电界面用。登出之后才到的好友列表不写，免得留给下一个账号。
+  void setFriendNames(Map<int, String> names) {
+    if (started) unawaited(_alert.setFriendNames(names));
+  }
+
   /// 登出、登录失效时调用。不等网络，立刻生效：这之后的来电推送不再响。
   void sessionEnded() {
     unawaited(_alert.setReady(false));
@@ -300,7 +306,7 @@ class CallWake {
         onConnected: _ws.onConnected,
         presentAnsweredCall: (callId, from) =>
             (presentAnsweredCall ?? _answerOnly)(callId, from),
-        onAnswerFailed: (callId, from) => onAnswerFailed?.call(callId, from),
+        onAnswerFailed: (callId, from) => onAnswerFailed(callId, from),
         lifecycle: WidgetsBinding.instance.lifecycleState,
       );
       _lifecycle =
@@ -325,13 +331,21 @@ class CallWake {
     _stop();
     _passwordChecked = false;
     _hold(await _alert.takePending());
+    final events = _takeHeld();
     final ids = {
-      for (final event in _takeHeld())
+      for (final event in events)
         if (event is! SystemCallDecline) event.callId
     };
     for (final callId in ids) {
       unawaited(_alert.end(callId, SystemCallEndReason.failed));
     }
+    for (final event in events) {
+      if (event is! SystemCallIncoming) {
+        unawaited(_alert.ackPending(event.callId));
+      }
+    }
+    final answered = events.whereType<SystemCallAnswer>().firstOrNull;
+    if (answered != null) onAnswerFailed(answered.callId, answered.fromUserId);
   }
 
   List<SystemCallSignal> _takeHeld() {

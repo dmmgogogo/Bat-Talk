@@ -33,6 +33,9 @@ class FakeAlert extends NoSystemCallAlert {
   final List<String> log = [];
   PendingSystemCalls pending = const PendingSystemCalls();
   Completer<void>? holdCapabilities;
+  final List<String> acked = [];
+  @override
+  Future<void> ackPending(String callId) async => acked.add(callId);
 
   @override
   Stream<SystemCallEvent> get events => controller.stream;
@@ -45,8 +48,10 @@ class FakeAlert extends NoSystemCallAlert {
   @override
   Future<void> setReady(bool ready) async => log.add('ready $ready');
   @override
-  Future<void> show(String callId, int fromUserId, int expMs) async =>
-      log.add('show $callId');
+  Future<bool> show(String callId, int fromUserId, int expMs) async {
+    log.add('show $callId');
+    return true;
+  }
   @override
   Future<void> end(String callId, SystemCallEndReason reason) async =>
       log.add('end $callId ${reason.wire}');
@@ -97,6 +102,8 @@ class FakeCalls implements CallService {
   @override
   Future<void> answerIncoming(String? callId) async => log.add('answer $callId');
   @override
+  void useSystemAudio(String callId) {}
+  @override
   void endForDeviceRemoval() => log.add('end');
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -121,7 +128,7 @@ void main() {
     late FakeWs ws;
     late FakeCalls calls;
     late CallWake wake;
-    late int started;
+    late int started, failed;
     late Box user, keys;
 
     setUpAll(() {
@@ -147,7 +154,7 @@ void main() {
       alert = FakeAlert();
       ws = FakeWs();
       calls = FakeCalls();
-      started = 0;
+      started = failed = 0;
       wake = CallWake.withDependencies(
         alert: alert,
         callService: calls,
@@ -156,7 +163,9 @@ void main() {
           expect(ws.alive, 0, reason: '先订阅再连接，补投的来电才不会漏');
           started++;
         },
-      )..attach();
+      )
+        ..onAnswerFailed = ((_, __) => failed++)
+        ..attach();
     });
     tearDown(() async {
       wake.debugReset();
@@ -195,6 +204,8 @@ void main() {
         await pumpEventQueue();
         expectBlocked();
         expect(calls.log, isEmpty);
+        expect(failed, 2, reason: '每次点接听都有提示');
+        expect(alert.acked, [id, id]);
       });
     }
 

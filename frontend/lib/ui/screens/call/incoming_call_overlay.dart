@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
 import '../../../platform/desktop_caps.dart';
@@ -6,9 +7,12 @@ import '../../../utils/after_frame.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/contact_avatar_seed.dart';
+import '../../../services/call_alert_coordinator.dart';
 import '../../../services/call_control.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
+import '../../../services/call_wake.dart';
+import '../../../services/device_identity.dart';
 import '../../../services/friend_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
@@ -27,6 +31,15 @@ class _Ring {
   _Ring(this.callId);
 }
 
+/// 已经决定接听、通话页还没推入的一通。
+class _Opening {
+  final String? callId;
+
+  /// 在系统界面上点的接听：没有接通时要提示，应用内没有别的地方说明。
+  final bool fromSystem;
+  _Opening(this.callId, {this.fromSystem = false});
+}
+
 /// 来电弹窗管理器
 class IncomingCallManager {
   static final IncomingCallManager _instance = IncomingCallManager._internal();
@@ -40,13 +53,13 @@ class IncomingCallManager {
   final Logger _logger = createLogger();
   StreamSubscription<CallStateEvent>? _sub;
   StreamSubscription<RefusedCall>? _noticeSub;
+  StreamSubscription<CallPresentationChange>? _presentationSub;
 
   /// 正在响、等用户决定的那一通。离开来电状态时马上清掉，不等弹窗关闭：
   /// 切到后台时没有下一帧，弹窗关不了，等它的话下一通就既不响也不弹。
   _Ring? _ring;
 
-  /// 点了接听、通话页还没推入。
-  bool _openingCallScreen = false;
+  _Opening? _opening;
 
   static GlobalKey<NavigatorState>? navigatorKey;
   static final Map<int, String> _friendNameCache = {};
@@ -59,6 +72,8 @@ class IncomingCallManager {
       _friendNameCache[f.userId] = f.displayName;
       _friendAvatarCache[f.userId] = f.avatar;
     }
+    // 系统来电界面上的名字从这里取，推送里没有
+    CallWake().setFriendNames(_friendNameCache);
   }
 
   static String getFriendName(int userId) {
@@ -79,12 +94,20 @@ class IncomingCallManager {
     _sub = _callService.stateStream.listen(_onCallState);
     _noticeSub?.cancel();
     _noticeSub = _callService.noticeStream.listen(_showNotice);
+    _presentationSub?.cancel();
+    _presentationSub = CallWake()
+        .coordinator
+        ?.presentationChanges
+        .listen(_onPresentationChange);
+    CallWake().presentAnsweredCall = openAnsweredCall;
     _loadFriendCache();
   }
 
   Future<void> _loadFriendCache() async {
+    final userId = AuthSession.userId;
     try {
       final friends = await FriendService().getFriendList();
+      if (AuthSession.userId != userId) return; // 期间换了账号
       updateFriendCache(friends);
       _logger.i('来电管理器: 缓存了 ${friends.length} 个好友名称');
     } catch (e) {
@@ -111,20 +134,49 @@ class IncomingCallManager {
       );
   }
 
+  /// 在系统界面上点了接听，但没能接通。应用可能刚启动，等界面画出来再提示。
+  void showAnswerFailed() => afterNextFrame(() => _showSnackBar(
+      AppText(AppLanguageNotifier.currentLanguage()).t('call_answer_failed')));
+
+  /// 安卓响铃途中切到后台、切回前台：系统通知和应用内来电框交接。
+  void _onPresentationChange(CallPresentationChange change) {
+    if (change.presentation == CallPresentation.system) {
+      final ring = _ring;
+      if (ring == null || ring.callId != change.callId) return;
+      _stopRinging();
+      afterNextFrame(() => _closeDialog(ring));
+    } else if (_ring == null &&
+        _opening == null &&
+        _callService.state == CallState.incoming &&
+        _callService.callId == change.callId) {
+      _startRinging(change.remoteUserId, change.callId);
+    }
+  }
+
   void _onCallState(CallStateEvent event) {
     if (event.state == CallState.incoming) {
-      if (_ring == null) _startRinging(event.remoteUserId ?? 0, event.callId);
+      // 系统界面在响，应用内不弹框、不响铃、不震动
+      if (_ring == null &&
+          CallWake().presentationFor(event.callId) == CallPresentation.inApp) {
+        _startRinging(event.remoteUserId ?? 0, event.callId);
+      }
       return;
     }
     final ring = _ring;
     _stopRinging();
     if (ring != null) afterNextFrame(() => _closeDialog(ring));
+    if (event.state != CallState.ended) return;
     // 通话页已经推入时由它提示
-    if (event.state == CallState.ended &&
-        event.notice == CallNotice.answeredElsewhere &&
-        (ring != null || _openingCallScreen)) {
+    final opening = _opening;
+    if (event.notice == CallNotice.answeredElsewhere &&
+        (ring != null || opening != null)) {
       _showSnackBar(callNoticeText(CallNotice.answeredElsewhere,
           AppText(AppLanguageNotifier.currentLanguage())));
+    } else if (opening != null &&
+        opening.fromSystem &&
+        opening.callId == event.callId &&
+        event.wasConnected != true) {
+      showAnswerFailed();
     }
   }
 
@@ -189,25 +241,51 @@ class IncomingCallManager {
     _stopRinging();
     // 点的时候就登记：之后切到后台、来电结束都会作废
     if (openCamera) _callService.openCameraOnConnect(ring.callId);
-    _openingCallScreen = true;
+    _openCall(_Opening(ring.callId), callerUserId, video: video, ring: ring);
+  }
+
+  /// 用户在系统来电界面、锁屏或通知上点了接听：接听并推出通话页，一律不开摄像头。
+  /// 调用时 [callId] 已经校验通过、正在响。
+  Future<void> openAnsweredCall(String callId, int remoteUserId) async {
+    if (_callService.state != CallState.incoming ||
+        _callService.callId != callId) {
+      return;
+    }
+    final ring = _ring;
+    if (ring != null) _stopRinging();
+    // iOS 锁屏接听时没有帧，等页面就位再接的话要到解锁才接通
+    final answerFirst = defaultTargetPlatform == TargetPlatform.iOS &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    _openCall(_Opening(callId, fromSystem: true), remoteUserId,
+        video: _callService.videoState.value.intent == CallMedia.video,
+        ring: ring,
+        answered: answerFirst);
+    if (answerFirst) await _callService.answerIncoming(callId);
+  }
+
+  /// 关掉 [ring] 的弹窗，推出通话页。[answered] 为假时页面就位后才接听。
+  void _openCall(_Opening opening, int callerUserId,
+      {required bool video, _Ring? ring, bool answered = false}) {
+    _opening = opening;
 
     // 等一帧，确保关弹窗不会在导航锁期间执行
     afterNextFrame(() {
-      _closeDialog(ring);
+      if (ring != null) _closeDialog(ring);
 
       // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
       afterNextFrame(() {
-        _openingCallScreen = false;
-        // 这两帧里来电已经结束（其他设备接听、对方挂断）：
+        if (_opening == opening) _opening = null;
+        // 这之前来电已经结束（其他设备接听、对方挂断）：
         // 通话页收不到结束事件，推出来就关不掉
-        final callId = ring.callId;
-        if (_callService.state != CallState.incoming ||
-            (callId != null && callId != _callService.callId)) {
+        final callId = opening.callId;
+        final alive = _callService.state == CallState.incoming ||
+            (answered && _callService.state == CallState.connected);
+        if (!alive || (callId != null && callId != _callService.callId)) {
           return;
         }
         final nav = navigatorKey?.currentState;
         if (nav == null) {
-          _callService.answerIncoming(callId);
+          if (!answered) _callService.answerIncoming(callId);
           return;
         }
         unawaited(presentCall(
@@ -219,7 +297,8 @@ class IncomingCallManager {
             isOutgoing: false,
             video: video,
           ),
-          onReady: () => _callService.answerIncoming(callId),
+          onReady:
+              answered ? null : () => _callService.answerIncoming(callId),
         ));
       });
     });
@@ -235,6 +314,7 @@ class IncomingCallManager {
   void dispose() {
     _sub?.cancel();
     _noticeSub?.cancel();
+    _presentationSub?.cancel();
     _stopRinging();
   }
 }
