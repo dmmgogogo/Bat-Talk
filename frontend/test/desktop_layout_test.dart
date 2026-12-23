@@ -37,8 +37,8 @@ import 'list_edges_test.dart' as lists;
 
 final _shot = GlobalKey();
 
-class _Messages extends MessagesNotifier {
-  _Messages() : super(MessageService(), 1, 100) {
+class FakeMessages extends MessagesNotifier {
+  FakeMessages() : super(MessageService(), 1, 100) {
     super.state = AsyncValue.data(_list);
   }
 
@@ -110,7 +110,7 @@ void main() {
       key: UniqueKey(),
       overrides: [
         ...lists.listOverrides(),
-        messagesProvider.overrideWith((ref, key) => _Messages()),
+        messagesProvider.overrideWith((ref, key) => FakeMessages()),
       ],
       child: RepaintBoundary(
         key: _shot,
@@ -193,10 +193,10 @@ void main() {
 
   testWidgets('设置：中栏列菜单，右侧内容最宽 600 居中，再开会话换回聊天背景', (tester) async {
     await show(tester);
-    await tab(tester, '设置');
     final wallpaper = find.byWidgetPredicate((w) =>
         w is CustomPaint && w.painter is ChatWallpaperPainter);
     expect(wallpaper, findsOneWidget, reason: '未选聊天时也是同一份背景');
+    await tab(tester, '设置');
     await tester.tap(find.widgetWithText(SettingsRow, '语言'));
     await lists.settleLists(tester);
     expect(wallpaper, findsNothing, reason: '灰底');
@@ -525,8 +525,8 @@ void main() {
   });
 
   testWidgets('顶部条里的滚动条：归它自己，作废后聊天不跳', (tester) async {
-    _Messages.extra = 80;
-    addTearDown(() => _Messages.extra = 0);
+    FakeMessages.extra = 80;
+    addTearDown(() => FakeMessages.extra = 0);
     await show(tester);
     await openAlice(tester);
     final list = find.descendant(
@@ -651,8 +651,8 @@ void main() {
   });
 
   testWidgets('整窗只有一份背景，切会话、滚动都不重画', (tester) async {
-    _Messages.extra = 80;
-    addTearDown(() => _Messages.extra = 0);
+    FakeMessages.extra = 80;
+    addTearDown(() => FakeMessages.extra = 0);
     await show(tester);
     await openAlice(tester);
     final wallpaper = find.byWidgetPredicate((w) =>

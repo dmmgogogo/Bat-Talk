@@ -143,14 +143,20 @@ void main() {
     await close(tester);
   });
 
+  // 电脑右栏开着「通用」，只看设置列表
+  Finder inList(Finder matching) => find.descendant(
+      of: find.byType(ProfileScreen, skipOffstage: false),
+      matching: matching,
+      skipOffstage: false);
   for (final desktop in [false, true]) {
     testWidgets('${desktop ? '电脑' : '手机'}：去掉的四项不在，退出和删除账号在', (tester) async {
       await show(tester, desktop ? wide : phone, desktop: desktop);
       expect(find.byType(SafetyWaveform), findsNothing);
       for (final gone in ['波形', '心情', '迁移', '预览']) {
-        expect(find.textContaining(gone, skipOffstage: false), findsNothing);
+        expect(inList(find.textContaining(gone, skipOffstage: false)),
+            findsNothing);
       }
-      expect(find.byType(TgSwitch, skipOffstage: false), findsNothing);
+      expect(inList(find.byType(TgSwitch, skipOffstage: false)), findsNothing);
       expect(row('退出登录'), findsOneWidget);
       expect(row('删除账号'), findsOneWidget);
       await close(tester);

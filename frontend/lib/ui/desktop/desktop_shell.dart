@@ -153,7 +153,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _onSettingsPage() {
     if (mounted) setState(() {});
-    if (DesktopNav.settingsPage.value != null) _revealDetail();
   }
 
   /// 右栏打开了别的内容：通话收成通话条。
@@ -257,9 +256,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         // 双栏时展开的浮层和左栏一样是一张圆角卡片，四周留同样的空隙
         final callGap = expanded && !covered ? gap : 0.0;
         final bar = call != null && !expanded ? CallCompactBar.height : 0.0;
+        // 双栏时通话条是右栏顶上的一条胶囊，左右和聊天顶栏的胶囊对齐
+        final barSide = wide ? TgMac.chatInset : 0.0;
         // 红绿灯在最左边一栏上面，内容往下让；通话条自己让开之后下面的不用再让
         const inset = TgMac.titleInset;
-        final barTop = wide ? 0.0 : inset;
+        final barTop = wide ? gap : inset;
         final masterTop = wide || bar == 0 ? gap : barTop + bar;
         final masterInset = !wide && bar > 0 ? 0.0 : inset - gap;
         final detailInset = wide || bar > 0 ? 0.0 : inset;
@@ -345,13 +346,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 if (call != null)
                   Positioned(
                     key: ValueKey(expanded),
-                    left: covered ? 0 : detailLeft + callGap,
+                    left: covered
+                        ? 0
+                        : detailLeft + (expanded ? callGap : barSide),
                     top: expanded ? callGap : barTop,
-                    right: callGap,
+                    right: expanded ? callGap : barSide,
                     bottom: expanded ? callGap : null,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                          callGap > 0 ? TgMac.paneRadius : 0),
+                      borderRadius: BorderRadius.circular(callGap > 0
+                          ? TgMac.paneRadius
+                          : !expanded && wide
+                              ? CallCompactBar.height / 2
+                              : 0),
                       child: MediaQuery(
                         data: MediaQuery.of(context).copyWith(
                             padding: EdgeInsets.only(top: covered ? inset : 0)),

@@ -20,6 +20,7 @@ import '../../../providers/group_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/chat_visibility.dart';
 import '../../../services/desktop_bridge.dart';
+import '../../../services/desktop_prefs.dart';
 import '../../../services/websocket_service.dart';
 import '../../../services/group_key_selfwrap_service.dart';
 import '../../../services/identity_record_sync_service.dart';
@@ -640,7 +641,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       _totalUnread + _groupTotalUnread + ref.read(unreadMarkCountProvider);
 
   /// 手机上是空操作。
-  void _updateDockBadge() => unawaited(DesktopBridge.setBadge(_chatUnread));
+  void _updateDockBadge() => unawaited(
+      DesktopBridge.setBadge(DesktopPref.dockBadge.isOn ? _chatUnread : 0));
 
   /// 统计群组总未读数：群列表里的，加上之后推来的，与列表上显示的一致
   void _updateGroupUnread() {
@@ -789,6 +791,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // 手动未读变了，角标跟着变
     ref.watch(unreadMarkCountProvider);
     ref.listen(unreadMarkCountProvider, (prev, next) => _updateDockBadge());
+    if (DesktopLayout.enabled) {
+      ref.listen(
+          desktopPrefsProvider.select((prefs) => prefs[DesktopPref.dockBadge]),
+          (prev, next) => _updateDockBadge());
+    }
 
     // 手机上多选编辑聊天时，底栏让给那三个胶囊，也不能滑动切页
     final editing = !DesktopLayout.enabled &&

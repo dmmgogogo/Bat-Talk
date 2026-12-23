@@ -1,8 +1,11 @@
+import AVFoundation
 import Cocoa
 import FlutterMacOS
 import Security
+import ServiceManagement
 import Sparkle
 import UniformTypeIdentifiers
+import UserNotifications
 import XCTest
 
 @testable import Bat_Talk
@@ -152,6 +155,98 @@ final class NativeBridgeTests: XCTestCase {
     XCTAssertEqual(NativeBridge.microphoneSettingsURL.query, "Privacy_Microphone")
     XCTAssertNotNil(
       NSWorkspace.shared.urlForApplication(toOpen: NativeBridge.microphoneSettingsURL))
+  }
+
+  /// 只查状态和地址：不弹权限框，也不真的打开系统设置。
+  func testPermissions() {
+    let states = call("permissions") as? [String: String]
+    XCTAssertEqual(Set(states?.keys.map { $0 } ?? []), ["notifications", "microphone", "camera"])
+    for state in (states ?? [:]).values {
+      XCTAssertTrue(["granted", "denied", "undetermined"].contains(state), state)
+    }
+    XCTAssertEqual(
+      [UNAuthorizationStatus.authorized, .provisional, .denied, .notDetermined].map {
+        NativeBridge.permissionName($0)
+      }, ["granted", "granted", "denied", "undetermined"])
+    XCTAssertEqual(
+      [AVAuthorizationStatus.authorized, .denied, .restricted, .notDetermined].map {
+        NativeBridge.permissionName($0)
+      }, ["granted", "denied", "denied", "undetermined"])
+
+    for kind in ["notifications", "microphone", "camera"] {
+      let url = NativeBridge.settingsURL(kind)!
+      XCTAssertEqual(url.scheme, "x-apple.systempreferences")
+      XCTAssertNotNil(NSWorkspace.shared.urlForApplication(toOpen: url))
+    }
+    XCTAssertEqual(NativeBridge.settingsURL("camera")?.query, "Privacy_Camera")
+    XCTAssertEqual(
+      NativeBridge.settingsURL("notifications")?.query, "id=\(Bundle.main.bundleIdentifier!)")
+    XCTAssertEqual((call("openSystemSettings", "x") as? FlutterError)?.code, "BAD_ARGS")
+    XCTAssertEqual((call("openSystemSettings", NSNull()) as? FlutterError)?.code, "BAD_ARGS")
+  }
+
+  /// 只有明确申请时才弹授权框，查询状态不弹。
+  func testRequestNotifications() {
+    var asked = 0
+    bridge.askNotifications = { done in
+      asked += 1
+      DispatchQueue.global().async { done() }
+    }
+    XCTAssertNotNil(call("permissions"))
+    XCTAssertEqual(asked, 0)
+    XCTAssertNil(call("requestNotifications"))
+    XCTAssertEqual(asked, 1)
+  }
+
+  /// 全部用假的登记，不动本机的登录项。
+  func testLoginItem() {
+    var state: LoginItem.State? = .disabled
+    var after: LoginItem.State? = .enabled
+    var fails = false
+    var asked: [Bool] = []
+    var opened = 0
+    bridge.loginItem = LoginItem(
+      state: { state },
+      set: {
+        asked.append($0)
+        state = after
+        if fails { throw CocoaError(.featureUnsupported) }
+      },
+      openSettings: { opened += 1 })
+
+    XCTAssertEqual(call("loginItem") as? String, "disabled")
+    XCTAssertEqual(call("setLoginItem", true) as? String, "enabled")
+    after = .disabled
+    XCTAssertEqual(call("setLoginItem", false) as? String, "disabled")
+    XCTAssertEqual(asked, [true, false])
+
+    fails = true
+    XCTAssertEqual((call("setLoginItem", true) as? FlutterError)?.code, "LOGIN_ITEM_FAILED")
+    XCTAssertEqual(call("setLoginItem", false) as? String, "disabled", "已经取消时系统报错")
+    after = .requiresApproval
+    XCTAssertEqual(call("setLoginItem", true) as? String, "requiresApproval", "等用户批准时系统报错")
+    after = .disabled
+    fails = false
+    XCTAssertEqual(call("setLoginItem", false) as? String, "disabled", "等批准时撤销")
+    fails = true
+    after = .enabled
+    XCTAssertEqual(call("setLoginItem", true) as? String, "enabled", "已经登记时系统报错")
+    XCTAssertEqual((call("setLoginItem", false) as? FlutterError)?.code, "LOGIN_ITEM_FAILED")
+
+    asked = []
+    XCTAssertEqual((call("setLoginItem", "x") as? FlutterError)?.code, "BAD_ARGS")
+    XCTAssertEqual(asked, [])
+    state = nil
+    XCTAssertNil(call("loginItem"), "macOS 12")
+    XCTAssertNil(call("openLoginItemSettings"))
+    XCTAssertEqual(opened, 1)
+
+    if #available(macOS 13.0, *) {
+      XCTAssertEqual(
+        [SMAppService.Status.notRegistered, .enabled, .requiresApproval, .notFound].map {
+          LoginItem.state(of: $0)
+        }, [.disabled, .enabled, .requiresApproval, .disabled])
+    }
   }
 
   func testBadge() {

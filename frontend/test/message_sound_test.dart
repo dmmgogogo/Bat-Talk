@@ -3,9 +3,15 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/services/desktop_prefs.dart';
 import 'package:bat_talk/services/message_sound_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
+
+import 'contact_key_test_helpers.dart' show openMemoryBox;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -117,6 +123,27 @@ void main() {
         isEmpty);
     expect(plays, before + 1);
     expect(disposed, inits);
+  });
+
+  test('Mac 关掉提示音后不响，打开后照常；手机不受影响', () async {
+    Hive.init(Directory.systemTemp.createTempSync('sound').path);
+    final box = await openMemoryBox(AppConfig.settingsBox);
+    addTearDown(() async {
+      DesktopLayout.debugOverride = null;
+      await Hive.close();
+    });
+    Future<int> played(bool mac, bool on) async {
+      DesktopLayout.debugOverride = mac;
+      await box.put(DesktopPref.sound.key, on);
+      final before = plays;
+      MessageSoundService().playReceiveSound();
+      await wait(600);
+      return plays - before;
+    }
+
+    expect(await played(true, false), 0);
+    expect(await played(true, true), 1);
+    expect(await played(false, false), 1);
   });
 
   test('加载失败：不抛错，下一条照常响', () async {
