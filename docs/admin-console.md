@@ -42,7 +42,7 @@
 
 家里的 IP 会变。变了以后要登录服务器改 nginx 和 `app.conf` 两处，并重启后端。
 
-回滚：换回旧程序即可，不用动数据库。但旧程序不认封禁和一次性密码：
+回滚：后台的表不用动，换回旧程序的完整顺序见 [`multi-device-implementation.md`](./multi-device-implementation.md) 8.4「回滚」。但旧程序不认封禁和一次性密码：
 
 - 被封禁的账号能重新登录。
 - 一次性密码的 72 小时期限和「必须先改密码」都失效，它会变成长期有效的普通密码。回滚前先查有哪些账号还没改密码：
@@ -115,4 +115,4 @@
 - **操作记录**程序只插入，没有修改和删除的入口。能直接登录数据库的人仍然改得了。
 - **跨站校验**比较来源的协议、域名和端口。协议以 nginx 传来的 `X-Forwarded-Proto` 为准，没有传就按 https。
 - **Cookie** 固定带 `Secure`，没有关闭的开关。
-- **本机测试**不需要改程序：打开 `http://127.0.0.1:端口/admin`，让浏览器或 curl 给每个请求带上 `X-Real-IP`、`X-Forwarded-For`（填名单里的 IP）和 `X-Forwarded-Proto: http`。Chrome 对本机地址照样接受带 `Secure` 的 Cookie。
+- **本机测试**不需要改程序：打开 `http://127.0.0.1:端口/admin`，让浏览器或 curl 给每个请求带上 `X-Real-IP`、`X-Forwarded-For`（填名单里的 IP）和 `X-Forwarded-Proto: http`。用 curl 发 POST 时还要带 `X-Admin-Request: 1` 和同源的 `Origin: http://127.0.0.1:端口`，否则返回 403；网页自己会带。Chrome 对本机地址照样接受带 `Secure` 的 Cookie。

@@ -12,6 +12,7 @@ import 'ui/route_stack.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/auth/key_gate_screen.dart';
 import 'ui/screens/auth/set_password_screen.dart';
+import 'ui/screens/home/chat_preview_menu.dart' show closeChatPreview;
 import 'ui/screens/home/home_screen.dart';
 import 'ui/i18n/app_language_provider.dart';
 import 'ui/theme/app_skin.dart';
@@ -154,6 +155,7 @@ class _PushTapRouter {
   }
 
   bool _open(Map<String, dynamic> payload) {
+    closeChatPreview();
     if (!Hive.isBoxOpen(AppConfig.userBox)) return false;
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');

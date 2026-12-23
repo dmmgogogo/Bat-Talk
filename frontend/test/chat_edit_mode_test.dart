@@ -1,8 +1,10 @@
 // 手机聊天列表、归档页的多选编辑：进出、勾选、批量已读/归档/删除、部分失败。
 import 'dart:io';
 
+import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/chat_list_provider.dart';
+import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
@@ -178,6 +180,27 @@ void main() {
     expect(data.calls, ['read g7']);
     expect(net.requests.where((r) => r.contains('read')), hasLength(1),
         reason: '手动标记的不用上报');
+    await close(tester);
+  });
+
+  testWidgets('在另一台设备上读过：未读归零时手动标记也去掉', (tester) async {
+    final container = await show(tester);
+    final flags = container.read(chatFlagsProvider.notifier);
+    for (final target in [kAlice, kHike, kBob]) {
+      await flags.setUnreadMark(target, true);
+    }
+    await settle(tester);
+    data
+      ..chats = [for (final c in data.chats) c.copyWith(unreadCount: 0)]
+      ..groups = [
+        for (final g in data.groups)
+          Group.fromJson({...g.toJson(), 'unread_count': 0})
+      ];
+    await container.read(conversationsProvider.notifier).refreshQuietly();
+    await container.read(groupListProvider.notifier).refreshQuietly();
+    await settle(tester);
+    // 周远本来就没有未读消息，标记是用户自己加的，留着
+    expect(container.read(chatFlagsProvider).unreadMarks, {kBob});
     await close(tester);
   });
 

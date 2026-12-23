@@ -675,7 +675,10 @@ void main() {
       expect(await cached(), isEmpty);
     });
 
-    test('旧的本机状态：隐藏记录、会话置顶和归档归升级后第一个登录的账号，置顶消息删掉', () async {
+    test('旧的本机状态：只登录过一个账号的，隐藏记录、会话置顶和归档都归它，置顶消息删掉', () async {
+      // 换过账号的见 legacy_message_cache_test.dart
+      await Hive.openBox(AppConfig.keysBox);
+      await Hive.openBox(AppConfig.sessionsBox);
       final box = await Hive.openBox('chat_local_state');
       await box.putAll({
         'pinned_conversations': [1],

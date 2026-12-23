@@ -54,8 +54,8 @@ import 'contact_key_test_helpers.dart';
 const _gid = 77, _bob = 900, _fake = 666;
 
 /// 建群、邀请页右上角的文字按钮。
-final pageAction =
-    find.byWidgetPredicate((w) => w is TgButton && w.label != null);
+final pageAction = find.byWidgetPredicate((w) =>
+    w is TgButton && w.label != null && w.label != '编辑'); // 后面聊天列表的
 
 class _FakeGroups extends GroupService {
   GroupRole role = GroupRole.owner;

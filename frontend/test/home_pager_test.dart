@@ -7,6 +7,7 @@ import 'package:bat_talk/ui/screens/friends/friends_screen.dart';
 import 'package:bat_talk/ui/screens/home/calls_tab.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
+import 'package:bat_talk/ui/screens/home/home_pager.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -47,7 +48,7 @@ void main() {
     }
   }
 
-  Future<void> show(WidgetTester tester,
+  Future<ProviderContainer> show(WidgetTester tester,
       {Size size = const Size(_width, 844)}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -58,6 +59,7 @@ void main() {
           theme: AppSkin.classicBlueTheme(), home: const HomeScreen()),
     ));
     await settle(tester);
+    return ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
   }
 
   Future<void> close(WidgetTester tester) async {
@@ -120,6 +122,53 @@ void main() {
     expect(nav(tester).currentIndex, 2);
     expect(left(tester, ConversationsTab), 0);
     await close(tester);
+  });
+
+  testWidgets('松手后动画没停又拖回原页：页面和底栏一致，也不算到过那一页', (tester) async {
+    await show(tester);
+    for (final (dx, back) in [(-200.0, 2), (200.0, 2)]) {
+      await tester.flingFrom(const Offset(_width / 2, 500), Offset(dx, 0), 900);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60)); // 还没停
+      expect(nav(tester).position, isNotNull);
+      await tester.flingFrom(
+          const Offset(_width / 2, 500), Offset(-dx, 0), 900);
+      await settle(tester);
+      expect(nav(tester).position, isNull);
+      expect(nav(tester).currentIndex, back);
+      expect(left(tester, ConversationsTab), 0);
+      expect(find.byType(ProfileScreen), findsNothing);
+      expect(find.byType(CallsTab), findsNothing);
+    }
+    await close(tester);
+  });
+
+  testWidgets('反向拖回时不通知到过别的页，停下才通知', (tester) async {
+    final seen = <int>[];
+    final pager = HomePager(
+        vsync: tester, initial: 1, count: 4, onSelected: seen.add);
+    addTearDown(pager.dispose);
+    pager
+      ..dragStart()
+      ..dragBy(0.6)
+      ..dragEnd(900); // 往第 0 页去
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(pager.page, lessThan(0.5));
+    expect(seen, isEmpty, reason: '还没停下');
+    pager
+      ..dragStart()
+      ..dragBy(-0.6)
+      ..dragEnd(-900);
+    await tester.pumpAndSettle();
+    expect(pager.page, 1);
+    expect(seen, isEmpty);
+    pager
+      ..dragStart()
+      ..dragBy(0.6)
+      ..dragEnd(900);
+    await tester.pumpAndSettle();
+    expect(seen, [0]);
   });
 
   testWidgets('点底栏直接切换；滚动位置留着', (tester) async {

@@ -281,6 +281,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           _isLoadingGroupKeys = false;
           _groupKeyIssue = issue;
         });
+        final shown = _shownKeyIssue;
+        noteGroupKeyIssue(
+            ref, widget.groupId, shown == null ? null : _keyIssueKey(shown));
       }
     }
   }
@@ -1598,15 +1601,17 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         : _groupKeyIssue;
   }
 
-  String _keyIssueText(_GroupKeyIssue issue, AppText text) => text
-      .t(switch (issue) {
+  static String _keyIssueKey(_GroupKeyIssue issue) => switch (issue) {
         _GroupKeyIssue.unavailable => 'group_key_unavailable',
         _GroupKeyIssue.waiting => 'group_key_waiting',
         _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
         _GroupKeyIssue.distributorChanged => 'group_key_distributor_changed',
         _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
         _GroupKeyIssue.reused => 'group_key_reused_banner',
-      })
+      };
+
+  String _keyIssueText(_GroupKeyIssue issue, AppText text) => text
+      .t(_keyIssueKey(issue))
       .replaceAll(
           '{name}', _memberName(_groupKeyOffer?.distributorUserId ?? 0));
 

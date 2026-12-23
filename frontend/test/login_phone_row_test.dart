@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/screens/auth/dial_codes.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/profile/language_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -57,6 +58,51 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
     }
+    await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
+  });
+
+  test('每个区号都有国旗和三种语言的名字，区号不重复', () {
+    expect({for (final d in kDialCodes) d.code}, hasLength(kDialCodes.length));
+    for (final d in kDialCodes) {
+      expect(d.region, matches(RegExp(r'^[A-Z]{2}$')), reason: d.code);
+      expect(d.flag.runes, hasLength(2), reason: d.code);
+      expect([d.en, d.zh, d.ja], everyElement(isNotEmpty), reason: d.code);
+    }
+    final sg = kDialCodes.firstWhere((d) => d.code == '+65');
+    expect(sg.flag, '🇸🇬');
+  });
+
+  testWidgets('选区号：显示国旗和当前语言的国家名，三种语言都能搜，选中的打勾', (tester) async {
+    await tester.runAsync(() =>
+        Hive.box(AppConfig.settingsBox).put('app_language', 'zh'));
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+          theme: AppSkin.classicBlueTheme(), home: const LoginScreen()),
+    ));
+    await tester.pump();
+    tester.takeException();
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      tester.takeException();
+    }
+
+    await tester.tap(find.text('+1'));
+    await settle();
+    expect(find.text('🇺🇸'), findsOneWidget);
+    expect(find.text('美国 / 加拿大'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    for (final query in ['新加坡', 'singap', 'シンガ', '65']) {
+      await tester.enterText(find.byType(TextField).last, query);
+      await settle();
+      expect(find.text('新加坡'), findsAtLeastNWidgets(1), reason: query);
+      expect(find.text('🇸🇬'), findsOneWidget, reason: query);
+      expect(find.text('🇺🇸'), findsNothing, reason: query);
+    }
+    await tester.tap(find.text('🇸🇬'));
+    await settle();
+    expect(find.text('🇸🇬'), findsNothing, reason: '选了就关掉');
+    expect(find.text('+65'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
   });
 

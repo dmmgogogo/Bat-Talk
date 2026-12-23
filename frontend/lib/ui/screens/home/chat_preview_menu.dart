@@ -1,7 +1,12 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../providers/chat_list_provider.dart';
 
 import '../../desktop/desktop_nav.dart' show DetailTarget;
 import '../../theme/tg_metrics.dart';
@@ -61,7 +66,9 @@ void showChatPreviewMenu(
   final navigator = Navigator.of(rowContext);
   final overlay = navigator.context.findRenderObject();
   // 震动由行上的 InkWell 长按反馈给出
-  navigator.push(_ChatMenuRoute(
+  closeChatPreview();
+  final route = _ChatMenuRoute(
+    background: _blurredBackground(box),
     row: box.localToGlobal(Offset.zero, ancestor: overlay) & box.size,
     target: target,
     actions: actions,
@@ -70,11 +77,65 @@ void showChatPreviewMenu(
         from: rowContext, to: navigator.context),
     barrierLabel:
         MaterialLocalizations.of(rowContext).modalBarrierDismissLabel,
-  ));
+  );
+  _shown = route;
+  navigator.push(route);
+}
+
+_ChatMenuRoute? _shown;
+
+/// 关掉开着的预览，没有就什么都不做。处理通知点击之前要先关，否则它会盖在新页面下面，
+/// 退回来还在。
+void closeChatPreview() {
+  final route = _shown;
+  _shown = null;
+  if (route == null || !route.isActive) return;
+  route.isCurrent
+      ? route.navigator?.pop()
+      : route.navigator?.removeRoute(route);
+}
+
+/// 模糊强度，和缩图的比例。
+const double _sigma = 34;
+const double _shrink = 0.25;
+
+/// 弹出那一刻整个屏幕的模糊小图。
+///
+/// 整屏的 [BackdropFilter] 每一帧都要重算，在预览里滑动时低端安卓会掉帧；
+/// 先缩小再模糊，只算一次，后面只是拉伸一张小图。截不到时返回 null，退回实时模糊。
+ui.Image? _blurredBackground(RenderObject row) {
+  RenderRepaintBoundary? page;
+  for (RenderObject? node = row; node != null; node = node.parent) {
+    if (node is RenderRepaintBoundary) page = node;
+  }
+  if (page == null) return null;
+  ui.Image? shot;
+  try {
+    shot = page.toImageSync(pixelRatio: _shrink);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawImage(
+        shot,
+        Offset.zero,
+        Paint()
+          ..imageFilter = ImageFilter.blur(
+              sigmaX: _sigma * _shrink,
+              sigmaY: _sigma * _shrink,
+              tileMode: TileMode.clamp));
+    final picture = recorder.endRecording();
+    final blurred = picture.toImageSync(shot.width, shot.height);
+    picture.dispose();
+    return blurred;
+  } catch (e) {
+    debugPrint('截取背景失败，改用实时模糊: ${e.runtimeType}');
+    return null;
+  } finally {
+    shot?.dispose();
+  }
 }
 
 class _ChatMenuRoute extends PopupRoute<void> {
   _ChatMenuRoute({
+    required this.background,
     required this.row,
     required this.target,
     required this.actions,
@@ -83,11 +144,19 @@ class _ChatMenuRoute extends PopupRoute<void> {
     required this.barrierLabel,
   });
 
+  final ui.Image? background;
   final Rect row;
   final DetailTarget target;
   final List<ChatMenuAction> actions;
   final VoidCallback onOpen;
   final CapturedThemes themes;
+
+  @override
+  void dispose() {
+    if (identical(_shown, this)) _shown = null;
+    background?.dispose();
+    super.dispose();
+  }
 
   @override
   final String barrierLabel;
@@ -108,7 +177,19 @@ class _ChatMenuRoute extends PopupRoute<void> {
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
           Animation<double> secondaryAnimation) =>
-      themes.wrap(_ChatMenuPage(
+      themes.wrap(Consumer(
+        builder: (context, ref, child) {
+          // 对方删掉对话、群解散、被移出时会话就没了，预览跟着关
+          ref.listen(chatRowProvider(target), (_, row) {
+            if (row == null && identical(_shown, this)) closeChatPreview();
+          });
+          return child!;
+        },
+        child: _page(animation),
+      ));
+
+  Widget _page(Animation<double> animation) => _ChatMenuPage(
+        background: background,
         animation: animation,
         row: row,
         target: target,
@@ -120,13 +201,14 @@ class _ChatMenuRoute extends PopupRoute<void> {
           run();
         },
         onOpen: onOpen,
-      ));
+      );
 }
 
 typedef _Layout = ({Rect? card, Rect menu, double scale});
 
 class _ChatMenuPage extends StatefulWidget {
   const _ChatMenuPage({
+    required this.background,
     required this.animation,
     required this.row,
     required this.target,
@@ -135,6 +217,7 @@ class _ChatMenuPage extends StatefulWidget {
     required this.onOpen,
   });
 
+  final ui.Image? background;
   final Animation<double> animation;
   final Rect row;
   final DetailTarget target;
@@ -245,17 +328,7 @@ class _ChatMenuPageState extends State<_ChatMenuPage> {
             return Stack(children: [
               // 不接点击，点空白处落到后面的遮罩上，关掉弹层
               Positioned.fill(
-                child: IgnorePointer(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 34 * t, sigmaY: 34 * t),
-                    child: ColoredBox(
-                      color: (dark
-                              ? const Color(0x99000000)
-                              : const Color(0x3D10131F))
-                          .withValues(alpha: (dark ? 0.6 : 0.24) * t),
-                    ),
-                  ),
-                ),
+                child: IgnorePointer(child: _backdrop(dark, t)),
               ),
               if (card != null && preview != null)
                 _flying(card, Rect.lerp(widget.row, card, move)!, move, t,
@@ -276,6 +349,27 @@ class _ChatMenuPageState extends State<_ChatMenuPage> {
         ),
       ),
     );
+  }
+
+  Widget _backdrop(bool dark, double t) {
+    final tint = ColoredBox(
+        color: (dark ? Colors.black : const Color(0xFF10131F))
+            .withValues(alpha: (dark ? 0.6 : 0.24) * t));
+    final image = widget.background;
+    if (image == null) {
+      return BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: _sigma * t, sigmaY: _sigma * t),
+          child: tint);
+    }
+    return Stack(fit: StackFit.expand, children: [
+      RawImage(
+        image: image,
+        fit: BoxFit.fill,
+        filterQuality: FilterQuality.medium,
+        opacity: AlwaysStoppedAnimation(t),
+      ),
+      tint,
+    ]);
   }
 
   /// 从那一行长成卡片。内容一直按最终大小排版，只缩放和裁剪。

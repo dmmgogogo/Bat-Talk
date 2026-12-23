@@ -119,6 +119,7 @@ void main() {
     for (final id in [1, 2]) {
       await MessageCacheService().getChatMessages(id);
     }
+    await Hive.openBox(AppConfig.sessionsBox);
     server = FakeSyncServer();
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),

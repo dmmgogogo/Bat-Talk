@@ -9,7 +9,9 @@ class HomePager extends ChangeNotifier {
     required int initial,
     required this.count,
     required this.onSelected,
-  }) : _c = AnimationController.unbounded(value: initial.toDouble(), vsync: vsync) {
+  })  : _reported = initial,
+        _c = AnimationController.unbounded(
+            value: initial.toDouble(), vsync: vsync) {
     _c.addListener(notifyListeners);
   }
 
@@ -19,9 +21,11 @@ class HomePager extends ChangeNotifier {
   final AnimationController _c;
   final int count;
 
-  /// 滑动松手后定下来的那一页。
+  /// 滑动后真正停下来的那一页。中途又被拖回原页的不算到过，不通知。
   final ValueChanged<int> onSelected;
 
+  /// 上次告诉外面的页，[jumpTo] 时外面自己知道。
+  int _reported;
   int _from = 0;
   bool _dragging = false;
 
@@ -33,6 +37,7 @@ class HomePager extends ChangeNotifier {
   /// 点底栏、推送跳转：页面直接换（照 Telegram），选中块由底栏自己滑过去。
   void jumpTo(int index) {
     _dragging = false;
+    _reported = index;
     _c.value = index.toDouble(); // 会停掉正在跑的动画
   }
 
@@ -67,8 +72,14 @@ class HomePager extends ChangeNotifier {
         .animateTo(to.toDouble(),
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutCubic)
-        .whenComplete(notifyListeners);
-    if (to != _from) onSelected(to);
+        // 半路被打断（又拖了一下、点了底栏）时不会走到这里
+        .then((_) {
+      if (to != _reported) {
+        _reported = to;
+        onSelected(to);
+      }
+      notifyListeners();
+    });
   }
 
   @override

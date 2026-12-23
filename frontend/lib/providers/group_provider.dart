@@ -114,6 +114,22 @@ void markGroupKeyNeedsTrust(WidgetRef ref, int groupId, bool needsTrust) {
   };
 }
 
+/// 群 id → 最近一次没领到群密钥的原因（文案的键），领到了就去掉。只在内存里，
+/// 聊天列表的预览用它说明为什么解不开。
+final groupKeyIssueProvider =
+    StateProvider.autoDispose<Map<int, String>>((ref) => const {});
+
+/// 更新 [groupKeyIssueProvider]，[issue] 为 null 表示没有问题。
+void noteGroupKeyIssue(WidgetRef ref, int groupId, String? issue) {
+  final notifier = ref.read(groupKeyIssueProvider.notifier);
+  if (notifier.state[groupId] == issue) return;
+  notifier.state = {
+    for (final e in notifier.state.entries)
+      if (e.key != groupId) e.key: e.value,
+    if (issue != null) groupId: issue,
+  };
+}
+
 /// 密钥与本机另一个群相同、停止发送的群，用来在群列表上标记。
 final groupKeyConflictProvider = Provider.autoDispose<Set<int>>((ref) {
   final signal = SignalProtocolService();

@@ -28,6 +28,7 @@ import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/group_key_distributor.dart';
 import '../../../services/sync/sync_coordinator.dart';
+import '../../../models/conversation_model.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
@@ -591,12 +592,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     try {
       final receipt = await GroupKeyDistributor(ref.read(groupServiceProvider))
           .receive(groupId);
-      if (mounted && receipt == GroupKeyReceipt.ready) {
-        markGroupKeyNeedsTrust(ref, groupId, false);
-      }
+      if (!mounted) return;
+      final ready = receipt == GroupKeyReceipt.ready;
+      if (ready) markGroupKeyNeedsTrust(ref, groupId, false);
+      noteGroupKeyIssue(ref, groupId, ready ? null : 'group_key_waiting');
     } on GroupKeyNeedsTrustException {
       if (mounted) markGroupKeyNeedsTrust(ref, groupId, true);
     } catch (e) {
+      if (mounted) {
+        noteGroupKeyIssue(
+            ref,
+            groupId,
+            switch (e) {
+              GroupKeyUnwrapFailedException() => 'group_key_wrong_identity',
+              GroupKeyDistributorChangedException() =>
+                'group_key_distributor_changed',
+              _ => 'group_key_unavailable',
+            });
+      }
       _logger.w('拉取群密钥失败: group=$groupId, err=$e');
     }
   }
@@ -745,6 +758,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.listen(loadedGroupsProvider, (prev, next) => _updateGroupUnread());
     // 切换群静音后底栏角标立刻重算（静音的群不计入）
     ref.listen(groupMuteProvider, (prev, next) => _updateGroupUnread());
+
+    // 未读变成 0：在这里或另一台设备上读过了，手动标记的也算读过。
+    // 看未读数而不看同步事件：自己刚读完的事件会晚到，不能把之后又标上的清掉
+    ref.listen(loadedConversationsProvider, (prev, next) {
+      for (final c in next?.values ?? const <Conversation>[]) {
+        if (c.unreadCount == 0 && (prev?[c.contactUserId]?.unreadCount ?? 0) > 0) {
+          clearUnreadMark(ref, DetailTarget.chat(c.contactUserId));
+        }
+      }
+    });
+    ref.listen(groupUnreadCountsProvider, (prev, next) {
+      next.forEach((id, count) {
+        if (count == 0 && (prev?[id] ?? 0) > 0) {
+          clearUnreadMark(ref, DetailTarget.group(id));
+        }
+      });
+    });
 
     // 手动未读变了，角标跟着变
     ref.watch(unreadMarkCountProvider);

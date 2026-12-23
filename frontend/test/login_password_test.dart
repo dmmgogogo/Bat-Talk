@@ -276,7 +276,8 @@ void main() {
       await tester.enterText(phone, '2025550100');
       await tester.tap(button('登录'));
       await tester.pump();
-      expect(find.text('请输入密码'), findsOneWidget);
+      expect(find.text('请输入密码。以前没有设置过密码的，请联系管理员'),
+          findsOneWidget);
       expect(requests, isEmpty);
 
       holdLogin = Completer();
@@ -309,6 +310,12 @@ void main() {
     await tester.tap(button('注册'));
     await tester.pump();
     expect(find.text('两次输入的密码不一致'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(2), '');
+    await tester.tap(button('注册'));
+    await tester.pump();
+    expect(find.text('请输入密码'), findsOneWidget,
+        reason: '注册的人没有「以前没设过密码」这回事');
+    await tester.enterText(find.byType(TextField).at(2), 'abc12345');
     await tester.enterText(find.byType(TextField).at(3), 'abc12345');
     await tester.tap(button('注册'));
     await tester.pump();

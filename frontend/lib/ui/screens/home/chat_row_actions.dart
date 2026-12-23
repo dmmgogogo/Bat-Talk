@@ -119,9 +119,11 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
               () => _markRead(target))
           : ChatMenuAction(Icons.mark_chat_unread_outlined,
               t('conv_mark_unread'), () => _setUnreadMark(target, true)),
-      ChatMenuAction(Icons.push_pin_outlined,
-          t(row.pinned ? 'conv_unpin' : 'conv_pin_short'),
-          () => _togglePin(target)),
+      // 归档时会取消置顶，归档着的不给再置顶
+      if (!archived)
+        ChatMenuAction(Icons.push_pin_outlined,
+            t(row.pinned ? 'conv_unpin' : 'conv_pin_short'),
+            () => _togglePin(target)),
       // 私聊没有免打扰
       if (target.isGroup)
         ChatMenuAction(

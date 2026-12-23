@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 
+import '../config/app_config.dart';
+import 'legacy_message_cache.dart';
 import 'local_store.dart';
 import 'message_cache_service.dart';
 
@@ -69,35 +71,112 @@ class ChatLocalState {
     await box.compact();
   }
 
-  /// 打开 box，并处理升级前不分账号的旧数据：「仅为我删除」的记录、会话置顶和归档
-  /// 归当前账号；置顶消息里有明文，直接删。
+  /// 打开 box，并处理升级前不分账号的旧数据：「仅为我删除」的记录、会话置顶和归档，能确证是
+  /// 当前账号的才归它，其余的留着等主人登录；置顶消息里有明文，直接删。
   Future<Box> open() async {
     key('');
     final box = await LocalStore.openBox(boxName);
+    // 认不出的留在 box 里，同一次运行不重复认
+    final checked = _checked[box] ??= {};
+    if (checked.contains(_account)) return box;
     try {
-      final legacy = [
+      await box.deleteAll([
         for (final k in box.keys)
-          if (k is String &&
-              (k == 'pinned_conversations' ||
-                  k == 'archived_conversations' ||
-                  k.startsWith(_legacyPinnedMessage) ||
-                  k.startsWith(_hidden)))
-            k
-      ];
-      if (legacy.isEmpty) return box;
-      await box.putAll({
-        for (final k in legacy)
-          if (!k.startsWith(_legacyPinnedMessage))
-            if (box.get(k) case final List old)
-              key(k): {
-                ...old,
-                if (box.get(key(k)) case final List current) ...current,
-              }.toList()
-      });
-      await box.deleteAll(legacy);
+          if (k is String && k.startsWith(_legacyPinnedMessage)) k
+      ]);
+      await _claimLegacy(box);
+      checked.add(_account!);
     } catch (e) {
-      debugPrint('处理旧的聊天本机状态失败，下次再试: $e');
+      debugPrint('处理旧的聊天本机状态失败，下次再试: ${e.runtimeType}');
     }
     return box;
+  }
+
+  static final _checked = Expando<Set<String>>();
+  static const _legacyLists = ['pinned_conversations', 'archived_conversations'];
+
+  Future<void> _claimLegacy(Box box) async {
+    final hidden = [
+      for (final k in box.keys)
+        if (k is String && k.startsWith(_hidden)) k
+    ];
+    final ids = {
+      for (final name in _legacyLists)
+        if (box.get(name) case final List old) ...old.map((id) => '$id'),
+      for (final k in hidden)
+        if (k.startsWith('${_hidden}conv_'))
+          k.substring('${_hidden}conv_'.length),
+    };
+    if (ids.isEmpty && hidden.isEmpty) return;
+
+    final others = _otherAccounts();
+    final all = others.isEmpty;
+    final mine = {
+      for (final id in ids)
+        if (all || await _isMine(id, others)) id
+    };
+    // 从这里起每个键的读和写之间没有 await：同时打开的几处不会互相盖掉
+    for (final name in _legacyLists) {
+      if (box.get(name) case final List old) {
+        await _move(box, name, [
+          for (final id in old)
+            if (mine.contains('$id')) id
+        ], [
+          for (final id in old)
+            if (!mine.contains('$id')) id
+        ]);
+      }
+    }
+    for (final k in hidden) {
+      // 还没有会话的（contact_）看不出是谁的
+      final claimed =
+          all || mine.contains(k.substring(_hidden.length).split('conv_').last);
+      if (box.get(k) case final List old when claimed) {
+        await _move(box, k, old, const []);
+      }
+    }
+  }
+
+  Future<void> _move(Box box, String name, List claimed, List rest) =>
+      Future.wait([
+        if (claimed.isNotEmpty)
+          box.put(
+              key(name),
+              {
+                ...claimed,
+                if (box.get(key(name)) case final List current) ...current,
+              }.toList()),
+        rest.isEmpty ? box.delete(name) : box.put(name, rest),
+      ]);
+
+  /// 这台手机上登录过的其他账号的前缀和身份公钥指纹。手机上密钥永不删除，只有一个账号就全是它的。
+  Map<String, Set<String>> _otherAccounts() {
+    final prefix = RegExp(r'^(?:prod|dev)_u\d+_');
+    final others = <String, Set<String>>{};
+    for (final name in [AppConfig.keysBox, AppConfig.sessionsBox]) {
+      for (final k in Hive.box(name).keys) {
+        final account = k is String ? prefix.stringMatch(k) : null;
+        if (account == null || account == _account) continue;
+        others[account] ??= LegacyMessageCache.fingerprintsOf(account);
+      }
+    }
+    return others;
+  }
+
+  /// 会话 [id] 有当前账号的消息缓存，它就在这个会话里；规则见 [LegacyMessageCache]。
+  /// 对方也在这台手机上登录过的，两个账号的会话 id 相同，看不出是谁置顶的，不认。
+  Future<bool> _isMine(String id, Map<String, Set<String>> others) async {
+    final conversation = int.tryParse(id);
+    if (conversation == null ||
+        !await Hive.boxExists('chat_msg_$_account$id')) {
+      return false;
+    }
+    final messages = await MessageCacheService(account: _account)
+        .getChatMessages(conversation);
+    return messages.isNotEmpty &&
+        !messages.any((m) => others.entries.any((other) =>
+            other.key.endsWith('_u${m['sender_user_id']}_') ||
+            LegacyMessageCache.sealedWith(
+                other.value, m['encrypted_content'])));
   }
 }

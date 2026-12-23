@@ -13,6 +13,7 @@ import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/archived_conversations_screen.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
+import 'package:bat_talk/ui/screens/home/chat_preview_menu.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
@@ -242,6 +243,72 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('本机没有群密钥：不显示正常小锁，说明真实原因', (tester) async {
+    await tester.runAsync(() async {
+      final keys = Hive.box(AppConfig.keysBox);
+      await keys.deleteAll([
+        for (final k in keys.keys)
+          if ('$k'.contains('group_key')) k
+      ]);
+    });
+    final container = await show(tester);
+    container.listen(groupKeyIssueProvider, (_, __) {});
+    Finder inCard(Finder f) => find.descendant(of: _card, matching: f);
+    await open(tester, kHike);
+    expect(inCard(find.byIcon(Icons.lock_rounded)), findsNothing);
+    expect(inCard(find.byIcon(Icons.warning_rounded)), findsOneWidget);
+    expect(inCard(find.text('群密钥未就绪，点击重试')), findsOneWidget);
+    container.read(groupKeyIssueProvider.notifier).state = {
+      7: 'group_key_waiting'
+    };
+    await settle(tester);
+    expect(inCard(find.text('等待群主或管理员确认')), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('会话没了预览自动关；处理通知前能先关掉', (tester) async {
+    final container = await show(tester);
+    await open(tester, kHike);
+    data.groups.removeWhere((g) => g.id == 7);
+    await container.read(groupListProvider.notifier).refresh();
+    await settle(tester);
+    expect(_menu, findsNothing);
+    expect(row(kHike), findsNothing);
+
+    await open(tester, kAlice);
+    closeChatPreview();
+    await settle(tester);
+    expect(_menu, findsNothing);
+    closeChatPreview(); // 没开着时无害
+    expect(find.byType(ConversationsTab), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('看着的时候缓存变了：只补新的，已经解开的不重解', (tester) async {
+    await show(tester);
+    await open(tester, kHike);
+    // 删掉密钥，旧消息还显示得出来说明用的是已解开的
+    await tester.runAsync(() async {
+      final keys = Hive.box(AppConfig.keysBox);
+      await keys.deleteAll([
+        for (final k in keys.keys)
+          if ('$k'.contains('group_key')) k
+      ]);
+      await MessageCacheService().updateGroupMessages(
+          7,
+          (current) => [
+                {...current.first, 'id': 57, 'message_key': 'g57'},
+                ...current
+              ]);
+    });
+    await settle(tester);
+    expect(find.descendant(of: _card, matching: find.text('我带头灯和急救包')),
+        findsOneWidget);
+    expect(find.descendant(of: _card, matching: find.text('[加密消息]')),
+        findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('旧菜单和侧滑里的功能都在：私聊、群、自己的群；读屏操作是同一份', (tester) async {
     await show(tester);
     List<String> labels() => [
@@ -304,6 +371,7 @@ void main() {
     await open(tester, kBob);
     expect(_card, findsOneWidget);
     expect(_inMenu('归档'), findsNothing);
+    expect(_inMenu('置顶'), findsNothing, reason: '归档着的不能置顶');
     await tapReal(tester, _inMenu('取消归档'));
     expect(container.read(archivedChatsProvider).items, isEmpty);
     await close(tester);

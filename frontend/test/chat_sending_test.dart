@@ -968,7 +968,7 @@ void main() {
     await tester.longPress(find.text('U$_bob'));
     await settle(tester);
     expect(find.byKey(const ValueKey('chat_preview_menu')), findsOneWidget);
-    await tester.tapAt(const Offset(200, 20));
+    await tester.tapAt(const Offset(3, 20));
     await settle(tester);
     expect(find.byKey(const ValueKey('chat_preview_menu')), findsNothing);
 

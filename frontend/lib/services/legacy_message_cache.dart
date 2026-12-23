@@ -86,6 +86,40 @@ class LegacyMessageCache {
     }
   }
 
+  /// 本机存着的 [account] 的身份公钥（当前的和归档的）的指纹。
+  static Set<String> fingerprintsOf(String account) {
+    final box = Hive.box(AppConfig.keysBox);
+    final fingerprints = <String>{};
+    for (final key in box.keys) {
+      if (key is! String || !key.startsWith(account)) continue;
+      final name = key.substring(account.length);
+      if (name != 'local_keypair' && !name.startsWith('archived_keypair_')) {
+        continue;
+      }
+      try {
+        final pair = jsonDecode(box.get(key) as String) as Map;
+        fingerprints.add(
+            IdentityPublicKey.fromBase64(pair['publicKey'] as String)
+                .fingerprint);
+      } catch (_) {
+        // 损坏的钥当作没有
+      }
+    }
+    return fingerprints;
+  }
+
+  /// 私聊密文外层（v2 起）写着双方公钥的指纹，看里面有没有 [fingerprints] 之一。
+  static bool sealedWith(Set<String> fingerprints, Object? content) {
+    if (content is! String || fingerprints.isEmpty) return false;
+    try {
+      final outer = jsonDecode(utf8.decode(base64Decode(content))) as Map;
+      return fingerprints.contains(outer['sfp']) ||
+          fingerprints.contains(outer['rfp']);
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> _rename(Directory dir, String from, String to) async {
     // 新名字已经有了，是从服务器拉的，比这份新
     final exists = await File('${dir.path}/$to.hive').exists() ||
@@ -128,38 +162,18 @@ class _Evidence {
     final account = MessageCacheService.accountPrefix(userId);
     final box = Hive.box(AppConfig.keysBox);
     final groupKey = RegExp('^${RegExp.escape(account)}group_keys?_(\\d+)\$');
-    final fingerprints = <String>{};
     final groupIds = <int>{};
     for (final key in box.keys) {
-      if (key is! String || !key.startsWith(account)) continue;
+      if (key is! String) continue;
       final group = groupKey.firstMatch(key);
       if (group != null) groupIds.add(int.parse(group[1]!));
-      final name = key.substring(account.length);
-      if (name != 'local_keypair' && !name.startsWith('archived_keypair_')) {
-        continue;
-      }
-      try {
-        final pair = jsonDecode(box.get(key) as String) as Map;
-        fingerprints.add(
-            IdentityPublicKey.fromBase64(pair['publicKey'] as String)
-                .fingerprint);
-      } catch (_) {
-        // 损坏的钥当作没有
-      }
     }
-    return _Evidence(userId, account, fingerprints, groupIds);
+    return _Evidence(userId, account,
+        LegacyMessageCache.fingerprintsOf(account), groupIds);
   }
 
-  /// 私聊密文外层（v2 起）写着双方公钥的指纹。缓存里没有接收人字段，只收不发的会话只能靠它认。
+  /// 缓存里没有接收人字段，只收不发的会话只能靠它认。
   /// 更早的 v1 没有指纹，认不出来，留着不动。
-  bool inEnvelope(Object? content) {
-    if (content is! String || fingerprints.isEmpty) return false;
-    try {
-      final outer = jsonDecode(utf8.decode(base64Decode(content))) as Map;
-      return fingerprints.contains(outer['sfp']) ||
-          fingerprints.contains(outer['rfp']);
-    } catch (_) {
-      return false;
-    }
-  }
+  bool inEnvelope(Object? content) =>
+      LegacyMessageCache.sealedWith(fingerprints, content);
 }

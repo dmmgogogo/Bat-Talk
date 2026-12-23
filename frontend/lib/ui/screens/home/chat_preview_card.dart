@@ -12,6 +12,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/chat_list_provider.dart';
 import '../../../providers/contact_key_provider.dart';
 import '../../../providers/friend_provider.dart';
+import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/chat_local_state.dart';
 import '../../../services/local_store.dart';
@@ -149,31 +150,77 @@ class _ChatPreviewCardState extends ConsumerState<ChatPreviewCard> {
           if (!hidden.contains(m.messageKey)) m
       ];
     }
-    final items = <_Item>[];
-    await const MessageIdLedger().batch(() async {
-      for (final m in messages) {
-        if (stale()) return;
-        var shown = m;
-        if (m.decryptedContent == null) {
-          try {
-            // 和聊天页一样，只用本机的钥再试一次
-            shown = await service.redecryptLocally(m, _target.id);
-          } on DuplicateMessageException {
-            continue;
-          }
+    await _openAll(messages, stale, show, (m) async {
+      var opened = m;
+      if (m.decryptedContent == null) {
+        final key = (m.id, m.messageKey, m.encryptedContent);
+        // 和聊天页一样，只用本机的钥再试一次；已读等状态以缓存里的为准
+        try {
+          final known = _redecrypted[key] ??
+              await service.redecryptLocally(m, _target.id);
+          if (known.decryptedContent != null) _redecrypted[key] = known;
+          opened = m.copyWith(
+              decryptedContent: known.decryptedContent,
+              unconfirmedKey: known.unconfirmedKey,
+              mid: known.mid);
+        } on DuplicateMessageException {
+          return null;
         }
-        items.add((
-          message: shown,
-          mine: m.senderUserId != _target.id,
-          group: null,
-          placeholder: null,
-          oldKey: false,
-        ));
-        if (items.length == _firstBatch) show(List.of(items));
       }
-      show(items); // 不等登记写盘
+      return (
+        message: opened,
+        mine: m.senderUserId != _target.id,
+        group: null,
+        placeholder: null,
+        oldKey: false,
+      );
     });
   }
+
+  /// 逐条解开并显示。第一批先出来，其余的等弹出动画走完再解，免得掉帧。
+  Future<void> _openAll<T>(
+      List<T> messages,
+      bool Function() stale,
+      void Function(List<_Item>) show,
+      Future<_Item?> Function(T message) open) async {
+    final items = <_Item>[];
+    Future<void> run(Iterable<T> part) =>
+        const MessageIdLedger().batch(() async {
+          for (final m in part) {
+            if (stale()) return;
+            if (await open(m) case final item?) items.add(item);
+          }
+        });
+    await run(messages.take(_firstBatch));
+    if (messages.length > _firstBatch) {
+      // 已经显示着全部时，不能先缩短成一批
+      if (_items == null) show(List.of(items));
+      await _opened();
+      await run(messages.skip(_firstBatch));
+    }
+    show(items);
+  }
+
+  /// 弹出动画走完（或已经在收回）。
+  Future<void> _opened() async {
+    if (!mounted) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || animation.status != AnimationStatus.forward) return;
+    final done = Completer<void>();
+    void listen(AnimationStatus status) {
+      if (status != AnimationStatus.forward && !done.isCompleted) {
+        done.complete();
+      }
+    }
+
+    animation.addStatusListener(listen);
+    await done.future;
+    animation.removeStatusListener(listen);
+  }
+
+  /// 这次预览里已经解开的，缓存变了只解新的。解不开的不记，密钥来了还能再试。
+  final _redecrypted = <Object, Message>{};
+  final _groupContents = <Object, GroupMessageContent>{};
 
   Future<void> _readGroup(
       bool Function() stale, void Function(List<_Item>) show) async {
@@ -192,45 +239,49 @@ class _ChatPreviewCardState extends ConsumerState<ChatPreviewCard> {
       ];
     }
     final signal = SignalProtocolService();
-    final items = <_Item>[];
-    List<_Item> visible() => keepSmallestId(List.of(items),
+    final noKey = await signal.currentGroupKey(_target.id) == null;
+    if (stale()) return;
+    if (noKey != _noGroupKey) setState(() => _noGroupKey = noKey);
+    // 服务器重放的，同一个 mid 只留 ID 最小的一条
+    void showVisible(List<_Item> items) => show(keepSmallestId(items,
         midOf: (i) => i.message.mid,
         senderOf: (i) => i.message.senderUserId,
-        idOf: (i) => i.message.id);
-    await const MessageIdLedger().batch(() async {
-      for (final m in messages) {
-        if (stale()) return;
-        final content =
-            m.isSystemNotice ? null : await signal.openGroupMessage(m);
-        if (content?.duplicate ?? false) continue;
-        items.add((
-          message: Message(
-            id: m.id,
-            messageKey: m.messageKey,
-            senderUserId: m.fromUserId,
-            senderDeviceId: '',
-            encryptedContent: '',
-            messageType: m.messageType,
-            isPreKeyMessage: false,
-            sentAt: m.sentAt.millisecondsSinceEpoch ~/ 1000,
-            readAt: (m.readCount ?? 0) > 0 ? 1 : null,
-            decryptedContent: content?.text,
-            mid: content?.mid,
-          ),
-          mine: m.fromUserId == me,
-          group: m,
-          placeholder: m.isRecalled
-              ? 'group_message_recalled'
-              : content?.unencrypted ?? false
-                  ? 'msg_unencrypted'
-                  : null,
-          oldKey: !m.isRecalled && (content?.oldKey ?? false),
-        ));
-        if (items.length == _firstBatch) show(visible());
-      }
-      show(visible());
+        idOf: (i) => i.message.id));
+    await _openAll(messages, stale, showVisible, (m) async {
+      final key = (m.id, m.messageKey, m.ciphertext);
+      final content = m.isSystemNotice
+          ? null
+          : _groupContents[key] ?? await signal.openGroupMessage(m);
+      if (content?.duplicate ?? false) return null;
+      if (content?.text != null) _groupContents[key] = content!;
+      return (
+        message: Message(
+          id: m.id,
+          messageKey: m.messageKey,
+          senderUserId: m.fromUserId,
+          senderDeviceId: '',
+          encryptedContent: '',
+          messageType: m.messageType,
+          isPreKeyMessage: false,
+          sentAt: m.sentAt.millisecondsSinceEpoch ~/ 1000,
+          readAt: (m.readCount ?? 0) > 0 ? 1 : null,
+          decryptedContent: content?.text,
+          mid: content?.mid,
+        ),
+        mine: m.fromUserId == me,
+        group: m,
+        placeholder: m.isRecalled
+            ? 'group_message_recalled'
+            : content?.unencrypted ?? false
+                ? 'msg_unencrypted'
+                : null,
+        oldKey: !m.isRecalled && (content?.oldKey ?? false),
+      );
     });
   }
+
+  /// 本机没有这个群的密钥。
+  bool _noGroupKey = false;
 
   // ===== 界面 =====
 
@@ -463,7 +514,11 @@ class _ChatPreviewCardState extends ConsumerState<ChatPreviewCard> {
           ? text.t('group_key_reused')
           : row.keyNeedsTrust
               ? text.t('group_key_needs_trust')
-              : null;
+              : _noGroupKey
+                  ? text.t(ref.watch(groupKeyIssueProvider
+                          .select((m) => m[_target.id])) ??
+                      'group_key_unavailable')
+                  : null;
     }
     final state = ref.watch(contactKeyStateProvider(_target.id));
     return !state.blocked
