@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -19,6 +20,7 @@ import '../../../services/message_cache_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/truncate_preview.dart';
+import '../camera/photo_flow.dart';
 import '../friends/new_chat_screen.dart';
 import '../groups/create_group_screen.dart';
 import 'archived_conversations_screen.dart';
@@ -33,6 +35,7 @@ import '../../theme/app_skin.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/photo_sending.dart';
 import '../../widgets/swipe_action_row.dart';
 import '../../widgets/unread_badge.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
@@ -59,6 +62,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     DesktopCommands.search.addListener(_openSearch);
     Future.microtask(
         () => ref.read(conversationsProvider.notifier).loadConversations());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(resumePhotoFlow(context, ref));
+    });
   }
 
   @override
@@ -706,13 +712,23 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
         TgHeader(
           title: text.t('tab_chats'),
-          trailing: TgButton(
-            icon: Icons.edit_square,
-            iconSize: 22,
-            filled: true,
-            tooltip: text.t('new_chat'),
-            onPressed: _newChat,
-          ),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (DesktopCaps.camera) ...[
+              TgButton(
+                icon: Icons.photo_camera_outlined,
+                tooltip: text.t('take_photo'),
+                onPressed: () => startPhotoFlow(context, ref),
+              ),
+              const SizedBox(width: Tg.headerButtonGap),
+            ],
+            TgButton(
+              icon: Icons.edit_square,
+              iconSize: 22,
+              filled: true,
+              tooltip: text.t('new_chat'),
+              onPressed: _newChat,
+            ),
+          ]),
         ),
         if (desktop)
           Padding(
@@ -932,6 +948,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                       child: _searchField(text),
                     ),
                   ),
+                const SliverToBoxAdapter(child: PhotoSendingStrip()),
                 if (error != null && !nothingLoaded)
                   SliverToBoxAdapter(
                     child: _failureStrip(text,

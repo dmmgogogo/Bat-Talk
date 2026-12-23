@@ -957,6 +957,32 @@ class AppText {
         'This group\'s key is the same as another group\'s on this computer. The two keys may have been swapped, so sending is paused.',
     'group_key_reused_banner_desktop':
         'This group\'s key is the same as another group\'s on this computer. The two keys may have been swapped, so sending is paused. Tap for details.',
+    // 从聊天列表拍照发送
+    'photo_intro_title': 'Take photos in Bat Talk?',
+    'photo_intro_body':
+        'Bat Talk needs the camera to take a photo you can send to friends. Photos are end-to-end encrypted and are not saved to your photo library.',
+    'photo_intro_confirm': 'Continue',
+    'photo_in_call': "You can't take photos during a call",
+    'photo_restricted': 'The camera is restricted on this device',
+    'photo_take_failed': 'Could not take the photo. Please try again.',
+    'photo_retake': 'Retake',
+    'photo_caption_hint': 'Add a caption',
+    'photo_send': 'Send',
+    'photo_send_to': 'Send To',
+    'photo_recent': 'Recent',
+    'photo_friends': 'Friends',
+    'photo_blocked': 'Blocked',
+    'photo_not_friend': 'Not in your friends',
+    'photo_group_no_key': 'No group key yet. Open the group first.',
+    'photo_group_key_reused': 'Sending paused: group key problem',
+    'photo_sending_to': 'Sending photo to {names}',
+    'photo_sending_many': 'Sending to {count} chats',
+    'photo_failed_to': 'Photo not sent to {names}',
+    'photo_caption_failed_to':
+        'Photo sent, but the caption was not sent to {names}',
+    'photo_row_sending': 'Sending photo… {percent}%',
+    'photo_row_failed': 'Photo not sent',
+    'photo_discard': 'Discard',
   };
 
   static const Map<String, String> _ja = {
@@ -1799,6 +1825,30 @@ class AppText {
         'このグループの鍵は、このパソコンにある別のグループの鍵と同じです。2つの鍵が入れ替えられた可能性があるため、送信を停止しています。',
     'group_key_reused_banner_desktop':
         'このグループの鍵は、このパソコンにある別のグループの鍵と同じです。2つの鍵が入れ替えられた可能性があるため、送信を停止しています。タップして対処',
+    // 从聊天列表拍照发送
+    'photo_intro_title': 'Bat Talk で写真を撮りますか？',
+    'photo_intro_body': '友だちに送る写真を撮るためにカメラを使います。写真はエンドツーエンドで暗号化され、写真ライブラリには保存されません。',
+    'photo_intro_confirm': '続ける',
+    'photo_in_call': '通話中は写真を撮れません',
+    'photo_restricted': 'この端末ではカメラの使用が制限されています',
+    'photo_take_failed': '写真を撮れませんでした。もう一度お試しください',
+    'photo_retake': '撮り直す',
+    'photo_caption_hint': '説明を追加',
+    'photo_send': '送信',
+    'photo_send_to': '送信先',
+    'photo_recent': '最近',
+    'photo_friends': '友だち',
+    'photo_blocked': 'ブロック中',
+    'photo_not_friend': '友だちではありません',
+    'photo_group_no_key': 'グループ鍵がありません。先にグループを開いてください',
+    'photo_group_key_reused': 'グループ鍵に問題があり送信を停止中',
+    'photo_sending_to': '{names} に写真を送信中',
+    'photo_sending_many': '{count} 件のチャットに送信中',
+    'photo_failed_to': '{names} に写真を送信できませんでした',
+    'photo_caption_failed_to': '写真は送信しましたが、説明を {names} に送信できませんでした',
+    'photo_row_sending': '写真を送信中… {percent}%',
+    'photo_row_failed': '写真を送信できませんでした',
+    'photo_discard': '破棄',
   };
 
   static const Map<String, String> _zh = {
@@ -2650,5 +2700,29 @@ class AppText {
         '这个群的密钥和这台电脑上另一个群的相同，两个群的密钥可能被调换过，已暂停发送。',
     'group_key_reused_banner_desktop':
         '这个群的密钥和这台电脑上另一个群的相同，两个群的密钥可能被调换过，已暂停发送。点此处理',
+    // 从聊天列表拍照发送
+    'photo_intro_title': '用 Bat Talk 拍照？',
+    'photo_intro_body': '需要使用摄像头拍照，拍完可以发给好友。照片端到端加密，不会存进系统相册。',
+    'photo_intro_confirm': '继续',
+    'photo_in_call': '正在通话，结束后才能拍照',
+    'photo_restricted': '这台设备限制了摄像头的使用',
+    'photo_take_failed': '没有拍成，请重试',
+    'photo_retake': '重拍',
+    'photo_caption_hint': '添加说明',
+    'photo_send': '发送',
+    'photo_send_to': '发送给',
+    'photo_recent': '最近聊天',
+    'photo_friends': '好友',
+    'photo_blocked': '已屏蔽',
+    'photo_not_friend': '已不是好友',
+    'photo_group_no_key': '还没有群密钥，请先打开这个群',
+    'photo_group_key_reused': '群密钥有问题，已暂停发送',
+    'photo_sending_to': '正在发送照片给 {names}',
+    'photo_sending_many': '正在发送给 {count} 个聊天',
+    'photo_failed_to': '照片没有发给 {names}',
+    'photo_caption_failed_to': '照片已发出，但说明没有发给 {names}',
+    'photo_row_sending': '正在发送照片… {percent}%',
+    'photo_row_failed': '照片没有发出去',
+    'photo_discard': '放弃',
   };
 }

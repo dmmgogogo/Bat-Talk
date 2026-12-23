@@ -14,6 +14,7 @@ import '../../i18n/list_time.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/draft_preview.dart';
 import '../../widgets/list_metrics.dart';
+import '../../widgets/photo_sending.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/tg/tg_widgets.dart';
 import '../../widgets/unread_badge.dart';
@@ -92,12 +93,17 @@ class ChatListRow extends ConsumerWidget {
         final time? => formatListTime(time, language),
         null => null,
       },
-      preview: DraftPreview(
+      preview: PhotoRowPreview(
         target: target,
-        preview: row.preview,
         text: text,
-        sender: row.sender,
         style: ChatRowFrame.previewStyle(context),
+        child: DraftPreview(
+          target: target,
+          preview: row.preview,
+          text: text,
+          sender: row.sender,
+          style: ChatRowFrame.previewStyle(context),
+        ),
       ),
       corner: row.unread > 0
           ? UnreadBadge(count: row.unread, muted: row.muted)
