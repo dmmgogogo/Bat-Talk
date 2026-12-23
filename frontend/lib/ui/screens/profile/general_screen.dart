@@ -127,7 +127,8 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
           trailing: TextButton(
             style: TextButton.styleFrom(
               minimumSize: Size.zero,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              // 文字右边和下面的开关对齐
+              padding: const EdgeInsets.fromLTRB(8, 4, 0, 4),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: open,
