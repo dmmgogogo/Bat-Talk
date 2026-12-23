@@ -78,6 +78,7 @@ class HomeData {
 
   /// 这些会话的删除会失败。
   final failing = <int>{};
+  final failingGroups = <int>{};
 }
 
 Conversation _chat(int id, String name, String last,
@@ -141,6 +142,42 @@ class _Groups extends GroupService {
     data.groupFetches++;
     return [...data.groups];
   }
+
+  /// 清除记录时问服务器最新一条是哪条。
+  @override
+  Future<List<GroupMessage>> getGroupMessages(
+          {required int groupId,
+          int limit = 20,
+          int offset = 0,
+          int? afterMessageId}) async =>
+      [
+        GroupMessage(
+          id: 56,
+          groupId: groupId,
+          fromUserId: 6,
+          fromUsername: '小棠',
+          messageType: 1,
+          ciphertext: '',
+          messageKey: 'g56',
+          isRecalled: false,
+          sentAt: _now,
+        )
+      ];
+
+  @override
+  Future<void> leaveGroup(int groupId) async {
+    data.calls.add('leave $groupId');
+    if (data.failingGroups.contains(groupId)) throw Exception('断网');
+    data.groups.removeWhere((g) => g.id == groupId);
+  }
+
+  @override
+  Future<void> deleteGroup(int groupId) async =>
+      data.calls.add('dissolve $groupId');
+
+  @override
+  Future<void> markAllGroupMessagesRead(int groupId) async =>
+      data.calls.add('read g$groupId');
 }
 
 class _Friends extends FriendService {
@@ -181,6 +218,9 @@ List<Override> homeOverrides(HomeData data) => [
       groupPinProvider.overrideWith((ref) => LocalSet('pinned_groups')),
       groupMuteProvider.overrideWith((ref) => LocalSet('muted_groups')),
       userIdProvider.overrideWithValue(kMe),
+      groupMessagesProvider.overrideWith((ref, id) => GroupMessagesNotifier(
+          ref.watch(groupServiceProvider), id,
+          currentUserId: () => kMe)),
     ];
 
 const kLongText = '这本书我断断续续读了三个星期。开头几章节奏很慢，讲的都是小镇上的日常：'

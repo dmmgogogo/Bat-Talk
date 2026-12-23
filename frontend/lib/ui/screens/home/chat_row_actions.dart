@@ -43,6 +43,13 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       .read(chatSelectionProvider(archivedPage).notifier)
       .state = selection;
 
+  /// 现读现改：一帧之内连点两行也都算数。
+  void _toggleSelected(DetailTarget target) {
+    final now = {...?ref.read(chatSelectionProvider(archivedPage))};
+    if (!now.remove(target)) now.add(target);
+    setSelection(now);
+  }
+
   Widget chatRow(DetailTarget target,
           {bool fullDivider = false, Widget? trailing, bool menu = true}) =>
       Consumer(
@@ -60,9 +67,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
                 target: target,
                 fullDivider: fullDivider,
                 checked: checked,
-                onTap: () => setSelection(checked
-                    ? ({...selection}..remove(target))
-                    : {...selection, target}),
+                onTap: () => _toggleSelected(target),
               ),
             );
           }
@@ -573,7 +578,11 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         onPressed: editing
             ? () => setSelection(null)
             : enabled
-                ? () => setSelection(const {})
+                ? () {
+                    // 上一条提示还在的话会挡住底部的胶囊
+                    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                    setSelection(const {});
+                  }
                 : null,
       );
 
@@ -605,7 +614,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
           return Padding(
             padding: EdgeInsets.fromLTRB(
                 safe.left + Tg.navSide, 0, safe.right + Tg.navSide, Tg.navBottom),
-            child: Row(children: [
+            child: SizedBox(height: Tg.button, child: Row(children: [
               button(
                   Alignment.centerLeft,
                   t(chosen.isEmpty ? 'chats_read_all' : 'chats_read'),
@@ -619,7 +628,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
                   color: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFFFF5A52)
                       : const Color(0xFFEB4034)),
-            ]),
+            ])),
           );
         },
       );
