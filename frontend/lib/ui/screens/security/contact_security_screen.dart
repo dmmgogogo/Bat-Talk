@@ -328,7 +328,7 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
 
     // 正在向服务器核对或保存。位置一直留着，转圈出现和消失时页面不跳
     final progress = SizedBox(
-      height: DesktopLayout.enabled ? 26 : 30,
+      height: DesktopLayout.enabled ? 22 : 30,
       child: _busy
           ? const Center(
               child: SizedBox.square(
@@ -345,7 +345,8 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
           shown.state.record!.changeSeen) ...[
         SafetyNotice(
           icon: Icons.warning_rounded,
-          color: colors.error,
+          // 已经换回来了，比正在变更的红色轻一级
+          color: TgChatColors.of(context).glassWarning,
           paragraphs: [text.t('safety_change_seen')],
           // 未验证的要核对安全码才能清除
           action: status == ContactKeyStatus.verified && key != null
@@ -428,6 +429,7 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
               SafetyCompareCard(
                 intro: _intro(text, status),
                 qrData: encodeSafetyQr(shown.me!, shown.contact!),
+                qrLabel: _named('safety_qr_label'),
                 qrHint: text.t('safety_qr_hint'),
                 digits: digits!,
                 wide: wide,
@@ -478,7 +480,7 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
 
   Widget _warning(List<String> paragraphs) => SafetyNotice(
         icon: Icons.warning_rounded,
-        color: TgChatColors.of(context).glassWarning,
+        color: Theme.of(context).colorScheme.error,
         paragraphs: paragraphs,
       );
 

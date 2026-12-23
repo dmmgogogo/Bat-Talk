@@ -94,9 +94,8 @@ class SafetyHeader extends StatelessWidget {
     final myName = me?.displayName.trim() ?? '';
     final color = switch (status) {
       ContactKeyStatus.verified => chat.glassVerified,
-      ContactKeyStatus.changed => chat.glassWarning,
-      ContactKeyStatus.unreadable => cs.error,
-      _ => warning ? chat.glassWarning : cs.onSurfaceVariant,
+      ContactKeyStatus.changed || ContactKeyStatus.unreadable => cs.error,
+      _ => warning ? cs.error : cs.onSurfaceVariant,
     };
     // 锁只在能加密发送时出现
     final badge = switch (status) {
@@ -174,9 +173,8 @@ class SafetyHeader extends StatelessWidget {
           ),
         ),
         SizedBox(height: mac ? 10 : 12),
+        // 不省略：开头相同的两个人要分得清
         Text(contactName,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: mac ? TgMac.dialogTitle : 20,
@@ -203,7 +201,8 @@ class SafetyHeader extends StatelessWidget {
                         fontSize: mac ? 12 : 13,
                         height: 1.4,
                         fontWeight: FontWeight.w500,
-                        color: color)),
+                        // 只有图标和底色带颜色，文字要看得清
+                        color: cs.onSurface)),
               ),
             ]),
           ),
@@ -348,6 +347,7 @@ class SafetyCompareCard extends StatelessWidget {
     super.key,
     required this.intro,
     required this.qrData,
+    required this.qrLabel,
     required this.qrHint,
     required this.digits,
     required this.wide,
@@ -356,6 +356,9 @@ class SafetyCompareCard extends StatelessWidget {
 
   final Widget intro;
   final String qrData;
+
+  /// 二维码的读屏说明。
+  final String qrLabel;
   final String qrHint;
   final String digits;
   final bool wide;
@@ -383,7 +386,7 @@ class SafetyCompareCard extends StatelessWidget {
           data: qrData,
           backgroundColor: Colors.white,
           padding: EdgeInsets.zero,
-          semanticsLabel: '',
+          semanticsLabel: qrLabel,
         ),
       ),
       const SizedBox(height: 8),
