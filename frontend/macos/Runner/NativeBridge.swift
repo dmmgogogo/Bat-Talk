@@ -102,7 +102,13 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
 
   private var notificationTickets = NotificationTickets()
 
-  private let quitGate = CallQuitGate()
+  /// 挂断之后，下载好还没装的更新也要先放弃再退
+  private let quitGate = CallQuitGate(reply: {
+    MainActor.assumeIsolated {
+      let quit = { NSApp.reply(toApplicationShouldTerminate: true) }
+      if !SparkleUpdater.shared.discardBeforeQuit(reply: quit) { quit() }
+    }
+  })
   /// 通话期间的活动声明，不为空表示正在生效
   private(set) var callActivity: NSObjectProtocol?
   /// 正在进行的 Dock 跳动
@@ -190,7 +196,14 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
       NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       result(nil)
     case "startUpdate":
-      result(SparkleUpdater.shared.startUpdate())
+      guard let force = call.arguments as? Bool else {
+        result(Self.badArguments(call.method))
+        return
+      }
+      result(SparkleUpdater.shared.startUpdate(installOnQuit: force))
+    case "discardUpdate":
+      SparkleUpdater.shared.driver.discard()
+      result(nil)
     case "installUpdate":
       SparkleUpdater.shared.driver.installNow()
       result(nil)

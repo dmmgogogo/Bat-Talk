@@ -33,6 +33,9 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if NativeBridge.shared?.delayQuitForCall() == true { return .terminateLater }
+    if SparkleUpdater.shared.discardBeforeQuit(reply: {
+      NSApp.reply(toApplicationShouldTerminate: true)
+    }) { return .terminateLater }
     return super.applicationShouldTerminate(sender)
   }
 

@@ -11,8 +11,11 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
 
   let driver = InAppUserDriver()
   private var updater: SPUUpdater?
-  /// 上一次还没收尾时又点了「更新」，收尾后马上开始。
-  private var startWhenIdle = false
+  /// 强制升级：下载好后没点安装就退出，也装上。
+  private var installOnQuit = false
+  /// 正在等放弃安装之后退出。
+  private var quitReply: (() -> Void)?
+  private var quitTimer: Timer?
 
   private override init() {}
 
@@ -30,7 +33,7 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
   }
 
   /// 开始下载并准备安装；已经在进行时只把进度再发一次。返回 false 表示用不了，由 Dart 改开下载页。
-  func startUpdate() -> Bool {
+  func startUpdate(installOnQuit: Bool) -> Bool {
     guard Self.feedURL(Bundle.main.infoDictionary) != nil else { return false }
     let updater: SPUUpdater
     if let started = self.updater {
@@ -47,16 +50,43 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
       }
       self.updater = updater
     }
+    self.installOnQuit = installOnQuit
     if !updater.sessionInProgress {
       driver.begin()
       updater.checkForUpdates()
     } else if driver.phase.isActive {
       driver.resend()
     } else {
-      startWhenIdle = true
-      driver.begin()
+      driver.beginAfterSession()
     }
     return true
+  }
+
+  /// 退出应用前调用：下载好了还没点安装的，先放弃再退，否则应用一退出 Sparkle 就会装上。
+  /// 返回 true 表示要稍后退出，到时调用一次 [reply]，最多等 [timeout]。强制升级照旧装上。
+  func discardBeforeQuit(timeout: TimeInterval = 3, reply: @escaping () -> Void) -> Bool {
+    if quitReply != nil { return true }
+    guard !installOnQuit, driver.mayInstallOnQuit else { return false }
+    quitReply = reply
+    finishQuit(after: timeout)
+    driver.discardWhenReady = true
+    driver.discard()
+    return true
+  }
+
+  private func finishQuit(after seconds: TimeInterval) {
+    quitTimer?.invalidate()
+    let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let reply = self.quitReply else { return }
+        self.quitReply = nil
+        reply()
+      }
+    }
+    quitTimer = timer
+    // 回答 terminateLater 之后主线程只跑 modalPanel 模式
+    RunLoop.main.add(timer, forMode: .common)
+    RunLoop.main.add(timer, forMode: .modalPanel)
   }
 
   // MARK: - SPUUpdaterDelegate
@@ -81,9 +111,12 @@ final class SparkleUpdater: NSObject, SPUUpdaterDelegate {
   func updater(
     _ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?
   ) {
-    guard startWhenIdle else { return }
-    startWhenIdle = false
-    updater.checkForUpdates()
+    if quitReply != nil {
+      // 取消的消息已经发出，留一点时间让安装进程收到
+      finishQuit(after: 0.3)
+    } else if driver.takeRestart() {
+      updater.checkForUpdates()
+    }
   }
 }
 
@@ -113,12 +146,48 @@ final class InAppUserDriver: NSObject, SPUUserDriver {
   private var expected: UInt64 = 0
   private var received: UInt64 = 0
   private var cancelled = false
+  /// 上一次还没收尾时又点了「更新」，收尾后马上开始。
+  private var restarts = false
+  /// 已经回答放弃，Sparkle 还没收尾。
+  private var discarding = false
+  /// 正在退出：一准备好就放弃。
+  var discardWhenReady = false
   private var cancellation: (() -> Void)?
   private var install: ((SPUUserUpdateChoice) -> Void)?
 
   func begin() {
     cancelled = false
     move(.checking)
+  }
+
+  func beginAfterSession() {
+    begin()
+    restarts = true
+  }
+
+  /// 上一次收尾之后调用。返回 true 表示要重新检查，这时已经是 checking。
+  func takeRestart() -> Bool {
+    guard restarts else { return false }
+    restarts = false
+    guard !cancelled else {
+      move(.idle)
+      return false
+    }
+    if phase != .checking { begin() }
+    return true
+  }
+
+  /// 现在退出应用的话，Sparkle 可能会在退出后装上。
+  var mayInstallOnQuit: Bool { install != nil || discarding || phase == .extracting }
+
+  /// 不装这次下载好的。回答 skip 会取消安装，也不记成「跳过这个版本」，之后还能再更新；回答
+  /// dismiss 则退出应用时照样装上（SPUUserDriver.h showReadyToInstallAndRelaunch）。
+  func discard() {
+    guard let install else { return }
+    self.install = nil
+    discarding = true
+    move(.idle)
+    install(.skip)
   }
 
   func resend() { report(phase, percent) }
@@ -228,7 +297,11 @@ final class InAppUserDriver: NSObject, SPUUserDriver {
 
   func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
     install = reply
-    move(.ready)
+    if discardWhenReady {
+      discard()
+    } else {
+      move(.ready)
+    }
   }
 
   func showInstallingUpdate(
@@ -245,7 +318,8 @@ final class InAppUserDriver: NSObject, SPUUserDriver {
   func dismissUpdateInstallation() {
     cancellation = nil
     install = nil
-    if phase.isActive { move(.idle) }
+    discarding = false
+    if phase.isActive && !restarts { move(.idle) }
   }
 
   func showUpdateInFocus() { resend() }

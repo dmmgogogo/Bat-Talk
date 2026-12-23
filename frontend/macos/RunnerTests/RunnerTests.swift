@@ -447,6 +447,8 @@ final class InAppUpdateTests: XCTestCase {
     XCTAssertEqual(info["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
     XCTAssertEqual(info["SUSignedFeedFailureExpirationInterval"] as? Int, 0)
     XCTAssertNotNil(info["SUPublicEDKey"])
+    XCTAssertEqual(
+      info["SUFeedURL"] as? String, "https://chat.example.com/releases/appcast.xml")
   }
 
   func testMissingFeedURLIsUnavailable() {
@@ -454,6 +456,64 @@ final class InAppUpdateTests: XCTestCase {
     XCTAssertNil(SparkleUpdater.feedURL([:]))
     XCTAssertNil(SparkleUpdater.feedURL(["SUFeedURL": ""]))
     XCTAssertEqual(SparkleUpdater.feedURL(["SUFeedURL": "https://a/b"]), "https://a/b")
+  }
+
+  func testOnlyUserChecksAreAllowedAndFeedIsFromBundle() {
+    let sparkle = SparkleUpdater.shared
+    let updater = SPUUpdater(
+      hostBundle: .main, applicationBundle: .main, userDriver: InAppUserDriver(), delegate: nil)
+    XCTAssertNoThrow(try sparkle.updater(updater, mayPerform: .updates))
+    XCTAssertThrowsError(try sparkle.updater(updater, mayPerform: .updatesInBackground))
+    XCTAssertThrowsError(try sparkle.updater(updater, mayPerform: .updateInformation))
+    XCTAssertFalse(sparkle.updaterShouldPromptForPermissionToCheck(forUpdates: updater))
+    UserDefaults.standard.set("https://evil.example/a.xml", forKey: "SUFeedURL")
+    defer { UserDefaults.standard.removeObject(forKey: "SUFeedURL") }
+    XCTAssertEqual(
+      sparkle.feedURLString(for: updater),
+      Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String)
+  }
+
+  func testDiscardAnswersSkipOnceAndCanStartAgain() {
+    let (driver, log) = recorded()
+    driver.begin()
+    var choices: [SPUUserUpdateChoice] = []
+    driver.showReady { choices.append($0) }
+    XCTAssertTrue(driver.mayInstallOnQuit)
+    driver.discard()
+    driver.discard()
+    driver.installNow()
+    XCTAssertEqual(choices, [.skip])
+    XCTAssertTrue(driver.mayInstallOnQuit, "Sparkle 收尾之前还不能直接退出")
+    // 收尾之前又点了更新：中间不报空闲
+    driver.beginAfterSession()
+    driver.dismissUpdateInstallation()
+    XCTAssertFalse(driver.mayInstallOnQuit)
+    XCTAssertTrue(driver.takeRestart())
+    XCTAssertFalse(driver.takeRestart())
+    XCTAssertEqual(log(), ["checking 0", "ready 0", "idle 0", "checking 0"])
+  }
+
+  func testCancelBeforeRestartDoesNotStart() {
+    let (driver, log) = recorded()
+    driver.beginAfterSession()
+    driver.cancel()
+    driver.dismissUpdateInstallation()
+    XCTAssertFalse(driver.takeRestart())
+    XCTAssertEqual(log(), ["checking 0", "idle 0"])
+  }
+
+  func testQuitWhileExtractingDiscardsWhenReady() {
+    let (driver, _) = recorded()
+    driver.showDownloadDidStartExtractingUpdate()
+    XCTAssertTrue(driver.mayInstallOnQuit)
+    driver.discardWhenReady = true
+    var choices: [SPUUserUpdateChoice] = []
+    driver.showReady { choices.append($0) }
+    XCTAssertEqual(choices, [.skip])
+  }
+
+  func testQuitWithoutUpdateIsNotDelayed() {
+    XCTAssertFalse(SparkleUpdater.shared.discardBeforeQuit { XCTFail("不该回答") })
   }
 
   func testOldChoicesAreCleared() throws {
