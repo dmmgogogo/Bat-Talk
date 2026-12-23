@@ -518,6 +518,133 @@ void main() {
       expect(alice.video.remoteCamera, isTrue);
     });
 
+    /// 被叫点了「视频接听」，接通、控制通道打开。
+    Future<void> videoAnswer() async {
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await bob.call.answerCall();
+      await settle();
+    }
+
+    test('视频接听：接通而且视频可用才放行，只放行一次', () async {
+      await videoAnswer();
+      expect(bob.call.state, CallState.connected);
+      expect(bob.call.takeCameraRequest(), isFalse, reason: '控制通道还没打开');
+      await openControl();
+      expect(bob.platform.constraints, isEmpty, reason: '服务自己不去开');
+      expect(bob.call.takeCameraRequest(), isTrue);
+      expect(bob.call.takeCameraRequest(), isFalse);
+      expect(alice.call.takeCameraRequest(), isFalse);
+      await bob.call.setCameraEnabled(true);
+      expect(alice.video.remoteCamera, isTrue);
+    });
+
+    test('不放行：语音接听、语音来电、明文来电、编号对不上、不在响铃', () async {
+      Future<void> expectClosed(String how) async {
+        await bob.call.answerCall();
+        await settle();
+        expect(bob.call.state, CallState.connected, reason: how);
+        if (how != '明文来电') await openControl();
+        expect(bob.call.takeCameraRequest(), isFalse, reason: how);
+        alice.call.hangup();
+        await settle();
+      }
+
+      bob.call.openCameraOnConnect(null);
+      bob.call.openCameraOnConnect('还没有来电');
+      for (final how in ['语音接听', '编号对不上', '没有编号', '接通后才登记']) {
+        await alice.call.makeCall(bobId, video: true);
+        await settle();
+        if (how == '编号对不上') bob.call.openCameraOnConnect('别的');
+        if (how == '没有编号') bob.call.openCameraOnConnect(null);
+        if (how == '接通后才登记') {
+          await bob.call.answerCall();
+          await settle();
+          bob.call.openCameraOnConnect(bob.call.callId);
+        }
+        await expectClosed(how);
+      }
+      await alice.call.makeCall(bobId);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await expectClosed('明文来电');
+
+      // 密文的语音来电
+      alice = VideoPhone(server, aliceId, alice.signal, enc.sdpA,
+          encrypted: true);
+      await alice.call.makeCall(bobId);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await expectClosed('语音来电');
+    });
+
+    test('视频接听后作废：切到后台、挂断后的下一通、控制通道迟迟不开', () async {
+      await videoAnswer();
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await openControl();
+      expect(bob.call.takeCameraRequest(), isFalse);
+      expect(bob.call.videoNotice.value, CallVideoNotice.cameraClosedOnHide);
+      alice.call.hangup();
+      await settle();
+
+      await videoAnswer();
+      alice.call.hangup();
+      await settle();
+      await callThrough();
+      await openControl();
+      expect(bob.call.takeCameraRequest(), isFalse, reason: '上一通登记的');
+      alice.call.hangup();
+      await settle();
+
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await bob.call.answerCall();
+      await settle();
+      fakeAsync((async) {
+        bob.pc.mediaUp();
+        async.elapse(kCallControlOpenTimeout + const Duration(seconds: 1));
+      });
+      expect(bob.video.availability,
+          CallVideoAvailability.temporarilyUnavailable);
+      expect(bob.call.takeCameraRequest(), isFalse);
+      await openControl();
+      expect(bob.video.availability, CallVideoAvailability.available);
+      expect(bob.call.takeCameraRequest(), isFalse, reason: '恢复后要自己点');
+    });
+
+    for (final how in ['自己挂断', '对方挂断', '切到后台']) {
+      test('视频接听，等摄像头权限时$how：迟到的摄像头当场停掉', () async {
+        await videoAnswer();
+        await openControl();
+        final gate = bob.platform.cameraGate = Completer<void>();
+        expect(bob.call.takeCameraRequest(), isTrue);
+        final opening = bob.call.setCameraEnabled(true);
+        await settle();
+        switch (how) {
+          case '自己挂断':
+            bob.call.hangup();
+          case '对方挂断':
+            alice.call.hangup();
+          default:
+            lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+        }
+        await settle();
+        gate.complete();
+        await settle();
+        expect(await opening, CallCameraResult.cancelled);
+        expect(bob.platform.captures, hasLength(1));
+        expect(bob.platform.running, 0);
+        expect(bob.attached, isEmpty);
+        if (how == '切到后台') {
+          expect(bob.call.state, CallState.connected);
+          lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+        }
+      });
+    }
+
     test('对方的任何消息都打不开本机摄像头', () async {
       await callThrough();
       await openControl();

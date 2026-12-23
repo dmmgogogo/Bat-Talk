@@ -7,6 +7,7 @@ import '../../../services/call_service.dart';
 import '../../../services/chat_visibility.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import 'call_camera.dart';
 import 'call_session_controller.dart';
 import 'call_session_view.dart';
 
@@ -43,6 +44,10 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     isOutgoing: widget.isOutgoing,
     video: widget.video,
     callService: widget.callService,
+    onConfirmCamera: () async =>
+        mounted &&
+        await confirmCameraIntro(
+            context, AppText(ref.read(appLanguageProvider))),
     onEnded: _showEndMessage,
     onClose: _close,
     onRecordSent: () => ref.invalidate(conversationsProvider),

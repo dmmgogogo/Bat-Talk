@@ -33,7 +33,9 @@ class IncomingCallManager {
   factory IncomingCallManager() => _instance;
   IncomingCallManager._internal();
 
-  final CallService _callService = CallService();
+  CallService _callService = CallService();
+  @visibleForTesting
+  set callService(CallService service) => _callService = service;
   final RingtoneService _ringtoneService = RingtoneService();
   final Logger _logger = createLogger();
   StreamSubscription<CallStateEvent>? _sub;
@@ -166,6 +168,8 @@ class IncomingCallManager {
         security: _callService.security.value.phase,
         text: AppText(AppLanguageNotifier.currentLanguage()),
         onAccept: () => _accept(ring, callerUserId, video: video),
+        onAcceptVideo: () =>
+            _accept(ring, callerUserId, video: video, openCamera: true),
         onReject: () => _reject(ring),
       ),
     );
@@ -175,9 +179,16 @@ class IncomingCallManager {
     });
   }
 
-  void _accept(_Ring ring, int callerUserId, {required bool video}) {
+  /// 接听 [ring] 这一通。[video] 是来电的类型。
+  ///
+  /// 默认不开摄像头，别的接听入口都用默认值。[openCamera] 只给来电框上的
+  /// 「视频接听」用：必须是用户在这台设备上的那次点击，接通后才会打开摄像头。
+  void _accept(_Ring ring, int callerUserId,
+      {required bool video, bool openCamera = false}) {
     if (_ring != ring) return;
     _stopRinging();
+    // 点的时候就登记：之后切到后台、来电结束都会作废
+    if (openCamera) _callService.openCameraOnConnect(ring.callId);
     _openingCallScreen = true;
 
     // 等一帧，确保关弹窗不会在导航锁期间执行
@@ -238,7 +249,12 @@ class _IncomingCallDialog extends StatelessWidget {
   /// 明文来电要照实标出来。
   final CallSecurityPhase security;
   final AppText text;
+
+  /// 接听，摄像头保持关闭。
   final VoidCallback onAccept;
+
+  /// 接听并打开摄像头，视频来电才有这个按钮。
+  final VoidCallback onAcceptVideo;
   final VoidCallback onReject;
 
   const _IncomingCallDialog({
@@ -249,6 +265,7 @@ class _IncomingCallDialog extends StatelessWidget {
     required this.security,
     required this.text,
     required this.onAccept,
+    required this.onAcceptVideo,
     required this.onReject,
   });
 
@@ -337,13 +354,19 @@ class _IncomingCallDialog extends StatelessWidget {
                           onTap: onReject,
                         ),
                         CallRoundButton(
-                          icon: video
-                              ? Icons.videocam_rounded
-                              : Icons.call_rounded,
-                          label: text.t('call_answer'),
+                          icon: Icons.call_rounded,
+                          label: text
+                              .t(video ? 'call_answer_voice' : 'call_answer'),
                           color: callAcceptColor,
                           onTap: onAccept,
                         ),
+                        if (video)
+                          CallRoundButton(
+                            icon: Icons.videocam_rounded,
+                            label: text.t('call_answer_video'),
+                            color: callAcceptColor,
+                            onTap: onAcceptVideo,
+                          ),
                       ],
                     ),
                   ],

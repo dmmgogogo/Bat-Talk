@@ -55,6 +55,15 @@ class _Service implements CallService {
     return CallCameraResult.ok;
   }
 
+  /// 用户点过「视频接听」，视频也可用了。
+  bool cameraRequested = false;
+  @override
+  bool takeCameraRequest() {
+    final requested = cameraRequested;
+    cameraRequested = false;
+    return requested;
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -148,6 +157,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('开启摄像头？'), findsNothing);
     expect(service.cameraCalls, [true, false]);
+    await close(tester);
+  });
+
+  testWidgets('点了视频接听：第一次先说明，取消就以语音继续；同意过的直接打开', (tester) async {
+    service.videoState.value = ready;
+    service.cameraRequested = true;
+    await open(tester);
+    expect(find.text('开启摄像头？'), findsOneWidget);
+    expect(service.cameraCalls, isEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(service.cameraCalls, isEmpty);
+    expect(find.byIcon(Icons.call_end_rounded), findsOneWidget);
+    await close(tester);
+
+    await tester.runAsync(() => Hive.box(AppConfig.settingsBox)
+        .put('call_camera_intro_confirmed', true));
+    service.cameraRequested = true;
+    await open(tester);
+    expect(find.text('开启摄像头？'), findsNothing);
+    expect(service.cameraCalls, [true]);
     await close(tester);
   });
 

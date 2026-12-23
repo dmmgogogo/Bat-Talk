@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
@@ -49,6 +50,35 @@ class _Channel implements WebSocketChannel {
   Future<void> get ready => Future.value();
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// 只记下来电框调用了什么。
+class _Calls implements CallService {
+  final log = <String>[];
+  final states = StreamController<CallStateEvent>.broadcast(sync: true);
+  @override
+  CallState state = CallState.idle;
+  @override
+  String? callId = 'v1';
+  @override
+  Stream<CallStateEvent> get stateStream => states.stream;
+  @override
+  Stream<RefusedCall> get noticeStream => const Stream.empty();
+  @override
+  final ValueNotifier<CallSecurity> security =
+      ValueNotifier(const CallSecurity(CallSecurityPhase.pending));
+  @override
+  final ValueNotifier<CallVideoState> videoState = ValueNotifier(
+      CallVideoState.start(
+          encrypted: true, isOutgoing: false, intent: CallMedia.video));
+  @override
+  void openCameraOnConnect(String? callId) => log.add('开摄像头 $callId');
+  @override
+  Future<void> answerIncoming(String? callId) async => log.add('接听 $callId');
+  @override
+  void rejectIncoming(String? callId) => log.add('拒绝 $callId');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
 /// just_audio 会起一个本机 HTTP 服务放铃声，它的空闲定时器会留到测试结束之后。
@@ -318,6 +348,63 @@ void main() {
     await finish(tester);
   });
 
+  for (final desktop in [false, true]) {
+    testWidgets('${desktop ? '电脑' : '手机'}视频来电：只有点「视频接听」才登记开摄像头；窄屏三种语言放得下',
+        (tester) async {
+      DesktopLayout.debugOverride = desktop;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+      final shown = <CallTarget>[];
+      presentCall = (_, call, {onReady}) async {
+        shown.add(call);
+        onReady!();
+      };
+      addTearDown(() => presentCall = pushCallScreen);
+      addTearDown(() => IncomingCallManager().callService = CallService());
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final (language, icon, expected) in [
+        (AppLanguage.zh, Icons.videocam_rounded, ['开摄像头 v1', '接听 v1']),
+        (AppLanguage.en, Icons.call_rounded, ['接听 v1']),
+        (AppLanguage.ja, Icons.call_end_rounded, ['拒绝 v1']),
+      ]) {
+        await tester.runAsync(() => Hive.box(AppConfig.settingsBox)
+            .put('app_language', language.code));
+        final calls = _Calls();
+        await tester.pumpWidget(ProviderScope(
+          child: MaterialApp(
+              navigatorKey: navigatorKey, home: const Scaffold()),
+        ));
+        IncomingCallManager()
+          ..callService = calls
+          ..initialize(navigatorKey);
+        calls.state = CallState.incoming;
+        calls.states.add(CallStateEvent(
+            state: CallState.incoming, remoteUserId: 9, callId: 'v1'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull);
+        final text = AppText(language);
+        for (final key in [
+          'call_reject', 'call_answer_voice', 'call_answer_video' //
+        ]) {
+          expect(find.text(text.t(key)), findsOneWidget);
+        }
+        await tester.tap(find.byIcon(icon));
+        await tester.tap(find.byIcon(icon), warnIfMissed: false);
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        expect(calls.log, expected);
+        expect(find.byIcon(Icons.call_end_rounded), findsNothing);
+        IncomingCallManager().dispose();
+        await tester.pumpWidget(const SizedBox());
+      }
+      expect(shown.map((c) => c.video), [true, true]);
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+
   testWidgets('点了接听、通话页还没推入时被抢先：不推入通话页，照样提示', (tester) async {
     await ring(tester, 'race');
     await tester.tap(find.byIcon(Icons.call_rounded));
@@ -362,6 +449,11 @@ void main() {
         expect(find.textContaining('加密语音'), findsNothing);
         expect(find.byIcon(Icons.videocam_rounded),
             isVideo ? findsOneWidget : findsNothing);
+        for (final label in ['视频接听', '语音接听']) {
+          expect(find.text(label), isVideo ? findsOneWidget : findsNothing);
+        }
+        expect(find.text('接听'), isVideo ? findsNothing : findsOneWidget);
+        expect(find.text('拒绝'), findsOneWidget);
 
         video.value = CallVideoState.none;
         security.value = const CallSecurity(CallSecurityPhase.none);
