@@ -961,7 +961,7 @@ void main() {
       });
     }
 
-    testWidgets('相机按钮在写按钮左边、一样大、间距 12，标题居中；电脑没有', (tester) async {
+    testWidgets('相机按钮在「+」左边、一样大、间距 12，标题居中；电脑没有', (tester) async {
       for (final (size, scale) in [
         (const Size(375, 667), 1.0),
         (const Size(320, 568), 2.0),
@@ -970,7 +970,7 @@ void main() {
         final photo = tester.getRect(find.widgetWithIcon(
             TgButton, Icons.photo_camera_outlined));
         final write =
-            tester.getRect(find.widgetWithIcon(TgButton, Icons.edit_square));
+            tester.getRect(find.widgetWithIcon(TgButton, Icons.add_rounded));
         expect(photo.size, const Size(Tg.button, Tg.button));
         expect(write.left - photo.right, 12);
         expect(write.right, size.width - Tg.side);

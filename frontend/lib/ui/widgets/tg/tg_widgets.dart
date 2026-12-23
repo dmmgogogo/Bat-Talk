@@ -5,6 +5,7 @@ import '../../desktop/desktop_row.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../sonar/skin_avatar.dart';
+import 'tg_line_icon.dart';
 
 /// 照 Telegram iOS 版做的顶栏、筛选条、列表行等，尺寸和颜色都在 tg_metrics.dart。
 
@@ -77,8 +78,10 @@ class TgButton extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                         color: foreground)),
               )
-            : Icon(icon,
-                size: iconSize * size / Tg.button, color: foreground);
+            : DesktopLayout.enabled
+                ? Icon(icon,
+                    size: iconSize * size / Tg.button, color: foreground)
+                : TgLineIcon(icon, size: iconSize, color: foreground);
     final button = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(size / 2),

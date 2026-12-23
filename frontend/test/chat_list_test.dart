@@ -194,7 +194,35 @@ void main() {
     });
   }
 
-  testWidgets('筛选：未读带数量、群聊；读过之后从未读里消失', (tester) async {
+  testWidgets('手机没有筛选行，也不受筛选状态影响；会话再少搜索框也收着，下拉才出来', (tester) async {
+    final container = await show(tester);
+    expect(find.byType(TgSegments), findsNothing);
+    container.read(chatFilterProvider.notifier).state = ChatFilter.unread;
+    await tester.pumpAndSettle();
+    expect(shown(tester), hasLength(4));
+
+    // 标题下面直接是第一行，没有空白
+    double firstRow() => tester.getTopLeft(find.byType(ChatListRow).first).dy;
+    final top = tester.getRect(find.byType(TgHeader)).bottom;
+    expect(firstRow(), top);
+    expect(find.text('搜索').hitTestable(), findsNothing);
+    final list = find.byType(CustomScrollView);
+    // 露出不到一半收回去，超过一半完全露出来
+    await tester.drag(list, const Offset(0, 24));
+    await tester.pumpAndSettle();
+    expect(firstRow(), top);
+    await tester.drag(list, const Offset(0, 70));
+    await tester.pumpAndSettle();
+    expect(find.text('搜索').hitTestable(), findsOneWidget);
+    expect(firstRow(), top + Tg.field + Tg.searchBottom);
+    await tester.drag(list, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(firstRow(), top);
+    await close(tester);
+  });
+
+  testWidgets('电脑窄窗口的筛选：未读带数量、群聊；读过之后从未读里消失', (tester) async {
+    DesktopLayout.debugOverride = true;
     final container = await show(tester);
     await tester.tap(find.text('未读 2'));
     await tester.pumpAndSettle();
@@ -283,6 +311,8 @@ void main() {
   testWidgets('搜索：好友和群都按名字找得到，私聊没有加载出来也能搜群', (tester) async {
     source.chatsFail = true;
     await show(tester);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('搜索'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '爬山');
@@ -329,16 +359,16 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('换筛选后位置没动，顶栏也按新的置顶区重新算底色', (tester) async {
+  testWidgets('置顶变了、位置没动，顶栏也按新的置顶区重新算底色', (tester) async {
     await tester.runAsync(() => local.putAll({
           'pinned_groups_1': [7],
           'dev_u1_pinned_conversations': [7],
         }));
-    await show(tester, height: 250);
+    final container = await show(tester, height: 250);
     Color header() => ((tester
                 .widget<Container>(find
                     .ancestor(
-                        of: find.byType(TgSegments),
+                        of: find.byType(TgHeader),
                         matching: find.byWidgetPredicate((w) =>
                             w is Container && w.foregroundDecoration != null))
                     .first)
@@ -355,10 +385,11 @@ void main() {
     position.jumpTo(180);
     await tester.pumpAndSettle();
     expect(header(), grey, reason: '两个置顶的，还没滚过去');
-    await tester.tap(find.text('群聊'));
+    await tester
+        .runAsync(() => container.read(groupPinProvider.notifier).toggle(7));
     await tester.pumpAndSettle();
     expect(position.pixels, 180);
-    expect(header(), isNot(grey), reason: '群聊里只有一个置顶的，已经滚过去了');
+    expect(header(), isNot(grey), reason: '只剩一个置顶的，已经滚过去了');
     await close(tester);
   });
 

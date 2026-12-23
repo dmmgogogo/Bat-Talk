@@ -909,7 +909,9 @@ void main() {
       messageServiceProvider.overrideWithValue(_History(
           [msg(1, 'needle one'), msg(2, 'needle two', unconfirmed: true)])),
     ]);
-    await tester.tap(find.text(t.t('search')).first);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
+    await settle(tester);
+    await tester.tap(find.text(t.t('search')).hitTestable().first);
     await settle(tester);
     await tester.enterText(find.byType(TextField).last, 'needle');
     await tester.testTextInput.receiveAction(TextInputAction.search);

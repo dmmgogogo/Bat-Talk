@@ -411,6 +411,8 @@ void main() {
 
       final inList = [colorOf('A'), colorOf('B')];
       expect(inList, everyElement(isNotNull));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('搜索'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '找');

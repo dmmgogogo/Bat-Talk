@@ -321,7 +321,7 @@ final unreadMarkCountProvider = Provider.autoDispose<int>((ref) {
 
 enum ChatFilter { all, unread, groups }
 
-/// 聊天列表当前的筛选。手机在筛选条里选，电脑在左窄栏里选。
+/// 聊天列表当前的筛选，只有电脑上有：在左窄栏里选，窗口窄时在筛选条里选。
 final chatFilterProvider =
     StateProvider.autoDispose<ChatFilter>((ref) => ChatFilter.all);
 

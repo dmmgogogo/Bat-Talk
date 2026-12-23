@@ -263,10 +263,13 @@ void main() {
 
         title('聊天');
         same(button('新建对话'), to: buttonRight);
-        if (desktop) {
-          expect(find.byType(TgSegments), findsNothing, reason: '筛选在左窄栏');
-        } else {
-          same(find.byType(TgSegments), left: start, to: right);
+        expect(find.byType(TgSegments), findsNothing,
+            reason: '电脑的筛选在左窄栏，手机没有');
+        if (!desktop) {
+          // 手机上收在顶栏后面，拉出来
+          await tester.drag(
+              find.byType(CustomScrollView).first, const Offset(0, 80));
+          await settleLists(tester);
         }
         same(find.byType(SonarSearchField), left: start, to: right);
         if (!desktop) {

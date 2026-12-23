@@ -5,6 +5,7 @@ import '../../../../providers/chat_list_provider.dart';
 import '../../../desktop/desktop_nav.dart';
 import '../../../theme/tg_chat_metrics.dart';
 import '../../../theme/tg_metrics.dart';
+import '../../../widgets/tg/tg_line_icon.dart';
 import 'chat_composer.dart';
 
 /// 手机聊天页的悬浮顶栏：左边返回胶囊带其他会话的未读数，中间名字胶囊，右边头像。
@@ -161,7 +162,7 @@ class _BackCapsule extends ConsumerWidget {
               const SizedBox(width: arrowLeft),
               SizedBox(
                 width: arrow,
-                child: Icon(Icons.arrow_back_ios_new_rounded,
+                child: TgLineIcon(Icons.arrow_back_ios_new_rounded,
                     size: 21, color: cs.onSurface),
               ),
               if (unread <= 0)

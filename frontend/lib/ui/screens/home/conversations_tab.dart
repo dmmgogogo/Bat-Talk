@@ -317,7 +317,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
               const SizedBox(width: Tg.headerButtonGap),
             ],
             TgButton(
-              icon: Icons.edit_square,
+              icon: desktop ? Icons.edit_square : Icons.add_rounded,
               iconSize: 22,
               filled: true,
               tooltip: text.t('new_chat'),
@@ -331,7 +331,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                 TgMac.side, 0, TgMac.side, TgMac.headerPadding),
             child: _searchField(text),
           ),
-        if (!desktop || !DesktopNav.hasRail(context)) Padding(
+        // 手机上没有筛选，标题下面直接是列表
+        if (desktop && !DesktopNav.hasRail(context)) Padding(
           padding:
               EdgeInsets.fromLTRB(
                   Tg.listSide, 0, Tg.listSide, Tg.segmentBottom),
@@ -423,13 +424,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
       };
 
   /// 搜索框占的高度。手机上它是列表的第一项，一开始收在顶栏后面，往下拉就露出来。
-  static const double _searchTop = Tg.headerBottom - Tg.segmentBottom;
-  static const double _searchExtent =
-      _searchTop + Tg.field + Tg.searchBottom;
+  static const double _searchExtent = Tg.field + Tg.searchBottom;
   final _scroll = ScrollController();
   bool _searchHidden = false;
 
-  /// 列表第一次出来时把搜索框收到顶栏后面。会话太少、不够滚动时就露着。
+  /// 列表第一次出来时把搜索框收到顶栏后面，会话再少也一样（见 [_searchFiller]）。
   void _hideSearchOnce() {
     if (_searchHidden || DesktopLayout.enabled) return;
     _searchHidden = true;
@@ -441,6 +440,18 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
       }
     });
   }
+
+  /// 会话不满一屏时补在末尾的空白，刚好够把搜索框推到顶栏后面。
+  Widget _searchFiller() => SliverLayoutBuilder(
+        builder: (context, constraints) => SliverToBoxAdapter(
+          child: SizedBox(
+              height: math.max(
+                  0,
+                  constraints.viewportMainAxisExtent +
+                      _searchExtent -
+                      constraints.precedingScrollExtent)),
+        ),
+      );
 
   /// 顶栏的样子：（置顶区还露着, 下面有内容滚过去了）。
   final _headerState = ValueNotifier((true, false));
@@ -472,7 +483,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
         ref.watch(loadedConversationsProvider.select((m) => m != null));
     final groupsLoaded =
         ref.watch(loadedGroupsProvider.select((m) => m != null));
-    final filter = ref.watch(chatFilterProvider);
+    // 筛选只有电脑上有
+    final filter = DesktopLayout.enabled
+        ? ref.watch(chatFilterProvider)
+        : ChatFilter.all;
     final targets = ref.watch(visibleChatsProvider(filter)).items;
     final hasArchived =
         ref.watch(archivedChatsProvider.select((t) => t.items.isNotEmpty));
@@ -539,7 +553,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                       height: _searchExtent,
                       color: pinned ? TgColors.of(context).pinned : null,
                       padding: const EdgeInsets.fromLTRB(
-                          Tg.side, _searchTop, Tg.side, Tg.searchBottom),
+                          Tg.side, 0, Tg.side, Tg.searchBottom),
                       child: _searchField(text),
                     ),
                   ),
@@ -564,6 +578,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                 if (placeholder == null)
                   SliverToBoxAdapter(
                       child: SizedBox(height: Tg.listBottom)),
+                if (placeholder == null && !DesktopLayout.enabled)
+                  _searchFiller(),
               ],
             ),
           ),
@@ -600,7 +616,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
             TgMac.search +
             TgMac.headerPadding +
             (DesktopNav.hasRail(context) ? 0 : segments)
-        : top + Tg.buttonSize + Tg.headerBottom + segments;
+        : top + Tg.buttonSize + Tg.headerBottom;
   }
 
   @override
