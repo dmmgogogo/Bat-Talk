@@ -10,6 +10,7 @@ import '../../../../services/device_identity.dart';
 import '../../../../services/signal_protocol_service.dart';
 import '../../../../services/unsent_messages.dart';
 import '../../../i18n/app_text.dart';
+import '../../../route_stack.dart';
 import '../../../../utils/after_frame.dart';
 import '../../../../utils/message_clipboard.dart';
 
@@ -49,34 +50,39 @@ class SendQueue {
 }
 
 /// 会话开着时，新到的对方消息（推送来的、断线后补拉的）要上报已读：
-/// 2 秒内的合并成一次；App 在后台或被通话画面盖住时先记着，看得见了再报。
+/// 2 秒内的合并成一次；App 在后台或被整页、通话画面盖住时先记着，看得见了再报。
 /// 随聊天页一起创建，关闭时 [dispose]。
 class ReadReporter {
-  ReadReporter(this._report) {
-    ChatVisibility.callChanges.addListener(_onCallChanged);
+  /// [context] 是聊天页的。
+  ReadReporter(this._report, BuildContext context)
+      : _page = ChatVisibility(pageCovered: pageCoverOf(context)) {
+    ChatVisibility.changes.addListener(_onCoverChanged);
   }
 
   final void Function() _report;
-  final _page = ChatVisibility();
+  final ChatVisibility _page;
   Timer? _timer;
   int? _seen;
   bool _missed = false;
 
-  /// 有消息是被通话盖住时来的，还没露出来过。
+  /// 有消息是被盖住时来的，还没露出来过。
   bool _unseen = false;
   bool _disposed = false;
 
-  /// 被通话画面盖住，现在不能报。
+  /// 被整页或通话画面盖住，现在不能报。
   bool get covered => _page.covered;
+
+  /// 被通话画面盖住。
+  bool get coveredByCall => _page.coveredByCall;
 
   void dispose() {
     _disposed = true;
     _timer?.cancel();
-    ChatVisibility.callChanges.removeListener(_onCallChanged);
+    ChatVisibility.changes.removeListener(_onCoverChanged);
     _page.dispose();
   }
 
-  void _onCallChanged() {
+  void _onCoverChanged() {
     if (!_missed || covered) return;
     // 电脑上点别的会话也会收起通话，那时本页马上要关，等一帧再看
     afterNextFrame(() {
@@ -112,7 +118,7 @@ class ReadReporter {
     }
     _timer ??= Timer(const Duration(seconds: 2), () {
       _timer = null;
-      // 这 2 秒里窗口切走了或被通话盖住了，之后来的还没看到
+      // 这 2 秒里窗口切走了或被盖住了，之后来的还没看到
       if (covered || (DesktopLayout.enabled && !ChatVisibility.inForeground)) {
         _missed = true;
         return;
