@@ -222,11 +222,11 @@ class AppText {
     'chat_e2ee_status':
         'End-to-end encrypted. {status}',
     'chat_e2ee_notice':
-        'Messages you send are end-to-end encrypted\nTap to compare safety numbers',
+        'Your messages are end-to-end encrypted\nTap to compare safety numbers',
     'chat_e2ee_notice_calls':
-        'Messages and calls are end-to-end encrypted\nTap to compare safety numbers',
+        'End-to-end encrypted messages and calls\nTap to compare safety numbers',
     'group_e2ee_notice':
-        'Messages you send here are end-to-end encrypted\nTap for group info',
+        'Your messages are end-to-end encrypted\nTap for group info',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
     'sonar_login_privacy': 'End-to-end encrypted. Only you and your contact can read it',
     'sonar_code_verified': 'End-to-end encrypted',
@@ -1212,7 +1212,7 @@ class AppText {
     'chat_e2ee_notice_calls':
         'メッセージと通話はエンドツーエンドで暗号化\nタップして安全コードを照合',
     'group_e2ee_notice':
-        'グループへの送信内容はエンドツーエンドで暗号化\nタップしてグループ情報を表示',
+        '送信内容はエンドツーエンドで暗号化\nタップしてグループ情報を表示',
     'sonar_login_tagline': 'エコーでつながり、静寂に消える',
     'sonar_login_privacy': '端末で暗号化。あなたと相手以外は誰も読めません',
     'sonar_code_verified': 'エンドツーエンド暗号化',
