@@ -27,7 +27,7 @@ class IncomingCallAlertTest {
 
     @Test
     fun vibratesForWholeRingTimeout() {
-        assertEquals(30_000L, IncomingCallAlert.PATTERN.sum())
+        assertEquals(45_000L, IncomingCallAlert.PATTERN.sum())
     }
 
     @Test

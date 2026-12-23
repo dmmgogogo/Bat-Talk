@@ -17,10 +17,10 @@ class IncomingCallAlert(private val context: Context) {
 
     companion object {
         /**
-         * 震 1 秒停 1 秒，震满响铃时限（app_config.dart 的 callRingTimeout，30 秒）。
+         * 震 1 秒停 1 秒，震满响铃时限（app_config.dart 的 callRingTimeout，45 秒）。
          * 不用无限循环：响铃时切到后台，应用可能被系统冻结，那时没有人能来停。
          */
-        val PATTERN = longArrayOf(0) + LongArray(30) { 1000 }
+        val PATTERN = longArrayOf(0) + LongArray(45) { 1000 }
 
         fun modeFor(ringerMode: Int, interruptionFilter: Int, vibrateWhenRinging: Boolean): Mode {
             val doNotDisturb = interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
