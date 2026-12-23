@@ -395,14 +395,23 @@ class _Channel implements WebSocketChannel {
   @override
   Future<void> get ready async {}
   @override
-  WebSocketSink get sink => _Sink();
+  WebSocketSink get sink => _Sink(this);
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _Sink implements WebSocketSink {
+  _Sink(this.channel);
+
+  final _Channel channel;
+
+  /// 像服务器一样回应心跳，否则回到前台时会当成连接已断去重连
   @override
-  void add(dynamic data) {}
+  void add(dynamic data) {
+    if (jsonDecode(data as String)['type'] == WsMessageType.ping) {
+      channel.incoming.add(jsonEncode({'type': WsMessageType.pong, 'timestamp': 1}));
+    }
+  }
   @override
   Future<void> close([int? closeCode, String? closeReason]) async {}
   @override
