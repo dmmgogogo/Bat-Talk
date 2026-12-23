@@ -7,6 +7,7 @@ import '../../../services/call_service.dart';
 import '../../../services/chat_visibility.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../../utils/dialogs.dart';
 import 'call_camera.dart';
 import 'call_session_controller.dart';
 import 'call_session_view.dart';
@@ -72,13 +73,8 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     final end = CallSessionController.endMessage(
         event, AppText(ref.read(appLanguageProvider)));
     if (end == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(end.message),
-        behavior: SnackBarBehavior.floating,
-        duration: end.duration,
-      ),
-    );
+    showToastOn(ScaffoldMessenger.of(context), end.message,
+        duration: end.duration);
   }
 
   /// 只关自己这一页：上面可能已经弹出下一通来电。

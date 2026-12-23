@@ -9,6 +9,7 @@ import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../theme/app_skin.dart';
 import '../widgets/centered_scroll.dart';
+import '../../utils/dialogs.dart';
 
 /// 启动时取不到本地数据的主钥，由 main.dart 单独 runApp（方案 3.1）。
 ///
@@ -115,24 +116,13 @@ class _ErrorBodyState extends State<_ErrorBody> {
   Future<void> _retry() => _run([(widget.onRetry, 'local_store_retry_failed')]);
 
   Future<void> _wipe() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_text.t('local_store_wipe')),
-        content: Text(_text.t('local_store_wipe_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(_text.t('cancel')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(_text.t('local_store_wipe_action')),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      _text.t('local_store_wipe'),
+      _text.t('local_store_wipe_confirm'),
+      confirmText: _text.t('local_store_wipe_action'),
+      cancelText: _text.t('cancel'),
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     await _run([

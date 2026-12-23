@@ -79,10 +79,10 @@ mixin ProfileActions<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     try {
       await action();
       closeLoading();
-      if (mounted) showSnackBar(context, done);
+      if (mounted) showSnackBar(context, done, kind: ToastKind.success);
     } catch (e) {
       closeLoading();
-      if (mounted) showErrorDialog(context, failed, e.toString());
+      if (mounted) showErrorToast(context, failed, e);
     }
   }
 }

@@ -175,19 +175,19 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
       ref.invalidate(friendListProvider);
       if (!mounted) return;
       setState(() => _states[account.username] = _AddState.sent);
-      showSnackBar(context, text.t('help_request_sent'));
+      showSnackBar(context, text.t('help_request_sent'),
+          kind: ToastKind.success);
     } catch (e) {
       if (!mounted) return;
       setState(() => _states[account.username] = _AddState.idle);
       showSnackBar(
         context,
-        '${text.t('help_add_failed')}: ${_friendlyError(e.toString(), text)}',
-      );
+        '${text.t('help_add_failed')}: ${_friendlyError(e.toString(), text)}', kind: ToastKind.error);
     }
   }
 
   /// 后端与 service 层的错误文案是中文硬编码，这里映射回当前语言；
-  /// 未识别的原因原样展示并截断，避免超长堆栈塞进 SnackBar。
+  /// 未识别的原因原样展示并截断，避免超长堆栈塞进轻提示。
   String _friendlyError(String raw, AppText text) {
     final msg = raw.replaceFirst('Exception: ', '').trim();
     if (msg.contains('用户不存在')) return text.t('help_err_user_not_found');

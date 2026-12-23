@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../utils/dialogs.dart';
 
 /// 隐藏式调试入口组件（独立可复用）
 ///
@@ -101,20 +102,12 @@ class _DebugTapToRevealState extends State<DebugTapToReveal> {
 
   void _showHint(int remaining) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          remaining == 1
-              ? '🔓 One more tap...'
-              : '🔒 $remaining taps to unlock debug',
-          style: const TextStyle(fontSize: 12),
-        ),
-        duration: const Duration(milliseconds: 800),
-        behavior: SnackBarBehavior.floating,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        margin: const EdgeInsets.only(bottom: 20, left: 60, right: 60),
-      ),
+    showToastOn(
+      ScaffoldMessenger.of(context),
+      remaining == 1
+          ? '🔓 One more tap...'
+          : '🔒 $remaining taps to unlock debug',
+      duration: const Duration(milliseconds: 800),
     );
   }
 

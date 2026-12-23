@@ -47,7 +47,6 @@ import '../../route_stack.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_chat_metrics.dart';
 import '../../theme/tg_mac_metrics.dart';
-import '../../widgets/centered_scroll.dart';
 import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
 import '../../../services/attachment_service.dart';
@@ -67,6 +66,8 @@ import '../chat/widgets/voice_message_bubble.dart';
 import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/photo_sending.dart';
 import '../security/contact_security_screen.dart';
+import '../../widgets/toast.dart';
+import '../../widgets/tg/tg_confirm.dart';
 import 'group_info_screen.dart';
 import 'invite_friends_screen.dart';
 import 'pending_members_screen.dart';
@@ -780,7 +781,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       }
       return true;
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_image_failed')}: ${errorText(e)}');
+      if (mounted) {
+        showSnackBar(context,
+          '${_text.t('send_image_failed')}: ${errorText(e)}',
+          kind: ToastKind.error);
+      }
       return false;
     } finally {
       if (mounted)
@@ -814,9 +819,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               : await _sendFileMessage(file);
           // 页面还在时，发送的方法自己提示
           if (!sent && !mounted && text != null && messenger!.mounted) {
-            messenger.showSnackBar(SnackBar(
-                content: Text(
-                    '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}')));
+            showToastOn(messenger,
+                '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}',
+                kind: ToastKind.error);
           }
         }
       });
@@ -856,7 +861,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       }
       return true;
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_file_failed')}: ${errorText(e)}');
+      if (mounted) {
+        showSnackBar(context,
+          '${_text.t('send_file_failed')}: ${errorText(e)}',
+          kind: ToastKind.error);
+      }
       return false;
     } finally {
       if (mounted)
@@ -921,7 +930,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           );
       _scrollToBottom();
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('send_failed')}: ${errorText(e)}');
+      if (mounted) {
+        showSnackBar(context,
+          '${_text.t('send_failed')}: ${errorText(e)}',
+          kind: ToastKind.error);
+      }
     } finally {
       if (mounted)
         setState(() {
@@ -1223,7 +1236,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         showSnackBar(context, '${_text.t(key)}: $name');
       }
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+      if (mounted) {
+        showSnackBar(context,
+          '${_text.t('download_failed')}: ${errorText(e)}',
+          kind: ToastKind.error);
+      }
     } finally {
       if (mounted) setState(() => _isDownloading = false);
     }
@@ -1236,7 +1253,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       await revealAttachment(payload);
     } catch (e) {
       if (mounted) {
-        showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+        showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}',
+            kind: ToastKind.error);
       }
     } finally {
       if (mounted) setState(() => _isDownloading = false);
@@ -1466,7 +1484,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 PendingPhotos(target: DetailTarget.group(widget.groupId)),
 
                 // 输入框
-                _buildInputArea(theme, text),
+                ToastObstacle(child: _buildInputArea(theme, text)),
 
                 // 表情 / 贴纸面板
                 if (_showEmojiPicker)
@@ -1565,24 +1583,17 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   void _showGroupSecurityDialog() {
     final text = _text;
-    showDialog(
-      context: context,
-      routeSettings: OwnedRoute.of(context),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(text.t('group_security_title')),
-        contentPadding: dialogContentPadding,
-        content: SingleChildScrollView(
-          padding: dialogScrollPadding,
-          child: Text([
-            text.t('group_security_roster_body'),
-            text.t('group_security_upgrade_body'),
-          ].join('\n\n')),
-        ),
+    showTgDialog<void>(
+      context,
+      builder: (dialogContext) => TgDialog(
+        title: text.t('group_security_title'),
+        content: Text([
+          text.t('group_security_roster_body'),
+          text.t('group_security_upgrade_body'),
+        ].join('\n\n')),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(text.t('close')),
-          ),
+          TgDialogButton(text.t('close'),
+              onPressed: () => Navigator.pop(dialogContext)),
         ],
       ),
     );
@@ -1709,7 +1720,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               ) =>
                 _text.t('md_pair_too_frequent'),
               _ => _text.t('group_key_rerequest_failed'),
-            });
+            }, kind: ToastKind.error);
       }
     } finally {
       if (mounted) setState(() => _isRerequestingKey = false);
@@ -2081,12 +2092,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (action == 'copy') {
       await MessageClipboard.copy(copyText);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_text.t('copied_to_clipboard')),
-          duration: const Duration(seconds: 1),
-        ),
-      );
+      showToastOn(ScaffoldMessenger.of(context), _text.t('copied_to_clipboard'),
+          kind: ToastKind.success, duration: const Duration(seconds: 1));
     } else if (!mounted) {
       return;
     } else if (action == 'reveal') {
@@ -2407,16 +2414,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     String? selectedReason;
     final descriptionController = TextEditingController();
 
-    final result = await showDialog<bool>(
-      context: context,
-      routeSettings: OwnedRoute.of(context),
+    final result = await showTgDialog<bool>(
+      context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(_text.t('report_user')),
-          contentPadding: dialogContentPadding,
-          content: SingleChildScrollView(
-            padding: dialogScrollPadding,
-            child: Column(
+        builder: (context, setDialogState) => TgDialog(
+          title: _text.t('report_user'),
+          width: 340,
+          content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -2448,18 +2452,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 ),
               ],
             ),
-          ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(_text.t('cancel')),
-            ),
-            TextButton(
-              onPressed: selectedReason == null
-                  ? null
-                  : () => Navigator.pop(dialogContext, true),
-              child: Text(_text.t('report_submit')),
-            ),
+            TgDialogButton(_text.t('report_submit'),
+                onPressed: selectedReason == null
+                    ? null
+                    : () => Navigator.pop(dialogContext, true)),
+            TgDialogButton(_text.t('cancel'),
+                onPressed: () => Navigator.pop(dialogContext, false)),
           ],
         ),
       ),
@@ -2474,15 +2473,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           description: descriptionController.text,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_text.t('report_submitted'))),
-          );
+          showToastOn(ScaffoldMessenger.of(context),
+              _text.t('report_submitted'),
+              kind: ToastKind.success);
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${_text.t('report_failed')}: ${errorText(e)}')),
-          );
+          showToastOn(ScaffoldMessenger.of(context),
+              '${_text.t('report_failed')}: ${errorText(e)}',
+              kind: ToastKind.error);
         }
       }
     }
@@ -2504,24 +2503,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   /// 清除历史记录：只清自己这边，其他成员不受影响（参照 Telegram）
   Future<void> _confirmClearHistory(BuildContext screenContext) async {
-    final confirmed = await showDialog<bool>(
-      context: screenContext,
-      routeSettings: OwnedRoute.of(screenContext),
-      builder: (dlgContext) => AlertDialog(
-        title: Text(_text.t('group_clear_history')),
-        content: Text(_text.t('group_clear_history_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgContext, false),
-            child: Text(_text.t('cancel')),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(dlgContext, true),
-            child: Text(_text.t('group_clear_history_action')),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      screenContext,
+      _text.t('group_clear_history'),
+      _text.t('group_clear_history_confirm'),
+      confirmText: _text.t('group_clear_history_action'),
+      cancelText: _text.t('cancel'),
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
 
@@ -2534,34 +2522,25 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           .clearHistory();
       closeLoading();
       if (!mounted) return;
-      showSnackBar(screenContext, _text.t('group_history_cleared'));
+      showSnackBar(screenContext, _text.t('group_history_cleared'),
+          kind: ToastKind.success);
     } catch (e) {
       debugPrint('清除群聊历史失败: $e');
       closeLoading();
       if (!mounted) return;
-      showSnackBar(screenContext, _text.t('operation_failed'));
+      showSnackBar(screenContext, _text.t('operation_failed'),
+          kind: ToastKind.error);
     }
   }
 
   Future<void> _confirmDissolveGroup(BuildContext screenContext) async {
-    final confirmed = await showDialog<bool>(
-      context: screenContext,
-      routeSettings: OwnedRoute.of(screenContext),
-      builder: (dlgContext) => AlertDialog(
-        title: Text(_text.t('group_dissolve')),
-        content: Text(_text.t('group_dissolve_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgContext, false),
-            child: Text(_text.t('cancel')),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(dlgContext, true),
-            child: Text(_text.t('group_dissolve')),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      screenContext,
+      _text.t('group_dissolve'),
+      _text.t('group_dissolve_confirm'),
+      confirmText: _text.t('group_dissolve'),
+      cancelText: _text.t('cancel'),
+      destructive: true,
     );
 
     if (confirmed != true || !mounted) return;
@@ -2574,7 +2553,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       closeLoading();
       _container.invalidate(groupListProvider);
       if (mounted) {
-        showSnackBar(screenContext, _text.t('group_dissolved_success'));
+        showSnackBar(screenContext, _text.t('group_dissolved_success'),
+            kind: ToastKind.success);
         _closePage();
       }
     } catch (e) {
@@ -2607,13 +2587,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       if (mounted) {
         ref.invalidate(groupDetailProvider(widget.groupId));
         ref.read(groupListProvider.notifier).refresh();
-        showSnackBar(screenContext, _text.t('group_avatar_updated'));
+        showSnackBar(screenContext, _text.t('group_avatar_updated'),
+            kind: ToastKind.success);
       }
     } catch (e) {
       closeLoading();
       if (mounted) {
-        showErrorDialog(
-            screenContext, _text.t('group_avatar_upload_failed'), e.toString());
+        showErrorToast(
+            screenContext, _text.t('group_avatar_upload_failed'), e);
       }
     }
   }
@@ -2664,15 +2645,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final nameController = TextEditingController(text: group.groupName);
     final descController = TextEditingController(text: group.description ?? '');
 
-    showDialog(
-      context: screenContext,
-      routeSettings: OwnedRoute.of(screenContext),
-      builder: (ctx) => AlertDialog(
-        title: Text(_text.t('group_edit_info')),
-        contentPadding: dialogContentPadding,
-        content: SingleChildScrollView(
-          padding: dialogScrollPadding,
-          child: Column(
+    showTgDialog<void>(
+      screenContext,
+      builder: (ctx) => TgDialog(
+        title: _text.t('group_edit_info'),
+        width: 340,
+        content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
@@ -2696,13 +2674,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               ),
             ],
           ),
-        ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(_text.t('cancel')),
-          ),
-          FilledButton(
+          TgDialogButton(
+            _text.t('save'),
             onPressed: () async {
               final name = nameController.text.trim();
               final desc = descController.text.trim();
@@ -2723,18 +2697,20 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 if (mounted) {
                   ref.invalidate(groupDetailProvider(widget.groupId));
                   ref.read(groupListProvider.notifier).refresh();
-                  showSnackBar(screenContext, _text.t('group_info_updated'));
+                  showSnackBar(screenContext, _text.t('group_info_updated'),
+                      kind: ToastKind.success);
                 }
               } catch (e) {
                 closeLoading();
                 if (mounted) {
-                  showErrorDialog(screenContext,
-                      _text.t('group_info_update_failed'), e.toString());
+                  showErrorToast(
+                      screenContext, _text.t('group_info_update_failed'), e);
                 }
               }
             },
-            child: Text(_text.t('save')),
           ),
+          TgDialogButton(_text.t('cancel'),
+              onPressed: () => Navigator.pop(ctx)),
         ],
       ),
     );
@@ -2817,23 +2793,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   Future<void> _confirmLeaveGroup(BuildContext screenContext) async {
-    final confirmed = await showDialog<bool>(
-      context: screenContext,
-      routeSettings: OwnedRoute.of(screenContext),
-      builder: (dlgContext) => AlertDialog(
-        title: Text(_text.t('group_leave')),
-        content: Text(_text.t('group_leave_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgContext, false),
-            child: Text(_text.t('cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dlgContext, true),
-            child: Text(_text.t('group_leave')),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      screenContext,
+      _text.t('group_leave'),
+      _text.t('group_leave_confirm'),
+      confirmText: _text.t('group_leave'),
+      cancelText: _text.t('cancel'),
+      destructive: true,
     );
 
     if (confirmed == true && mounted) {
@@ -2845,7 +2811,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             .leaveGroup(widget.groupId);
         closeLoading();
         if (mounted) {
-          showSnackBar(screenContext, _text.t('group_left_success'));
+          showSnackBar(screenContext, _text.t('group_left_success'),
+              kind: ToastKind.success);
           _closePage();
         }
       } catch (e) {
@@ -2863,28 +2830,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     BuildContext sheetContext,
     GroupMember member,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: sheetContext,
-      routeSettings: OwnedRoute.of(sheetContext),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_text.t('kick_member')),
-        content: Text(
-          _text
-              .t('kick_member_confirm')
-              .replaceAll('{name}', member.displayName),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(_text.t('cancel')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: Text(_text.t('confirm')),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      sheetContext,
+      _text.t('kick_member'),
+      _text
+          .t('kick_member_confirm')
+          .replaceAll('{name}', member.displayName),
+      confirmText: _text.t('confirm'),
+      cancelText: _text.t('cancel'),
+      destructive: true,
     );
 
     if (confirmed != true) return;
@@ -2903,12 +2857,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           screenContext,
           _text
               .t('kick_member_success')
-              .replaceAll('{name}', member.displayName),
-        );
+              .replaceAll('{name}', member.displayName), kind: ToastKind.success);
       }
     } catch (e) {
       if (screenContext.mounted) {
-        showSnackBar(screenContext, _text.t('kick_member_failed'));
+        showSnackBar(screenContext, _text.t('kick_member_failed'),
+            kind: ToastKind.error);
       }
     }
   }

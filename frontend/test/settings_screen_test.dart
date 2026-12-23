@@ -24,6 +24,7 @@ import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/sonar/safety_waveform.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -251,18 +252,11 @@ void main() {
       await settle(tester);
       bool enabled() {
         final label = find.text('永久删除');
-        return desktop
-            ? tester
-                    .widget<FilledButton>(find.ancestor(
-                        of: label, matching: find.byType(FilledButton)))
-                    .onPressed !=
-                null
-            : tester
-                    .widget<CupertinoDialogAction>(find.ancestor(
-                        of: label,
-                        matching: find.byType(CupertinoDialogAction)))
-                    .onPressed !=
-                null;
+        return tester
+                .widget<TgDialogButton>(find.ancestor(
+                    of: label, matching: find.byType(TgDialogButton)))
+                .onPressed !=
+            null;
       }
 
       final input = find.byType(CupertinoTextField);

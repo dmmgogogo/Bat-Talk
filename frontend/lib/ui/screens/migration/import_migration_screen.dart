@@ -11,6 +11,7 @@ import '../../i18n/app_text.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
+import '../../../utils/dialogs.dart';
 
 /// 新手机：扫旧手机的迁移码 → 输 PIN → 导入身份钥和群密钥 → 进首页。
 ///
@@ -114,9 +115,9 @@ class _ImportMigrationScreenState extends ConsumerState<ImportMigrationScreen> {
       final result = await IdentityKeyGate().completeMigration();
       _code = null;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(text.t('migration_import_success'))),
-      );
+      showToastOn(ScaffoldMessenger.of(context),
+          text.t('migration_import_success'),
+          kind: ToastKind.success);
       // 钥已在本机：放行才启动 WS、通话、设备注册并进首页，待授权没通过时去对应页面
       await leaveKeyGate(context, result);
     } on MigrationWrongPinOrCorrupt {

@@ -239,7 +239,7 @@ void main() {
     });
     expect(sizes['删除聊天'], [17, 15, 17]);
     expect(sizes['设置输入']![1], 16);
-    expect(sizes['通用对话框'], [24, 14, 14]);
+    expect(sizes['通用对话框'], [17, 15, 17]);
     showSnackBar(tester.element(find.text('背景')), '提示条');
     await settle(tester);
     expect(_texts(tester)['提示条'], 14);
@@ -327,11 +327,15 @@ void main() {
         confirmText: '按钮',
         cancelText: '取消'));
     await settle(tester);
-    final state = page(tester);
-    expect(state.position.maxScrollExtent, greaterThan(0));
+    // 只有说明在滚，按钮留在外面一直看得到
+    final state = tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .singleWhere((s) => s.position.maxScrollExtent > 0);
+    expect(find.text('按钮').hitTestable(), findsOneWidget);
+    expect(find.text('取消').hitTestable(), findsOneWidget);
     final box = state.context.findRenderObject()! as RenderBox;
     final card = tester.getRect(find
-        .descendant(of: find.byType(Dialog), matching: find.byType(Material))
+        .descendant(of: find.byType(TgDialog), matching: find.byType(Material))
         .first);
     expect(box.localToGlobal(Offset(box.size.width, 0)).dx, card.right);
   });

@@ -81,7 +81,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
       return;
     }
     if (!mounted) return;
-    showSnackBar(context, text.t('friends_sent'));
+    showSnackBar(context, text.t('friends_sent'), kind: ToastKind.success);
     closeTgSheet(context);
     widget.onSent?.call();
   }

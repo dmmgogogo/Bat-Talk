@@ -27,6 +27,7 @@ import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -532,7 +533,7 @@ void main() {
         await close(tester);
         return;
       }
-      await tester.tap(find.widgetWithText(FilledButton, '确定'));
+      await tester.tap(find.widgetWithText(TgDialogButton, '确定'));
       await until(tester, () => shown(find.text('LOGIN')), '登录页');
       expect(paths(), ['/auth/logout']);
       expect(AuthSession.mustChangePassword, isFalse);

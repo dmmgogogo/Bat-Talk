@@ -8,6 +8,7 @@ import '../../../services/call_signaling.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/toast.dart';
 import 'call_security_view.dart';
 
 /// 这通电话现在能不能开视频。
@@ -775,22 +776,13 @@ class _CallVideoViewState extends State<CallVideoView> {
               alignment: narrow ? Alignment(_layout.corner.x, 0) : Alignment.center,
               heightFactor: 1,
               child: IgnorePointer(
-                child: Container(
-                  margin: EdgeInsets.only(
+                child: Padding(
+                  padding: EdgeInsets.only(
                       bottom: m.short ? 10 : 18,
                       left: narrow && _layout.corner.x > 0 ? 0 : beside,
                       right: narrow && _layout.corner.x < 0 ? 0 : beside),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: Color(onVideo ? 0xA6000000 : 0x59000000),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Text(
-                    hint,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                  ),
+                  child: ToastCapsule(hint,
+                      color: Color(onVideo ? 0xA6000000 : 0x59000000)),
                 ),
               ),
             ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../../utils/dialogs.dart';
 
 /// 调试日志查看器
 class DebugLogScreen extends ConsumerStatefulWidget {
@@ -89,12 +90,8 @@ class _DebugLogScreenState extends ConsumerState<DebugLogScreen> {
             onPressed: () {
               final exported = DebugLogBuffer.instance.export();
               Clipboard.setData(ClipboardData(text: exported));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(text.t('debug_copied')),
-                  duration: const Duration(seconds: 1),
-                ),
-              );
+              showToastOn(ScaffoldMessenger.of(context), text.t('debug_copied'),
+                  kind: ToastKind.success, duration: const Duration(seconds: 1));
             },
           ),
           // 清空
@@ -177,12 +174,8 @@ class _DebugLogScreenState extends ConsumerState<DebugLogScreen> {
       child: GestureDetector(
         onLongPress: () {
           Clipboard.setData(ClipboardData(text: entry.message));
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Copied'),
-              duration: Duration(milliseconds: 800),
-            ),
-          );
+          showToastOn(ScaffoldMessenger.of(context), 'Copied',
+              duration: const Duration(milliseconds: 800));
         },
         child: RichText(
           text: TextSpan(

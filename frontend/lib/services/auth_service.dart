@@ -8,8 +8,6 @@ import 'package:flutter/material.dart'
     show
         MaterialPageRoute,
         ScaffoldMessenger,
-        SnackBar,
-        Text,
         WidgetsBinding;
 import 'package:hive/hive.dart';
 import 'package:logger/logger.dart';
@@ -38,6 +36,7 @@ import '../ui/route_stack.dart';
 import '../ui/screens/auth/identity_mismatch_screen.dart';
 import '../ui/screens/auth/key_gate_screen.dart';
 import '../ui/screens/auth/set_password_screen.dart';
+import '../utils/dialogs.dart';
 
 /// 上报给服务器的来电推送能力。[voipToken] 只有 iOS 有，其他为 null。
 typedef _CallAbility = ({String? voipToken, int callPush});
@@ -140,10 +139,8 @@ class AuthService {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!navigator.mounted) return;
       final text = AppText(AppLanguageNotifier.currentLanguage());
-      ScaffoldMessenger.of(navigator.context).showSnackBar(SnackBar(
-        content: Text(text.t(notice)),
-        duration: const Duration(seconds: 6),
-      ));
+      showToastOn(ScaffoldMessenger.of(navigator.context), text.t(notice),
+          duration: const Duration(seconds: 6));
     });
   }
 

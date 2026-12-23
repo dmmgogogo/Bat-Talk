@@ -18,6 +18,7 @@ import '../screens/call/call_session_controller.dart';
 import '../screens/call/call_session_view.dart';
 import '../screens/call/call_video_view.dart';
 import '../screens/call/start_call.dart';
+import '../../utils/dialogs.dart';
 import 'desktop_nav.dart';
 
 /// 主窗口里正在显示的一通电话。浮层和通话条共用同一个 [controller]，收起、展开、
@@ -111,10 +112,8 @@ class DesktopCallSession extends ChangeNotifier {
       end.message,
       duration: denied ? const Duration(seconds: 8) : end.duration,
       action: denied
-          ? SnackBarAction(
-              label: _text.t('call_open_settings'),
-              onPressed: DesktopBridge.openMicrophoneSettings,
-            )
+          ? ToastAction(_text.t('call_open_settings'),
+              DesktopBridge.openMicrophoneSettings)
           : null,
     );
   }
@@ -128,17 +127,12 @@ class DesktopCallSession extends ChangeNotifier {
 
   void showMessage(String message,
       {Duration duration = const Duration(seconds: 4),
-      SnackBarAction? action}) {
+      ToastAction? action}) {
     final context = navigatorKey.currentContext;
     if (context == null) return;
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        duration: duration,
-        action: action,
-      ));
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    showToastOn(messenger, message, duration: duration, action: action);
   }
 
   void _close() {

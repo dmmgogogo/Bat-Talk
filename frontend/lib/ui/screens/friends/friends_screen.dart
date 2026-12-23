@@ -292,11 +292,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     try {
       await ref.read(friendListProvider.notifier).unblockFriend(friend.userId);
       if (mounted) {
-        showSnackBar(context, text.t('friends_unblock_success'));
+        showSnackBar(context, text.t('friends_unblock_success'),
+            kind: ToastKind.success);
       }
     } catch (e) {
       if (mounted) {
-        showErrorDialog(context, text.t('friends_action_failed'), e.toString());
+        showErrorToast(context, text.t('friends_action_failed'), e);
       }
     }
   }
@@ -650,8 +651,9 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
   /// 重新发送好友请求（被拒绝后）
   Future<void> _resendFriendRequest(Friend friend) async {
+    final text = AppText(ref.read(appLanguageProvider));
     try {
-      showLoadingDialog(context, message: '发送中...');
+      showLoadingDialog(context, message: text.t('friends_send_loading'));
 
       await ref
           .read(friendListProvider.notifier)
@@ -660,12 +662,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
       if (mounted) {
         _closeLoading();
-        showSnackBar(context, '已重新发送好友请求');
+        showSnackBar(context, text.t('friends_resent'),
+            kind: ToastKind.success);
       }
     } catch (e) {
       if (mounted) {
         _closeLoading();
-        showErrorDialog(context, '发送失败', e.toString());
+        showErrorToast(context, text.t('send_failed'), e);
       }
     }
   }
@@ -681,13 +684,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
       if (mounted) {
         _closeLoading();
-        showSnackBar(context, text.t('friends_accept_success'));
+        showSnackBar(context, text.t('friends_accept_success'),
+            kind: ToastKind.success);
         _tabController.animateTo(0); // 切换到好友列表
       }
     } catch (e) {
       if (mounted) {
         _closeLoading();
-        showErrorDialog(context, text.t('friends_action_failed'), e.toString());
+        showErrorToast(context, text.t('friends_action_failed'), e);
       }
     }
   }
@@ -703,12 +707,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
       if (mounted) {
         _closeLoading();
-        showSnackBar(context, text.t('friends_reject_success'));
+        showSnackBar(context, text.t('friends_reject_success'),
+            kind: ToastKind.success);
       }
     } catch (e) {
       if (mounted) {
         _closeLoading();
-        showErrorDialog(context, text.t('friends_action_failed'), e.toString());
+        showErrorToast(context, text.t('friends_action_failed'), e);
       }
     }
   }
@@ -726,26 +731,15 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         ),
       );
     } else if (action == 'delete') {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(text.t('friends_delete')),
-          content: Text(
-            text
-                .t('friends_delete_confirm')
-                .replaceAll('{name}', friend.displayName),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(text.t('cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(text.t('friends_delete')),
-            ),
-          ],
-        ),
+      final confirmed = await showConfirmDialog(
+        context,
+        text.t('friends_delete'),
+        text
+            .t('friends_delete_confirm')
+            .replaceAll('{name}', friend.displayName),
+        confirmText: text.t('friends_delete'),
+        cancelText: text.t('cancel'),
+        destructive: true,
       );
 
       if (confirmed == true) {
@@ -756,37 +750,26 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               .deleteFriend(friend.userId);
           if (mounted) {
             _closeLoading();
-            showSnackBar(context, text.t('friends_delete_success'));
+            showSnackBar(context, text.t('friends_delete_success'),
+                kind: ToastKind.success);
           }
         } catch (e) {
           if (mounted) {
             _closeLoading();
-            showErrorDialog(
-                context, text.t('friends_delete_failed'), e.toString());
+            showErrorToast(context, text.t('friends_delete_failed'), e);
           }
         }
       }
     } else if (action == 'block') {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(text.t('friends_block')),
-          content: Text(
-            text
-                .t('friends_block_confirm')
-                .replaceAll('{name}', friend.displayName),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(text.t('cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(text.t('friends_block')),
-            ),
-          ],
-        ),
+      final confirmed = await showConfirmDialog(
+        context,
+        text.t('friends_block'),
+        text
+            .t('friends_block_confirm')
+            .replaceAll('{name}', friend.displayName),
+        confirmText: text.t('friends_block'),
+        cancelText: text.t('cancel'),
+        destructive: true,
       );
 
       if (confirmed == true) {
@@ -797,13 +780,13 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               .blockFriend(friend.userId);
           if (mounted) {
             _closeLoading();
-            showSnackBar(context, text.t('friends_block_success'));
+            showSnackBar(context, text.t('friends_block_success'),
+                kind: ToastKind.success);
           }
         } catch (e) {
           if (mounted) {
             _closeLoading();
-            showErrorDialog(
-                context, text.t('friends_block_failed'), e.toString());
+            showErrorToast(context, text.t('friends_block_failed'), e);
           }
         }
       }

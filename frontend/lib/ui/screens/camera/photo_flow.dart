@@ -109,11 +109,14 @@ Future<CapturedPhoto?> takePhoto(BuildContext context, AppText text) async {
         );
         if (open == true) await openPhotoSettings();
       case CameraProblem.restricted:
-        showSnackBar(context, text.t('photo_restricted'));
+        showSnackBar(context, text.t('photo_restricted'),
+            kind: ToastKind.error);
       case CameraProblem.notFound:
-        showSnackBar(context, text.t('call_camera_not_found'));
+        showSnackBar(context, text.t('call_camera_not_found'),
+            kind: ToastKind.error);
       case CameraProblem.failed:
-        showSnackBar(context, text.t('photo_take_failed'));
+        showSnackBar(context, text.t('photo_take_failed'),
+            kind: ToastKind.error);
     }
     return null;
   }

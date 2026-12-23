@@ -64,7 +64,6 @@ import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
-import '../../widgets/centered_scroll.dart';
 import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -78,6 +77,8 @@ import '../../../services/attachment_sender.dart';
 import '../../../services/e2ee/e2ee_flags.dart';
 import '../../contact_key_text.dart';
 import '../security/contact_security_screen.dart';
+import '../../widgets/toast.dart';
+import '../../widgets/tg/tg_confirm.dart';
 
 /// 非文字消息在置顶栏显示的占位文案 key；文字消息返回 null。
 /// 只有返回 null 的消息才能长按「复制」、在置顶栏显示原文：
@@ -411,9 +412,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           mounted) {
         final text = AppText(ref.read(appLanguageProvider));
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(text.t('message_blocked_by_recipient'))),
-          );
+          showToastOn(ScaffoldMessenger.of(context), text.t('message_blocked_by_recipient'));
         }
         return;
       }
@@ -602,23 +601,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 点了「使用未确认的密钥加密」的消息：先说明，再由用户决定去核对还是查看。
   Future<void> _askViewUnconfirmed(Message message) async {
     final text = _text;
-    final view = await showDialog<bool>(
-      context: context,
-      routeSettings: OwnedRoute.of(context),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(text.t('msg_unconfirmed_key')),
+    final view = await showTgDialog<bool>(
+      context,
+      builder: (dialogContext) => TgDialog(
+        title: text.t('msg_unconfirmed_key'),
         content: Text(text
             .t('msg_unconfirmed_body')
             .replaceAll('{name}', widget.contactName)),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(text.t('msg_unconfirmed_view')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(text.t('safety_title')),
-          ),
+          TgDialogButton(text.t('safety_title'),
+              onPressed: () => Navigator.pop(dialogContext, false)),
+          TgDialogButton(text.t('msg_unconfirmed_view'),
+              onPressed: () => Navigator.pop(dialogContext, true)),
         ],
       ),
     );
@@ -631,7 +625,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await ref.read(messagesProvider(_chatKey).notifier).viewUnconfirmed(message);
     } catch (e) {
       _logger.w('查看未确认密钥的消息失败: $e');
-      if (mounted) showSnackBar(context, text.t('msg_unconfirmed_view_failed'));
+      if (mounted) {
+        showSnackBar(context, text.t('msg_unconfirmed_view_failed'),
+          kind: ToastKind.error);
+      }
     }
   }
 
@@ -780,11 +777,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return true;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content:
-                  Text('${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}')),
-        );
+        showToastOn(ScaffoldMessenger.of(context),
+            '${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}',
+            kind: ToastKind.error);
       }
       return false;
     } finally {
@@ -817,9 +812,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               : await _sendFileMessage(file);
           // 页面还在时，发送的方法自己提示
           if (!sent && !mounted && text != null && messenger!.mounted) {
-            messenger.showSnackBar(SnackBar(
-                content: Text(
-                    '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}')));
+            showToastOn(messenger,
+                '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}',
+                kind: ToastKind.error);
           }
         }
       });
@@ -866,10 +861,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return true;
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}')),
-        );
+        showToastOn(ScaffoldMessenger.of(context),
+            '${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}',
+            kind: ToastKind.error);
       }
       return false;
     } finally {
@@ -960,11 +954,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _scrollToBottom();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content:
-                  Text('${_text.t('send_voice_failed')}: ${sendErrorText(e, _text)}')),
-        );
+        showToastOn(ScaffoldMessenger.of(context),
+            '${_text.t('send_voice_failed')}: ${sendErrorText(e, _text)}',
+            kind: ToastKind.error);
       }
     } finally {
       if (mounted) {
@@ -985,12 +977,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         contactUserId: widget.contactId, conversationId: conversationId);
     if (conversationId == null) return;
     if (widget.conversationId == null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_text.t('message_send_success')),
-          duration: const Duration(seconds: 1),
-        ),
-      );
+      showToastOn(ScaffoldMessenger.of(context),
+          _text.t('message_send_success'),
+          kind: ToastKind.success, duration: const Duration(seconds: 1));
       _newConversationId = conversationId;
       _openNewConversation();
     }
@@ -1385,7 +1374,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         showSnackBar(context, '${_text.t(key)}: $name');
       }
     } catch (e) {
-      if (mounted) showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+      if (mounted) {
+        showSnackBar(context,
+          '${_text.t('download_failed')}: ${errorText(e)}',
+          kind: ToastKind.error);
+      }
     } finally {
       if (mounted) setState(() => _isDownloading = false);
     }
@@ -1398,7 +1391,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await revealAttachment(payload);
     } catch (e) {
       if (mounted) {
-        showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}');
+        showSnackBar(context, '${_text.t('download_failed')}: ${errorText(e)}',
+            kind: ToastKind.error);
       }
     } finally {
       if (mounted) setState(() => _isDownloading = false);
@@ -1408,26 +1402,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   // ============= 举报 & 屏蔽 =============
 
   Future<void> _handleBlockUser(AppText text) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      routeSettings: OwnedRoute.of(context),
-      builder: (context) => AlertDialog(
-        title: Text(text.t('block_user')),
-        content: Text(
-          text.t('block_user_confirm').replaceAll('{name}', widget.contactName),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(text.t('cancel')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: Text(text.t('block_user')),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      text.t('block_user'),
+      text.t('block_user_confirm').replaceAll('{name}', widget.contactName),
+      confirmText: text.t('block_user'),
+      cancelText: text.t('cancel'),
+      destructive: true,
     );
 
     if (confirmed == true && mounted) {
@@ -1436,16 +1417,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             .read(friendListProvider.notifier)
             .blockFriend(widget.contactId);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(text.t('user_blocked'))),
-          );
+          showToastOn(ScaffoldMessenger.of(context), text.t('user_blocked'));
           closeChatPage(context);
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${text.t('block_failed')}: ${errorText(e)}')),
-          );
+          showToastOn(ScaffoldMessenger.of(context),
+              '${text.t('block_failed')}: ${errorText(e)}',
+              kind: ToastKind.error);
         }
       }
     }
@@ -1535,12 +1514,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   Navigator.pop(sheetCtx);
                   await MessageClipboard.copy(message.decryptedContent!);
                   if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(
-                        content: Text(text.t('copied_to_clipboard')),
-                        duration: const Duration(seconds: 1),
-                      ),
-                    );
+                    showToastOn(ScaffoldMessenger.of(ctx),
+                        text.t('copied_to_clipboard'),
+                        kind: ToastKind.success, duration: const Duration(seconds: 1));
                   }
                 },
               ),
@@ -1613,12 +1589,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final text = _text;
     final canDeleteForBoth = message.id > 0;
     var alsoForOther = false;
-    showDialog(
-      context: ctx,
-      routeSettings: OwnedRoute.of(ctx),
+    showTgDialog<void>(
+      ctx,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (dialogCtx, setDialogState) => AlertDialog(
-          title: Text(text.t('msg_delete')),
+        builder: (dialogCtx, setDialogState) => TgDialog(
+          title: text.t('msg_delete'),
           content: canDeleteForBoth
               ? CheckboxListTile(
                   value: alsoForOther,
@@ -1633,11 +1608,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 )
               : null,
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: Text(text.t('cancel')),
-            ),
-            TextButton(
+            TgDialogButton(
+              text.t('conv_delete'),
+              destructive: true,
               onPressed: () {
                 Navigator.pop(dialogCtx);
                 if (alsoForOther) {
@@ -1646,9 +1619,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   _hideMessageLocally(message);
                 }
               },
-              child: Text(text.t('conv_delete'),
-                  style: const TextStyle(color: Colors.red)),
             ),
+            TgDialogButton(text.t('cancel'),
+                onPressed: () => Navigator.pop(dialogCtx)),
           ],
         ),
       ),
@@ -1684,11 +1657,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           setState(() => _pinnedMessage = null);
           _savePinnedMessage(null);
         }
-        showSnackBar(ctx, _text.t('msg_deleted'));
+        showSnackBar(ctx, _text.t('msg_deleted'), kind: ToastKind.success);
       }
     } catch (e) {
       if (mounted) {
-        showSnackBar(ctx, _text.t('msg_delete_failed'));
+        showSnackBar(ctx, _text.t('msg_delete_failed'), kind: ToastKind.error);
       }
     }
   }
@@ -1745,16 +1718,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     String? selectedReason;
     final descriptionController = TextEditingController();
 
-    final result = await showDialog<bool>(
-      context: context,
-      routeSettings: OwnedRoute.of(context),
+    final result = await showTgDialog<bool>(
+      context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(text.t('report_user')),
-          contentPadding: dialogContentPadding,
-          content: SingleChildScrollView(
-            padding: dialogScrollPadding,
-            child: Column(
+        builder: (context, setDialogState) => TgDialog(
+          title: text.t('report_user'),
+          width: 340,
+          content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1786,18 +1756,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ),
               ],
             ),
-          ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(text.t('cancel')),
-            ),
-            TextButton(
-              onPressed: selectedReason == null
-                  ? null
-                  : () => Navigator.pop(dialogContext, true),
-              child: Text(text.t('report_submit')),
-            ),
+            TgDialogButton(text.t('report_submit'),
+                onPressed: selectedReason == null
+                    ? null
+                    : () => Navigator.pop(dialogContext, true)),
+            TgDialogButton(text.t('cancel'),
+                onPressed: () => Navigator.pop(dialogContext, false)),
           ],
         ),
       ),
@@ -1812,15 +1777,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           description: descriptionController.text,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(text.t('report_submitted'))),
-          );
+          showToastOn(ScaffoldMessenger.of(context), text.t('report_submitted'),
+              kind: ToastKind.success);
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${text.t('report_failed')}: ${errorText(e)}')),
-          );
+          showToastOn(ScaffoldMessenger.of(context),
+              '${text.t('report_failed')}: ${errorText(e)}',
+              kind: ToastKind.error);
         }
       }
     }
@@ -2128,15 +2092,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           .read(friendListProvider.notifier)
           .unblockFriend(widget.contactId);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(text.t('friends_unblock_success'))),
-        );
+        showToastOn(ScaffoldMessenger.of(context),
+            text.t('friends_unblock_success'),
+            kind: ToastKind.success);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${text.t('friends_action_failed')}: ${errorText(e)}')),
-        );
+        showToastOn(ScaffoldMessenger.of(context),
+            '${text.t('friends_action_failed')}: ${errorText(e)}',
+            kind: ToastKind.error);
       }
     }
   }
@@ -2371,7 +2335,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               ),
               PendingPhotos(target: DetailTarget.chat(widget.contactId)),
               // 输入框
-              _buildInputArea(theme, text),
+              ToastObstacle(child: _buildInputArea(theme, text)),
               // 表情 / 贴纸面板
               if (_showEmojiPicker)
                 ChatComposerStyle.panel(

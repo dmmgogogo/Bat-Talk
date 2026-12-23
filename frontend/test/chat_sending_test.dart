@@ -71,6 +71,7 @@ import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1088,11 +1089,11 @@ void main() {
     await settle(tester);
     await tester.tap(find.text(t.t('group_leave')));
     await settle(tester);
-    await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+    await tester.tap(find.widgetWithText(TgDialogButton, t.t('group_leave')));
     await settle(tester);
     expect(find.text(t.t('group_leaving')), findsNothing);
     expect(find.text(t.t('group_leave_failed')), findsOneWidget);
-    await tester.tap(find.text('确定'));
+    await tester.tap(find.text(t.t('ok')));
     await settle(tester);
     expect(inList('G'), findsOneWidget);
     await close(tester);
@@ -1973,7 +1974,7 @@ void main() {
     Navigator.of(tester.element(find.byType(ContactSecurityScreen))).pop();
     await settle(tester);
     await choose('block_user');
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(TgDialog), findsOneWidget);
     await tester.tap(find.text(t.t('cancel')));
     await settle(tester);
     await choose('report_user');
@@ -2138,7 +2139,7 @@ void main() {
         .setMockMethodCallHandler(SystemChannels.platform, null));
     await tester.tap(inList('U$_bob'));
     await settle(tester);
-    final send = find.widgetWithText(FilledButton, t.t('desktop_send_confirm'));
+    final send = find.widgetWithText(TgDialogButton, t.t('desktop_send_confirm'));
 
     Future<void> paste() =>
         press(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyV);
@@ -2249,7 +2250,7 @@ void main() {
     final uploading = Completer<void>();
     messages.upload = (_) => uploading.future;
     await tester
-        .tap(find.widgetWithText(FilledButton, t.t('desktop_send_confirm')));
+        .tap(find.widgetWithText(TgDialogButton, t.t('desktop_send_confirm')));
     await settle(tester);
     expect(messages.uploads, ['照片.PNG'], reason: '逐个发');
     await tester.tap(inList('U$_carol'));
@@ -2273,7 +2274,7 @@ void main() {
     await showDesktop(tester);
     await tester.tap(inList('U$_bob'));
     await settle(tester);
-    final send = find.widgetWithText(FilledButton, t.t('desktop_send_confirm'));
+    final send = find.widgetWithText(TgDialogButton, t.t('desktop_send_confirm'));
     for (final root in [true, false]) {
       final promised = File('${dir.path}/p$root.txt')..writeAsStringSync('x');
       unawaited(Navigator.of(tester.element(composer), rootNavigator: root)
@@ -2310,7 +2311,7 @@ void main() {
     await settle(tester);
     expect(tester.widget<ChatScreen>(find.byType(ChatScreen)).contactId, _carol);
     expect(title, findsNothing);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(TgDialog), findsNothing);
     expect(messages.uploads, isEmpty);
     expect(messages.requests, isEmpty);
 
@@ -2535,7 +2536,7 @@ void main() {
         File('${dir.path}/$n')..writeAsStringSync(n)
     ]);
     await tester
-        .tap(find.widgetWithText(FilledButton, t.t('desktop_send_confirm')));
+        .tap(find.widgetWithText(TgDialogButton, t.t('desktop_send_confirm')));
     await settle(tester);
     messages.requests[0].done.complete(1);
     await settle(tester);
@@ -2784,7 +2785,7 @@ void main() {
         await tester.tap(find.text(t.t('group_clear_history')));
         await settle(tester);
         await tester.tap(find.widgetWithText(
-            FilledButton, t.t('group_clear_history_action')));
+            TgDialogButton, t.t('group_clear_history_action')));
       },
       'group_clear_history',
       'operation_failed',
@@ -2797,7 +2798,7 @@ void main() {
         await tester.tap(find.text(t.t('group_dissolve')));
         await settle(tester);
         await tester
-            .tap(find.widgetWithText(FilledButton, t.t('group_dissolve')));
+            .tap(find.widgetWithText(TgDialogButton, t.t('group_dissolve')));
       },
       'group_dissolving',
       'group_dissolve_failed',
@@ -2824,7 +2825,7 @@ void main() {
         await settle(tester);
         await tester.tap(find.text(t.t('group_edit_info')));
         await settle(tester);
-        await tester.tap(find.widgetWithText(FilledButton, t.t('save')));
+        await tester.tap(find.widgetWithText(TgDialogButton, t.t('save')));
       },
       'saving',
       'group_info_update_failed',
@@ -2836,7 +2837,7 @@ void main() {
         await settle(tester);
         await tester.tap(find.text(t.t('group_leave')));
         await settle(tester);
-        await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+        await tester.tap(find.widgetWithText(TgDialogButton, t.t('group_leave')));
       },
       'group_leaving',
       'group_leave_failed',
@@ -2869,10 +2870,14 @@ void main() {
       groups.slow!.completeError(Exception('断网'));
       await settle(tester);
       expect(box, findsNothing);
-      expect(find.text(t.t(failed)), findsOneWidget);
+      expect(
+          name == '换群头像' || name == '改群资料'
+              ? find.text('${t.t(failed)}: 断网')
+              : find.text(t.t(failed)),
+          findsOneWidget);
       expect(chatPage, findsOneWidget);
-      if (find.text('确定').evaluate().isNotEmpty) {
-        await tester.tap(find.text('确定'));
+      if (find.text(t.t('ok')).evaluate().isNotEmpty) {
+        await tester.tap(find.text(t.t('ok')));
       }
       await waitForSnackBar(tester);
 
@@ -3033,7 +3038,7 @@ void main() {
     final uploading = Completer<void>();
     messages.upload = (_) => uploading.future;
     await tester
-        .tap(find.widgetWithText(FilledButton, t.t('desktop_send_confirm')));
+        .tap(find.widgetWithText(TgDialogButton, t.t('desktop_send_confirm')));
     await settle(tester);
     expect(messages.uploads.skip(1), ['a.txt']);
     await tester.tap(inList('U$_bob'));
@@ -3173,7 +3178,7 @@ void main() {
     Navigator.of(tester.element(find.byType(ContactSecurityScreen))).pop();
     await settle(tester);
     for (final (key, shown) in [
-      ('block_user', find.byType(AlertDialog)),
+      ('block_user', find.byType(TgDialog)),
       ('report_user', find.text(t.t('report_reason_label'))),
     ]) {
       await tester.tap(find.text(t.t('more')));
@@ -3268,7 +3273,7 @@ void main() {
     await tester.tap(find.text(t.t('group_leave')));
     await settle(tester);
     groups.slow = Completer()..complete();
-    await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+    await tester.tap(find.widgetWithText(TgDialogButton, t.t('group_leave')));
     await settle(tester);
     expect(chatPage, findsNothing);
     expect(infoPage, findsNothing);
@@ -3388,7 +3393,7 @@ void main() {
       await tester.tap(find.text(t.t(key)));
       await settle(tester);
       groups.slow = Completer();
-      await tester.tap(find.widgetWithText(FilledButton, t.t(key)));
+      await tester.tap(find.widgetWithText(TgDialogButton, t.t(key)));
       await settle(tester);
       final call = _Call();
       await pushPage(tester, callPage(call));
@@ -3412,8 +3417,8 @@ void main() {
       await settle(tester);
       _NoFriends.blocking = Completer();
       await tester.tap(find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.widgetWithText(TextButton, t.t('block_user'))));
+          of: find.byType(TgDialog),
+          matching: find.widgetWithText(TgDialogButton, t.t('block_user'))));
       await settle(tester);
     }
 
@@ -3475,7 +3480,7 @@ void main() {
     expect(container(tester).read(groupMuteProvider).contains(_gid), !muted);
     await tester.tap(find.text(t.t('group_security_title')));
     await settle(tester);
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(TgDialog), findsOneWidget);
     await tester.tap(find.text(t.t('close')));
     await settle(tester);
     Future<void> more() async {
@@ -3592,9 +3597,9 @@ void main() {
       final wait = Completer<void>();
       block ? _NoFriends.blocking = wait : groups.slow = wait;
       await tester.tap(find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(TgDialog),
           matching: find.widgetWithText(
-              block ? TextButton : FilledButton, t.t(key))));
+              TgDialogButton, t.t(key))));
       await settle(tester);
       await startRinging(tester);
       wait.complete();
@@ -3691,7 +3696,7 @@ void main() {
     await tester.tap(find.byTooltip(t.t('kick_member')));
     await settle(tester);
     groups.slow = Completer();
-    await tester.tap(find.widgetWithText(TextButton, t.t('confirm')));
+    await tester.tap(find.widgetWithText(TgDialogButton, t.t('confirm')));
     await settle(tester);
     await tester.tap(find.byType(SettingsBackButton));
     await settle(tester);

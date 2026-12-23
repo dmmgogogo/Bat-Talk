@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../services/device_service.dart';
 import '../../../services/pairing/pairing_codec.dart';
+import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_chat_metrics.dart';
@@ -91,8 +92,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     }
     if (!mounted) return;
     setState(() => _removing = null);
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(text.t(key))));
+    showToastOn(ScaffoldMessenger.of(context), text.t(key),
+        kind: key.endsWith('_failed') ? ToastKind.error : ToastKind.success);
     await _load();
   }
 
@@ -134,8 +135,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     }
     if (!mounted) return;
     setState(() => _removing = null);
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(text.t(key))));
+    showToastOn(ScaffoldMessenger.of(context), text.t(key),
+        kind: key.endsWith('_failed') ? ToastKind.error : ToastKind.success);
     await _load();
   }
 

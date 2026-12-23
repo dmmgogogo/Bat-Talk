@@ -15,7 +15,8 @@ import '../../utils/debug_log_buffer.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../theme/tg_mac_metrics.dart';
-import '../widgets/centered_scroll.dart';
+import '../../utils/dialogs.dart';
+import '../widgets/tg/tg_confirm.dart';
 
 /// 发送确认过的文件。返回的 Future 要等全部发完（或失败）才完成：完成后副本就删了。
 typedef SendLocalFiles = Future<void> Function(List<String> paths);
@@ -241,8 +242,8 @@ Future<void> confirmAndSendFiles(BuildContext context,
     page?.popped.then((_) {
       if (dialog?.isActive ?? false) dialog!.navigator!.removeRoute(dialog!);
     });
-    confirmed = await showDialog<bool>(
-      context: context,
+    confirmed = await showTgDialog<bool>(
+      context,
       builder: (dialogContext) {
         dialog = ModalRoute.of(dialogContext);
         return _SendFilesDialog(files: files, recipient: recipient, text: text);
@@ -281,7 +282,7 @@ AppText _textOf(BuildContext context) =>
 
 void _notify(ScaffoldMessengerState? messenger, String message) {
   if (messenger == null || !messenger.mounted) return;
-  messenger.showSnackBar(SnackBar(content: Text(message)));
+  showToastOn(messenger, message, kind: ToastKind.error);
 }
 
 /// 每次一个新目录，放在 LocalContentCleaner 退出登录时会清掉的 attachments 下面。
@@ -357,26 +358,20 @@ class _SendFilesDialog extends StatelessWidget {
     final sendable = files.where((f) => f.canSend).toList();
     final total = sendable.fold(0, (sum, f) => sum + f.size);
     final single = files.length == 1 && sendable.length == 1;
-    return AlertDialog(
-      title: Text(
-        text
+    return TgDialog(
+      title: text
             .t(files.every((f) => f.isImage)
                 ? 'desktop_send_images_title'
                 : 'desktop_send_files_title')
             .replaceAll('{name}', recipient),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
-      contentPadding: dialogContentPadding,
-      content: SizedBox(
-        width: 384,
-        child: Column(
+      width: 400,
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (single && files.single.isImage)
               Padding(
-                padding: const EdgeInsets.only(right: 24, bottom: 12),
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
@@ -392,17 +387,15 @@ class _SendFilesDialog extends StatelessWidget {
                   ),
                 ),
               ),
-            Flexible(
-              child: ConstrainedBox(
+            ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 260),
                 child: ListView.builder(
-                  padding: dialogScrollPadding,
+                  padding: EdgeInsets.zero,
                   shrinkWrap: true,
                   itemCount: files.length,
                   itemBuilder: (context, i) => _buildFile(files[i], cs),
                 ),
               ),
-            ),
             if (sendable.isNotEmpty && !single) ...[
               const SizedBox(height: 10),
               Text(
@@ -415,18 +408,17 @@ class _SendFilesDialog extends StatelessWidget {
             ],
           ],
         ),
-      ),
       actions: [
-        TextButton(
-          autofocus: sendable.isEmpty,
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(text.t('cancel')),
-        ),
-        FilledButton(
+        TgDialogButton(
+          text.t('desktop_send_confirm'),
           autofocus: sendable.isNotEmpty,
           onPressed:
               sendable.isEmpty ? null : () => Navigator.pop(context, true),
-          child: Text(text.t('desktop_send_confirm')),
+        ),
+        TgDialogButton(
+          text.t('cancel'),
+          autofocus: sendable.isEmpty,
+          onPressed: () => Navigator.pop(context, false),
         ),
       ],
     );

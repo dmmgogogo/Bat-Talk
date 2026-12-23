@@ -43,6 +43,8 @@ import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_form.dart';
+import 'package:bat_talk/utils/dialogs.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1145,9 +1147,9 @@ void main() {
       expect(find.text(t.t('invite_failed')), findsOneWidget);
       expect(find.text('${t.t('group_created_no_invite')}\n\noffline'),
           findsOneWidget);
-      await tester.tap(find.text('确定'));
+      await tester.tap(find.text(t.t('ok')));
       await settle(tester);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(TgLoading), findsNothing);
       expect(find.text('open'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await close(tester);
@@ -1722,14 +1724,14 @@ void main() {
         final warning = find.textContaining('对方身份未经核对，成员名单和好友关系由服务器提供');
         expect(warning, findsOneWidget);
         expect(groups.uploads, isEmpty);
-        await tester.tap(find.widgetWithText(TextButton, t.t('cancel')));
+        await tester.tap(find.widgetWithText(TgDialogButton, t.t('cancel')));
         await settle(tester);
         expect(groups.uploads, isEmpty);
         expect(tester.widget<Checkbox>(box('User$_bob')).value, isTrue);
 
         await tester.tap(sendButton);
         await settle(tester);
-        await tester.tap(find.widgetWithText(FilledButton, t.t('confirm')));
+        await tester.tap(find.widgetWithText(TgDialogButton, t.t('confirm')));
         await settle(tester);
         expect(groups.recipients, [_bob]);
         expect(tester.takeException(), isNull);
@@ -1747,7 +1749,7 @@ void main() {
       await tester.pump();
       await tester.tap(sendButton);
       await settle(tester);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(TgLoading), findsNothing);
       expect(groups.recipients, [_bob]);
       await close(tester);
     });
@@ -1770,7 +1772,7 @@ void main() {
           () => keys.put(recordKey(uid, _bob), jsonEncode(record)));
       await tester.tap(sendButton);
       await settle(tester);
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(TgLoading), findsNothing);
       expect(server.currentCalls, contains(_bob));
       expect(groups.uploads, isEmpty);
       expect(find.text(t.t('group_key_partial').replaceAll('{count}', '1')),
@@ -1868,7 +1870,7 @@ void main() {
         await tester.tap(pageAction);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.byType(TgLoading), findsOneWidget);
         return pane.currentState!;
       }
 
@@ -1878,7 +1880,7 @@ void main() {
         final pane = await submit(tester);
         groups.hold!.complete();
         await settle(tester);
-        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(TgLoading), findsNothing);
         expect(find.byType(page), findsNothing);
         expect(find.text('PANE HOME'), findsOneWidget);
         expect(pane.canPop(), isFalse);
@@ -1902,10 +1904,10 @@ void main() {
         // 点通知打开别的会话时，右栏先弹回首个路由
         pane.popUntil((route) => route.isFirst);
         await settle(tester);
-        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.byType(TgLoading), findsOneWidget);
         groups.hold!.complete();
         await settle(tester);
-        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(TgLoading), findsNothing);
         expect(find.text('PANE HOME'), findsOneWidget);
         tester.takeException();
         await close(tester);

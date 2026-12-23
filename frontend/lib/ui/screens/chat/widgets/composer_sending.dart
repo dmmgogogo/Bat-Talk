@@ -13,6 +13,8 @@ import '../../../i18n/app_text.dart';
 import '../../../route_stack.dart';
 import '../../../../utils/after_frame.dart';
 import '../../../../utils/message_clipboard.dart';
+import '../../../theme/tg_mac_metrics.dart';
+import '../../../../utils/dialogs.dart';
 
 /// 记下现在的账号，返回的函数在账号变了之后抛 [IdentityAccountChangedException]。
 ///
@@ -245,9 +247,8 @@ void showSendFailure(ScaffoldMessengerState messenger, AppText text,
 
   final failed = '${text.t('send_failed')}: $reason';
   if (onResend == null) {
-    final bar = messenger.showSnackBar(SnackBar(
-        onVisible: onVisible,
-        content: Text(failed, maxLines: 4, overflow: TextOverflow.ellipsis)));
+    final bar = showToastOn(messenger, failed,
+        kind: ToastKind.error, onVisible: onVisible);
     close = bar.close;
     bar.closed.then((_) => onClosed());
     return;
@@ -257,12 +258,23 @@ void showSendFailure(ScaffoldMessengerState messenger, AppText text,
     UnsentMessages.forget(message);
   }
 
+  // 和页面里的出错提示同色
+  final theme = Theme.of(messenger.context);
+  final cs = theme.colorScheme;
+  final button = TextButton.styleFrom(foregroundColor: cs.onErrorContainer);
   final banner = messenger.showMaterialBanner(MaterialBanner(
     onVisible: onVisible,
+    backgroundColor: cs.errorContainer,
+    dividerColor: Colors.transparent,
+    contentTextStyle: theme.textTheme.bodyMedium?.copyWith(
+        fontSize: DesktopLayout.enabled ? TgMac.text : 14,
+        height: 1.4,
+        color: cs.onErrorContainer),
     content: Text('$failed\n${message.plaintext}',
         maxLines: 4, overflow: TextOverflow.ellipsis),
     actions: [
       TextButton(
+        style: button,
         onPressed: () {
           // 收起动画期间再点一次不能发两遍
           if (cancelled) return;
@@ -273,13 +285,15 @@ void showSendFailure(ScaffoldMessengerState messenger, AppText text,
         child: Text(text.t('retry')),
       ),
       TextButton(
+        style: button,
         onPressed: () {
           MessageClipboard.copy(message.plaintext);
           dismiss();
         },
         child: Text(text.t('copy')),
       ),
-      TextButton(onPressed: dismiss, child: Text(text.t('close'))),
+      TextButton(
+          style: button, onPressed: dismiss, child: Text(text.t('close'))),
     ],
   ));
   close = banner.close;

@@ -35,6 +35,7 @@ import '../../widgets/unread_badge.dart';
 import '../../widgets/update_banner.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/tg/tg_widgets.dart';
+import '../../widgets/toast.dart';
 
 /// 聊天列表：私聊和群聊混排，见 chat_list_provider.dart。
 class ConversationsTab extends ConsumerStatefulWidget {
@@ -615,7 +616,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
         ),
       ),
       if (editing)
-        Positioned(left: 0, right: 0, bottom: 0, child: selectionBar(targets)),
+        Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: ToastObstacle(child: selectionBar(targets))),
       if (waiting && targets.isNotEmpty)
         Positioned(
           left: 0,

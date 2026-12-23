@@ -19,7 +19,7 @@ import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_authorize_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_request_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
-import 'package:flutter/cupertino.dart' show CupertinoAlertDialog, CupertinoDialogAction;
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -257,7 +257,7 @@ void main() {
       expect(shown('这台设备已授权'), isFalse);
       await tap(tester, '退出登录');
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(TgDialog), findsOneWidget);
       await until(tester, () => sender.stage == PairingSenderStage.done);
       await close(tester);
     });
@@ -358,7 +358,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.descendant(
-              of: find.byType(CupertinoAlertDialog),
+              of: find.byType(TgDialog),
               matching: find.text('iPhone (iOS 26.1) #3c4d')),
           findsOneWidget);
       await tester.tap(find.text('取消'));
@@ -393,7 +393,7 @@ void main() {
       api.fail = true;
       await tap(tester, '移除');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
+      await tester.tap(find.widgetWithText(TgDialogButton, '移除'));
       await tester.pumpAndSettle();
       expect(shown('移除失败，请重试'), isTrue);
       expect(shown('加载设备列表失败，请重试'), isTrue);
@@ -403,7 +403,7 @@ void main() {
 
       await tap(tester, '移除');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
+      await tester.tap(find.widgetWithText(TgDialogButton, '移除'));
       await tester.pumpAndSettle();
       expect(api.removed, ['b']);
       expect(find.text('移除'), findsNothing);
@@ -434,7 +434,7 @@ void main() {
 
       api.failAt = 'c';
       await open();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
+      await tester.tap(find.widgetWithText(TgDialogButton, '移除'));
       await tester.pumpAndSettle();
       expect(api.removed, ['b'], reason: 'c 失败后不再往下');
       expect(shown('有设备没能移除，请重试'), isTrue);
@@ -442,7 +442,7 @@ void main() {
       api.failAt = null;
       await tester.pumpAndSettle(const Duration(seconds: 5));
       await open();
-      await tester.tap(find.widgetWithText(CupertinoDialogAction, '移除'));
+      await tester.tap(find.widgetWithText(TgDialogButton, '移除'));
       await tester.pumpAndSettle();
       expect(api.removed, ['b', 'c', 'd']);
       expect(find.text('移除所有其他设备'), findsNothing,

@@ -126,6 +126,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
               : _text
                   .t('group_key_partial')
                   .replaceAll('{count}', '$withoutKey'),
+          kind: withoutKey == 0 ? ToastKind.success : ToastKind.info,
         );
       }
     } catch (e) {

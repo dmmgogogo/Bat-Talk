@@ -283,6 +283,9 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                   : text.t(avatarUploadFailed
                       ? 'group_created_no_avatar'
                       : 'group_created'),
+          kind: withoutKey > 0 || avatarUploadFailed
+              ? ToastKind.info
+              : ToastKind.success,
         );
         closeTgSheet(context);
       }

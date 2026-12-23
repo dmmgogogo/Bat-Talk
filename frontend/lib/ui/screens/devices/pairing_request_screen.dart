@@ -16,6 +16,7 @@ import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
 import '../auth/set_password_screen.dart';
+import '../../../utils/dialogs.dart';
 
 /// 新设备一侧的授权页：显示二维码、输入配对码（规格 6.5 的 N）。
 ///
@@ -93,9 +94,9 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
       if (!mounted) return;
       // 其他结果是钥已写入、但还没换成正式会话
       if (result == KeyGateResult.ready) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(
-                AppText(ref.read(appLanguageProvider)).t('md_pair_success'))));
+        showToastOn(ScaffoldMessenger.of(context),
+            AppText(ref.read(appLanguageProvider)).t('md_pair_success'),
+            kind: ToastKind.success);
       }
       await leaveKeyGate(context, result);
     } catch (_) {

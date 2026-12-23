@@ -46,6 +46,7 @@ import '../../widgets/update_banner.dart';
 import '../../route_stack.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
+import '../../widgets/tg/tg_confirm.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -260,20 +261,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
 
     final text = AppText(ref.read(appLanguageProvider));
-    // 用可关闭的 AlertDialog 而不是带按钮的 SnackBar：带 action 的 SnackBar
-    // persist 默认为 true，到期不会自动消失（见 conversations_tab.dart 同处注释）。
-    await showDialog<void>(
-      context: context,
-      routeSettings: const IndependentRoute(),
-      barrierDismissible: true,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(text.t('patch_ready_title')),
+    // 要让用户看到，用对话框，不用几秒就没了的轻提示
+    await showTgDialog<void>(
+      context,
+      settings: const IndependentRoute(),
+      builder: (dialogContext) => TgDialog(
+        title: text.t('patch_ready_title'),
         content: Text(text.t('patch_ready_body')),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(text.t('patch_ready_ok')),
-          ),
+          TgDialogButton(text.t('patch_ready_ok'),
+              onPressed: () => Navigator.pop(dialogContext)),
         ],
       ),
     );
@@ -700,29 +697,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 身份已在其他设备上重置：首页只读，点提示条去说明页处理。
   Widget _buildIdentityMismatchBanner(ThemeData theme, AppText text) {
     final colors = theme.colorScheme;
-    return Material(
-      color: colors.errorContainer,
-      child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const IdentityMismatchScreen()),
-        ),
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                Icon(Icons.gpp_maybe_outlined,
-                    size: 20, color: colors.onErrorContainer),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    text.t('identity_mismatch_banner'),
-                    style: TextStyle(color: colors.onErrorContainer),
+    return SafeArea(
+      bottom: false,
+      minimum: const EdgeInsets.only(top: 8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Material(
+          color: colors.errorContainer,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const IdentityMismatchScreen()),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(Icons.gpp_maybe_outlined,
+                      size: 20, color: colors.onErrorContainer),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      text.t('identity_mismatch_banner'),
+                      style: TextStyle(
+                          fontSize: DesktopLayout.enabled ? TgMac.text : 14,
+                          height: 1.4,
+                          color: colors.onErrorContainer),
+                    ),
                   ),
-                ),
-                Icon(Icons.chevron_right, color: colors.onErrorContainer),
-              ],
+                  Icon(Icons.chevron_right, color: colors.onErrorContainer),
+                ],
+              ),
             ),
           ),
         ),

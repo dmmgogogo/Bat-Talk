@@ -71,6 +71,7 @@ Future<void> logoutFromKeyGate(BuildContext context, WidgetRef ref) async {
           text.t('logout_confirm'),
           confirmText: text.t('confirm'),
           cancelText: text.t('cancel'),
+          destructive: true,
         ));
   if (confirmed != true || !context.mounted) return;
 

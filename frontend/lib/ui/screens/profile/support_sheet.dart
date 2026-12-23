@@ -280,8 +280,7 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       if (mounted) {
         showSnackBar(
           context,
-          '${text.t('support_payment_success')} \$${amount.toStringAsFixed(2)}',
-        );
+          '${text.t('support_payment_success')} \$${amount.toStringAsFixed(2)}', kind: ToastKind.success);
       }
     } catch (e) {
       logStep('error=$e');
@@ -289,8 +288,7 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
         closeLoading();
         showSnackBar(
           context,
-          '${text.t('support_payment_failed')}: ${errorText(e)}',
-        );
+          '${text.t('support_payment_failed')}: ${errorText(e)}', kind: ToastKind.error);
       }
     }
   }

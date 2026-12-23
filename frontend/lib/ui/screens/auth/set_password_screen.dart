@@ -145,7 +145,8 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       );
 
       if (!mounted) return;
-      showSnackBar(context, _text.t('set_password_success'));
+      showSnackBar(context, _text.t('set_password_success'),
+          kind: ToastKind.success);
 
       if (_isTemporary) {
         _saved = true;
@@ -214,6 +215,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
                 ? text.t('set_password_logout_warning_title')
                 : text.t('logout_title'),
             widget.isForced ? warning : text.t('logout_confirm'),
+            destructive: true,
           ));
 
     if (confirmed != true || !mounted) return;

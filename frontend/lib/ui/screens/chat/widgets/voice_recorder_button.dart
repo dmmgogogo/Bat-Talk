@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../platform/desktop_caps.dart';
 import '../../../../services/audio_service.dart';
+import '../../../i18n/app_language_provider.dart';
+import '../../../i18n/app_text.dart';
+import '../../../../utils/dialogs.dart';
 import 'chat_composer.dart';
 
 /// 语音录制按钮（点击开始录音）
@@ -87,9 +90,11 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
     }
     if (!ok) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('无法录音，请检查麦克风权限')),
-        );
+        showToastOn(
+            ScaffoldMessenger.of(context),
+            AppText(AppLanguageNotifier.currentLanguage())
+                .t('voice_mic_denied'),
+            kind: ToastKind.error);
         widget.onCancel();
       }
       return;

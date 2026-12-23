@@ -108,7 +108,8 @@ class _CallsTabState extends ConsumerState<CallsTab> {
   Future<void> _call(_Contact contact, {required bool video}) async {
     final friends = _friends;
     if (friends == null) {
-      showSnackBar(context, _text.t('load_friends_failed'));
+      showSnackBar(context, _text.t('load_friends_failed'),
+          kind: ToastKind.error);
       ref.read(friendListProvider.notifier).syncPresence();
       return;
     }
@@ -262,7 +263,10 @@ class _CallsTabState extends ConsumerState<CallsTab> {
         ref.read(friendListProvider.notifier).syncPresence(),
       ]);
     } catch (_) {
-      if (mounted) showSnackBar(context, _text.t('load_failed'));
+      if (mounted) {
+        showSnackBar(context, _text.t('load_failed'),
+          kind: ToastKind.error);
+      }
     }
   }
 

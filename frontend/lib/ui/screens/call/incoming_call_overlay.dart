@@ -21,6 +21,7 @@ import '../../i18n/app_text.dart';
 import '../../route_stack.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../../utils/dialogs.dart';
 import 'call_security_view.dart';
 import 'call_video_view.dart';
 import 'start_call.dart';
@@ -129,14 +130,8 @@ class IncomingCallManager {
     // 冷启动被闸门拦下时还没有初始化过，用应用的
     final context = (navigatorKey ?? app.navigatorKey).currentContext;
     if (context == null) return;
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) showToastOn(messenger, message);
   }
 
   /// 在系统界面上点了接听，但没能接通。应用可能刚启动，等界面画出来再提示。

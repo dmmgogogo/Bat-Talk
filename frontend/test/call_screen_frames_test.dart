@@ -7,6 +7,7 @@ import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/call_video_view.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/utils/after_frame.dart';
+import 'package:bat_talk/ui/widgets/toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -210,10 +211,10 @@ void main() {
       await tester.pump();
       expect(find.text('通话已结束'), findsOneWidget);
       if (message == null) {
-        expect(find.byType(SnackBar), findsNothing);
+        expect(find.byType(ToastBar), findsNothing);
       } else {
-        final bar = tester.widget<SnackBar>(find.byType(SnackBar).first);
-        expect((bar.content as Text).data, message);
+        final bar = tester.widget<ToastBar>(find.byType(ToastBar).first);
+        expect(bar.message, message);
         expect(bar.duration, Duration(seconds: notice == null ? 2 : 4));
         expect(bar.behavior, SnackBarBehavior.floating);
       }

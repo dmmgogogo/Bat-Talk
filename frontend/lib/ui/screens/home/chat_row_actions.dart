@@ -236,30 +236,12 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       await ref.read(chatFlagsProvider.notifier).togglePinned(conversation.id);
     } catch (e) {
       debugPrint('保存置顶状态失败: $e');
-      if (mounted) _showToast(_text.t('operation_failed'));
+      if (mounted) _showToast(_text.t('operation_failed'), kind: ToastKind.error);
     }
   }
 
-  /// 统一走「先收掉当前那条再显示」，避免多条排队把旧提示卡在屏幕上。
-  /// 不挂 SnackBarAction：带 action 的 SnackBar 到期不会自动消失。
-  void _showToast(String message) {
-    if (!mounted) return;
-    // 还在编辑时抬高，不挡住底部的胶囊
-    final raised = !DesktopLayout.enabled &&
-        ref.read(chatSelectionProvider(archivedPage)) != null;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          behavior: raised ? SnackBarBehavior.floating : null,
-          margin: raised
-              ? const EdgeInsets.fromLTRB(
-                  Tg.side, 0, Tg.side, Tg.navBottom + Tg.button + 12)
-              : null,
-          duration: const Duration(seconds: 2),
-        ),
-      );
+  void _showToast(String message, {ToastKind? kind}) {
+    if (mounted) showSnackBar(context, message, kind: kind);
   }
 
   void _markRead(DetailTarget target) => _showToast(
@@ -284,7 +266,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       await ref.read(chatFlagsProvider.notifier).setUnreadMark(target, marked);
     } catch (e) {
       debugPrint('保存手动未读失败: $e');
-      if (mounted) _showToast(_text.t('operation_failed'));
+      if (mounted) _showToast(_text.t('operation_failed'), kind: ToastKind.error);
     }
   }
 
@@ -348,11 +330,11 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       return;
     }
     var alsoForOther = false;
-    showDialog(
-      context: context,
+    showTgDialog<void>(
+      context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (dialogCtx, setDialogState) => AlertDialog(
-          title: Text(text.t('conv_delete_chat')),
+        builder: (dialogCtx, setDialogState) => TgDialog(
+          title: text.t('conv_delete_chat'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -372,18 +354,16 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: Text(text.t('cancel')),
-            ),
-            TextButton(
+            TgDialogButton(
+              text.t('conv_delete'),
+              destructive: true,
               onPressed: () {
                 Navigator.pop(dialogCtx);
                 _deleteConversation(conversation, text, forBoth: alsoForOther);
               },
-              child: Text(text.t('conv_delete'),
-                  style: const TextStyle(color: Colors.red)),
             ),
+            TgDialogButton(text.t('cancel'),
+                onPressed: () => Navigator.pop(dialogCtx)),
           ],
         ),
       ),
@@ -412,43 +392,20 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     await _deleteConversation(conversation, text, forBoth: forBoth);
   }
 
-  /// 只有「做」和「取消」两个选择的确认。手机用圆角确认框，电脑照旧。
+  /// 只有「做」和「取消」两个选择的确认。
   Future<bool> _confirm(AppText text,
       {required String title,
       required String message,
-      required String action,
-      ButtonStyle? style}) async {
-    if (!DesktopLayout.enabled) {
-      return await showTgConfirm<bool>(
-            context,
-            title: text.t(title),
-            message: text.t(message),
-            actions: [
-              TgConfirmAction(text.t(action), true, destructive: true),
-              TgConfirmAction(text.t('cancel'), null),
-            ],
-          ) ??
-          false;
-    }
-    return await showDialog<bool>(
-          context: context,
-          builder: (dlgContext) => AlertDialog(
-            title: Text(text.t(title)),
-            content: Text(text.t(message)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dlgContext, false),
-                child: Text(text.t('cancel')),
-              ),
-              FilledButton(
-                style: style,
-                onPressed: () => Navigator.pop(dlgContext, true),
-                child: Text(text.t(action)),
-              ),
-            ],
-          ),
-        ) ??
-        false;
+      required String action}) async {
+    return await showConfirmDialog(
+          context,
+          text.t(title),
+          text.t(message),
+          confirmText: text.t(action),
+          cancelText: text.t('cancel'),
+          destructive: true,
+        ) ==
+        true;
   }
 
   /// 删除对话，两种都由服务端完成，参照 Telegram：
@@ -463,7 +420,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       await _deleteOnServer(conversation, forBoth: forBoth);
     } catch (e) {
       debugPrint('删除对话失败（forBoth=$forBoth）: $e');
-      if (mounted) _showToast(text.t('msg_delete_failed'));
+      if (mounted) _showToast(text.t('msg_delete_failed'), kind: ToastKind.error);
       return;
     }
     // 服务端已经删掉；下面的本机清理失败只记日志，不能再报「删除失败」
@@ -539,8 +496,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     final confirmed = await _confirm(text,
         title: 'group_clear_history',
         message: 'group_clear_history_confirm',
-        action: 'group_clear_history_action',
-        style: FilledButton.styleFrom(backgroundColor: Colors.red));
+        action: 'group_clear_history_action');
     if (!confirmed || !mounted) return;
 
     final closeLoading =
@@ -549,12 +505,13 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       await _clearGroupHistory(groupId);
       closeLoading();
       if (!mounted) return;
-      showSnackBar(context, text.t('group_history_cleared'));
+      showSnackBar(context, text.t('group_history_cleared'),
+          kind: ToastKind.success);
     } catch (e) {
       debugPrint('清除群聊历史失败: $e');
       closeLoading();
       if (!mounted) return;
-      showSnackBar(context, text.t('operation_failed'));
+      showSnackBar(context, text.t('operation_failed'), kind: ToastKind.error);
     }
   }
 
@@ -586,7 +543,8 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       await _leaveGroup(groupId);
       closeLoading();
       if (!mounted) return;
-      showSnackBar(context, text.t('group_left_success'));
+      showSnackBar(context, text.t('group_left_success'),
+          kind: ToastKind.success);
     } catch (e) {
       closeLoading();
       if (!mounted) return;

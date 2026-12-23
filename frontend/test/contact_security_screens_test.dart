@@ -38,6 +38,7 @@ import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -244,7 +245,7 @@ void main() {
   const security = ContactSecurityScreen(contactId: bobId, contactName: 'Bob');
   const chat =
       ChatScreen(conversationId: convId, contactId: bobId, contactName: 'Bob');
-  final confirm = find.widgetWithText(FilledButton, t.t('confirm'));
+  final confirm = find.widgetWithText(TgDialogButton, t.t('confirm'));
 
   for (final theme in {
     '经典蓝': AppSkin.classicBlueTheme(),
