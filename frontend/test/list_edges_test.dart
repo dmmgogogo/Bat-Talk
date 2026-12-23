@@ -314,7 +314,8 @@ void main() {
         title('联系人');
         same(find.byType(SonarSearchField), left: start, to: right);
         same(button('添加好友'), to: buttonRight);
-        same(find.byIcon(Icons.more_horiz), to: right);
+        final more = find.byIcon(Icons.more_horiz);
+        desktop ? expect(more, findsNothing) : same(more, to: right);
         same(
             avatarsIn(find.ancestor(
                 of: find.text('小红'), matching: find.byType(InkWell)).first),
