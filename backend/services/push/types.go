@@ -60,6 +60,11 @@ type PushConfig struct {
 	FCMEnabled            bool   `json:"fcm_enabled"`
 	FCMProjectID          string `json:"fcm_project_id"`
 	FCMServiceAccountPath string `json:"fcm_service_account_path"`
+
+	// 来电推送开关，配置里默认都为 true
+	CallVoIPEnabled bool `json:"call_voip_enabled"` // 关掉后无视 voip_token
+	CallDataEnabled bool `json:"call_data_enabled"` // 关掉后无视 call_push
+	CallFriendsOnly bool `json:"call_friends_only"` // 关掉后非好友的来电也响铃
 }
 
 // DeviceType 设备类型
