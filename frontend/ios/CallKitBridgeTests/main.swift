@@ -53,7 +53,7 @@ func p(t: String = "\"call\"", v: String = "1", c: String = "\"\(id)\"", f: Stri
 {
   js("{\"aps\":{},\"t\":\(t),\"v\":\(v),\"call_id\":\(c),\"from\":\(f),\"ttl\":\(ttl)}")
 }
-let suite = "callkit.bridge.test"
+let suite = "callkit.bridge.test.\(ProcessInfo.processInfo.processIdentifier)"
 let d = UserDefaults(suiteName: suite)!
 let zh = CallTexts.forLanguages(["zh-Hans-CN"])
 let av = AVAudioSession.sharedInstance()
@@ -870,5 +870,6 @@ ck(!readableNow(tmp) && !readableNow(tmp), "文件在却读不到，不能换个
 ck(readableNow(tmp, unlocked: true), "没锁屏时可读")
 let unknown = tmp.appendingPathComponent("a/b")
 ck(!readableNow(unknown) && readableNow(unknown, unlocked: true), "说不清的错误不算可读")
+d.removePersistentDomain(forName: suite)
 print("共 \(n) 项，失败 \(fails)")
 exit(fails == 0 ? 0 : 1)
