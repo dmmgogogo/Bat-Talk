@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../config/app_config.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -69,7 +71,7 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
             label: account.username.isNotEmpty
                 ? account.username[0].toUpperCase()
                 : '@',
-            size: 44,
+            size: DesktopLayout.enabled ? TgMac.personAvatar : 44,
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -81,7 +83,8 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: 16,
+                      fontSize:
+                          DesktopLayout.enabled ? TgMac.personName : 16,
                       fontWeight: FontWeight.w500,
                       color: cs.onSurface),
                 ),
@@ -90,7 +93,10 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
                   '${AppConfig.appName} · ${text.t(account.roleKey)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                  style: TextStyle(
+                      fontSize:
+                          DesktopLayout.enabled ? TgMac.personSubtitle : 13,
+                      color: cs.onSurfaceVariant),
                 ),
               ],
             ),
@@ -108,8 +114,8 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
     final cs = Theme.of(context).colorScheme;
     // 三态同宽，避免点击后整行横向跳动。
     return SizedBox(
-      width: 84,
-      height: 34,
+      width: DesktopLayout.enabled ? 76 : 84,
+      height: DesktopLayout.enabled ? 28 : 34,
       child: switch (state) {
         _AddState.sending => const Center(
             child: SizedBox.square(
@@ -128,7 +134,9 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
                   text.t('help_sent_short'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
+                  style: TextStyle(
+                      fontSize: DesktopLayout.enabled ? 12 : 14,
+                      color: cs.onSurfaceVariant),
                 ),
               ),
             ],
@@ -145,7 +153,9 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style:
-                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  TextStyle(
+                      fontSize: DesktopLayout.enabled ? 12 : 14,
+                      fontWeight: FontWeight.w600),
             ),
           ),
       },

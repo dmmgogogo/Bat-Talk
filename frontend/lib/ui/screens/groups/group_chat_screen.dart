@@ -47,6 +47,7 @@ import '../../route_stack.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_chat_metrics.dart';
 import '../../theme/tg_mac_metrics.dart';
+import '../../widgets/centered_scroll.dart';
 import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
 import '../../../services/attachment_service.dart';
@@ -1575,7 +1576,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(text.t('group_security_title')),
+        contentPadding: dialogContentPadding,
         content: SingleChildScrollView(
+          padding: dialogScrollPadding,
           child: Text([
             text.t('group_security_roster_body'),
             text.t('group_security_upgrade_body'),
@@ -2416,7 +2419,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(_text.t('report_user')),
+          contentPadding: dialogContentPadding,
           content: SingleChildScrollView(
+            padding: dialogScrollPadding,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2670,7 +2675,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       routeSettings: OwnedRoute.of(screenContext),
       builder: (ctx) => AlertDialog(
         title: Text(_text.t('group_edit_info')),
+        contentPadding: dialogContentPadding,
         content: SingleChildScrollView(
+          padding: dialogScrollPadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

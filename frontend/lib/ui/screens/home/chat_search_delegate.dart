@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/chat_list_provider.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_text.dart';
@@ -51,12 +52,12 @@ class ChatSearchDelegate
             theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.75),
         isDense: true,
         hintStyle: theme.textTheme.titleLarge?.copyWith(
-          fontSize: 16,
+          fontSize: DesktopLayout.enabled ? Tg.searchText : 16,
           fontWeight: FontWeight.w400,
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        contentPadding: EdgeInsets.symmetric(
+            horizontal: 14, vertical: DesktopLayout.enabled ? 7 : 10),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
@@ -75,7 +76,7 @@ class ChatSearchDelegate
       ),
       textTheme: theme.textTheme.copyWith(
         titleLarge: theme.textTheme.titleLarge?.copyWith(
-          fontSize: 16,
+          fontSize: DesktopLayout.enabled ? Tg.searchText : 16,
           fontWeight: FontWeight.w400,
           color: theme.colorScheme.onSurface,
         ),
@@ -196,7 +197,9 @@ class ChatSearchDelegate
                           overflow: TextOverflow.ellipsis,
                           style: isSonarSkin(context)
                               ? TextStyle(
-                                  fontSize: 15.5,
+                                  fontSize: DesktopLayout.enabled
+                                      ? Tg.personName
+                                      : 15.5,
                                   fontWeight: FontWeight.w500,
                                   color: theme.colorScheme.onSurface)
                               : theme.textTheme.titleMedium
@@ -210,7 +213,8 @@ class ChatSearchDelegate
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: 13,
+                        fontSize:
+                            DesktopLayout.enabled ? Tg.personSubtitle : 13,
                         height: 1.5,
                         color: theme.colorScheme.onSurfaceVariant),
                   ),

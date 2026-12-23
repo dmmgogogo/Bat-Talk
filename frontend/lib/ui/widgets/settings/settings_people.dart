@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../platform/desktop_caps.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../sonar/skin_avatar.dart';
 import 'settings_form.dart';
@@ -76,10 +77,10 @@ class SettingsPersonRow extends StatelessWidget {
     this.enabled = true,
   });
 
-  static const double avatarSize = Tg.personAvatar;
+  static double get avatarSize => Tg.personAvatarSize;
 
   /// 有勾选圆圈时分隔线的起点，对齐名字。
-  static const double checkedIndent = 8 + 40 + 4 + avatarSize + Tg.avatarGap;
+  static double get checkedIndent => 8 + 40 + 4 + avatarSize + Tg.avatarGap;
 
   final Widget? check;
   final String seed;
@@ -108,8 +109,8 @@ class SettingsPersonRow extends StatelessWidget {
           check == null ? Tg.personSide : 8, 0, trailing == null ? 16 : 6, 0),
       horizontalTitleGap: Tg.avatarGap,
       // 名字 21.25 加说明 16.25，凑成一行的高度
-      minVerticalPadding: (Tg.personRow - 37.5) / 2,
-      minTileHeight: Tg.personRow,
+      minVerticalPadding: (Tg.personRowHeight - 37.5) / 2,
+      minTileHeight: Tg.personRowHeight,
       onTap: onTap,
       leading: Opacity(
         opacity: enabled ? 1 : 0.5,
@@ -136,7 +137,7 @@ class SettingsPersonRow extends StatelessWidget {
       subtitle: Text(
         subtitle,
         style: TextStyle(
-            fontSize: Tg.personSubtitleSize,
+            fontSize: Tg.personSubtitle,
             height: 1.25,
             color: warning ? cs.error : TgColors.of(context).secondary),
       ),
@@ -229,11 +230,11 @@ class SettingsPeopleSearch extends StatelessWidget {
             autocorrect: false,
             textInputAction: TextInputAction.search,
             style: TextStyle(
-                fontSize: DesktopLayout.enabled ? 15 : 16, color: cs.onSurface),
+                fontSize: DesktopLayout.enabled ? TgMac.text : 16, color: cs.onSurface),
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: TextStyle(
-                  fontSize: DesktopLayout.enabled ? 15 : 16,
+                  fontSize: DesktopLayout.enabled ? TgMac.text : 16,
                   color: cs.onSurfaceVariant),
               filled: false,
               border: InputBorder.none,

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../platform/desktop_caps.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../theme/app_skin.dart';
+import '../widgets/centered_scroll.dart';
 
 /// 上次登出清除到一半应用就退出了，而且登录态还在：由 main.dart 单独 runApp，
 /// 用户选了继续清除还是保留之后才进应用（方案 3.3）。
@@ -47,12 +49,10 @@ class _UnfinishedLogoutScreenState extends State<UnfinishedLogoutScreen> {
       home: Builder(builder: (context) {
         final theme = Theme.of(context);
         return Scaffold(
-          body: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Column(
+          body: CenteredScroll(
+            padding: const EdgeInsets.all(24),
+            maxWidth: DesktopLayout.enabled ? 360 : 420,
+            child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -75,8 +75,6 @@ class _UnfinishedLogoutScreenState extends State<UnfinishedLogoutScreen> {
                       child: Text(text.t('desktop_logout_confirm_action')),
                     ),
                   ],
-                ),
-              ),
             ),
           ),
         );

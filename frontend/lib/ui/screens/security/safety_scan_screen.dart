@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 
@@ -51,7 +53,9 @@ class _SafetyScanScreenState extends ConsumerState<SafetyScanScreen> {
           text.t('safety_scan_hint'),
           textAlign: TextAlign.center,
           style: TextStyle(
-              fontSize: 15, height: 1.45, color: theme.colorScheme.onSurface),
+              fontSize: DesktopLayout.enabled ? TgMac.text : 15,
+              height: 1.45,
+              color: theme.colorScheme.onSurface),
         ),
         const SizedBox(height: 16),
         AspectRatio(

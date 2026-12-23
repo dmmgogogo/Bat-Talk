@@ -3,10 +3,12 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../../platform/desktop_caps.dart';
 import '../../services/local_store.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../theme/app_skin.dart';
+import '../widgets/centered_scroll.dart';
 
 /// 启动时取不到本地数据的主钥，由 main.dart 单独 runApp（方案 3.1）。
 ///
@@ -145,17 +147,15 @@ class _ErrorBodyState extends State<_ErrorBody> {
     final failure = _failure;
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
+        child: CenteredScroll(
+          padding: const EdgeInsets.all(24),
+          maxWidth: DesktopLayout.enabled ? 360 : 420,
+          child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Icon(Icons.lock_outline,
-                      size: 48, color: theme.colorScheme.primary),
+                      size: DesktopLayout.enabled ? 36 : 48, color: theme.colorScheme.primary),
                   const SizedBox(height: 16),
                   Text(
                     _text.t('local_store_error_title'),
@@ -192,8 +192,6 @@ class _ErrorBodyState extends State<_ErrorBody> {
                     ),
                   ],
                 ],
-              ),
-            ),
           ),
         ),
       ),

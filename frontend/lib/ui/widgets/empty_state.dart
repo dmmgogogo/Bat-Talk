@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../platform/desktop_caps.dart';
 import '../theme/tg_chat_metrics.dart';
 import 'chat_wallpaper.dart';
 
@@ -35,6 +36,7 @@ class EmptyState extends StatelessWidget {
     final cs = theme.colorScheme;
     // 铺在聊天背景上时套一块深色半透明卡片，白字
     final onWallpaper = ChatWallpaper.isBehind(context);
+    final mac = DesktopLayout.enabled;
     final accent = onWallpaper ? Colors.white : cs.primary;
     Widget content = Padding(
       padding: onWallpaper
@@ -44,15 +46,15 @@ class EmptyState extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 96,
-            height: 96,
+            width: mac ? 72 : 96,
+            height: mac ? 72 : 96,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: accent.withValues(alpha: onWallpaper ? 0.16 : 0.10),
             ),
-            child: Icon(icon, size: 46, color: accent),
+            child: Icon(icon, size: mac ? 34 : 46, color: accent),
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: mac ? 14 : 20),
           Text(
             title,
             textAlign: TextAlign.center,
@@ -103,9 +105,13 @@ class EmptyState extends StatelessWidget {
     if (footer != null) {
       // 键盘弹起时可能放不下，要能滚动
       content = SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [content, const SizedBox(height: 12), footer!],
+        // 铺满宽度，滚动条在栏边
+        child: SizedBox(
+          width: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [content, const SizedBox(height: 12), footer!],
+          ),
         ),
       );
     }

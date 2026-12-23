@@ -3,7 +3,9 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../route_stack.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 
 /// 确认框里的一个按钮，点了返回 [value]。
@@ -88,11 +90,12 @@ class _TgConfirm<T> extends StatelessWidget {
   /// 不为空时点按钮只调它，不关框。
   final VoidCallback? onTap;
 
-  static const double _width = 306;
-  static const double _radius = 34;
-  static const double _padding = 16;
-  static const double _button = 49;
-  static const double _gap = 8.5;
+  static bool get _mac => DesktopLayout.enabled;
+  static double get _width => _mac ? 270 : 306;
+  static double get _radius => _mac ? 20 : 34;
+  static double get _padding => _mac ? 14 : 16;
+  static double get _button => _mac ? TgMac.control : 49;
+  static double get _gap => _mac ? 7 : 8.5;
 
   final String title;
   final String message;
@@ -108,7 +111,7 @@ class _TgConfirm<T> extends StatelessWidget {
     final red = dark ? const Color(0xFFFF5A52) : const Color(0xFFEB4034);
 
     Widget button(TgConfirmAction<T> action) => Padding(
-          padding: const EdgeInsets.only(top: _gap),
+          padding: EdgeInsets.only(top: _gap),
           child: Semantics(
             button: true,
             child: Material(
@@ -124,18 +127,18 @@ class _TgConfirm<T> extends StatelessWidget {
                   }
                 },
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: _button),
+                  constraints: BoxConstraints(minHeight: _button),
                   child: Center(
                     heightFactor: 1,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 6),
+                      padding: EdgeInsets.symmetric(
+                          horizontal: 14, vertical: _mac ? 4 : 6),
                       child: Text(
                         action.label,
                         textAlign: TextAlign.center,
                         textScaler: scaler,
                         style: TextStyle(
-                            fontSize: 17,
+                            fontSize: _mac ? TgMac.text : 17,
                             height: 1.2,
                             letterSpacing: 0,
                             color: action.destructive ? red : cs.onSurface),
@@ -180,8 +183,8 @@ class _TgConfirm<T> extends StatelessWidget {
                         : const Color(0xD9F7F8FC),
                     child: SingleChildScrollView(
                       primary: false,
-                      padding: const EdgeInsets.fromLTRB(
-                          _padding, 22, _padding, _padding),
+                      padding: EdgeInsets.fromLTRB(
+                          _padding, _mac ? 18 : 22, _padding, _padding),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -194,7 +197,8 @@ class _TgConfirm<T> extends StatelessWidget {
                               child: Text(title,
                                   textScaler: scaler,
                                   style: TextStyle(
-                                      fontSize: 17,
+                                      fontSize:
+                                          _mac ? TgMac.dialogTitle : 17,
                                       height: 1.25,
                                       letterSpacing: 0,
                                       fontWeight: FontWeight.w600,
@@ -207,7 +211,7 @@ class _TgConfirm<T> extends StatelessWidget {
                             child: Text(message,
                                 textScaler: scaler,
                                 style: TextStyle(
-                                    fontSize: 15,
+                                    fontSize: _mac ? TgMac.text : 15,
                                     height: 1.35,
                                     letterSpacing: 0,
                                     color: cs.onSurface)),

@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../services/call_service.dart';
 import '../../../services/call_signaling.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
 
@@ -350,7 +352,9 @@ class _CallVideoViewState extends State<CallVideoView> {
                   liveRegion: true,
                   child: Text(
                     widget.text.t('call_reconnecting'),
-                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: DesktopLayout.enabled ? TgMac.text : 16),
                   ),
                 ),
               ],
@@ -436,12 +440,14 @@ class _CallVideoViewState extends State<CallVideoView> {
       _s.contactName,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: _nameStyle(m.short ? 17 : 22),
+      style: _nameStyle(m.short ? 17 : (DesktopLayout.enabled ? 16 : 22)),
     );
     final status = Text(
       _s.statusText,
-      style: const TextStyle(
-          color: Colors.white, fontSize: 15, fontFeatures: _tabular),
+      style: TextStyle(
+          color: Colors.white,
+          fontSize: DesktopLayout.enabled ? TgMac.text : 15,
+          fontFeatures: _tabular),
     );
     return Positioned(
       key: const ValueKey('call_header'),
@@ -519,14 +525,16 @@ class _CallVideoViewState extends State<CallVideoView> {
           maxLines: m.short ? 1 : 2,
           textAlign: TextAlign.center,
           overflow: TextOverflow.ellipsis,
-          style: _nameStyle(m.short ? 24 : 28),
+          style: _nameStyle(m.short ? 24 : (DesktopLayout.enabled ? 22 : 28)),
         ),
         const SizedBox(height: 6),
         Text(
           s.statusText,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-              color: Colors.white, fontSize: 17, fontFeatures: _tabular),
+          style: TextStyle(
+              color: Colors.white,
+              fontSize: DesktopLayout.enabled ? 14 : 17,
+              fontFeatures: _tabular),
         ),
         const SizedBox(height: 10),
         _badge(),
