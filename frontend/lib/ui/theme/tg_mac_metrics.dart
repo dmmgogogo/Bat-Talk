@@ -10,6 +10,9 @@ abstract final class TgMac {
   /// 没有左窄栏时，给红绿灯让出的高度。
   static const double titleInset = 32;
 
+  /// 整窗页面左上角的按钮要让到红绿灯右边。
+  static const double trafficLights = 84;
+
   // ===== 左窄栏 =====
 
   static const double rail = 82;

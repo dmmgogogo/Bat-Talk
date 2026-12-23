@@ -113,7 +113,7 @@ class SettingsAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// 电脑上返回键左边的空隙。不在外壳里的整窗页面要让开红绿灯。
   static double _macLeft(BuildContext context) =>
       context.findAncestorWidgetOfExactType<DesktopPaneScope>() == null
-          ? 84
+          ? TgMac.trafficLights
           : TgMac.chatInset;
 
   @override

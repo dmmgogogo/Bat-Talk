@@ -1892,6 +1892,8 @@ void main() {
         heroTag: 'x');
     await settle(tester);
     expect(tester.getSize(find.byType(ImageViewerScreen)).width, 1080);
+    expect(tester.getRect(find.byIcon(Icons.close)).left, greaterThan(80),
+        reason: '让开红绿灯');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     expect(find.byType(ImageViewerScreen), findsNothing);
