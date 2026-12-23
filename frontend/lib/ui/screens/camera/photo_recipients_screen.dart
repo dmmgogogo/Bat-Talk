@@ -42,7 +42,7 @@ typedef _Entry = ({
   String? blocked,
 });
 
-/// 选要发给谁：最近的聊天在前，下面是全部好友和群。返回选中的，关掉返回 null。
+/// 选要发给谁：最近的聊天在前，下面是其余的好友和群，每个只出现一次。返回选中的，关掉返回 null。
 class PhotoRecipientsScreen extends ConsumerStatefulWidget {
   const PhotoRecipientsScreen({super.key});
 
@@ -166,7 +166,12 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
       _selected.removeWhere(
           (t) => known[t] == null || known[t]!.blocked != null);
       chosen = [for (final t in _selected) known[t]!];
-      body = _list(text, recent, all.values);
+      // 最近里列出的，下面不再重复
+      final listed = {for (final e in recent) e.recipient.target};
+      body = _list(text, recent, [
+        for (final e in all.values)
+          if (!listed.contains(e.recipient.target)) e
+      ]);
     }
     return Scaffold(
       backgroundColor: TgColors.of(context).sheet,
@@ -197,7 +202,7 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
     );
   }
 
-  Widget _list(AppText text, List<_Entry> recent, Iterable<_Entry> all) {
+  Widget _list(AppText text, List<_Entry> recent, List<_Entry> others) {
     final query = _search.text.trim().toLowerCase();
     List<_Entry> match(Iterable<_Entry> entries) => [
           for (final e in entries)
@@ -217,9 +222,9 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
 
     section(text.t('photo_recent'), match(recent));
     section(text.t('photo_friends'),
-        match(all.where((e) => !e.recipient.target.isGroup)));
+        match(others.where((e) => !e.recipient.target.isGroup)));
     section(text.t('tab_groups'),
-        match(all.where((e) => e.recipient.target.isGroup)));
+        match(others.where((e) => e.recipient.target.isGroup)));
     if (rows.isEmpty) {
       return SingleChildScrollView(
         child: EmptyState(

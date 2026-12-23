@@ -178,13 +178,17 @@ class PendingPhotos extends ConsumerWidget {
     final text = AppText(ref.watch(appLanguageProvider));
     return ConstrainedBox(
       constraints:
-          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
-      child: SingleChildScrollView(
-        reverse: true,
-        padding: const EdgeInsets.fromLTRB(Tg.side, 6, Tg.side, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [for (final s in sends) _bubble(context, s, text)],
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.4),
+      child: Align(
+        alignment: Alignment.bottomRight,
+        heightFactor: 1,
+        child: SingleChildScrollView(
+          reverse: true,
+          padding: const EdgeInsets.fromLTRB(Tg.side, 6, Tg.side, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [for (final s in sends) _bubble(context, s, text)],
+          ),
         ),
       ),
     );
@@ -202,8 +206,8 @@ class PendingPhotos extends ConsumerWidget {
             ChatImageBubble(
               isMine: true,
               child: SizedBox(
-                width: 110,
-                height: 140,
+                width: 96,
+                height: 120,
                 child: Stack(fit: StackFit.expand, children: [
                   Image.file(File(send.path),
                       fit: BoxFit.cover,

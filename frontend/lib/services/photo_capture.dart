@@ -140,6 +140,8 @@ class PhotoCapture {
       return null;
     } catch (_) {
       await photo?.delete(); // 磁盘满时不留半截
+      // 途中退出了登录，文件已经被清掉
+      if (epoch != LocalContentCleaner.epoch) return null;
       rethrow;
     } finally {
       await _deleteOriginals(file.path);

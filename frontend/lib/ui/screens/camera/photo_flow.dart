@@ -31,18 +31,23 @@ Future<bool> Function() openPhotoSettings = permissions.openAppSettings;
 bool _busy = false;
 
 /// 聊天列表右上角的拍照：拍照、预览、选人，然后在后台发送。
-Future<void> startPhotoFlow(BuildContext context, WidgetRef ref) =>
-    _exclusive(() async {
-      final text = AppText(ref.read(appLanguageProvider));
-      if (_refused(context, text) || !await _confirmIntro(context, text)) {
-        return;
-      }
-      if (!context.mounted) return;
-      final photo = await takePhoto(context, text);
-      if (photo == null) return;
-      if (!context.mounted) return photo.delete();
-      await _previewAndSend(context, ref, photo);
-    });
+Future<void> startPhotoFlow(BuildContext context, WidgetRef ref) async {
+  // 连点两下时系统相机只能开一个。只管到拍完，之后有预览页盖着
+  if (_busy) return;
+  _busy = true;
+  final CapturedPhoto? photo;
+  try {
+    final text = AppText(ref.read(appLanguageProvider));
+    if (_refused(context, text) || !await _confirmIntro(context, text)) return;
+    if (!context.mounted) return;
+    photo = await takePhoto(context, text);
+  } finally {
+    _busy = false;
+  }
+  if (photo == null) return;
+  if (!context.mounted) return photo.delete();
+  await _previewAndSend(context, ref, photo);
+}
 
 /// 进入聊天列表时调用：安卓拍照途中应用被系统回收过的，接着预览那一张。
 Future<void> resumePhotoFlow(BuildContext context, WidgetRef ref) async {
@@ -52,18 +57,7 @@ Future<void> resumePhotoFlow(BuildContext context, WidgetRef ref) async {
       await PhotoCapture.recover(SignalProtocolService().currentUserId);
   if (photo == null) return;
   if (!context.mounted || _busy) return photo.delete();
-  await _exclusive(() => _previewAndSend(context, ref, photo));
-}
-
-/// 连点两下时系统相机只能开一个。
-Future<void> _exclusive(Future<void> Function() action) async {
-  if (_busy) return;
-  _busy = true;
-  try {
-    await action();
-  } finally {
-    _busy = false;
-  }
+  await _previewAndSend(context, ref, photo);
 }
 
 bool _refused(BuildContext context, AppText text) {
