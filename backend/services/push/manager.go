@@ -73,10 +73,13 @@ func InitPushManager(config *PushConfig) error {
 	return nil
 }
 
+// disabledManager 没有初始化时用。不在 GetManager 里现建，它会被并发调用
+var disabledManager = &Manager{}
+
 // GetManager 获取推送管理器
 func GetManager() *Manager {
 	if globalManager == nil {
-		globalManager = &Manager{enabled: false}
+		return disabledManager
 	}
 	return globalManager
 }

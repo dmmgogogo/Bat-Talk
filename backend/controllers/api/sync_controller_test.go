@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,10 +44,11 @@ type selfSyncCall struct {
 }
 
 type syncTestEnv struct {
-	o     orm.Ormer
-	h     http.Handler
-	now   time.Time
-	calls chan selfSyncCall
+	badSync atomic.Bool // 发过不合规的 self_sync
+	o       orm.Ormer
+	h       http.Handler
+	now     time.Time
+	calls   chan selfSyncCall
 }
 
 // syncTestTables 消息、群组相关的表，列与模型一致
@@ -103,6 +105,31 @@ var syncTestTables = []string{
 	) ENGINE=InnoDB`,
 }
 
+// self_sync 在后台发，用例结束时可能还没发完。两个测试缝只在 init 里各换一次，
+// 用例只改 currentSyncEnv，后台协程读到的始终是同一个函数。
+var currentSyncEnv atomic.Pointer[syncTestEnv]
+
+func init() {
+	originalNow, originalSend := syncevent.Now, sendToUserExcept
+	syncevent.Now = func() time.Time {
+		if e := currentSyncEnv.Load(); e != nil {
+			return e.now
+		}
+		return originalNow()
+	}
+	sendToUserExcept = func(userID int64, except string, msg *websocket.WebSocketMessage) (int, error) {
+		e := currentSyncEnv.Load()
+		if e == nil {
+			return originalSend(userID, except, msg)
+		}
+		if msg.Type != websocket.MessageTypeSelfSync || msg.Ciphertext != "" {
+			e.badSync.Store(true)
+		}
+		e.calls <- selfSyncCall{userID, except, msg.Metadata}
+		return 0, errors.New("test: 发送失败") // 发送失败不能影响主流程
+	}
+}
+
 func setupSyncTest(t *testing.T) *syncTestEnv {
 	t.Helper()
 	o, _ := setupKeyAPITest(t)
@@ -132,16 +159,13 @@ func setupSyncTest(t *testing.T) *syncTestEnv {
 	sessionExec(t, o, `INSERT INTO conversations (id, user_1_id, user_2_id, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())`,
 		syncConv, syncAlice, syncBob)
 
-	originalNow, originalSend := syncevent.Now, sendToUserExcept
-	syncevent.Now = func() time.Time { return e.now }
-	sendToUserExcept = func(userID int64, except string, msg *websocket.WebSocketMessage) (int, error) {
-		if msg.Type != websocket.MessageTypeSelfSync || msg.Ciphertext != "" {
-			t.Errorf("self_sync 只能带 id: %+v", msg)
+	currentSyncEnv.Store(e)
+	t.Cleanup(func() {
+		currentSyncEnv.Store(nil)
+		if e.badSync.Load() {
+			t.Error("self_sync 只能带 id")
 		}
-		e.calls <- selfSyncCall{userID, except, msg.Metadata}
-		return 0, errors.New("test: 发送失败") // 发送失败不能影响主流程
-	}
-	t.Cleanup(func() { syncevent.Now, sendToUserExcept = originalNow, originalSend })
+	})
 
 	cfg := *web.BConfig
 	cfg.CopyRequestBody = true
