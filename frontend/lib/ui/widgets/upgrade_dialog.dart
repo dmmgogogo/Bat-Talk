@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
+import '../../platform/desktop_caps.dart';
 import '../../services/desktop_bridge.dart';
 import '../../services/update/android_apk_installer.dart';
 import '../../services/update/release_manifest.dart';
 import '../../services/update_service.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import 'centered_scroll.dart';
 
 /// 升级弹窗，只由 UpdateCoordinator 打开。跟着 [status] 重建，强制升级时关不掉。
 class UpgradeDialog extends StatefulWidget {
@@ -180,11 +182,14 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     return PopScope(
       canPop: !force && !busy,
       child: AlertDialog(
-        icon: Icon(Icons.system_update_alt, size: 40, color: cs.primary),
+        icon: Icon(Icons.system_update_alt,
+            size: DesktopLayout.enabled ? 32 : 40, color: cs.primary),
         title: Text(t.t(title), textAlign: TextAlign.center),
+        contentPadding: dialogContentPadding,
         content: SizedBox(
-          width: 320,
+          width: DesktopLayout.enabled ? 344 : 320,
           child: SingleChildScrollView(
+            padding: dialogScrollPadding,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
