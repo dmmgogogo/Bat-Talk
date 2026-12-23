@@ -192,6 +192,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.calls, ['add nobody 你好']);
     expect(find.text('用户不存在'), findsOneWidget);
+    // 红字下面要留空，不能贴着卡片底边
+    expect(
+        tester
+                .getRect(find
+                    .ancestor(of: fields.first, matching: find.byType(TgCard))
+                    .first)
+                .bottom -
+            tester.getRect(find.text('用户不存在')).bottom,
+        inInclusiveRange(10, 16));
     expect(send().onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 70));

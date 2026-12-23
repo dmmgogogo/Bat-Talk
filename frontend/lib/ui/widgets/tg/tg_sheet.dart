@@ -4,13 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../platform/desktop_caps.dart';
+import '../../desktop/desktop_nav.dart';
 import '../../theme/tg_metrics.dart';
 import 'tg_widgets.dart';
 
 /// 弹出一个整页卡片，里面自带一层导航，下级页面在卡片里推入。
 ///
 /// 手机：从底部升起，顶部大圆角，后面那一页缩小露出一点；往下拖顶栏或点右上角关闭。
-/// 桌面：窗口中间的对话框，点外面或按 Esc 退一级，在第一页时关闭。
+/// 桌面：右栏中间的对话框（没有双栏或放不下时在窗口中间），点外面或按 Esc 退一级，在第一页时关闭。
 /// 卡片在根导航上，里面用 [closeTgSheet] 关掉整张卡片。
 Future<T?> showTgSheet<T>(BuildContext context, WidgetBuilder builder) {
   final navigator = Navigator.of(context, rootNavigator: true);
@@ -169,6 +170,14 @@ class _SheetBodyState extends State<_SheetBody> {
     }
   }
 
+  /// 双栏时右栏的左边。按整个窗口居中会贴着左栏的边，看起来偏左。
+  static double _paneLeft(Size window) {
+    final box = DesktopNav.detailKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return 0;
+    final left = box.localToGlobal(Offset.zero).dx;
+    return window.width - left >= Tg.dialog.width + 40 ? left : 0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final desktop = DesktopLayout.enabled;
@@ -196,17 +205,20 @@ class _SheetBodyState extends State<_SheetBody> {
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): back},
         child: desktop
-            ? Center(
-                child: SizedBox(
-                  width: math.min(Tg.dialog.width, size.width - 40),
-                  height: math.min(Tg.dialog.height, size.height - 60),
-                  child: Material(
-                    color: colors.sheet,
-                    elevation: 16,
-                    surfaceTintColor: Colors.transparent,
-                    borderRadius: BorderRadius.circular(Tg.dialogRadius),
-                    clipBehavior: Clip.antiAlias,
-                    child: page,
+            ? Padding(
+                padding: EdgeInsets.only(left: _paneLeft(size)),
+                child: Center(
+                  child: SizedBox(
+                    width: math.min(Tg.dialog.width, size.width - 40),
+                    height: math.min(Tg.dialog.height, size.height - 60),
+                    child: Material(
+                      color: colors.sheet,
+                      elevation: 16,
+                      surfaceTintColor: Colors.transparent,
+                      borderRadius: BorderRadius.circular(Tg.dialogRadius),
+                      clipBehavior: Clip.antiAlias,
+                      child: page,
+                    ),
                   ),
                 ),
               )

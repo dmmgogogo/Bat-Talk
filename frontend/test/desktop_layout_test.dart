@@ -18,6 +18,7 @@ import 'package:bat_talk/ui/screens/chat/contact_info_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
+import 'package:bat_talk/ui/screens/friends/new_chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -573,6 +574,23 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await close(tester);
+  });
+
+  testWidgets('弹出的卡片在右栏中间；放不下时在窗口中间，不超出窗口', (tester) async {
+    for (final (size, center) in [
+      (const Size(1298, 779), (324 + 1298) / 2),
+      (const Size(1000, 696), (324 + 1000) / 2),
+      (const Size(400, 560), 200.0),
+    ]) {
+      await show(tester, size: size);
+      await tester.tap(find.byTooltip('新建对话'));
+      await tester.pumpAndSettle();
+      final sheet = tester.getRect(find.byType(NewChatScreen));
+      expect(sheet.center.dx, closeTo(center, 1), reason: '$size');
+      expect(sheet.left, greaterThanOrEqualTo(20), reason: '$size');
+      expect(sheet.right, lessThanOrEqualTo(size.width - 20));
+      await close(tester);
+    }
   });
 
   testWidgets('顶部条：按钮、输入框、空白分得清', (tester) async {
