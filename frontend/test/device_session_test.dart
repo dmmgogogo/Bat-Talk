@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart' show navigatorKey;
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/call_wake.dart';
 import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/chat_local_state.dart';
@@ -214,6 +215,10 @@ void main() {
 
   setUp(() async {
     respond = defaults;
+    // 上一条用例触发的通话服务启动可能还没完，不等它停下，会在这一条里连上
+    await user.clear();
+    await CallWake().syncReady();
+    CallWake().debugReset();
     ws.disconnect();
     ws.resetForTest();
     ws.channelFactory = (uri) {
