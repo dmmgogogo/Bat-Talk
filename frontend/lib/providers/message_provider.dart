@@ -232,6 +232,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
     _keyChanges.cancel();
     _sync.detach(_live);
     historyStart.dispose();
+    _historyRetry?.cancel();
     super.dispose();
   }
 
@@ -315,8 +316,12 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
       if (!mounted) return;
       _sync.attachPrivate(conversationId, contactUserId, _live);
     }
-    await _retryUndecrypted();
-    await loadMessages();
+    try {
+      await _retryUndecrypted();
+      await loadMessages();
+    } finally {
+      _firstSync.complete();
+    }
   }
 
   /// 收到对方的已读回执：把我发出、尚未已读、且服务端 ID 不大于 [maxReadId] 的消息标为已读。
@@ -374,6 +379,16 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
 
   bool _loadingMore = false;
 
+  final _firstSync = Completer<void>();
+
+  /// 打开后的第一次同步结束，不论成败。在这之前不往前翻：翻页和同步排同一个队，
+  /// 先翻页会让新消息晚到。
+  Future<void> get firstSync => _firstSync.future;
+
+  /// 翻页失败后隔这么久才能再试，否则断网时布局每变一次就请求一次。
+  static const historyRetryDelay = Duration(seconds: 5);
+  Timer? _historyRetry;
+
   /// 服务器确认过没有比它更早的消息的那条 id，没确认过为 null。
   final historyStart = ValueNotifier<int?>(null);
 
@@ -393,8 +408,11 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   }
 
   /// 翻页和同步排队执行，合并进当时的列表，失败时保留原列表。
-  /// 返回有没有翻到更早的消息。
-  Future<bool> loadMore() async {
+  /// 返回有没有翻到更早的消息。[retryNow] 不等 [historyRetryDelay]。
+  Future<bool> loadMore({bool retryNow = false}) async {
+    if (!_firstSync.isCompleted) return false;
+    if (retryNow) _historyRetry?.cancel();
+    if (_historyRetry?.isActive ?? false) return false;
     if (_loadingMore || state is! AsyncData<List<Message>>) return false;
     if (reachedStart(_live.current())) return false;
     _loadingMore = true;
@@ -421,6 +439,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
       });
     } catch (e) {
       debugPrint('加载更早的私聊消息失败: $e');
+      if (mounted) _historyRetry = Timer(historyRetryDelay, () {});
     } finally {
       _loadingMore = false;
     }

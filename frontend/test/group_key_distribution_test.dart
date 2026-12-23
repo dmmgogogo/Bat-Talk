@@ -62,6 +62,9 @@ class _FakeGroups extends GroupService {
   bool infoOffline = false;
   bool uploadFails = false;
   bool keyOffline = false;
+
+  /// 不为空时，领取群密钥等它完成才返回。
+  Completer<void>? keyGate;
   bool inviteFails = false;
   int extraMembers = 0;
   final Map<int, String> rejected = {};
@@ -141,6 +144,7 @@ class _FakeGroups extends GroupService {
   @override
   Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async {
     fetches++;
+    await keyGate?.future;
     if (keyOffline) throw Exception('offline');
     return myKey;
   }
@@ -1376,6 +1380,50 @@ void main() {
         expect(find.byType(ChatE2eeNotice), findsOneWidget, reason: name);
         await close(tester);
       }
+    });
+
+    testWidgets('群聊页：首次领取说正在获取；重新领取期间图标和提示不变，也不能再点',
+        (tester) async {
+      await tester.runAsync(prepare);
+      groups
+        ..role = GroupRole.member
+        ..keyOffline = true
+        ..keyGate = Completer<void>();
+      ChatSecurityIcon icon() =>
+          tester.widget<ChatSecurityIcon>(find.byType(ChatSecurityIcon));
+      final tip = find.text(t.t('group_key_unavailable'));
+      void expectWarning() {
+        expect(icon().security, ChatSecurity.warning);
+        expect(icon().label, t.t('group_key_unavailable'));
+        expect(tip, findsOneWidget);
+      }
+
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      expect(icon().security, ChatSecurity.locked);
+      expect(icon().label, '正在获取密钥');
+      expect(tip, findsNothing);
+      groups.keyGate!.complete();
+      await settle(tester);
+      expectWarning();
+
+      groups.keyGate = Completer<void>();
+      final before = groups.fetches;
+      await tester.tap(tip);
+      await settle(tester);
+      expect(groups.fetches, before + 1);
+      expectWarning();
+      await tester.tap(tip, warnIfMissed: false);
+      await settle(tester);
+      expect(groups.fetches, before + 1);
+
+      groups.keyOffline = false;
+      groups.keyGate!.complete();
+      await settle(tester);
+      expect(icon().security, ChatSecurity.locked);
+      expect(icon().label, t.t('group_key_waiting'));
+      expect(tip, findsNothing);
+      await close(tester);
     });
 
     testWidgets('群聊页：密钥解不开可以重新申请，之后等待确认；群主没有这个按钮',

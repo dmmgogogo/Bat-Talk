@@ -18,6 +18,7 @@ import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/e2ee/identity_key_record.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -30,6 +31,7 @@ import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/empty_state.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
@@ -42,8 +44,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
+import 'sync_test_helpers.dart';
 
 class _NoFriends extends FriendService {
   @override
@@ -101,6 +105,43 @@ class _Pages implements MessageService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// 记下打开着的列表，测试里可以像重建缓存那样整体换掉。
+class _Sync extends SyncCoordinator {
+  _Sync(FakeSyncServer api, int uid)
+      : super.test(
+            api: api,
+            currentAccount: () => (prefix: prefixOf(uid), userId: uid));
+  late LiveMessages<Message> live;
+
+  @override
+  void attachPrivate(
+      int conversationId, int contactUserId, LiveMessages<Message> live) {
+    this.live = live;
+    super.attachPrivate(conversationId, contactUserId, live);
+  }
+}
+
+class _Channel implements WebSocketChannel {
+  final _incoming = StreamController<dynamic>();
+  @override
+  Stream<dynamic> get stream => _incoming.stream;
+  @override
+  Future<void> get ready async {}
+  @override
+  WebSocketSink get sink => _Sink();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Sink implements WebSocketSink {
+  @override
+  void add(dynamic data) {}
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 void main() {
   const bobId = 900, convId = 55;
   final signal = SignalProtocolService();
@@ -118,6 +159,7 @@ void main() {
     await openMemoryBox(AppConfig.sessionsBox);
     await openMemoryBox(AppConfig.userBox);
     await openMemoryBox('chat_local_state');
+    await openMemoryBox('sync_state');
   });
 
   Future<void> prepare(WidgetTester tester) async {
@@ -592,6 +634,7 @@ void main() {
     Future<_Pages> open(WidgetTester tester,
         {List<Message> older = const [],
         bool offline = false,
+        SyncCoordinator Function()? sync,
         int count = 3}) async {
       final pages = _Pages()
         ..older = older
@@ -604,12 +647,13 @@ void main() {
       });
       await show(tester, chat, overrides: [
         messagesProvider.overrideWith((ref, key) =>
-            MessagesNotifier(pages, key.conversationId, key.contactUserId)),
+            MessagesNotifier(pages, key.conversationId, key.contactUserId,
+                sync: sync?.call())),
       ]);
       return pages;
     }
 
-    testWidgets('不满一屏：确认没有更早的才显示，在最早一条上面，点了进资料页',
+    testWidgets('不满一屏：确认没有更早的才显示，在最早一条上面，点了进安全码页',
         (tester) async {
       final pages = await open(tester, older: [msg(4), msg(5)]);
       expect(pages.before, [10, 4]);
@@ -619,15 +663,94 @@ void main() {
           lessThan(tester.getRect(find.text('m4')).top));
       await tester.tap(notice);
       await settle(tester);
-      expect(find.byType(ContactInfoScreen), findsOneWidget);
+      expect(find.byType(ContactSecurityScreen), findsOneWidget);
       await close(tester);
     });
 
-    testWidgets('断网没确认到顶：不显示，也不反复请求', (tester) async {
+    Future<void> reconnect(WidgetTester tester) async {
+      String seg(Object m) => base64Url.encode(utf8.encode(jsonEncode(m)));
+      await tester.runAsync(() => Hive.box(AppConfig.userBox).put(
+          'token', '${seg({'a': 1})}.${seg({'exp': 9999999999})}.signature'));
+      addTearDown(() => Hive.box(AppConfig.userBox).delete('token'));
+      final ws = WebSocketService()..resetForTest();
+      ws.channelFactory = (_) => _Channel();
+      addTearDown(ws.resetForTest);
+      await tester.runAsync(ws.connect);
+      await settle(tester);
+    }
+
+    testWidgets('断网：只请求一次，键盘弹起也不再请求，隔几秒才能重试', (tester) async {
       final pages = await open(tester, offline: true);
       expect(find.text('m10'), findsOneWidget);
       expect(notice, findsNothing);
-      expect(pages.before.length, lessThan(4));
+      expect(pages.before, [10]);
+      Future<void> keyboard(double height) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await settle(tester);
+      }
+
+      await keyboard(300);
+      expect(pages.before, [10]);
+      await tester.pump(MessagesNotifier.historyRetryDelay);
+      expect(pages.before, [10]);
+      await keyboard(0);
+      expect(pages.before, [10, 10]);
+      expect(notice, findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('恢复网络：重连后马上补查一次，说明出现；再重连不再查', (tester) async {
+      final pages = await open(tester, offline: true);
+      expect(pages.before, [10]);
+      pages.offline = false;
+      await reconnect(tester);
+      expect(pages.before, [10, 10]);
+      expect(notice, findsOneWidget);
+      await reconnect(tester);
+      expect(pages.before, [10, 10]);
+      WebSocketService().disconnect();
+      await close(tester);
+    });
+
+    testWidgets('第一次同步没结束不补历史，新消息先到', (tester) async {
+      final gate = Completer<void>();
+      final server = FakeSyncServer()
+        ..private[convId] = [for (var i = 10; i < 14; i++) msg(i)]
+        ..onCall = (_) => gate.future;
+      final pages = await open(tester, sync: () => _Sync(server, uid));
+      expect(find.text('m10'), findsOneWidget);
+      expect(server.calls, isNotEmpty);
+      expect(pages.before, isEmpty);
+      expect(notice, findsNothing);
+      gate.complete();
+      await settle(tester);
+      expect(find.text('m13'), findsOneWidget);
+      expect(pages.before, [10]);
+      expect(notice, findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('重建缓存后列表变短：说明消失，重新确认到顶才回来', (tester) async {
+      final server = FakeSyncServer()
+        ..private[convId] = [for (var i = 10; i < 13; i++) msg(i)];
+      late _Sync sync;
+      final pages =
+          await open(tester, sync: () => sync = _Sync(server, uid));
+      expect(notice, findsOneWidget);
+      pages.offline = true;
+      unawaited(sync.live.replace([msg(12)]));
+      await settle(tester);
+      expect(find.text('m10'), findsNothing);
+      expect(find.text('m12'), findsOneWidget);
+      expect(notice, findsNothing);
+
+      pages
+        ..offline = false
+        ..older = [msg(10), msg(11)];
+      await reconnect(tester);
+      expect(find.text('m10'), findsOneWidget);
+      expect(notice, findsOneWidget);
+      WebSocketService().disconnect();
       await close(tester);
     });
 
@@ -784,6 +907,50 @@ void main() {
         }
       }
     });
+
+    for (final (name, theme) in [
+      ('经典蓝', AppSkin.classicBlueTheme()),
+      ('夜间', AppSkin.classicNightTheme()),
+    ]) {
+      testWidgets('手机$name：灰绿橙三种图标在玻璃底上都看得清', (tester) async {
+        await prepare(tester);
+        await show(tester, chat, theme: theme);
+        final glass = tester
+            .widgetList<DecoratedBox>(find.descendant(
+                of: find
+                    .ancestor(of: icon, matching: find.byType(GlassSurface))
+                    .first,
+                matching: find.byType(DecoratedBox)))
+            .map((b) => b.decoration)
+            .whereType<BoxDecoration>()
+            .firstWhere((d) => d.color != null)
+            .color!;
+        final at = tester.getCenter(icon);
+        final meta = theme.extension<ChatBubbleMeta>()!;
+        final colors = TgChatColors.forTheme(theme);
+        // 顶栏下面可能是背景，也可能滚过两种气泡
+        for (final (where, under) in [
+          (
+            '背景',
+            ChatWallpaperPalette.of(theme)!.colorAt(at.dx / 400, at.dy / 1400)
+          ),
+          ('发出的气泡', meta.sentBgColor),
+          ('收到的气泡', meta.receivedBgColor),
+        ]) {
+          final back = Color.alphaBlend(glass, under).computeLuminance();
+          for (final color in [
+            colors.glassSecondary,
+            colors.glassVerified,
+            colors.glassWarning,
+          ]) {
+            final l = [color.computeLuminance(), back]..sort();
+            expect((l[1] + 0.05) / (l[0] + 0.05), greaterThanOrEqualTo(3),
+                reason: '$where $color');
+          }
+        }
+        await close(tester);
+      });
+    }
 
     testWidgets('手机：没有整条，点图标进资料页；密钥变了横幅占满宽', (tester) async {
       await prepare(tester);

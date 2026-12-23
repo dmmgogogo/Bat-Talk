@@ -1377,7 +1377,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                     EdgeInsets.only(top: topInset + 8),
                                 itemCount: messages.length + 1,
                                 itemBuilder: (context, index) {
-                                  // 群聊一次拉完，没有翻页，列表顶端就是最早处
+                                  // 群聊没有往前翻页，说明放在本机最早一条上面；首次同步最多 200 条，
+                                  // 更早的不在本机，这里不一定是群的最早处
                                   if (index == messages.length) {
                                     return Padding(
                                       padding: const EdgeInsets.only(
@@ -1591,8 +1592,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   /// 要提示的群密钥问题，名字旁的图标和输入栏上方的说明共用。
+  /// 重新领取期间沿用上一次的，有了结果才变。
   _GroupKeyIssue? get _shownKeyIssue {
-    if (_groupKey != null || _isLoadingGroupKeys) return null;
+    if (_groupKey != null) return null;
     // 群主的密钥只存在本机，服务器上不会有给他的包裹，不能让他「等群主确认」
     return _groupKeyIssue == _GroupKeyIssue.waiting && _isGroupOwner(ref)
         ? _GroupKeyIssue.unavailable
@@ -1619,7 +1621,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           ? ChatSecurity.locked
           : ChatSecurity.warning,
       label: issue == null
-          ? text.t('sonar_chat_e2ee')
+          ? text.t(_groupKey == null && _isLoadingGroupKeys
+              ? 'group_key_loading'
+              : 'sonar_chat_e2ee')
           : _keyIssueText(issue, text),
     );
   }
@@ -1643,6 +1647,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: switch (shown) {
+              _ when _isLoadingGroupKeys => null,
               // 解不开别人发给我的包裹时重试无用，不给点
               _GroupKeyIssue.wrongIdentity => null,
               _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
@@ -1670,7 +1675,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   ),
                   if (shown == _GroupKeyIssue.wrongIdentity && !_isGroupOwner(ref))
                     TextButton(
-                      onPressed: _isRerequestingKey ? null : _rerequestGroupKey,
+                      onPressed: _isRerequestingKey || _isLoadingGroupKeys
+                          ? null
+                          : _rerequestGroupKey,
                       child: Text(text.t('group_key_rerequest')),
                     ),
                 ],

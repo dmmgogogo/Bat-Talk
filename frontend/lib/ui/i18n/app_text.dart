@@ -696,6 +696,7 @@ class AppText {
     'group_key_rerequest': 'Request again',
     'group_key_rerequest_failed': "Couldn't send the request. Please try again.",
     'group_key_waiting': 'Waiting for the owner or an admin to confirm',
+    'group_key_loading': 'Getting the key',
     'group_key_distributor_changed':
         'The encryption key of the member who shared this group key has changed. Tap to check.',
     'group_key_untrusted':
@@ -1582,6 +1583,7 @@ class AppText {
     'group_key_rerequest': 'もう一度申請',
     'group_key_rerequest_failed': '申請できませんでした。もう一度お試しください',
     'group_key_waiting': 'オーナーまたは管理者の確認を待っています',
+    'group_key_loading': '鍵を取得しています',
     'group_key_distributor_changed': 'グループ鍵を配ったメンバーの暗号鍵が変更されました。タップして確認',
     'group_key_untrusted': '{name}さんからグループ鍵が届きました。信頼しますか？タップして確認',
     'group_key_trust_title': 'このグループ鍵を信頼しますか？',
@@ -2451,6 +2453,7 @@ class AppText {
     'group_key_rerequest': '重新申请',
     'group_key_rerequest_failed': '申请失败，请重试',
     'group_key_waiting': '等待群主或管理员确认',
+    'group_key_loading': '正在获取密钥',
     'group_key_distributor_changed': '分发群密钥的成员更换了加密密钥，点此核对',
     'group_key_untrusted': '{name} 给了你群密钥，是否信任？点此处理',
     'group_key_trust_title': '信任这个群密钥吗？',

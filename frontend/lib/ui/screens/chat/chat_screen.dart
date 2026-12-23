@@ -275,9 +275,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     if (serverMessageId(m.id) case final id?) id
               ]);
       });
-      // 断网时打开的，进入时那次没报上去
-      _connectedSubscription =
-          _wsService.onConnected.listen((_) => _reads.schedule());
+      // 断网时打开的，进入时那次没报上去，历史也可能没补成
+      _connectedSubscription = _wsService.onConnected.listen((_) {
+        _reads.schedule();
+        _retryHistory();
+      });
+      ref
+          .read(messagesProvider(_chatKey).notifier)
+          .firstSync
+          .then((_) => _fillHistory());
     } else if (DesktopLayout.enabled) {
       // 从通知打开时列表里可能还没有这个会话，消息已经到了，不会再有推送来触发
       _connectedSubscription =
@@ -505,16 +511,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 停在最早处时往前翻，直到满屏或确认没有更早的。只读时只看本机历史。
-  Future<void> _fillHistory() async {
-    if (!mounted ||
-        !_scrollController.hasClients ||
-        _scrollController.position.extentAfter > 200 ||
-        _signalService.identityReadOnly) {
+  bool get _atHistoryTop =>
+      mounted &&
+      _scrollController.hasClients &&
+      _scrollController.position.extentAfter <= 200 &&
+      !_signalService.identityReadOnly;
+
+  /// 重连后还没确认到顶的补查一次，排在新消息的同步后面。
+  Future<void> _retryHistory() async {
+    if (!_atHistoryTop) return;
+    final notifier = ref.read(messagesProvider(_chatKey).notifier);
+    if (notifier.reachedStart(
+        ref.read(messagesProvider(_chatKey)).valueOrNull ?? const [])) {
       return;
     }
-    final loaded =
-        await ref.read(messagesProvider(_chatKey).notifier).loadMore();
+    await notifier.loadMessages();
+    await _fillHistory(retryNow: true);
+  }
+
+  /// 停在最早处时往前翻，直到满屏或确认没有更早的。只读时只看本机历史。
+  Future<void> _fillHistory({bool retryNow = false}) async {
+    if (!_atHistoryTop) return;
+    final loaded = await ref
+        .read(messagesProvider(_chatKey).notifier)
+        .loadMore(retryNow: retryNow);
     // 仍不满一屏时布局尺寸不变，不会再有通知，要自己接着查
     if (loaded) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _fillHistory());
@@ -2342,7 +2362,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Widget _buildE2eeNotice(AppText text) => ChatE2eeNotice(
         text.t(kSendEncryptedCall ? 'chat_e2ee_notice_calls' : 'chat_e2ee_notice'),
-        onTap: _openContactInfo,
+        onTap: () {
+          _dismissInputUi();
+          _openContactSecurity();
+        },
       );
 
   /// 列表最顶端：确认服务器上没有更早的消息之后才显示加密说明。
