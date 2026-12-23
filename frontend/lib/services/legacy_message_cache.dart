@@ -7,6 +7,7 @@ import 'package:hive/hive.dart';
 import '../config/app_config.dart';
 import '../platform/desktop_caps.dart';
 import 'e2ee/identity_key_record.dart';
+import 'local_store.dart';
 import 'message_cache_service.dart';
 
 /// 1.9.0 及以前的消息缓存文件名里没有账号（`chat_msg_5`、`group_msg_7`），同一台手机换过账号的，
@@ -70,7 +71,7 @@ class LegacyMessageCache {
     var source = File('${dir.path}/$name.hive');
     if (!await source.exists()) source = File('${dir.path}/$name.hivec');
     await source.copy('${dir.path}/$_copyName.hive');
-    final box = await Hive.openBox(_copyName);
+    final box = await LocalStore.openBox(_copyName);
     try {
       final messages = box.get('messages');
       if (messages is! List) return false;

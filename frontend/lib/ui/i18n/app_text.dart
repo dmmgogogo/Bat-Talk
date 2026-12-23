@@ -38,7 +38,7 @@ class AppText {
     'account_banned_notice':
         'This account has been banned. You have been signed out.',
     'session_superseded_notice':
-        'Encryption was set up on another device. Please sign in again. Chats on this phone are kept.',
+        'Encryption was set up on another device. Please sign in again. Chats on this device are kept.',
     'ban_lifted_notice':
         'Your account has been restored. Please sign in again.',
     'password_reset_notice':
