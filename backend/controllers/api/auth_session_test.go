@@ -8,8 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
@@ -21,6 +23,8 @@ import (
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/server/web"
+
+	"github.com/golang-jwt/jwt/v4"
 )
 
 // 设备号与登录会话的接口级测试，环境要求同 key_controller_test.go。
@@ -129,15 +133,24 @@ func isDeviceActive(t *testing.T, o orm.Ormer, installID string) bool {
 	return active
 }
 
-func withRequireDeviceID(t *testing.T) {
+// switchOff 把默认打开的开关显式关掉，用例结束后还原（空串等于没写，回到默认值）。
+func switchOff(t *testing.T, key string) {
 	t.Helper()
-	if err := web.AppConfig.Set("require_device_id", "true"); err != nil {
+	original, _ := web.AppConfig.String(key)
+	if err := web.AppConfig.Set(key, "false"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = web.AppConfig.Set("require_device_id", "false") })
+	t.Cleanup(func() { _ = web.AppConfig.Set(key, original) })
+}
+
+// allowLegacyDevice 显式关掉 require_device_id：没有设备号的旧版还能用
+func allowLegacyDevice(t *testing.T) {
+	t.Helper()
+	switchOff(t, "require_device_id")
 }
 
 func TestLogin_AuthStateTable(t *testing.T) {
+	allowLegacyDevice(t) // 表里有旧版的行
 	for _, tc := range []struct {
 		name      string
 		deviceID  string
@@ -184,8 +197,8 @@ func TestLogin_AuthStateTable(t *testing.T) {
 				if tc.deviceID == "" {
 					payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(s, ".")[1])
 					var m map[string]interface{}
-					if err := json.Unmarshal(payload, &m); err != nil || len(m) != 5 {
-						t.Fatalf("旧版 token 的载荷应与原来一样只有 5 个字段, got %d 个 err=%v", len(m), err)
+					if err := json.Unmarshal(payload, &m); err != nil || len(m) != 6 {
+						t.Fatalf("旧版 token 的载荷应是原来的 5 个字段加 typ, got %d 个 err=%v", len(m), err)
 					}
 				}
 			}
@@ -211,6 +224,7 @@ func TestLogin_DeviceParams(t *testing.T) {
 	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SERVER_ERROR {
 		t.Errorf("指纹查询失败时 code got %d, want %d", r.Code, conf.SERVER_ERROR)
 	}
+	allowLegacyDevice(t)
 	if r := login(t, h, nil); r.Code != conf.SUCCESS {
 		t.Errorf("旧版登录不依赖指纹查询, got %d", r.Code)
 	}
@@ -238,19 +252,24 @@ func TestRequireDeviceID(t *testing.T) {
 	_, h := setupSessionTest(t)
 	_, legacyRefresh := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
 	legacy := &utils.Claims{DeviceID: utils.DefaultDeviceID}
-	if err := CheckDeviceIDRequired(legacy, "/api/v1/friends/list"); err != nil {
-		t.Fatalf("开关关闭时应放行: %v", err)
-	}
+	t.Run("显式关掉", func(t *testing.T) {
+		allowLegacyDevice(t)
+		if err := CheckDeviceIDRequired(legacy, "/api/v1/friends/list"); err != nil {
+			t.Fatalf("应放行: %v", err)
+		}
+	})
 
-	withRequireDeviceID(t)
+	// 不写配置就是新规则
 	if r := login(t, h, nil); r.Code != conf.CLIENT_UPGRADE_REQUIRED {
 		t.Errorf("旧版登录 code got %d", r.Code)
 	}
 	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS {
 		t.Errorf("新版登录 code got %d", r.Code)
 	}
-	if r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": legacyRefresh}); r.Code != conf.CLIENT_UPGRADE_REQUIRED {
-		t.Errorf("旧版刷新 code got %d", r.Code)
+	if r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": legacyRefresh}); r.Code != conf.SUCCESS {
+		t.Errorf("旧版刷新应放行，否则升级后换不了证, code got %d", r.Code)
+	} else if _, c := tokenClaims(t, r, "token"); !c.IsLegacyDevice() {
+		t.Errorf("刷新不能换出带设备号的 token, got %s", c.DeviceID)
 	}
 	if err := CheckDeviceIDRequired(legacy, "/api/v1/friends/list"); !errors.Is(err, ErrDeviceIDRequired) {
 		t.Errorf("err got %v", err)
@@ -284,7 +303,7 @@ func TestRefresh_KeepsDeviceClaims(t *testing.T) {
 
 func TestDeviceSession(t *testing.T) {
 	o, h := setupSessionTest(t)
-	fp := seedServerKey(t, o)
+	seedServerKey(t, o)
 	legacy, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
 	withDevice, _ := signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID})
 	legacyPending, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID, State: utils.TokenStatePending})
@@ -306,26 +325,43 @@ func TestDeviceSession(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB))
-		if r.Code != conf.SUCCESS || r.Data["auth_state"] != dto.AuthStateFull {
-			t.Fatalf("第 %d 次: got %d", i+1, r.Code)
+		if r.Code != conf.SUCCESS || r.Data["auth_state"] != dto.AuthStatePending {
+			t.Fatalf("第 %d 次: got %d %v", i+1, r.Code, r.Data["auth_state"])
 		}
 		for _, f := range []string{"token", "refresh_token"} {
 			s, c := tokenClaims(t, r, f)
-			if _, err := ValidateTokenFully(s); err != nil || c.DeviceID != sessionDeviceB || c.IsPending() {
+			if _, err := ValidateTokenFully(s); err != nil || c.DeviceID != sessionDeviceB || !c.IsPending() {
 				t.Fatalf("第 %d 次 %s 不符: err=%v", i+1, f, err)
 			}
 		}
 		var n int
-		if err := o.Raw(`SELECT COUNT(*) FROM devices WHERE install_id = ? AND identity_fp = ?`, sessionDeviceB, fp).QueryRow(&n); err != nil || n != 1 {
-			t.Fatalf("第 %d 次: 应只有一行且指纹为当前指纹, got %d %v", i+1, n, err)
+		if err := o.Raw(`SELECT COUNT(*) FROM devices WHERE install_id = ? AND identity_fp = ''`, sessionDeviceB).QueryRow(&n); err != nil || n != 1 {
+			t.Fatalf("第 %d 次: 应只有一行且不记指纹, got %d %v", i+1, n, err)
 		}
 	}
 	if _, err := ValidateTokenFully(legacy); err != nil {
 		t.Fatalf("旧 token 不应被作废: %v", err)
 	}
+
+	// 这台以前证明过，用旧 token 再换也要重新证明：设备号不是秘密
+	sessionExec(t, o, `UPDATE devices SET identity_fp = (SELECT key_fingerprint FROM identity_keys WHERE user_id = ? LIMIT 1) WHERE install_id = ?`, keyTestUserID, sessionDeviceB)
+	if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Data["auth_state"] != dto.AuthStatePending {
+		t.Errorf("已有指纹的设备行 got %v", r.Data["auth_state"])
+	}
+	// 账号从没登记过公钥：没有东西可证明，直接正式，才能首次上传
+	sessionExec(t, o, `DELETE FROM identity_keys`)
+	if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Data["auth_state"] != dto.AuthStateFull {
+		t.Errorf("没有公钥 got %v", r.Data["auth_state"])
+	}
+	// 查不出来不能当成没有公钥
+	sessionExec(t, o, `DROP TABLE identity_keys`)
+	if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Code != conf.SERVER_ERROR {
+		t.Errorf("公钥查询失败 got %d", r.Code)
+	}
 }
 
 func TestSetPassword_KeepsDeviceClaims(t *testing.T) {
+	allowLegacyDevice(t) // 最后一段是旧版 token
 	const newPassword = "New-pass-8642"
 	o, h := setupSessionTest(t)
 	sessionExec(t, o, `UPDATE devices SET session_version = 2 WHERE install_id = ?`, keyTestDeviceID)
@@ -413,6 +449,7 @@ func TestLogout_DeactivatesOnlyOwnFormalDevice(t *testing.T) {
 }
 
 func TestDeviceAPI_LegacyAndInstall(t *testing.T) {
+	allowLegacyDevice(t)
 	o, h := setupSessionTest(t)
 	legacy, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
 	install, _ := signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID})
@@ -463,6 +500,153 @@ func TestValidateTokenFully_DeviceSession(t *testing.T) {
 		token, _ := signFor(t, utils.TokenParams{DeviceID: tc.deviceID, DeviceVersion: tc.dv})
 		if _, err := ValidateTokenFully(token); !errors.Is(err, tc.wantErr) {
 			t.Errorf("%s: err got %v, want %v", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+// legacyUpgradeMessages 旧版登录页、各页面原样显示的文案
+var legacyUpgradeMessages = map[string]string{"zh-CN": "升级", "en-US": "update the App", "ja-JP": "更新"}
+
+// TestDefaults_LegacyClientToldToUpgrade 不写任何开关：1.9.0 走到的每个入口都明确提示升级。
+// 请求体与 1.9.0 发的一致（main 分支 auth_service.dart、key_service.dart）。
+func TestDefaults_LegacyClientToldToUpgrade(t *testing.T) {
+	o, h := setupSessionTest(t)
+	token, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	phone := "+6590000611"
+	for name, tc := range map[string]struct {
+		path, token string
+		body        map[string]interface{}
+	}{
+		"登录":     {"/auth/login", "", map[string]interface{}{"phone_number": sessionTestPhone, "answer": 1, "math_token": "x", "password": keyTestPassword}},
+		"没填密码登录": {"/auth/login", "", map[string]interface{}{"phone_number": sessionTestPhone, "answer": 1, "math_token": "x", "password": ""}},
+		"注册":     {"/auth/verify-sms", "", map[string]interface{}{"phone_number": phone, "username": "legacyuser", "answer": 1, "math_token": "x", "password": keyTestPassword}},
+		"无密码注册":  {"/auth/verify-sms", "", map[string]interface{}{"phone_number": phone, "username": "legacyuser", "answer": 1, "math_token": "x"}},
+		"改密码":    {"/auth/password", token, map[string]interface{}{"old_password": keyTestPassword, "new_password": "New-pass-8642"}},
+		"上报设备":   {"/devices/register", token, map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "tk"}},
+	} {
+		for lang, want := range legacyUpgradeMessages {
+			b, err := json.Marshal(tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, strings.NewReader(string(b)))
+			req.Header.Set("Accept-Language", lang)
+			r := doKeyTestRequest(t, h, req, tc.token)
+			if r.Code != conf.CLIENT_UPGRADE_REQUIRED || !strings.Contains(r.Msg, want) {
+				t.Errorf("%s %s: got %d %q", name, lang, r.Code, r.Msg)
+			}
+		}
+	}
+	var n int
+	if err := o.Raw(`SELECT COUNT(*) FROM users`).QueryRow(&n); err != nil || n != 1 {
+		t.Errorf("被拒的注册不应建账号, got %d err=%v", n, err)
+	}
+}
+
+// TestDefaults_PasswordlessAccount 不写任何开关时，没有密码的账号：登录、注册都被拒；
+// 还在登录状态的升级后可以换证、设密码，再用密码登录。
+func TestDefaults_PasswordlessAccount(t *testing.T) {
+	o, h := setupSessionTest(t)
+	sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, keyTestUserID)
+	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.PASSWORD_NOT_SET {
+		t.Errorf("登录 code got %d", r.Code)
+	}
+	reg := deviceBody(sessionDeviceB)
+	reg["phone_number"], reg["username"] = "+6590000612", "nopassword"
+	if r := post(t, h, "/auth/verify-sms", "", reg); r.Code != conf.PASSWORD_REQUIRED {
+		t.Errorf("注册 code got %d", r.Code)
+	}
+
+	// access token 已过期，只剩 refresh token：先续期，再换证
+	_, legacyRefresh := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": legacyRefresh})
+	legacy, _ := tokenClaims(t, r, "token")
+	r = post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB))
+	token, _ := tokenClaims(t, r, "token")
+	if r = post(t, h, "/auth/password", token, map[string]interface{}{"new_password": keyTestPassword}); r.Code != conf.SUCCESS {
+		t.Fatalf("设密码 code got %d", r.Code)
+	}
+	if r = login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS {
+		t.Errorf("设完密码登录 code got %d", r.Code)
+	}
+
+	t.Run("显式关掉", func(t *testing.T) {
+		switchOff(t, "reject_login_without_password")
+		switchOff(t, "reject_register_without_password")
+		sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, keyTestUserID)
+		if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS || r.Data["has_password"] != false {
+			t.Errorf("登录 code got %d", r.Code)
+		}
+		if r := post(t, h, "/auth/verify-sms", "", reg); r.Code != conf.SUCCESS || r.Data["has_password"] != false {
+			t.Errorf("注册 code got %d", r.Code)
+		}
+	})
+}
+
+// signUntyped 签一个没有 typ 字段的 token，和 2026-12 之前签发的一样
+func signUntyped(t *testing.T, ttl time.Duration) string {
+	t.Helper()
+	now := time.Now()
+	s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"user_id": keyTestUserID, "device_id": utils.DefaultDeviceID, "tv": 0, "exp": now.Add(ttl).Unix(), "iat": now.Unix(),
+	}).SignedString([]byte(os.Getenv("JWT_SECRET")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestRefresh_OnlyRefreshToken access token 不能当 refresh token 用，有没有类型字段都一样
+func TestRefresh_OnlyRefreshToken(t *testing.T) {
+	_, h := setupSessionTest(t)
+	for name, p := range map[string]utils.TokenParams{
+		"旧设备号": {DeviceID: utils.DefaultDeviceID}, "新设备号": {DeviceID: keyTestDeviceID},
+	} {
+		access, refresh := signFor(t, p)
+		if r := refreshWith(t, h, access); r.Code != conf.TOKEN_INVALID {
+			t.Errorf("%s access token got %d", name, r.Code)
+		}
+		r := refreshWith(t, h, refresh)
+		renewed, _ := tokenClaims(t, r, "token")
+		if r = refreshWith(t, h, renewed); r.Code != conf.TOKEN_INVALID {
+			t.Errorf("%s 续期得到的 token 不能再续期, got %d", name, r.Code)
+		}
+	}
+	if r := refreshWith(t, h, signUntyped(t, utils.AccessTokenTTL)); r.Code != conf.TOKEN_INVALID {
+		t.Errorf("没有类型的 access token got %d", r.Code)
+	}
+	if r := refreshWith(t, h, signUntyped(t, utils.RefreshTokenTTL)); r.Code != conf.SUCCESS {
+		t.Errorf("没有类型的 refresh token got %d", r.Code)
+	}
+}
+
+func refreshWith(t *testing.T, h http.Handler, token string) keyTestResp {
+	t.Helper()
+	return post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": token})
+}
+
+// TestLegacyTokenUntil 过了截止日，旧 token 换证、续期一律 2201，带设备号的不受影响
+func TestLegacyTokenUntil(t *testing.T) {
+	_, h := setupSessionTest(t)
+	legacy, legacyRefresh := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	current, _ := signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID})
+	t.Cleanup(func() { _ = web.AppConfig.Set("legacy_token_until", "") })
+	day := func(offset int) string { return time.Now().AddDate(0, 0, offset).Format(time.DateOnly) }
+	for _, tc := range []struct {
+		until string
+		want  int64
+	}{{"", conf.SUCCESS}, {day(1), conf.SUCCESS}, {day(0), conf.SUCCESS}, {"写错了", conf.SUCCESS}, {day(-1), conf.TOKEN_INVALID}} {
+		if err := web.AppConfig.Set("legacy_token_until", tc.until); err != nil {
+			t.Fatal(err)
+		}
+		if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Code != tc.want {
+			t.Errorf("%q 换证 got %d", tc.until, r.Code)
+		}
+		if r := refreshWith(t, h, legacyRefresh); r.Code != tc.want {
+			t.Errorf("%q 续期 got %d", tc.until, r.Code)
+		}
+		if _, err := ValidateTokenFully(current); err != nil {
+			t.Errorf("%q 带设备号的 token: %v", tc.until, err)
 		}
 	}
 }

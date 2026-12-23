@@ -530,6 +530,7 @@ func TestCallPushAPI(t *testing.T) {
 
 // 旧版客户端（default-device）传了也忽略
 func TestCallPushAPI_LegacyIgnored(t *testing.T) {
+	allowLegacyDevice(t)
 	o, h := setupB2Test(t)
 	token := b2Token(t, utils.TokenParams{UserID: b2User, DeviceID: utils.DefaultDeviceID})
 	body := map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "tk", "voip_token": strings.Repeat("a", 64), "call_push": 1}

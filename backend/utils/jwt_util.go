@@ -62,7 +62,23 @@ type Claims struct {
 	DeviceVersion int `json:"dv,omitempty"`
 	// State 为 TokenStatePending 表示待授权，用 IsPending() 判断。
 	State int `json:"st,omitempty"`
+	// Type 是 tokenTypeAccess 或 tokenTypeRefresh。2026-12 之前签发的没有这个字段，用 IsRefresh() 判断。
+	Type string `json:"typ,omitempty"`
 	jwt.RegisteredClaims
+}
+
+const (
+	tokenTypeAccess  = "access"
+	tokenTypeRefresh = "refresh"
+)
+
+// IsRefresh 是否 refresh token，只有它能续期。没有类型字段的旧 token 看签发时的有效期：
+// 两种的有效期从第一版起就是 30 天和 180 天，没有变过。
+func (c *Claims) IsRefresh() bool {
+	if c.Type != "" {
+		return c.Type == tokenTypeRefresh
+	}
+	return c.IssuedAt != nil && c.ExpiresAt != nil && c.ExpiresAt.Sub(c.IssuedAt.Time) == RefreshTokenTTL
 }
 
 // IsPending 是否待授权 token
@@ -87,15 +103,15 @@ type TokenParams struct {
 
 // GenerateToken 生成 JWT token
 func GenerateToken(p TokenParams) (string, error) {
-	return signToken(p, AccessTokenTTL)
+	return signToken(p, tokenTypeAccess, AccessTokenTTL)
 }
 
 // GenerateRefreshToken 生成刷新 token
 func GenerateRefreshToken(p TokenParams) (string, error) {
-	return signToken(p, RefreshTokenTTL)
+	return signToken(p, tokenTypeRefresh, RefreshTokenTTL)
 }
 
-func signToken(p TokenParams, ttl time.Duration) (string, error) {
+func signToken(p TokenParams, tokenType string, ttl time.Duration) (string, error) {
 	if len(jwtSecret) == 0 {
 		return "", errors.New("jwt secret not initialized")
 	}
@@ -109,6 +125,7 @@ func signToken(p TokenParams, ttl time.Duration) (string, error) {
 		TokenVersion:  p.TokenVersion,
 		DeviceVersion: p.DeviceVersion,
 		State:         p.State,
+		Type:          tokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			IssuedAt:  jwt.NewNumericDate(now),

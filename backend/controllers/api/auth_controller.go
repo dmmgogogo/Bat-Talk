@@ -156,11 +156,9 @@ func (c *AuthController) VerifySMS() {
 	// ValidatePassword 返回的是中文 error，透传会让英文客户端收到中文文案。
 	withPassword := req.Password != ""
 	if !withPassword {
-		// 过渡期开关：后端必须先于新版客户端上线（否则新版 App 传的 password 会被老后端
-		// 静默忽略，用户以为设了密码其实没有），而后端上线后老客户端注册不带 password。
-		// 开关为 false 时放行，创建无密码账号（客户端后续读到 has_password=false 会弹强制设置密码页）；
-		// 老用户设置率达标后改为 true，恢复"不再产生新的无密码账号"的目标状态。
-		if web.AppConfig.DefaultBool("reject_register_without_password", false) {
+		// 默认拒绝，不再产生新的无密码账号。显式配成 false 才放行，
+		// 创建无密码账号（客户端后续读到 has_password=false 会弹强制设置密码页）。
+		if web.AppConfig.DefaultBool("reject_register_without_password", true) {
 			c.Error(conf.PASSWORD_REQUIRED)
 			return
 		}
@@ -303,10 +301,9 @@ func (c *AuthController) Login() {
 	// 密码校验。password_hash 为空表示老用户尚未设置密码。
 	// 判断一律用 Go 侧 user.PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
 	if user.PasswordHash == "" {
-		// 过渡期开关：为 false 时放行老用户（此时请求里带的 password 无从比对，直接忽略），
-		// 客户端会读到 has_password=false 并弹出强制设置密码页。
-		// 老用户设置率达标后把配置改为 true，开始拒绝无密码账号登录。
-		if web.AppConfig.DefaultBool("reject_login_without_password", false) {
+		// 默认拒绝无密码账号登录。显式配成 false 才放行（此时请求里带的 password 无从比对，
+		// 直接忽略），客户端会读到 has_password=false 并弹出强制设置密码页。
+		if rejectPasswordlessLogin() {
 			c.Error(conf.PASSWORD_NOT_SET)
 			return
 		}
@@ -366,7 +363,6 @@ func (c *AuthController) Login() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2201 {object} map[string]interface{} "refresh token 无效或过期"
 // @Failure 2206 {object} map[string]interface{} "这台桌面设备已被移除"
-// @Failure 2305 {object} map[string]interface{} "token 没有设备号（require_device_id 开启时）"
 // @router /api/v1/auth/refresh-token [post]
 func (c *AuthController) RefreshToken() {
 	var req dto.RefreshTokenReq
@@ -386,12 +382,18 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
+	// access token 不能续期，否则拿到一个 access token 就能每 30 天换一次，永远有效
+	if !claims.IsRefresh() {
+		logs.Warn("[RefreshToken] 用的不是 refresh token: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+
 	// 登出黑名单校验。本端点在 conf.NonLoginPathsBackend 白名单里，
 	// BaseController.Prepare() 直接 return，不会走 ValidateTokenFully，所以必须在这里单独查一次。
 	// 漏掉的话登出功能实质失效，有两层后果：
 	//   1. 登出后旧 refresh token（TTL 180 天）仍能换出全新 access token；
-	//   2. 更直接的绕过——被拉黑的 access token 本身也能 POST 到本端点（两者签名/结构一致），
-	//      换出一个全新的、不在黑名单里的 access token。
+	//   2. 被拉黑的 refresh token 能一直换出不在黑名单里的 access token。
 	if utils.IsTokenBlacklisted(req.RefreshToken) {
 		logs.Warn("[RefreshToken] token 已登出（黑名单）: userID=%d", claims.UserID)
 		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
@@ -413,15 +415,14 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
-	// 同样因为不走 Prepare()，设备会话和 require_device_id 也要在这里查，
-	// 否则被移除的设备能靠 refresh token 一直续期。
+	// 同样因为不走 Prepare()，设备会话也要在这里查，否则被移除的设备能靠 refresh token 一直续期。
+	//
+	// require_device_id 不拦 default-device 的续期：换出来的 token 仍是 default-device，只能换证和登出。
+	// 拦下的话，1.9.0 会当成续期失败而清掉登录态，升级后就没法免登录换证；
+	// access token 已过期的手机装上新版后也换不了证。
 	if err := validateDeviceSession(claims); err != nil {
 		logs.Warn("[RefreshToken] %v", err)
 		c.rejectRefresh(claims)
-		return
-	}
-	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
-		c.Error(conf.CLIENT_UPGRADE_REQUIRED)
 		return
 	}
 
@@ -664,14 +665,7 @@ func (c *AuthController) DeviceSession() {
 		return
 	}
 
-	// 指纹要在 BindInstallDevice 之前查，它会在锁内确认这期间没有重置过身份
-	identityFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
-	if err != nil {
-		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
-		c.Error(conf.SERVER_ERROR)
-		return
-	}
-	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType, identityFP)
+	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType)
 	if errors.Is(err, auth.ErrTokenVersionChanged) {
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
@@ -682,12 +676,26 @@ func (c *AuthController) DeviceSession() {
 		return
 	}
 
-	session, err := issueSession(utils.TokenParams{
+	// 旧 token 证明不了这台设备持有身份私钥，一律待授权，由客户端的登录闸门走挑战转正，
+	// 也不看设备行里已有的 identity_fp。账号从没登记过公钥时没有东西可证明，和登录一样直接给正式的，
+	// 否则首次上传公钥都做不了。查询出错必须失败，不能当成「没有公钥」。
+	serverFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
+	if err != nil {
+		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+	params := utils.TokenParams{
 		UserID:        claims.UserID,
 		DeviceID:      req.DeviceID,
 		TokenVersion:  claims.TokenVersion,
 		DeviceVersion: device.SessionVersion,
-	}, dto.AuthStateFull)
+	}
+	authState := decideAuthState(serverFP, "")
+	if authState == dto.AuthStatePending {
+		params.State = utils.TokenStatePending
+	}
+	session, err := issueSession(params, authState)
 	if err != nil {
 		logs.Error("[DeviceSession] %v: userID=%d", err, claims.UserID)
 		c.Error(conf.SERVER_ERROR)
@@ -786,7 +794,7 @@ func (c *AuthController) SetPassword() {
 
 	// 放在新密码校验之后，填错不占次数
 	isFirst := user.PasswordHash == ""
-	if isFirst && !firstPasswordLimiter.Allow(ip) {
+	if isFirst && !allowFirstPassword(userID, ip) {
 		logs.Warn("[SetPassword] 首次设密码过于频繁: userID=%d phone=%s ip=%s", userID, maskPhone(user.PhoneNumber), ip)
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return

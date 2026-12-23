@@ -12,6 +12,7 @@ import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
+import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
 import 'package:bat_talk/services/group_key_selfwrap_service.dart';
@@ -291,7 +292,7 @@ void main() {
       await signal.saveGroupKey(_gid, groupKey, 1);
     });
 
-    test('只给选中的人，旧格式不变；不给自己', () async {
+    test('只给选中的人，默认是 v3；不给自己', () async {
       final failures = await distributor.distribute(
           groupId: _gid, memberIds: {_bob, uid}, requireVerified: false);
       expect(failures, isEmpty);
@@ -300,9 +301,10 @@ void main() {
       expect(contacts.hasContacted(_bob), isFalse);
       expect(groups.version, 1);
       final wrapped = groups.uploads.single['encrypted_key'] as String;
-      expect(await bob.openFrom(me.key, wrapped), base64Encode(groupKey));
-      expect((jsonDecode(utf8.decode(base64Decode(wrapped))) as Map).keys,
-          ['iv', 'ciphertext']);
+      expect(
+          await bob.unwrapFrom(me.key, wrapped,
+              groupId: _gid, keyVersion: 1, from: uid, to: _bob),
+          base64Encode(groupKey));
     });
 
     test('服务器没有保存的算失败', () async {
@@ -524,7 +526,7 @@ void main() {
           sessionUserId: () => session,
           interval: Duration.zero);
     });
-    tearDown(() => signal.sendV3 = false);
+    tearDown(() => signal.sendV3 = kSendV3);
 
     Object? mark(String name) => keys.get('${prefixOf(uid)}$name');
     String done(int gid) => 'gk_selfwrap_done_${me.fp}_$gid';

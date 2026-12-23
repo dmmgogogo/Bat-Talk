@@ -119,6 +119,7 @@ class IncomingCallManager {
 
   /// 来电没有响铃就被拒绝，用提示条说明原因。
   void _showNotice(RefusedCall call) {
+    if (call.repeated) return;
     final text = AppText(AppLanguageNotifier.currentLanguage());
     _showSnackBar(refusedCallText(call, getFriendName(call.fromUserId), text));
   }

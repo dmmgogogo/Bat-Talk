@@ -14,9 +14,9 @@ void main() {
     return hex(encoder.toBytes());
   }
 
-  test('切换开关默认关闭', () {
-    expect(kSendV3, isFalse);
-    expect(kSendEncryptedCall, isFalse);
+  test('切换开关默认打开', () {
+    expect(kSendV3, isTrue);
+    expect(kSendEncryptedCall, isTrue);
   });
 
   test('整数大端，边界值', () {

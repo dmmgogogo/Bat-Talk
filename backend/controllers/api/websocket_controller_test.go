@@ -15,7 +15,7 @@ import (
 	"secure-chat/utils"
 )
 
-// TestWebSocketConnect_RejectsRestrictedTokens 待授权 token 连不上；require_device_id 打开后旧版 token 连不上。
+// TestWebSocketConnect_RejectsRestrictedTokens 待授权 token 连不上；旧版 token 默认也连不上。
 // 不测旧版连上的情况：它会在后台取离线队列，与握手并发调用 redis.RDB()，公共库在那里有数据竞争。
 func TestWebSocketConnect_RejectsRestrictedTokens(t *testing.T) {
 	initTokenValidatorDeps(t)
@@ -61,12 +61,15 @@ func TestWebSocketConnect_RejectsRestrictedTokens(t *testing.T) {
 	if got := dial(pending); got != http.StatusForbidden {
 		t.Errorf("待授权 token got %d", got)
 	}
-	withRequireDeviceID(t)
+	before := legacyWSRejected.Load()
 	if got := dial(legacy); got != http.StatusForbidden {
-		t.Errorf("开关打开时旧版 token got %d", got)
+		t.Errorf("旧版 token got %d", got)
+	}
+	if got := legacyWSRejected.Load() - before; got != 1 {
+		t.Errorf("拒绝旧版应计 1 次, got %d", got)
 	}
 	if got := dial(full); got != http.StatusSwitchingProtocols {
-		t.Errorf("开关打开时带设备号的 token got %d", got)
+		t.Errorf("带设备号的 token got %d", got)
 	}
 }
 

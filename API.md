@@ -12,7 +12,7 @@
   ```
   `code` 非 200 表示业务错误（见文末错误码）。
 - **登录流程**：手机号 + 密码，注册走 `verify-sms`，登录走 `login`，都不需要口算题。`math-challenge` 只为 1.9.0 及更早的客户端保留，它们带来的 `answer`、`math_token` 直接忽略，旧版全部升级后删除。早期短信流程的 `send-sms` / `register` 已删除。
-- **登录、注册限流**：每个 IP 登录每分钟 60 次、注册每小时 30 次；同一 IP 对同一手机号每分钟 10 次、每小时 40 次；同一手机号合计每分钟 30 次、每小时 200 次；没有密码的账号，每个 IP 每小时登录 5 次、首次设密码 5 次。超过返回 `2105`。
+- **登录、注册限流**：每个 IP 登录每分钟 60 次、注册每小时 30 次；同一 IP 对同一手机号每分钟 10 次、每小时 40 次；同一手机号合计每分钟 30 次、每小时 200 次；首次设密码每个账号每小时 5 次、每个 IP 每小时合计 100 次（显式关掉 `reject_login_without_password` 时，每个 IP 每小时无密码登录 5 次、首次设密码 5 次）。超过返回 `2105`。
 
 ---
 
@@ -132,7 +132,8 @@
 }
 ```
 - `password`：注册密码。强度规则见「密码规则」，不合规返回 `2703`。
-- 过渡期开关 `reject_register_without_password` 为 `false` 时，不传 `password` 仍可注册（老客户端兼容），创建出的账号 `has_password=false`；开关为 `true` 时不传返回 `2704`。
+- 不传 `password` 返回 `2704`。开关 `reject_register_without_password` 默认 `true`，显式配成 `false` 才允许，创建出的账号 `has_password=false`。
+- 不传 `device_id` 返回 `2305`（提示升级）。开关 `require_device_id` 默认 `true`，登录相同。
 
 响应：
 ```json
@@ -150,7 +151,7 @@
   "password": "<登录密码>"
 }
 ```
-- `password`：登录密码。老用户（`password_hash` 为空）尚未设置密码时该字段被忽略；此时是否放行由过渡期开关 `reject_login_without_password` 决定，开关为 `true` 时返回 `2701`。
+- `password`：登录密码。老用户（`password_hash` 为空）尚未设置密码时返回 `2701`。开关 `reject_login_without_password` 默认 `true`，显式配成 `false` 才放行，此时忽略该字段。
 
 响应：
 ```json
