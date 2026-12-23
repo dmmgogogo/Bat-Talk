@@ -337,7 +337,9 @@ class _CallsTabState extends ConsumerState<CallsTab> {
         onTap: () => DesktopCaps.calls
             ? _call(contact, video: first.media == CallMedia.video)
             : _openChat(contact),
-        onLongPress: () => _showMenu(contact),
+        // 桌面的长按由 desktopRow 处理
+        onLongPress:
+            DesktopLayout.enabled ? null : () => _showMenu(contact),
         child: TgDivided(
           show: true,
           indent: Tg.personTextStart,
