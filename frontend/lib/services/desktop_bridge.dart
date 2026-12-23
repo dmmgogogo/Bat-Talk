@@ -45,6 +45,28 @@ enum DesktopUpdatePhase {
   bool get cancellable => this == checking || this == downloading;
 }
 
+/// 系统按应用管理的权限，名字与 NativeBridge.swift 一致。
+enum SystemPermission { notifications, microphone, camera }
+
+enum PermissionState {
+  granted,
+
+  /// 用户拒绝了，或被管理策略禁止。
+  denied,
+
+  /// 系统还没问过，用到时会弹窗询问。
+  undetermined,
+}
+
+/// 「登录 Mac 时自动打开」在系统里的状态，名字与 NativeBridge.swift 一致。
+enum LoginItemState {
+  enabled,
+  disabled,
+
+  /// 登记了，但要用户在系统设置里允许才生效。
+  requiresApproval,
+}
+
 /// macOS 原生能力的 Dart 入口（方案 2.1），通道名 `secure_chat/push`。
 ///
 /// 非桌面、原生端未实现或调用失败时，全部方法都是空操作，不抛异常。
@@ -123,6 +145,43 @@ class DesktopBridge {
   /// 打开系统设置里的麦克风隐私页。
   static Future<void> openMicrophoneSettings() async {
     await _invoke('openMicrophoneSettings');
+  }
+
+  /// 通知、麦克风、摄像头的授权状态。只查询，不会弹授权框。读不到的不在结果里。
+  static Future<Map<SystemPermission, PermissionState>> permissions() async {
+    final data = await _invoke('permissions');
+    if (data is! Map) return const {};
+    final states = PermissionState.values.asNameMap();
+    return {
+      for (final kind in SystemPermission.values)
+        if (states[data[kind.name]] case final state?) kind: state,
+    };
+  }
+
+  /// 向系统申请通知权限，还没问过时会弹授权框，只在用户点了之后调用。用户选完才返回。
+  static Future<void> requestNotifications() async {
+    await _invoke('requestNotifications');
+  }
+
+  /// 打开系统设置里 [kind] 对应的页面。
+  static Future<void> openSystemSettings(SystemPermission kind) async {
+    await _invoke('openSystemSettings', kind.name);
+  }
+
+  static LoginItemState? _loginItemState(Object? name) =>
+      LoginItemState.values.asNameMap()[name];
+
+  /// 登录 Mac 时会不会自动打开。系统低于 macOS 13 或读不到时返回 null。
+  static Future<LoginItemState?> loginItem() async =>
+      _loginItemState(await _invoke('loginItem'));
+
+  /// 登记或取消登录时自动打开，返回改完后系统里的状态。没改成返回 null。
+  static Future<LoginItemState?> setLoginItem(bool on) async =>
+      _loginItemState(await _invoke('setLoginItem', on));
+
+  /// 打开系统设置里的「登录项」。
+  static Future<void> openLoginItemSettings() async {
+    await _invoke('openLoginItemSettings');
   }
 
   /// Dock 角标。0 清空，超过 99 由原生显示 99+。

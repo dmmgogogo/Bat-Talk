@@ -8,11 +8,13 @@ import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/desktop_bridge.dart';
 import 'package:bat_talk/services/desktop_call_notifier.dart';
+import 'package:bat_talk/services/desktop_prefs.dart';
 import 'package:bat_talk/services/ringtone_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
 
 import 'contact_key_test_helpers.dart';
 
@@ -131,6 +133,23 @@ void main() {
           ['通话中 false', '停铃', '撤回 call-1', 'cancelAttention']);
     });
   }
+
+  test('关掉新消息通知、提示音和未读数：来电照样通知、Dock 照样跳', () async {
+    addTearDown(() => Hive.box(AppConfig.settingsBox)
+        .deleteAll([for (final pref in DesktopPref.values) pref.key]));
+    for (final pref in [
+      DesktopPref.notifications,
+      DesktopPref.sound,
+      DesktopPref.dockBadge,
+    ]) {
+      await Hive.box(AppConfig.settingsBox).put(pref.key, false);
+      expect(pref.isOn, isFalse);
+    }
+    notifier.start();
+    window(AppLifecycleState.hidden);
+    service.go(CallState.incoming);
+    expect(take(), ['通话中 true', voice, 'requestAttention']);
+  });
 
   test('前台来电不发通知；响铃途中切走再补发，回来就撤回', () async {
     notifier.start();

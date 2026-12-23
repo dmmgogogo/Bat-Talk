@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/providers/user_provider.dart';
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/desktop_prefs.dart';
 import 'package:bat_talk/services/chat_visibility.dart';
 import 'package:bat_talk/main.dart' show debugOpenNotification, navigatorKey;
 import 'package:bat_talk/platform/desktop_caps.dart';
@@ -2972,6 +2973,68 @@ void main() {
     expect(find.byType(BottomSheet), findsNothing);
     await close(tester);
   });
+
+  for (final isGroup in [false, true]) {
+    testWidgets('桌面${isGroup ? '群聊' : '私聊'}改成 ⌘+Return 发送：Return 换行，组字中都不发，改回来立即生效',
+        (tester) async {
+      final box = Hive.box(AppConfig.settingsBox);
+      addTearDown(() async {
+        if (box.isOpen) await box.delete(DesktopPref.commandReturn.key);
+      });
+      await showDesktop(tester);
+      if (isGroup) {
+        await openGroup(tester);
+      } else {
+        await tester.tap(inList('U$_bob'));
+        await settle(tester);
+      }
+      final field = isGroup ? groupInput : composer;
+      TextEditingController controller() =>
+          tester.widget<TextField>(field).controller!;
+      int sent() => isGroup ? groups.requests.length : messages.requests.length;
+      const command = LogicalKeyboardKey.metaLeft;
+      const enter = LogicalKeyboardKey.enter;
+      await tester.enterText(field, '你好');
+      await press(tester, command, enter);
+      expect((sent(), controller().text), (0, '你好'), reason: '默认不管 ⌘+Return');
+
+      // 输入框已经开着，改了马上生效
+      await box.put(DesktopPref.commandReturn.key, true);
+      await tester.sendKeyEvent(enter);
+      await settle(tester);
+      expect((sent(), controller().text), (0, '你好\n'));
+      await press(tester, LogicalKeyboardKey.shiftLeft, enter);
+      expect((sent(), controller().text), (0, '你好\n\n'));
+
+      controller().value = const TextEditingValue(
+        text: 'nihao',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      );
+      await tester.sendKeyEvent(enter);
+      await press(tester, command, enter);
+      expect((sent(), controller().text), (0, 'nihao'), reason: '留给输入法');
+
+      controller().value = const TextEditingValue(
+          text: '你好', selection: TextSelection.collapsed(offset: 2));
+      await press(tester, command, enter);
+      await settle(tester);
+      expect((sent(), controller().text), (1, ''));
+      (isGroup ? groups.requests.single.done : messages.requests.single.done)
+          .complete(1);
+      await settle(tester);
+
+      await box.put(DesktopPref.commandReturn.key, false);
+      await tester.enterText(field, '再见');
+      await tester.sendKeyEvent(enter);
+      await settle(tester);
+      expect((sent(), controller().text), (2, ''));
+      (isGroup ? groups.requests.last.done : messages.requests.last.done)
+          .complete(2);
+      await settle(tester);
+      await close(tester);
+    });
+  }
 
   testWidgets('桌面群聊输入：组字中回车不发，回车发送，Shift+回车换行；没有拍照入口', (tester) async {
     await showDesktop(tester);

@@ -6,7 +6,9 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
+import '../platform/desktop_caps.dart';
 import '../utils/debug_log_buffer.dart';
+import 'desktop_prefs.dart';
 import 'ringtone_service.dart';
 
 /// 消息音效：收到新消息时的短提示音（发送时不响）
@@ -22,6 +24,7 @@ class MessageSoundService {
 
   /// 收到新消息时播放。来电响铃时不播：会改掉 iOS 响铃用的音频类别
   void playReceiveSound() {
+    if (DesktopCaps.isDesktop && !DesktopPref.sound.isOn) return;
     _playTone(
       freq: 660,
       durationSeconds: 0.1,

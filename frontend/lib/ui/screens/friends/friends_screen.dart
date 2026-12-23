@@ -20,7 +20,6 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/settings/settings_info.dart' show menuAnchor;
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/tg/tg_widgets.dart';
@@ -531,7 +530,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   }
 
   /// 好友的操作：安全码 / 删除 / 屏蔽（复用 _handleFriendAction）。
-  /// 长按、「更多」按钮和桌面右键共用，[anchor] 是桌面上菜单弹出的位置（全局坐标）。
+  /// 手机的长按和「…」、桌面的右键和长按共用，[anchor] 是桌面上点击的位置（全局坐标）。
   void _showFriendMenu(Friend friend, AppText text, {Offset? anchor}) {
     showAdaptiveSheet(
       context: context,
@@ -584,25 +583,24 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       onLongPress: DesktopLayout.enabled
           ? null
           : () => _showFriendMenu(friend, text),
-      // 图标贴着右边线，可点范围向外多出一点
-      trailing: Transform.translate(
-        offset: const Offset(8, 0),
-        child: Builder(
-          builder: (button) => IconButton(
-            icon: const Icon(Icons.more_horiz, size: 20),
-            color: desktopRowForeground(button) ?? TgColors.of(button).mark,
-            style: IconButton.styleFrom(
-              padding: EdgeInsets.zero,
-              fixedSize: const Size.square(36),
-              minimumSize: const Size.square(36),
-              visualDensity: VisualDensity.standard,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      // 电脑上用右键。图标贴着右边线，可点范围向外多出一点
+      trailing: DesktopLayout.enabled
+          ? null
+          : Transform.translate(
+              offset: const Offset(8, 0),
+              child: IconButton(
+                icon: const Icon(Icons.more_horiz, size: 20),
+                color: TgColors.of(context).mark,
+                style: IconButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  fixedSize: const Size.square(36),
+                  minimumSize: const Size.square(36),
+                  visualDensity: VisualDensity.standard,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => _showFriendMenu(friend, text),
+              ),
             ),
-            onPressed: () =>
-                _showFriendMenu(friend, text, anchor: menuAnchor(button)),
-          ),
-        ),
-      ),
     );
   }
 

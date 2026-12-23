@@ -271,8 +271,9 @@ void main() {
     await tester.tap(button('收起'));
     await settle(tester);
     expect(panel, findsNothing);
-    expect(tester.getRect(bar), const Rect.fromLTRB(324, 0, 1100, 48));
-    expect(tester.getRect(find.text('聊天 1')).top, 48);
+    expect(tester.getRect(bar), const Rect.fromLTRB(336, 8, 1088, 56),
+        reason: '和聊天顶栏的胶囊左右对齐，不贴着边');
+    expect(tester.getRect(find.text('聊天 1')).top, 56);
     await tester.enterText(composer(1), '边打电话边聊');
     expect(find.text('边打电话边聊'), findsOneWidget);
 
@@ -330,7 +331,7 @@ void main() {
     expect(bar, findsOneWidget);
     resize(tester, 1100);
     await settle(tester);
-    expect(tester.getRect(bar).left, 324);
+    expect(tester.getRect(bar).left, 336);
     expect(tester.getRect(find.text('标签 chats')).top, 8,
         reason: '中栏是悬浮卡片');
     // 展开着变窄，再变宽

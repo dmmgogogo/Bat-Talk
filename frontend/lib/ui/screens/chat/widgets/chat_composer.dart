@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../platform/desktop_caps.dart';
+import '../../../../services/desktop_prefs.dart';
 import '../../../desktop/chat_drop_region.dart';
 import '../../../desktop/desktop_nav.dart';
 import '../../../theme/tg_chat_metrics.dart';
@@ -129,7 +130,7 @@ class ChatComposerStyle {
 
   /// 胶囊输入框：外层负责底色和投影，TextField 自身去掉主题里的填充和描边。
   ///
-  /// 桌面：回车发送，Shift+回车换行，Esc 先收表情面板再关会话，⌘V 有文件或图片时
+  /// 桌面：回车发送，Shift+回车换行（可在「通用」里改成 ⌘+回车发送、回车换行），Esc 先收表情面板再关会话，⌘V 有文件或图片时
   /// 走发送确认，标题写明发给 [recipient]，确认的交给 [onFiles]（不传就只粘贴文字）。
   static Widget inputPill({
     required ThemeData theme,
@@ -244,15 +245,26 @@ class _DesktopComposerKeysState extends State<_DesktopComposerKeys> {
       return KeyEventResult.ignored;
     }
     final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    final isReturn = key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    // 每次按键现读，改了设置后已经打开的输入框也跟着变
+    final commandReturn = isReturn && DesktopPref.commandReturn.isOn;
+    if (commandReturn &&
+        keyboard.isMetaPressed &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isShiftPressed) {
+      if (event is KeyDownEvent) widget.onSubmitted();
+      return KeyEventResult.handled;
+    }
     if (keyboard.isMetaPressed ||
         keyboard.isControlPressed ||
         keyboard.isAltPressed) {
       return KeyEventResult.ignored;
     }
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      if (keyboard.isShiftPressed) {
+    if (isReturn) {
+      if (commandReturn || keyboard.isShiftPressed) {
         _insertNewline();
       } else if (event is KeyDownEvent) {
         widget.onSubmitted();
