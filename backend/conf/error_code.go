@@ -68,6 +68,11 @@ const (
 	PASSWORD_WEAK      int64 = 2703 // 密码强度不足
 	PASSWORD_REQUIRED  int64 = 2704 // 未提供密码
 	PASSWORD_CHANGED   int64 = 2705 // 密码刚被别处修改，本次没有写入
+
+	// 管理后台带来的账号状态，与客户端的约定见 docs/admin-console.md
+	MUST_CHANGE_PASSWORD  int64 = 2711 // 当前是一次性密码，要先修改；HTTP 状态是 403
+	TEMP_PASSWORD_EXPIRED int64 = 2712 // 一次性密码已过期
+	ACCOUNT_BANNED        int64 = 2713 // 账号已被封禁
 )
 
 // NonLoginPathsBackend 无需登录的后端路径

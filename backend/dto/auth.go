@@ -80,8 +80,10 @@ type LoginResp struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int64  `json:"expires_in"`   // 秒
 	HasPassword  bool   `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应弹出设置密码页
-	DeviceID     string `json:"device_id"`    // token 里的设备号，旧版客户端为 default-device
-	AuthState    string `json:"auth_state"`   // full 或 pending
+	// MustChangePassword 当前是一次性密码，修改之前其他接口返回 2711
+	MustChangePassword bool   `json:"must_change_password"`
+	DeviceID           string `json:"device_id"`  // token 里的设备号，旧版客户端为 default-device
+	AuthState          string `json:"auth_state"` // full 或 pending
 }
 
 // ============= 刷新 Token =============
@@ -153,7 +155,8 @@ type UserProfileResp struct {
 	SupportTotalAmount  float64 `json:"support_total_amount"`
 	SupportLevel        int     `json:"support_level"`
 	NotificationPreview bool    `json:"notification_preview"`
-	HasPassword         bool    `json:"has_password"` // 账号是否已设置登录密码，false 时客户端应引导用户设置
+	HasPassword         bool    `json:"has_password"`         // 账号是否已设置登录密码，false 时客户端应引导用户设置
+	MustChangePassword  bool    `json:"must_change_password"` // 当前是一次性密码，要先修改
 }
 
 // UpdateProfileReq 更新个人资料请求
