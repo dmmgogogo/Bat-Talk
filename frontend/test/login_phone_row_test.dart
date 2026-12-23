@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
+import 'package:bat_talk/ui/screens/profile/language_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -46,6 +47,12 @@ void main() {
       for (final name in ['English', '简体中文', '日本語']) {
         expect(find.text(name), findsOneWidget, reason: '$language');
       }
+      // 勾只在当前语言那一行，菜单整个在圆钮下面
+      final check = tester.getCenter(find.byIcon(Icons.check_rounded));
+      final current = tester.getCenter(find.text(languageNativeName(language)));
+      expect(check.dy, closeTo(current.dy, 1), reason: '$language');
+      expect(tester.getTopLeft(find.text('English')).dy,
+          greaterThan(tester.getBottomLeft(find.byIcon(Icons.language)).dy));
       await tester.tapAt(Offset.zero);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

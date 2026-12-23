@@ -11,7 +11,9 @@ import '../../../providers/auth_provider.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_metrics.dart';
 import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/tg/tg_widgets.dart';
 import '../profile/language_screen.dart' show languageNativeName;
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -776,11 +778,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
-  /// 登录页右上角的语言切换
+  /// 登录页右上角的语言切换：圆钮下面弹出圆角菜单，当前语言打勾。
   Widget _buildLanguageMenu(AppText text) {
+    final colors = TgColors.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final current = ref.watch(appLanguageProvider);
     return PopupMenuButton<AppLanguage>(
-      icon: const Icon(Icons.language),
       tooltip: text.t('language'),
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 8),
+      color: colors.card,
+      surfaceTintColor: Colors.transparent,
+      elevation: 16,
+      shadowColor: Colors.black.withValues(alpha: 0.35),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Tg.cardRadius),
+        side: BorderSide(color: colors.glassBorder, width: Tg.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      constraints: const BoxConstraints(minWidth: 200),
+      menuPadding: const EdgeInsets.symmetric(vertical: 6),
       onSelected: (lang) =>
           ref.read(appLanguageProvider.notifier).setLanguage(lang),
       // 用各语言自己的名称：看不懂当前语言的人也要能找到自己的
@@ -788,9 +805,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         for (final language in AppLanguage.values)
           PopupMenuItem(
             value: language,
-            child: Text(languageNativeName(language)),
+            height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Semantics(
+              selected: language == current,
+              child: Row(children: [
+                SizedBox(
+                  width: 32,
+                  child: language == current
+                      ? Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Icon(Icons.check_rounded,
+                              size: 22, color: cs.primary),
+                        )
+                      : null,
+                ),
+                Flexible(
+                  child: Text(languageNativeName(language),
+                      style: TextStyle(
+                          fontSize: 17,
+                          letterSpacing: 0,
+                          fontWeight: FontWeight.w400,
+                          color: cs.onSurface)),
+                ),
+              ]),
+            ),
           ),
       ],
+      // 点击由外层处理，这里只要圆钮的样子
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: TgButton(
+              icon: Icons.language, size: Tg.buttonSize, onPressed: () {}),
+        ),
+      ),
     );
   }
 
