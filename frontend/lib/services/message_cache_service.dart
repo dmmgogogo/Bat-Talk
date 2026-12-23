@@ -94,45 +94,6 @@ class MessageCacheService {
   /// 群聊 box name
   String _groupBox(int groupId) => 'group_msg_$_prefix$groupId';
 
-  static const String _legacyRemovedKey = 'legacy_message_cache_removed';
-  static final RegExp _legacyFile =
-      RegExp(r'^((?:chat|group)_msg_)(\d+)\.(hive|hivec|lock)$');
-
-  /// 处理旧版不分账号的缓存文件，只做一次；没做完的下次启动再做。不抛异常。
-  /// 要在使用缓存之前做完。
-  ///
-  /// 还登录着的升级上来的账号（[account]）：改名归到它名下。身份在别处重置过、停在换机询问页的，
-  /// 换证后从服务器拉不到历史，本机这份是唯一能看的；正常的同步一次就整体换成服务器的。
-  /// 没有登录着的就删掉，不知道该归谁。
-  static Future<void> adoptLegacyBoxes({String? account}) async {
-    if (kIsWeb) return;
-    try {
-      final settings = Hive.box(AppConfig.settingsBox);
-      final path = settings.path;
-      if (path == null || settings.get(_legacyRemovedKey) == true) return;
-      var failed = false;
-      await for (final file in File(path).parent.list()) {
-        final match = _legacyFile.firstMatch(file.uri.pathSegments.last);
-        if (file is! File || match == null) continue;
-        try {
-          final target = File(
-              '${file.parent.path}/${match[1]}$account${match[2]}.${match[3]}');
-          if (account == null || match[3] == 'lock' || await target.exists()) {
-            await file.delete();
-          } else {
-            await file.rename(target.path);
-          }
-        } catch (e) {
-          failed = true;
-          debugPrint('处理旧消息缓存失败: $e');
-        }
-      }
-      if (!failed) await settings.put(_legacyRemovedKey, true);
-    } catch (e) {
-      debugPrint('处理旧消息缓存失败: $e');
-    }
-  }
-
   /// 删掉 [account] 的全部消息缓存。有删不掉的，删完其余的再抛异常。
   /// 游标要先清，见 LocalContentCleaner。
   /// [stopped] 返回 true 时停下。

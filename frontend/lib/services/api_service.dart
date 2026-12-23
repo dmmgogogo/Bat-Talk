@@ -69,6 +69,26 @@ class ApiService {
   /// 账号已被封禁。
   static const int codeAccountBanned = 2713;
 
+  /// 登录失效的具体原因：账号在另一台设备上首次登记了身份公钥、封禁后又解封、管理员重置了密码。
+  static const int _codeSessionSuperseded = 2207;
+  static const int _codeRevokedByBan = 2714;
+  static const int _codeRevokedByReset = 2715;
+
+  static const Map<int, String> _endNotices = {
+    _codeSessionSuperseded: 'session_superseded_notice',
+    _codeRevokedByBan: 'ban_lifted_notice',
+    _codeRevokedByReset: 'password_reset_notice',
+  };
+
+  /// 账号没有登录密码。
+  static const int _codePasswordNotSet = 2701;
+
+  /// 登录失效且有上面的原因时调用，由 AuthService 设置：打开登录页并提示，参数是文案的键。
+  static void Function(String notice)? onSessionEnded;
+
+  /// 续期被拒时服务器给的原因，记着是哪个 refresh token。之后换过登录态就不再相符。
+  (String, Object?)? _endedBy;
+
   /// 当前登录态收到 2711 时调用，由 AuthService 设置，用来打开修改密码页。
   static void Function()? onMustChangePassword;
 
@@ -176,6 +196,12 @@ class ApiService {
         if (response.data is Map) {
           final data = response.data as Map;
           final code = data['code'];
+          // 登录着却说没有密码：设密码的页面靠这个缓存决定要不要填旧密码
+          if (code == _codePasswordNotSet &&
+              response.requestOptions.headers['Authorization'] ==
+                  'Bearer ${AuthSession.token}') {
+            unawaited(Hive.box(AppConfig.userBox).put('has_password', false));
+          }
           if (code == _codeMustChangePassword || code == codeAccountBanned) {
             _handleAccountBlocked(response.requestOptions, code).then(
               (retryResp) => retryResp != null
@@ -300,6 +326,9 @@ class ApiService {
       2201, // TOKEN_INVALID (Token 无效)
       2202, // TOKEN_EXPIRED (Token 已过期)
       2203, // TOKEN_PARSE_ERROR (Token 解析失败)
+      _codeSessionSuperseded,
+      _codeRevokedByBan,
+      _codeRevokedByReset,
     ];
 
     return autoLogoutCodes.contains(code);
@@ -426,6 +455,7 @@ class ApiService {
   static bool _isGateRequest(String path) =>
       path.startsWith('/keys/status') ||
       path == '/keys/identity' ||
+      path == '/auth/profile' ||
       path.startsWith('/auth/activate') ||
       _isPairing(Uri(path: path));
 
@@ -539,6 +569,7 @@ class ApiService {
           _removedRefreshToken = refreshToken;
           return _RefreshResult.rejected;
         }
+        _endedBy = (refreshToken, _codeOf(resp.data));
         return _endsSession(_codeOf(resp.data))
             ? _RefreshResult.rejected
             : _RefreshResult.unavailable;
@@ -635,7 +666,12 @@ class ApiService {
 
     // 只清除登录态和可读内容
     final userId = AuthSession.userId;
-    final keepContent = _keepContentOnInvalidToken();
+    final reason =
+        _endedBy?.$1 == AuthSession.refreshToken ? _endedBy?.$2 : null;
+    // 解封后、重新登录后都还是同一个人在用，不是有人要这台退出。管理员重置密码的照旧清
+    final keepContent = _keepContentOnInvalidToken() ||
+        reason == _codeSessionSuperseded ||
+        reason == _codeRevokedByBan;
     AuthSession.clear();
     if (userId != null) {
       SignalProtocolService().endSession(userId);
@@ -645,6 +681,13 @@ class ApiService {
       } else {
         unawaited(LocalContentCleaner.wipe(account));
       }
+    }
+
+    final notice = _endNotices[reason];
+    final onEnded = onSessionEnded;
+    if (notice != null && onEnded != null) {
+      onEnded(notice);
+      return;
     }
 
     // 导航到登录页（移除所有路由栈）

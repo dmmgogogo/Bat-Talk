@@ -23,6 +23,7 @@ import 'device_identity.dart';
 import 'device_service.dart';
 import 'key_migration/identity_key_gate.dart';
 import 'key_service.dart';
+import 'legacy_message_cache.dart';
 import 'local_content_cleaner.dart';
 import 'message_cache_service.dart';
 import 'push_token_service.dart';
@@ -76,6 +77,7 @@ class AuthService {
     _pushTokenService.voipTokenChanges.listen((_) => _syncCallAlert());
     ApiService.onMustChangePassword = _onMustChangePassword;
     ApiService.onAccountBanned = _onAccountBanned;
+    ApiService.onSessionEnded = _openLogin;
   }
 
   /// 服务器要求先改密码（管理员刚生成了临时密码）：换到强制修改密码页，只弹一次。
@@ -675,6 +677,7 @@ class AuthService {
     // 上一次的清理做完（或中止）之后才能建新缓存
     await LocalContentCleaner.beginSession(
         MessageCacheService.accountPrefix(userId));
+    await LegacyMessageCache.claim(userId);
     await _signalService.initialize(
       userId: userId,
       deviceId: AppConfig.defaultDeviceId,

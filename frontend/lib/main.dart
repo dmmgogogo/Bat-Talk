@@ -21,8 +21,8 @@ import 'ui/screens/groups/group_chat_screen.dart';
 import 'config/app_config.dart';
 import 'platform/desktop_caps.dart';
 import 'providers/friend_provider.dart';
+import 'services/legacy_message_cache.dart';
 import 'services/local_content_cleaner.dart';
-import 'services/message_cache_service.dart';
 import 'services/signal_protocol_service.dart';
 import 'services/key_migration/identity_key_gate.dart';
 import 'services/websocket_service.dart';
@@ -362,11 +362,9 @@ Future<void> _startApp() async {
     initializeDateFormatting('ja_JP', null),
   ]);
 
-  final upgraded = AuthSession.isLegacyDevice ? AuthSession.userId : null;
-  await MessageCacheService.adoptLegacyBoxes(
-      account: upgraded == null
-          ? null
-          : MessageCacheService.accountPrefix(upgraded));
+  if (AuthSession.userId case final userId?) {
+    await LegacyMessageCache.claim(userId);
+  }
   await LocalContentCleaner.resume();
 
   DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');

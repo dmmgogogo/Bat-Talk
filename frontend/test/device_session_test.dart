@@ -900,6 +900,50 @@ void main() {
       expect(await cache.getChatMessages(5), hasLength(1));
     });
 
+    test('失效有具体原因：首次登记公钥、解封的保留本机记录，管理员重置的照旧清；都回登录页说明', () async {
+      final original = ApiService.onSessionEnded;
+      addTearDown(() => ApiService.onSessionEnded = original);
+      final notices = <String>[];
+      ApiService.onSessionEnded = notices.add;
+      for (final (code, notice, kept) in [
+        (2207, 'session_superseded_notice', true),
+        (2714, 'ban_lifted_notice', true),
+        (2715, 'password_reset_notice', false),
+      ]) {
+        await cache.saveChatMessages(5, [
+          {'id': 1}
+        ]);
+        await newLogin();
+        final fingerprint = signal.localIdentityFingerprint();
+        refreshReply = () => {'code': code, 'msg': 'x'};
+        final inner = respond;
+        respond = (r) =>
+            r.path == '/coded' ? {'code': code, 'msg': 'x'} : inner(r);
+        await ApiService().get('/coded');
+        respond = inner;
+        expect(AuthSession.token, '', reason: '$code');
+        expect(notices.removeLast(), notice);
+        await LocalContentCleaner.idle;
+        cache = MessageCacheService(account: 'prod_u42_');
+        expect(await cache.getChatMessages(5), hasLength(kept ? 1 : 0),
+            reason: '$code');
+        await signal.initialize(
+            userId: 42, deviceId: AppConfig.defaultDeviceId);
+        expect(signal.localIdentityFingerprint(), fingerprint);
+      }
+    });
+
+    test('登录着却收到「没有密码」：记下来，之后设密码不要求填旧密码', () async {
+      await newLogin();
+      await user.put('has_password', true);
+      final inner = respond;
+      respond = (r) => r.path == '/keys/identity'
+          ? {'code': 2701, 'msg': 'x'}
+          : inner(r);
+      await ApiService().post('/keys/identity', data: {});
+      expect(auth.hasPassword(), isFalse);
+    });
+
     test('会清本机记录的只有这几处', () {
       final callers = <String>[];
       for (final f in Directory('lib').listSync(recursive: true)) {

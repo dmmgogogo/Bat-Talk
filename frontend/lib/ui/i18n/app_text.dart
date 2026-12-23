@@ -37,6 +37,12 @@ class AppText {
         'This account has been banned',
     'account_banned_notice':
         'This account has been banned. You have been signed out.',
+    'session_superseded_notice':
+        'Encryption was set up on another device. Please sign in again. Chats on this phone are kept.',
+    'ban_lifted_notice':
+        'Your account has been restored. Please sign in again.',
+    'password_reset_notice':
+        'Your password was reset by the administrator. Please sign in with the temporary password.',
     'set_password_forced_heading': 'Set a password first',
     'set_password_rules':
         "8-64 characters. Not all digits, and it can't contain your phone number.",
@@ -1037,6 +1043,12 @@ class AppText {
         'このアカウントは停止されています',
     'account_banned_notice':
         'このアカウントは停止されたため、ログアウトしました',
+    'session_superseded_notice':
+        '別の端末で暗号化が設定されました。もう一度ログインしてください。この端末の履歴は残っています',
+    'ban_lifted_notice':
+        'アカウントの停止が解除されました。もう一度ログインしてください',
+    'password_reset_notice':
+        'パスワードが管理者によりリセットされました。仮パスワードでログインしてください',
     'set_password_forced_heading': '先にパスワードを設定してください',
     'set_password_rules':
         '8〜64文字。数字のみ、または電話番号を含むものは使えません。',
@@ -1935,6 +1947,12 @@ class AppText {
         '账号已被封禁',
     'account_banned_notice':
         '账号已被封禁，已退出登录',
+    'session_superseded_notice':
+        '账号已在另一台设备上启用加密，请重新登录。这台设备上的聊天记录还在',
+    'ban_lifted_notice':
+        '账号已解封，请重新登录',
+    'password_reset_notice':
+        '密码已被管理员重置，请用临时密码登录',
     'set_password_forced_heading': '先设置登录密码',
     'set_password_rules': '8-64 位，不能是纯数字，也不能包含手机号。',
     'set_password_save': '保存密码',
