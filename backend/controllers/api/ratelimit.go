@@ -4,8 +4,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/beego/beego/v2/server/web"
 
 	"secure-chat/services/ratelimit"
 )
@@ -27,9 +30,13 @@ const (
 	// 同一来源不分号码合计。换个号码就是新的号码桶，而登录要跑 bcrypt（约 50ms CPU），
 	// 没有这一层就是个未鉴权的 CPU 放大器。每秒 1 次，高于共用出口下正常用户的登录频次。
 	authIPMaxPerMin = 60
-	// 没有密码的老账号，同一来源每小时最多放行登录 5 次、首次设密码 5 次，两者分开计数。
-	// 这两步都不需要凭据，只能靠限流拖慢批量夺号。同一出口超过 5 个这样的老用户时要等下一小时。
+	// 显式关掉 reject_login_without_password 时：没有密码的老账号，同一来源每小时最多放行登录 5 次、
+	// 首次设密码 5 次，两者分开计数。这时两步都不需要凭据，只能靠限流拖慢批量夺号。
 	passwordlessIPMaxPerHour = 5
+	// 默认（拒绝无密码登录）时的首次设密码：必须持有有效登录，按账号限；来源只留一个宽松的总上限，
+	// 老账号大多没有密码，会在同一出口集中升级。
+	firstPasswordUserMaxPerHour = 5
+	firstPasswordIPMaxPerHour   = 100
 	// 注册：按 IP 限流，与登录分开计数，批量注册不会占掉同一出口的登录次数。
 	// 登录和注册不再要求口算题，防批量注册只靠这里：换个手机号就是新的手机号桶，拦不住。
 	// 每次提交都计数，包括用户名重复这类失败的。它也是探测「手机号是否已注册」的唯一上限，所以取得较低；
@@ -53,6 +60,8 @@ var (
 	registerIPLimiter        = ratelimit.New(registerIPMaxPerHour, time.Hour)
 	passwordlessLoginLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
 	firstPasswordLimiter     = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
+	firstPasswordUserLimiter = ratelimit.New(firstPasswordUserMaxPerHour, time.Hour)
+	firstPasswordIPLimiter   = ratelimit.New(firstPasswordIPMaxPerHour, time.Hour)
 	mathChallengeLimiter     = ratelimit.New(mathChallengePhoneMaxPerMin, rateLimitWindow)
 	prekeyBundleLimiter      = ratelimit.New(prekeyBundleUserMaxPerMin, rateLimitWindow)
 )
@@ -62,6 +71,19 @@ var (
 // ⚠️ 登录要在查用户之前调用：只对存在的用户限流，限流本身就成了枚举手机号的途径。
 func allowAuthAttempt(phone, ip string) bool {
 	return authIPLimiter.Allow("auth:ip:"+ip) && allowAuthByPhone(phone, ip)
+}
+
+// rejectPasswordlessLogin 读配置 reject_login_without_password，默认 true
+func rejectPasswordlessLogin() bool {
+	return web.AppConfig.DefaultBool("reject_login_without_password", true)
+}
+
+// allowFirstPassword 首次设密码的限流。先判断账号：单个账号被拒后继续发，不会占掉同一出口别人的次数。
+func allowFirstPassword(userID int64, ip string) bool {
+	if !rejectPasswordlessLogin() {
+		return firstPasswordLimiter.Allow(ip)
+	}
+	return firstPasswordUserLimiter.Allow(strconv.FormatInt(userID, 10)) && firstPasswordIPLimiter.Allow(ip)
 }
 
 // allowRegister 注册的限流，来源另用一个桶，号码的桶与登录共用。

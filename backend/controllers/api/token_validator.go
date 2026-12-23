@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 
 	"secure-chat/models/auth"
 	"secure-chat/utils"
@@ -21,6 +23,8 @@ var (
 	ErrTokenVersionMismatch = errors.New("token 已失效（密码已修改）")
 	// ErrDeviceSessionInvalid 设备行不存在，或 session_version 已变（这台设备被移除）
 	ErrDeviceSessionInvalid = errors.New("token 已失效（设备已下线）")
+	// ErrLegacyTokenExpired 过了 legacy_token_until，default-device 的 token 全部作废
+	ErrLegacyTokenExpired = errors.New("旧版 token 已过截止日")
 	// ErrDeviceIDRequired require_device_id 打开后，设备号为 default-device 的 token 被拒绝。
 	// 与上面几个不同，对外要返回 CLIENT_UPGRADE_REQUIRED
 	ErrDeviceIDRequired = errors.New("客户端版本过低（未上报设备号）")
@@ -91,9 +95,12 @@ func isBannedTokenError(err error, tokenString string) bool {
 }
 
 // validateDeviceSession 校验设备会话：设备行必须存在，且 dv 等于行里的 session_version。
-// default-device 的 token（旧版客户端）没有自己的设备行，不检查。
+// default-device 的 token（旧版客户端）没有自己的设备行，只看截止日。
 func validateDeviceSession(claims *utils.Claims) error {
 	if claims.IsLegacyDevice() {
+		if legacyTokenExpired(time.Now()) {
+			return fmt.Errorf("%w: userID=%d", ErrLegacyTokenExpired, claims.UserID)
+		}
 		return nil
 	}
 	current, err := getDeviceSessionVersion(claims.UserID, claims.DeviceID)
@@ -112,15 +119,30 @@ func validateDeviceSession(claims *utils.Claims) error {
 }
 
 // deviceIDOptionalPaths require_device_id 打开后，default-device 的 token 仍能调用的接口：
-// 换成带设备号的 token，以及登出。
+// 换成带设备号的 token，以及登出。续期接口不走 Prepare，也不拦，见 AuthController.RefreshToken。
 var deviceIDOptionalPaths = []string{
 	"/api/v1/auth/device-session",
 	"/api/v1/auth/logout",
 }
 
-// requireDeviceID 读配置 require_device_id，默认 false
+// legacyTokenExpired 是否已过 legacy_token_until（YYYY-MM-DD，当天仍有效，按服务器时区）。
+// 留空不设截止日；写错了也当作没设，并记错误日志，不能因为一个错字把所有人踢下线。
+func legacyTokenExpired(now time.Time) bool {
+	until := strings.TrimSpace(web.AppConfig.DefaultString("legacy_token_until", ""))
+	if until == "" {
+		return false
+	}
+	day, err := time.ParseInLocation(time.DateOnly, until, now.Location())
+	if err != nil {
+		logs.Error("[TokenValidator] legacy_token_until 格式不对，要写成 YYYY-MM-DD，本项没有生效")
+		return false
+	}
+	return !now.Before(day.AddDate(0, 0, 1))
+}
+
+// requireDeviceID 读配置 require_device_id，默认 true
 func requireDeviceID() bool {
-	return web.AppConfig.DefaultBool("require_device_id", false)
+	return web.AppConfig.DefaultBool("require_device_id", true)
 }
 
 // CheckDeviceIDRequired 开关 require_device_id 打开时，拒绝 default-device 的 token（返回 ErrDeviceIDRequired）。

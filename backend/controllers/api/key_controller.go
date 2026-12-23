@@ -87,7 +87,7 @@ func (c *KeyController) UploadIdentityKey() {
 		ExpectedFingerprint:  req.ExpectedFingerprint,
 		ResetIdentity:        req.ResetIdentity,
 		VerifiedPasswordHash: verifiedPasswordHash,
-		RejectOverwrite:      web.AppConfig.DefaultBool("reject_identity_overwrite", false),
+		RejectOverwrite:      web.AppConfig.DefaultBool("reject_identity_overwrite", true),
 	})
 	if err != nil {
 		switch {

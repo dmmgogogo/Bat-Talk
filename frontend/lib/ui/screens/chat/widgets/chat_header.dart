@@ -14,6 +14,7 @@ class ChatHeader extends StatelessWidget {
     super.key,
     required this.target,
     required this.title,
+    required this.security,
     this.subtitle,
     this.subtitleColor,
     required this.avatar,
@@ -26,6 +27,9 @@ class ChatHeader extends StatelessWidget {
   /// 当前会话，它的未读不算进返回胶囊。
   final DetailTarget target;
   final String title;
+
+  /// 名字右边的加密状态图标，名字太长时只省略名字。
+  final Widget security;
   final String? subtitle;
   final Color? subtitleColor;
 
@@ -58,16 +62,25 @@ class ChatHeader extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textScaler: TextScaler.noScaling,
-                      style: TextStyle(
-                          fontSize: Tg.titleSize,
-                          height: 1.2,
-                          fontWeight: FontWeight.w600,
-                          color: cs.onSurface),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textScaler: TextScaler.noScaling,
+                            style: TextStyle(
+                                fontSize: Tg.titleSize,
+                                height: 1.2,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurface),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        security,
+                      ],
                     ),
                     if (subtitle != null)
                       Text(

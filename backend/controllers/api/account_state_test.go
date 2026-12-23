@@ -25,6 +25,7 @@ func noAudit(orm.TxOrmer, *auth.User) error { return nil }
 func setupAccountStateTest(t *testing.T) (orm.Ormer, http.Handler) {
 	t.Helper()
 	o, h := setupSessionTest(t)
+	allowLegacyDevice(t) // 用例里有不带设备号的登录
 	r := h.(*web.ControllerRegister)
 	r.Add("/api/v1/auth/profile", &AuthController{}, web.WithRouterMethods(&AuthController{}, "get:GetProfile;put:UpdateProfile"))
 	r.Add("/api/v1/devices/list", &DeviceController{}, web.WithRouterMethods(&DeviceController{}, "get:GetUserDevices"))

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/beego/beego/v2/server/web"
@@ -14,6 +15,10 @@ import (
 	ws "secure-chat/services/websocket"
 	"secure-chat/utils"
 )
+
+// legacyWSRejected 本次启动以来拒绝旧版长连接的次数（按次数，不按用户）。没重启的旧版会反复重连，
+// 只能从日志看出还剩多少。
+var legacyWSRejected atomic.Int64
 
 // WebSocketController WebSocket 控制器
 type WebSocketController struct {
@@ -81,7 +86,7 @@ func (c *WebSocketController) Connect() {
 		return
 	}
 	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
-		logs.Warn("[WebSocket] 拒绝未上报设备号的客户端: user=%d, error=%v", claims.UserID, err)
+		logs.Warn("[WebSocket] 拒绝未上报设备号的客户端: user=%d, 启动以来累计=%d 次, error=%v", claims.UserID, legacyWSRejected.Add(1), err)
 		c.writeHTTPError(http.StatusForbidden, "client upgrade required")
 		return
 	}

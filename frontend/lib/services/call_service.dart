@@ -159,7 +159,10 @@ class RefusedCall {
   final int fromUserId;
   final CallNotice notice;
 
-  const RefusedCall(this.fromUserId, this.notice);
+  /// 刚为这个人提示过，不用再提示；系统来电界面照样要收掉。
+  final bool repeated;
+
+  const RefusedCall(this.fromUserId, this.notice, {this.repeated = false});
 }
 
 /// 通话状态变化事件
@@ -1160,9 +1163,9 @@ class CallService {
     final now = DateTime.now();
     _refusalNoticedAt.removeWhere(
         (_, at) => now.difference(at) >= _refusalNoticeInterval);
-    if (_refusalNoticedAt.containsKey(_senderKey(from))) return;
-    _refusalNoticedAt[_senderKey(from)] = now;
-    _noticeController.add(RefusedCall(from, notice));
+    final repeated = _refusalNoticedAt.containsKey(_senderKey(from));
+    if (!repeated) _refusalNoticedAt[_senderKey(from)] = now;
+    _noticeController.add(RefusedCall(from, notice, repeated: repeated));
   }
 
   /// 自动回绝，用户手动拒接走 [rejectCall]。[reason] 见 [CallRejectReason]。

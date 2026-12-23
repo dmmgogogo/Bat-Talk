@@ -742,8 +742,14 @@ void main() {
     await settle(tester);
     expect(row('小红 加入了群组'), findsOneWidget);
 
-    final sealed = (await tester.runAsync(() => signal.encryptGroupMessage(
-        plaintext: '新消息', groupId: _gid, messageType: 1)))!;
+    final sealed = (await tester.runAsync(() => encryptGroupV3(
+        plaintext: '新消息',
+        groupKey: groupKey,
+        groupId: _gid,
+        senderId: _bob,
+        messageType: 1,
+        mid: newMessageId(),
+        keyVersion: 1)))!;
     server.groups[_gid]!.add(groupMsg(2, sealed));
     channel.incoming.add(jsonEncode({
       'type': WsMessageType.groupMessage,

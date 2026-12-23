@@ -32,7 +32,7 @@
 
 - 新错误码：`IDENTITY_KEY_CONFLICT`、`CLIENT_UPGRADE_REQUIRED`，三种语言文案都要有。冲突响应不返回当前公钥。
 - 重置在同一事务里完成：归档旧公钥、更新公钥、`token_version` 自增。**不删除 PreKey 和签名 PreKey**：客户端实际只用身份公钥，删掉会让别人在补传之前无法发消息。提交后再清 token 版本缓存、断开该用户的 WebSocket，返回新的 `token` 和 `refresh_token`。归档失败必须整体回滚。
-- 开关 `reject_identity_overwrite`，默认 `false`，放在 `app.example.conf` 的默认段，写明上线顺序。
+- 开关 `reject_identity_overwrite`，默认 `true`（2026-12-23 起），放在 `app.example.conf` 的默认段。
 - 取密钥包接口改为签名 PreKey 可以缺省，没有时照常返回身份公钥。
 - 旧版覆盖路径保持现有行为，不作废 token。
 
@@ -134,6 +134,8 @@
 
 **切换**
 
+> **2026-12-23 改为一次切换**：不再支持 1.9.0 及更早的客户端，1.10.0 起 `kSendV3`、`kSendEncryptedCall` 都是 `true`，没有「先能读、后发送」的过渡版本。上线步骤见 [`multi-device-implementation.md`](./multi-device-implementation.md) 8.4。下面第一、三条是原计划，仅留作背景；历史消息的解密规则不变。
+
 - 第一个版本能读 v3，仍发旧格式；编译期常量 `kSendV3 = false`，**同时控制私聊、群聊和群密钥包裹**。群密钥包裹提前改格式会把旧版成员永久锁在群外。
 - 存量旧格式包裹长期可读，但分发者的公钥必须已记录。
 - 最低版本覆盖第一个版本后，第二个版本改为 `true`。不由服务器控制。
@@ -142,7 +144,7 @@
 
 ## 1.5 通话信令
 
-- **分两个版本切换**：第一个版本能收密文信令，仍发明文、也接受明文，通话页标注「信令未加密」；第二个版本只发密文，拒绝明文。常量 `kSendEncryptedCall` 与 `kSendV3` 同步切换。**回应方式跟随 offer**：收到密文 offer 就回密文 answer 和 ICE，`kSendEncryptedCall` 只决定主动拨打时用哪种；同一通电话里不混用。下面「拒绝明文」的规则只对第二个版本生效。
+- **原计划分两个版本切换（2026-12-23 改为一次切换，1.10.0 就按「第二个版本」）**：第一个版本能收密文信令，仍发明文、也接受明文，通话页标注「信令未加密」；第二个版本只发密文，拒绝明文。常量 `kSendEncryptedCall` 与 `kSendV3` 同步切换。**回应方式跟随 offer**：收到密文 offer 就回密文 answer 和 ICE，`kSendEncryptedCall` 只决定主动拨打时用哪种；同一通电话里不混用。下面「拒绝明文」的规则只对第二个版本生效。
 - 加密 `call_offer`、`call_answer`、`call_ice`、`call_sas`。`ciphertext` 改为 Base64 的 `{"v":1,"iv","ct","ts","seq"}`。
 - 密钥：`HKDF-SHA256(会话密钥, info = "BT-CALL-v1" | from(8) | to(8))`。
 - 附加认证数据：`"BT-CALL-v1" | call_id | from(8) | to(8) | 信令类型 | seq(4) | ts(8)`。

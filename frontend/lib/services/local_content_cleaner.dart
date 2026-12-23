@@ -23,7 +23,8 @@ import 'local_store.dart';
 import 'message_cache_service.dart';
 import 'sync/sync_state_store.dart';
 
-/// 退出登录、设备被移除、token 失效时，删掉一个账号留在本机的可读内容。
+/// 退出登录、设备被移除、正式登录被服务器作废时，删掉一个账号留在本机的可读内容。
+/// 只是换证没成、旧 token 失效的不删，用 [leave]（见 ApiService._keepContentOnInvalidToken）。
 ///
 /// 删：消息缓存和它的同步游标、置顶消息、解密后的图片、语音、附件。
 /// 不删：身份密钥和群密钥、消息去重账本（规格要求永久保存）、「仅为我删除」和
@@ -100,6 +101,9 @@ class LocalContentCleaner {
     final run = _run;
     return _running = _running.then((_) => _wipe(account, () => run != _run));
   }
+
+  /// 退出但保留内容：同一账号重新登录后还在，别的账号读不到（按账号前缀分开存）。
+  static void leave(String account) => _leave(account);
 
   /// 退出时马上要做的：旧页面不能再写缓存，界面、通知里不留内容。
   static void _leave(String? account) {

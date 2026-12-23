@@ -7,7 +7,7 @@
 #       BASE_URL=http://127.0.0.1:18080/api/v1 bash backend/tests/test_multi_device.sh
 #       PYTHON=/path/to/python3 bash backend/tests/test_multi_device.sh
 #
-# 前提：后端已启动、已执行迁移 021 到 023、require_device_id 关闭。只在测试库上跑，会留下测试账号。
+# 前提：后端已启动、已执行迁移 021 到 023、app.conf 里显式写了 require_device_id = false（默认是 true）。只在测试库上跑，会留下测试账号。
 # 需要装有 websockets（13 以上）和 cryptography 的 python3。
 # 任一步失败都以非 0 退出。不打印 token 和密码。
 # ==========================================

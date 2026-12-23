@@ -66,9 +66,10 @@ class AuthService {
       if (msg.type == WsMessageType.deviceRemoved) _onDeviceRemoved();
     });
     // 放在连接之前而不是各个启动入口：冷启动、回前台、点来电推送都会直接去连
-    ws.beforeConnect = ensureDeviceSession;
+    ws.beforeConnect = _upgradeSession;
     ws.onUnauthorized = _onSocketUnauthorized;
     ApiService.onDeviceNotAuthorized = _returnToKeyGate;
+    ApiService.onLegacySessionRejected = _onLegacySessionRejected;
     ApiService.onDeviceRemoved = _onDeviceRemoved;
     _signalService.identityMismatchNotifier.addListener(_syncCallAlert);
     _pushTokenService.voipTokenChanges.listen((_) => _syncCallAlert());
@@ -148,7 +149,8 @@ class AuthService {
   /// 给升级前登录的 token（设备号是 default-device）换成带本机设备号的（规格 1.4）。
   /// 不需要换时立即返回；失败不抛异常，继续用旧 token。
   ///
-  /// 闸门放行之后才换：服务器会把这台设备记成已授权，而停在询问页的手机还没有钥。
+  /// 换来的一般是待授权的，不证明什么，所以不看本机有没有钥、指纹对不对，闸门比对之前就能换。
+  /// 转正由登录闸门走挑战；不在闸门里调用时用 [_upgradeSession]。
   Future<void> ensureDeviceSession() {
     final started = _deviceSession;
     if (started != null) return started;
@@ -163,14 +165,36 @@ class AuthService {
     });
   }
 
+  /// 不在登录闸门里时用：换证之后接着过闸门转正，过不了的由它打开对应页面。不抛异常。
+  Future<void> _upgradeSession() async {
+    if (!isLoggedIn() || !AuthSession.isLegacyDevice) return;
+    await ensureDeviceSession();
+    await _activateUpgraded();
+  }
+
+  /// 正在给换来的会话转正。同时来的请求等同一次，不重复过闸门。
+  Future<void>? _activating;
+
+  Future<void> _activateUpgraded() async {
+    if (!isLoggedIn() || AuthSession.isAuthorized) return;
+    await (_activating ??=
+        _returnToKeyGate().whenComplete(() => _activating = null));
+  }
+
+  /// 升级前的 token 被服务器拒绝。[inGate] 表示是登录闸门自己发的请求：只换证，
+  /// 转正由它接着做，在这里等闸门会互相等。
+  Future<void> _onLegacySessionRejected({required bool inGate}) async {
+    await ensureDeviceSession();
+    if (!inGate) await _activateUpgraded();
+  }
+
   bool get _needsDeviceSession =>
       isLoggedIn() &&
       !_loggingOut &&
       AuthSession.isLegacyDevice &&
       AuthSession.isAuthorized &&
       DeviceIdentity.deviceType != null &&
-      _signalService.currentUserId == getCurrentUserId() &&
-      _signalService.isIdentityKeyReady;
+      _signalService.currentUserId == getCurrentUserId();
 
   Future<void> _requestDeviceSession() async {
     if (!_needsDeviceSession) return;
@@ -923,8 +947,11 @@ class AuthService {
   Future<void> setPassword({
     String? oldPassword,
     required String newPassword,
-  }) =>
-      _changeTokens(() => _setPassword(oldPassword, newPassword));
+  }) async {
+    // 升级前的 token 不能改密码。要在排队之前换，见 ApiService._handleLegacySession
+    await _upgradeSession();
+    return _changeTokens(() => _setPassword(oldPassword, newPassword));
+  }
 
   Future<void> _setPassword(String? oldPassword, String newPassword) async {
     try {

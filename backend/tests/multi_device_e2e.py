@@ -120,6 +120,8 @@ async def math_answer(phone, scene):
 
 
 class Account:
+    priv = None
+
     async def create(self, label):
         self.phone = "139%08d" % random.randrange(10**8)
         self.password = "Md-" + secrets.token_hex(8)
@@ -131,9 +133,20 @@ class Account:
         return self
 
     async def device(self, device_id=None, type_="ios"):
-        """新设备号的正式 token。脚本没有走授权流程，用旧版 token 换（规格 9.1）"""
-        return await call("POST", "/auth/device-session", self.legacy["token"],
-                          {"device_id": device_id or secrets.token_hex(16), "device_type": type_, "device_name": "测试机"})
+        """新设备号的正式 token：用旧版 token 换（规格 9.1）。账号有公钥后换来的是待授权的，再走一次挑战"""
+        s = await call("POST", "/auth/device-session", self.legacy["token"],
+                       {"device_id": device_id or secrets.token_hex(16), "device_type": type_, "device_name": "测试机"})
+        check(s["auth_state"] == ("pending" if self.priv else "full"), "换证后的授权状态不对")
+        return await self.activate(s) if self.priv else s
+
+    async def activate(self, session, good=True, want=200):
+        ch = await call("POST", "/auth/activate/challenge", session["token"])
+        server_pub, rnd = base64.b64decode(ch["server_pub"]), base64.b64decode(ch["nonce"])
+        dh = self.priv.exchange(X25519PublicKey.from_public_bytes(server_pub))
+        prk = hmac.digest(bytes(32), dh, "sha256")
+        k = hmac.digest(prk, lp("BT-ACT-v1") + u64(self.id) + lp(session["device_id"]) + b"\x01", "sha256")
+        proof = hmac.digest(k, lp(ch["challenge_id"]) + server_pub + rnd + lp(self.fp), "sha256")
+        return await call("POST", "/auth/activate", session["token"], {"challenge_id": ch["challenge_id"], "proof": b64(proof if good else os.urandom(32))}, want)
 
     async def login(self, **extra):
         return await call("POST", "/auth/login", body=await math_answer(self.phone, "login") | {"password": self.password, **extra})
@@ -404,17 +417,8 @@ class Suite:
         await step("POST", "/cancel", n)
         await step("GET", "/peer", old, want=2307)
 
-        async def activate(good, want):
-            ch = await call("POST", "/auth/activate/challenge", n)
-            server_pub, rnd = base64.b64decode(ch["server_pub"]), base64.b64decode(ch["nonce"])
-            dh = self.a.priv.exchange(X25519PublicKey.from_public_bytes(server_pub))
-            prk = hmac.digest(bytes(32), dh, "sha256")
-            k = hmac.digest(prk, lp("BT-ACT-v1") + u64(self.a.id) + lp(new["device_id"]) + b"\x01", "sha256")
-            proof = hmac.digest(k, lp(ch["challenge_id"]) + server_pub + rnd + lp(self.a.fp), "sha256")
-            return await call("POST", "/auth/activate", n, {"challenge_id": ch["challenge_id"], "proof": b64(proof if good else os.urandom(32))}, want)
-
-        await activate(False, 2205)
-        full = await activate(True, 200)
+        await self.a.activate(new, good=False, want=2205)
+        full = await self.a.activate(new)
         conn = await online(full)
         await call("POST", "/auth/logout", n, {"refresh_token": new["refresh_token"]})
         await call("GET", "/friends/list", n, want=2201)

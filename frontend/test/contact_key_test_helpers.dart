@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/identity_key_record.dart';
+import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:cryptography/cryptography.dart';
@@ -76,14 +77,43 @@ class Person {
     })));
   }
 
+  /// 解开 [other] 发来的私聊消息，v3 和旧格式都行；群密钥包裹只认旧格式。
   Future<String> openFrom(IdentityPublicKey other, String content) async {
     final json = jsonDecode(utf8.decode(base64Decode(content))) as Map;
+    if (json['v'] == 3) {
+      final envelope = parsePrivateV3(content);
+      final opened = await decryptPrivateV3(
+        envelope: envelope,
+        sessionKey: await sessionWith(other),
+        expectedSenderId: envelope.senderId,
+        myUserId: envelope.recipientId,
+        peerUserId: envelope.senderId,
+        expectedMessageType: envelope.messageType,
+        expectedSenderFingerprint: other.fingerprint,
+        expectedRecipientFingerprint: fp,
+      );
+      return opened.plaintext;
+    }
     return encrypt_lib.Encrypter(encrypt_lib.AES(
             encrypt_lib.Key(await sessionWith(other)),
             mode: encrypt_lib.AESMode.gcm))
         .decrypt(encrypt_lib.Encrypted.fromBase64(json['ciphertext'] as String),
             iv: encrypt_lib.IV.fromBase64(json['iv'] as String));
   }
+
+  /// 解开 [other] 包来的 v3 群密钥，返回 Base64。
+  Future<String> unwrapFrom(IdentityPublicKey other, String content,
+          {required int groupId,
+          required int keyVersion,
+          required int from,
+          required int to}) async =>
+      base64Encode(await unwrapGroupKeyV3(
+          content: content,
+          sessionKey: await sessionWith(other),
+          groupId: groupId,
+          keyVersion: keyVersion,
+          distributorId: from,
+          recipientId: to));
 }
 
 /// 不落盘的 box。界面测试里不能用文件 box：假时钟里的写入会占着文件锁不放，

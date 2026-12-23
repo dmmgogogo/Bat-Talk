@@ -96,11 +96,15 @@ class MessageCacheService {
 
   static const String _legacyRemovedKey = 'legacy_message_cache_removed';
   static final RegExp _legacyFile =
-      RegExp(r'^(chat|group)_msg_\d+\.(hive|hivec|lock)$');
+      RegExp(r'^((?:chat|group)_msg_)(\d+)\.(hive|hivec|lock)$');
 
-  /// 删掉旧版不分账号的缓存文件（里面有明文），只做一次；没删干净的下次启动再删。
-  /// 不抛异常。
-  static Future<void> removeLegacyBoxes() async {
+  /// 处理旧版不分账号的缓存文件，只做一次；没做完的下次启动再做。不抛异常。
+  /// 要在使用缓存之前做完。
+  ///
+  /// 还登录着的升级上来的账号（[account]）：改名归到它名下。身份在别处重置过、停在换机询问页的，
+  /// 换证后从服务器拉不到历史，本机这份是唯一能看的；正常的同步一次就整体换成服务器的。
+  /// 没有登录着的就删掉，不知道该归谁。
+  static Future<void> adoptLegacyBoxes({String? account}) async {
     if (kIsWeb) return;
     try {
       final settings = Hive.box(AppConfig.settingsBox);
@@ -108,20 +112,24 @@ class MessageCacheService {
       if (path == null || settings.get(_legacyRemovedKey) == true) return;
       var failed = false;
       await for (final file in File(path).parent.list()) {
-        if (file is! File ||
-            !_legacyFile.hasMatch(file.uri.pathSegments.last)) {
-          continue;
-        }
+        final match = _legacyFile.firstMatch(file.uri.pathSegments.last);
+        if (file is! File || match == null) continue;
         try {
-          await file.delete();
+          final target = File(
+              '${file.parent.path}/${match[1]}$account${match[2]}.${match[3]}');
+          if (account == null || match[3] == 'lock' || await target.exists()) {
+            await file.delete();
+          } else {
+            await file.rename(target.path);
+          }
         } catch (e) {
           failed = true;
-          debugPrint('删除旧消息缓存失败: $e');
+          debugPrint('处理旧消息缓存失败: $e');
         }
       }
       if (!failed) await settings.put(_legacyRemovedKey, true);
     } catch (e) {
-      debugPrint('清理旧消息缓存失败: $e');
+      debugPrint('处理旧消息缓存失败: $e');
     }
   }
 
@@ -270,10 +278,38 @@ class MessageCacheService {
   }
 
   /// 本机有缓存的私聊会话。会话列表只取第一页，更早的会话也可能有缓存。
-  Future<Set<int>> cachedChatIds() async {
+  Future<Set<int>> cachedChatIds() => _cachedIds('chat');
+
+  /// 本机有缓存的群。
+  Future<Set<int>> cachedGroupIds() => _cachedIds('group');
+
+  /// 待授权、拉不到会话列表时，从缓存里列出能看的私聊，最近的在前。
+  /// 对方是从消息的发送者看出来的，全是自己发的看不出来，不列。
+  Future<List<({int id, int contactId, int lastAt})>> cachedChats(
+      int myUserId) async {
+    final chats = <({int id, int contactId, int lastAt})>[];
+    for (final id in await cachedChatIds()) {
+      int? contactId;
+      var lastAt = 0;
+      for (final m in await getChatMessages(id)) {
+        final sender = m['sender_user_id'], sentAt = m['sent_at'];
+        if (sender is int && sender > 0 && sender != myUserId) {
+          contactId ??= sender;
+        }
+        if (sentAt is int && sentAt > lastAt) lastAt = sentAt;
+      }
+      if (contactId != null) {
+        chats.add((id: id, contactId: contactId, lastAt: lastAt));
+      }
+    }
+    return chats..sort((a, b) => b.lastAt.compareTo(a.lastAt));
+  }
+
+  Future<Set<int>> _cachedIds(String kind) async {
     final path = Hive.box(AppConfig.settingsBox).path;
     if (path == null) return {}; // Web 没有文件
-    final file = RegExp('^chat_msg_${RegExp.escape(_prefix)}(\\d+)\\.hivec?\$');
+    final file =
+        RegExp('^${kind}_msg_${RegExp.escape(_prefix)}(\\d+)\\.hivec?\$');
     return {
       await for (final entity in File(path).parent.list())
         if (file.firstMatch(entity.uri.pathSegments.last)?.group(1)

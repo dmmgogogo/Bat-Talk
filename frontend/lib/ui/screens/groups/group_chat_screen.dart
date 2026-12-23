@@ -54,6 +54,7 @@ import '../chat/widgets/encrypted_image.dart';
 import '../chat/widgets/chat_bubble.dart';
 import '../chat/widgets/chat_composer.dart';
 import '../chat/widgets/chat_header.dart';
+import '../chat/widgets/chat_security.dart';
 import '../chat/widgets/composer_sending.dart';
 import '../chat/widgets/expression_panel.dart';
 import '../chat/widgets/chat_date_separator.dart';
@@ -1299,6 +1300,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 loading: () => text.t('loading'),
                 error: (_, __) => text.t('tab_groups'),
               ),
+              security: _securityIcon(text),
               subtitle: groupAsync.valueOrNull == null
                   ? null
                   : text.t('groups_people_count').replaceAll(
@@ -1359,6 +1361,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                     icon: Icons.forum_rounded,
                                     title: text.t('no_messages'),
                                     subtitle: text.t('start_chatting'),
+                                    footer: _buildE2eeNotice(text),
                                   ),
                                 );
                               }
@@ -1372,8 +1375,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                 reverse: true,
                                 padding:
                                     EdgeInsets.only(top: topInset + 8),
-                                itemCount: messages.length,
+                                itemCount: messages.length + 1,
                                 itemBuilder: (context, index) {
+                                  // 群聊一次拉完，没有翻页，列表顶端就是最早处
+                                  if (index == messages.length) {
+                                    return Padding(
+                                      padding: const EdgeInsets.only(
+                                          bottom: TgChat.bubbleGap),
+                                      child: _buildE2eeNotice(text),
+                                    );
+                                  }
                                   final message = messages[index];
                                   // reverse 列表：index + 1 是更早的一条，index - 1 是更新的一条
                                   final older = index + 1 < messages.length
@@ -1497,6 +1508,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         avatarUrl: group?.avatar,
       ),
       title: name,
+      security: _securityIcon(text),
       subtitle: group == null
           ? ''
           : text
@@ -1578,13 +1590,46 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
+  /// 要提示的群密钥问题，名字旁的图标和输入栏上方的说明共用。
+  _GroupKeyIssue? get _shownKeyIssue {
+    if (_groupKey != null || _isLoadingGroupKeys) return null;
+    // 群主的密钥只存在本机，服务器上不会有给他的包裹，不能让他「等群主确认」
+    return _groupKeyIssue == _GroupKeyIssue.waiting && _isGroupOwner(ref)
+        ? _GroupKeyIssue.unavailable
+        : _groupKeyIssue;
+  }
+
+  String _keyIssueText(_GroupKeyIssue issue, AppText text) => text
+      .t(switch (issue) {
+        _GroupKeyIssue.unavailable => 'group_key_unavailable',
+        _GroupKeyIssue.waiting => 'group_key_waiting',
+        _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
+        _GroupKeyIssue.distributorChanged => 'group_key_distributor_changed',
+        _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
+        _GroupKeyIssue.reused => 'group_key_reused_banner',
+      })
+      .replaceAll(
+          '{name}', _memberName(_groupKeyOffer?.distributorUserId ?? 0));
+
+  /// 群没有「验证」，平时是小锁；等群主确认不算风险，其他密钥问题显示警告。
+  ChatSecurityIcon _securityIcon(AppText text) {
+    final issue = _shownKeyIssue;
+    return ChatSecurityIcon(
+      issue == null || issue == _GroupKeyIssue.waiting
+          ? ChatSecurity.locked
+          : ChatSecurity.warning,
+      label: issue == null
+          ? text.t('sonar_chat_e2ee')
+          : _keyIssueText(issue, text),
+    );
+  }
+
+  Widget _buildE2eeNotice(AppText text) =>
+      ChatE2eeNotice(text.t('group_e2ee_notice'), onTap: _openGroupInfo);
+
   /// 没有群密钥时的说明。点击：核对分发者，或重试领取。
   Widget _buildGroupKeyIssue(
-      ThemeData theme, AppText text, _GroupKeyIssue issue) {
-    // 群主的密钥只存在本机，服务器上不会有给他的包裹，不能让他「等群主确认」
-    final shown = issue == _GroupKeyIssue.waiting && _isGroupOwner(ref)
-        ? _GroupKeyIssue.unavailable
-        : issue;
+      ThemeData theme, AppText text, _GroupKeyIssue shown) {
     final colors = TgChatColors.forTheme(theme);
     final color = shown == _GroupKeyIssue.waiting
         ? colors.glassSecondary
@@ -1619,16 +1664,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      text.t(switch (shown) {
-                        _GroupKeyIssue.unavailable => 'group_key_unavailable',
-                        _GroupKeyIssue.waiting => 'group_key_waiting',
-                        _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
-                        _GroupKeyIssue.distributorChanged =>
-                          'group_key_distributor_changed',
-                        _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
-                        _GroupKeyIssue.reused => 'group_key_reused_banner',
-                      }).replaceAll('{name}',
-                          _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
+                      _keyIssueText(shown, text),
                       style: TextStyle(color: color, fontSize: 13),
                     ),
                   ),
@@ -1792,10 +1828,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_groupKeyIssue != null &&
-                _groupKey == null &&
-                !_isLoadingGroupKeys)
-              _buildGroupKeyIssue(theme, text, _groupKeyIssue!),
+            if (_shownKeyIssue case final issue?)
+              _buildGroupKeyIssue(theme, text, issue),
             if (_isUploading)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/group_model.dart';
 import '../services/auth_service.dart';
+import '../services/device_identity.dart';
 import '../services/group_service.dart';
 import '../services/local_store.dart';
 import '../services/message_cache_service.dart';
@@ -10,6 +11,8 @@ import '../services/signal_protocol_service.dart';
 import '../services/sync/message_rules.dart';
 import '../services/sync/sync_coordinator.dart';
 import '../services/sync/sync_models.dart';
+import '../ui/i18n/app_language_provider.dart';
+import '../ui/i18n/app_text.dart';
 import 'message_provider.dart' show syncCoordinatorProvider;
 
 // GroupService 实例
@@ -203,10 +206,30 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
 
   Future<void> _fetch() async {
     final counted = _unread?.snapshot();
-    final groups = await _groupService.getUserGroups();
+    final groups = AuthSession.isPending
+        ? await _localGroups()
+        : await _groupService.getUserGroups();
     if (!mounted) return;
     state = AsyncValue.data(groups);
     if (counted != null) _unread?.absorb(counted);
+  }
+
+  /// 待授权时列出本机有缓存的群，同 ConversationsNotifier 的私聊。
+  Future<List<Group>> _localGroups() async {
+    final label = AppText(AppLanguageNotifier.currentLanguage())
+        .t('local_history_group');
+    return [
+      for (final id in await MessageCacheService().cachedGroupIds())
+        Group(
+          id: id,
+          groupName: '$label $id',
+          ownerId: 0,
+          memberCount: 0,
+          maxMembers: 0,
+          isPrivate: true,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+    ];
   }
 
   /// 刷新但不显示加载状态（同步时用）。失败时保留原来的列表并抛异常。
