@@ -10,7 +10,7 @@ import 'tg_widgets.dart';
 /// 弹出一个整页卡片，里面自带一层导航，下级页面在卡片里推入。
 ///
 /// 手机：从底部升起，顶部大圆角，后面那一页缩小露出一点；往下拖顶栏或点右上角关闭。
-/// 桌面：窗口中间的对话框，点外面或按 Esc 关闭（在下级页面时先返回上一级）。
+/// 桌面：窗口中间的对话框，点外面或按 Esc 退一级，在第一页时关闭。
 /// 卡片在根导航上，里面用 [closeTgSheet] 关掉整张卡片。
 Future<T?> showTgSheet<T>(BuildContext context, WidgetBuilder builder) {
   final navigator = Navigator.of(context, rootNavigator: true);
@@ -92,6 +92,10 @@ class _TgSheetRoute<T> extends PopupRoute<T> {
           Animation<double> secondaryAnimation) =>
       themes.wrap(_SheetBody(route: this, builder: builder));
 
+  double get progress => controller?.value ?? 1;
+
+  void settle() => controller?.forward();
+
   void drag(double fraction) {
     final c = controller;
     if (c != null) c.value = (c.value - fraction).clamp(0.0, 1.0);
@@ -153,11 +157,11 @@ class _SheetBodyState extends State<_SheetBody> {
     _dragging = false;
     final route = widget.route;
     route.navigator?.didStopUserGesture();
-    final value = route.controller?.value ?? 1;
+    final value = route.progress;
     if (velocity > 700 || (velocity > -300 && value < 0.7)) {
       close();
     } else {
-      route.controller?.forward();
+      route.settle();
     }
   }
 

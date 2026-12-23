@@ -130,18 +130,22 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(tester.takeException(), isNull);
 
-        expect(find.text('小明: 你好'), findsOneWidget);
+        // 发送者一行，内容一行
+        expect(find.text('小明'), findsOneWidget);
+        expect(find.text('你好'), findsOneWidget);
+        expect(tester.getRect(find.text('小明')).bottom,
+            lessThanOrEqualTo(tester.getRect(find.text('你好')).top + 0.5));
         expect(find.text('2 人'), findsOneWidget); // 只有没有消息的那个群
-        // 时间在上，未读数在下，与预览对齐
+        // 时间在上，未读数在下，对着发送者和内容两行的中间
         final badge = tester.getRect(pill('3'));
         expect(badge.top, greaterThan(tester.getRect(find.text('03-04')).bottom - 1));
-        expect((badge.center.dy - tester.getCenter(find.text('小明: 你好')).dy).abs(),
+        expect((badge.center.dy - tester.getRect(find.text('你好')).top).abs(),
             lessThan(2));
         expect(badge.right,
             moreOrLessEquals(tester.getRect(find.text('03-04')).right, epsilon: 1));
         expect(colorOf(tester, '3'), theme.colorScheme.primary);
         expect(colorOf(tester, '99+'), isNot(theme.colorScheme.primary));
-        expect(find.byType(UnreadBadge), findsNWidgets(3));
+        expect(find.byType(UnreadBadge), findsNWidgets(2), reason: '没有未读的行不放圆标');
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 10)); // AuthService 的定时器
       });

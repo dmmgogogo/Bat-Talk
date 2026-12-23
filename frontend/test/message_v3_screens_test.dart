@@ -751,7 +751,8 @@ void main() {
       'metadata': {'group_id': _gid, 'message_id': 2, 'from_username': 'bob'},
     }));
     await settle(tester);
-    expect(row('bob: 新消息'), findsOneWidget);
+    expect(row('bob'), findsOneWidget);
+    expect(row('新消息'), findsOneWidget);
     expect((groups.readReports, groups.keyRequests.length), (0, keyRequests));
 
     // 自己被移出：不再拉这个群

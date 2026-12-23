@@ -3,15 +3,25 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../models/group_model.dart';
+import '../../../providers/contact_key_provider.dart';
+import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
+import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
+import '../../../services/group_inviter.dart';
 import '../../../services/group_key_selfwrap_service.dart';
 import '../../../services/group_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
-import '../../../platform/desktop_caps.dart';
-import '../../widgets/settings/settings_form.dart';
-import '../../widgets/settings/settings_list.dart';
+import '../../i18n/app_language_provider.dart';
+import '../../i18n/app_text.dart';
+import '../../theme/tg_metrics.dart';
+import '../../widgets/settings/settings_list.dart' show kSettingsContentWidth;
+import '../../widgets/tg/friend_picker.dart';
+import '../../widgets/tg/tg_sheet.dart';
+import '../../widgets/tg/tg_widgets.dart';
 
+/// 新建群组：先选人，再填群名、头像、简介。两步在同一个页面里切换。
 class CreateGroupScreen extends ConsumerStatefulWidget {
   const CreateGroupScreen({super.key});
 
@@ -20,15 +30,23 @@ class CreateGroupScreen extends ConsumerStatefulWidget {
 }
 
 class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
-  final _formKey = GlobalKey<FormState>();
   final _groupNameController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _descriptionFocus = FocusNode();
   XFile? _selectedAvatar;
+  final Set<int> _selected = {};
+
+  /// 第二步：填群名。
+  bool _naming = false;
+  String? _nameError;
+
+  AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void dispose() {
     _groupNameController.dispose();
     _descriptionController.dispose();
+    _descriptionFocus.dispose();
     super.dispose();
   }
 
@@ -44,120 +62,155 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
     }
   }
 
-  InputDecoration _decoration(String label) {
-    final cs = Theme.of(context).colorScheme;
-    return InputDecoration(
-      labelText: label,
-      labelStyle: TextStyle(
-          fontSize: DesktopLayout.enabled ? 15 : 16,
-          color: cs.onSurfaceVariant),
-      errorStyle: TextStyle(fontSize: 13, color: cs.error),
-      counterText: '',
-      filled: false,
-      border: InputBorder.none,
-      enabledBorder: InputBorder.none,
-      focusedBorder: InputBorder.none,
-      errorBorder: InputBorder.none,
-      focusedErrorBorder: InputBorder.none,
-      contentPadding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
-    );
+  void _toggle(int userId) {
+    if (_selected.contains(userId)) {
+      setState(() => _selected.remove(userId));
+    } else if (_selected.length + 1 >= groupMaxMembers) {
+      // 自己占一个名额
+      showSnackBar(context,
+          _text.t('group_full').replaceAll('{max}', '$groupMaxMembers'));
+    } else {
+      setState(() => _selected.add(userId));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(appLanguageProvider);
+    // 公钥有未确认的变更时不能给他群密钥，所以先不让选。到了第二步也要检查
+    _selected.removeWhere(
+        (id) => ref.watch(contactKeyStateProvider(id)).blocked);
+    return PopScope(
+      // 第二步按返回是回到选人
+      canPop: !_naming,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _naming = false);
+      },
+      child: Scaffold(
+        backgroundColor: _naming
+            ? TgColors.of(context).grouped
+            : TgColors.of(context).sheet,
+        body: Column(children: [
+          TgHeader(
+            title: _text.t('new_group'),
+            subtitle: _naming ? null : '${_selected.length}/$groupMaxMembers',
+            leading: TgButton(
+              icon: Icons.arrow_back_ios_new_rounded,
+              iconSize: 20,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onPressed: () => Navigator.maybePop(context),
+            ),
+            // 不选人也能建，之后再邀请
+            trailing: _naming
+                ? TgButton(
+                    label: _text.t('group_create_action'),
+                    onPressed: _createGroup)
+                : TgButton(
+                    label: _text.t('next_step'),
+                    onPressed: () => setState(() => _naming = true)),
+          ),
+          // 选人页一直留着，返回时搜索和位置都在
+          Expanded(
+            child: IndexedStack(
+              index: _naming ? 1 : 0,
+              sizing: StackFit.expand,
+              children: [
+                ExcludeFocus(
+                  excluding: _naming,
+                  child: FriendsLoader(
+                    value: ref.watch(friendListProvider),
+                    onRetry: () =>
+                        ref.read(friendListProvider.notifier).loadFriends(),
+                    emptyText: _text.t('no_friends_to_invite'),
+                    builder: (friends) => FriendPicker(
+                      friends: friends,
+                      selected: _selected,
+                      onToggle: _toggle,
+                    ),
+                  ),
+                ),
+                if (_naming) _nameStep() else const SizedBox(),
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _nameStep() {
     final cs = Theme.of(context).colorScheme;
     final avatar = _selectedAvatar;
-    final fieldStyle = TextStyle(
-        fontSize: DesktopLayout.enabled ? 15 : 16, color: cs.onSurface);
-
-    return Form(
-      key: _formKey,
-      child: SettingsPage(
-        title: '创建群组',
-        children: [
-          // 群组头像
-          Center(
-            child: Semantics(
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(Tg.side, 20, Tg.side, 24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: kSettingsContentWidth),
+          child: Column(children: [
+            Semantics(
               button: true,
-              label: '群组头像',
+              label: _text.t('group_avatar'),
               child: GestureDetector(
                 onTap: _pickGroupAvatar,
-                child: Stack(
-                  children: [
-                    CircleAvatar(
-                      radius: 48,
-                      backgroundColor: cs.primary.withValues(alpha: 0.12),
-                      backgroundImage: avatar != null
-                          ? FileImage(File(avatar.path))
-                          : null,
-                      child: avatar == null
-                          ? Icon(Icons.group_rounded,
-                              size: 46, color: cs.primary)
-                          : null,
-                    ),
-                    Positioned(
-                      bottom: 0,
-                      right: 0,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                              color: SettingsColors.background(context),
-                              width: 2.5),
-                        ),
-                        child: Icon(Icons.camera_alt_rounded,
-                            size: 15, color: cs.onPrimary),
-                      ),
-                    ),
-                  ],
+                child: CircleAvatar(
+                  radius: 46,
+                  backgroundColor: cs.primary.withValues(alpha: 0.12),
+                  backgroundImage:
+                      avatar != null ? FileImage(File(avatar.path)) : null,
+                  child: avatar == null
+                      ? Icon(Icons.add_a_photo_outlined,
+                          size: 36, color: cs.primary)
+                      : null,
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          SettingsGroup(children: [
-            TextFormField(
-              controller: _groupNameController,
-              style: fieldStyle,
-              decoration: _decoration('群组名称'),
-              maxLength: 100,
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return '请输入群组名称';
-                }
-                return null;
-              },
-            ),
-            TextFormField(
-              controller: _descriptionController,
-              style: fieldStyle,
-              decoration: _decoration('群组描述（可选）'),
-              minLines: 1,
-              maxLines: 3,
-              maxLength: 500,
-            ),
+            const SizedBox(height: Tg.cardGap),
+            TgCard(children: [
+              TgFieldRow(
+                controller: _groupNameController,
+                hint: _text.t('create_group_name_hint'),
+                autofocus: true,
+                nextFocus: _descriptionFocus,
+                error: _nameError,
+                maxLength: 100,
+                onChanged: (_) {
+                  if (_nameError != null) setState(() => _nameError = null);
+                },
+              ),
+              TgFieldRow(
+                controller: _descriptionController,
+                focusNode: _descriptionFocus,
+                hint: _text.t('group_desc_hint'),
+                maxLines: 3,
+                maxLength: 500,
+                onSubmitted: _createGroup,
+              ),
+            ]),
           ]),
-          SettingsPrimaryButton(label: '创建群组', onPressed: _createGroup),
-        ],
+        ),
       ),
     );
   }
 
   /// 创建群组
   Future<void> _createGroup() async {
-    if (!_formKey.currentState!.validate()) {
+    final text = _text;
+    if (_groupNameController.text.trim().isEmpty) {
+      setState(() => _nameError = text.t('group_name_required'));
       return;
     }
 
-    final closeLoading = showLoadingDialog(context, message: '创建中...');
+    // 等待期间页面可能被换掉，要用的先取好
+    final invited = {..._selected};
+    final groups = ref.read(groupServiceProvider);
+    final sync = ref.read(syncCoordinatorProvider);
+    final closeLoading =
+        showLoadingDialog(context, message: text.t('group_creating'));
     try {
       // 先判断再建群：下面生成群密钥失败不会报错，会建出没有密钥的群
       SignalProtocolService().ensureIdentityWritable();
       final selfWrap =
-          GroupKeySelfWrapService(groups: ref.read(groupServiceProvider));
+          GroupKeySelfWrapService(groups: groups);
       final groupId = await ref.read(groupListProvider.notifier).createGroup(
             groupName: _groupNameController.text.trim(),
             description: _descriptionController.text.trim().isNotEmpty
@@ -178,32 +231,57 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       }
 
       // 生成群密钥并保存到本地
+      var hasKey = false;
       try {
         final crypto = SignalProtocolService();
         await selfWrap.markCreated(groupId);
         final groupKey = await crypto.generateGroupKey();
         const keyVersion = 1;
         await crypto.saveGroupKey(groupId, groupKey, keyVersion);
+        hasKey = true;
         // 不等结果：失败了启动和重连时会重试
         unawaited(selfWrap.uploadCreated(groupId));
       } catch (e) {
         debugPrint('群密钥生成失败（不影响群组创建）: $e');
       }
 
+      // 群已经建好，下面失败只提示，不能报「创建失败」。没有密钥就不邀请，进来也看不了消息
+      var inviteFailed = false;
+      var withoutKey = 0;
+      if (invited.isNotEmpty) {
+        try {
+          if (!hasKey) throw StateError('本机没有这个群的密钥');
+          withoutKey = await inviteWithGroupKey(groups,
+              groupId: groupId, memberIds: invited, onInvited: () {
+            if (mounted) sync.requestGroupList();
+          });
+        } catch (e) {
+          debugPrint('建群后邀请好友失败: $e');
+          inviteFailed = true;
+        }
+      }
+
       closeLoading();
       if (mounted) {
-        Navigator.pop(context);
         showSnackBar(
           context,
-          avatarUploadFailed
-              ? '群组已创建，头像上传失败可稍后在群设置中重试'
-              : '群组创建成功',
+          inviteFailed
+              ? text.t('group_created_no_invite')
+              : withoutKey > 0
+                  ? text
+                      .t('group_key_partial')
+                      .replaceAll('{count}', '$withoutKey')
+                  : text.t(avatarUploadFailed
+                      ? 'group_created_no_avatar'
+                      : 'group_created'),
         );
+        closeTgSheet(context);
       }
     } catch (e) {
       closeLoading();
       if (mounted) {
-        showErrorDialog(context, '创建失败', e.toString());
+        showErrorDialog(
+            context, text.t('group_create_failed'), e.toString());
       }
     }
   }
