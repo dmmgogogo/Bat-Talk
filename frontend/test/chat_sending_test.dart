@@ -1164,8 +1164,6 @@ void main() {
   }
 
   testWidgets('v3 重发：mid 不变，自己不会把它当成重放', (tester) async {
-    signal.sendV3 = true;
-    addTearDown(() => signal.sendV3 = false);
     await show(tester, chat);
     String midOf(_Request r) =>
         (jsonDecode(utf8.decode(base64Decode(r.content))) as Map)['mid']

@@ -69,6 +69,7 @@ class AuthService {
     ws.beforeConnect = ensureDeviceSession;
     ws.onUnauthorized = _onSocketUnauthorized;
     ApiService.onDeviceNotAuthorized = _returnToKeyGate;
+    ApiService.onLegacySessionRejected = _onLegacySessionRejected;
     ApiService.onDeviceRemoved = _onDeviceRemoved;
     _signalService.identityMismatchNotifier.addListener(_syncCallAlert);
     _pushTokenService.voipTokenChanges.listen((_) => _syncCallAlert());
@@ -161,6 +162,19 @@ class AuthService {
         _deviceSession = null;
       }
     });
+  }
+
+  /// 升级前的 token 被服务器拒绝：先换证。返回是否只能重新登录：本机没有可用的身份钥时
+  /// 不能换（见 [ensureDeviceSession]），而旧 token 连重置身份都做不了；
+  /// 重新登录后拿到带设备号的待授权会话，闸门页才能用。
+  Future<bool> _onLegacySessionRejected() async {
+    await ensureDeviceSession();
+    return isLoggedIn() &&
+        !_loggingOut &&
+        AuthSession.isLegacyDevice &&
+        DeviceIdentity.deviceType != null &&
+        _signalService.currentUserId == getCurrentUserId() &&
+        !_signalService.isIdentityKeyReady;
   }
 
   bool get _needsDeviceSession =>
@@ -923,8 +937,11 @@ class AuthService {
   Future<void> setPassword({
     String? oldPassword,
     required String newPassword,
-  }) =>
-      _changeTokens(() => _setPassword(oldPassword, newPassword));
+  }) async {
+    // 升级前的 token 不能改密码。要在排队之前换，见 ApiService._handleLegacySession
+    await ensureDeviceSession();
+    return _changeTokens(() => _setPassword(oldPassword, newPassword));
+  }
 
   Future<void> _setPassword(String? oldPassword, String newPassword) async {
     try {

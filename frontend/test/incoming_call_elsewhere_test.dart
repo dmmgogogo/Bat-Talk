@@ -10,6 +10,7 @@ import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
+import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
@@ -131,6 +132,8 @@ void main() {
     }
   });
   setUp(() async {
+    // 这里只要一通电话在响，用不加密的 offer 最省事；默认拒绝明文来电见 call_encryption_test
+    CallService().sendEncryptedCall = false;
     alerts.clear();
     // 测试字体是等宽方块，英文文案会超出弹窗宽度
     final settings = await openMemoryBox(AppConfig.settingsBox);
@@ -143,7 +146,10 @@ void main() {
     await SignalProtocolService().initialize(userId: 2, deviceId: 'test');
     t = AppText(AppLanguageNotifier.currentLanguage());
   });
-  tearDown(Hive.close);
+  tearDown(() async {
+    CallService().sendEncryptedCall = kSendEncryptedCall;
+    await Hive.close();
+  });
   tearDownAll(() => IOOverrides.global = null);
 
   // 诊断上传和铃声的本地服务都会留下周期定时器，放在真实时区里，不算测试的残留

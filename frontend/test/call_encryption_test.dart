@@ -423,6 +423,40 @@ void main() {
       expect(bob.notices, [CallNotice.peerUpgradeRequired]);
     });
 
+    test('不传开关就是新规则：拨语音发密文；明文来电不响铃，回绝并提示对方升级', () async {
+      connect(a: false);
+      final ws = server.online[bobId] = FakeWs(server, bobId);
+      final call = CallService.withDependencies(
+        wsService: ws,
+        apiService: FakeApi(),
+        diagService: FakeDiag(),
+        signalService: bob.signal,
+        peerConnection: (_) async => FakePc(bob),
+        userMedia: (_) async => FakeStream(),
+      )..initialize();
+      final states = <CallState>[];
+      final notices = <CallNotice>[];
+      call.stateStream.listen((e) => states.add(e.state));
+      call.noticeStream.listen((r) => notices.add(r.notice));
+
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(isPlainCallSignal(server.sent('call_offer').single.ciphertext!),
+          isTrue);
+      expect(states, isEmpty);
+      expect(server.sent('call_ringing'), isEmpty);
+      expect(server.sent('call_reject').single.metadata!['reason'],
+          'upgrade_required');
+      expect(notices, [CallNotice.peerUpgradeRequired]);
+
+      await call.makeCall(aliceId);
+      await settle();
+      expect(
+          isPlainCallSignal(
+              server.sent('call_offer', from: bobId).single.ciphertext!),
+          isFalse);
+    });
+
     test('密文通话收到明文 answer：挂断并提示对方升级', () async {
       connect();
       server.intercept = (m) => [
