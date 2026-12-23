@@ -164,7 +164,7 @@ class ChatComposerStyle {
                   hintStyle: TextStyle(
                       fontSize: desktop ? 15 : TgChat.inputTextSize,
                       height: 1.25,
-                      color: theme.colorScheme.onSurfaceVariant),
+                      color: TgChatColors.forTheme(theme).glassSecondary),
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,

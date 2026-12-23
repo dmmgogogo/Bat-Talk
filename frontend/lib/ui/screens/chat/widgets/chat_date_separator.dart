@@ -47,24 +47,35 @@ class ChatDateSeparator extends StatelessWidget {
 
 /// 日期、系统提示共用的深色半透明胶囊，白字。长的提示会换行。
 class ChatServicePill extends StatelessWidget {
-  const ChatServicePill(this.text, {super.key});
+  const ChatServicePill(this.text, {super.key})
+      : small = false,
+        warning = false;
+
+  /// 气泡下面的小字标注，[warning] 是红底。
+  const ChatServicePill.note(this.text, {super.key, this.warning = false})
+      : small = true;
 
   final String text;
+  final bool small;
+  final bool warning;
 
   @override
   Widget build(BuildContext context) => Container(
-        constraints: const BoxConstraints(minHeight: TgChat.dateHeight),
-        padding: const EdgeInsets.symmetric(
-            horizontal: TgChat.datePadding, vertical: 3),
+        constraints:
+            BoxConstraints(minHeight: small ? 0 : TgChat.dateHeight),
+        padding: EdgeInsets.symmetric(
+            horizontal: TgChat.datePadding, vertical: small ? 2 : 3),
         decoration: BoxDecoration(
-          color: TgChatColors.of(context).datePill,
+          color: warning
+              ? TgChatColors.of(context).warningPill
+              : TgChatColors.of(context).datePill,
           borderRadius: BorderRadius.circular(TgChat.dateHeight / 2),
         ),
         child: Text(
           text,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontSize: TgChat.dateTextSize,
+          style: TextStyle(
+            fontSize: small ? TgChat.timeSize : TgChat.dateTextSize,
             height: 16 / TgChat.dateTextSize,
             fontWeight: FontWeight.w500,
             color: Colors.white,

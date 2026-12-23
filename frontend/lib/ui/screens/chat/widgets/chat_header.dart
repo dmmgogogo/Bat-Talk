@@ -78,7 +78,8 @@ class ChatHeader extends StatelessWidget {
                         style: TextStyle(
                             fontSize: TgChat.titleSubtitleSize,
                             height: 1.2,
-                            color: subtitleColor ?? cs.onSurfaceVariant),
+                            color: subtitleColor ??
+                                TgChatColors.of(context).glassSecondary),
                       ),
                   ],
                 ),

@@ -552,8 +552,7 @@ class SettingsSwitchRow extends StatelessWidget implements SettingsSeparated {
           ),
           const SizedBox(width: 10),
           // 键盘焦点停在整行上，开关自己不再占一站
-          ExcludeFocus(
-              child: Switch.adaptive(value: value, onChanged: onChanged)),
+          ExcludeFocus(child: TgSwitch(value: value, onChanged: onChanged)),
         ]),
       ),
     );
