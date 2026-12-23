@@ -478,6 +478,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         icon: Icons.person_add_alt,
         label: text.t('friends_tab_new'),
         trailing: UnreadBadge(
+            alert: true,
             // 只数等我处理的，我发出去的和已拒绝的不算
             count: ref
                     .watch(pendingRequestsProvider)
