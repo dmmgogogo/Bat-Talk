@@ -6,22 +6,20 @@ import 'package:hive/hive.dart';
 
 import '../../config/app_config.dart';
 import '../../main.dart' show navigatorKey;
-import '../../platform/desktop_caps.dart';
 import '../../ui/route_stack.dart';
 import '../../ui/i18n/app_language_provider.dart';
 import '../../ui/i18n/app_text.dart';
 import '../../ui/widgets/upgrade_dialog.dart';
+import '../chat_visibility.dart';
 import '../desktop_bridge.dart';
 import '../update_service.dart';
 import 'android_apk_installer.dart';
 import 'release_manifest.dart';
 
-/// 升级检查的时机和弹窗（方案 4.6）。main.dart 只调这里的方法。
+/// 升级检查的时机、聊天列表上的提醒和弹窗（方案 4.6），各平台一致。
 ///
-/// 强制升级只看签名清单的 min_build。服务器说版本过低而清单核对不了时，只弹一个
-/// 可以关掉的提示。
-///
-/// macOS 的可选升级由 Sparkle 自己提示，这里只更新红点；强制升级仍由这里弹窗。
+/// 可选升级不弹窗：[banner] 不为空时聊天列表显示一条提醒，用户点了才打开弹窗。
+/// 强制升级只看签名清单的 min_build，弹窗关不掉；通话中先不弹，结束后再弹。
 class UpdateCoordinator {
   UpdateCoordinator._();
 
@@ -33,15 +31,23 @@ class UpdateCoordinator {
   /// 启动页最多为清单等这么久，没取到就进入应用后再查。
   static const Duration _launchTimeout = Duration(seconds: 4);
 
-  /// 都存在 settingsBox：清单里已提示过的版本；「核对不了新版本」是在本机哪个版本上
-  /// 提示过的，每装一版最多一次，服务器改最低版本也不会反复弹。
-  static const String _promptedVersionKey = 'update_prompted_version';
-  static const String _promptedMinimumKey = 'update_prompted_minimum';
+  /// settingsBox 里记着用户关掉的是哪个版本的提醒，下个版本照常出现。
+  static const String _closedBannerKey = 'update_banner_closed';
 
   final ValueNotifier<UpdateStatus?> _status = ValueNotifier(null);
 
-  /// 最近一次检查的结果，没查过为 null。UpdateTile 的红点读它。
+  /// 最近一次检查的结果，没查过为 null。红点看它的 latest。
   ValueListenable<UpdateStatus?> get status => _status;
+
+  final ValueNotifier<ReleaseInfo?> _banner = ValueNotifier(null);
+
+  /// 聊天列表上要提醒的版本，不提醒时为 null。
+  ValueListenable<ReleaseInfo?> get banner => _banner;
+
+  final ValueNotifier<bool> _inCall = ValueNotifier(false);
+
+  /// 有没有来电或通话，main.dart 设好。
+  bool Function() isInCall = () => false;
 
   @visibleForTesting
   Future<UpdateStatus> Function(Duration? manifestTimeout) runCheck =
@@ -59,6 +65,7 @@ class UpdateCoordinator {
   DateTime? _lastCheck;
   Timer? _timer;
   Route<void>? _dialog;
+  StreamSubscription<String>? _menuCommands;
 
   /// 测试之间还原，顺带停掉定时检查。
   @visibleForTesting
@@ -68,7 +75,13 @@ class UpdateCoordinator {
     _running = null;
     _lastCheck = null;
     _dialog = null;
+    _menuCommands?.cancel();
+    _menuCommands = null;
+    ChatVisibility.changes.removeListener(_keepForcedOnTop);
     _status.value = null;
+    _banner.value = null;
+    _inCall.value = false;
+    isInCall = () => false;
     runCheck = _defaultCheck;
     now = DateTime.now;
   }
@@ -87,39 +100,62 @@ class UpdateCoordinator {
     final known = _status.value;
     // 这次没查到不代表没有，保留之前查到的新版
     if (result.checkFailed && known?.latest != null) return known!;
-    return _status.value = result;
+    _setStatus(result);
+    return result;
+  }
+
+  void _setStatus(UpdateStatus status) {
+    _status.value = status;
+    final latest = status.latest;
+    _banner.value = latest == null ||
+            status.force ||
+            Hive.box(AppConfig.settingsBox).get(_closedBannerKey) ==
+                latest.version
+        ? null
+        : latest;
+  }
+
+  /// 关掉提醒，这个版本不再显示；红点还在。
+  void closeBanner() {
+    final latest = _banner.value;
+    if (latest == null) return;
+    unawaited(
+        Hive.box(AppConfig.settingsBox).put(_closedBannerKey, latest.version));
+    _banner.value = null;
   }
 
   Future<void> _checkInBackground() async {
-    final status = await _check();
-    final context = navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    await promptIfNeeded(context, status);
+    await _check();
+    _promptForced();
   }
 
-  /// 有新版时弹窗：强制升级的弹窗关不掉；可选升级每个版本只弹一次。
-  /// 弹窗显示的是最新的检查结果，[status] 只在还没查过时使用。
+  /// 强制升级时弹窗，可选升级什么都不做。[status] 只在还没查过时使用。
   Future<void> promptIfNeeded(BuildContext context, UpdateStatus status) async {
-    final current = _status.value ??= status;
-    if (!current.available || _dialogOpen) return;
-    if (!current.force && (DesktopCaps.isDesktop || !_markPrompted(current))) {
-      return;
-    }
+    if (_status.value == null) _setStatus(status);
+    _inCall.value = isInCall();
+    if (!_status.value!.force || _dialogOpen || _inCall.value) return;
     await _showDialog(context);
   }
 
-  bool get _dialogOpen => _dialog?.isActive ?? false;
-
-  /// 记下这个版本已提示过，之前已经提示过时返回 false。
-  bool _markPrompted(UpdateStatus status) {
-    final latest = status.latest;
-    final key = latest != null ? _promptedVersionKey : _promptedMinimumKey;
-    final version = latest?.version ?? AppConfig.appVersion;
-    final box = Hive.box(AppConfig.settingsBox);
-    if (box.get(key) == version) return false;
-    unawaited(box.put(key, version));
-    return true;
+  void _promptForced() {
+    final status = _status.value;
+    final context = navigatorKey.currentContext;
+    if (status == null || context == null || !context.mounted) return;
+    unawaited(promptIfNeeded(context, status));
   }
+
+  /// 来电、接通、结束时由 main.dart 调用。通话中查到的强制升级在结束后弹出。
+  void onCallChanged() {
+    _inCall.value = isInCall();
+    _promptForced();
+  }
+
+  /// 点聊天列表上的提醒时调用。
+  void openDialog(BuildContext context) {
+    if (!_dialogOpen) unawaited(_showDialog(context));
+  }
+
+  bool get _dialogOpen => _dialog?.isActive ?? false;
 
   /// 弹窗自己监听 [status]，途中变成强制升级就关不掉了，不用另开一个。
   Future<void> _showDialog(BuildContext context) {
@@ -129,6 +165,7 @@ class UpdateCoordinator {
       settings: const IndependentRoute(),
       builder: (_) => UpgradeDialog(
         status: _status,
+        inCall: _inCall,
         recheck: _check,
         onRemoved: _restoreForced,
       ),
@@ -137,19 +174,38 @@ class UpdateCoordinator {
   }
 
   /// 登录失效等情况会把整个页面栈换掉，强制升级的弹窗跟着没了，要重新弹出来。
-  void _restoreForced() {
-    final status = _status.value;
-    if (status == null || !status.force) return;
+  void _restoreForced() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _promptForced());
+
+  /// 点通知等会在弹窗上面打开整页，等于绕过了强制升级：关掉重弹，回到最上面。
+  void _keepForcedOnTop() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final context = navigatorKey.currentContext;
-      if (context != null && context.mounted) promptIfNeeded(context, status);
+      final dialog = _dialog;
+      if (dialog == null ||
+          !dialog.isActive ||
+          !(_status.value?.force ?? false) ||
+          isInCall() ||
+          !appRouteStack.pageAbove(dialog)) {
+        return;
+      }
+      dialog.navigator?.removeRoute(dialog); // 移除后由 _restoreForced 重弹
     });
   }
 
-  /// 首屏显示后调用一次：启动每 6 小时一次的检查，清理下载过的安装包。可以重复调用。
+  /// 首屏显示后调用一次：启动每 6 小时一次的检查，接收应用菜单的「检查更新…」，清理
+  /// 下载过的安装包。可以重复调用。
   void start() {
     if (_timer != null) return;
     _timer = Timer.periodic(_interval, (_) => _checkInBackground());
+    ChatVisibility.changes.addListener(_keepForcedOnTop);
+    _menuCommands = DesktopBridge.menuCommands.listen((name) {
+      final context = navigatorKey.currentContext;
+      if (name == DesktopBridge.checkUpdates &&
+          context != null &&
+          context.mounted) {
+        unawaited(checkManually(context));
+      }
+    });
     final status = _status.value;
     if (UpdateService.platform == ReleasePlatform.android) {
       unawaited(AndroidApkInstaller.cleanUp(keep: status?.latest?.file));
@@ -163,31 +219,30 @@ class UpdateCoordinator {
     final last = _lastCheck;
     // 还没做过启动检查时不抢先；取绝对值是防止系统时间被往回调后一直不查
     if (_timer == null || last == null) return;
+    onCallChanged(); // 没有收到通话结束的，在这里补弹
     if (now().difference(last).abs() > _resumeInterval) _checkInBackground();
   }
 
-  /// 「检查更新」行点击时调用：马上查一次，有新版就弹窗，没有就提示已是最新；
-  /// macOS 改为调 DesktopBridge.checkForUpdates。
+  /// 「检查更新」行和 Mac 应用菜单的「检查更新…」：马上查一次，有新版就弹窗，没有就提示
+  /// 已是最新。
   Future<void> checkManually(BuildContext context) async {
-    if (DesktopCaps.isDesktop) {
-      if (!await DesktopBridge.checkForUpdates()) {
-        await UpgradeDialog.openExternal('${AppConfig.releaseBaseUrl}/');
-      }
-      return;
-    }
     final messenger = ScaffoldMessenger.maybeOf(context);
     final status = await _check();
     if (!context.mounted || _dialogOpen) return;
-    if (status.available) {
-      if (!status.force) _markPrompted(status);
+    _inCall.value = isInCall();
+    final waiting = status.force && _inCall.value;
+    if (status.available && !waiting) {
       // 不等弹窗关闭，「检查更新」行到这里就算查完
       unawaited(_showDialog(context));
       return;
     }
     final t = AppText(AppLanguageNotifier.currentLanguage());
     messenger?.showSnackBar(SnackBar(
-      content: Text(
-          t.t(status.checkFailed ? 'update_check_failed' : 'update_latest')),
+      content: Text(t.t(waiting
+          ? 'upgrade_after_call'
+          : status.checkFailed
+              ? 'update_check_failed'
+              : 'update_latest')),
     ));
   }
 }

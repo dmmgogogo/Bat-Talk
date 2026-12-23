@@ -28,6 +28,7 @@ import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../services/group_key_distributor.dart';
 import '../../../services/sync/sync_coordinator.dart';
+import '../../../services/update/update_coordinator.dart';
 import '../../../models/conversation_model.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
@@ -41,6 +42,7 @@ import '../../desktop/desktop_tab_bar.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/update_banner.dart';
 import '../../route_stack.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
@@ -82,6 +84,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _updates.addListener(_onUpdates);
     _sync.attachHost(_syncHost);
     // 不等 WebSocket，也要赶在会话列表加载之前：预览会首次记录联系人的公钥，
     // 要先拿到其他设备已有的记录
@@ -134,9 +137,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
+  /// 新版本的红点和（电脑上的）提醒。
+  final _updates = Listenable.merge([
+    UpdateCoordinator.instance.status,
+    UpdateCoordinator.instance.banner,
+  ]);
+
+  void _onUpdates() => setState(() {});
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _updates.removeListener(_onUpdates);
     _pager.dispose();
     _wsSubscription?.cancel();
     _connectedSubscription?.cancel();
@@ -833,6 +845,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ),
           );
 
+    final hasUpdate = UpdateCoordinator.instance.status.value?.latest != null;
+    final update = _currentTab == DesktopTab.chats
+        ? UpdateCoordinator.instance.banner.value
+        : null;
+
     final home = Scaffold(
       extendBody: true,
       body: ValueListenableBuilder<bool>(
@@ -860,7 +877,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       bottomNavigationBar: editingChats
           ? null
           : DesktopLayout.enabled
-          ? DesktopTabBar(
+          ? Column(mainAxisSize: MainAxisSize.min, children: [
+              if (update != null) UpdateBanner(release: update),
+              DesktopTabBar(
               currentIndex: _currentTab.index,
               onTap: (index) => _selectTab(DesktopTab.values[index]),
               items: [
@@ -885,7 +904,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 (
                   icon: Icons.settings,
                   label: meTabLabel,
-                  badge: 0,
+                  badge: hasUpdate ? 1 : 0,
                   avatar: switch (profileAsync.valueOrNull) {
                     null => null,
                     final me => SkinAvatar(
@@ -896,7 +915,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   }
                 ),
               ],
-            )
+            ),
+            ])
           : sonar
           ? AnimatedBuilder(
               animation: _pager,
@@ -920,6 +940,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 SonarNavItem(
                   icon: Icons.settings,
                   label: meTabLabel,
+                  dot: hasUpdate,
                   // 资料没加载出来时先用齿轮
                   avatar: switch (profileAsync.valueOrNull) {
                     null => null,
@@ -988,8 +1009,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       label: text.t('tab_chats'),
                     ),
                     NavigationDestination(
-                      icon: meIcon,
-                      selectedIcon: meIcon,
+                      icon: Badge(isLabelVisible: hasUpdate, child: meIcon),
+                      selectedIcon:
+                          Badge(isLabelVisible: hasUpdate, child: meIcon),
                       label: meTabLabel,
                     ),
                   ],

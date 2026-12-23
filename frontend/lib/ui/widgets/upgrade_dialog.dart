@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart' show CancelToken;
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show Listenable, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -17,6 +17,7 @@ class UpgradeDialog extends StatefulWidget {
     super.key,
     required this.status,
     required this.recheck,
+    this.inCall,
     this.onRemoved,
   });
 
@@ -24,6 +25,9 @@ class UpgradeDialog extends StatefulWidget {
 
   /// 马上重新查一次，结果同时更新到 [status]。
   final Future<UpdateStatus> Function() recheck;
+
+  /// 正在通话时强制升级的弹窗也能关，不挡住挂断；结束后会重新弹出。
+  final ValueListenable<bool>? inCall;
 
   /// 弹窗从界面上消失时调用，包括所在页面被整个替换掉。
   final VoidCallback? onRemoved;
@@ -58,8 +62,38 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
   /// 有新版，或者没核对成、不能说已是最新。后一种不看服务器怎么说：重查时它也可能连不上。
   bool get _pending => _status.latest != null || _status.checkFailed;
 
+  /// Mac 上 Sparkle 走到哪一步，见 DesktopBridge.updatePhase。
+  late DesktopUpdatePhase _phase = DesktopBridge.updatePhase.value.$1;
+
+  @override
+  void initState() {
+    super.initState();
+    // 上一次的失败不带进新开的弹窗；已经下载好的可以接着装
+    if (!_phase.busy && _phase != DesktopUpdatePhase.ready) {
+      _phase = DesktopUpdatePhase.idle;
+    }
+    _percent = DesktopBridge.updatePhase.value.$2;
+    DesktopBridge.updatePhase.addListener(_onPhase);
+  }
+
+  void _onPhase() {
+    final t = AppText(AppLanguageNotifier.currentLanguage());
+    final (phase, percent) = DesktopBridge.updatePhase.value;
+    setState(() {
+      _phase = phase;
+      _percent = percent;
+      _error = switch (_phase) {
+        DesktopUpdatePhase.notFound => t.t('upgrade_not_found'),
+        DesktopUpdatePhase.failed => t.t('upgrade_download_failed'),
+        _ => null,
+      };
+    });
+  }
+
   @override
   void dispose() {
+    DesktopBridge.updatePhase.removeListener(_onPhase);
+    if (_phase.cancellable) DesktopBridge.cancelUpdate();
     _download?.cancel();
     widget.onRemoved?.call();
     super.dispose();
@@ -80,7 +114,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
       case ReleasePlatform.android:
         await _downloadAndInstall(latest);
       case ReleasePlatform.macos:
-        if (!await DesktopBridge.checkForUpdates()) await _openInBrowser();
+        if (!await DesktopBridge.startUpdate()) await _openInBrowser();
       default:
         await _openInBrowser();
     }
@@ -122,9 +156,9 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<UpdateStatus?>(
-        valueListenable: widget.status,
-        builder: (context, _, __) => _buildDialog(context),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([widget.status, widget.inCall]),
+        builder: (context, _) => _buildDialog(context),
       );
 
   Widget _buildDialog(BuildContext context) {
@@ -132,9 +166,12 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     final t = AppText(language);
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final force = _status.force;
+    final force = _status.force && !(widget.inCall?.value ?? false);
     final latest = _status.latest;
-    final downloading = _download != null;
+    final downloading =
+        _download != null || _phase == DesktopUpdatePhase.downloading;
+    final busy = _download != null || _phase.busy;
+    final ready = _phase == DesktopUpdatePhase.ready;
     final notes = _status.notesFor(language.code);
     final android = UpdateService.platform == ReleasePlatform.android;
     final (title, body) = latest != null
@@ -147,7 +184,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
           );
 
     return PopScope(
-      canPop: !force && !downloading,
+      canPop: !force && !busy,
       child: AlertDialog(
         icon: Icon(Icons.system_update_alt, size: 40, color: cs.primary),
         title: Text(t.t(title), textAlign: TextAlign.center),
@@ -178,13 +215,26 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                   const SizedBox(height: 4),
                   for (final note in notes) Text('• $note'),
                 ],
-                if (downloading) ...[
+                if (busy) ...[
                   const SizedBox(height: 16),
-                  LinearProgressIndicator(value: _percent / 100),
+                  LinearProgressIndicator(
+                      value: downloading ? _percent / 100 : null),
                   const SizedBox(height: 6),
                   Text(t
-                      .t('upgrade_downloading')
+                      .t(downloading
+                          ? 'upgrade_downloading'
+                          : switch (_phase) {
+                              DesktopUpdatePhase.extracting =>
+                                'upgrade_verifying',
+                              DesktopUpdatePhase.installing =>
+                                'upgrade_installing',
+                              _ => 'update_checking',
+                            })
                       .replaceAll('{percent}', '$_percent')),
+                ],
+                if (ready) ...[
+                  const SizedBox(height: 16),
+                  Text(t.t('upgrade_ready')),
                 ],
                 if (_error != null) ...[
                   const SizedBox(height: 16),
@@ -194,15 +244,23 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
             ),
           ),
         ),
-        actions: downloading
+        actions: busy
             ? [
-                TextButton(
-                  onPressed: () => _download?.cancel(),
-                  child: Text(t.t('upgrade_cancel_download')),
-                ),
+                if (_download != null || _phase.cancellable)
+                  TextButton(
+                    onPressed: () {
+                      _download?.cancel();
+                      if (_phase.cancellable) DesktopBridge.cancelUpdate();
+                    },
+                    child: Text(t.t('upgrade_cancel_download')),
+                  ),
               ]
             : [
-                if (latest == null ? _pending : android)
+                if (latest == null
+                    ? _pending
+                    : android ||
+                        _phase == DesktopUpdatePhase.notFound ||
+                        _phase == DesktopUpdatePhase.failed)
                   TextButton(
                     onPressed: _openInBrowser,
                     child: Text(t.t('upgrade_use_browser')),
@@ -215,8 +273,13 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                   ),
                 if (_pending)
                   FilledButton(
-                    onPressed: _checking ? null : _update,
-                    child: Text(t.t('upgrade_now')),
+                    onPressed: _checking
+                        ? null
+                        : ready
+                            ? DesktopBridge.installUpdate
+                            : _update,
+                    child: Text(
+                        t.t(ready ? 'upgrade_install_relaunch' : 'upgrade_now')),
                   ),
               ],
       ),

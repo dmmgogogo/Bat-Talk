@@ -12,10 +12,13 @@ class SonarNavItem {
   /// 角标数字，0 不显示。
   final int badge;
 
+  /// 没有数字的红点，[badge] 为 0 时才看它。
+  final bool dot;
+
   /// 有就代替 [icon]，选中时外面加一圈主色。自己按 [Tg.navAvatar] 定大小。
   final Widget? avatar;
   const SonarNavItem(
-      {required this.icon, required this.label, this.badge = 0, this.avatar});
+      {required this.icon, required this.label, this.badge = 0, this.dot = false, this.avatar});
 }
 
 /// 悬浮胶囊底栏，照 Telegram：毛玻璃、细描边、淡阴影，列表内容可从后面透出
@@ -140,12 +143,13 @@ class _NavCell extends StatelessWidget {
             // 图标中心离顶边 24，文字中心离顶边 46
             const SizedBox(height: 24 - Tg.navIcon / 2),
             Badge(
-              isLabelVisible: item.badge > 0,
+              isLabelVisible: item.badge > 0 || item.dot,
+              smallSize: 9,
               backgroundColor: const Color(0xFFFF3B30),
               textColor: Colors.white,
               largeSize: 18,
-              offset: const Offset(9, -5),
-              label: Text(item.badge > 99 ? '99+' : '${item.badge}',
+              offset: item.badge > 0 ? const Offset(9, -5) : const Offset(2, -1),
+              label: item.badge == 0 ? null : Text(item.badge > 99 ? '99+' : '${item.badge}',
                   textScaler: TextScaler.noScaling,
                   style: const TextStyle(
                       fontSize: 13, height: 1.2, letterSpacing: 0, fontWeight: FontWeight.w400)),

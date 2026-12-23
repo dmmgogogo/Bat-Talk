@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../platform/desktop_caps.dart';
@@ -16,6 +17,32 @@ class DesktopClipboard {
   final Uint8List? imagePng;
 
   bool get isEmpty => files.isEmpty && imagePng == null;
+}
+
+/// Mac 上一次升级走到哪一步，由 SparkleUpdater.swift 发来，名字两边一致。
+enum DesktopUpdatePhase {
+  checking,
+  downloading,
+  extracting,
+
+  /// 验过签名，等用户点「安装并重新打开」。
+  ready,
+  installing,
+
+  /// Sparkle 那边没有可装的版本。
+  notFound,
+  failed,
+
+  /// 取消了，或已经结束。
+  idle;
+
+  bool get busy =>
+      this == checking ||
+      this == downloading ||
+      this == extracting ||
+      this == installing;
+
+  bool get cancellable => this == checking || this == downloading;
 }
 
 /// macOS 原生能力的 Dart 入口（方案 2.1），通道名 `secure_chat/push`。
@@ -120,9 +147,35 @@ class DesktopBridge {
     await _invoke('revealInFinder', path);
   }
 
-  /// 打开 Sparkle 的检查更新窗口。返回 false 表示没有打开，调用方改为打开下载页。
-  static Future<bool> checkForUpdates() async =>
-      await _invoke('checkForUpdates') == true;
+  /// 让 Sparkle 下载、验签并准备安装，进度看 [updatePhase]。已经在进行就只把进度再发一次。
+  /// 返回 false 表示用不了（没有配置更新地址等），调用方改为打开下载页。
+  static Future<bool> startUpdate() async =>
+      await _invoke('startUpdate') == true;
+
+  /// 安装并重新打开应用，只在 [DesktopUpdatePhase.ready] 时有效。
+  static Future<void> installUpdate() async {
+    await _invoke('installUpdate');
+  }
+
+  /// 取消检查或下载，别的阶段不起作用。
+  static Future<void> cancelUpdate() async {
+    await _invoke('cancelUpdate');
+  }
+
+  static final _updatePhase =
+      ValueNotifier<(DesktopUpdatePhase, int)>((DesktopUpdatePhase.idle, 0));
+
+  /// 升级走到哪一步，和下载的百分比。
+  static ValueListenable<(DesktopUpdatePhase, int)> get updatePhase =>
+      _updatePhase;
+
+  /// 由 main.dart 的通道 handler 收到 onUpdatePhase 时调用。
+  static void dispatchUpdatePhase(Object? arguments) {
+    if (arguments is! Map) return;
+    final phase = DesktopUpdatePhase.values.asNameMap()[arguments['phase']];
+    final percent = arguments['percent'];
+    if (phase != null) _updatePhase.value = (phase, percent is int ? percent : 0);
+  }
 
   static final _menuCommands = StreamController<String>.broadcast();
 
@@ -133,7 +186,10 @@ class DesktopBridge {
   /// 那种情况 Flutter 的生命周期也报 hidden，分不出来。
   static const windowHidden = 'window_hidden';
 
-  /// 应用菜单发来的命令 `settings`（DesktopShell 订阅），以及 [quitRequested]、
+  /// 应用菜单「检查更新…」的命令，由 UpdateCoordinator 处理。
+  static const checkUpdates = 'check_updates';
+
+  /// 应用菜单发来的命令 `settings`（DesktopShell 订阅）、[checkUpdates]，以及 [quitRequested]、
   /// [windowHidden]。
   static Stream<String> get menuCommands => _menuCommands.stream;
 

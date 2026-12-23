@@ -96,6 +96,9 @@ class _PushTapRouter {
         final name = call.arguments;
         if (name is String) DesktopBridge.dispatchMenuCommand(name);
       }
+      if (call.method == 'onUpdatePhase') {
+        DesktopBridge.dispatchUpdatePhase(call.arguments);
+      }
     });
   }
 
@@ -406,6 +409,8 @@ class SecureChatApp extends ConsumerStatefulWidget {
 
 class _SecureChatAppState extends ConsumerState<SecureChatApp>
     with WidgetsBindingObserver {
+  StreamSubscription<CallStateEvent>? _callEvents;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -417,6 +422,11 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pushTapRouter.init();
+    UpdateCoordinator.instance.isInCall = () =>
+        CallWake().hasPendingAnswer || CallService().state != CallState.idle;
+    _callEvents = CallService()
+        .stateStream
+        .listen((_) => UpdateCoordinator.instance.onCallChanged());
     if (DesktopCaps.isDesktop) {
       DesktopNotifier.instance
           .start(container: ProviderScope.containerOf(context, listen: false));
@@ -431,6 +441,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _callEvents?.cancel();
     super.dispose();
   }
 
@@ -642,17 +653,9 @@ class _AuthCheckState extends State<AuthCheck> {
       _isInitializing = false;
     });
 
-    if (_update.available) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        // 从来电启动的，不盖住通话页，下次启动再提示
-        if (!mounted ||
-            CallWake().hasPendingAnswer ||
-            CallService().state != CallState.idle) {
-          return;
-        }
-        UpdateCoordinator.instance.promptIfNeeded(context, _update);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) UpdateCoordinator.instance.promptIfNeeded(context, _update);
+    });
     UpdateCoordinator.instance.start();
 
     if (canEnterHome) {

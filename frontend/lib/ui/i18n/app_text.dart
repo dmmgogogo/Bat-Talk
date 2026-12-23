@@ -964,7 +964,7 @@ class AppText {
     'local_store_wipe_action': 'Erase',
     'local_store_wipe_failed':
         'The data was not fully erased. Please try again.',
-    // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
+    // 升级弹窗（4.4、4.6）。标题和「以后再说」「更新」沿用 upgrade_ 开头的旧键
     'upgrade_version': 'Version {version}',
     'upgrade_notes_title': 'What’s New',
     'upgrade_downloading': 'Downloading {percent}%',
@@ -975,6 +975,15 @@ class AppText {
     'upgrade_open_failed':
         'The installer could not be opened. Please download in your browser.',
     'upgrade_use_browser': 'Download in Browser',
+    'update_banner': 'Version {version} is available',
+    'update_action': 'Update',
+    'upgrade_not_found': 'The update could not be found. Please download it from the website.',
+    'upgrade_verifying': 'Verifying…',
+    'upgrade_installing': 'Installing…',
+    'upgrade_ready': 'Ready to install. If you choose Later, it will be installed when you quit the app.',
+    'upgrade_install_relaunch': 'Install and Reopen',
+    'upgrade_after_call': 'A required update is ready. You can install it after the call.',
+    'update_banner_close': 'Dismiss',
     'upgrade_keep_app':
         'Install over the current app. Do not uninstall it first, or the keys and messages on this device will be lost. If the system says the signatures do not match, stop installing.',
     'upgrade_recheck_failed': 'Cannot verify the new version right now. Please try again later.',
@@ -1902,7 +1911,7 @@ class AppText {
     'local_store_wipe_confirm': 'このパソコンにあるすべてのアカウントの鍵、チャット履歴、設定がアプリから消去されます。暗号化された古いファイルは、次にログアウトするまでこのパソコンに残ります。その後、再ログインとスマートフォンでの QR コード承認が必要です。先にスマートフォンで問題なく使えることを確認してください。使えない場合、最後の鍵を失うおそれがあります。',
     'local_store_wipe_action': '消去',
     'local_store_wipe_failed': '消去が完了しませんでした。再試行してください',
-    // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
+    // 升级弹窗（4.4、4.6）。标题和「以后再说」「更新」沿用 upgrade_ 开头的旧键
     'upgrade_version': 'バージョン {version}',
     'upgrade_notes_title': '更新内容',
     'upgrade_downloading': 'ダウンロード中 {percent}%',
@@ -1911,6 +1920,15 @@ class AppText {
     'upgrade_verify_failed': 'ダウンロードしたパッケージの検証に失敗しました',
     'upgrade_open_failed': 'インストーラーを開けませんでした。ブラウザでダウンロードしてください',
     'upgrade_use_browser': 'ブラウザでダウンロード',
+    'update_banner': '新しいバージョン {version}',
+    'update_action': '更新',
+    'upgrade_not_found': '更新が見つかりませんでした。ブラウザでダウンロードしてください',
+    'upgrade_verifying': '検証中…',
+    'upgrade_installing': 'インストール中…',
+    'upgrade_ready': 'インストールの準備ができました。「あとで」を選ぶと、アプリの終了時にインストールされます。',
+    'upgrade_install_relaunch': 'インストールして再起動',
+    'upgrade_after_call': '重要な更新があります。通話が終わってから更新してください',
+    'update_banner_close': '閉じる',
     'upgrade_keep_app':
         '先にアンインストールせず、そのまま上書きインストールしてください。アンインストールすると、この端末の鍵とメッセージが失われます。署名が一致しないと表示された場合は、インストールを中止してください。',
     'upgrade_recheck_failed': '現在、新しいバージョンを確認できません。しばらくしてから再試行してください',
@@ -2228,8 +2246,8 @@ class AppText {
     'upgrade_force_title': '发现重要更新',
     'upgrade_message': '有新版本可用，请更新后获得更好的体验。',
     'upgrade_force_message': '请先更新后继续使用应用。',
-    'upgrade_now': '立即更新',
-    'upgrade_later': '稍后',
+    'upgrade_now': '更新',
+    'upgrade_later': '以后再说',
     'pick_from_gallery': '从相册选择',
     'take_photo': '拍照',
     'uploading_avatar': '上传头像中...',
@@ -2841,7 +2859,7 @@ class AppText {
     'local_store_wipe_confirm': '这台电脑上所有账号的密钥、聊天记录和设置会从应用里清除，加密的旧文件会留在本机，下次退出登录时删除。之后需要重新登录，并用手机扫码授权。请先确认手机上仍能正常使用，否则可能失去最后一份密钥。',
     'local_store_wipe_action': '清除',
     'local_store_wipe_failed': '清除没有完成，请重试',
-    // 升级弹窗（4.4、4.6）。标题和「稍后」「立即更新」沿用 upgrade_ 开头的旧键
+    // 升级弹窗（4.4、4.6）。标题和「以后再说」「更新」沿用 upgrade_ 开头的旧键
     'upgrade_version': '新版本 {version}',
     'upgrade_notes_title': '更新内容',
     'upgrade_downloading': '正在下载 {percent}%',
@@ -2850,6 +2868,15 @@ class AppText {
     'upgrade_verify_failed': '下载的安装包校验失败',
     'upgrade_open_failed': '无法打开安装程序，请用浏览器下载',
     'upgrade_use_browser': '用浏览器下载',
+    'update_banner': '新版本 {version} 可用',
+    'update_action': '更新',
+    'upgrade_not_found': '没有取到安装包，请用浏览器下载',
+    'upgrade_verifying': '正在校验…',
+    'upgrade_installing': '正在安装…',
+    'upgrade_ready': '已经下载好了。现在不装的话，退出应用时会自动安装。',
+    'upgrade_install_relaunch': '安装并重新打开',
+    'upgrade_after_call': '有重要更新，通话结束后再更新',
+    'update_banner_close': '关闭提醒',
     'upgrade_keep_app':
         '请直接覆盖安装，不要先卸载，否则本机的密钥和消息会丢失。如果系统提示签名不一致，请停止安装。',
     'upgrade_recheck_failed': '暂时无法核对新版本，请稍后再试',
