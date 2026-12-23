@@ -363,6 +363,8 @@ void main() {
     await pumpEventQueue(times: 1);
     expect(native, ['setReady false', 'setFriendNames {}']);
     voipToken = 'ee55';
+    // 这时来了电话，token 还在，也不能又启动
+    expect(await CallWake().ensureStarted(), isFalse);
     await tokenEvent();
     await out;
     expect(registered(), isEmpty);
