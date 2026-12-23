@@ -2,8 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/tg/tg_sheet.dart';
@@ -170,6 +172,7 @@ class _DialCodeScreenState extends State<_DialCodeScreen> {
   @override
   Widget build(BuildContext context) {
     final text = AppText(widget.language);
+    final mac = DesktopLayout.enabled;
     final query = _search.text.trim().toLowerCase();
     final shown = [
       for (final item in kDialCodes)
@@ -182,7 +185,7 @@ class _DialCodeScreenState extends State<_DialCodeScreen> {
           title: text.t('login_country_code_select'),
           trailing: TgButton(
             icon: Icons.close_rounded,
-            iconSize: 29,
+            iconSize: mac ? 18 : 29,
             tooltip: text.t('close'),
             onPressed: () => closeTgSheet(context),
           ),
@@ -214,26 +217,30 @@ class _DialCodeScreenState extends State<_DialCodeScreen> {
   Widget _row(DialCode item) {
     final cs = Theme.of(context).colorScheme;
     final selected = item.code == widget.selected;
-    const style = TextStyle(fontSize: 17, height: 1.25, letterSpacing: 0);
+    final mac = DesktopLayout.enabled;
+    final flagWidth = mac ? 30.0 : 40.0;
+    final style = TextStyle(
+        fontSize: mac ? TgMac.text : 17, height: 1.25, letterSpacing: 0);
     return TgDivided(
       show: true,
-      indent: Tg.side + 40,
+      indent: Tg.side + flagWidth,
+      endIndent: Tg.side,
       child: Semantics(
         selected: selected,
         child: InkWell(
           onTap: () => _pick(item),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 50),
+            constraints: BoxConstraints(minHeight: mac ? 36 : 50),
             child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: Tg.side, vertical: 8),
+              padding: EdgeInsets.symmetric(
+                  horizontal: Tg.side, vertical: mac ? 5 : 8),
               child: Row(children: [
                 SizedBox(
-                  width: 40,
+                  width: flagWidth,
                   child: ExcludeSemantics(
                     child: Text(item.flag,
                         textScaler: TextScaler.noScaling,
-                        style: const TextStyle(fontSize: 26, height: 1.2)),
+                        style: TextStyle(fontSize: mac ? 18 : 26, height: 1.2)),
                   ),
                 ),
                 Expanded(
@@ -245,7 +252,8 @@ class _DialCodeScreenState extends State<_DialCodeScreen> {
                     style: style.copyWith(color: TgColors.of(context).secondary)),
                 if (selected) ...[
                   const SizedBox(width: 10),
-                  Icon(Icons.check_rounded, size: 22, color: cs.primary),
+                  Icon(Icons.check_rounded,
+                      size: mac ? 17 : 22, color: cs.primary),
                 ],
               ]),
             ),

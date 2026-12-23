@@ -4,10 +4,11 @@ import '../../platform/desktop_caps.dart';
 import '../theme/tg_mac_metrics.dart';
 import 'desktop_nav.dart';
 
-/// 列表行在桌面上的附加行为：右栏正开着 [target] 时是蓝底圆角白字（仅双栏），右键弹菜单。
+/// 列表行在桌面上的附加行为：右栏正开着 [target] 时是蓝底圆角白字（仅双栏），右键和长按弹菜单。
 /// 手机原样返回 [child]，组件树不变。
 ///
-/// [onMenu] 与长按共用一个处理函数，参数是右键位置（全局坐标）。
+/// [onMenu] 的参数是右键或长按的位置（全局坐标）。行自己的 onLongPress 在桌面上要留空，
+/// 否则会抢走长按，菜单就不知道该从哪里弹出。
 Widget desktopRow({
   required Widget child,
   DetailTarget? target,
@@ -30,6 +31,9 @@ class _DesktopRow extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     return GestureDetector(
       onSecondaryTapUp: onMenu == null
+          ? null
+          : (details) => onMenu!(details.globalPosition),
+      onLongPressStart: onMenu == null
           ? null
           : (details) => onMenu!(details.globalPosition),
       child: ValueListenableBuilder<DetailTarget?>(
