@@ -118,8 +118,9 @@ import UserNotifications
     ).setMethodCallHandler { call, result in
       switch call.method {
       case "startAlert":
-        alert.start()
-        result(true)
+        let recording = call.arguments as? Bool ?? false
+        alert.start(recording: recording)
+        result(!recording)
       case "stopAlert":
         alert.stop()
         result(nil)
@@ -367,19 +368,26 @@ private final class IncomingCallAlert {
   /// 响铃前的音频类别，还回去之后为 nil
   private var previous: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
-  func start() {
-    let session = AVAudioSession.sharedInstance()
-    if previous == nil {
-      previous = (session.category, session.mode, session.categoryOptions)
-    }
-    // soloAmbient 跟随静音开关；播放、通话用的类别都不理会它
-    do {
-      try session.setCategory(.soloAmbient, mode: .default, options: [])
-      try session.setActive(true)
-    } catch {
-      NSLog("[Ringtone] 切换响铃音频会话失败: \(error.localizedDescription)")
-    }
+  /// [recording] 正在录语音消息：换类别会让录音失效，所以只震动、不出声。
+  /// 不能改成看类别是不是 playAndRecord：通话和录音结束后类别都不会还原，之后的来电就都不响了。
+  func start(recording: Bool) {
     stop()
+    let session = AVAudioSession.sharedInstance()
+    if recording {
+      // 录音时系统默认不震动
+      try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+    } else {
+      if previous == nil {
+        previous = (session.category, session.mode, session.categoryOptions)
+      }
+      // soloAmbient 跟随静音开关；播放、通话用的类别都不理会它
+      do {
+        try session.setCategory(.soloAmbient, mode: .default, options: [])
+        try session.setActive(true)
+      } catch {
+        NSLog("[Ringtone] 切换响铃音频会话失败: \(error.localizedDescription)")
+      }
+    }
     // 静音时震不震由系统设置决定
     AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
     timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
@@ -390,6 +398,10 @@ private final class IncomingCallAlert {
   func stop() {
     timer?.invalidate()
     timer = nil
+    let session = AVAudioSession.sharedInstance()
+    if session.allowHapticsAndSystemSoundsDuringRecording {
+      try? session.setAllowHapticsAndSystemSoundsDuringRecording(false)
+    }
   }
 
   /// 铃声停下之后调用。类别已被通话改掉时不动它，否则接通后会没有声音。
@@ -397,7 +409,13 @@ private final class IncomingCallAlert {
     guard let (category, mode, options) = previous else { return }
     previous = nil
     let session = AVAudioSession.sharedInstance()
-    guard session.category == .soloAmbient, category != .soloAmbient else { return }
+    guard session.category == .soloAmbient else { return }
+    do {
+      // 让被铃声打断的音乐等可以继续。接听的话，通话随后会自己启用
+      try session.setActive(false, options: .notifyOthersOnDeactivation)
+    } catch {
+      NSLog("[Ringtone] 停用响铃音频会话失败: \(error.localizedDescription)")
+    }
     do {
       try session.setCategory(category, mode: mode, options: options)
     } catch {

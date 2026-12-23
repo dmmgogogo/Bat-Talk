@@ -17,6 +17,7 @@ import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/incoming_call_overlay.dart';
 import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,6 +72,7 @@ void main() {
   late _Channel channel;
   late AppText t;
   final alerts = <String>[];
+  final sessionCalls = <String>[];
 
   setUpAll(() {
     final messenger =
@@ -92,7 +94,10 @@ void main() {
       'com.ryanheise.av_audio_session',
       'com.ryanheise.android_audio_manager',
     ]) {
-      messenger.setMockMethodCallHandler(MethodChannel(name), (_) async => null);
+      messenger.setMockMethodCallHandler(MethodChannel(name), (call) async {
+        sessionCalls.add(call.method);
+        return null;
+      });
     }
   });
   setUp(() async {
@@ -155,6 +160,21 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 10));
   }
+
+  // 必须是第一个：全局音频会话在一个进程里只配置一次
+  testWidgets('iOS 第一次用音频就是来电：结束时不把会话配置成播放类别', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await ring(tester, 'first');
+    await deliver(tester, 'call_hangup', {'call_id': 'first'});
+    expect(CallService().state, CallState.idle);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await finish(tester);
+    debugDefaultTargetPlatformOverride = null;
+    expect(alerts, containsAllInOrder(['startAlert', 'stopAlert']));
+    expect(sessionCalls, isNot(contains('setConfiguration')));
+  });
 
   for (final (reason, shown) in [
     ('answered', true),

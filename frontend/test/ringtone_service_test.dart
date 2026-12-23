@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:bat_talk/services/message_sound_service.dart';
 import 'package:bat_talk/services/ringtone_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -18,7 +19,7 @@ void main() {
 
   /// startAlert 的回答，为 null 时抛异常。
   bool? audible;
-  Completer<void>? starting;
+  Completer<void>? starting, loading;
 
   void mockPlayer(String id) {
     MockStreamHandlerEventSink? events;
@@ -34,6 +35,7 @@ void main() {
           log.add('用途 ${call.arguments['usage']}');
         case 'load':
           log.add('加载');
+          await loading?.future;
           events?.success({
             'processingState': 3,
             'updateTime': DateTime.now().millisecondsSinceEpoch,
@@ -55,7 +57,7 @@ void main() {
   setUp(() {
     log.clear();
     audible = true;
-    starting = null;
+    starting = loading = null;
     messenger.setMockMethodCallHandler(const MethodChannel('$root.methods'),
         (call) async {
       if (call.method == 'init') mockPlayer(call.arguments['id'] as String);
@@ -89,14 +91,23 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  /// 用来确认「没有再发生什么」。等某件事发生用 [until]，机器忙时才不会误报。
   Future<void> settle() =>
       Future<void>.delayed(const Duration(milliseconds: 250));
+
+  Future<void> until(String entry, {int times = 1}) async {
+    for (var i = 0; i < 2000; i++) {
+      if (log.where((l) => l == entry).length >= times) return;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    fail('没有等到「$entry」$times 次：$log');
+  }
 
   // iOS 的会话由原生设置。放在最前：全局会话只在第一次播放时配置
   test('iOS：不改全局音频会话；停震动不等播放器，铃声停了才还原会话', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     unawaited(ringtone.playRingtone());
-    await settle();
+    await until('播放');
     expect(log, containsAllInOrder(['startAlert', '加载', '播放']));
     expect(log, isNot(contains('改全局会话')));
     log.clear();
@@ -109,7 +120,7 @@ void main() {
   test('安卓：加载之前设成铃声用途（6）；停铃时停震动并释放', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     unawaited(ringtone.playRingtone());
-    await settle();
+    await until('播放');
     expect(log.where((l) => l != '改全局会话'),
         ['startAlert', '用途 6', '加载', '播放']);
     log.clear();
@@ -126,8 +137,7 @@ void main() {
 
     audible = null;
     unawaited(ringtone.playRingtone());
-    await settle();
-    expect(log, contains('播放'));
+    await until('播放');
   });
 
   test('还在准备就停铃：之后不会再响', () async {
@@ -140,11 +150,66 @@ void main() {
     expect(log, ['startAlert', 'stopAlert']);
   });
 
+  for (final finishes in [true, false]) {
+    test('加载途中停铃，之后加载${finishes ? '完成' : '一直没完成'}：不再响，没有未捕获异常',
+        () async {
+      final errors = <Object>[];
+      final done = Completer<void>();
+      runZonedGuarded(() async {
+        loading = Completer();
+        unawaited(ringtone.playRingtone());
+        await until('加载');
+        unawaited(ringtone.stopRingtone());
+        await until('stopAlert');
+        if (finishes) loading!.complete();
+        await until('释放');
+        await settle();
+        done.complete();
+      }, (e, _) {
+        errors.add(e);
+        if (!done.isCompleted) done.complete();
+      });
+      await done.future;
+      expect(errors, isEmpty);
+      expect(log, isNot(contains('播放')));
+
+      // 下一次来电照常
+      loading = null;
+      log.clear();
+      unawaited(ringtone.playRingtone());
+      await until('播放');
+    });
+  }
+
+  test('响铃时不播消息提示音，停铃后恢复；加载途中来电的也不播', () async {
+    audible = false; // 只震动也算响铃
+    unawaited(ringtone.playRingtone());
+    MessageSoundService().playReceiveSound();
+    await settle();
+    expect(log, ['startAlert']);
+    await ringtone.stopRingtone();
+
+    log.clear();
+    loading = Completer();
+    MessageSoundService().playReceiveSound();
+    await until('加载');
+    unawaited(ringtone.playRingtone());
+    loading!.complete();
+    await settle();
+    expect(log, isNot(contains('播放')));
+    await ringtone.stopRingtone();
+
+    log.clear();
+    loading = null;
+    MessageSoundService().playReceiveSound();
+    await until('播放');
+  });
+
   test('连着两次来电：先停掉前一个播放器，最后全部停下', () async {
     unawaited(ringtone.playRingtone());
-    await settle();
+    await until('播放');
     unawaited(ringtone.playRingtone());
-    await settle();
+    await until('播放', times: 2);
     await ringtone.stopRingtone();
     expect(log.where((l) => l == '播放'), hasLength(2));
     expect(log.where((l) => l == '释放'), hasLength(2));
@@ -154,7 +219,7 @@ void main() {
   test('Mac：照常播放，不碰手机的震动', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     unawaited(ringtone.playRingtone());
-    await settle();
+    await until('播放');
     await ringtone.stopRingtone();
     expect(log, containsAllInOrder(['加载', '播放', '释放']));
     expect(log.where((l) => l.endsWith('Alert') || l == 'releaseAudio'),
@@ -163,7 +228,7 @@ void main() {
 
   test('回铃音：不震动、不设铃声用途', () async {
     unawaited(ringtone.playRingback());
-    await settle();
+    await until('播放');
     await ringtone.stopRingback();
     expect(log, containsAllInOrder(['加载', '播放', '释放']));
     expect(log, isNot(contains('用途 6')));
