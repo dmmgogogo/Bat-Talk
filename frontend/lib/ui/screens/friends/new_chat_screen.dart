@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/friend_model.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/chat_list_provider.dart';
 import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/friend_provider.dart';
@@ -54,6 +55,14 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     super.dispose();
   }
 
+  /// 电脑上换成小卡片；手机在这张卡片里推入。
+  void _newContact() {
+    if (!DesktopLayout.enabled) return _push(const NewContactScreen());
+    final root = Navigator.of(context, rootNavigator: true).context;
+    closeTgSheet(context);
+    showNewContact(root);
+  }
+
   void _push(Widget page) => Navigator.push(
       context, MaterialPageRoute<void>(builder: (_) => page));
 
@@ -95,7 +104,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
               TgActionRow(
                 icon: Icons.person_add_alt,
                 label: text.t('new_contact_create'),
-                onTap: () => _push(const NewContactScreen()),
+                onTap: _newContact,
               ),
             ],
             Expanded(

@@ -1005,9 +1005,12 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await settle(tester);
           expect(find.byType(page), findsNothing);
-          expect(find.byType(NewChatScreen), findsOneWidget);
-          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-          await settle(tester);
+          // 电脑上新联系人是换成小卡片，不是推入，一次就关掉
+          if (!desktop || page != NewContactScreen) {
+            expect(find.byType(NewChatScreen), findsOneWidget);
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+            await settle(tester);
+          }
           expect(find.byType(NewChatScreen), findsNothing);
           expect(tester.takeException(), isNull);
           await close(tester);
@@ -1876,7 +1879,10 @@ void main() {
           await tester.tap(find.text('Carol'));
           await tester.pump();
         }
-        await tester.tap(pageAction);
+        // 桌面建群的按钮在下面，邀请的还在顶栏
+        await tester.tap(create
+            ? find.widgetWithText(ElevatedButton, t.t('group_create_action'))
+            : pageAction);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(TgLoading), findsOneWidget);

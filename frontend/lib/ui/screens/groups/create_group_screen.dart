@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../models/group_model.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
@@ -16,6 +17,7 @@ import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_metrics.dart';
+import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart' show kSettingsContentWidth;
 import '../../widgets/tg/friend_picker.dart';
 import '../../widgets/tg/tg_sheet.dart';
@@ -100,7 +102,9 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
             ),
             // 不选人也能建，之后再邀请
             trailing: _naming
-                ? TgButton(
+                ? DesktopLayout.enabled
+                    ? null // 电脑上按钮在下面
+                    : TgButton(
                     label: _text.t('group_create_action'),
                     onPressed: _createGroup)
                 : TgButton(
@@ -184,6 +188,14 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 onSubmitted: _createGroup,
               ),
             ]),
+            if (DesktopLayout.enabled) ...[
+              const SizedBox(height: 20),
+              SettingsPrimaryButton(
+                label: _text.t('group_create_action'),
+                pill: true,
+                onPressed: _createGroup,
+              ),
+            ],
           ]),
         ),
       ),

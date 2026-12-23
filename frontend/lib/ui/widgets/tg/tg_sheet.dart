@@ -13,10 +13,14 @@ import 'tg_widgets.dart';
 /// 手机：从底部升起，顶部大圆角，后面那一页缩小露出一点；往下拖顶栏或点右上角关闭。
 /// 桌面：右栏中间的对话框（没有双栏或放不下时在窗口中间），点外面或按 Esc 退一级，在第一页时关闭。
 /// 卡片在根导航上，里面用 [closeTgSheet] 关掉整张卡片。
-Future<T?> showTgSheet<T>(BuildContext context, WidgetBuilder builder) {
+///
+/// [compact] 只对桌面有效：窄一些、高度跟着内容走，适合只有几个输入框的一页，里面不能再推入页面。
+Future<T?> showTgSheet<T>(BuildContext context, WidgetBuilder builder,
+    {bool compact = false}) {
   final navigator = Navigator.of(context, rootNavigator: true);
   return navigator.push<T>(_TgSheetRoute<T>(
     builder: builder,
+    compact: compact,
     themes: InheritedTheme.capture(from: context, to: navigator.context),
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
   ));
@@ -37,9 +41,13 @@ void closeTgSheet(BuildContext context) {
 
 class _TgSheetRoute<T> extends PopupRoute<T> {
   _TgSheetRoute(
-      {required this.builder, required this.themes, required this.barrierLabel});
+      {required this.builder,
+      required this.compact,
+      required this.themes,
+      required this.barrierLabel});
 
   final WidgetBuilder builder;
+  final bool compact;
   final CapturedThemes themes;
 
   @override
@@ -171,11 +179,11 @@ class _SheetBodyState extends State<_SheetBody> {
   }
 
   /// 双栏时右栏的左边。按整个窗口居中会贴着左栏的边，看起来偏左。
-  static double _paneLeft(Size window) {
+  static double _paneLeft(Size window, double width) {
     final box = DesktopNav.detailKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return 0;
     final left = box.localToGlobal(Offset.zero).dx;
-    return window.width - left >= Tg.dialog.width + 40 ? left : 0;
+    return window.width - left >= width + 40 ? left : 0;
   }
 
   @override
@@ -183,6 +191,8 @@ class _SheetBodyState extends State<_SheetBody> {
     final desktop = DesktopLayout.enabled;
     final media = MediaQuery.of(context);
     final size = media.size;
+    final compact = desktop && widget.route.compact;
+    final width = compact ? Tg.compactDialog : Tg.dialog.width;
     final page = MediaQuery(
       data: desktop
           ? media.copyWith(
@@ -191,11 +201,13 @@ class _SheetBodyState extends State<_SheetBody> {
               viewInsets: EdgeInsets.zero)
           : media.removePadding(removeTop: true),
       child: TgSheetScope(
-        child: Navigator(
-          key: _nested,
-          onGenerateRoute: (settings) => MaterialPageRoute<void>(
-              settings: settings, builder: widget.builder),
-        ),
+        child: compact
+            ? SingleChildScrollView(child: widget.builder(context))
+            : Navigator(
+                key: _nested,
+                onGenerateRoute: (settings) => MaterialPageRoute<void>(
+                    settings: settings, builder: widget.builder),
+              ),
       ),
     );
     final colors = TgColors.of(context);
@@ -206,11 +218,14 @@ class _SheetBodyState extends State<_SheetBody> {
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): back},
         child: desktop
             ? Padding(
-                padding: EdgeInsets.only(left: _paneLeft(size)),
+                padding: EdgeInsets.only(left: _paneLeft(size, width)),
                 child: Center(
-                  child: SizedBox(
-                    width: math.min(Tg.dialog.width, size.width - 40),
-                    height: math.min(Tg.dialog.height, size.height - 60),
+                  child: Container(
+                    width: math.min(width, size.width - 40),
+                    height: compact
+                        ? null
+                        : math.min(Tg.dialog.height, size.height - 60),
+                    constraints: BoxConstraints(maxHeight: size.height - 60),
                     child: Material(
                       color: colors.sheet,
                       elevation: 16,

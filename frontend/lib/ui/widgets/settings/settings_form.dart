@@ -204,12 +204,16 @@ class SettingsPrimaryButton extends StatelessWidget {
     required this.onPressed,
     this.loading = false,
     this.destructive = false,
+    this.pill = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final bool loading;
   final bool destructive;
+
+  /// 两头全圆，弹出的卡片里用。
+  final bool pill;
 
   @override
   Widget build(BuildContext context) {
@@ -232,8 +236,10 @@ class SettingsPrimaryButton extends StatelessWidget {
             loading ? background : cs.onSurface.withValues(alpha: 0.12),
         disabledForegroundColor:
             loading ? foreground : cs.onSurface.withValues(alpha: 0.4),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(mac ? 10 : 14)),
+        shape: pill
+            ? const StadiumBorder()
+            : RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(mac ? 10 : 14)),
       ),
       child: loading
           ? SizedBox.square(

@@ -1,17 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_metrics.dart';
+import '../../widgets/settings/settings_form.dart';
 import '../../widgets/tg/tg_sheet.dart';
 import '../../widgets/tg/tg_widgets.dart';
 
 /// 弹出「新联系人」。[onSent] 在好友请求发送成功后调用。
 void showNewContact(BuildContext context, {VoidCallback? onSent}) =>
-    showTgSheet<void>(context, (_) => NewContactScreen(onSent: onSent));
+    showTgSheet<void>(context, (_) => NewContactScreen(onSent: onSent),
+        compact: true);
 
 /// 解析后端错误为友好文案
 String _friendlyError(String raw, AppText text) {
@@ -90,18 +93,59 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
   Widget build(BuildContext context) {
     final text = AppText(ref.watch(appLanguageProvider));
     final ready = _username.text.trim().isNotEmpty;
+    final close = TgButton(
+      icon: Icons.close_rounded,
+      iconSize: 29,
+      tooltip: text.t('close'),
+      onPressed: () => backInTgSheet(context),
+    );
+    final username = TgFieldRow(
+      controller: _username,
+      hint: text.t('friends_username_hint'),
+      autofocus: true,
+      enabled: !_sending,
+      nextFocus: _messageFocus,
+      error: _error,
+      onChanged: (_) => setState(() => _error = null),
+    );
+    final message = TgFieldRow(
+      controller: _message,
+      focusNode: _messageFocus,
+      hint: text.t('friends_verify_message'),
+      enabled: !_sending,
+      maxLines: 3,
+      maxLength: 200,
+      onSubmitted: _send,
+    );
+    if (DesktopLayout.enabled) {
+      // 照 Mac 版 Telegram：小卡片，按钮在下面
+      return ColoredBox(
+        color: TgColors.of(context).grouped,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TgHeader(title: text.t('new_contact'), leading: close),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(children: [
+              TgCard(children: [username, message]),
+              const SizedBox(height: 20),
+              SettingsPrimaryButton(
+                label: text.t('friends_add_title'),
+                loading: _sending,
+                pill: true,
+                onPressed: ready ? _send : null,
+              ),
+            ]),
+          ),
+        ]),
+      );
+    }
     return Scaffold(
       backgroundColor: TgColors.of(context).grouped,
       body: Column(children: [
         TgHeader(
           title: text.t('new_contact'),
           sheetTop: Tg.sheetFormHeaderTop,
-          leading: TgButton(
-            icon: Icons.close_rounded,
-            iconSize: 29,
-            tooltip: text.t('close'),
-            onPressed: () => backInTgSheet(context),
-          ),
+          leading: close,
           trailing: TgButton(
             icon: Icons.check_rounded,
             iconSize: 28,
@@ -115,29 +159,9 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(Tg.side, 22.5, Tg.side, 24),
             child: Column(children: [
-              TgCard(children: [
-                TgFieldRow(
-                  controller: _username,
-                  hint: text.t('friends_username_hint'),
-                  autofocus: true,
-                  enabled: !_sending,
-                  nextFocus: _messageFocus,
-                  error: _error,
-                  onChanged: (_) => setState(() => _error = null),
-                ),
-              ]),
+              TgCard(children: [username]),
               const SizedBox(height: Tg.cardGap),
-              TgCard(children: [
-                TgFieldRow(
-                  controller: _message,
-                  focusNode: _messageFocus,
-                  hint: text.t('friends_verify_message'),
-                  enabled: !_sending,
-                  maxLines: 3,
-                  maxLength: 200,
-                  onSubmitted: _send,
-                ),
-              ]),
+              TgCard(children: [message]),
             ]),
           ),
         ),

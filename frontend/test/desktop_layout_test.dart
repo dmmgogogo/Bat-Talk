@@ -19,6 +19,7 @@ import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/friends/new_chat_screen.dart';
+import 'package:bat_talk/ui/screens/friends/new_contact_screen.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -591,6 +592,37 @@ void main() {
       expect(sheet.right, lessThanOrEqualTo(size.width - 20));
       await close(tester);
     }
+  });
+
+  testWidgets('新联系人：小卡片高度跟着内容走，按钮在下面，没填用户名不能点', (tester) async {
+    await show(tester);
+    await tester.tap(find.byTooltip('新建对话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建联系人'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NewChatScreen), findsNothing);
+    final page = find.byType(NewContactScreen);
+    Rect card() => tester.getRect(page);
+    final before = card();
+    expect(before.width, 320);
+    expect(before.height, inInclusiveRange(200, 260));
+    expect(before.center.dx, closeTo((324 + 1298) / 2, 1));
+    expect(find.descendant(of: page, matching: find.byIcon(Icons.check_rounded)),
+        findsNothing);
+    final button = find.descendant(
+        of: page, matching: find.widgetWithText(ElevatedButton, '添加好友'));
+    expect(tester.widget<ElevatedButton>(button).onPressed, isNull);
+    final fields =
+        find.descendant(of: page, matching: find.byType(TextField));
+    expect(tester.getRect(button).top,
+        greaterThan(tester.getRect(fields.last).bottom));
+    await tester.enterText(fields.first, 'nobody');
+    await tester.pump();
+    expect(tester.widget<ElevatedButton>(button).onPressed, isNotNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    await close(tester);
   });
 
   testWidgets('顶部条：按钮、输入框、空白分得清', (tester) async {

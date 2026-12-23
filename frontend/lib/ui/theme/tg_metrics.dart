@@ -199,6 +199,9 @@ abstract final class Tg {
 
   /// 居中对话框的尺寸，窗口小时跟着缩。
   static const Size dialog = Size(420, 620);
+
+  /// 只有几个输入框的小卡片的宽度，照 Mac 版 Telegram 的「添加联系人」。
+  static const double compactDialog = 320;
   static const double dialogRadius = 16;
 
   /// 放大系统字号时，固定高度的行跟着变高。
