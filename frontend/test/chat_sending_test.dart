@@ -11,6 +11,7 @@ import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/friend_model.dart';
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';
+import 'package:bat_talk/providers/chat_list_provider.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
@@ -2958,6 +2959,15 @@ void main() {
         find.descendant(of: find.byType(ChatHeader), matching: find.text(s));
     await show(tester, chat);
     expect(badge('11'), findsOneWidget, reason: '3 + 两个群各 4');
+    // 打开聊天会清掉它自己的未读，排除的是哪个会话要直接问
+    expect(
+        container(tester)
+            .read(otherUnreadProvider(const DetailTarget.chat(_carol))),
+        8);
+    expect(
+        container(tester)
+            .read(otherUnreadProvider(const DetailTarget.group(_gid))),
+        7);
     container(tester).read(groupMuteProvider.notifier).toggle(_gid + 1);
     await settle(tester);
     expect(badge('7'), findsOneWidget);
@@ -3129,6 +3139,27 @@ void main() {
     expect(infoPage, findsNothing);
     expect(find.text('首页'), findsOneWidget);
     await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  testWidgets('手机通话盖着时群被解散：只关掉群聊页和资料页，通话页还在', (tester) async {
+    silence(tester);
+    await show(tester, const Scaffold(body: Text('首页')));
+    await pushPage(tester, group);
+    await tester.tap(find.descendant(
+        of: find.byType(ChatHeader), matching: find.byType(SkinAvatar)));
+    await settle(tester);
+    final call = _Call();
+    await pushPage(tester, callPage(call));
+    await push(tester, 'group_dissolved', {'group_id': _gid, 'group_name': 'G'});
+    await settle(tester);
+    expect(find.byType(CallScreen), findsOneWidget);
+    expect(find.byType(GroupChatScreen, skipOffstage: false), findsNothing);
+    expect(find.byType(GroupInfoScreen, skipOffstage: false), findsNothing);
+    call.end();
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.text('首页'), findsOneWidget);
     await close(tester);
   });
 
