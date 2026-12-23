@@ -14,7 +14,7 @@ import 'settings_list.dart';
 /// 人多时按需构建的一组行：第一行和最后一行带圆角，拼起来是一张卡片。
 /// 放在 ListView.builder 里，两侧留白用 [settingsSide]。
 class SettingsListItem extends StatelessWidget {
-  const SettingsListItem({
+  SettingsListItem({
     super.key,
     required this.index,
     required this.count,
@@ -29,7 +29,7 @@ class SettingsListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const radius = Radius.circular(Tg.cardRadius);
+    final radius = Radius.circular(Tg.cardRadius);
     return Material(
       color: SettingsColors.card(context),
       borderRadius: BorderRadius.vertical(

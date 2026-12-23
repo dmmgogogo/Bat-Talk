@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/chat_drafts.dart';
 import '../../services/signal_protocol_service.dart';
 import '../desktop/desktop_nav.dart';
+import '../desktop/desktop_row.dart';
 import '../i18n/app_text.dart';
 
 /// 会话行名字下面的两行：有没发出的文字时是「草稿: 内容」（参照 Telegram），否则是
@@ -49,7 +50,8 @@ class DraftPreview extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: style?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurface)),
+                        color: desktopRowForeground(context) ??
+                            Theme.of(context).colorScheme.onSurface)),
                 content,
               ],
             );

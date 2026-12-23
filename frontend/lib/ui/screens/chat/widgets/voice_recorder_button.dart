@@ -152,8 +152,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
           ),
         ],
       ),
-      padding: EdgeInsets.symmetric(
-          horizontal: 12 + ChatComposerStyle.sideInset(context), vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: SafeArea(
         top: false,
         child: Row(

@@ -205,7 +205,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
             icon: Icons.refresh_rounded,
             onPressed: _load,
           ),
-          const SizedBox(height: TgChat.settingsGap),
+          SizedBox(height: TgChat.settingsGap),
         ] else if (devices == null)
           const SettingsCard(
             padding: EdgeInsets.all(28),
@@ -316,7 +316,7 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
             heightFactor: 1,
             child: SettingsIcon(icon, color: color),
           ),
-          const SizedBox(width: TgChat.settingsIconGap),
+          SizedBox(width: TgChat.settingsIconGap),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

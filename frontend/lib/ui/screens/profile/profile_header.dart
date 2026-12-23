@@ -87,14 +87,14 @@ class ProfileHeader extends StatelessWidget {
     final phone = maskPhoneNumber(profile.phoneNumber).trim();
     final handle = '@${profile.username}';
     final muted = TextStyle(
-        fontSize: 13, height: 1.35, color: cs.onSurfaceVariant);
+        fontSize: 12.5, height: 1.35, color: cs.onSurfaceVariant);
     Text line(String text, TextStyle style) => Text(text,
         maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
     if (sidebar) {
       final name = line(
       profile.displayName,
       TextStyle(
-        fontSize: 16,
+        fontSize: 14,
         height: 1.3,
         fontWeight: FontWeight.w600,
         color: cs.onSurface,
@@ -103,7 +103,7 @@ class ProfileHeader extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(bottom: 14),
         child: Row(children: [
-          const SizedBox(width: 10),
+          const SizedBox(width: 14),
           ProfileAvatar(
               profile: profile,
               size: 60,
@@ -138,7 +138,7 @@ class ProfileHeader extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: TgChat.infoCardTop),
+      padding: EdgeInsets.only(bottom: TgChat.infoCardTop),
       child: InkWell(
         onTap: onOpen,
         borderRadius: BorderRadius.circular(Tg.cardRadius),

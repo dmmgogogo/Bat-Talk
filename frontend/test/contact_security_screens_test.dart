@@ -23,6 +23,7 @@ import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/chat/contact_info_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
@@ -33,6 +34,7 @@ import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
+import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -498,7 +500,7 @@ void main() {
         .resolve(TextDirection.ltr)
         .top;
 
-    testWidgets('没有整行条，状态在胶囊里，点击进安全码页', (tester) async {
+    testWidgets('没有整行条，状态在胶囊里，点击进资料页，再进安全码页', (tester) async {
       await prepare(tester);
       await tester.runAsync(() => contacts.refresh(bobId));
       await showDesktop(tester, chat);
@@ -512,9 +514,12 @@ void main() {
       expect(inHeader(t.t('contact_unverified')), findsNothing);
       final verified = inHeader(t.t('contact_verified'));
       expect(tester.widget<Text>(verified).style!.color,
-          Theme.of(tester.element(header)).colorScheme.primary);
+          TgChatColors.of(tester.element(header)).glassAccent);
 
       await tester.tap(verified);
+      await settle(tester);
+      expect(find.byType(ContactInfoScreen), findsOneWidget);
+      await tester.tap(find.text(t.t('safety_title')));
       await settle(tester);
       expect(find.byType(ContactSecurityScreen), findsOneWidget);
       await close(tester);

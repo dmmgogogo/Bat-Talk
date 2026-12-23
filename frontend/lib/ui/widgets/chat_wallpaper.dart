@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../desktop/desktop_nav.dart';
 import '../theme/app_skin.dart';
 
 /// 聊天背景的一套配色：几个色点柔和混合成渐变，上面铺一层淡线条。
@@ -104,6 +105,10 @@ class ChatWallpaper extends StatefulWidget {
   final double patternScale;
   final Widget child;
 
+  /// 电脑外壳在整个窗口后面铺了一份背景，里面的聊天页自己不用再画，底色要留透明。
+  static bool isWindowWide(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<DesktopPaneScope>() != null;
+
   /// [context] 是不是直接铺在聊天背景上，公共部件据此换成看得清的颜色。
   static bool isBehind(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_WallpaperScope>() != null;
@@ -130,9 +135,12 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
   @override
   Widget build(BuildContext context) {
     final palette = ChatWallpaperPalette.of(widget.theme ?? Theme.of(context));
-    if (palette == null) {
+    if (palette == null ||
+        (widget.theme == null && ChatWallpaper.isWindowWide(context))) {
       _useTile(null);
-      return widget.child;
+      return palette == null
+          ? widget.child
+          : _WallpaperScope(child: widget.child);
     }
     final ratio = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
     _useTile(PatternTile.acquire(palette, ratio));

@@ -28,6 +28,7 @@ class _HostState extends State<_Host> {
   var tab = DesktopTab.chats;
   @override
   Widget build(BuildContext context) => DesktopShell(
+        rail: (_, __) => const SizedBox(),
         currentTab: tab,
         onSelectTab: (t) => setState(() => tab = t),
         master: Scaffold(
@@ -258,7 +259,7 @@ void main() {
     await show(tester);
     final divider = find.byKey(const ValueKey('desktop_divider'));
     double width() => tester.getSize(left).width;
-    expect(width(), 340);
+    expect(width(), 316);
     await tester.timedDragFrom(tester.getCenter(divider), const Offset(300, 0),
         const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
@@ -267,7 +268,7 @@ void main() {
 
     resize(tester, 760);
     await tester.pumpAndSettle();
-    expect(width(), 339);
+    expect(width(), 332);
     await tester.timedDragFrom(tester.getCenter(divider), const Offset(-200, 0),
         const Duration(milliseconds: 200));
     await tester.pumpAndSettle();

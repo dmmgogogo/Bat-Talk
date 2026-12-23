@@ -3,9 +3,10 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../../platform/desktop_caps.dart';
+import '../theme/tg_mac_metrics.dart';
 
 /// 推入右栏的列表页，内容的最大宽度。
-const double kDesktopContentWidth = 560;
+const double kDesktopContentWidth = TgMac.contentWidth;
 
 /// 栏宽超过 [kDesktopContentWidth] 时两侧各补的留白，让内容居中。手机恒为 0。
 ///

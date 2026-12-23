@@ -17,6 +17,7 @@ import '../../theme/theme_skin_provider.dart';
 import '../../widgets/debug_tap_to_reveal.dart';
 import '../../widgets/settings/settings_dialogs.dart';
 import '../../widgets/settings/settings_list.dart';
+import '../../widgets/tg/tg_widgets.dart';
 import '../../widgets/update_tile.dart';
 import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
@@ -92,17 +93,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     );
     if (sidebar) {
       return Scaffold(
-        appBar: AppBar(
-          toolbarHeight: 56,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: Text(
-            AppText(ref.watch(appLanguageProvider)).t('settings'),
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        body: Column(children: [
+          TgHeader(
+              title: AppText(ref.watch(appLanguageProvider)).t('settings')),
+          Expanded(
+            child: SettingsSidebar(
+                child: Focus(focusNode: _listFocus, child: list)),
           ),
-        ),
-        body: SettingsSidebar(
-            child: Focus(focusNode: _listFocus, child: list)),
+        ]),
       );
     }
     return Scaffold(

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +19,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/list_metrics.dart';
@@ -328,7 +331,6 @@ class _CallsTabState extends ConsumerState<CallsTab> {
     final first = group.first;
     final contact = _contactOf(first.contactId);
     return desktopRow(
-      target: DetailTarget.chat(contact.id),
       onMenu: (anchor) => _showMenu(contact, anchor: anchor),
       child: InkWell(
         // 按这条记录的类型回拨
@@ -338,13 +340,15 @@ class _CallsTabState extends ConsumerState<CallsTab> {
         onLongPress: () => _showMenu(contact),
         child: TgDivided(
           show: true,
-          indent: Tg.personText,
+          indent: Tg.personTextStart,
           child: SizedBox(
-          height: TgPersonRow.height(context),
+          height: DesktopLayout.enabled
+              ? Tg.scaled(context, TgMac.callRow)
+              : TgPersonRow.height(context),
           child: Row(
             children: [
-              const SizedBox(width: Tg.personSide),
-              _avatar(contact, Tg.personAvatar),
+              SizedBox(width: Tg.personLeft),
+              _avatar(contact, Tg.personAvatarSize),
               const SizedBox(width: Tg.avatarGap),
               Expanded(
                 child: Column(
@@ -383,7 +387,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: Tg.personSubtitleSize,
+                                fontSize: Tg.personSubtitle,
                                 height: 1.2, letterSpacing: 0,
                                 color: colors.secondary),
                           ),
@@ -409,7 +413,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                 icon: Icon(Icons.info_outline,
                     size: rowIconSize, color: cs.primary),
               ),
-              SizedBox(width: Tg.side - rowIconInset),
+              SizedBox(width: math.max(0, Tg.listSide - rowIconInset)),
             ],
           ),
           ),
@@ -420,7 +424,6 @@ class _CallsTabState extends ConsumerState<CallsTab> {
 
   Widget _body(CallHistory history, bool failed, AppText text,
       AppLanguage language) {
-    final desktop = DesktopLayout.enabled;
     final groups = _group(_missedOnly
         ? history.records.where((r) => r.missed)
         : history.records);
@@ -452,7 +455,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
       onRefresh: _refresh,
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.only(bottom: desktop ? 16 : Tg.listBottom),
+        padding: EdgeInsets.only(bottom: Tg.listBottom),
         itemCount: groups.length,
         itemBuilder: (_, i) => _row(groups[i], text, language),
       ),
