@@ -6,6 +6,7 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/theme_skin_provider.dart';
 import '../../widgets/settings/settings_list.dart';
+import '../chat/widgets/chat_bubble.dart';
 
 String skinLabel(AppThemeSkin skin, AppText text) => text.t(switch (skin) {
       AppThemeSkin.modernBusiness => 'theme_modern_business',
@@ -102,51 +103,18 @@ class _Bubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final meta = Theme.of(context).extension<ChatBubbleMeta>();
-    final cs = Theme.of(context).colorScheme;
-    final radius = Radius.circular(meta?.bubbleRadius ?? 16);
-    final tail = Radius.circular(meta?.tailRadius ?? 5);
-    final border = mine ? meta?.sentBorderColor : meta?.receivedBorderColor;
-    final metaColor = (mine ? meta?.sentMetaColor : meta?.receivedMetaColor) ??
-        cs.onSurfaceVariant;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+      child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 300),
-        padding: const EdgeInsets.fromLTRB(12, 8, 10, 7),
-        decoration: BoxDecoration(
-          color: (mine ? meta?.sentBgColor : meta?.receivedBgColor) ??
-              cs.surfaceContainerHighest,
-          border: border == null ? null : Border.all(color: border),
-          boxShadow: mine ? meta?.sentShadow : meta?.receivedShadow,
-          borderRadius: BorderRadius.only(
-            topLeft: radius,
-            topRight: radius,
-            bottomLeft: mine ? radius : tail,
-            bottomRight: mine ? tail : radius,
+        child: ChatTextBubble(
+          text: text,
+          isMine: mine,
+          time: ChatBubbleTime(
+            time: time,
+            color: chatBubbleColors(context, isMine: mine).meta,
+            read: mine ? true : null,
           ),
-        ),
-        child: Wrap(
-          alignment: WrapAlignment.end,
-          crossAxisAlignment: WrapCrossAlignment.end,
-          spacing: 8,
-          children: [
-            Text(text,
-                style: TextStyle(
-                    fontSize: 15,
-                    height: 1.35,
-                    color: (mine
-                            ? meta?.sentTextColor
-                            : meta?.receivedTextColor) ??
-                        cs.onSurface)),
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(time, style: TextStyle(fontSize: 11, color: metaColor)),
-              if (mine) ...[
-                const SizedBox(width: 3),
-                Icon(Icons.done_all, size: 14, color: metaColor),
-              ],
-            ]),
-          ],
         ),
       ),
     );

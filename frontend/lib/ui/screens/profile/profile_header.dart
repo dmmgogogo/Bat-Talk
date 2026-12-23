@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../../models/user_profile.dart';
-import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_metrics.dart';
+import '../../widgets/settings/settings_info.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'profile_actions.dart';
@@ -38,6 +40,7 @@ class ProfileAvatar extends StatelessWidget {
             size: size,
             avatarUrl: profile.avatarUrl,
           ),
+          if (SettingsSidebar.of(context))
           Positioned(
             right: 0,
             bottom: 0,
@@ -48,9 +51,7 @@ class ProfileAvatar extends StatelessWidget {
                 color: cs.primary,
                 shape: BoxShape.circle,
                 border: Border.all(
-                    color: SettingsSidebar.of(context)
-                        ? Theme.of(context).scaffoldBackgroundColor
-                        : SettingsColors.background(context),
+                    color: Theme.of(context).scaffoldBackgroundColor,
                     width: 2),
               ),
               child: Icon(Icons.photo_camera,
@@ -86,19 +87,19 @@ class ProfileHeader extends StatelessWidget {
     final phone = maskPhoneNumber(profile.phoneNumber).trim();
     final handle = '@${profile.username}';
     final muted = TextStyle(
-        fontSize: sidebar ? 13 : 15, height: 1.35, color: cs.onSurfaceVariant);
+        fontSize: 13, height: 1.35, color: cs.onSurfaceVariant);
     Text line(String text, TextStyle style) => Text(text,
         maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
-    final name = line(
+    if (sidebar) {
+      final name = line(
       profile.displayName,
       TextStyle(
-        fontSize: sidebar ? 16 : 24,
+        fontSize: 16,
         height: 1.3,
         fontWeight: FontWeight.w600,
         color: cs.onSurface,
       ),
     );
-    if (sidebar) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 14),
         child: Row(children: [
@@ -137,34 +138,20 @@ class ProfileHeader extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(children: [
-        ProfileAvatar(
-            profile: profile,
-            size: DesktopLayout.enabled ? 84 : 96,
-            tooltip: avatarTooltip,
-            onTap: onAvatar),
-        const SizedBox(height: 6),
-        InkWell(
-          onTap: onOpen,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Column(children: [
-              name,
-              const SizedBox(height: 2),
-              // 一行放不下时换行，不截断
-              Wrap(
-                alignment: WrapAlignment.center,
-                children: [
-                  if (phone.isNotEmpty) Text('$phone · ', style: muted),
-                  line(handle, muted),
-                ],
-              ),
-            ]),
-          ),
+      padding: const EdgeInsets.only(bottom: TgChat.infoCardTop),
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(Tg.cardRadius),
+        child: InfoHeader(
+          avatar: ProfileAvatar(
+              profile: profile,
+              size: TgChat.infoAvatar,
+              tooltip: avatarTooltip,
+              onTap: onAvatar),
+          name: profile.displayName,
+          subtitle: phone.isEmpty ? handle : '$phone · $handle',
         ),
-      ]),
+      ),
     );
   }
 }

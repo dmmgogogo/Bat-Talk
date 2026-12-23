@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../../i18n/app_language_provider.dart';
 import '../../../i18n/app_text.dart';
+import '../../../theme/tg_chat_metrics.dart';
 
 /// 消息跨天时插在中间的日期小胶囊（今天 / 昨天 / 10月12日），单聊群聊共用。
 class ChatDateSeparator extends StatelessWidget {
@@ -35,26 +36,39 @@ class ChatDateSeparator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    // 上面那条气泡已经带了间距
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            color: cs.surface.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            label(date, language, text),
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
+      padding: const EdgeInsets.only(
+          top: TgChat.dateGap - TgChat.bubbleGap, bottom: TgChat.dateGap),
+      child: Center(child: ChatServicePill(label(date, language, text))),
     );
   }
+}
+
+/// 日期、系统提示共用的深色半透明胶囊，白字。长的提示会换行。
+class ChatServicePill extends StatelessWidget {
+  const ChatServicePill(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints: const BoxConstraints(minHeight: TgChat.dateHeight),
+        padding: const EdgeInsets.symmetric(
+            horizontal: TgChat.datePadding, vertical: 3),
+        decoration: BoxDecoration(
+          color: TgChatColors.of(context).datePill,
+          borderRadius: BorderRadius.circular(TgChat.dateHeight / 2),
+        ),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: TgChat.dateTextSize,
+            height: 16 / TgChat.dateTextSize,
+            fontWeight: FontWeight.w500,
+            color: Colors.white,
+          ),
+        ),
+      );
 }

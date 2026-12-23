@@ -6,6 +6,8 @@ import '../../../providers/user_provider.dart';
 import '../../../utils/exceptions.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_chat_metrics.dart';
+import '../../widgets/settings/settings_info.dart';
 import '../../widgets/settings/settings_list.dart';
 import 'profile_actions.dart';
 import 'profile_header.dart';
@@ -29,53 +31,62 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
     final state = ref.watch(userProfileProvider);
     final profile = state.valueOrNull;
     final phone = profile == null ? '' : maskPhoneNumber(profile.phoneNumber);
-    return SettingsPage(
+    Future<void> refresh() => ref.read(userProfileProvider.notifier).refresh();
+    if (profile == null) {
+      return SettingsPage(
+        title: text.t('settings_my_profile'),
+        onRefresh: refresh,
+        children: [ProfileUnavailable(state: state, text: text)],
+      );
+    }
+    return InfoPage(
       title: text.t('settings_my_profile'),
-      onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
-      children: profile == null
-          ? [ProfileUnavailable(state: state, text: text)]
-          : [
-              Center(
-                child: ProfileAvatar(
-                    profile: profile,
-                    size: 96,
-                    tooltip: text.t('settings_change_photo'),
-                    onTap: changeAvatar),
-              ),
-              Center(
-                child: TextButton(
-                  onPressed: changeAvatar,
-                  child: Text(text.t('settings_change_photo'),
-                      style: const TextStyle(fontSize: 15)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SettingsGroup(children: [
-                SettingsInfoRow(
-                  label: text.t('nickname'),
-                  value: profile.nickname.isEmpty
-                      ? text.t('not_set')
-                      : profile.nickname,
-                  onTap: () => editNickname(profile.nickname),
-                ),
-                SettingsInfoRow(
-                    label: text.t('username'), value: '@${profile.username}'),
-                SettingsInfoRow(
-                    label: text.t('phone'),
-                    value: phone.isEmpty ? text.t('not_set') : phone),
-              ]),
-              SettingsGroup(children: [
-                SettingsInfoRow(
-                    label: text.t('register_time'),
-                    value: _formatDate(profile.createdAt)),
-                SettingsInfoRow(
-                  label: text.t('last_login'),
-                  value: profile.lastLoginAt > 0
-                      ? _formatDate(profile.lastLoginAt)
-                      : text.t('never_logged_in'),
-                ),
-              ]),
-            ],
+      onRefresh: refresh,
+      header: InfoHeader(
+        avatar: ProfileAvatar(
+            profile: profile,
+            size: TgChat.infoAvatar,
+            tooltip: text.t('settings_change_photo'),
+            onTap: changeAvatar),
+        name: profile.displayName,
+        subtitle: '@${profile.username}',
+      ),
+      slivers: [
+        SliverList.list(children: [
+          SettingsGroup(children: [
+            SettingsActionRow(
+              icon: Icons.add_a_photo_outlined,
+              title: text.t('settings_change_photo'),
+              onTap: changeAvatar,
+            ),
+          ]),
+          SettingsGroup(children: [
+            SettingsInfoRow(
+              label: text.t('nickname'),
+              value: profile.nickname.isEmpty
+                  ? text.t('not_set')
+                  : profile.nickname,
+              onTap: () => editNickname(profile.nickname),
+            ),
+            SettingsInfoRow(
+                label: text.t('username'), value: '@${profile.username}'),
+            SettingsInfoRow(
+                label: text.t('phone'),
+                value: phone.isEmpty ? text.t('not_set') : phone),
+          ]),
+          SettingsGroup(children: [
+            SettingsInfoRow(
+                label: text.t('register_time'),
+                value: _formatDate(profile.createdAt)),
+            SettingsInfoRow(
+              label: text.t('last_login'),
+              value: profile.lastLoginAt > 0
+                  ? _formatDate(profile.lastLoginAt)
+                  : text.t('never_logged_in'),
+            ),
+          ]),
+        ]),
+      ],
     );
   }
 }

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_metrics.dart';
 import '../sonar/skin_avatar.dart';
 import 'settings_form.dart';
 import 'settings_list.dart';
@@ -17,7 +19,7 @@ class SettingsListItem extends StatelessWidget {
     required this.index,
     required this.count,
     required this.child,
-    this.separatorIndent = 68,
+    this.separatorIndent = Tg.personText,
   });
 
   final int index;
@@ -27,7 +29,7 @@ class SettingsListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const radius = Radius.circular(16);
+    const radius = Radius.circular(Tg.cardRadius);
     return Material(
       color: SettingsColors.card(context),
       borderRadius: BorderRadius.vertical(
@@ -36,15 +38,20 @@ class SettingsListItem extends StatelessWidget {
       ),
       // 点按的底色也要裁成圆角
       clipBehavior: Clip.antiAlias,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (index > 0)
-          Divider(
-            height: 0.5,
-            thickness: 0.5,
-            indent: separatorIndent,
-            color: SettingsColors.separator(context),
-          ),
+      child: Stack(children: [
         child,
+        if (index > 0)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: Divider(
+              height: Tg.hairline,
+              thickness: Tg.hairline,
+              indent: separatorIndent,
+              color: SettingsColors.separator(context),
+            ),
+          ),
       ]),
     );
   }
@@ -69,10 +76,10 @@ class SettingsPersonRow extends StatelessWidget {
     this.enabled = true,
   });
 
-  static const double avatarSize = 40;
+  static const double avatarSize = Tg.personAvatar;
 
   /// 有勾选圆圈时分隔线的起点，对齐名字。
-  static const double checkedIndent = 16 + 24 + 12 + avatarSize + 12;
+  static const double checkedIndent = 8 + 40 + 4 + avatarSize + Tg.avatarGap;
 
   final Widget? check;
   final String seed;
@@ -98,10 +105,10 @@ class SettingsPersonRow extends StatelessWidget {
     final check = this.check;
     return ListTile(
       contentPadding: EdgeInsets.fromLTRB(
-          check == null ? 16 : 8, 0, trailing == null ? 16 : 6, 0),
-      horizontalTitleGap: 12,
-      minVerticalPadding: 8,
-      minTileHeight: 58,
+          check == null ? Tg.personSide : 8, 0, trailing == null ? 16 : 6, 0),
+      horizontalTitleGap: Tg.avatarGap,
+      minVerticalPadding: 6,
+      minTileHeight: Tg.personRow,
       onTap: onTap,
       leading: Opacity(
         opacity: enabled ? 1 : 0.5,
@@ -119,7 +126,8 @@ class SettingsPersonRow extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontSize: DesktopLayout.enabled ? 15 : 16,
+          fontSize: TgChat.settingsTitle,
+          height: 1.25,
           fontWeight: FontWeight.w500,
           color: enabled ? cs.onSurface : cs.onSurfaceVariant,
         ),
@@ -127,7 +135,9 @@ class SettingsPersonRow extends StatelessWidget {
       subtitle: Text(
         subtitle,
         style: TextStyle(
-            fontSize: 13, color: warning ? cs.error : cs.onSurfaceVariant),
+            fontSize: Tg.personSubtitleSize,
+            height: 1.25,
+            color: warning ? cs.error : TgColors.of(context).secondary),
       ),
       trailing: trailing,
     );

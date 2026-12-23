@@ -364,3 +364,15 @@ String _memberLine(Group group, AppLanguage language) {
   final role = group.myRole;
   return role == null ? count : '$count • ${role.displayName}';
 }
+
+/// 聊天页返回键上的未读数：除 [DetailTarget] 这个会话以外的合计，免打扰的群不计，
+/// 与底栏角标一致。
+final otherUnreadProvider =
+    Provider.autoDispose.family<int, DetailTarget>((ref, current) {
+  final muted = ref.watch(groupMuteProvider);
+  var total = 0;
+  ref.watch(_unreadProvider).forEach((t, count) {
+    if (t != current && !(t.isGroup && muted.contains(t.id))) total += count;
+  });
+  return total;
+});
