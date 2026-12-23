@@ -254,6 +254,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final expanded = call != null && call.expanded;
         // 单栏时浮层和通话条都占整个窗口宽
         final covered = expanded && (!wide || call.fullscreen);
+        // 双栏时展开的浮层和左栏一样是一张圆角卡片，四周留同样的空隙
+        final callGap = expanded && !covered ? gap : 0.0;
         final bar = call != null && !expanded ? CallCompactBar.height : 0.0;
         // 红绿灯在最左边一栏上面，内容往下让；通话条自己让开之后下面的不用再让
         const inset = TgMac.titleInset;
@@ -325,7 +327,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   bottom: 0,
                   width: total - detailLeft,
                   child: _Pane(
-                    visible: showDetail,
+                    // 浮层四周有空隙，不藏起来会露出聊天页的边
+                    visible: showDetail && !expanded,
                     covered: expanded,
                     top: detailInset,
                     size: Size(total - detailLeft,
@@ -342,16 +345,21 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                 if (call != null)
                   Positioned(
                     key: ValueKey(expanded),
-                    left: covered ? 0 : detailLeft,
-                    top: expanded ? 0 : barTop,
-                    right: 0,
-                    bottom: expanded ? 0 : null,
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                          padding: EdgeInsets.only(top: covered ? inset : 0)),
-                      child: expanded
-                          ? DesktopCallPanel(session: call, canFullscreen: wide)
-                          : DesktopCallBar(session: call),
+                    left: covered ? 0 : detailLeft + callGap,
+                    top: expanded ? callGap : barTop,
+                    right: callGap,
+                    bottom: expanded ? callGap : null,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                          callGap > 0 ? TgMac.paneRadius : 0),
+                      child: MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                            padding: EdgeInsets.only(top: covered ? inset : 0)),
+                        child: expanded
+                            ? DesktopCallPanel(
+                                session: call, canFullscreen: wide)
+                            : DesktopCallBar(session: call),
+                      ),
                     ),
                   ),
                 if (wide && !covered)

@@ -261,7 +261,9 @@ void main() {
     unawaited(call(video: true)!.then((_) => closed = true));
     await settle(tester);
     expect(service.log, ['拨打 9 视频']);
-    expect(tester.getRect(panel), const Rect.fromLTRB(324, 0, 1100, 720));
+    expect(tester.getRect(panel), const Rect.fromLTRB(332, 8, 1092, 712),
+        reason: '和左栏一样四周留 8');
+    expect(find.text('聊天 1'), findsNothing, reason: '空隙里不能露出聊天页');
     final controller = DesktopCallOverlay.current.value!.controller;
     service.go(CallState.connected);
     await settle(tester);
@@ -338,7 +340,7 @@ void main() {
     expect(tester.getSize(panel).width, 600);
     resize(tester, 1100);
     await settle(tester);
-    expect(tester.getRect(panel).left, 324);
+    expect(tester.getRect(panel).left, 332);
     await finish(tester);
   });
 
@@ -347,12 +349,12 @@ void main() {
     call();
     await settle(tester);
     await press(tester, [LogicalKeyboardKey.escape]);
-    expect(tester.getRect(panel).left, 324, reason: '没全屏时不管 Esc');
+    expect(tester.getRect(panel).left, 332, reason: '没全屏时不管 Esc');
     await tester.tap(button('全屏'));
     await settle(tester);
     expect(tester.getRect(panel), const Rect.fromLTRB(0, 0, 1100, 720));
     await press(tester, [LogicalKeyboardKey.escape]);
-    expect(tester.getRect(panel).left, 324);
+    expect(tester.getRect(panel).left, 332);
 
     await tester.tap(button('全屏'));
     await settle(tester);
