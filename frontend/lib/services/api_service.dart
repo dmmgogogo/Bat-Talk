@@ -485,10 +485,10 @@ class ApiService {
   }
 
   Future<_RefreshResult> _doRefreshAccessToken() async {
-    final box = Hive.box(AppConfig.userBox);
-    final refreshToken = box.get('refresh_token');
+    var refreshToken = '';
     try {
-      if (refreshToken == null || refreshToken.toString().isEmpty) {
+      refreshToken = AuthSession.refreshToken;
+      if (refreshToken.isEmpty) {
         // 再试多少次都不会成功，只能重新登录
         _logger.w('refresh_token 不存在，无法续期');
         return _RefreshResult.rejected;
@@ -508,11 +508,11 @@ class ApiService {
       if (resp.data is! Map || resp.data['code'] != 200) {
         _logger.w('续期失败: ${redactTokens(resp.data)}');
         // 退出登录已经在那边做了，不能再按 token 失效处理：那样会清掉聊天记录
-        if (handleAccountBanned(resp.data, refreshToken.toString())) {
+        if (handleAccountBanned(resp.data, refreshToken)) {
           return _RefreshResult.unavailable;
         }
         if (resp.data is Map && resp.data['code'] == _codeDeviceRemoved) {
-          _removedRefreshToken = refreshToken.toString();
+          _removedRefreshToken = refreshToken;
           return _RefreshResult.rejected;
         }
         return _endsSession(_codeOf(resp.data))
@@ -527,7 +527,7 @@ class ApiService {
       }
 
       final saved = await AuthSession.saveRefreshed(
-        usedRefreshToken: refreshToken.toString(),
+        usedRefreshToken: refreshToken,
         token: data['token'].toString(),
         expiresIn: data['expires_in'],
       );
@@ -541,7 +541,7 @@ class ApiService {
       return _RefreshResult.renewed;
     } on DioException catch (e) {
       _logger.w('access token 续期异常: ${e.type.name} ${e.response?.statusCode}');
-      if (handleAccountBanned(e.response?.data, refreshToken.toString())) {
+      if (handleAccountBanned(e.response?.data, refreshToken)) {
         return _RefreshResult.unavailable;
       }
       return e.response?.statusCode == 401 ||

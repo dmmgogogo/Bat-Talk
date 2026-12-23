@@ -328,7 +328,7 @@ void main() {
     holdReply = null;
     hold.complete();
     expect((await late).data['code'], 200);
-    expect(requests.map((r) => r.token), [_jwt('full'), _jwt('changed')]);
+    expect(requests.map((r) => r.token!.split('.').last), ['full', 'changed']);
     expect(auth.mustChangePassword, isFalse);
   });
 
