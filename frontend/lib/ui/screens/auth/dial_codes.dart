@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
@@ -104,6 +106,37 @@ const List<DialCode> kDialCodes = [
   DialCode('+855', 'KH', 'Cambodia', '柬埔寨', 'カンボジア'),
   DialCode('+886', 'TW', 'Taiwan', '台湾', '台湾'),
 ];
+
+/// 手机设置里的地区对应的区号。不在列表里的（和取不到时）用 +1。
+String localeDialCode() =>
+    dialCodeForRegion(
+        WidgetsBinding.instance.platformDispatcher.locale.countryCode) ??
+    '+1';
+
+/// 两个字母的地区代码对应的区号，不在列表里为 null。
+String? dialCodeForRegion(String? region) {
+  final wanted = switch (region?.toUpperCase()) {
+    'CA' => 'US',
+    'KZ' => 'RU',
+    final other => other,
+  };
+  for (final item in kDialCodes) {
+    if (item.region == wanted) return item.code;
+  }
+  return null;
+}
+
+/// 安卓上手机所在国家的区号：按连着的网络或 SIM 卡。系统语言带的地区不准，
+/// 人在新加坡、系统是「中文（中国）」的很多。其他平台和没有信号时为 null。
+Future<String?> networkDialCode() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+  try {
+    return dialCodeForRegion(await const MethodChannel('secure_chat/push')
+        .invokeMethod<String>('deviceRegion'));
+  } catch (_) {
+    return null;
+  }
+}
 
 /// 弹出选区号的卡片，返回选中的区号，没选返回 null。
 Future<String?> pickDialCode(BuildContext context, AppLanguage language,

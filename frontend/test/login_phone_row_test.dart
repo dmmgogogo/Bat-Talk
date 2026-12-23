@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
@@ -7,6 +8,7 @@ import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/profile/language_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -70,6 +72,63 @@ void main() {
     }
     final sg = kDialCodes.firstWhere((d) => d.code == '+65');
     expect(sg.flag, '🇸🇬');
+  });
+
+  test('地区对应的区号', () {
+    for (final (region, code) in const [
+      ('SG', '+65'), ('sg', '+65'), ('CN', '+86'), ('US', '+1'), ('CA', '+1'),
+      ('KZ', '+7'), ('HK', '+852'), ('ZZ', null), ('', null), (null, null),
+    ]) {
+      expect(dialCodeForRegion(region), code, reason: '$region');
+    }
+  });
+
+  testWidgets('区号默认跟随手机地区；安卓以所在网络为准，自己选过的不再改', (tester) async {
+    final platform = tester.platformDispatcher;
+    addTearDown(platform.clearAllTestValues);
+    const channel = MethodChannel('secure_chat/push');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<void> open(String key) async {
+      await tester.pumpWidget(ProviderScope(
+        key: ValueKey(key),
+        child: MaterialApp(
+            theme: AppSkin.classicBlueTheme(), home: const LoginScreen()),
+      ));
+      await tester.pump();
+      tester.takeException();
+    }
+
+    platform.localeTestValue = const Locale('zh', 'SG');
+    await open('手机地区');
+    expect(find.text('+65'), findsOneWidget);
+    platform.localeTestValue = const Locale('zh', 'ZZ');
+    await open('不认识的地区');
+    expect(find.text('+1'), findsOneWidget);
+
+    platform.localeTestValue = const Locale('zh', 'CN');
+    for (final (reply, code) in [('sg', '+65'), ('', '+86')]) {
+      messenger.setMockMethodCallHandler(
+          channel, (call) async => call.method == 'deviceRegion' ? reply : null);
+      await open('网络在 $reply');
+      expect(find.text(code), findsOneWidget, reason: reply);
+    }
+
+    // 还没问到就自己选了
+    final answer = Completer<String>();
+    messenger.setMockMethodCallHandler(channel,
+        (call) => call.method == 'deviceRegion' ? answer.future : Future.value());
+    await open('先选');
+    await tester.tap(find.text('+86'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('🇷🇺'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    answer.complete('sg');
+    await tester.pump();
+    expect(find.text('+7'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5)); // AuthService 的启动计时器
   });
 
   testWidgets('选区号：显示国旗和当前语言的国家名，三种语言都能搜，选中的打勾', (tester) async {
