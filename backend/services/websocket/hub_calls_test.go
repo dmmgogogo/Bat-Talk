@@ -69,6 +69,7 @@ func (e *callEnv) pushCount() int {
 	return len(e.pushed)
 }
 
+// newCallEnv 替换全局的测试缝。同一个用例里要再建一个时，先对前一个调 pushCount，等它的后台推送结束
 func newCallEnv(t *testing.T) *callEnv {
 	t.Helper()
 	e := &callEnv{T: t, h: NewHub(DefaultConfig(), nil, nil)}
@@ -244,6 +245,7 @@ func TestCall_BusyWaitsForOtherDevices(t *testing.T) {
 		e.send(b2, callerID, typ, "", reason)
 		e.expect(a1, "都回绝了才转一条", typ)
 		e.expectRecords("都回绝", 0, 0)
+		e.pushCount()
 	}
 }
 
@@ -931,6 +933,7 @@ func TestCall_RevokedWhileRinging(t *testing.T) {
 	e.expectRecords("一台都不剩", 0, 0)
 	_ = b1
 
+	e.pushCount()
 	e = newCallEnv(t)
 	a1, _, _, b2 = e.ring()
 	e.h.DisconnectUser(calleeID, "b2")
@@ -1111,6 +1114,7 @@ func TestCall_EndedPush(t *testing.T) {
 	t.Run("一台回绝、重复 offer、关闭服务都不算结束", func(t *testing.T) {
 		e := newCallEnv(t)
 		a1, _, b1, _ := e.ring()
+		e.pushCount()
 		e.send(b1, callerID, MessageTypeCallBusy, "c1", "")
 		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
 		e.h.stopAllCalls()
@@ -1138,6 +1142,7 @@ func TestCall_EndedPushOrder(t *testing.T) {
 	e.send(a1, calleeID, MessageTypeCallOffer, "c2", "") // c2 一直排队，轮到时已经挂断
 	e.send(a1, calleeID, MessageTypeCallHangup, "c2", "")
 	e.send(a1, calleeID, MessageTypeCallOffer, "c3", "")
+	time.Sleep(50 * time.Millisecond) // 没有排队的话，后面几条这时已经发出去了
 	close(release)
 	if got, want := e.pushLog(), []string{"call c1", "end c1 cancelled", "call c3"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
