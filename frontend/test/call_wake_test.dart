@@ -10,6 +10,7 @@ import 'package:bat_talk/services/call_alert_coordinator.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_wake.dart';
 import 'package:bat_talk/services/device_identity.dart';
+import 'package:bat_talk/services/push_token_service.dart';
 import 'package:bat_talk/services/system_call_alert.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart' show UpdateStatus;
@@ -396,6 +397,21 @@ void main() {
         await tester.pump(const Duration(milliseconds: 20));
       }
       expect(find.byType(LoginScreen), findsOneWidget);
+      // 没登录启动的，之后登录时推送 token 也要转得过去
+      final tokens = <String?>[];
+      final sub = PushTokenService()
+          .tokenRefreshStream
+          .listen((r) => tokens.add(r.token));
+      await tester.runAsync(() async {
+        await messenger.handlePlatformMessage(
+            pushChannel.name,
+            pushChannel.codec.encodeMethodCall(
+                const MethodCall('onPushTokenRefresh', 'tok')),
+            (_) {});
+        await pumpEventQueue();
+      });
+      expect(tokens, ['tok']);
+      unawaited(sub.cancel());
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(minutes: 1));
       UpdateCoordinator.instance.debugReset();

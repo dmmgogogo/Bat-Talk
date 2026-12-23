@@ -557,12 +557,13 @@ class _AuthCheckState extends State<AuthCheck> {
     final userId = box.get('user_id');
     final bool isLoggedIn = token != null && token.isNotEmpty && userId != null;
 
+    // AuthService 创建时就订阅了 token 刷新。没登录也要放行：之后在本次启动里登录，
+    // 原生发来的 token 要能转过去
+    AuthService();
+    _pushTapRouter.deliverRefreshedToken();
+
     // ── 阶段1：仅初始化加密服务（关键路径，必须在显示 UI 前完成） ──
     if (isLoggedIn) {
-      // 提前创建 AuthService 单例，确保 tokenRefreshStream 订阅在原生 token 回调前就已注册
-      AuthService();
-      _pushTapRouter.deliverRefreshedToken();
-
       // 初始化加密服务（轻量，仅设置 userId/deviceId）。
       // 被来电拉起时已经初始化过，正在用，不能清它的缓存
       if (!CallWake().started) {

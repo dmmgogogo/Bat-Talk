@@ -314,7 +314,6 @@ void main() {
     requests.clear();
     await signal.markIdentityMismatch(
         userId: 42, localFingerprint: signal.localIdentityFingerprint()!);
-    signal.identityMismatchNotifier.value = true;
     await settle();
     expect(native.last, 'setReady false');
     expect(registered(), hasLength(1));
