@@ -13,6 +13,7 @@ import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../security/contact_security_screen.dart';
+import '../../route_stack.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
@@ -209,6 +210,7 @@ class _PendingMembersScreenState extends ConsumerState<PendingMembersScreen> {
             size: 20, color: Theme.of(context).colorScheme.primary),
         tooltip: text.t('safety_title'),
         onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+          settings: OwnedRoute.of(context),
           builder: (_) =>
               ContactSecurityScreen(contactId: id, contactName: name),
         )),

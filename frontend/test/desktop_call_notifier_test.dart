@@ -158,6 +158,15 @@ void main() {
         '通知 call-2 用户9 视频来电 {"type":"call","from_user_id":9}');
   });
 
+  test('响铃时关窗口：告诉通话服务，不提示通话仍在进行', () async {
+    notifier.start();
+    service.go(CallState.incoming);
+    take();
+    DesktopBridge.dispatchMenuCommand(DesktopBridge.windowHidden);
+    await Future<void>.delayed(Duration.zero);
+    expect(take(), ['关摄像头']);
+  });
+
   test('通话中关窗口：关摄像头并提醒，回来或结束时撤回；只是被挡住不算', () async {
     Future<void> hide() async {
       DesktopBridge.dispatchMenuCommand(DesktopBridge.windowHidden);

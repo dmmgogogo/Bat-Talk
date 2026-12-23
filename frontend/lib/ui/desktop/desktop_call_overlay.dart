@@ -94,9 +94,11 @@ class DesktopCallSession extends ChangeNotifier {
     unawaited(service.watchDevices());
   }
 
-  static Future<bool> _confirmCamera() async {
+  Future<bool> _confirmCamera() async {
     final context = navigatorKey.currentContext;
-    return context != null && await confirmCameraIntro(context, _text);
+    return context != null && 
+        await confirmCameraIntro(context, _text,
+            closeOn: controller.whenEnded);
   }
 
   void _onEnded(CallStateEvent event) {

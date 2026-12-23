@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../../route_stack.dart';
 import '../../../platform/desktop_caps.dart';
 import 'settings_list.dart';
 
@@ -107,7 +108,10 @@ Future<T?> showSettingsActionSheet<T>(
 
 Future<T?> _show<T>(BuildContext context, WidgetBuilder builder) =>
     DesktopLayout.enabled
-        ? showDialog<T>(context: context, builder: builder)
+        ? showDialog<T>(
+            context: context,
+            routeSettings: OwnedRoute.of(context),
+            builder: builder)
         : showCupertinoDialog<T>(
             context: context, barrierDismissible: true, builder: builder);
 

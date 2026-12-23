@@ -337,9 +337,6 @@ void main() {
     expect(opacity(tester), 1);
     await tester.tapAt(hangup);
     expect(log, ['挂断']);
-    // 刚才点到的是贴在角上的小窗，换回来
-    await tester.tap(_window);
-    await tester.pump();
 
     // 每秒的计时重建不会让按钮一直留着
     await tester.pump(const Duration(seconds: 2));
@@ -522,6 +519,59 @@ void main() {
     expect(tester.getSize(_peerPane), const Size(390, 844));
     expect(opacity(tester), 1, reason: '互换时按钮也出来，再点一次就能挂断');
     expect(log, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('小窗上同一位置连点两下不触发任何按钮，按钮收起时也一样', (tester) async {
+    for (final size in const [
+      Size(320, 568), Size(390, 844), Size(430, 932), Size(844, 390),
+      Size(900, 600), //
+    ]) {
+      for (final left in [false, true]) {
+        for (final hidden in [true, false]) {
+          final reason = '$size 左=$left 收起=$hidden';
+          await show(tester,
+              state(videoCall: true, local: CallViewCamera.on, remote: true),
+              size: size, mac: size.width == 900);
+          if (left) {
+            await tester.timedDrag(
+                _window, Offset(-size.width, 0), const Duration(seconds: 1));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 400));
+            expect(tester.getRect(_window).left, 12, reason: reason);
+          }
+          if (hidden) await hide(tester);
+          final at = tester.getRect(_window);
+          final buttons = find.byType(CallRoundButton);
+          for (var i = 0; i < buttons.evaluate().length; i++) {
+            expect(tester.getRect(buttons.at(i)).overlaps(at), isFalse,
+                reason: reason);
+          }
+          for (final point in [at.center, at.bottomCenter - const Offset(0, 2)]) {
+            await tester.tapAt(point);
+            await tester.pump(const Duration(milliseconds: 80));
+            await tester.tapAt(point);
+            await tester.pump(const Duration(milliseconds: 400));
+          }
+          expect(log, isEmpty, reason: reason);
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
+    }
+  });
+
+  testWidgets('刚互换完 300 毫秒内按钮点不动，之后恢复', (tester) async {
+    await show(tester,
+        state(videoCall: true, local: CallViewCamera.on, remote: true));
+    final hangup = tester.getCenter(find.byIcon(Icons.call_end_rounded));
+    await tester.tap(_window);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tapAt(hangup);
+    expect(log, isEmpty);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.tapAt(hangup);
+    expect(log, ['挂断']);
     await tester.pumpWidget(const SizedBox());
   });
 

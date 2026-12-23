@@ -18,6 +18,7 @@ import '../../../services/signal_protocol_service.dart';
 import '../../../services/sync/sync_coordinator.dart';
 import '../../i18n/app_text.dart';
 import 'call_security_view.dart';
+import 'call_video_view.dart' show CallViewLayout;
 
 /// 一通电话的界面逻辑：铃声、计时、按钮、视频和提示、亮屏、通话记录。
 ///
@@ -106,6 +107,13 @@ class CallSessionController extends ChangeNotifier {
         _sendRecord = sendRecord ?? _sendRecordMessage,
         _syncChat = syncChat ?? SyncCoordinator().onPrivatePush;
 
+  /// 小窗的位置和有没有互换，电脑浮层收起再展开时留着。
+  final layout = CallViewLayout();
+
+  /// 结束或释放时完成，只属于这通电话的弹窗据此关掉。
+  Future<void> get whenEnded => _whenEnded.future;
+  final _whenEnded = Completer<void>();
+
   CallState get state => _state;
   bool get ended => _ended;
 
@@ -162,8 +170,14 @@ class CallSessionController extends ChangeNotifier {
       return;
     }
     if (!(await onConfirmCamera?.call() ?? false)) return;
-    // 看说明的时候可能已经结束，或自己点开了
-    if (_ended || _disposed || video.localCamera != CallCameraState.off) return;
+    // 看说明的时候可能已经结束
+    if (_ended || _disposed) return;
+    if (!_callService.confirmCameraRequest()) {
+      // 切过后台：说一声为什么没开，要用户自己再点
+      _show(notice: CallVideoNotice.cameraClosedOnHide);
+      notifyListeners();
+      return;
+    }
     _onCameraResult(await _callService.setCameraEnabled(true));
   }
 
@@ -203,6 +217,7 @@ class CallSessionController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (!_whenEnded.isCompleted) _whenEnded.complete();
     // 结束时已经停过；这时响着的可能是下一通来电的铃声
     if (!_ended) _ringtoneService.stopAll();
     _stateSub?.cancel();
@@ -220,6 +235,7 @@ class CallSessionController extends ChangeNotifier {
     _peerMayBeOffline = event.peerMayBeOffline;
     if (event.state == CallState.ended) {
       _ended = true;
+      if (!_whenEnded.isCompleted) _whenEnded.complete();
       _noticeTimer?.cancel();
       _syncAwake();
     }

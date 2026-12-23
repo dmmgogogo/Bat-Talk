@@ -106,7 +106,7 @@ class CallSessionView extends StatelessWidget {
   static Future<void> toggleCamera(
       BuildContext context, CallSessionController call, AppText text) async {
     if (call.video.localCamera == CallCameraState.off &&
-        !await confirmCameraIntro(context, text)) {
+        !await confirmCameraIntro(context, text, closeOn: call.whenEnded)) {
       return;
     }
     await call.toggleCamera();
@@ -134,6 +134,7 @@ class CallSessionView extends StatelessWidget {
               isFullscreen: isFullscreen,
             ),
             text: text,
+            layout: call.layout,
             remoteVideo: remote == null ? null : _video(remote),
             // 前置的像照镜子，对方收到的不是镜像
             localVideo: local == null

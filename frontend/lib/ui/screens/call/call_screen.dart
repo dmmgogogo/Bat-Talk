@@ -47,7 +47,8 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     onConfirmCamera: () async =>
         mounted &&
         await confirmCameraIntro(
-            context, AppText(ref.read(appLanguageProvider))),
+            context, AppText(ref.read(appLanguageProvider)),
+            closeOn: _call.whenEnded),
     onEnded: _showEndMessage,
     onClose: _close,
     onRecordSent: () => ref.invalidate(conversationsProvider),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../ui/route_stack.dart';
 import 'exceptions.dart';
 
 /// 显示 SnackBar
@@ -27,6 +28,7 @@ VoidCallback showLoadingDialog(BuildContext context,
   // 与 showDialog 相同，只是留下 route 供关闭时用
   final route = DialogRoute<void>(
     context: context,
+    settings: OwnedRoute.of(context),
     barrierDismissible: false,
     barrierColor: DialogTheme.of(context).barrierColor ??
         Theme.of(context).dialogTheme.barrierColor ??
@@ -62,6 +64,7 @@ void showErrorDialog(BuildContext context, String title, String message) {
   
   showDialog(
     context: context,
+    routeSettings: OwnedRoute.of(context),
     builder: (context) => AlertDialog(
       title: Text(title),
       content: Text(errorText(message)),
@@ -76,15 +79,24 @@ void showErrorDialog(BuildContext context, String title, String message) {
 }
 
 /// 显示确认对话框
+///
+/// [closeOn] 完成时对话框自己关掉，返回 null。
 Future<bool?> showConfirmDialog(
   BuildContext context,
   String title,
   String message, {
   String confirmText = '确定',
   String cancelText = '取消',
+  Future<void>? closeOn,
 }) {
-  return showDialog<bool>(
+  final navigator = Navigator.of(context, rootNavigator: true);
+  // 与 showDialog 相同，只是留下 route 供关闭时用
+  final route = DialogRoute<bool>(
     context: context,
+    settings: OwnedRoute.of(context),
+    barrierColor: DialogTheme.of(context).barrierColor ?? Colors.black54,
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
     builder: (context) => AlertDialog(
       title: Text(title),
       content: Text(message),
@@ -100,4 +112,9 @@ Future<bool?> showConfirmDialog(
       ],
     ),
   );
+  closeOn?.then((_) {
+    // 上面可能还有别的页面，只拿掉自己
+    if (route.isActive) navigator.removeRoute(route);
+  });
+  return navigator.push(route);
 }

@@ -425,6 +425,41 @@ void main() {
     });
   }
 
+  testWidgets('导航还没挂载时来电：先响铃，挂载后补弹；返回键关不掉', (tester) async {
+    final calls = _Calls();
+    final manager = IncomingCallManager()..callService = calls;
+    addTearDown(() => manager.callService = CallService());
+    await tester.pumpWidget(const SizedBox());
+    manager.initialize(navigatorKey);
+    calls.state = CallState.incoming;
+    calls.states.add(CallStateEvent(
+        state: CallState.incoming, remoteUserId: 9, callId: 'v1'));
+    await tester.pump();
+    await tester.pump();
+    expect(alerts, ['startAlert']);
+    await tester.pumpWidget(ProviderScope(
+      child:
+          MaterialApp(navigatorKey: navigatorKey, home: const Scaffold()),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byIcon(Icons.call_end_rounded), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byIcon(Icons.call_end_rounded), findsOneWidget);
+    expect(alerts, ['startAlert']);
+
+    calls.states.add(CallStateEvent(state: CallState.ended));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byIcon(Icons.call_end_rounded), findsNothing);
+    manager.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+  });
+
   testWidgets('点了接听、通话页还没推入时被抢先：不推入通话页，照样提示', (tester) async {
     await ring(tester, 'race');
     await tester.tap(find.byIcon(Icons.call_rounded));

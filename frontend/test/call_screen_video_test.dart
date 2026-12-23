@@ -64,6 +64,11 @@ class _Service implements CallService {
     return requested;
   }
 
+  /// 看说明期间没有切过后台。
+  bool cameraStillWanted = true;
+  @override
+  bool confirmCameraRequest() => cameraStillWanted;
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -179,6 +184,27 @@ void main() {
     expect(find.text('开启摄像头？'), findsNothing);
     expect(service.cameraCalls, [true]);
     await close(tester);
+  });
+
+  testWidgets('看说明时通话结束：说明跟着关掉，自动弹的和自己点的都一样', (tester) async {
+    for (final auto in [true, false]) {
+      service.videoState.value = ready;
+      service.cameraRequested = auto;
+      await open(tester);
+      if (!auto) {
+        await tester.tap(find.byIcon(Icons.videocam_off_rounded));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(find.text('开启摄像头？'), findsOneWidget);
+      service.states.add(CallStateEvent(state: CallState.ended));
+      await tester.idle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('开启摄像头？'), findsNothing, reason: '自动=$auto');
+      expect(service.cameraCalls, isEmpty);
+      await close(tester);
+      await tester.pump(const Duration(seconds: 3));
+    }
   });
 
   testWidgets('正在打开时也能点关闭；暂不可用时置灰，恢复后要自己再点', (tester) async {

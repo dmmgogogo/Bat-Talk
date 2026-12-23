@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../main.dart' show navigatorKey;
 import '../../platform/desktop_caps.dart';
+import '../route_stack.dart';
 
 /// 右栏里打开的是哪个会话，按值比较。
 @immutable
@@ -182,7 +183,8 @@ Future<T?> openChatRoute<T>(
   final navigator =
       context != null ? Navigator.of(context) : navigatorKey.currentState;
   if (navigator == null) return Future<T?>.value();
-  return navigator.push<T>(MaterialPageRoute<T>(builder: builder));
+  return navigator.push<T>(MaterialPageRoute<T>(
+      settings: const IndependentRoute(), builder: builder));
 }
 
 /// 从设置列表打开子页面，[page] 是这一行的标识，列表用 [DesktopNav.settingsPage] 高亮。

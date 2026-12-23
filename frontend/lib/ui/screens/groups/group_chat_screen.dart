@@ -316,6 +316,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   Future<void> _openPendingMembers() async {
     await Navigator.of(context).push(MaterialPageRoute(
+      settings: OwnedRoute.of(context),
       builder: (_) => PendingMembersScreen(groupId: widget.groupId),
     ));
     if (mounted) _recheckWaitingMembers();
@@ -579,8 +580,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     super.dispose();
   }
 
-  /// 关掉本页，连同盖在上面的资料页、成员页；手机上正盖着的通话页不能动。
-  void _closePage() => closeChatPage(context, covered: _reads.covered);
+  /// 关掉本页，连同盖在上面的资料页、成员页；来电框、通话页、另一个聊天页不动。
+  void _closePage() => closeChatPage(context);
 
   void _popToThisPage() {
     final route = ModalRoute.of(context);
@@ -1488,7 +1489,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       backButton: backButton,
       // 与群组列表同一 seed，颜色一致
       avatar: SkinAvatar(
-        seed: 'group-${widget.groupId}-$name',
+        // 没加载出来时按空名字取色，各处一致
+        seed: 'group-${widget.groupId}-${group?.groupName ?? ''}',
         label: group != null && name.isNotEmpty ? name[0].toUpperCase() : '#',
         size: TgMac.headerAvatar,
         fontSize: 14,
@@ -1557,6 +1559,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final text = _text;
     showDialog(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(text.t('group_security_title')),
         content: SingleChildScrollView(
@@ -2366,6 +2369,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     final result = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(_text.t('report_user')),
@@ -2460,6 +2464,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   Future<void> _confirmClearHistory(BuildContext screenContext) async {
     final confirmed = await showDialog<bool>(
       context: screenContext,
+      routeSettings: OwnedRoute.of(screenContext),
       builder: (dlgContext) => AlertDialog(
         title: Text(_text.t('group_clear_history')),
         content: Text(_text.t('group_clear_history_confirm')),
@@ -2499,6 +2504,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   Future<void> _confirmDissolveGroup(BuildContext screenContext) async {
     final confirmed = await showDialog<bool>(
       context: screenContext,
+      routeSettings: OwnedRoute.of(screenContext),
       builder: (dlgContext) => AlertDialog(
         title: Text(_text.t('group_dissolve')),
         content: Text(_text.t('group_dissolve_confirm')),
@@ -2582,6 +2588,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           action();
         };
     final route = MaterialPageRoute<void>(
+      settings: OwnedRoute.of(context),
       builder: (_) => GroupInfoScreen(
         groupId: widget.groupId,
         canReviewPending: _hasGroupKey,
@@ -2604,7 +2611,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   void _openInvite() => Navigator.push(
         context,
         MaterialPageRoute<void>(
-          builder: (_) => InviteFriendsScreen(groupId: widget.groupId),
+      settings: OwnedRoute.of(context),
+      builder: (_) => InviteFriendsScreen(groupId: widget.groupId),
         ),
       );
 
@@ -2616,6 +2624,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     showDialog(
       context: screenContext,
+      routeSettings: OwnedRoute.of(screenContext),
       builder: (ctx) => AlertDialog(
         title: Text(_text.t('group_edit_info')),
         content: SingleChildScrollView(
@@ -2766,6 +2775,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   Future<void> _confirmLeaveGroup(BuildContext screenContext) async {
     final confirmed = await showDialog<bool>(
       context: screenContext,
+      routeSettings: OwnedRoute.of(screenContext),
       builder: (dlgContext) => AlertDialog(
         title: Text(_text.t('group_leave')),
         content: Text(_text.t('group_leave_confirm')),
@@ -2811,6 +2821,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   ) async {
     final confirmed = await showDialog<bool>(
       context: sheetContext,
+      routeSettings: OwnedRoute.of(sheetContext),
       builder: (dialogContext) => AlertDialog(
         title: Text(_text.t('kick_member')),
         content: Text(

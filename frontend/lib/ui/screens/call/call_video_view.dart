@@ -137,6 +137,15 @@ const callWaitingColors = [
   Color(0xFF7A52C0),
 ];
 
+/// 双画面的摆法。同一通电话的界面收起再展开时由使用方留着，每通用新的。
+class CallViewLayout {
+  /// 自己在大画面、对方在小窗。
+  bool swapped = false;
+
+  /// 小窗靠哪个角。
+  Alignment corner = Alignment.bottomRight;
+}
+
 /// 一对一通话界面，语音和视频共用。铺满父组件，手机竖屏、横屏和电脑浮层都能放。
 ///
 /// 视频通话接通后始终有两个画面：一个铺满，一个是角上的小窗，点小窗互换。开着摄像头的
@@ -154,6 +163,9 @@ class CallVideoView extends StatefulWidget {
   /// 语音通话接通后名字下面的音量波形。
   final Widget? voiceWave;
 
+  /// 不传就自己记着，界面拆掉就没了。
+  final CallViewLayout? layout;
+
   const CallVideoView({
     super.key,
     required this.state,
@@ -162,9 +174,11 @@ class CallVideoView extends StatefulWidget {
     this.remoteVideo,
     this.localVideo,
     this.voiceWave,
+    this.layout,
   });
 
   static const hideAfter = Duration(seconds: 4);
+  static const swapGuard = Duration(milliseconds: 300);
   static const _fade = Duration(milliseconds: 250);
 
   @override
@@ -175,12 +189,15 @@ class _CallVideoViewState extends State<CallVideoView> {
   bool _controlsVisible = true;
   Timer? _hideTimer;
 
-  /// 小窗靠哪个角；拖动时是跟手的位置。
-  Alignment _corner = Alignment.bottomRight;
+  final _ownLayout = CallViewLayout();
+  CallViewLayout get _layout => widget.layout ?? _ownLayout;
+
+  /// 拖动小窗时跟手的位置。
   Offset? _dragging;
 
-  /// 自己在大画面、对方在小窗。每通电话开始时都是对方在大画面。
-  bool _swapped = false;
+  /// 刚互换完，按钮先不接受点击：连点两下的第二下不能落到刚出来的按钮上。
+  Timer? _swapGuard;
+  bool get _buttonsLocked => _swapGuard?.isActive ?? false;
 
   /// 正在互换。其余时候（例如拉窗口）大画面直接跟着变，不做过渡。
   bool _moving = false;
@@ -207,7 +224,7 @@ class _CallVideoViewState extends State<CallVideoView> {
       _s._connected && (_s.isVideoCall || _localOn || _s.remoteCameraOn);
 
   /// 接通后铺满的是实时画面，而不是头像。
-  bool get _bigLive => _dual && (_swapped ? _localLive : _remoteLive);
+  bool get _bigLive => _dual && (_layout.swapped ? _localLive : _remoteLive);
 
   @override
   void didChangeDependencies() {
@@ -220,8 +237,8 @@ class _CallVideoViewState extends State<CallVideoView> {
     super.didUpdateWidget(old);
     if (!_dual) _dragging = null;
     if (!_s._connected) {
-      _swapped = false;
-      _corner = Alignment.bottomRight;
+      _layout.swapped = false;
+      _layout.corner = Alignment.bottomRight;
     }
     // 计时每秒都会重建，只有画面出现或消失时才重新算
     if (_bigLive != _wasLive) _showControls();
@@ -230,6 +247,7 @@ class _CallVideoViewState extends State<CallVideoView> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _swapGuard?.cancel();
     super.dispose();
   }
 
@@ -264,10 +282,11 @@ class _CallVideoViewState extends State<CallVideoView> {
 
   void _swap() {
     setState(() {
-      _swapped = !_swapped;
+      _layout.swapped = !_layout.swapped;
       _moving = true;
     });
-    // 按钮收起后小窗会贴到角上，压着挂断原来的位置：点到它时按钮也要出来
+    _swapGuard?.cancel();
+    _swapGuard = Timer(CallVideoView.swapGuard, () => setState(() {}));
     _showControls();
   }
 
@@ -292,8 +311,8 @@ class _CallVideoViewState extends State<CallVideoView> {
                 fit: StackFit.expand,
                 children: [
                   _buildPane(size, metrics,
-                      self: _localFull || (_dual && _swapped), big: true),
-                  if (_bigLive && !_swapped && _s.reconnecting)
+                      self: _localFull || (_dual && _layout.swapped), big: true),
+                  if (_bigLive && !_layout.swapped && _s.reconnecting)
                     _buildReconnecting(),
                   if (onVideo) ...[
                     _scrim(top: true, metrics: metrics),
@@ -301,7 +320,7 @@ class _CallVideoViewState extends State<CallVideoView> {
                     _buildVideoHeader(metrics),
                   ],
                   if (_dual)
-                    _buildPane(size, metrics, self: !_swapped, big: false),
+                    _buildPane(size, metrics, self: !_layout.swapped, big: false),
                   _buildBottom(metrics, onVideo),
                 ],
               ),
@@ -562,8 +581,8 @@ class _CallVideoViewState extends State<CallVideoView> {
       {required bool self, required bool big}) {
     final range = _windowRange(size, m);
     final rest = Offset(
-      _corner.x < 0 ? range.left : range.right,
-      _corner.y < 0 ? range.top : range.bottom,
+      _layout.corner.x < 0 ? range.left : range.right,
+      _layout.corner.y < 0 ? range.top : range.bottom,
     );
     final rect =
         big ? Offset.zero & size : (_dragging ?? rest) & m.local;
@@ -663,14 +682,15 @@ class _CallVideoViewState extends State<CallVideoView> {
     );
   }
 
-  /// 小窗左上角能到的范围：让开按钮和上方的文字，它们收起后可以贴边。
+  /// 小窗左上角能到的范围。上方的文字收起后可以贴边；按钮收起了也要让开它们的位置，
+  /// 否则点小窗时按钮出来，正好在手指下面。
   Rect _windowRange(Size size, _Metrics m) {
     final belowHeader = _controlsVisible && !m.short && size.width < 800;
     final area = Rect.fromLTRB(
       m.padding.left + 12,
       belowHeader ? m.headerSpace : m.padding.top + 12,
       size.width - m.padding.right - 12,
-      size.height - (_controlsVisible ? m.bottomSpace : m.padding.bottom + 12),
+      size.height - m.bottomSpace,
     );
     return Rect.fromLTRB(
       area.left,
@@ -702,7 +722,7 @@ class _CallVideoViewState extends State<CallVideoView> {
             final p =
                 (_dragging ?? rest) + d.velocity.pixelsPerSecond * 0.15;
             setState(() {
-              _corner = Alignment(
+              _layout.corner = Alignment(
                 p.dx < range.center.dx ? -1 : 1,
                 p.dy < range.center.dy ? -1 : 1,
               );
@@ -715,7 +735,7 @@ class _CallVideoViewState extends State<CallVideoView> {
 
   /// 按钮上方的一句话，最要紧的一条。
   String? get _hint {
-    if (_s.reconnecting && !(_bigLive && !_swapped)) {
+    if (_s.reconnecting && !(_bigLive && !_layout.swapped)) {
       return widget.text.t('call_reconnecting');
     }
     if (_s.notice != null) return _s.notice;
@@ -733,7 +753,7 @@ class _CallVideoViewState extends State<CallVideoView> {
   Widget _buildBottom(_Metrics m, bool onVideo) {
     final hint = _hint;
     // 不压在小窗上：宽的时候两边都让开，保持居中；窄的时候只让一边，挨着小窗
-    final beside = _dual && _corner.y > 0 ? m.local.width + 12 : 0.0;
+    final beside = _dual && _layout.corner.y > 0 ? m.local.width + 12 : 0.0;
     final narrow = beside > 0 && !m.short && !m._wide;
     return Positioned(
       left: m.padding.left + 12,
@@ -744,14 +764,14 @@ class _CallVideoViewState extends State<CallVideoView> {
         children: [
           if (hint != null)
             Align(
-              alignment: narrow ? Alignment(_corner.x, 0) : Alignment.center,
+              alignment: narrow ? Alignment(_layout.corner.x, 0) : Alignment.center,
               heightFactor: 1,
               child: IgnorePointer(
                 child: Container(
                   margin: EdgeInsets.only(
                       bottom: m.short ? 10 : 18,
-                      left: narrow && _corner.x > 0 ? 0 : beside,
-                      right: narrow && _corner.x < 0 ? 0 : beside),
+                      left: narrow && _layout.corner.x > 0 ? 0 : beside,
+                      right: narrow && _layout.corner.x < 0 ? 0 : beside),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   decoration: BoxDecoration(
@@ -767,12 +787,16 @@ class _CallVideoViewState extends State<CallVideoView> {
               ),
             ),
           _fading(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: _buttons(m, onVideo),
+            // 吞掉点击，不能漏到背景上把按钮又收起来
+            child: AbsorbPointer(
+              absorbing: _buttonsLocked,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _buttons(m, onVideo),
+                ),
               ),
             ),
           ),

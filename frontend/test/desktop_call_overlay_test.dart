@@ -109,6 +109,11 @@ class _Service implements CallService {
     return requested;
   }
 
+  /// 看说明期间没有切过后台。
+  bool cameraStillWanted = true;
+  @override
+  bool confirmCameraRequest() => cameraStillWanted;
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -507,6 +512,45 @@ void main() {
     await tester.tap(find.text('打开系统设置'));
     await settle(tester);
     expect(opened, contains('openMicrophoneSettings'));
+    await finish(tester);
+  });
+
+  testWidgets('互换和停靠的角：收起再展开还在，下一通恢复默认', (tester) async {
+    final window = find.byKey(const ValueKey('call_small_window'));
+    Future<void> start() async {
+      call(outgoing: false, video: true);
+      service.videoState.value = CallVideoState.start(
+              encrypted: true, isOutgoing: false, intent: CallMedia.video)
+          .channelOpened();
+      service.go(CallState.connected);
+      await settle(tester);
+    }
+
+    Size peer() =>
+        tester.getSize(find.byKey(const ValueKey('call_pane_peer')));
+    await show(tester);
+    await start();
+    final corner = tester.getRect(window);
+    await tester.timedDrag(
+        window, const Offset(-600, -500), const Duration(seconds: 1));
+    await settle(tester);
+    await tester.tap(window);
+    await settle(tester);
+    final moved = tester.getRect(window);
+    expect(moved.left, lessThan(corner.left));
+    expect(peer().width, lessThan(300));
+    await tester.tap(button('收起'));
+    await settle(tester);
+    DesktopCallOverlay.current.value!.expand();
+    await settle(tester);
+    expect(tester.getRect(window), moved);
+    expect(peer().width, lessThan(300));
+
+    service.go(CallState.ended);
+    await tester.pump(const Duration(seconds: 2));
+    await start();
+    expect(tester.getRect(window), corner);
+    expect(peer().width, greaterThan(300));
     await finish(tester);
   });
 

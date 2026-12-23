@@ -76,6 +76,11 @@ class _Service implements CallService {
     return requested;
   }
 
+  /// 看说明期间没有切过后台。
+  bool cameraStillWanted = true;
+  @override
+  bool confirmCameraRequest() => cameraStillWanted;
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -272,7 +277,7 @@ void main() {
   test('视频接听：说明没同意、看说明时通话结束或界面没了，都不开；没权限时提示，不挂断', () {
     fakeAsync((async) {
       const text = AppText(AppLanguage.zh);
-      for (final how in ['不同意', '结束', '释放', '没权限']) {
+      for (final how in ['不同意', '结束', '释放', '切过后台', '没权限']) {
         log.clear();
         final answer = Completer<bool>();
         confirmCamera = () => answer.future;
@@ -281,6 +286,7 @@ void main() {
         emit(async, CallStateEvent(state: CallState.connected));
         if (how == '结束') emit(async, ended(outgoing: false));
         if (how == '释放') c.dispose();
+        service.cameraStillWanted = how != '切过后台';
         if (how == '没权限') {
           service.cameraResult = CallCameraResult.permissionDenied;
         }
@@ -289,6 +295,9 @@ void main() {
         expect(log.where((l) => l.startsWith('摄像头')),
             how == '没权限' ? ['摄像头 true'] : isEmpty,
             reason: how);
+        if (how == '切过后台') {
+          expect(c.noticeText(text), text.t('call_camera_turned_off'));
+        }
         if (how == '没权限') {
           expect(c.noticeText(text), text.t('call_camera_denied'));
           expect(c.state, CallState.connected);
