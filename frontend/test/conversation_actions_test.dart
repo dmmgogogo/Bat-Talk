@@ -56,7 +56,7 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
   /// 「为我和 xx 删除」的调用记录。
   int serverDeleteCalls = 0;
 
-  /// 不勾选（只为我删除）的调用记录。
+  /// 「仅为我删除」的调用记录。
   int serverClearCalls = 0;
 
   /// 删除请求「在服务端发生」的副作用，用来模拟服务端会话状态的变化（抛异常即模拟请求失败）。
@@ -174,7 +174,7 @@ void main() {
     }
   });
 
-  testWidgets('菜单「删除」弹出删除对话确认框，「为我和对方删除」默认不勾', (tester) async {
+  testWidgets('菜单「删除」弹出删除对话确认框，默认不动任何一边', (tester) async {
     await pumpTab(tester);
 
     await tester.longPress(find.text('Alice'));
@@ -182,30 +182,32 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
 
-    expect(find.text('确定要删除此对话吗？'), findsOneWidget);
+    expect(find.textContaining('确定要删除此对话吗？'), findsOneWidget);
+    // 两种删除分开两个按钮，说明只为我删除时对方不受影响
     expect(find.text('为我和 Alice 删除'), findsOneWidget);
-    expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isFalse);
-    // 不勾选只为我删除，提示对方不受影响；勾上后提示消失
-    expect(find.text('不勾选时只为你删除，对方的聊天记录不受影响'), findsOneWidget);
-    await tester.tap(find.text('为我和 Alice 删除'));
+    expect(find.text('仅为我删除'), findsOneWidget);
+    expect(find.textContaining('对方的聊天记录不受影响'), findsOneWidget);
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(find.text('不勾选时只为你删除，对方的聊天记录不受影响'), findsNothing);
+    expect(notifier.serverClearCalls + notifier.serverDeleteCalls, 0);
+    expect(find.text('Alice'), findsOneWidget);
   });
 
   /// 长按会话 → 「删除」，弹出确认框
   Future<void> openDeleteDialog(WidgetTester tester) async {
     await tester.longPress(find.text('Alice'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除'));
+    // 等确认框结果的代码在哪个时钟里开始，后面的磁盘读写就在哪个时钟里
+    await tester.runAsync(() => tester.tap(find.text('删除')));
     await tester.pumpAndSettle();
   }
 
-  /// 不勾选直接点删除（只为我删除）。和 [deleteForBothSides] 一样要在 runAsync 里点：
+  /// 点「仅为我删除」。和 [deleteForBothSides] 一样要在 runAsync 里点：
   /// 删除成功后清本地缓存是真实磁盘 IO。
   Future<void> deleteForMeOnly(WidgetTester tester) async {
     await openDeleteDialog(tester);
     await tester.runAsync(() async {
-      await tester.tap(find.text('删除'));
+      await tester.tap(find.text('仅为我删除'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     // 只推到提示入场结束就停：pumpAndSettle 会把展示时间也走完，断言时提示已经消失了。
@@ -213,7 +215,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets('不勾选：调用服务端「只为我删除」，会话行消失且重新拉取也不回来', (tester) async {
+  testWidgets('仅为我删除：调用服务端「只为我删除」，会话行消失且重新拉取也不回来', (tester) async {
     // 服务端记下我的水位后，会话列表不再返回这个会话（水位之后没有消息）
     notifier.onServerClear = () => notifier.items.removeAt(0);
 
@@ -229,7 +231,7 @@ void main() {
       await tester.pump(SyncCoordinator.mergeWindow);
     }
     expect(server.calls, contains(startsWith('events')));
-    // 不勾选不能删到对方那边
+    // 仅为我删除不能删到对方那边
     expect(notifier.serverDeleteCalls, 0);
     expect(find.text('已删除对话'), findsOneWidget);
     expect(find.text('Alice'), findsNothing);
@@ -299,7 +301,7 @@ void main() {
     expect(box.get('dev_u42_hidden_msgs_conv_1'), ['k-hidden']);
   });
 
-  /// 走一遍：长按会话 → 「删除」→ 勾上「为我和 xx 删除」→ 删除。
+  /// 走一遍：长按会话 → 「删除」→「为我和 xx 删除」。
   ///
   /// 删除这一下必须在 runAsync 里点：删除流程中间要清本地消息缓存
   /// （Hive.deleteBoxFromDisk 是真实磁盘 IO），在 widget 测试的假时钟里
@@ -307,11 +309,8 @@ void main() {
   /// 放进 runAsync 让整条链走真实事件循环，回来再 pump 上屏。
   Future<void> deleteForBothSides(WidgetTester tester) async {
     await openDeleteDialog(tester);
-    await tester.tap(find.text('为我和 Alice 删除'));
-    await tester.pumpAndSettle();
-
     await tester.runAsync(() async {
-      await tester.tap(find.text('删除'));
+      await tester.tap(find.text('为我和 Alice 删除'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     // 只推到提示入场结束就停：pumpAndSettle 会把展示时间也走完，断言时提示已经消失了。
@@ -319,7 +318,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets('勾选「为我和对方删除」：调用服务端删除整段对话，会话行消失且重新拉取也不回来', (tester) async {
+  testWidgets('「为我和对方删除」：调用服务端删除整段对话，会话行消失且重新拉取也不回来', (tester) async {
     // 服务端删掉双方全部消息后，会话列表不再返回这个会话
     notifier.onServerDelete = () => notifier.items.removeAt(0);
 

@@ -86,11 +86,13 @@ class HomePages extends StatelessWidget {
     super.key,
     required this.index,
     required this.pager,
+    this.swipeable = true,
     required this.children,
   });
 
   final int index;
   final HomePager pager;
+  final bool swipeable;
   final List<Widget> children;
 
   @override
@@ -120,9 +122,11 @@ class HomePages extends StatelessWidget {
             },
             child: GestureDetector(
               excludeFromSemantics: true,
-              onHorizontalDragStart: (_) => pager.dragStart(),
-              onHorizontalDragUpdate: (d) =>
-                  pager.dragBy((d.primaryDelta ?? 0) / width),
+              onHorizontalDragStart:
+                  swipeable ? (_) => pager.dragStart() : null,
+              onHorizontalDragUpdate: !swipeable
+                  ? null
+                  : (d) => pager.dragBy((d.primaryDelta ?? 0) / width),
               onHorizontalDragEnd: (d) =>
                   pager.dragEnd(d.primaryVelocity ?? 0),
               onHorizontalDragCancel: () => pager.dragEnd(0),

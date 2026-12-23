@@ -34,6 +34,7 @@ class ChatListRow extends ConsumerWidget {
     this.trailing,
     this.divider = true,
     this.fullDivider = false,
+    this.checked,
   });
 
   final DetailTarget target;
@@ -45,6 +46,9 @@ class ChatListRow extends ConsumerWidget {
 
   /// 分隔线从屏幕左边画到右边，置顶区的最后一行用。
   final bool fullDivider;
+
+  /// 多选编辑时有没有勾上，没有在编辑时为 null。
+  final bool? checked;
 
   /// 名字的起点，分隔线从这里开始。
   static double get textStart => Tg.listSide + Tg.chatAvatarSize + Tg.avatarGap;
@@ -75,6 +79,8 @@ class ChatListRow extends ConsumerWidget {
       pinned: row.pinned,
       divider: divider,
       fullDivider: fullDivider,
+      editing: checked != null,
+      checked: checked,
       onTap: onTap,
       onLongPress: onLongPress,
       avatar: ChatAvatar(row: row),
@@ -136,6 +142,8 @@ class ChatRowFrame extends StatelessWidget {
     this.pinned = false,
     this.divider = true,
     this.fullDivider = false,
+    this.editing = false,
+    this.checked,
     required this.onTap,
     this.onLongPress,
     required this.avatar,
@@ -150,7 +158,11 @@ class ChatRowFrame extends StatelessWidget {
   final bool pinned;
   final bool divider;
   final bool fullDivider;
-  final VoidCallback onTap;
+
+  /// 多选编辑中：内容右移，左边滑出圆圈。[checked] 为 null 的不能选，没有圆圈。
+  final bool editing;
+  final bool? checked;
+  final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final Widget avatar;
   final String name;
@@ -169,26 +181,67 @@ class ChatRowFrame extends StatelessWidget {
       height: Tg.chatLineHeight / Tg.chatPreview, letterSpacing: 0,
       color: desktopRowForeground(context) ?? TgColors.of(context).secondary);
 
+  /// 编辑时内容右移多少，圆圈的直径和离左边的距离（照 Telegram）。
+  static const double _editShift = 40;
+  static const double _check = 26;
+  static const double _checkLeft = 11.5;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => DesktopLayout.enabled
+      ? _build(context, 0)
+      : TweenAnimationBuilder<double>(
+          tween: Tween(end: editing ? 1 : 0),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, _) => _build(context, t),
+        );
+
+  /// [edit] 是进入编辑的进度，0～1。
+  Widget _build(BuildContext context, double edit) {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final shift = _editShift * edit;
     final line = Tg.scaled(context, Tg.chatLineHeight);
     final onSelected = desktopRowForeground(context);
     return Ink(
       // 电脑上置顶的和其他行同色
-      color: pinned && !DesktopLayout.enabled ? colors.pinned : null,
+      color: checked ?? false
+          ? cs.primary.withValues(alpha: dark ? 0.24 : 0.12)
+          : pinned && !DesktopLayout.enabled
+              ? colors.pinned
+              : null,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         child: TgDivided(
           show: divider,
-          indent: fullDivider ? 0 : ChatListRow.textStart,
+          indent: fullDivider ? 0 : ChatListRow.textStart + shift,
           endIndent: fullDivider ? 0 : null,
           child: SizedBox(
             height: ChatListRow.height(context),
             child: Row(children: [
-              SizedBox(width: Tg.listSide),
+              SizedBox(
+                width: Tg.listSide + shift,
+                child: checked == null || edit == 0
+                    ? null
+                    // 靠右对齐，宽度变大时从屏幕左边滑出来
+                    : OverflowBox(
+                        alignment: Alignment.centerRight,
+                        minWidth: Tg.side + _editShift,
+                        maxWidth: Tg.side + _editShift,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: _checkLeft),
+                            child: SizedBox.square(
+                              dimension: _check,
+                              child: FittedBox(child: TgCheck(value: checked!)),
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
               avatar,
               const SizedBox(width: Tg.avatarGap),
               Expanded(

@@ -319,6 +319,14 @@ final unreadMarkCountProvider = Provider.autoDispose<int>((ref) {
       .length;
 });
 
+/// 有未读的会话，含手动标记的。
+final unreadTargetsProvider = Provider.autoDispose<Set<DetailTarget>>(
+    (ref) => ref.watch(_unreadProvider).keys.toSet());
+
+/// 手机上多选编辑时勾上的会话，没有在编辑时为 null。参数是不是归档页。
+final chatSelectionProvider = StateProvider.autoDispose
+    .family<Set<DetailTarget>?, bool>((ref, archivedPage) => null);
+
 enum ChatFilter { all, unread, groups }
 
 /// 聊天列表当前的筛选，只有电脑上有：在左窄栏里选，窗口窄时在筛选条里选。

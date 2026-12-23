@@ -184,7 +184,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
 
   /// 「已归档」入口，有归档会话时挂在列表顶部，样式同会话行，第二行是归档了哪些会话。
   /// 未读数一并显示，否则归档会话的未读只反映在底栏徽章上、用户点不进去。
-  Widget _archivedEntryRow(AppText text, {required bool pinned}) => Consumer(
+  /// 编辑时不能选也不能点。
+  Widget _archivedEntryRow(AppText text,
+          {required bool pinned, required bool editing}) =>
+      Consumer(
         builder: (context, ref, _) {
           final colors = TgColors.of(context);
           if (DesktopLayout.enabled) return _archivedStrip(text, ref);
@@ -192,10 +195,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
             for (final t in ref.watch(archivedChatsProvider).items.take(8))
               ref.watch(chatRowProvider(t).select((r) => r?.name ?? ''))
           ].where((name) => name.isNotEmpty);
-          return ChatRowFrame(
+          return Opacity(opacity: editing ? 0.4 : 1, child: ChatRowFrame(
             pinned: pinned,
             fullDivider: true,
-            onTap: _openArchived,
+            editing: editing,
+            onTap: editing ? null : _openArchived,
             avatar: Container(
               width: Tg.chatAvatarSize,
               height: Tg.chatAvatarSize,
@@ -220,7 +224,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                 style: ChatRowFrame.previewStyle(context)),
             corner: UnreadBadge(
                 count: ref.watch(archivedUnreadProvider), muted: true),
-          );
+          ));
         },
       );
 
@@ -283,7 +287,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
       );
 
   /// 顶栏和筛选条，底色与下面的第一行一致：露着置顶区时是浅灰。
-  Widget _header(AppText text, {required bool pinned, required bool blur}) {
+  Widget _header(AppText text,
+      {required bool pinned,
+      required bool blur,
+      required bool editing,
+      required bool canEdit}) {
     final desktop = DesktopLayout.enabled;
     final color = pinned
         ? TgColors.of(context).pinned
@@ -307,7 +315,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
           child: Column(mainAxisSize: MainAxisSize.min, children: [
         TgHeader(
           title: text.t('tab_chats'),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          leading: desktop
+              ? null
+              : editButton(editing: editing, enabled: canEdit),
+          trailing: editing ? null : Row(mainAxisSize: MainAxisSize.min, children: [
             if (DesktopCaps.camera) ...[
               TgButton(
                 icon: Icons.photo_camera_outlined,
@@ -458,12 +469,16 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
 
   void _onScroll(double pixels, double pinnedEnd) => _headerState.value = (
         (pixels < pinnedEnd),
-        (pixels > (DesktopLayout.enabled ? 0 : _searchExtent) + 1),
+        (pixels > (DesktopLayout.enabled || _wasEditing ? 0 : _searchExtent) + 1),
       );
 
   /// 搜索框露出一半时松手：收回去或者完全露出来。
   void _snapSearch(ScrollMetrics m) {
-    if (DesktopLayout.enabled || m.maxScrollExtent < _searchExtent) return;
+    if (DesktopLayout.enabled ||
+        _wasEditing ||
+        m.maxScrollExtent < _searchExtent) {
+      return;
+    }
     if (m.pixels <= 0 || m.pixels >= _searchExtent) return;
     final to = m.pixels < _searchExtent / 2 ? 0.0 : _searchExtent;
     Future.microtask(() {
@@ -471,6 +486,18 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
       _scroll.animateTo(to,
           duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
     });
+  }
+
+  /// 编辑时没有搜索框。去掉和放回时把位置也挪一下，列表看起来不动。
+  bool _wasEditing = false;
+  void _keepPosition(bool editing) {
+    if (editing == _wasEditing) return;
+    _wasEditing = editing;
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    position.correctBy(editing
+        ? -math.min(position.pixels, _searchExtent)
+        : _searchExtent);
   }
 
   /// 私聊和群聊各自加载，一边失败或还没好时先显示另一边。
@@ -490,6 +517,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     final targets = ref.watch(visibleChatsProvider(filter)).items;
     final hasArchived =
         ref.watch(archivedChatsProvider.select((t) => t.items.isNotEmpty));
+    final editing = !DesktopLayout.enabled &&
+        ref.watch(chatSelectionProvider(false).select((s) => s != null));
+    _keepPosition(editing);
     if (DesktopLayout.enabled) {
       DesktopNav.visibleOrder[DesktopTab.chats] = targets;
     }
@@ -517,7 +547,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     final rowHeight = ChatListRow.height(context);
     final archivedRows = hasArchived ? 1 : 0;
     // 滚过置顶区之后顶栏换回白底
-    final pinnedEnd = (DesktopLayout.enabled ? 0 : _searchExtent) +
+    final searchExtent =
+        DesktopLayout.enabled || editing ? 0.0 : _searchExtent;
+    final pinnedEnd = searchExtent +
         (pinnedCount + archivedRows) * rowHeight;
 
     // 换了筛选、置顶变了，位置没动也要重新算
@@ -541,13 +573,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
           },
           child: RefreshIndicator(
             edgeOffset: headerHeight,
+            // 编辑时不能下拉
+            notificationPredicate: (n) => !editing && n.depth == 0,
             onRefresh: _refresh,
             child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 SliverToBoxAdapter(child: SizedBox(height: headerHeight)),
-                if (!DesktopLayout.enabled)
+                if (!DesktopLayout.enabled && !editing)
                   SliverToBoxAdapter(
                     child: Container(
                       height: _searchExtent,
@@ -566,7 +600,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                   ),
                 if (hasArchived)
                   SliverToBoxAdapter(
-                      child: _archivedEntryRow(text, pinned: pinned)),
+                      child: _archivedEntryRow(text,
+                          pinned: pinned, editing: editing)),
                 if (placeholder != null)
                   SliverFillRemaining(hasScrollBody: false, child: placeholder)
                 else
@@ -578,7 +613,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                 if (placeholder == null)
                   SliverToBoxAdapter(
                       child: SizedBox(height: Tg.listBottom)),
-                if (placeholder == null && !DesktopLayout.enabled)
+                if (placeholder == null && !DesktopLayout.enabled && !editing)
                   _searchFiller(),
               ],
             ),
@@ -593,9 +628,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
         child: ValueListenableBuilder(
           valueListenable: _headerState,
           builder: (_, state, __) =>
-              _header(text, pinned: pinned && state.$1, blur: state.$2),
+              _header(text,
+                  pinned: pinned && state.$1,
+                  blur: state.$2,
+                  editing: editing,
+                  canEdit: targets.isNotEmpty),
         ),
       ),
+      if (editing)
+        Positioned(left: 0, right: 0, bottom: 0, child: selectionBar(targets)),
       if (waiting && targets.isNotEmpty)
         Positioned(
           left: 0,
@@ -620,9 +661,20 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: AppSkin.background(
-          child: _content(AppText(ref.watch(appLanguageProvider))),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final page = Scaffold(
+      body: AppSkin.background(
+        child: _content(AppText(ref.watch(appLanguageProvider))),
+      ),
+    );
+    if (DesktopLayout.enabled) return page;
+    return PopScope(
+      // 安卓返回键先退出编辑
+      canPop: ref.watch(chatSelectionProvider(false).select((s) => s == null)),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setSelection(null);
+      },
+      child: page,
+    );
+  }
 }

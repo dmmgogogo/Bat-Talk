@@ -32,6 +32,7 @@ class TgButton extends StatelessWidget {
     this.loading = false,
     this.iconSize = 24,
     this.size,
+    this.color,
   }) : assert(icon != null || label != null);
 
   final IconData? icon;
@@ -44,6 +45,9 @@ class TgButton extends StatelessWidget {
 
   /// 直径，默认 [Tg.buttonSize]。
   final double? size;
+
+  /// 能点时文字、图标的颜色，默认跟皮肤。
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +64,7 @@ class TgButton extends StatelessWidget {
     final foreground = filled
         ? Colors.white
         : enabled
-            ? cs.onSurface
+            ? color ?? cs.onSurface
             : colors.placeholder;
     final Widget content = loading
         ? SizedBox.square(

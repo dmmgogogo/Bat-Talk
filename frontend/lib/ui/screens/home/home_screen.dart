@@ -644,7 +644,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// [jump] 为 false 时页面正由滑动带过去，不用再跳。
   void _selectTab(DesktopTab tab,
       {bool clearFriendBadge = true, bool jump = true}) {
-    if (jump) _pager.jumpTo(tab.index);
+    if (jump) {
+      _pager.jumpTo(tab.index);
+      ref.read(chatSelectionProvider(false).notifier).state = null;
+    }
     setState(() {
       _currentTab = tab;
       // 切换到联系人标签时清除好友请求未读数
@@ -747,6 +750,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.watch(unreadMarkCountProvider);
     ref.listen(unreadMarkCountProvider, (prev, next) => _updateDockBadge());
 
+    // 手机上多选编辑聊天时，底栏让给那三个胶囊，也不能滑动切页
+    final editingChats = !DesktopLayout.enabled &&
+        ref.watch(chatSelectionProvider(false).select((s) => s != null));
+
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
     final profileAsync = ref.watch(userProfileProvider);
@@ -811,6 +818,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 child: HomePages(
                   index: _currentTab.index,
                   pager: _pager,
+                  swipeable: !editingChats,
                   children: _pages,
                 ),
               ),
@@ -819,7 +827,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
       ),
       // 声呐底栏自己处理底部安全区（贴近 Home 指示条，参照 Telegram），不再套 SafeArea。
-      bottomNavigationBar: DesktopLayout.enabled
+      bottomNavigationBar: editingChats
+          ? null
+          : DesktopLayout.enabled
           ? DesktopTabBar(
               currentIndex: _currentTab.index,
               onTap: (index) => _selectTab(DesktopTab.values[index]),
