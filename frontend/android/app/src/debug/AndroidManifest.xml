@@ -4,4 +4,11 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <application>
+        <!-- 用 adb 触发来电通知，见 DebugCallReceiver。发布包里没有这个类 -->
+        <receiver
+            android:name=".DebugCallReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP"/>
+    </application>
 </manifest>
