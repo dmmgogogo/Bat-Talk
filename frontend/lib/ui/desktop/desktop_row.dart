@@ -28,7 +28,7 @@ class _DesktopRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wide = DesktopNav.isWide(context);
-    final primary = Theme.of(context).colorScheme.primary;
+    final color = TgMac.selectedRow(Theme.of(context));
     return GestureDetector(
       onSecondaryTapUp: onMenu == null
           ? null
@@ -43,7 +43,7 @@ class _DesktopRow extends StatelessWidget {
           return Semantics(
             selected: selected ? true : null,
             child: CustomPaint(
-              painter: _SelectedPainter(selected ? primary : null),
+              painter: _SelectedPainter(selected ? color : null),
               // 行里的悬停和按下效果画在底色上面
               child: Material(
                 type: MaterialType.transparency,

@@ -135,6 +135,9 @@ class AppSkin {
   static const Color _cbMuted = Color(0xFF707579);
   // 强调色也用作文字（在线状态、链接、选中标签），取深一档的蓝以接近 AA。
   static const Color _cbPrimary = Color(0xFF0088FF);
+
+  /// 电脑上的主色，量自 Telegram Mac 版，比手机的柔和。
+  static const Color _cbMacPrimary = Color(0xFF2481CC);
   static const Color _cbSecondary = Color(0xFF0070D6);
   static const Color _cbError = Color(0xFFE53935);
   static const Color _cbChatBg = Color(0xFFE6EBEE); // 聊天区底色
@@ -977,7 +980,7 @@ class AppSkin {
         outlineVariant: _cbOutlineVariant,
         text: _cbText,
         muted: _cbMuted,
-        primary: _cbPrimary,
+        primary: DesktopLayout.enabled ? _cbMacPrimary : _cbPrimary,
         onPrimary: const Color(0xFFFFFFFF),
         primaryContainer: const Color(0xFFE3F0FB),
         onPrimaryContainer: const Color(0xFF0B3A62),

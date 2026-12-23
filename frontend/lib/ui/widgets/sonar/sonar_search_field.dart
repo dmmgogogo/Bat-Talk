@@ -73,7 +73,10 @@ class _SonarSearchFieldState extends State<SonarSearchField> {
           color: DesktopLayout.enabled ? null : colors.field,
           shape: StadiumBorder(
               side: DesktopLayout.enabled
-                  ? BorderSide(color: colors.glassBorder)
+                  ? BorderSide(
+                      color: cs.brightness == Brightness.light
+                          ? const Color(0xFFEAEAEA)
+                          : colors.glassBorder)
                   : BorderSide.none)),
       child: Stack(children: [
         if (idle)

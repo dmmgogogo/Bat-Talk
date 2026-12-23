@@ -21,6 +21,7 @@ import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/theme/tg_mac_metrics.dart';
 import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
@@ -372,7 +373,7 @@ void main() {
     ('经典蓝', AppSkin.classicBlueTheme()),
     ('夜间', AppSkin.classicNightTheme()),
   ]) {
-    testWidgets('$name：置顶行和普通行选中后都变成主色底、白字', (tester) async {
+    testWidgets('$name：置顶行和普通行选中后都变成选中色底、白字', (tester) async {
       await show(tester, theme: theme);
       Future<Color> background(Finder f) async {
         // 头像和文字之间没有内容的一点
@@ -403,7 +404,7 @@ void main() {
         await lists.settleLists(tester);
         final after = await background(row(chat));
         expect(after, isNot(before), reason: chat);
-        expect(after.toARGB32(), theme.colorScheme.primary.toARGB32(),
+        expect(after.toARGB32(), TgMac.selectedRow(theme).toARGB32(),
             reason: chat);
         expect(text(), Colors.white, reason: chat);
         if (theme.brightness == Brightness.light) {

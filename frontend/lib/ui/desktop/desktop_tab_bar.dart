@@ -29,6 +29,7 @@ class DesktopTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TgColors.of(context);
+    final light = Theme.of(context).brightness == Brightness.light;
     final radius = BorderRadius.circular(TgMac.tabBar / 2);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -41,7 +42,10 @@ class DesktopTabBar extends StatelessWidget {
             height: TgMac.tabBar,
             padding: const EdgeInsets.all(TgMac.tabInset),
             decoration: BoxDecoration(
-              color: colors.selected.withValues(alpha: 0.72),
+              // 浅色时近乎白色，选中块才看得清
+              color: light
+                  ? Colors.white.withValues(alpha: 0.86)
+                  : colors.selected.withValues(alpha: 0.72),
               borderRadius: radius,
             ),
             foregroundDecoration: BoxDecoration(
@@ -71,7 +75,8 @@ class DesktopTabBar extends StatelessWidget {
         message: item.label,
         child: Material(
           color: selected
-              ? cs.onSurface.withValues(alpha: 0.10)
+              ? cs.onSurface.withValues(
+                  alpha: cs.brightness == Brightness.light ? 0.08 : 0.10)
               : Colors.transparent,
           shape: const StadiumBorder(),
           clipBehavior: Clip.antiAlias,

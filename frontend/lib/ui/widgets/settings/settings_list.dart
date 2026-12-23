@@ -351,7 +351,7 @@ class _RowShell extends StatelessWidget {
     final radius = BorderRadius.circular(flat ? TgMac.row / 2 : 0);
     return Material(
       color: selected
-          ? Theme.of(context).colorScheme.primary
+          ? TgMac.selectedRow(Theme.of(context))
           : Colors.transparent,
       borderRadius: radius,
       child: InkWell(
@@ -408,7 +408,7 @@ class SettingsIcon extends StatelessWidget {
         child: Icon(icon,
             size: size * 0.7,
             color: inverted
-                ? Theme.of(context).colorScheme.primary
+                ? TgMac.selectedRow(Theme.of(context))
                 : Colors.white),
       );
 }

@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+
 /// 照 Mac 版 Telegram（窗口 1298×779 点）实测的尺寸，单位是点。只在电脑上用，
 /// 手机的在 tg_metrics.dart、tg_chat_metrics.dart。
 abstract final class TgMac {
@@ -37,6 +39,12 @@ abstract final class TgMac {
   /// 选中行的底色离行边、圆角。
   static const double selectedInset = 3;
   static const double selectedRadius = 12;
+
+  /// 左栏选中行的底色，浅色皮肤比主色浅一档。
+  static Color selectedRow(ThemeData theme) =>
+      theme.brightness == Brightness.dark
+          ? theme.colorScheme.primary
+          : const Color(0xFF4C90C7);
 
   static const double personRow = 50;
   static const double callRow = 46;

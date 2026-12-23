@@ -1,4 +1,4 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ColorFilter, ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,8 +10,13 @@ import '../../../desktop/desktop_nav.dart';
 import '../../../theme/tg_chat_metrics.dart';
 import '../../../theme/tg_mac_metrics.dart';
 
+/// 电脑浅色皮肤的玻璃盖多少白。
+const double kMacGlassAlpha = 0.80;
+
 /// 参照 Telegram（iOS 26）的玻璃底：背景模糊 + 半透明白 + 细白描边 + 极淡投影。
 /// 聊天页的悬浮顶栏、加密提示条和输入栏控件共用。
+///
+/// 电脑浅色皮肤更透：盖的白少一些，描边更亮。
 class GlassSurface extends StatelessWidget {
   final Widget child;
 
@@ -26,22 +31,33 @@ class GlassSurface extends StatelessWidget {
     this.radius = 22,
   });
 
+  /// 把后面的颜色加浓再盖白，背景的颜色才透得出来，不会发灰（量自 Telegram Mac 版）。
+  static const _vivid = ColorFilter.matrix([
+    1.630, -0.572, -0.058, 0, 0, //
+    -0.170, 1.228, -0.058, 0, 0, //
+    -0.170, -0.572, 1.742, 0, 0, //
+    0, 0, 0, 1, 0, //
+  ]);
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final clear = DesktopLayout.enabled && !dark;
+    final blur = ImageFilter.blur(sigmaX: 18, sigmaY: 18);
     final shape = circle ? BoxShape.circle : BoxShape.rectangle;
     final borderRadius = circle ? null : BorderRadius.circular(radius);
     final glass = BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+      filter: clear ? ImageFilter.compose(outer: _vivid, inner: blur) : blur,
       child: DecoratedBox(
         decoration: BoxDecoration(
           shape: shape,
           borderRadius: borderRadius,
-          color:
-              theme.colorScheme.surface.withValues(alpha: dark ? 0.72 : 0.80),
+          color: theme.colorScheme.surface
+              .withValues(alpha: clear ? kMacGlassAlpha : (dark ? 0.72 : 0.80)),
           border: Border.all(
-            color: Colors.white.withValues(alpha: dark ? 0.10 : 0.65),
+            color: Colors.white
+                .withValues(alpha: clear ? 0.9 : (dark ? 0.10 : 0.65)),
             width: 0.6,
           ),
         ),
