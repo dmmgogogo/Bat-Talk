@@ -154,6 +154,10 @@ class PhotoRowPreview extends ConsumerWidget {
           : text.t('photo_row_sending').replaceAll('{percent}', '$percent'),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
+      // 与 DraftPreview 相同，状态切换时文字不跳
+      strutStyle: style == null
+          ? null
+          : StrutStyle.fromTextStyle(style!, forceStrutHeight: true),
       style: failed
           ? (style ?? const TextStyle())
               .copyWith(color: Theme.of(context).colorScheme.error)
@@ -249,11 +253,14 @@ class PendingPhotos extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(send.error!,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(fontSize: 13, color: cs.onErrorContainer)),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(send.error!,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13, color: cs.onErrorContainer)),
+                  ),
                   _FailureActions(
                       sends: [send], text: text, color: cs.onErrorContainer),
                 ],
