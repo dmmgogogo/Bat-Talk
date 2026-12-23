@@ -93,6 +93,17 @@ class PatchUpdateService {
 
   final PromptedPatchStore _store;
 
+  /// 正在运行的补丁号，没打过补丁或读不到时为 null。
+  Future<int?> currentPatchNumber() async {
+    try {
+      if (!_reader.isAvailable) return null;
+      return (await _reader.readCurrentPatch())?.number;
+    } catch (e) {
+      debugPrint('读取当前补丁号失败: $e');
+      return null;
+    }
+  }
+
   /// 已下载、重启后才会生效的补丁号；没有待生效补丁则返回 null。
   ///
   /// 任何异常都吞掉返回 null：这只是个锦上添花的提示，

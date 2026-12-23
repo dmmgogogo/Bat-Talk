@@ -8,6 +8,7 @@ import '../../../platform/desktop_caps.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/user_provider.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/patch_update_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../desktop/desktop_logout_dialog.dart';
 import '../../desktop/desktop_nav.dart';
@@ -36,7 +37,10 @@ import 'support_sheet.dart';
 /// 设置主页。手机上是整页的分组卡片；电脑双栏时是左栏的平铺列表，子页面在右栏打开、
 /// 对应的行高亮。
 class ProfileScreen extends ConsumerStatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.patches});
+
+  /// 测试时注入假的。
+  final PatchUpdateService? patches;
 
   @override
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
@@ -64,6 +68,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     DesktopNav.current.addListener(_onChatChanged);
     Future.microtask(
         () => ref.read(userProfileProvider.notifier).loadProfile());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPatchNumber());
+  }
+
+  /// 热更新的补丁号，跟在版本号后面，好知道补丁有没有生效。
+  int? _patchNumber;
+
+  Future<void> _loadPatchNumber() async {
+    final number =
+        await (widget.patches ?? PatchUpdateService()).currentPatchNumber();
+    if (mounted && number != null) setState(() => _patchNumber = number);
   }
 
   @override
@@ -234,7 +248,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         : resolveSupportLevel(profile);
 
     final version = Text(
-      '${AppConfig.appName} v${AppConfig.appVersion}',
+      [
+        '${AppConfig.appName} v${AppConfig.appVersion}',
+        if (_patchNumber case final n?)
+          text.t('patch_number').replaceAll('{n}', '$n'),
+      ].join(' · '),
       style: TextStyle(
           fontSize: 12, color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
     );
