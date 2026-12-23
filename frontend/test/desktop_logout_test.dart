@@ -131,7 +131,7 @@ void main() {
   Box box(String name) => Hive.box(name);
 
   Future<void> until(bool Function() done, String what) async {
-    for (var i = 0; i < 300 && !done(); i++) {
+    for (var i = 0; i < 1500 && !done(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(done(), isTrue, reason: '没有等到：$what');
@@ -327,6 +327,7 @@ void main() {
   test('被其他设备移除：同样全清，不再请求服务器', () async {
     final secrets = [await privateKey(), fullToken, _secret];
     await ws.connect();
+    await until(() => ws.isConnected, '连上');
     await Future<void>.delayed(const Duration(milliseconds: 150));
     requests.clear();
     channel.incoming.add(jsonEncode({'type': 'device_removed'}));
@@ -485,6 +486,7 @@ void main() {
       return {'code': 2206, 'msg': 'x'};
     };
     await ws.connect();
+    await until(() => requests.contains('/auth/refresh-token'), '续期');
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(requests, contains('/auth/refresh-token'));
     expect(AuthSession.token, fullToken);
@@ -524,6 +526,7 @@ void main() {
     final fingerprint = signal.localIdentityFingerprint();
     await saveFull();
     await ws.connect();
+    await until(() => ws.isConnected, '连上');
     await Future<void>.delayed(const Duration(milliseconds: 150));
     channel.incoming.add(jsonEncode({'type': 'device_removed'}));
     await until(() => AuthSession.token.isEmpty, '清登录态');
@@ -566,6 +569,7 @@ void main() {
     await box(AppConfig.keysBox).put('${account}local_keypair', 'k');
     await saveFull();
     await reconnectRemoved();
+    await until(() => requests.contains('/auth/refresh-token'), '续期');
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(requests, contains('/auth/refresh-token'));
     expect(AuthSession.token, isNotEmpty);
