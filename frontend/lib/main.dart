@@ -28,6 +28,7 @@ import 'services/websocket_service.dart';
 import 'services/auth_service.dart';
 import 'services/device_identity.dart';
 import 'services/call_service.dart';
+import 'services/call_wake.dart';
 import 'services/push_token_service.dart';
 import 'services/desktop_bridge.dart';
 import 'services/desktop_call_notifier.dart';
@@ -39,7 +40,6 @@ import 'ui/desktop/desktop_call_overlay.dart';
 import 'ui/desktop/desktop_nav.dart';
 import 'ui/screens/local_store_error_screen.dart';
 import 'ui/screens/unfinished_logout_screen.dart';
-import 'ui/screens/call/incoming_call_overlay.dart';
 import 'ui/screens/call/start_call.dart';
 import 'utils/debug_log_buffer.dart';
 
@@ -76,8 +76,13 @@ class _PushTapRouter {
         final token = call.arguments as String?;
         if (token != null && token.trim().isNotEmpty) {
           DebugLogBuffer.instance.add('[PushToken] onPushTokenRefresh received');
-          PushTokenService().handleNativeTokenRefresh(token.trim());
+          _refreshedToken = token.trim();
+          if (_tokenListenerReady) deliverRefreshedToken();
         }
+      }
+      // iOS 重启后第一次解锁：本机数据可以读了
+      if (call.method == 'onProtectedDataAvailable') {
+        ProtectedData.instance.onAvailable();
       }
       // 原生 APNs / FCM 注册失败，记一笔便于排查"设备没有 push token"的现场
       if (call.method == 'onPushTokenError') {
@@ -90,6 +95,17 @@ class _PushTapRouter {
         if (name is String) DesktopBridge.dispatchMenuCommand(name);
       }
     });
+  }
+
+  /// 处理器比 AuthService 装得早，它订阅之前到的 token 先留着。
+  String? _refreshedToken;
+  bool _tokenListenerReady = false;
+
+  void deliverRefreshedToken() {
+    _tokenListenerReady = true;
+    final token = _refreshedToken;
+    _refreshedToken = null;
+    if (token != null) PushTokenService().handleNativeTokenRefresh(token);
   }
 
   Future<void> consumeInitialTap() async {
@@ -118,7 +134,8 @@ class _PushTapRouter {
   }
 
   void _retryFlush() {
-    if (_pendingPayload == null) return;
+    // 本机数据还没打开时不计次数，应用界面起来后会再调 [flushPending]
+    if (_pendingPayload == null || !Hive.isBoxOpen(AppConfig.userBox)) return;
     if (_retryCount >= _maxRetry) {
       DebugLogBuffer.instance.add('[PushTap] give up pending payload');
       return;
@@ -136,6 +153,7 @@ class _PushTapRouter {
   }
 
   bool _open(Map<String, dynamic> payload) {
+    if (!Hive.isBoxOpen(AppConfig.userBox)) return false;
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     if (token == null || token.toString().isEmpty) return false;
@@ -278,10 +296,7 @@ void main() {
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
-      // 初始化 Hive 本地存储
-      await Hive.initFlutter();
-
-      await launchApp();
+      await openLocalDataAndLaunch();
     },
     (error, stack) {
       // 未捕获的异常也写入日志缓冲区
@@ -295,6 +310,21 @@ void main() {
       },
     ),
   );
+}
+
+/// 初始化 Hive 本地存储并启动应用。
+///
+/// iOS 重启后没解锁过时文件读不到，必须等到能读才往下走，之前不能打开任何 box。
+/// 应用会被来电推送在这种时候拉起。
+@visibleForTesting
+Future<void> openLocalDataAndLaunch(
+    {Future<void> Function()? initHive}) async {
+  // 先装好处理器再问，解锁的事件才不会漏
+  _pushTapRouter.init();
+  CallWake().attach();
+  await ProtectedData.instance.wait();
+  await (initHive ?? Hive.initFlutter)();
+  await launchApp();
 }
 
 /// 取得本地数据的主钥后启动应用。取不到时不打开任何 box，改为显示错误页。
@@ -352,11 +382,15 @@ Future<void> _startApp() async {
   _runMainApp();
 }
 
-void _runMainApp() => runApp(
-      const ProviderScope(
-        child: SecureChatApp(),
-      ),
-    );
+void _runMainApp() {
+  // 被来电推送拉起时没有界面，首帧不会来，不能等启动页走完
+  unawaited(CallWake().startIfPending());
+  runApp(
+    const ProviderScope(
+      child: SecureChatApp(),
+    ),
+  );
+}
 
 class SecureChatApp extends ConsumerStatefulWidget {
   const SecureChatApp({super.key});
@@ -527,12 +561,14 @@ class _AuthCheckState extends State<AuthCheck> {
     if (isLoggedIn) {
       // 提前创建 AuthService 单例，确保 tokenRefreshStream 订阅在原生 token 回调前就已注册
       AuthService();
+      _pushTapRouter.deliverRefreshedToken();
 
-      final signalService = SignalProtocolService();
-
-      // 初始化加密服务（轻量，仅设置 userId/deviceId）
-      await signalService.initialize(
-          userId: userId, deviceId: AppConfig.defaultDeviceId);
+      // 初始化加密服务（轻量，仅设置 userId/deviceId）。
+      // 被来电拉起时已经初始化过，正在用，不能清它的缓存
+      if (!CallWake().started) {
+        await SignalProtocolService().initialize(
+            userId: userId, deviceId: AppConfig.defaultDeviceId);
+      }
 
       // 登录闸门（ADR 0002）：本机有钥时与服务器比对指纹（限时，查不到就放行，
       // 连上 WS 后再查）；本机无钥（换机、重装、上次停在询问页时被杀）回询问页，
@@ -564,11 +600,13 @@ class _AuthCheckState extends State<AuthCheck> {
         _keyGate == KeyGateResult.ready &&
         !_mustSetPassword &&
         AuthService().isLoggedIn();
+    // 来电可能先于上面的核对启动了长连接
+    if (!canEnterHome) await CallWake().gateClosed();
 
     // 保证启动动画有最短展示时长（但首次密钥生成已经很慢，只在快速路径时补齐）
     final elapsed = DateTime.now().difference(startedAt);
     const minSplash = Duration(milliseconds: 800);
-    if (elapsed < minSplash) {
+    if (elapsed < minSplash && !CallWake().hasPendingAnswer) {
       await Future.delayed(minSplash - elapsed);
     }
 
@@ -628,24 +666,8 @@ class _AuthCheckState extends State<AuthCheck> {
 
   /// 延迟初始化：WebSocket 连接、通话服务（不阻塞 UI 渲染）
   Future<void> _initializeNetworkServices(Logger logger) async {
-    try {
-      final wsService = WebSocketService();
-      await wsService.connect();
-      logger.i('WebSocket 自动连接成功');
-
-      if (DesktopCaps.calls) {
-        // 初始化通话服务（监听来电信令）
-        final callService = CallService();
-        callService.initialize();
-
-        // 初始化来电弹窗管理器
-        IncomingCallManager().initialize(navigatorKey);
-        logger.i('通话服务已初始化');
-      }
-    } catch (e) {
-      logger.w('WebSocket 自动连接失败: $e');
-    }
-
+    final started = await CallWake().ensureStarted(passwordChecked: true);
+    if (!started) logger.w('网络服务没有启动');
   }
 
   @override

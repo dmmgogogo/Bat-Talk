@@ -289,6 +289,12 @@ void main() {
           expect(answered, ['$id 7']);
         }, before: () => calls.enter(CallState.incoming)));
 
+    test('启动协调器之前已经接通：迟到的推送不能把它结束掉', () => run((async) {
+          c.handle(push());
+          pass(async, 60);
+          expect(alert.log, isEmpty);
+        }, before: () => calls.enter(CallState.connected)));
+
     test('主叫和推送里的不同：不接，走应用内', () => run((async) {
           c.handle(push());
           c.handle(const SystemCallAnswer(id, 7));
