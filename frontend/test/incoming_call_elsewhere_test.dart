@@ -213,6 +213,66 @@ void main() {
     });
   }
 
+  // 安卓在后台没有帧：第一通结束后它的弹窗还留着
+  for (final how in ['接听', '拒绝', '第二通也结束']) {
+    testWidgets('没有帧时连续两通来电：第二通照样响铃，恢复后只剩第二通的弹窗（$how）', (tester) async {
+      // 弹窗是在真实时区里推入的，动画结束的回调也要回到那里才执行
+      Future<void> frames() async {
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        }
+      }
+
+      final shown = <CallTarget>[];
+      VoidCallback? ready;
+      presentCall = (_, call, {onReady}) async {
+        shown.add(call);
+        ready = onReady;
+      };
+      addTearDown(() => presentCall = pushCallScreen);
+      await ring(tester, '第一通');
+      await deliver(tester, 'call_hangup', {'call_id': '第一通'});
+      await deliver(tester, 'call_offer', {'call_id': '第二通'},
+          jsonEncode({'sdp': 'x', 'type': 'offer'}));
+      expect(alerts, ['startAlert', 'stopAlert', 'startAlert']);
+
+      if (how == '第二通也结束') {
+        await deliver(tester, 'call_hangup', {'call_id': '第二通'});
+      }
+      await frames();
+      if (how == '第二通也结束') {
+        expect(alerts.last, 'stopAlert');
+        expect(find.byIcon(Icons.call_end_rounded), findsNothing);
+        await finish(tester);
+        return;
+      }
+      expect(alerts, ['startAlert', 'stopAlert', 'startAlert'],
+          reason: '第一通的弹窗关闭时不能停掉第二通的铃');
+      expect(find.byIcon(Icons.call_end_rounded), findsOneWidget);
+
+      channel.sent.clear();
+      await tester.tap(find.byIcon(
+          how == '接听' ? Icons.call_rounded : Icons.call_end_rounded));
+      await frames();
+      expect(alerts.last, 'stopAlert');
+      expect(find.byIcon(Icons.call_end_rounded), findsNothing);
+      if (how == '接听') {
+        expect(shown, hasLength(1));
+        // 没有原生插件，接听会失败并回绝，说明确实去接了
+        await tester.runAsync(() async {
+          ready!();
+          for (var i = 0; i < 100 && channel.sent.isEmpty; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        });
+      }
+      expect(channel.sent.single['type'], 'call_reject');
+      expect(channel.sent.single['metadata']['call_id'], '第二通');
+      await finish(tester);
+    });
+  }
+
   testWidgets('响铃时设备被移除：弹窗关闭，不发任何通话信令', (tester) async {
     AuthService();
     await ring(tester, 'removed');
