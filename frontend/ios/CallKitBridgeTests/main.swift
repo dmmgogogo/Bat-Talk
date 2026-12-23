@@ -62,6 +62,7 @@ var readable = true
 var locked = 0
 var starts: [CXStartCallAction] = []
 var startError: Error?
+var muteRequests: [CXSetMutedCallAction] = []
 var ch: FlutterMethodChannel { FlutterMethodChannel.last }
 func make(ready: Bool? = true, listening: Bool = false, wait: TimeInterval = 10) -> (CallKitBridge, Fake) {
   d.removePersistentDomain(forName: suite)
@@ -75,6 +76,10 @@ func make(ready: Bool? = true, listening: Bool = false, wait: TimeInterval = 10)
     notifyLockedCall: { _ in locked += 1 })
   let f = Fake()
   b.start(reporter: f) { t, done in
+    if let mute = t.actions[0] as? CXSetMutedCallAction {
+      muteRequests.append(mute)
+      return done(startError)
+    }
     starts.append(t.actions[0] as! CXStartCallAction)
     done(startError)
   }
@@ -102,26 +107,33 @@ func pend() -> (inc: [[String: Any]], act: [[String: Any]])? {
   }
 }
 func sent() -> [String] { ch.sent.map { $0.method } }
-func show(_ c: String = id, from: Int = 42, in s: Double = 30) {
-  call("show", ["callId": c, "fromUserId": from, "expMs": Int64((Date().timeIntervalSince1970 + s) * 1000)])
+@discardableResult func show(_ c: String = id, from: Int = 42, in s: Double = 30) -> Bool? {
+  let expMs = Int64((Date().timeIntervalSince1970 + s) * 1000)
+  return call("show", ["callId": c, "fromUserId": from, "expMs": expMs]) as? Bool
 }
 func end(_ r: String, _ c: String = id) { call("end", ["callId": c, "reason": r]) }
 func dial(_ c: String = id) { call("startOutgoing", ["callId": c, "toUserId": 42]) }
 func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 final class Answer: CXAnswerCallAction {
-  var done = ""
-  override func fulfill() { done += "ok" }
-  override func fail() { done += "fail" }
+  // 系统类的初始化不一定会给 Swift 属性赋初值，用可空的
+  var log: String?
+  var done: String { log ?? "" }
+  override func fulfill() { log = done + "ok" }
+  override func fail() { log = done + "fail" }
 }
 final class Start: CXStartCallAction {
-  var done = ""
-  override func fulfill() { done += "ok" }
-  override func fail() { done += "fail" }
+  // 系统类的初始化不一定会给 Swift 属性赋初值，用可空的
+  var log: String?
+  var done: String { log ?? "" }
+  override func fulfill() { log = done + "ok" }
+  override func fail() { log = done + "fail" }
 }
 final class Mute: CXSetMutedCallAction {
-  var done = ""
-  override func fulfill() { done += "ok" }
-  override func fail() { done += "fail" }
+  // 系统类的初始化不一定会给 Swift 属性赋初值，用可空的
+  var log: String?
+  var done: String { log ?? "" }
+  override func fulfill() { log = done + "ok" }
+  override func fail() { log = done + "fail" }
 }
 func push(_ b: CallKitBridge, _ x: [AnyHashable: Any]) -> Int {
   var c = 0
@@ -223,7 +235,11 @@ do {
   let x = pend()
   ck(
     x?.inc.count == 1 && x?.act[0]["type"] as? String == "decline" && x?.act[0]["callId"] as? String == id
-      && pend() == nil && sent() == [], "挂断取一次，带上来电")
+      && pend()?.act.count == 1 && sent() == [], "挂断在回执前每次都返回，带上来电")
+  call("ackPending", id2)
+  ck(pend() != nil, "别的通话号的回执不算")
+  call("ackPending", id)
+  ck(pend() == nil, "挂断回执后清掉")
 }
 do {
   let (b, f) = make()
@@ -234,7 +250,9 @@ do {
   let x = pend()
   ck(
     x?.inc.count == 0 && x?.act[0]["type"] as? String == "answer" && x?.act[0]["fromUserId"] as? Int64 == 42
-      && pend() == nil, "接听取一次")
+      && pend()?.act.count == 1, "接听在回执前每次都返回")
+  call("ackPending", id)
+  ck(pend() == nil && a.done == "", "接听回执后清掉，动作仍挂起")
   ck(
     rtc.useManualAudio && !rtc.isAudioEnabled && rtc.category == AVAudioSession.Category.soloAmbient.rawValue,
     "接通前不碰音频")
@@ -271,7 +289,7 @@ do {
   let (b, f) = make(listening: true)
   _ = push(b, p(ttl: "1"))
   let a = answer(b, uuid(f))
-  ck(sent() == ["onIncoming", "onAnswer"] && pend() == nil, "事件送达 \(sent())")
+  ck(sent() == ["onIncoming", "onAnswer"] && pend()?.act.count == 1, "事件送达不算回执 \(sent())")
   wait(1.5)
   ck(f.log == ["new"] && a.done == "", "到期不影响接听")
   end("failed")
@@ -288,13 +306,15 @@ do {
   let (b, f) = make(listening: true, wait: 0.3)
   _ = push(b, p())
   let a = answer(b, uuid(f))
+  call("ackPending", id)
   wait(0.7)
-  ck(a.done == "" && f.log == ["new"], "送达后不再由原生计时")
+  ck(a.done == "" && f.log == ["new"], "回执后不再由原生计时")
 }
 do {
   let (b, f) = make(listening: true)
   _ = push(b, p())
   let a = answer(b, uuid(f))
+  call("ackPending", id)
   b.provider(prov, timedOutPerforming: a)
   ck(a.done == "" && f.log == ["new", "end1"] && sent().last == "onDecline", "系统超时")
   call("connected", id)
@@ -409,9 +429,6 @@ do {
   call("connected", id)
   call("connected", id)
   ck(f.log.last == "connected" && f.log.count == 3, "接通上报一次")
-  let m = Mute(call: s.callUUID, muted: true)
-  b.provider(prov, perform: m)
-  ck(m.done == "fail", "静音不假装成功")
   b.provider(prov, perform: CXEndCallAction(call: s.callUUID))
   ck(
     ch.sent.last?.method == "onDecline" && ch.sent.last?.arguments as? String == id && !rtc.canPlayOrRecord,
@@ -462,6 +479,135 @@ do {
   call("connected", id)
   ck(f.log == ["new", "end4"] && rtc.canPlayOrRecord, "应用内接听的收掉系统界面")
   _ = b
+}
+// 静音
+func inCall(connect: Bool = true) -> (CallKitBridge, UUID) {
+  let (b, f) = make(listening: true)
+  _ = push(b, p())
+  _ = answer(b, uuid(f))
+  if connect { call("connected", id) }
+  muteRequests = []
+  return (b, uuid(f))
+}
+func press(_ b: CallKitBridge, _ u: UUID, _ muted: Bool) -> Mute {
+  let m = Mute(call: u, muted: muted)
+  b.provider(prov, perform: m)
+  return m
+}
+do {
+  let (b, u) = inCall()
+  let m = press(b, u, true)
+  ck(m.done == "" && sent().last == "onSetMuted" && ch.sent.last?.arguments as? Bool == true, "按静音先等 Dart")
+  call("setMuted", true)
+  ck(m.done == "ok" && muteRequests.isEmpty, "确认后完成，不再请求")
+  let count = sent().count
+  call("setMuted", false)
+  ck(muteRequests.count == 1 && !muteRequests[0].isMuted, "应用内改静音同步给系统")
+  b.provider(prov, perform: muteRequests[0])
+  call("setMuted", false)
+  ck(sent().count == count && muteRequests.count == 1, "自己请求的不回发，也不重复请求")
+  let refused = press(b, u, true)
+  call("setMuted", false)
+  ck(refused.done == "fail" && muteRequests.count == 1, "Dart 没静音成功时弹回")
+  let (first, second) = (press(b, u, true), press(b, u, false))
+  call("setMuted", true)
+  ck(first.done == "ok" && second.done == "" && muteRequests.count == 1, "连按两次按顺序确认")
+  call("setMuted", false)
+  ck(second.done == "ok" && muteRequests.count == 1, "连按两次按顺序确认")
+  let late = press(b, u, true)
+  b.provider(prov, timedOutPerforming: late)
+  call("setMuted", true)
+  ck(late.done == "" && muteRequests.count == 2, "超时的不再回复，改为请求同步")
+  let waiting = press(b, u, false)
+  end("remote_ended")
+  ck(waiting.done == "fail" && press(b, u, true).done == "fail", "结束后不再等")
+}
+do {
+  let (b, u) = inCall(connect: false)
+  call("setMuted", true)
+  ck(muteRequests.isEmpty, "接通前先记着")
+  call("connected", id)
+  ck(muteRequests.count == 1 && muteRequests[0].isMuted, "接通时补上")
+  end("remote_ended")
+  call("setMuted", true)
+  show(id2)
+  _ = answer(b, CallPush.uuid(id2)!)
+  call("connected", id2)
+  ck(muteRequests.count == 1, "静音不带到下一通")
+  call("setMuted", true)
+  ck(muteRequests.count == 2, "下一通重新同步")
+  _ = (b, u)
+}
+do {
+  let (b, _) = inCall()
+  startError = NSError(domain: "x", code: 1)
+  call("setMuted", true)
+  startError = nil
+  call("setMuted", true)
+  ck(muteRequests.count == 2, "同步失败后可以再试")
+  _ = b
+}
+do {
+  let (b, f) = make()
+  _ = push(b, p())
+  _ = answer(b, uuid(f))
+  ck(press(b, uuid(f), true).done == "fail", "Dart 没在监听时弹回")
+}
+// 回执、占线、show 的返回值
+do {
+  let (b, f) = make(listening: true)
+  _ = push(b, p(ttl: "1"))
+  b.provider(prov, perform: CXEndCallAction(call: uuid(f)))
+  ck(pend()?.act.count == 1, "到期前返回")
+  wait(1.2)
+  ck(pend() == nil, "没回执的挂断到期后不再返回")
+}
+do {
+  let (b, f) = make()
+  _ = push(b, p())
+  b.provider(prov, perform: CXEndCallAction(call: f.ids[0]))
+  _ = push(b, p(c: "\"\(id2)\""))
+  b.provider(prov, perform: CXEndCallAction(call: f.ids[1]))
+  ck(pend()?.act.compactMap { $0["callId"] as? String } == [id, id2], "连着挂断两通都留着，按先后")
+}
+do {
+  let (b, u) = inCall()
+  call("ackPending", id)
+  b.provider(prov, perform: CXEndCallAction(call: u))
+  ck(pend()?.act.count == 1, "通话中挂断没回执时也留着")
+}
+do {
+  let (b, f) = make()
+  call("setBusy", true)
+  ck(push(b, p()) == 1 && f.log == ["new", "end1"], "应用内有电话时占线")
+  ck(show(id2) == true && f.log.count == 3, "占线不影响 show")
+  end("failed", id2)
+  call("setBusy", false)
+  ck(push(b, p(c: "\"\(String(repeating: "a", count: 32))\"")) == 1 && f.log.last == "new", "不忙之后照常响")
+}
+do {
+  let (b, f) = make()
+  ck(show() == true && show() == true, "显示了")
+  ck(show(in: -1) == true && show(id2, from: 0) == false, "参数不合规算没显示")
+  _ = answer(b, uuid(f))
+  ck(show(id2) == false && show() == true, "接听中不显示别的")
+  b.provider(prov, perform: CXEndCallAction(call: uuid(f)))
+  ck(show() == false, "刚挂断的不再显示")
+}
+do {
+  let (b, f) = make()
+  f.error = NSError(domain: "x", code: 3)
+  ck(show() == false, "勿扰时算没显示")
+  f.error = nil
+  f.hold = []
+  _ = push(b, p(c: "\"\(id2)\""))
+  var answers: [Bool] = []
+  ch.handler!(FlutterMethodCall("show", ["callId": id2, "fromUserId": 42, "expMs": Int64.max / 2])) {
+    answers.append($0 as! Bool)
+  }
+  ck(answers.isEmpty, "推送的上报还没有结果时先等着")
+  f.hold!.forEach { $0() }
+  ck(answers == [true], "等到结果再回答一次")
 }
 // 音频会话的衔接
 do {
