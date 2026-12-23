@@ -465,3 +465,76 @@ func TestRefresh_DeviceRemovedCode(t *testing.T) {
 		})
 	}
 }
+
+// 两个上报入口都能写入、清空来电推送能力；不传时保留已有值；取值不合法时整个请求不生效
+func TestCallPushAPI(t *testing.T) {
+	const voip = "0a1B2c3d"
+	for path, method := range map[string]string{"/devices/register": http.MethodPost, "/devices/push-token": http.MethodPut} {
+		t.Run(path, func(t *testing.T) {
+			o, h := setupB2Test(t)
+			stubHub(t, nil, nil, nil)
+			token := b2Formal(t, b2DeviceB)
+			send := func(token, fields string) int64 {
+				t.Helper()
+				body := `{"device_id":"x","device_type":"ios","push_token":"tk"` + fields + `}`
+				return doKeyTestRequest(t, h, httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body)), token).Code
+			}
+			state := func() string {
+				t.Helper()
+				var s string
+				if err := o.Raw(`SELECT CONCAT(push_token, '/', voip_token, '/', call_push) FROM devices WHERE install_id = ?`, b2DeviceB).QueryRow(&s); err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			for _, tc := range []struct{ name, fields, want string }{
+				{"旧请求体", ``, "tk//0"},
+				{"上报", `,"voip_token":"` + voip + `","call_push":1`, "tk/" + voip + "/1"},
+				{"不传保留已有值", ``, "tk/" + voip + "/1"},
+				{"null 等于不传", `,"voip_token":null,"call_push":null`, "tk/" + voip + "/1"},
+				{"清空", `,"voip_token":"","call_push":0`, "tk//0"},
+				{"最长 200", `,"voip_token":"` + strings.Repeat("a", 200) + `"`, "tk/" + strings.Repeat("a", 200) + "/0"},
+			} {
+				if code := send(token, tc.fields); code != conf.SUCCESS {
+					t.Fatalf("%s: code got %d", tc.name, code)
+				}
+				if got := state(); got != tc.want {
+					t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+				}
+			}
+			if _, items, raw := listDevices(t, h, token); items[b2DeviceB] == nil || strings.Contains(raw, "voip") || strings.Contains(raw, "aaaaaaaa") {
+				t.Error("设备列表不能带出来电推送凭据")
+			}
+
+			sessionExec(t, o, `UPDATE devices SET push_token = 'keep', voip_token = 'aa', call_push = 1 WHERE install_id = ?`, b2DeviceB)
+			for name, fields := range map[string]string{
+				"超长":     `,"voip_token":"` + strings.Repeat("a", 201) + `"`,
+				"不是十六进制": `,"voip_token":"xyz"`,
+				"类型不对":   `,"voip_token":1`,
+				"负数":     `,"call_push":-1`,
+				"太大":     `,"call_push":128`,
+				"不是整数":   `,"call_push":"1"`,
+			} {
+				if code := send(token, fields); code != conf.PARAMS_ERROR {
+					t.Errorf("%s: code got %d", name, code)
+				}
+				if got := state(); got != "keep/aa/1" {
+					t.Errorf("%s: 不合法的请求改了设备行: %s", name, got)
+				}
+			}
+		})
+	}
+}
+
+// 旧版客户端（default-device）传了也忽略
+func TestCallPushAPI_LegacyIgnored(t *testing.T) {
+	o, h := setupB2Test(t)
+	token := b2Token(t, utils.TokenParams{UserID: b2User, DeviceID: utils.DefaultDeviceID})
+	body := map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "tk", "voip_token": "aa", "call_push": 1}
+	if r := post(t, h, "/devices/register", token, body); r.Code != conf.SUCCESS {
+		t.Fatalf("code got %d", r.Code)
+	}
+	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = ? AND install_id IS NULL AND push_token = 'tk' AND voip_token = '' AND call_push = 0`, b2User); n != 1 {
+		t.Error("旧版行不应写入来电推送能力")
+	}
+}

@@ -4,6 +4,12 @@ import "time"
 
 // ============= 设备注册 =============
 
+// CallPushReq 来电推送能力，设备注册和更新推送 token 共用。不传保留已有值，旧版设备（default-device）传了也忽略
+type CallPushReq struct {
+	VoIPToken *string `json:"voip_token"` // iOS 的 PushKit token，十六进制，最长 200；空串表示清空
+	CallPush  *int    `json:"call_push"`  // 来电推送协议版本，0 到 127；0 表示不接
+}
+
 // RegisterDeviceReq 注册设备请求
 type RegisterDeviceReq struct {
 	DeviceID     string `json:"device_id" valid:"Required"`   // 设备唯一标识
@@ -11,6 +17,7 @@ type RegisterDeviceReq struct {
 	DeviceType   string `json:"device_type" valid:"Required"` // ios, android
 	PushProvider string `json:"push_provider"`                // apns, fcm, jpush, auto
 	PushToken    string `json:"push_token"`                   // 推送 token（可选，后续可更新）
+	CallPushReq
 }
 
 // RegisterDeviceResp 注册设备响应
@@ -28,6 +35,7 @@ type UpdatePushTokenReq struct {
 	DeviceType   string `json:"device_type" valid:"Required"` // ios, android
 	PushProvider string `json:"push_provider"`                // apns, fcm, jpush, auto
 	PushToken    string `json:"push_token" valid:"Required"`
+	CallPushReq
 }
 
 // UpdatePushTokenResp 更新推送 token 响应

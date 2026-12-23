@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -51,6 +52,11 @@ func (c *DeviceController) RegisterDevice() {
 		return
 	}
 
+	if !isValidCallPush(req.CallPushReq) {
+		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_params"))
+		return
+	}
+
 	// 获取当前登录用户 ID
 	userID := c.GetCurrentUserID()
 
@@ -82,6 +88,9 @@ func (c *DeviceController) RegisterDevice() {
 			req.PushProvider,
 			req.PushToken,
 		)
+		if err == nil {
+			err = auth.UpdateInstallCallPush(userID, installSession(claims), callPushUpdate(req.CallPushReq))
+		}
 	}
 	if errors.Is(err, auth.ErrTokenVersionChanged) {
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
@@ -137,6 +146,11 @@ func (c *DeviceController) UpdatePushToken() {
 		return
 	}
 
+	if !isValidCallPush(req.CallPushReq) {
+		c.Error(conf.PARAMS_ERROR, c.Tr("api.invalid_params"))
+		return
+	}
+
 	// 更新推送 token（旧版按 user_id + device_type 定位，新版按 token 里的设备号）
 	userID := c.GetCurrentUserID()
 	claims := c.currentClaims()
@@ -149,6 +163,9 @@ func (c *DeviceController) UpdatePushToken() {
 		err = auth.UpdateDevicePushToken(userID, req.DeviceType, req.PushProvider, req.PushToken)
 	} else {
 		err = auth.UpdateInstallPushToken(userID, installSession(claims), req.DeviceType, req.PushProvider, req.PushToken)
+		if err == nil {
+			err = auth.UpdateInstallCallPush(userID, installSession(claims), callPushUpdate(req.CallPushReq))
+		}
 	}
 	if errors.Is(err, auth.ErrTokenVersionChanged) {
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
@@ -338,6 +355,19 @@ func (c *DeviceController) RemoveDevice() {
 // installSession 取 token 里的会话信息，写设备行时在锁内复核
 func installSession(claims *utils.Claims) auth.InstallSession {
 	return auth.InstallSession{TokenVersion: claims.TokenVersion, InstallID: claims.DeviceID, DeviceVersion: claims.DeviceVersion}
+}
+
+// voipTokenPattern PushKit token 是十六进制串，长度上限与 devices.voip_token 一致
+var voipTokenPattern = regexp.MustCompile(`^[0-9a-fA-F]{0,200}$`)
+
+// isValidCallPush 来电推送能力的取值是否合法，没传算合法
+func isValidCallPush(req dto.CallPushReq) bool {
+	return (req.VoIPToken == nil || voipTokenPattern.MatchString(*req.VoIPToken)) &&
+		(req.CallPush == nil || (*req.CallPush >= 0 && *req.CallPush <= 127))
+}
+
+func callPushUpdate(req dto.CallPushReq) auth.CallPushUpdate {
+	return auth.CallPushUpdate{VoIPToken: req.VoIPToken, CallPush: req.CallPush}
 }
 
 // isLegacyDevice 请求来自旧版客户端（token 里没有自己的设备号）
