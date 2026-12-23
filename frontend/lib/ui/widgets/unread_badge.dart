@@ -11,9 +11,19 @@ class UnreadBadge extends StatelessWidget {
     required this.count,
     this.muted = false,
     this.gap = 8,
-  });
+  }) : _label = null;
+
+  /// 手动标记为未读：同样大小的圆点，没有数字，[label] 给读屏念。
+  const UnreadBadge.mark({
+    super.key,
+    this.muted = false,
+    this.gap = 8,
+    required String label,
+  })  : count = 0,
+        _label = label;
 
   final int count;
+  final String? _label;
   final bool muted;
   final double gap;
 
@@ -21,7 +31,7 @@ class UnreadBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (count <= 0) return const SizedBox.shrink();
+    if (count <= 0 && _label == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final onSelected = desktopRowForeground(context);
     final color = onSelected ?? (!muted
@@ -41,7 +51,8 @@ class UnreadBadge extends StatelessWidget {
         child: Center(
           widthFactor: 1,
           child: Text(
-            count > 99 ? '99+' : '$count',
+            _label != null ? '' : count > 99 ? '99+' : '$count',
+            semanticsLabel: _label,
             maxLines: 1,
             textScaler: TextScaler.noScaling,
             style: TextStyle(

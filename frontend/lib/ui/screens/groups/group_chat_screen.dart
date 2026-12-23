@@ -15,6 +15,7 @@ import '../../../config/app_config.dart';
 import '../../../models/group_model.dart';
 import '../../../models/sticker.dart';
 import '../../../platform/desktop_caps.dart';
+import '../../../providers/chat_list_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart'
     show messageServiceProvider, syncCoordinatorProvider;
@@ -208,6 +209,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       if (mounted) _loadGroupKey();
     });
     _listenGroupMessages();
+    Future.microtask(() {
+      if (mounted) clearUnreadMark(ref, DetailTarget.group(widget.groupId));
+    });
     // 正在看的当场就读了，否则退出后、以及在另一台设备上仍算未读
     ref.listenManual(groupMessagesProvider(widget.groupId), (_, next) {
       if (next.isLoading) return;

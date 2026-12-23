@@ -1,4 +1,4 @@
-// 私聊会话行的本地操作：左滑（删除/归档）、长按菜单、删除对话（只为我 / 为双方，参照 Telegram）。
+// 私聊会话行的本地操作：长按菜单、删除对话（只为我 / 为双方，参照 Telegram）。
 //
 // 两种删除都由服务端完成，客户端只负责调对接口、清本机缓存和置顶、刷新列表。
 // 重点回归的是「删不掉」那个 bug：旧实现只把行从内存里移掉，
@@ -115,6 +115,10 @@ void main() {
     await Hive.openBox('chat_local_state');
     await Hive.openBox(AppConfig.userBox);
     await Hive.openBox(AppConfig.keysBox);
+    // 长按的预览会读消息缓存，同样要先在真实异步里打开
+    for (final id in [1, 2]) {
+      await MessageCacheService().getChatMessages(id);
+    }
     server = FakeSyncServer();
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),
@@ -158,23 +162,22 @@ void main() {
     expect(box.get('dev_u42_archived_conversations'), [1]);
   });
 
-  testWidgets('左滑会话行露出删除与归档按钮', (tester) async {
+  testWidgets('左右滑会话行不再露出操作按钮', (tester) async {
     await pumpTab(tester);
-
-    expect(find.text('删除'), findsNothing);
-    expect(find.text('归档'), findsNothing);
-
-    await tester.drag(find.text('Alice'), const Offset(-200, 0));
-    await tester.pumpAndSettle();
-
-    expect(find.text('删除'), findsOneWidget);
-    expect(find.text('归档'), findsOneWidget);
+    final before = tester.getTopLeft(find.text('Alice'));
+    for (final dx in [-200.0, 200.0]) {
+      await tester.drag(find.text('Alice'), Offset(dx, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('删除'), findsNothing);
+      expect(find.text('归档'), findsNothing);
+      expect(tester.getTopLeft(find.text('Alice')), before);
+    }
   });
 
-  testWidgets('左滑「删除」弹出删除对话确认框，「为我和对方删除」默认不勾', (tester) async {
+  testWidgets('菜单「删除」弹出删除对话确认框，「为我和对方删除」默认不勾', (tester) async {
     await pumpTab(tester);
 
-    await tester.drag(find.text('Alice'), const Offset(-200, 0));
+    await tester.longPress(find.text('Alice'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
@@ -189,11 +192,11 @@ void main() {
     expect(find.text('不勾选时只为你删除，对方的聊天记录不受影响'), findsNothing);
   });
 
-  /// 长按会话 → 「删除对话」，弹出确认框
+  /// 长按会话 → 「删除」，弹出确认框
   Future<void> openDeleteDialog(WidgetTester tester) async {
     await tester.longPress(find.text('Alice'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除对话'));
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
   }
 
@@ -296,7 +299,7 @@ void main() {
     expect(box.get('dev_u42_hidden_msgs_conv_1'), ['k-hidden']);
   });
 
-  /// 走一遍：长按会话 → 「删除对话」→ 勾上「为我和 xx 删除」→ 删除。
+  /// 走一遍：长按会话 → 「删除」→ 勾上「为我和 xx 删除」→ 删除。
   ///
   /// 删除这一下必须在 runAsync 里点：删除流程中间要清本地消息缓存
   /// （Hive.deleteBoxFromDisk 是真实磁盘 IO），在 widget 测试的假时钟里
@@ -342,7 +345,8 @@ void main() {
     await tester.longPress(find.text('Bob'));
     await tester.pumpAndSettle();
     expect(find.text('标记为已读'), findsNothing);
-    await tester.tapAt(const Offset(200, 60)); // 关掉 bottom sheet
+    expect(find.text('标记为未读'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 300)); // 点空白处关掉
     await tester.pumpAndSettle();
 
     // Alice 有 3 条未读 → 出现并可点击
@@ -360,7 +364,7 @@ void main() {
   testWidgets('归档后移出主列表，并出现「已归档」入口', (tester) async {
     await pumpTab(tester);
 
-    await tester.drag(find.text('Alice'), const Offset(-200, 0));
+    await tester.longPress(find.text('Alice'));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text('归档'));

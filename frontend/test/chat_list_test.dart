@@ -185,7 +185,7 @@ void main() {
 
       await tester.longPress(find.text('Alice'));
       await tester.pumpAndSettle();
-      await tapReal(tester, find.text('置顶会话'));
+      await tapReal(tester, find.text('置顶'));
       expect(shown(tester), [_alice, _hike, _fresh, _bob]);
       // 编号相同的群没有跟着置顶
       expect(container.read(groupPinProvider), isEmpty);

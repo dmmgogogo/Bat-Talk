@@ -29,6 +29,10 @@ class ChatLocalState {
   String get archivedConversations => key('archived_conversations');
   String get archivedGroups => key('archived_groups');
 
+  /// 手动标记为未读的私聊（联系人 id）和群。
+  String get unreadMarkChats => key('unread_mark_chats');
+  String get unreadMarkGroups => key('unread_mark_groups');
+
   /// [chat] 是 `conv_<会话 id>`，还没有会话时是 `contact_<联系人 id>`。
   String pinnedMessage(String chat) => key('pinned_msg_$chat');
   String hiddenMessages(String chat) => key('$_hidden$chat');

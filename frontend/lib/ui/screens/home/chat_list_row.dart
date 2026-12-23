@@ -108,6 +108,9 @@ class ChatListRow extends ConsumerWidget {
       ),
       corner: row.unread > 0
           ? UnreadBadge(count: row.unread, muted: row.muted)
+          : row.markedUnread
+              ? UnreadBadge.mark(
+                  muted: row.muted, label: text.t('sonar_filter_unread'))
           : row.pinned
               ? Padding(
                   padding: const EdgeInsetsDirectional.only(

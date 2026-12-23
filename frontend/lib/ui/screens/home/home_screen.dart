@@ -601,8 +601,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return total;
   }
 
-  /// 聊天标签和 Dock 的角标：私聊加群聊的未读，不含静音的群。
-  int get _chatUnread => _totalUnread + _groupTotalUnread;
+  /// 聊天标签和 Dock 的角标：私聊加群聊的未读，加上手动标记的，不含静音的群。
+  int get _chatUnread =>
+      _totalUnread + _groupTotalUnread + ref.read(unreadMarkCountProvider);
 
   /// 手机上是空操作。
   void _updateDockBadge() => unawaited(DesktopBridge.setBadge(_chatUnread));
@@ -729,6 +730,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.listen(loadedGroupsProvider, (prev, next) => _updateGroupUnread());
     // 切换群静音后底栏角标立刻重算（静音的群不计入）
     ref.listen(groupMuteProvider, (prev, next) => _updateGroupUnread());
+
+    // 手动未读变了，角标跟着变
+    ref.watch(unreadMarkCountProvider);
+    ref.listen(unreadMarkCountProvider, (prev, next) => _updateDockBadge());
 
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);

@@ -967,7 +967,7 @@ void main() {
     await show(tester, const HomeScreen());
     await tester.longPress(find.text('U$_bob'));
     await settle(tester);
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('chat_preview_menu')), findsOneWidget);
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
     expect(find.byType(BottomSheet), findsNothing);
@@ -1084,7 +1084,7 @@ void main() {
 
   testWidgets('桌面首页：退群失败：只关掉等待框，左栏的首页还在', (tester) async {
     await showDesktop(tester);
-    await tester.drag(inList('G'), const Offset(-300, 0));
+    await rightClick(tester, inList('G'));
     await settle(tester);
     await tester.tap(find.text(t.t('group_leave')));
     await settle(tester);

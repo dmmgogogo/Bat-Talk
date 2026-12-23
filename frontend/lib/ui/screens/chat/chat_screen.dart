@@ -23,6 +23,7 @@ import '../../../config/app_config.dart';
 import '../../../models/message_model.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../models/sticker.dart';
+import '../../../providers/chat_list_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/chat_drafts.dart';
@@ -237,6 +238,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
     _listenWebSocket();
+    final self = DetailTarget.chat(widget.contactId);
+    Future.microtask(() {
+      if (mounted) clearUnreadMark(ref, self);
+    });
     // 断线重连后的补拉由首页的 SyncCoordinator.syncAll 统一做，打开着的会话排在最前。
     // 置顶的消息被删除或清空时，同步已删掉存着的那份，这里收起横幅
     _pinSubscription =
@@ -2230,7 +2235,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   final olderDate = older == null
                       ? null
                       : JsonUtils.dateFromSeconds(older.sentAt);
-                  final bubble = _MessageBubble(
+                  final bubble = ChatMessageBubble(
                     key: ValueKey('${message.messageKey}_${message.id}'),
                     message: message,
                     isMine: isMine,
@@ -2438,7 +2443,8 @@ class _AttachmentOption extends StatelessWidget {
 
 // ============= 消息气泡组件 =============
 
-class _MessageBubble extends StatefulWidget {
+/// 私聊的一条消息。聊天列表长按的预览也用它（见 chat_preview_menu.dart），那里只看不能点。
+class ChatMessageBubble extends StatefulWidget {
   final Message message;
   final bool isMine;
   final BubbleRun run;
@@ -2455,7 +2461,10 @@ class _MessageBubble extends StatefulWidget {
   /// 点通话记录回拨，为空的不能点
   final void Function(bool video)? onCallBack;
 
-  const _MessageBubble({
+  /// 文字气泡里的发送者，预览群聊时用
+  final Widget? sender;
+
+  const ChatMessageBubble({
     super.key,
     required this.message,
     required this.isMine,
@@ -2468,13 +2477,14 @@ class _MessageBubble extends StatefulWidget {
     this.onMenu,
     this.onViewUnconfirmed,
     this.onCallBack,
+    this.sender,
   });
 
   @override
-  State<_MessageBubble> createState() => _MessageBubbleState();
+  State<ChatMessageBubble> createState() => _ChatMessageBubbleState();
 }
 
-class _MessageBubbleState extends State<_MessageBubble>
+class _ChatMessageBubbleState extends State<ChatMessageBubble>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animCtrl;
   late final Animation<double> _opacity;
@@ -2761,6 +2771,7 @@ class _MessageBubbleState extends State<_MessageBubble>
       text: content,
       isMine: widget.isMine,
       run: widget.run,
+      sender: widget.sender,
       time: _buildTime(context),
     );
   }

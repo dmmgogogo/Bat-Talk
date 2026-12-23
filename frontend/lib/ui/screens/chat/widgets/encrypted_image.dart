@@ -9,6 +9,17 @@ import '../../../../services/attachment_service.dart';
 import '../../../../services/local_content_cleaner.dart';
 import '../../../../utils/attachment_payload.dart';
 
+/// 下面的 [EncryptedImage] 只显示本机已有的图，没有的不下载。
+class LocalImagesOnly extends InheritedWidget {
+  const LocalImagesOnly({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<LocalImagesOnly>() != null;
+
+  @override
+  bool updateShouldNotify(LocalImagesOnly oldWidget) => false;
+}
+
 /// 加密图片组件
 ///
 /// - 有 [fileKey] + [fileIv] 时：下载密文 → AES 解密 → 显示
@@ -49,6 +60,9 @@ class _EncryptedImageState extends State<EncryptedImage> {
   Uint8List? _imageBytes;
   late bool _loading = _shouldLoad;
   String? _error;
+
+  /// 本机没有，又不许下载。
+  bool _notLocal = false;
 
   bool get _shouldLoad =>
       widget.loadUnencrypted ||
@@ -136,6 +150,15 @@ class _EncryptedImageState extends State<EncryptedImage> {
       }
     }
 
+    if (!mounted) return;
+    if (LocalImagesOnly.of(context)) {
+      setState(() {
+        _notLocal = true;
+        _loading = false;
+      });
+      return;
+    }
+
     // L3: 网络下载 + 解密
     final epoch = LocalContentCleaner.epoch;
     try {
@@ -196,6 +219,14 @@ class _EncryptedImageState extends State<EncryptedImage> {
     if (_loading) {
       return widget.placeholder?.call(context, widget.imageUrl) ??
           const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+
+    if (_notLocal) {
+      return const SizedBox(
+        width: 180,
+        height: 120,
+        child: Center(child: Icon(Icons.image_outlined)),
+      );
     }
 
     if (_error != null || _imageBytes == null) {

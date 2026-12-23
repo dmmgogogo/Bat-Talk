@@ -62,6 +62,7 @@ class ChatFlags {
     this.pinnedConversations = const {},
     this.archivedConversations = const {},
     this.archivedGroups = const {},
+    this.unreadMarks = const {},
   });
 
   /// 会话 id。
@@ -70,6 +71,23 @@ class ChatFlags {
 
   /// 群 id。
   final Set<int> archivedGroups;
+
+  /// 手动标记为未读的会话。
+  final Set<DetailTarget> unreadMarks;
+
+  ChatFlags copyWith({
+    Set<int>? pinnedConversations,
+    Set<int>? archivedConversations,
+    Set<int>? archivedGroups,
+    Set<DetailTarget>? unreadMarks,
+  }) =>
+      ChatFlags(
+        pinnedConversations: pinnedConversations ?? this.pinnedConversations,
+        archivedConversations:
+            archivedConversations ?? this.archivedConversations,
+        archivedGroups: archivedGroups ?? this.archivedGroups,
+        unreadMarks: unreadMarks ?? this.unreadMarks,
+      );
 }
 
 final chatFlagsProvider =
@@ -78,13 +96,14 @@ final chatFlagsProvider =
 
 class ChatFlagsNotifier extends StateNotifier<ChatFlags> {
   ChatFlagsNotifier() : super(const ChatFlags()) {
-    _load();
+    _loading = _load();
   }
 
   final _local = ChatLocalState();
 
   /// 成功读出来过才写回，否则会拿空集合覆盖掉真实的记录。
   bool _loaded = false;
+  late final Future<void> _loading;
 
   Future<void> _load() async {
     try {
@@ -94,6 +113,12 @@ class ChatFlagsNotifier extends StateNotifier<ChatFlags> {
         pinnedConversations: _ids(box.get(_local.pinnedConversations)),
         archivedConversations: _ids(box.get(_local.archivedConversations)),
         archivedGroups: _ids(box.get(_local.archivedGroups)),
+        unreadMarks: {
+          for (final id in _ids(box.get(_local.unreadMarkChats)))
+            DetailTarget.chat(id),
+          for (final id in _ids(box.get(_local.unreadMarkGroups)))
+            DetailTarget.group(id),
+        },
       );
       _loaded = true;
     } catch (e) {
@@ -120,6 +145,14 @@ class ChatFlagsNotifier extends StateNotifier<ChatFlags> {
         _local.pinnedConversations: next.pinnedConversations.toList(),
         _local.archivedConversations: next.archivedConversations.toList(),
         _local.archivedGroups: next.archivedGroups.toList(),
+        _local.unreadMarkChats: [
+          for (final t in next.unreadMarks)
+            if (!t.isGroup) t.id
+        ],
+        _local.unreadMarkGroups: [
+          for (final t in next.unreadMarks)
+            if (t.isGroup) t.id
+        ],
       });
     } catch (_) {
       if (mounted && identical(state, next)) state = previous;
@@ -130,38 +163,50 @@ class ChatFlagsNotifier extends StateNotifier<ChatFlags> {
   static Set<int> _with(Set<int> ids, int id, bool present) =>
       present ? {...ids, id} : ({...ids}..remove(id));
 
-  Future<void> togglePinned(int conversationId) => _save(ChatFlags(
-        pinnedConversations: _with(state.pinnedConversations, conversationId,
-            !state.pinnedConversations.contains(conversationId)),
-        archivedConversations: state.archivedConversations,
-        archivedGroups: state.archivedGroups,
-      ));
+  Future<void> togglePinned(int conversationId) => _save(state.copyWith(
+      pinnedConversations: _with(state.pinnedConversations, conversationId,
+          !state.pinnedConversations.contains(conversationId))));
 
   /// 归档的同时取消置顶。
   Future<void> setConversationArchived(int conversationId, bool archived) =>
-      _save(ChatFlags(
+      _save(state.copyWith(
         pinnedConversations: archived
             ? _with(state.pinnedConversations, conversationId, false)
-            : state.pinnedConversations,
+            : null,
         archivedConversations:
             _with(state.archivedConversations, conversationId, archived),
-        archivedGroups: state.archivedGroups,
       ));
 
-  Future<void> setGroupArchived(int groupId, bool archived) => _save(ChatFlags(
-        pinnedConversations: state.pinnedConversations,
-        archivedConversations: state.archivedConversations,
-        archivedGroups: _with(state.archivedGroups, groupId, archived),
-      ));
+  Future<void> setGroupArchived(int groupId, bool archived) =>
+      _save(state.copyWith(
+          archivedGroups: _with(state.archivedGroups, groupId, archived)));
+
+  /// 手动标记为未读，或去掉标记。先等读盘结束：从通知冷启动进聊天时，盘上的标记还没读出来。
+  Future<void> setUnreadMark(DetailTarget target, bool marked) async {
+    await _loading;
+    if (!mounted || state.unreadMarks.contains(target) == marked) return;
+    await _save(state.copyWith(
+        unreadMarks: marked
+            ? {...state.unreadMarks, target}
+            : ({...state.unreadMarks}..remove(target))));
+  }
 
   /// 删除对话之后，置顶和归档一起清掉。
-  Future<void> forgetConversation(int conversationId) => _save(ChatFlags(
+  Future<void> forgetConversation(int conversationId) => _save(state.copyWith(
         pinnedConversations:
             _with(state.pinnedConversations, conversationId, false),
         archivedConversations:
             _with(state.archivedConversations, conversationId, false),
-        archivedGroups: state.archivedGroups,
       ));
+}
+
+/// 聊天页打开时去掉手动未读的标记。列表不在时不管。
+void clearUnreadMark(WidgetRef ref, DetailTarget target) {
+  if (!ref.exists(chatFlagsProvider)) return;
+  ref
+      .read(chatFlagsProvider.notifier)
+      .setUnreadMark(target, false)
+      .catchError((Object e) => debugPrint('清除手动未读失败: $e'));
 }
 
 /// 一组会话，按内容比较：顺序没变就不通知列表。
@@ -244,13 +289,35 @@ final groupUnreadCountsProvider = Provider.autoDispose<Map<int, int>>((ref) {
   };
 });
 
-/// 有未读的会话 → 未读数。
+/// 有未读的会话 → 未读数。手动标记的没有未读消息时算 1（照 Telegram）。
 final _unreadProvider = Provider.autoDispose<Map<DetailTarget, int>>((ref) => {
+      for (final t in _shownUnreadMarks(ref)) t: 1,
       for (final c in (ref.watch(loadedConversationsProvider) ?? const {}).values)
         if (c.unreadCount > 0) DetailTarget.chat(c.contactUserId): c.unreadCount,
       for (final e in ref.watch(groupUnreadCountsProvider).entries)
         if (e.value > 0) DetailTarget.group(e.key): e.value,
     });
+
+/// 手动标记为未读、还在列表里的。
+Iterable<DetailTarget> _shownUnreadMarks(Ref ref) {
+  final chats = ref.watch(loadedConversationsProvider) ?? const {};
+  final groups = ref.watch(loadedGroupsProvider) ?? const {};
+  return ref
+      .watch(chatFlagsProvider.select((f) => f.unreadMarks))
+      .where((t) => (t.isGroup ? groups : chats).containsKey(t.id));
+}
+
+/// 底栏角标里手动标记的部分：没有未读消息的每个算 1，免打扰的群不计。
+final unreadMarkCountProvider = Provider.autoDispose<int>((ref) {
+  final chats = ref.watch(loadedConversationsProvider) ?? const {};
+  final counts = ref.watch(groupUnreadCountsProvider);
+  final muted = ref.watch(groupMuteProvider);
+  return _shownUnreadMarks(ref)
+      .where((t) => t.isGroup
+          ? (counts[t.id] ?? 0) == 0 && !muted.contains(t.id)
+          : (chats[t.id]?.unreadCount ?? 0) == 0)
+      .length;
+});
 
 enum ChatFilter { all, unread, groups }
 
@@ -331,6 +398,9 @@ typedef ChatRowData = ({
   String? sender,
   String preview,
   int unread,
+
+  /// 手动标记为未读。
+  bool markedUnread,
   bool pinned,
   bool muted,
   bool isPrivate,
@@ -342,6 +412,8 @@ typedef ChatRowData = ({
 final chatRowProvider = Provider.autoDispose
     .family<ChatRowData?, DetailTarget>((ref, target) {
   final id = target.id;
+  final marked = ref
+      .watch(chatFlagsProvider.select((f) => f.unreadMarks.contains(target)));
   if (!target.isGroup) {
     final c = ref.watch(loadedConversationsProvider.select((m) => m?[id]));
     if (c == null) return null;
@@ -353,6 +425,7 @@ final chatRowProvider = Provider.autoDispose
       sender: null,
       preview: c.lastMessage,
       unread: c.unreadCount,
+      markedUnread: marked,
       pinned: ref.watch(chatFlagsProvider
           .select((f) => f.pinnedConversations.contains(c.id))),
       muted: false,
@@ -375,6 +448,7 @@ final chatRowProvider = Provider.autoDispose
     sender: last?.senderName(language),
     preview: last?.body(language) ?? (known ? _memberLine(g, language) : ''),
     unread: ref.watch(groupUnreadCountsProvider.select((m) => m[id] ?? 0)),
+    markedUnread: marked,
     pinned: ref.watch(groupPinProvider.select((s) => s.contains(id))),
     muted: ref.watch(groupMuteProvider.select((s) => s.contains(id))),
     isPrivate: g.isPrivate,
