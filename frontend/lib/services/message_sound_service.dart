@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
+import 'ringtone_service.dart';
 
 /// 消息音效：收到新消息时的短提示音（发送时不响）
 class MessageSoundService {
@@ -19,7 +20,7 @@ class MessageSoundService {
   /// 正在加载或播放。这期间再来消息不重新响，提示音只有 0.1 秒。
   bool _busy = false;
 
-  /// 收到新消息时播放
+  /// 收到新消息时播放。来电响铃时不播：会改掉 iOS 响铃用的音频类别
   void playReceiveSound() {
     _playTone(
       freq: 660,
@@ -38,7 +39,7 @@ class MessageSoundService {
     required double durationSeconds,
     double amplitude = 0.25,
   }) async {
-    if (_busy) return;
+    if (_busy || RingtoneService().isRinging) return;
     _busy = true;
     AudioPlayer? player;
     try {
@@ -66,6 +67,8 @@ class MessageSoundService {
   static Future<void> _playOnce(AudioPlayer player, Uint8List wavBytes) async {
     await player.setAudioSource(_WavAudioSource(wavBytes));
     await player.setVolume(0.8);
+    // 加载期间可能来了电话
+    if (RingtoneService().isRinging) return;
     await Future.any([
       player.play(),
       player.playerStateStream.firstWhere(
