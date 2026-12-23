@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:logger/logger.dart';
+import 'ui/route_stack.dart';
 import 'ui/screens/auth/login_screen.dart';
 import 'ui/screens/auth/key_gate_screen.dart';
 import 'ui/screens/auth/set_password_screen.dart';
@@ -464,6 +465,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
 
     return MaterialApp(
       navigatorKey: navigatorKey, // 注册全局导航键
+      navigatorObservers: [appRouteStack],
       title: 'Bat Talk',
       debugShowCheckedModeBanner: false,
       theme: lightTheme,

@@ -71,6 +71,49 @@ void main() {
     await bubble(tester, '');
   });
 
+  testWidgets('系统字号放大三倍：时间不溢出，图片上的胶囊不裁字', (tester) async {
+    const time =
+        ChatBubbleTime(time: '09:41', color: Colors.white, read: true, note: '12 人已读');
+    await show(
+        tester,
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(3)),
+          child: Column(children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: const ChatTextBubble(text: '一', isMine: true, time: time),
+            ),
+            const Stack(children: [
+              SizedBox.square(dimension: 140),
+              ChatBubbleTimeOverlay(child: time),
+            ]),
+          ]),
+        ));
+    expect(tester.takeException(), isNull);
+    final overlay = find.byType(ChatBubbleTimeOverlay);
+    final pill = tester.getRect(
+        find.descendant(of: overlay, matching: find.byType(Container)));
+    final inside = tester.getRect(
+        find.descendant(of: overlay, matching: find.byType(ChatBubbleTime)));
+    expect(pill.width, lessThanOrEqualTo(128));
+    expect(pill.expandToInclude(inside), pill);
+
+    // 放得下时胶囊跟着长高，不缩字
+    await show(
+        tester,
+        const MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(3)),
+          child: Center(
+            child: Stack(children: [
+              SizedBox.square(dimension: 300),
+              ChatBubbleTimeOverlay(
+                  child: ChatBubbleTime(time: '09:41', color: Colors.white)),
+            ]),
+          ),
+        ));
+    expect(tester.getSize(find.byType(Container)).height, greaterThan(38));
+  });
+
   test('尾巴在自己那一侧伸出 5 点，连发的非末条没有', () {
     const rect = Rect.fromLTWH(100, 0, 200, 60);
     Rect of({required bool mine, required bool last}) =>

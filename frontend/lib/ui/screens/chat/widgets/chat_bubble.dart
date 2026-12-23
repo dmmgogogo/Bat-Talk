@@ -149,18 +149,23 @@ class ChatBubbleTime extends StatelessWidget {
   Widget build(BuildContext context) {
     final style =
         TextStyle(fontSize: TgChat.timeSize, height: 1.2, color: color);
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (note != null)
-        Padding(
-          padding: const EdgeInsets.only(right: 5),
-          child: Text(note!, style: style),
-        ),
-      Text(time, style: style),
-      if (read != null) ...[
-        const SizedBox(width: 2),
-        Icon(read! ? Icons.done_all : Icons.done, size: 14, color: color),
-      ],
-    ]);
+    // 字号很大时比气泡还宽，整体缩小
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 5),
+            child: Text(note!, style: style),
+          ),
+        Text(time, style: style),
+        if (read != null) ...[
+          const SizedBox(width: 2),
+          Icon(read! ? Icons.done_all : Icons.done, size: 14, color: color),
+        ],
+      ]),
+    );
   }
 }
 
@@ -172,17 +177,20 @@ class ChatBubbleTimeOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Positioned(
+        left: TgChat.overlayInset,
         right: TgChat.overlayInset,
         bottom: TgChat.overlayInset,
-        child: Container(
-          height: TgChat.overlayHeight,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 7),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(TgChat.overlayHeight / 2),
+        child: Align(
+          alignment: Alignment.bottomRight,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: TgChat.overlayHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(TgChat.overlayHeight / 2),
+            ),
+            child: Center(widthFactor: 1, heightFactor: 1, child: child),
           ),
-          child: child,
         ),
       );
 }
