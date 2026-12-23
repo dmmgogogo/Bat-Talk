@@ -93,6 +93,8 @@ void main() {
       Future<void>.delayed(const Duration(milliseconds: 200));
 
   Object? readyUser;
+  final showNames = <Object?>[];
+  bool? preview;
 
   setUpAll(() async {
     Hive.init((await Directory.systemTemp.createTemp('call_push')).path);
@@ -125,6 +127,7 @@ void main() {
       if (call.method == 'setFriendNames') {
         native.add('${call.method} ${call.arguments}');
       }
+      if (call.method == 'setNamePreview') showNames.add(call.arguments);
       return null;
     });
     backend = await HttpServer.bind('127.0.0.1', 0);
@@ -150,6 +153,10 @@ void main() {
           '/keys/status' => {
               'identity_key_fingerprint': signal.localIdentityFingerprint(),
               'remaining_prekeys': 80,
+            },
+          '/auth/profile' => {
+              'has_password': true,
+              if (preview != null) 'notification_preview': preview,
             },
           _ => {'device_id': 'x', 'has_password': true},
         },
@@ -179,6 +186,17 @@ void main() {
       extra: {'user_id': userId, 'has_password': true},
     );
   }
+
+  test('通知预览的设置随资料告诉系统来电界面，没有这一项算开着', () async {
+    await login();
+    showNames.clear();
+    for (final (value, want) in [(false, false), (true, true), (null, true)]) {
+      preview = value;
+      await AuthService().refreshHasPassword();
+      expect(showNames.last, want);
+    }
+    expect(showNames, hasLength(3));
+  });
 
   setUp(() async {
     register = () => true;

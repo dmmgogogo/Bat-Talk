@@ -64,16 +64,23 @@ var starts: [CXStartCallAction] = []
 var startError: Error?
 var muteRequests: [CXSetMutedCallAction] = []
 var ch: FlutterMethodChannel { FlutterMethodChannel.last }
-func make(ready: Bool? = true, listening: Bool = false, wait: TimeInterval = 10) -> (CallKitBridge, Fake) {
+let marker = LoginMarker(
+  url: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("marker"))
+var isActive = false
+func make(
+  ready: Bool? = true, listening: Bool = false, wait: TimeInterval = 10
+) -> (CallKitBridge, Fake) {
   d.removePersistentDomain(forName: suite)
+  marker.set(false)
   readable = true
+  isActive = false
   locked = 0
   starts = []
   startError = nil
   rtc.reset()
   let b = CallKitBridge(
-    defaults: d, texts: zh, answerWait: wait, isDataReadable: { readable },
-    notifyLockedCall: { _ in locked += 1 })
+    defaults: d, texts: zh, answerWait: { _ in wait }, loginMarker: marker,
+    isAppActive: { isActive }, isDataReadable: { readable }, notifyLockedCall: { _ in locked += 1 })
   let f = Fake()
   b.start(reporter: f) { t, done in
     if let mute = t.actions[0] as? CXSetMutedCallAction {
@@ -112,7 +119,9 @@ func sent() -> [String] { ch.sent.map { $0.method } }
   return call("show", ["callId": c, "fromUserId": from, "expMs": expMs]) as? Bool
 }
 func end(_ r: String, _ c: String = id) { call("end", ["callId": c, "reason": r]) }
-func dial(_ c: String = id) { call("startOutgoing", ["callId": c, "toUserId": 42]) }
+@discardableResult func dial(_ c: String = id) -> Bool? {
+  call("startOutgoing", ["callId": c, "toUserId": 42]) as? Bool
+}
 func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 final class Answer: CXAnswerCallAction {
   // 系统类的初始化不一定会给 Swift 属性赋初值，用可空的
@@ -300,7 +309,7 @@ do {
   _ = push(b, p())
   let a = answer(b, uuid(f))
   wait(0.7)
-  ck(a.done == "fail" && f.log == ["new", "end1"] && pend() == nil, "接听等待超时")
+  ck(a.done == "fail" && f.log == ["new", "end1"] && pend()?.act.first?["type"] as? String == "decline", "接听等待超时，告诉 Dart")
 }
 do {
   let (b, f) = make(listening: true, wait: 0.3)
@@ -452,8 +461,7 @@ do {
 do {
   let (b, f) = make()
   startError = NSError(domain: "x", code: 1)
-  dial()
-  ck(rtc.canPlayOrRecord && f.log == [], "系统拒绝拨出时照常通话")
+  ck(dial() == false && rtc.canPlayOrRecord && f.log == [], "系统拒绝拨出时照常通话")
   _ = b
 }
 do {
@@ -609,6 +617,166 @@ do {
   f.hold!.forEach { $0() }
   ck(answers == [true], "等到结果再回答一次")
 }
+// 未解锁时，只有上次登录着才提示未接来电
+do {
+  let (b, f) = make()
+  b.isReady = false
+  readable = false
+  ck(push(b, p()) == 1 && f.log == ["new", "end1"] && locked == 0, "没登录时不提示")
+  b.isReady = true
+  _ = push(b, p())
+  ck(locked == 1, "登录着时提示")
+}
+// 名字
+do {
+  let (b, f) = make()
+  let family = "👨\u{200D}👩\u{200D}👧"
+  call("setFriendNames", ["42": String(repeating: family, count: 70)])
+  _ = push(b, p())
+  ck(f.names[0] == String(repeating: family, count: 64), "不拆开组合表情")
+  end("failed")
+  call("setFriendNames", ["42": "小\u{202E}明"])
+  show(id2)
+  ck(f.names[1] == "小明", "去掉改变方向的字符")
+  end("failed", id2)
+  call("setNamePreview", false)
+  let c = String(repeating: "c", count: 32)
+  show(c)
+  ck(f.names[2] == "Bat Talk 来电", "关了通知预览不显示名字")
+  end("failed", c)
+  isActive = true
+  let e = String(repeating: "e", count: 32)
+  show(e)
+  ck(f.names[3] == "小明", "应用就在眼前时显示")
+  end("failed", e)
+  dial(String(repeating: "1", count: 32))
+  b.provider(prov, perform: Start(call: starts[0].callUUID, handle: starts[0].handle))
+  ck(f.names[4] == "Bat Talk 来电", "拨出后可能锁屏，不显示")
+  end("failed", String(repeating: "1", count: 32))
+  isActive = false
+  call("setNamePreview", true)
+  let g = String(repeating: "2", count: 32)
+  show(g)
+  ck(f.names[5] == "小明", "重新打开后显示")
+}
+// 发给别的账号的
+func to(_ user: String) -> [AnyHashable: Any] {
+  var x = p()
+  x["to"] = js("{\"to\":\(user)}")["to"]
+  return x
+}
+for (ready, user, rings) in [
+  (["ready": true, "userId": "7"] as Any, "\"7\"", true), (["ready": true, "userId": "7"], "\"8\"", false),
+  (["ready": true, "userId": "7"], "\"\"", false), (["ready": true, "userId": "7"], "7", false),
+  (["ready": true, "userId": "7"], "null", false), (["ready": true], "\"8\"", true), (true, "\"8\"", true),
+  (["ready": false, "userId": "7"], "\"7\"", false), (["userId": "7"], "\"7\"", false),
+] {
+  let (b, f) = make(ready: nil)
+  call("setReady", ready)
+  ck(push(b, to(user)) == 1 && f.log == (rings ? ["new"] : ["new", "end1"]), "被叫 \(user)，\(ready)")
+}
+do {
+  let (b, f) = make()
+  call("setReady", ["ready": true, "userId": "7"])
+  ck(push(b, p()) == 1 && f.log == ["new"], "旧服务器不带被叫时照常响")
+  end("failed")
+  call("setReady", true)
+  var other = p(c: "\"\(id2)\"")
+  other["to"] = "8"
+  ck(push(b, other) == 1 && f.log.last == "new", "旧形式清掉上一个用户号")
+}
+// 系统说不必上报（iOS 26.4 起）
+do {
+  let (b, f) = make(listening: true)
+  func quiet(_ x: [AnyHashable: Any]) -> Int {
+    var n = 0
+    b.handlePush(x, mustReport: false) { n += 1 }
+    return n
+  }
+  ck(quiet(p()) == 1 && f.log == [] && sent() == ["onIncoming"], "不上报，告诉 Dart")
+  ck(show() == true && f.log == ["new"], "验证过之后由 Dart 要求响铃")
+  ck(quiet(p()) == 1 && quiet(p(c: "\"\(id2)\"")) == 1 && quiet(js("{}")) == 1, "都回复")
+  ck(f.log == ["new"] && sent() == ["onIncoming"], "重复、占线、不合规的都不上报")
+  ck(push(b, p(c: "\"\(id2)\"")) == 1 && f.log == ["new", "new", "end1"], "必须上报时照旧")
+}
+// 重置
+do {
+  let (b, _) = make(listening: true)
+  dial()
+  b.provider(prov, perform: Start(call: starts[0].callUUID, handle: starts[0].handle))
+  b.provider(prov, didActivate: av)
+  b.providerDidReset(prov)
+  ck(ch.sent.contains { $0.method == "onAudioActive" && $0.arguments as? Bool == false }, "重置后告诉 Dart 音频停了")
+  ck(rtc.activationCount == 0 && rtc.category == AVAudioSession.Category.soloAmbient.rawValue, "重置后还原")
+  dial(id2)
+  b.provider(prov, didDeactivate: av)
+  ck(rtc.activationCount == 0, "迟到的停用不重复计")
+}
+// 接听等待
+do {
+  let a = CXAnswerCallAction(call: UUID())
+  let left = a.timeoutDate.timeIntervalSinceNow
+  let w = CallKitBridge.answerWait(a)
+  ck(left > 1 && left < 121 ? abs(w - (left - 1)) < 0.5 : w == 10, "按系统时限算，时限 \(left)，等 \(w)")
+}
+// flutter_webrtc 0.12.11 AudioUtils.m 和上游 configureWebRTCSession 的做法
+let config = { RTCAudioSessionConfiguration.webRTC() }
+func pluginOpensMicrophone() {
+  let c = config()
+  guard rtc.category != AVAudioSession.Category.playAndRecord.rawValue else { return }
+  c.category = AVAudioSession.Category.playAndRecord.rawValue
+  c.categoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay]
+  (rtc.category, rtc.mode, rtc.categoryOptions) = (c.category, c.mode, c.categoryOptions)
+}
+func pluginTurnsOnSpeaker() -> Bool {
+  let c = config()
+  guard c.category == AVAudioSession.Category.playAndRecord.rawValue else { return false }
+  (rtc.category, rtc.mode) = (c.category, c.mode)
+  rtc.categoryOptions = [.defaultToSpeaker, .allowAirPlay, .allowBluetoothA2DP, .allowBluetoothHFP]
+  return true
+}
+func webRTCStartsAudio() {
+  guard rtc.canPlayOrRecord else { return }
+  let c = config()
+  (rtc.category, rtc.mode, rtc.categoryOptions) = (c.category, c.mode, c.categoryOptions)
+}
+func canTalk() -> Bool {
+  rtc.canPlayOrRecord && rtc.category == AVAudioSession.Category.playAndRecord.rawValue
+}
+for viaAnswer in [false, true] {
+  let (b, f) = make()
+  rtc.category = AVAudioSession.Category.playback.rawValue
+  if viaAnswer {
+    _ = push(b, p())
+    _ = answer(b, uuid(f))
+    pluginOpensMicrophone()
+    call("connected", id)
+  } else {
+    dial()
+    b.provider(prov, perform: Start(call: starts[0].callUUID, handle: starts[0].handle))
+    pluginOpensMicrophone()
+  }
+  b.provider(prov, didActivate: av)
+  webRTCStartsAudio()
+  ck(canTalk(), "启动后第一通有麦克风")
+  ck(pluginTurnsOnSpeaker() && canTalk(), "启动后第一通能开扬声器")
+  end("remote_ended")
+  b.provider(prov, didDeactivate: av)
+  ck(rtc.category == AVAudioSession.Category.playback.rawValue, "挂断后会话还原")
+  ck(config().category == AVAudioSession.Category.playback.rawValue && config().mode == "AVAudioSessionModeDefault", "挂断后全局配置整份还原")
+}
+do {
+  let (b, _) = make()
+  rtc.category = AVAudioSession.Category.playback.rawValue
+  dial()
+  b.provider(prov, perform: Start(call: starts[0].callUUID, handle: starts[0].handle))
+  pluginOpensMicrophone()
+  call("connected", id)
+  // 系统一直没激活，Dart 要求交还
+  call("connected", "")
+  webRTCStartsAudio()
+  ck(canTalk() && pluginTurnsOnSpeaker(), "中途退出系统通话后仍能说话")
+}
 // 音频会话的衔接
 do {
   let (b, f) = make()
@@ -630,7 +798,7 @@ do {
   ck(rtc.activationCount == 0, "计数不为负")
   ck(
     rtc.category == AVAudioSession.Category.playback.rawValue
-      && RTCAudioSessionConfiguration.webRTC().categoryOptions == .allowBluetoothHFP, "还原成语音消息用的类别")
+      && RTCAudioSessionConfiguration.webRTC().categoryOptions == [], "还原成语音消息用的类别")
   _ = f
 }
 do {
@@ -690,15 +858,17 @@ ck(
     && !CallKitBridge.isCallKitEnabled(region: "CN", disabledRegions: ["CN"])
     && CallKitBridge.isCallKitEnabled(region: "SG", disabledRegions: ["CN"])
     && CallKitBridge.isCallKitEnabled(region: nil, disabledRegions: ["CN"]), "地区")
-// 首次解锁探针
-let tmp = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("probe-\(getpid())")
+// 首次解锁探针：只有真的读到或写成了才算，其余看现在有没有锁屏
+let tmp = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("probe")
 let fm = FileManager.default
-ck(
-  FirstUnlock.isDataReadable(probe: tmp) && fm.fileExists(atPath: tmp.path)
-    && FirstUnlock.isDataReadable(probe: tmp), "探针可读")
+func readableNow(_ url: URL, unlocked: Bool = false) -> Bool {
+  FirstUnlock.isDataReadable(probe: url, isUnlockedNow: { unlocked })
+}
+ck(readableNow(tmp) && fm.fileExists(atPath: tmp.path) && readableNow(tmp), "写成、读到都算可读")
 try! fm.setAttributes([.posixPermissions: 0], ofItemAtPath: tmp.path)
-ck(!FirstUnlock.isDataReadable(probe: tmp), "探针不可读")
-try! fm.removeItem(at: tmp)
-ck(FirstUnlock.isDataReadable(probe: tmp.appendingPathComponent("a/b")), "其他错误不算未解锁")
+ck(!readableNow(tmp) && !readableNow(tmp), "文件在却读不到，不能换个新文件当作可读")
+ck(readableNow(tmp, unlocked: true), "没锁屏时可读")
+let unknown = tmp.appendingPathComponent("a/b")
+ck(!readableNow(unknown) && readableNow(unknown, unlocked: true), "说不清的错误不算可读")
 print("共 \(n) 项，失败 \(fails)")
 exit(fails == 0 ? 0 : 1)

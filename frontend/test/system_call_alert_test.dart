@@ -38,6 +38,7 @@ void main() {
     await alert.setReady(true, userId: 42);
     await alert.setReady(false);
     await alert.setFriendNames({7: '小明'});
+    await alert.setNamePreview(false);
     await alert.show(id, 7, 123);
     for (final reason in SystemCallEndReason.values) {
       await alert.end(id, reason);
@@ -53,6 +54,7 @@ void main() {
       ('setReady', '{ready: true, userId: 42}'),
       ('setReady', '{ready: false, userId: null}'),
       ('setFriendNames', '{7: 小明}'),
+      ('setNamePreview', 'false'),
       ('show', '{callId: $id, fromUserId: 7, expMs: 123}'),
       for (final r in [
         'answered_elsewhere',
