@@ -69,9 +69,10 @@ void main() {
   late HttpServer backend;
   late Box user;
   final requests = <({String path, Map body})>[];
-  final native = <String>[];
+  final native = <String>[], asked = <String>[];
   late String? pushToken;
-  late String voipToken;
+  late String? voipToken;
+  late int permission;
   late bool granted;
 
   /// 注册请求的回答：true 成功，false 断开。
@@ -129,6 +130,12 @@ void main() {
       }
       if (call.method == 'setNamePreview') showNames.add(call.arguments);
       return null;
+    });
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('flutter.baseflow.com/permissions/methods'),
+        (call) async {
+      asked.add(call.method);
+      return permission;
     });
     backend = await HttpServer.bind('127.0.0.1', 0);
     HttpOverrides.global = _LocalOnly(backend.port);
@@ -203,6 +210,7 @@ void main() {
     pushToken = 'push-1';
     voipToken = 'aa11';
     granted = true;
+    permission = 1;
     ws.resetForTest();
     ws.channelFactory = (_) => _FakeChannel();
     auth.debugResetDeviceSession();
@@ -275,6 +283,49 @@ void main() {
     await enter();
     expect(lastCall(), (null, 1));
     expect(native.last, 'setReady true');
+  });
+
+  test('安卓：在系统设置里关掉、打开通知，回到前台就知道，不弹窗', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    DeviceIdentity.debugDeviceType = 'android';
+    await enter();
+    requests.clear();
+    asked.clear();
+    await auth.recheckNotificationPermission();
+    expect(registered(), isEmpty, reason: '没变就不报');
+    for (final (status, ready) in [(0, false), (1, true)]) {
+      permission = status;
+      await auth.recheckNotificationPermission();
+      await settle();
+      expect(lastCall(), (null, ready ? 1 : 0));
+      expect(native.last, 'setReady $ready');
+    }
+    expect(registered(), hasLength(2));
+    expect(asked.toSet(), {'checkPermissionStatus'});
+  });
+
+  test('安卓冷启动：通知已经关着，不等注册设备就告诉原生', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    permission = 0;
+    await CallWake().ensureStarted();
+    expect(native, ['setReady false']);
+    permission = 1;
+    await auth.recheckNotificationPermission();
+  });
+
+  test('没问到 voip_token：不清空服务器上的，过一会儿再问', () async {
+    await enter();
+    requests.clear();
+    voipToken = null;
+    signal.identityMismatchNotifier.notifyListeners();
+    await settle();
+    expect(registered(), isEmpty);
+    await enter();
+    expect(registered().last['voip_token'], isNot(''));
+    requests.clear();
+    voipToken = 'bb22';
+    await Future<void>.delayed(const Duration(milliseconds: 10500));
+    expect(lastCall(), ('bb22', 1));
   });
 
   test('voip_token 晚到、刷新、失效：各补报一次；没变不报；格式不对当作没有', () async {

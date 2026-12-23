@@ -364,11 +364,14 @@ void main() {
   });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('${platform.name}：系统没能响铃就由应用内响', (tester) async {
+    final quiet = platform == TargetPlatform.iOS;
+    testWidgets(
+        '${platform.name}：系统没能响铃，${quiet ? '后台安静，到前台才由应用内响' : '由应用内响'}',
+        (tester) async {
       systemRings = false;
       await start(tester, platform, state: AppLifecycleState.paused);
       await offer(tester, id);
-      expect(rings, ['startAlert']);
+      expect(rings, quiet ? isEmpty : ['startAlert']);
       lifecycle(tester, AppLifecycleState.resumed);
       await wait(tester);
       await frames(tester);
@@ -403,6 +406,27 @@ void main() {
     expect(channel.sent.map((m) => m['type']), isNot(contains('call_answer')));
     AuthService().passwordSetupPending = false;
     await finish(tester);
+  });
+
+  testWidgets('冷启动被闸门拦下、来电管理器从没初始化过：也提示未能接通', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(CallWake().debugReset);
+    IncomingCallManager.navigatorKey = null;
+    AuthService().passwordSetupPending = true;
+    await tester.runAsync(() async {
+      CallWake().attach();
+    });
+    await push(tester, id);
+    await answer(tester, id);
+    await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigatorKey, home: const Scaffold(body: Text('启动'))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(t.t('call_answer_failed')), findsOneWidget);
+    AuthService().passwordSetupPending = false;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('锁屏上接听失败：不等画面就去接，解锁后提示，不留下关不掉的通话页', (tester) async {

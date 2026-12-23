@@ -108,6 +108,15 @@ void main() {
   List<String> logOf(String prefix) =>
       alert.log.where((l) => l.startsWith(prefix)).toList();
 
+  WsMessage plainOffer(String callId) => WsMessage(
+        type: WsMessageType.callOffer,
+        fromUserId: aliceId,
+        toUserId: bobId,
+        ciphertext: jsonEncode({'sdp': sdpA, 'type': 'offer'}),
+        metadata: {'call_id': callId},
+        timestamp: 0,
+      );
+
   for (final encrypted in [false, true]) {
     final kind = encrypted ? '密文' : '明文';
     test('$kind拨出：拿麦克风之前就告诉系统，编号和 offer 的相同，是 32 位十六进制', () async {
@@ -168,21 +177,75 @@ void main() {
     expect(configured, 0);
   });
 
-  for (final (name, arrange) in <(String, void Function())>[
-    ('被地区开关关闭', () => alert.system = false),
-    ('原生返回失败', () => alert.accepts = false),
-  ]) {
-    test('拨出时系统界面$name：照原来的自己管音频', () async {
-      start();
-      arrange();
-      await alice.call.makeCall(bobId);
-      await settle();
-      expect(configured, 1);
-      expect(server.sent('call_offer'), hasLength(1));
-      // 可能只是答复得晚：系统里的那一通要收掉，不然音频一直等它激活
-      expect(logOf('结束'), hasLength(alert.system ? 1 : 0));
-    });
+  test('原生没接受拨出：照原来的自己管音频，系统里的收掉，结束时不再收一次', () async {
+    start();
+    alert.accepts = false;
+    await alice.call.makeCall(bobId);
+    await settle();
+    expect(configured, 1);
+    expect(server.sent('call_offer'), hasLength(1));
+    // 可能只是答复得晚：系统里的那一通要收掉，不然音频一直等它激活
+    expect(logOf('结束'), hasLength(1));
+    alice.call.hangup();
+    await settle();
+    expect(logOf('结束'), hasLength(1));
+  });
+
+  // 没有协调器：登出、设备被移除、登录失效、闸门关闭时它先被停掉
+  for (final connect in [false, true]) {
+    for (final (name, finish, reason) in <(String, void Function(), String)>[
+      ('挂断', () => alice.call.hangup(), 'remote_ended'),
+      ('设备被移除', () => alice.call.endForDeviceRemoval(), 'remote_ended'),
+      ('对方挂断', () => bob.call.hangup(), 'remote_ended'),
+    ]) {
+      if (!connect && name == '对方挂断') continue;
+      test('${connect ? '接通后' : '拨出中'}$name：不靠协调器，自己收掉系统通话', () async {
+        start();
+        alert.system = false; // 问能力超时过一次也一样
+        await alice.call.makeCall(bobId);
+        await settle();
+        if (connect) {
+          await bob.call.answerCall();
+          await settle();
+        }
+        expect(logOf('结束'), isEmpty);
+        finish();
+        await settle();
+        final callId = server.sent('call_offer').single.metadata!['call_id'];
+        expect(logOf('结束'), ['结束 $callId $reason']);
+      });
+    }
   }
+
+  test('在系统界面上接听的来电，结束时也自己收掉；没经过系统的不收', () async {
+    const callId = '00112233445566778899aabbccddeeff';
+    start(mine: bobId);
+    for (final system in [true, false]) {
+      final id = system ? callId : callId.replaceFirst('00', 'ff');
+      server.deliver(plainOffer(id));
+      await settle();
+      if (system) bob.call.useSystemAudio(id);
+      await bob.call.answerIncoming(id);
+      await settle();
+      bob.call.endForDeviceRemoval();
+      await settle();
+      expect(logOf('结束'), ['结束 $callId remote_ended']);
+    }
+  });
+
+  test('接听没成按本机失败处理：回的是设备原因，不是手动拒接', () async {
+    const callId = '00112233445566778899aabbccddeeff';
+    start(mine: bobId);
+    server.deliver(plainOffer(callId));
+    await settle();
+    bob.call.failIncoming('别的');
+    expect(bob.call.state, CallState.incoming);
+    bob.call.failIncoming(callId);
+    await settle();
+    expect(bob.call.state, CallState.idle);
+    expect(server.sent('call_reject').single.metadata,
+        {'call_id': callId, 'reason': CallRejectReason.deviceError});
+  });
 
   test('接通后系统一直没激活音频：5 秒后改由应用自己管', () {
     fakeAsync((async) {
@@ -258,15 +321,6 @@ void main() {
     expect(alice.call.isMuted, isFalse, reason: '没有电话时不改');
     expect(alert.log.last, '静音 false');
   });
-
-  WsMessage plainOffer(String callId) => WsMessage(
-        type: WsMessageType.callOffer,
-        fromUserId: aliceId,
-        toUserId: bobId,
-        ciphertext: jsonEncode({'sdp': sdpA, 'type': 'offer'}),
-        metadata: {'call_id': callId},
-        timestamp: 0,
-      );
 
   group('接听', () {
     test('旧格式通话号：应用内照常接听，自己管音频，接通照样上报', () async {

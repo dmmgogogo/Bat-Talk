@@ -110,6 +110,9 @@ class CallWake {
   /// 已经为哪个账号初始化过。
   int? _startedFor;
 
+  /// 启动过，后来被闸门停掉：恢复就绪时要重新启动。
+  bool _suspended = false;
+
   /// 本次启动已向服务器问过有没有密码（或查不到而放行）。
   bool _passwordChecked = false;
 
@@ -160,49 +163,59 @@ class CallWake {
   ///
   /// [passwordChecked]：界面已经查过有没有密码并放行。没有查过时只认本机缓存的「有密码」。
   Future<bool> ensureStarted({bool passwordChecked = false}) =>
-      _serialized(() async {
-        // 本机数据还没打开：事件留着，打开后由 [startIfPending] 处理。这里绝不自己打开
-        if (!Hive.isBoxOpen(AppConfig.userBox) ||
-            !Hive.isBoxOpen(AppConfig.keysBox) ||
-            !Hive.isBoxOpen(AppConfig.sessionsBox)) {
-          return false;
-        }
-        if (passwordChecked) _passwordChecked = true;
-        final userId = await _allowedUser();
-        if (userId == null) {
-          await _close();
-          return false;
-        }
-        if (_startedFor != userId) {
-          // 换了账号：好友名不留给下一个账号
-          if (started) unawaited(_alert.setFriendNames(const {}));
-          _stop();
-          final system = (await _alert.capabilities()).system;
-          if (await _allowedUser() != userId) {
-            await _close();
-            return false;
-          }
-          _start(userId, system);
-        }
-        _publishReady(userId);
-        // 不等连上：断网时会等很久，后面的接听、挂断还要处理
-        unawaited(_ws.ensureAlive().catchError((Object e) {
-          _logger.w('WebSocket 连接失败: $e');
-        }));
-        _hold(await _alert.takePending());
-        // 等的时候可能已经登出
-        if (await _allowedUser() != userId) {
-          await _close();
-          return false;
-        }
-        for (final event in _takeHeld()) {
-          _coordinator?.handle(event);
-        }
-        return true;
-      });
+      _serialized(() => _ensureStarted(passwordChecked: passwordChecked));
+
+  Future<bool> _ensureStarted({bool passwordChecked = false}) async {
+    // 本机数据还没打开：事件留着，打开后由 [startIfPending] 处理。这里绝不自己打开
+    if (!Hive.isBoxOpen(AppConfig.userBox) ||
+        !Hive.isBoxOpen(AppConfig.keysBox) ||
+        !Hive.isBoxOpen(AppConfig.sessionsBox)) {
+      return false;
+    }
+    if (passwordChecked) _passwordChecked = true;
+    final userId = await _allowedUser();
+    if (userId == null) {
+      await _close();
+      return false;
+    }
+    if (_startedFor != userId) {
+      // 换了账号：好友名不留给下一个账号
+      if (started) unawaited(_alert.setFriendNames(const {}));
+      _coordinator?.failAll();
+      _stop();
+      final capabilities = await _alert.capabilities();
+      // 没问到时先当作 iOS 有系统界面：真没有的话 [SystemCallAlert.show] 会说没有响，
+      // 照样由应用内响；反过来会两边一起响
+      final system = capabilities.system ||
+          (capabilities.reason == SystemCallCapabilities.unavailable &&
+              defaultTargetPlatform == TargetPlatform.iOS);
+      // 冷启动时还没有注册设备，不知道通知关没关
+      await PushTokenService().refreshPermission();
+      if (await _allowedUser() != userId) {
+        await _close();
+        return false;
+      }
+      _start(userId, system);
+    }
+    _publishReady(userId);
+    // 不等连上：断网时会等很久，后面的接听、挂断还要处理
+    unawaited(_ws.ensureAlive().catchError((Object e) {
+      _logger.w('WebSocket 连接失败: $e');
+    }));
+    _hold(await _alert.takePending());
+    // 等的时候可能已经登出
+    if (await _allowedUser() != userId) {
+      await _close();
+      return false;
+    }
+    for (final event in _takeHeld()) {
+      _coordinator?.handle(event);
+    }
+    return true;
+  }
 
   /// 登录态、身份钥、密码或通知权限变了之后调用：把能不能接来电告诉原生，并返回结果。
-  /// 不能接时正在响的系统来电以失败结束。不负责启动。
+  /// 不能接时正在响的系统来电以失败结束。没启动过的不负责启动，被闸门停掉的恢复后重新启动。
   Future<bool> syncReady() => _serialized(() async {
         if (!Hive.isBoxOpen(AppConfig.userBox) ||
             !Hive.isBoxOpen(AppConfig.keysBox) ||
@@ -214,6 +227,7 @@ class CallWake {
           await _close();
           return false;
         }
+        if (!started && _suspended && !await _ensureStarted()) return false;
         return _publishReady(userId);
       });
 
@@ -234,6 +248,7 @@ class CallWake {
     unawaited(_alert.setFriendNames(const {}));
     _coordinator?.failAll();
     _stop();
+    _suspended = false;
     _passwordChecked = false;
     _held.clear();
   }
@@ -294,6 +309,7 @@ class CallWake {
   /// 中间没有 await：先订阅再连接，连上后补投的 offer 才不会漏。
   void _start(int userId, bool systemCalls) {
     _startedFor = userId;
+    _suspended = false;
     // 登录失效时不经过登出，直接清掉 token
     _sessionSub =
         Hive.box(AppConfig.userBox).watch(key: 'token').listen((event) {
@@ -332,8 +348,12 @@ class CallWake {
   Future<void> _close() async {
     unawaited(_alert.setReady(false));
     _coordinator?.failAll();
+    _suspended = _suspended || started;
     _stop();
-    _passwordChecked = false;
+    if (!AuthService().isLoggedIn()) {
+      _suspended = false;
+      _passwordChecked = false;
+    }
     _hold(await _alert.takePending());
     final events = _takeHeld();
     final ids = {
@@ -375,6 +395,7 @@ class CallWake {
     _eventSub?.cancel();
     _eventSub = null;
     _held.clear();
+    _suspended = false;
     _passwordChecked = false;
     _busy = null;
   }

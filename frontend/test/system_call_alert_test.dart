@@ -156,7 +156,7 @@ void main() {
   });
 
   test('系统有没有在响、接没接受拨出：明确为假、出错、没实现都算没有', () async {
-    for (final (answer, want) in [(true, true), (null, true), (false, false)]) {
+    for (final (answer, want) in [(true, true), (null, false), (false, false)]) {
       reply = answer;
       expect(await alert.show(id, 7, 1), want);
       expect(await alert.startOutgoing(id, 7), want);
@@ -176,7 +176,7 @@ void main() {
     expect((await alert.capabilities()).reason, 'region');
     reply = 'tok';
     expect(await alert.voipToken(), 'tok');
-    reply = null;
+    reply = '';
     expect(await alert.voipToken(), '');
   });
 
@@ -188,7 +188,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, handler);
       expect((await alert.capabilities()).system, isFalse);
       expect((await alert.takePending()).isEmpty, isTrue);
-      expect(await alert.voipToken(), '');
+      expect(await alert.voipToken(), isNull, reason: '没问到，不是没有');
       await alert.setReady(false);
       await alert.end(id, SystemCallEndReason.failed);
     }

@@ -546,6 +546,25 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('启动时加密服务已经初始化过（来电先拉起）：不重复初始化，内存里的密钥还在', (tester) async {
+    UpdateCoordinator.instance.runCheck = (_) async => const UpdateStatus();
+    addTearDown(UpdateCoordinator.instance.debugReset);
+    tester.platformDispatcher.textScaleFactorTestValue = 0.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.runAsync(() => signedIn(true));
+    final loaded = await tester.runAsync(signal.loadKeyPair);
+    await tester.pumpWidget(const ProviderScope(child: SecureChatApp()));
+    await until(tester, () => shown(find.byType(HomeScreen)), '首页');
+    expect(await tester.runAsync(signal.loadKeyPair), same(loaded));
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await close(tester);
+    UpdateCoordinator.instance.debugReset();
+  });
+
   testWidgets('断网冷启动、缓存是没有密码：核对身份钥没连上就不再另等 3 秒', (tester) async {
     UpdateCoordinator.instance.runCheck = (_) async => const UpdateStatus();
     addTearDown(UpdateCoordinator.instance.debugReset);

@@ -104,7 +104,7 @@ class CallAlertCoordinator {
     }
     if (DesktopCaps.isDesktop ||
         !isSystemCallId(callId) ||
-        (entry?.showFailed ?? false)) {
+        ((entry?.showFailed ?? false) && _mayRingInApp)) {
       return CallPresentation.inApp;
     }
     final system = switch (defaultTargetPlatform) {
@@ -114,6 +114,11 @@ class CallAlertCoordinator {
     };
     return system ? CallPresentation.system : CallPresentation.inApp;
   }
+
+  /// 系统没能响铃时，应用内可不可以响。iOS 上多半是勿扰、专注模式：
+  /// 应用在后台就保持安静，在前台才响。安卓的静音和勿扰由铃声服务自己判断。
+  bool get _mayRingInApp =>
+      _foreground || defaultTargetPlatform != TargetPlatform.iOS;
 
   /// 原生发来的，或从 [SystemCallAlert.takePending] 取到的。同一件事可以重复交过来。
   void handle(SystemCallSignal signal) {
@@ -149,15 +154,16 @@ class CallAlertCoordinator {
     };
     if (foreground == _foreground) return;
     _foreground = foreground;
-    if (defaultTargetPlatform != TargetPlatform.android ||
-        DesktopCaps.isDesktop) {
-      return;
-    }
+    if (DesktopCaps.isDesktop) return;
     final entry = _entries[_calls.callId];
     if (entry == null ||
         entry.closed ||
         entry.wish != null ||
         !_isRinging(entry)) {
+      return;
+    }
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      if (entry.showFailed) _announce(entry);
       return;
     }
     // 上次通知没弹出来的，这次重新试
@@ -178,7 +184,14 @@ class CallAlertCoordinator {
   /// 登出、身份钥要先处理时调用：正在响的系统来电全部以失败结束。
   void failAll() {
     for (final entry in _entries.values.toList()) {
-      if (entry.closed) continue;
+      // 已经接通的由 CallService 结束时收掉，现在收掉会没有声音
+      if (entry.closed ||
+          (systemCalls &&
+              defaultTargetPlatform == TargetPlatform.iOS &&
+              _calls.callId == entry.callId &&
+              _calls.state == CallState.connected)) {
+        continue;
+      }
       entry.wish == _Wish.answer && !entry.ready
           ? _failAnswer(entry)
           : _close(entry, SystemCallEndReason.failed);
@@ -316,13 +329,15 @@ class CallAlertCoordinator {
       unawaited(_alert.ackPending(callId));
     }
     if (entry != null && entry.closed) return;
+    // 点过接听：是接听超时，或没接通就结束，不能当成用户拒接
+    final abandoned = entry?.wish == _Wish.answer;
     if (current && _calls.state == CallState.incoming) {
-      _calls.rejectIncoming(callId);
+      abandoned ? _calls.failIncoming(callId) : _calls.rejectIncoming(callId);
     } else if (current && _calls.state != CallState.idle) {
       // 通话中在系统界面上挂断
       _calls.hangup();
     } else if (entry != null) {
-      entry.wish = _Wish.decline;
+      entry.wish = abandoned ? _Wish.abandon : _Wish.decline;
       entry.cancelTimers();
       _startExpiry(entry);
       if (isConnected()) _awaitOffer(entry);
@@ -373,6 +388,10 @@ class CallAlertCoordinator {
         _calls.rejectIncoming(callId);
         return;
       }
+      if (existing.wish == _Wish.abandon) {
+        _calls.failIncoming(callId);
+        return;
+      }
     }
     if (DesktopCaps.isDesktop || !isSystemCallId(callId)) return;
     final entry = _add(_Entry(callId, from, _defaultExp()))..ready = true;
@@ -401,6 +420,8 @@ class CallAlertCoordinator {
         _answer(entry);
       case _Wish.decline:
         _calls.rejectIncoming(entry.callId);
+      case _Wish.abandon:
+        _calls.failIncoming(entry.callId);
       case null:
         // 推送到的时候界面在前台、原生没有响，或者反过来，这里都对齐
         if (presentationFor(entry.callId) == CallPresentation.system) {
@@ -427,37 +448,18 @@ class CallAlertCoordinator {
     }
   }
 
+  /// 拨出的由 [CallService] 自己收掉系统界面。
   void _onEnded(CallStateEvent event) {
-    final reason = _endReason(event);
     final entry = _entries[event.callId];
-    if (entry != null) {
-      if (!entry.closed && entry.fromUserId == event.remoteUserId) {
-        _close(entry, reason);
-      }
+    if (entry == null ||
+        entry.closed ||
+        entry.fromUserId != event.remoteUserId) {
       return;
     }
-    // 拨出的通话在 iOS 上也有系统界面
-    final callId = event.callId;
-    if (systemCalls &&
-        defaultTargetPlatform == TargetPlatform.iOS &&
-        isSystemCallId(callId)) {
-      unawaited(_alert.end(callId!, reason));
-    }
-  }
-
-  static SystemCallEndReason _endReason(CallStateEvent event) {
-    if (event.notice == CallNotice.answeredElsewhere) {
-      return SystemCallEndReason.answeredElsewhere;
-    }
-    if (event.failure != null || event.notice != null) {
-      return SystemCallEndReason.failed;
-    }
-    return switch (event.endReason) {
-      CallEndReason.timeout => SystemCallEndReason.unanswered,
-      CallEndReason.rejected => SystemCallEndReason.declined,
-      CallEndReason.error => SystemCallEndReason.failed,
-      _ => SystemCallEndReason.remoteEnded,
-    };
+    _close(
+        entry,
+        systemEndReason(event.endReason,
+            notice: event.notice, failure: event.failure));
   }
 
   Future<void> _show(_Entry entry) async {
@@ -472,7 +474,7 @@ class CallAlertCoordinator {
       return;
     }
     if (!shown) {
-      _logger.w('[CallAlert] 系统没有响铃，改由应用内响');
+      _logger.w('[CallAlert] 系统没有响铃');
       entry.showFailed = true;
     }
     _announce(entry);
@@ -489,7 +491,8 @@ class CallAlertCoordinator {
   }
 }
 
-enum _Wish { answer, decline }
+/// [abandon] 是点了接听、没等到接通又结束了。
+enum _Wish { answer, decline, abandon }
 
 /// 一通来电。结束后留着，用来认出迟到的重复推送。
 class _Entry {

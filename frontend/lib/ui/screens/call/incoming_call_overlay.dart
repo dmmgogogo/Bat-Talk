@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
+import '../../../main.dart' as app show navigatorKey;
 import '../../../platform/desktop_caps.dart';
 import '../../../utils/after_frame.dart';
 import '../../../utils/debug_log_buffer.dart';
@@ -123,7 +124,8 @@ class IncomingCallManager {
   }
 
   void _showSnackBar(String message) {
-    final context = navigatorKey?.currentContext;
+    // 冷启动被闸门拦下时还没有初始化过，用应用的
+    final context = (navigatorKey ?? app.navigatorKey).currentContext;
     if (context == null) return;
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
