@@ -10,6 +10,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
+import 'audio_service.dart';
 import 'call_control.dart';
 import 'call_diagnostics_service.dart';
 import 'call_media.dart';
@@ -848,6 +849,7 @@ class CallService {
       CallSignaling call, CallMediaController media) async {
     final pc = await _createPeerConnection(call, media);
     if (pc == null) return null;
+    await AudioService.interruptRecording();
     await _configureCallAudioSession();
     MediaStream? stream;
     if (_call == call) {
@@ -2347,6 +2349,12 @@ class CallService {
 
   Future<void> _deactivateAudioSession() async {
     if (_mediaPlatform.isDesktop) return;
+    // 没启用过就不用停。iOS 上还会有害：audio_session 没配置过时会先切成播放类别，
+    // 响着的铃声不再理会静音开关，正在录的语音也会失效。
+    // 安卓照常停：要归还铃声、回铃音占用的音频焦点
+    if (!_audioSessionActive && defaultTargetPlatform == TargetPlatform.iOS) {
+      return;
+    }
     try {
       final session = await AudioSession.instance;
       await session.setActive(false);
