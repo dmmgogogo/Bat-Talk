@@ -7,6 +7,7 @@ import 'package:bat_talk/main.dart' show navigatorKey;
 import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/user_provider.dart';
+import 'package:bat_talk/services/patch_update_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
@@ -31,6 +32,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart';
 import 'package:hive/hive.dart';
 
 import 'contact_key_test_helpers.dart';
@@ -164,6 +166,27 @@ void main() {
       await close(tester);
     });
   }
+
+  testWidgets('版本号后面跟着热更新的补丁号，没打过补丁就不显示', (tester) async {
+    for (final (number, shown) in [(null, ''), (3, ' · 补丁 3')]) {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [userProfileProvider.overrideWith((ref) => _Profile())],
+        child: _Themed(Scaffold(
+            body: ProfileScreen(
+                patches: PatchUpdateService(reader: _Patch(number))))),
+      ));
+      await settle(tester);
+      await tester.drag(find.byType(ListView), const Offset(0, -2000));
+      await settle(tester);
+      expect(
+          find.text(
+              '${AppConfig.appName} v${AppConfig.appVersion}$shown'),
+          findsOneWidget);
+    }
+    await close(tester);
+  });
 
   testWidgets('手机滚到底：删除账号和版本号都在底栏上方', (tester) async {
     DesktopLayout.debugOverride = false;
@@ -397,4 +420,16 @@ void main() {
     expect(zh.t('migration_import_scan_hint'), contains('1.9'));
     expect(zh.t('md_pair_qr_hint'), contains('设置 → ${zh.t('md_list_title')}'));
   });
+}
+
+class _Patch implements PatchReader {
+  _Patch(this.number);
+  final int? number;
+  @override
+  bool get isAvailable => true;
+  @override
+  Future<Patch?> readCurrentPatch() async =>
+      number == null ? null : Patch(number: number!);
+  @override
+  Future<Patch?> readNextPatch() => readCurrentPatch();
 }
