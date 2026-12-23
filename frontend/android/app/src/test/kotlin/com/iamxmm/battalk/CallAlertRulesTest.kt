@@ -2,6 +2,7 @@ package com.iamxmm.battalk
 
 import com.iamxmm.battalk.CallAlertRules.Call
 import com.iamxmm.battalk.CallAlertRules.End
+import com.iamxmm.battalk.CallAlertRules.PushAction
 import com.iamxmm.battalk.CallAlertRules.State
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,7 +27,7 @@ class CallAlertRulesTest {
     @Test
     fun parsesValidPush() {
         assertEquals(call(), parse())
-        assertEquals(now + 37_000, parse()!!.ringUntilMs)
+        assertEquals(now + 37_000, parse()!!.ringUntil)
         assertEquals(call(), parse("call_id" to id.uppercase()))
         assertNotNull(parse("ttl" to "1"))
         assertNotNull(parse("ttl" to "120"))
@@ -62,9 +63,9 @@ class CallAlertRulesTest {
         assertFalse(ring(call(other)))
         assertFalse(ring(call(other, State.ANSWERED)))
         for (state in listOf(State.DECLINED, State.CLOSED, State.DONE)) assertTrue(ring(call(other, state)))
-        // 上一通响完了，或者手机时钟被往回调过，都不能一直挡住新来电
-        assertTrue(ring(call(other).copy(expMs = now + 8_000)))
-        assertTrue(ring(call(other).copy(expMs = now + 900_000)))
+        // 上一通响完了或者期限不合理，都不能一直挡住新来电
+        assertTrue(ring(call(other).copy(expAt = now + 8_000)))
+        assertTrue(ring(call(other).copy(expAt = now + 900_000)))
     }
 
     @Test
@@ -127,5 +128,46 @@ class CallAlertRulesTest {
         assertNull(CallAlertRules.cleanName(" \n "))
         assertNull(CallAlertRules.cleanName(null))
         assertEquals(40, CallAlertRules.cleanName("😀".repeat(50))!!.let { it.codePointCount(0, it.length) })
+    }
+
+    @Test
+    fun pushRingsOnlyWhenReadyInBackgroundAndIdle() {
+        for (foreground in listOf(true, false)) for (inCall in listOf(true, false)) {
+            assertEquals(PushAction.IGNORE, CallAlertRules.onPush(false, foreground, inCall))
+        }
+        assertEquals(PushAction.RING, CallAlertRules.onPush(ready = true, foreground = false, inCall = false))
+        assertEquals(PushAction.NOTIFY_DART, CallAlertRules.onPush(ready = true, foreground = true, inCall = false))
+        assertEquals(PushAction.NOTIFY_DART, CallAlertRules.onPush(ready = true, foreground = false, inCall = true))
+    }
+
+    @Test
+    fun actionStaysPendingUntilAcked() {
+        for (state in listOf(State.ANSWERED, State.DECLINED)) {
+            val acted = call(state = state)
+            assertEquals(acted, CallAlertRules.pending(acted, now))
+            assertEquals(acted, CallAlertRules.pending(acted, now + 44_000))
+            assertNull(CallAlertRules.pending(acted, now + 45_000))
+            assertNull(CallAlertRules.afterAck(acted, other))
+            assertNull(CallAlertRules.pending(CallAlertRules.afterAck(acted, id), now))
+        }
+    }
+
+    @Test
+    fun ringingStaysPendingAndCannotBeAcked() {
+        assertEquals(call(), CallAlertRules.pending(call(), now))
+        assertNull(CallAlertRules.pending(call(), now + 37_000))
+        // 正在响时的回执不能把之后的接听吞掉
+        assertNull(CallAlertRules.afterAck(call(), id))
+        for (state in listOf(State.CLOSED, State.DONE)) assertNull(CallAlertRules.pending(call(state = state), now))
+    }
+
+    @Test
+    fun tellsEndedOnceUserCannotAct() {
+        assertTrue(CallAlertRules.shouldTellEnded(null, id))
+        assertTrue(CallAlertRules.shouldTellEnded(call(other, State.ANSWERED), id))
+        assertTrue(CallAlertRules.shouldTellEnded(call(), id))
+        for (state in listOf(State.ANSWERED, State.DECLINED)) {
+            assertFalse(CallAlertRules.shouldTellEnded(call(state = state), id))
+        }
     }
 }

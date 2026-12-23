@@ -51,6 +51,7 @@
         <!-- 来电界面单独一个任务，不进最近任务，也不会带出主界面 -->
         <activity
             android:name=".IncomingCallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"

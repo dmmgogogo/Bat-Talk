@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
@@ -73,6 +75,11 @@ class IncomingCallActivity : Activity() {
         val current = CallAlertManager.answerableCall(this, intent.getStringExtra(EXTRA_CALL_ID))
         call = current
         if (current == null) {
+            CallAlertManager.dropEnded(
+                this,
+                intent.getStringExtra(EXTRA_CALL_ID),
+                tell = allowAnswer && intent.getIntExtra(EXTRA_ANSWER, 0) == 1
+            )
             finishAndRemoveTask()
             return
         }
@@ -81,16 +88,16 @@ class IncomingCallActivity : Activity() {
         findViewById<TextView>(R.id.incoming_call_avatar).text =
             name.substring(0, name.offsetByCodePoints(0, 1))
         handler.removeCallbacksAndMessages(null)
-        closeAt(current.ringUntilMs)
+        closeAt(current.ringUntil)
         if (allowAnswer && intent.getIntExtra(EXTRA_ANSWER, 0) == 1) answer()
     }
 
     /** 通知由系统到点撤掉，不会通知应用，界面要自己关。正在解锁时宽限到来电到期。 */
-    private fun closeAt(atMs: Long) {
+    private fun closeAt(at: Long) {
         handler.postDelayed({
-            val expMs = call?.expMs ?: 0
-            if (unlocking && System.currentTimeMillis() < expMs) closeAt(expMs) else finishAndRemoveTask()
-        }, maxOf(0, atMs - System.currentTimeMillis()))
+            val expAt = call?.expAt ?: 0
+            if (unlocking && SystemClock.elapsedRealtime() < expAt) closeAt(expAt) else finishAndRemoveTask()
+        }, maxOf(0, at - SystemClock.elapsedRealtime()))
     }
 
     private fun answer() {
@@ -141,7 +148,11 @@ class IncomingCallActivity : Activity() {
         unlocking = false
         val callId = call?.callId
         // 主界面对外导出，意图可以伪造，所以不在意图里带「已接听」，由它去问 CallAlertManager
-        if (callId != null && CallAlertManager.answer(this, callId)) {
+        val answered = callId != null && CallAlertManager.answer(this, callId)
+        Log.i("CallAlert", "解锁后打开主界面 ${callId?.take(8)} $answered")
+        if (!answered) {
+            CallAlertManager.dropEnded(this, callId, tell = true)
+        } else {
             startActivity(
                 Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

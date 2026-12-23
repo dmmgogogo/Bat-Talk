@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -33,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var pushChannel: MethodChannel? = null
     private var pendingNotificationTap: Map<String, Any?>? = null
     private var incomingCallAlert: IncomingCallAlert? = null
+    private var ringingInApp = false
 
     private var callAlertChannel: MethodChannel? = null
     /** Dart 取过一次 takePending 才算开始监听，之前发的事件会丢，留给 takePending */
@@ -51,7 +53,17 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
+        CallAlertManager.appInForeground = true
+        CallAlertManager.silenceNextShow(false)
         maybeRequestNotificationPermission()
+    }
+
+    override fun onStop() {
+        CallAlertManager.appInForeground = false
+        if (ringingInApp && !getSystemService(PowerManager::class.java).isInteractive) {
+            CallAlertManager.silenceNextShow(true)
+        }
+        super.onStop()
     }
 
     override fun onResume() {
@@ -62,13 +74,11 @@ class MainActivity : FlutterActivity() {
         } else {
             registerReceiver(tokenRefreshReceiver, filter)
         }
-        CallAlertManager.appInForeground = true
         sendPendingCallAction()
     }
 
     override fun onPause() {
         super.onPause()
-        CallAlertManager.appInForeground = false
         try { unregisterReceiver(tokenRefreshReceiver) } catch (_: Exception) {}
     }
 
@@ -156,8 +166,12 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, RINGTONE_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "startAlert" -> result.success(alert.start())
+                    "startAlert" -> {
+                        ringingInApp = true
+                        result.success(alert.start())
+                    }
                     "stopAlert" -> {
+                        ringingInApp = false
                         alert.stop()
                         result.success(null)
                     }
@@ -196,10 +210,10 @@ class MainActivity : FlutterActivity() {
             "show" -> {
                 val from = CallAlertRules.validUserId(args?.get("fromUserId")?.toString())
                 val expMs = (args?.get("expMs") as? Number)?.toLong()
-                if (callId != null && from != null && expMs != null) {
-                    CallAlertManager.show(applicationContext, callId, from, expMs)
-                }
-                result.success(null)
+                result.success(
+                    callId != null && from != null && expMs != null &&
+                        CallAlertManager.show(applicationContext, callId, from, expMs)
+                )
             }
             "end" -> {
                 if (callId != null) {
@@ -211,6 +225,15 @@ class MainActivity : FlutterActivity() {
                 callEventsEnabled = true
                 result.success(takePendingCall())
             }
+            "ackPending" -> {
+                CallAlertRules.validCallId(call.arguments as? String ?: args?.get("callId") as? String)
+                    ?.let { CallAlertManager.markDelivered(applicationContext, it) }
+                result.success(null)
+            }
+            "setBusy" -> {
+                CallAlertManager.inCall = call.arguments == true
+                result.success(null)
+            }
             // iOS 专用
             "connected", "startOutgoing" -> result.success(null)
             "voipToken" -> result.success("")
@@ -218,7 +241,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** 正在响的每次都返回；用户点过的操作只返回一次，带 action。格式和 iOS 相同。 */
+    /**
+     * 正在响的不带 action；点过接听或挂断的带 action。到期前每次都返回，直到 Dart 用 ackPending 回执：
+     * 取走不代表收到，Dart 等通道有超时。
+     */
     private fun takePendingCall(): Map<String, Any?>? {
         val call = CallAlertManager.pending(applicationContext) ?: return null
         val action = when (call.state) {
@@ -226,12 +252,11 @@ class MainActivity : FlutterActivity() {
             State.DECLINED -> "decline"
             else -> return callArguments(call)
         }
-        CallAlertManager.markDelivered(applicationContext, call.callId)
         return callArguments(call) + ("action" to action)
     }
 
     private fun callArguments(call: Call): Map<String, Any?> =
-        mapOf("callId" to call.callId, "fromUserId" to call.fromUserId, "expMs" to call.expMs)
+        mapOf("callId" to call.callId, "fromUserId" to call.fromUserId, "expMs" to CallAlertManager.expMs(call))
 
     /** 从来电界面接听后回到这里。只认 CallAlertManager 的记录，不认意图：这个界面对外导出。 */
     private fun sendPendingCallAction() {
@@ -257,6 +282,8 @@ class MainActivity : FlutterActivity() {
     /** 界面销毁后 Flutter 不会再来停，进程却可能还在 */
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         incomingCallAlert?.stop()
+        ringingInApp = false
+        CallAlertManager.inCall = false
         callEventsEnabled = false
         callAlertChannel = null
         if (CallAlertManager.onEvent === callEventListener) CallAlertManager.onEvent = null

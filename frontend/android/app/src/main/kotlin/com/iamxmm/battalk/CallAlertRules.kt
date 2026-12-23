@@ -21,26 +21,53 @@ internal object CallAlertRules {
         DONE
     }
 
-    /** 最近一通来电。[delivered] 表示用户点的操作已经交给 Dart。 */
+    enum class PushAction { IGNORE, NOTIFY_DART, RING }
+
+    /**
+     * 最近一通来电。[expAt] 是到期时刻，用开机后经过的毫秒数，不受改系统时间影响，
+     * 本文件里的 now 都是同一个时钟。[delivered] 表示 Dart 已经收到用户点的操作。
+     */
     data class Call(
         val callId: String,
         val fromUserId: Long,
-        val expMs: Long,
+        val expAt: Long,
         val state: State = State.RINGING,
         val delivered: Boolean = false
     ) {
-        val ringUntilMs get() = expMs - ANSWER_RESERVE_MS
+        val ringUntil get() = expAt - ANSWER_RESERVE_MS
 
-        /** 剩余时间超过上限说明手机时钟被往回调过，按过期处理 */
-        fun alive(now: Long) = expMs - now in 1..MAX_TTL_SECONDS * 1000
+        /** 剩余时间超过上限的不合理，按过期处理 */
+        fun alive(now: Long) = expAt - now in 1..MAX_TTL_SECONDS * 1000
 
-        fun ringing(now: Long) = state == State.RINGING && alive(now) && now < ringUntilMs
+        fun ringing(now: Long) = state == State.RINGING && alive(now) && now < ringUntil
 
         fun occupied(now: Long) = ringing(now) || (state == State.ANSWERED && alive(now))
 
         /** 点了接听后可能在输锁屏密码，响铃时段过了也算数，直到到期 */
         fun answerable(now: Long) = state == State.RINGING && alive(now)
     }
+
+    /** 界面在前台或正在通话时只告诉 Dart，由它在应用内响铃或回忙线 */
+    fun onPush(ready: Boolean, foreground: Boolean, inCall: Boolean): PushAction = when {
+        !ready -> PushAction.IGNORE
+        foreground || inCall -> PushAction.NOTIFY_DART
+        else -> PushAction.RING
+    }
+
+    /** Dart 还要知道的来电：正在响的，或者点过接听、挂断而 Dart 还没回执的。取走不算收到。 */
+    fun pending(current: Call?, now: Long): Call? = current?.takeIf {
+        it.ringing(now) ||
+            (!it.delivered && it.alive(now) && (it.state == State.ANSWERED || it.state == State.DECLINED))
+    }
+
+    /** Dart 回执后的状态。对不上号，或者用户还没点过操作时返回 null。 */
+    fun afterAck(current: Call?, callId: String): Call? = current
+        ?.takeIf { it.callId == callId && it.state != State.RINGING }
+        ?.copy(delivered = true)
+
+    /** 点了接听或挂断却不能再操作时，要不要提示「通话已结束」。连点两下的第二下不提示。 */
+    fun shouldTellEnded(current: Call?, callId: String?): Boolean =
+        current?.callId != callId || (current?.state != State.ANSWERED && current?.state != State.DECLINED)
 
     data class End(val callId: String, val reason: String?)
 
