@@ -27,6 +27,11 @@ class DraftPreview extends StatelessWidget {
   /// 群里最后一条是谁发的，单独占第一行。有草稿时不显示。
   final String? sender;
 
+  /// 中英文混排、带 emoji 时后备字体会把行撑高，行高固定才不会超出会话行。
+  StrutStyle? get _strut => style == null
+      ? null
+      : StrutStyle.fromTextStyle(style!, forceStrutHeight: true);
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([ChatDrafts.changes, DesktopNav.current]),
@@ -41,6 +46,7 @@ class DraftPreview extends StatelessWidget {
             final content = Text(preview,
                 maxLines: sender == null ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
+                strutStyle: _strut,
                 style: style);
             if (sender == null) return content;
             return Column(
@@ -49,6 +55,7 @@ class DraftPreview extends StatelessWidget {
                 Text(sender,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    strutStyle: _strut,
                     style: style?.copyWith(
                         color: desktopRowForeground(context) ??
                             Theme.of(context).colorScheme.onSurface)),
@@ -65,6 +72,7 @@ class DraftPreview extends StatelessWidget {
             ]),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
+            strutStyle: _strut,
             style: style,
           );
         },
