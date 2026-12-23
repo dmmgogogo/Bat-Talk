@@ -482,6 +482,8 @@ class AppText {
     'login_password_hint': '8-64 characters, not all digits',
     'login_password_confirm_label': 'Confirm Password',
     'login_password_required': 'Please enter your password',
+    'login_password_empty':
+        'Please enter your password. If you never set one, contact the administrator.',
     'login_password_mismatch': 'The two passwords do not match',
     'login_password_too_short': 'Password must be at least 8 characters',
     'login_password_too_long': 'Password must be at most 64 characters',
@@ -1446,6 +1448,8 @@ class AppText {
     'login_password_hint': '8〜64文字、数字のみは不可',
     'login_password_confirm_label': 'パスワード（確認）',
     'login_password_required': 'パスワードを入力してください',
+    'login_password_empty':
+        'パスワードを入力してください。設定したことがない場合は管理者にご連絡ください',
     'login_password_mismatch': 'パスワードが一致しません',
     'login_password_too_short': 'パスワードは8文字以上にしてください',
     'login_password_too_long': 'パスワードは64文字以内にしてください',
@@ -2380,6 +2384,8 @@ class AppText {
     'login_password_hint': '8-64 位，不能是纯数字',
     'login_password_confirm_label': '确认密码',
     'login_password_required': '请输入密码',
+    'login_password_empty':
+        '请输入密码。以前没有设置过密码的，请联系管理员',
     'login_password_mismatch': '两次输入的密码不一致',
     'login_password_too_short': '密码长度不能少于 8 位',
     'login_password_too_long': '密码长度不能超过 64 位',

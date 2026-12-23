@@ -115,6 +115,7 @@ void main() {
     await Hive.openBox('chat_local_state');
     await Hive.openBox(AppConfig.userBox);
     await Hive.openBox(AppConfig.keysBox);
+    await Hive.openBox(AppConfig.sessionsBox);
     server = FakeSyncServer();
     notifier = _FakeConversationsNotifier([
       _conversation(id: 1, name: 'Alice', unread: 3),

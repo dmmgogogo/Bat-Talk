@@ -170,9 +170,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
 
     final password = _passwordController.text;
-    // 登录也必须填。没有密码的老账号随便填什么后端都会放行，登录后去强制设置密码页
+    // 登录也必须填。没设过密码的老用户不知道填什么，这时就告诉他找谁；不查账号，谁看到的都一样
     if (password.isEmpty) {
-      setState(() => _errorMessage = _text.t('login_password_required'));
+      setState(() => _errorMessage = _text.t(
+          _isRegister ? 'login_password_required' : 'login_password_empty'));
       return;
     }
 

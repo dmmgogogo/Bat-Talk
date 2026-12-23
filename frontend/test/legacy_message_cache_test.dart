@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';
+import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/legacy_message_cache.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
@@ -24,6 +25,7 @@ void main() {
     Hive.init(dir.path);
     await Hive.openBox(AppConfig.settingsBox);
     await Hive.openBox(AppConfig.keysBox);
+    await Hive.openBox(AppConfig.sessionsBox);
     jia = await Person.create();
     yi = await Person.create();
     friend = await Person.create();
@@ -48,7 +50,7 @@ void main() {
         sentAt: 1000 + id,
         decryptedContent: '明文$id',
       ).toJson();
-  Map<String, dynamic> group(int id, int sender) => GroupMessage(
+  Map<String, dynamic> groupMsg(int id, int sender) => GroupMessage(
         id: id,
         groupId: 0,
         fromUserId: sender,
@@ -82,9 +84,9 @@ void main() {
     await old('chat_msg_2', [
       chat(3, _friend, await friend.sealTo(jia.key, 'hi')),
     ]);
-    await old('group_msg_3', [group(1, _jia), group(2, _friend)]);
+    await old('group_msg_3', [groupMsg(1, _jia), groupMsg(2, _friend)]);
     // 甲只收不发的群：靠本机有群密钥
-    await old('group_msg_4', [group(3, _friend)]);
+    await old('group_msg_4', [groupMsg(3, _friend)]);
     await Hive.box(AppConfig.keysBox)
         .put('${prefixOf(_jia)}group_key_4', '{}');
     const all = [
@@ -158,6 +160,94 @@ void main() {
     await LegacyMessageCache.claim(_yi);
     expect(unclaimed(), isEmpty);
     expect((await cacheOf(_yi).getChatMessages(1)).single['message_id'], 9);
+  });
+
+  group('1.9.0 的会话置顶、归档、仅为我删除', () {
+    Future<Box> state() => Hive.openBox(ChatLocalState.boxName);
+    ChatLocalState stateOf(int userId) =>
+        ChatLocalState(account: prefixOf(userId));
+
+    test('换过账号：先登录的乙只拿到能确证是自己的，其余留着，甲登录后认领回来', () async {
+      await old('chat_msg_1', [chat(1, _jia, 'x')]);
+      await old('chat_msg_2',
+          [chat(2, _friend, await friend.sealTo(yi.key, 'hi'))]);
+      final box = await state();
+      await box.putAll({
+        'pinned_conversations': [1, 2, 3], // 3 没有缓存，看不出是谁的
+        'archived_conversations': [1],
+        'hidden_msgs_conv_1': ['a'],
+        'hidden_msgs_conv_2': ['b'],
+        'hidden_msgs_contact_900': ['c'],
+        'pinned_msg_conv_1': {'text': '明文'},
+        '${prefixOf(_yi)}pinned_conversations': [8],
+      });
+      await LegacyMessageCache.claim(_yi);
+      await Future.wait([stateOf(_yi).open(), stateOf(_yi).open()]);
+      expect(box.toMap(), {
+        'pinned_conversations': [1, 3],
+        'archived_conversations': [1],
+        'hidden_msgs_conv_1': ['a'],
+        'hidden_msgs_contact_900': ['c'],
+        '${prefixOf(_yi)}pinned_conversations': [2, 8],
+        '${prefixOf(_yi)}hidden_msgs_conv_2': ['b'],
+      });
+
+      await LegacyMessageCache.claim(_jia);
+      await stateOf(_jia).open();
+      expect(box.toMap(), {
+        'pinned_conversations': [3],
+        'hidden_msgs_contact_900': ['c'],
+        '${prefixOf(_yi)}pinned_conversations': [2, 8],
+        '${prefixOf(_yi)}hidden_msgs_conv_2': ['b'],
+        '${prefixOf(_jia)}pinned_conversations': [1],
+        '${prefixOf(_jia)}archived_conversations': [1],
+        '${prefixOf(_jia)}hidden_msgs_conv_1': ['a'],
+      });
+    });
+
+    test('甲乙互相聊的会话，两边 id 相同，看不出是谁置顶的：谁登录都不归', () async {
+      // 对方发过的，和只有自己发、靠密文外层看出对方的
+      await cacheOf(_yi).saveChatMessages(1, [chat(1, _jia, 'x')]);
+      await cacheOf(_yi).saveChatMessages(
+          2, [chat(2, _yi, await yi.sealTo(jia.key, 'hi'))]);
+      final box = await state();
+      await box.put('pinned_conversations', [1, 2]);
+      await stateOf(_yi).open();
+      await stateOf(_jia).open();
+      expect(box.toMap(), {
+        'pinned_conversations': [1, 2]
+      });
+    });
+
+    test('只登录过一个账号：不看缓存，全归它', () async {
+      await Hive.box(AppConfig.keysBox).delete('${prefixOf(_jia)}local_keypair');
+      final box = await state();
+      await box.putAll({
+        'pinned_conversations': [1],
+        'archived_conversations': [2],
+        'hidden_msgs_contact_900': ['c'],
+      });
+      await stateOf(_yi).open();
+      expect(box.toMap(), {
+        '${prefixOf(_yi)}pinned_conversations': [1],
+        '${prefixOf(_yi)}archived_conversations': [2],
+        '${prefixOf(_yi)}hidden_msgs_contact_900': ['c'],
+      });
+    });
+
+    test('读不到密钥时不认领，之后还能再认', () async {
+      final box = await state();
+      await box.put('pinned_conversations', [1]);
+      await Hive.box(AppConfig.keysBox).close();
+      await stateOf(_yi).open();
+      expect(box.toMap(), {
+        'pinned_conversations': [1]
+      });
+      final keys = await Hive.openBox(AppConfig.keysBox);
+      await keys.delete('${prefixOf(_jia)}local_keypair');
+      await stateOf(_yi).open();
+      expect(box.keys, ['${prefixOf(_yi)}pinned_conversations']);
+    });
   });
 
   test('还没打开 settings 时不抛', () async {
