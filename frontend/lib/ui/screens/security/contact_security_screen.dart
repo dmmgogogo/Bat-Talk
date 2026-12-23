@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import '../../../providers/contact_key_provider.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../services/contact_key_service.dart';
@@ -10,14 +9,14 @@ import '../../../services/e2ee/identity_key_record.dart';
 import '../../../services/e2ee/safety_number.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
-import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_chat_metrics.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
-import '../../widgets/sonar/sonar_support.dart';
 import 'safety_scan_screen.dart';
+import 'safety_widgets.dart';
 
 String _computeDigits((SafetyParty, SafetyParty) parties) =>
     computeSafetyNumber(parties.$1, parties.$2);
@@ -269,166 +268,142 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
   Widget build(BuildContext context) {
     ref.listen(contactKeyStateProvider(widget.contactId),
         (_, __) => _show());
-    final theme = Theme.of(context);
     final text = AppText(ref.watch(appLanguageProvider));
     final shown = _shown;
+    // 还没算出来、只读、查看期间密钥变了：都不显示状态
+    final hidden = shown == null || _signal.identityReadOnly || _stale;
 
     return Scaffold(
       backgroundColor: SettingsColors.background(context),
       appBar: SettingsAppBar(title: text.t('safety_title')),
-      body: shown == null
-          ? const Center(child: CircularProgressIndicator())
-          : SettingsPanel(
-              children: _signal.identityReadOnly
-                  ? _buildNotice(text, 'safety_read_only')
-                  : _stale
-                      ? _buildNotice(text, 'safety_changed_again',
-                          action: SettingsPrimaryButton(
-                            label: text.t('safety_recheck'),
-                            onPressed: _recheck,
-                          ))
-                      : _buildContent(theme, text, shown),
+      body: LayoutBuilder(builder: (context, constraints) {
+        final wide = constraints.maxWidth >= kSafetyWide;
+        final compare = !hidden && _canCompare(shown);
+        return SafetyPage(
+          split: wide && (compare || (!hidden && shown.localDigits != null)),
+          children: [
+            SafetyHeader(
+              contactId: widget.contactId,
+              contactName: widget.contactName,
+              status: hidden ? null : shown.state.status,
+              warning: hidden && shown != null,
+              text: text,
             ),
+            if (shown == null)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 48),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_signal.identityReadOnly)
+              _warning([text.t('safety_read_only')])
+            else if (_stale) ...[
+              _warning([text.t('safety_changed_again')]),
+              const SizedBox(height: 16),
+              SettingsPrimaryButton(
+                label: text.t('safety_recheck'),
+                onPressed: _recheck,
+              ),
+            ] else
+              ..._buildContent(text, shown,
+                  wide: wide, large: constraints.maxHeight >= 680),
+          ],
+        );
+      }),
     );
   }
 
-  /// 不能显示安全码时的整页说明。
-  List<Widget> _buildNotice(AppText text, String body, {Widget? action}) => [
-        SettingsHero(
-          icon: Icons.gpp_maybe_rounded,
-          color: SettingsIconColors.danger,
-          title: widget.contactName,
-        ),
-        SettingsTextCard(text.t(body)),
-        if (action != null) ...[const SizedBox(height: 22), action],
-      ];
+  /// 有安全码、又没有待处理的变更，才显示二维码和标记按钮。
+  bool _canCompare(_Shown shown) =>
+      shown.digits != null &&
+      (shown.state.status == ContactKeyStatus.unverified ||
+          shown.state.status == ContactKeyStatus.verified);
 
-  List<Widget> _buildContent(ThemeData theme, AppText text, _Shown shown) {
+  List<Widget> _buildContent(AppText text, _Shown shown,
+      {required bool wide, required bool large}) {
     final status = shown.state.status;
-    final colors = theme.colorScheme;
-    // 图标和颜色只看记录的状态
-    final (icon, color, statusColor, body) = switch (status) {
-      ContactKeyStatus.verified => (
-          Icons.verified_user_rounded,
-          SettingsIconColors.green,
-          colors.primary,
-          'safety_verified_body'
-        ),
-      ContactKeyStatus.changed => (
-          Icons.gpp_maybe_rounded,
-          SettingsIconColors.danger,
-          colors.error,
-          shown.state.conflictsWithOtherDevice
-              ? 'md_record_conflict'
-              : 'safety_changed_body'
-        ),
-      ContactKeyStatus.unreadable => (
-          Icons.gpp_bad_rounded,
-          SettingsIconColors.danger,
-          colors.error,
-          'safety_unreadable_body'
-        ),
-      ContactKeyStatus.unverified => (
-          Icons.shield_rounded,
-          SettingsIconColors.grey,
-          colors.onSurfaceVariant,
-          'safety_unverified_body'
-        ),
-      ContactKeyStatus.unknown => (
-          Icons.shield_rounded,
-          SettingsIconColors.grey,
-          colors.onSurfaceVariant,
-          'safety_unknown_body'
-        ),
-    };
-    final hint =
-        TextStyle(
-            fontSize: DesktopLayout.enabled ? TgMac.text : 15,
-            height: 1.5,
-            color: colors.onSurface);
+    final colors = Theme.of(context).colorScheme;
     final key = shown.key;
     final digits = shown.digits;
+    const gap = SizedBox(height: 12);
+
+    // 正在向服务器核对或保存。位置一直留着，转圈出现和消失时页面不跳
+    final progress = SizedBox(
+      height: DesktopLayout.enabled ? 22 : 30,
+      child: _busy
+          ? const Center(
+              child: SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          : null,
+    );
 
     return [
-      SettingsHero(
-        icon: icon,
-        color: color,
-        title: widget.contactName,
-        subtitle: contactKeyStatusText(status, text),
-        subtitleColor: statusColor,
-      ),
-      SettingsCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(text.t(body).replaceAll('{name}', widget.contactName),
-                style: hint),
-            if ((status == ContactKeyStatus.unverified ||
-                    status == ContactKeyStatus.verified) &&
-                shown.state.record!.changeSeen) ...[
-              const SizedBox(height: 10),
-              Text(text.t('safety_change_seen'),
-                  style: hint.copyWith(color: colors.error)),
-              // 未验证的要核对安全码才能清除
-              if (status == ContactKeyStatus.verified && key != null)
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: TextButton(
-                    onPressed: _busy ? null : () => _dismissChangeSeen(key),
-                    child: Text(text.t('safety_change_dismiss')),
-                  ),
-                ),
-            ],
-            if (shown.localKey != null) ...[
-              const SizedBox(height: 10),
-              Text(_named('md_record_conflict_choose'), style: hint),
-            ],
-            if (_offline && key != null) ...[
-              const SizedBox(height: 10),
-              Text(text.t('safety_offline'),
-                  style: hint.copyWith(color: colors.onSurfaceVariant)),
-            ],
-          ],
+      if ((status == ContactKeyStatus.unverified ||
+              status == ContactKeyStatus.verified) &&
+          shown.state.record!.changeSeen) ...[
+        SafetyNotice(
+          icon: Icons.warning_rounded,
+          // 已经换回来了，比正在变更的红色轻一级
+          color: TgChatColors.of(context).glassWarning,
+          paragraphs: [text.t('safety_change_seen')],
+          // 未验证的要核对安全码才能清除
+          action: status == ContactKeyStatus.verified && key != null
+              ? TextButton(
+                  onPressed: _busy ? null : () => _dismissChangeSeen(key),
+                  child: Text(text.t('safety_change_dismiss')),
+                )
+              : null,
         ),
-      ),
-      const SizedBox(height: 22),
-      if (digits != null) ...[
-        if (shown.localKey != null) _cardLabel(text.t('md_record_other_key')),
-        SettingsCard(child: _SafetyDigits(digits)),
-        const SizedBox(height: 14),
+        gap,
       ],
-      if (_busy)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 14),
-          child: Center(
-            child: SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ),
+      if (_offline && key != null) ...[
+        SafetyNotice(
+          icon: Icons.cloud_off_rounded,
+          color: colors.onSurfaceVariant,
+          paragraphs: [text.t('safety_offline')],
         ),
+        gap,
+      ],
       ...switch (status) {
         ContactKeyStatus.changed => [
+            _warning([
+              _named(shown.state.conflictsWithOtherDevice
+                  ? 'md_record_conflict'
+                  : 'safety_changed_body'),
+              if (shown.localKey != null) _named('md_record_conflict_choose'),
+            ]),
+            progress,
             if (digits != null)
-              SettingsPrimaryButton(
-                label: text.t(shown.localKey != null
-                    ? 'md_record_use_other'
-                    : 'safety_confirm_change'),
-                onPressed: _busy ? null : () => _confirmChange(key!),
-              ),
-            if (shown.localDigits != null) ...[
-              const SizedBox(height: 28),
-              _cardLabel(text.t('md_record_local_key')),
-              SettingsCard(child: _SafetyDigits(shown.localDigits!)),
-              const SizedBox(height: 14),
-              SettingsPrimaryButton(
-                label: text.t('md_record_keep_local'),
-                onPressed:
-                    _busy ? null : () => _keepLocal(shown.localKey!, key!),
-              ),
-            ],
+              _choices(wide, [
+                _choice(
+                  label: shown.localKey != null
+                      ? text.t('md_record_other_key')
+                      : null,
+                  digits: digits,
+                  button: text.t(shown.localKey != null
+                      ? 'md_record_use_other'
+                      : 'safety_confirm_change'),
+                  onPressed: _busy ? null : () => _confirmChange(key!),
+                ),
+                if (shown.localDigits != null)
+                  _choice(
+                    label: text.t('md_record_local_key'),
+                    digits: shown.localDigits!,
+                    button: text.t('md_record_keep_local'),
+                    onPressed:
+                        _busy ? null : () => _keepLocal(shown.localKey!, key!),
+                  ),
+              ]),
           ],
         ContactKeyStatus.unreadable => [
+            SafetyNotice(
+              icon: Icons.gpp_bad_rounded,
+              color: colors.error,
+              paragraphs: [_named('safety_unreadable_body')],
+            ),
+            progress,
             SettingsPrimaryButton(
               label: text.t('safety_rebuild'),
               onPressed: _busy
@@ -439,105 +414,122 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
             ),
           ],
         ContactKeyStatus.unknown => [
+            SettingsTextCard(text.t('safety_unknown_body')),
+            progress,
             SettingsSecondaryButton(
               label: text.t('retry'),
               onPressed: _busy ? null : _refresh,
             ),
           ],
         ContactKeyStatus.verified || ContactKeyStatus.unverified => [
-            if (digits != null) ...[
-              if (status == ContactKeyStatus.unverified) ...[
-                SettingsPrimaryButton(
-                  label: text.t('safety_mark_verified'),
-                  onPressed: _busy ? null : () => _markVerified(key!),
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (DesktopCaps.scan)
-                SettingsSecondaryButton(
-                  icon: Icons.qr_code_scanner_rounded,
-                  label: text.t('safety_scan'),
-                  onPressed: _busy ? null : () => _scan(shown),
-                ),
-              const SizedBox(height: 22),
-              // 二维码固定白底黑码，任何皮肤下都能被扫
-              Center(
-                child: Container(
-                  width: 220,
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: QrImageView(
-                    data: encodeSafetyQr(shown.me!, shown.contact!),
-                    backgroundColor: Colors.white,
-                    padding: EdgeInsets.zero,
-                  ),
-                ),
+            if (!_canCompare(shown)) ...[
+              SafetyCard(child: _intro(text, status)),
+              progress,
+            ] else ...[
+              SafetyCompareCard(
+                intro: _intro(text, status),
+                qrData: encodeSafetyQr(shown.me!, shown.contact!),
+                qrLabel: _named('safety_qr_label'),
+                qrHint: text.t('safety_qr_hint'),
+                digits: digits!,
+                wide: wide,
+                large: large && wide,
               ),
-              const SizedBox(height: 10),
-              Text(
-                text
-                    .t('safety_qr_hint')
-                    .replaceAll('{name}', widget.contactName),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 13,
-                    height: 1.35,
-                    color: colors.onSurfaceVariant),
-              ),
+              progress,
+              SafetyButtons(wide: wide, children: [
+                if (DesktopCaps.scan)
+                  if (status == ContactKeyStatus.unverified)
+                    SettingsPrimaryButton(
+                      label: text.t('safety_scan'),
+                      onPressed: _busy ? null : () => _scan(shown),
+                    )
+                  else
+                    SettingsSecondaryButton(
+                      icon: Icons.qr_code_scanner_rounded,
+                      label: text.t('safety_scan'),
+                      onPressed: _busy ? null : () => _scan(shown),
+                    ),
+                if (status == ContactKeyStatus.unverified)
+                  if (DesktopCaps.scan)
+                    SettingsSecondaryButton(
+                      label: text.t('safety_digits_match'),
+                      onPressed: _busy ? null : () => _markVerified(key!),
+                    )
+                  else
+                    SettingsPrimaryButton(
+                      label: text.t('safety_digits_match'),
+                      onPressed: _busy ? null : () => _markVerified(key!),
+                    ),
+              ]),
             ],
           ],
       },
     ];
   }
 
-  /// 卡片上方的小标题，与 [SettingsGroup] 的一致。
-  Widget _cardLabel(String label) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      );
-}
-
-/// 60 位数字，每 5 位一组，3 列 4 行，方便逐组对照。
-class _SafetyDigits extends StatelessWidget {
-  final String digits;
-
-  const _SafetyDigits(this.digits);
-
-  @override
-  Widget build(BuildContext context) {
-    final groups = formatSafetyNumber(digits).split(' ');
-    final style = Theme.of(context).textTheme.titleLarge?.copyWith(
-      // 要逐组念给对方对照，比正文大
-      fontSize: DesktopLayout.enabled ? 18 : null,
-      fontWeight: DesktopLayout.enabled ? FontWeight.w400 : null,
-      fontFamily: isSonarSkin(context) ? kSonarMono : null,
-      letterSpacing: 1.5,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    return Column(
-      children: [
-        for (var row = 0; row < groups.length; row += 3)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                for (final group in groups.skip(row).take(3))
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(group, style: style),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
+  /// 没验证过的告诉怎么核对，验证过的只说明已经验证。
+  Widget _intro(AppText text, ContactKeyStatus status) {
+    if (status != ContactKeyStatus.verified) return SafetySteps(text);
+    return Text(_named('safety_verified_body'),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+            fontSize: DesktopLayout.enabled ? TgMac.text : 15,
+            height: 1.45,
+            color: Theme.of(context).colorScheme.onSurface));
   }
+
+  Widget _warning(List<String> paragraphs) => SafetyNotice(
+        icon: Icons.warning_rounded,
+        color: Theme.of(context).colorScheme.error,
+        paragraphs: paragraphs,
+      );
+
+  /// 变更时要核对的安全码。与另一台设备冲突时有两组，宽窗口左右并排。
+  Widget _choices(bool wide, List<Widget> choices) =>
+      wide && choices.length > 1
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (i, choice) in choices.indexed) ...[
+                  if (i > 0) const SizedBox(width: 12),
+                  Expanded(child: choice),
+                ],
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, choice) in choices.indexed) ...[
+                  if (i > 0) const SizedBox(height: 16),
+                  choice,
+                ],
+              ],
+            );
+
+  Widget _choice({
+    required String? label,
+    required String digits,
+    required String button,
+    required VoidCallback? onPressed,
+  }) =>
+      SafetyCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (label != null) ...[
+              Text(label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: DesktopLayout.enabled ? TgMac.text : 15,
+                      height: 1.4,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurface)),
+              const SizedBox(height: 10),
+            ],
+            SafetyDigits(digits),
+            const SizedBox(height: 14),
+            SettingsPrimaryButton(label: button, onPressed: onPressed),
+          ],
+        ),
+      );
 }

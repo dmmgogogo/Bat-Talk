@@ -696,8 +696,12 @@ class AppText {
     'safety_title': 'Safety number',
     'safety_unknown_body':
         'There is no key on record for this contact yet. Check your connection and try again.',
-    'safety_unverified_body':
-        "Compare these 60 digits with the ones on {name}'s phone, in person or over a channel you trust. If they all match, nobody has replaced the keys.",
+    'safety_step_open':
+        'Do the whole check in person or over a channel you trust, with this page open on both sides',
+    'safety_step_compare':
+        'Scan the code on their screen, or compare the 60 digits with those on their screen',
+    'safety_step_result':
+        'If everything matches, nobody has replaced the keys. Don\'t send the digits in this app\'s chats to compare them.',
     'safety_verified_body': "You have verified {name}'s key.",
     'safety_read_only':
         "The key on this phone is not your account's current key, so the safety number is not shown and contacts can't be verified here.",
@@ -712,13 +716,15 @@ class AppText {
     'safety_change_dismiss': 'Got it',
     'safety_offline':
         "Couldn't reach the server. Showing the key saved on this phone.",
-    'safety_qr_hint': 'Or let {name} scan this code from your screen',
-    'safety_scan': 'Scan the code on their screen',
+    'safety_qr_hint': 'Or let them scan this code',
+    'safety_qr_label': 'Safety number QR code for you and {name}',
+    'safety_scan': 'Scan their code',
     'safety_scan_hint':
         'Point the camera at the safety number code on their phone. Only scan it directly from their screen.',
     'safety_scan_no_camera':
         'The camera is unavailable. Go back and compare the 60 digits instead.',
     'safety_mark_verified': 'Mark as verified',
+    'safety_digits_match': 'Digits match, mark as verified',
     'safety_mark_confirm': 'Have you compared all 60 digits and found them identical?',
     'safety_mark_done': 'Marked as verified',
     'safety_scan_match': 'The codes match. Verified.',
@@ -1713,8 +1719,12 @@ class AppText {
     'contact_key_unreadable_error': '相手の鍵を使用できません。安全コード画面で確認してください',
     'safety_title': '安全コード',
     'safety_unknown_body': 'この連絡先の鍵はまだ記録されていません。接続を確認してもう一度お試しください。',
-    'safety_unverified_body':
-        '対面または信頼できる方法で、この60桁を{name}さんの端末の表示と照合してください。すべて一致すれば、鍵は差し替えられていません。',
+    'safety_step_open':
+        '照合は最後まで対面または信頼できる方法で行い、相手と同時にこの画面を開きます',
+    'safety_step_compare':
+        '相手の画面のコードを読み取るか、相手の画面の60桁と1組ずつ照合します',
+    'safety_step_result':
+        'すべて一致すれば、鍵は差し替えられていません。数字をこのアプリのチャットで送って照合しないでください。',
     'safety_verified_body': '{name}さんの鍵は検証済みです。',
     'safety_read_only': 'この端末の鍵はアカウントの現在の鍵ではないため、安全コードを表示できず、連絡先の検証もできません。',
     'safety_recheck': 'もう一度照合',
@@ -1726,11 +1736,13 @@ class AppText {
     'safety_change_seen': 'この鍵は一度変更され、その後元に戻りました。もう一度照合することをおすすめします。',
     'safety_change_dismiss': '了解',
     'safety_offline': 'サーバーに接続できません。この端末に記録された鍵を表示しています。',
-    'safety_qr_hint': 'または{name}さんにこのコードをカメラで読み取ってもらってください',
-    'safety_scan': '相手の画面のコードを読み取る',
+    'safety_qr_hint': '相手に読み取ってもらう場合',
+    'safety_qr_label': 'あなたと{name}さんの安全コードのQRコード',
+    'safety_scan': '相手のコードを読み取る',
     'safety_scan_hint': '相手の端末に表示された安全コードにカメラを向けてください。必ず相手の画面を直接読み取ってください。',
     'safety_scan_no_camera': 'カメラを使用できません。戻って60桁の数字を照合してください。',
     'safety_mark_verified': '検証済みにする',
+    'safety_digits_match': '数字が一致、検証済みにする',
     'safety_mark_confirm': '60桁すべてを照合し、完全に一致しましたか？',
     'safety_mark_done': '検証済みにしました',
     'safety_scan_match': 'コードが一致しました。検証済みです',
@@ -2700,7 +2712,12 @@ class AppText {
     'contact_key_unreadable_error': '对方的密钥无法使用，请到安全码页面处理',
     'safety_title': '安全码',
     'safety_unknown_body': '还没有这个联系人的密钥记录，请检查网络后重试。',
-    'safety_unverified_body': '当面或通过可信的渠道，把这 60 位数字和 {name} 手机上显示的逐一核对。完全一致就说明密钥没有被替换。',
+    'safety_step_open':
+        '全程当面或经可信渠道核对，和对方同时打开此页',
+    'safety_step_compare':
+        '扫描对方屏幕上的二维码，或和对方屏幕上的 60 位数字逐组比对',
+    'safety_step_result':
+        '完全一致，就说明密钥没有被替换。不要把数字发到本应用的聊天里比对。',
     'safety_verified_body': '你已验证过 {name} 的密钥。',
     'safety_read_only': '本机的密钥不是你账号当前使用的密钥，所以不显示安全码，也不能在这里验证联系人。',
     'safety_recheck': '重新核对',
@@ -2711,11 +2728,13 @@ class AppText {
     'safety_change_seen': '这个密钥曾出现过变更，后来又换了回来，建议重新核对。',
     'safety_change_dismiss': '知道了',
     'safety_offline': '连不上服务器，显示的是本机记录的密钥。',
-    'safety_qr_hint': '也可以让 {name} 用相机扫这个二维码',
-    'safety_scan': '扫描对方屏幕上的二维码',
+    'safety_qr_hint': '也可以让对方扫这个二维码',
+    'safety_qr_label': '你和 {name} 的安全码二维码',
+    'safety_scan': '扫描对方的二维码',
     'safety_scan_hint': '用相机对准对方手机上的安全码二维码。只扫对方当面出示的屏幕。',
     'safety_scan_no_camera': '无法使用相机，请返回并人工核对 60 位数字。',
     'safety_mark_verified': '标记为已验证',
+    'safety_digits_match': '数字一致，标记为已验证',
     'safety_mark_confirm': '你已经逐一核对全部 60 位数字，并且完全一致吗？',
     'safety_mark_done': '已标记为已验证',
     'safety_scan_match': '二维码一致，已验证',

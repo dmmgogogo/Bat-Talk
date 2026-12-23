@@ -10,7 +10,9 @@ import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/auth_provider.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
+import 'package:bat_talk/models/user_profile.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/providers/user_provider.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/safety_number.dart';
 import 'package:bat_talk/services/friend_service.dart';
@@ -30,6 +32,7 @@ import 'package:bat_talk/ui/screens/chat/widgets/chat_header.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
+import 'package:bat_talk/ui/screens/security/safety_widgets.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/empty_state.dart';
@@ -41,6 +44,7 @@ import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -143,6 +147,19 @@ class _Sink implements WebSocketSink {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+class _Me extends UserProfileNotifier {
+  _Me() {
+    state = AsyncValue.data(UserProfile(
+        userId: 1,
+        username: 'chenyu',
+        nickname: '陈雨',
+        avatarUrl: '',
+        phoneNumber: '',
+        createdAt: 0,
+        lastLoginAt: 0));
+  }
+}
+
 void main() {
   const bobId = 900, convId = 55;
   final signal = SignalProtocolService();
@@ -190,9 +207,12 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester, Widget screen,
-      {ThemeData? theme, List<Override> overrides = const []}) async {
+      {ThemeData? theme,
+      List<Override> overrides = const [],
+      Size size = const Size(400, 1400),
+      bool settled = true}) async {
     mockPlugins();
-    tester.view.physicalSize = const Size(400, 1400);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -200,12 +220,18 @@ void main() {
       overrides: [
         userIdProvider.overrideWithValue(uid),
         friendServiceProvider.overrideWithValue(_NoFriends()),
+        userProfileProvider.overrideWith((ref) => _Me()),
         ...overrides,
       ],
       child: MaterialApp(
-          theme: theme ?? AppSkin.classicBlueTheme(), home: screen),
+          debugShowCheckedModeBanner: false,
+          theme: theme ?? AppSkin.classicBlueTheme(),
+          home: Consumer(builder: (_, ref, __) {
+            ref.watch(userProfileProvider); // 首页一直开着它
+            return screen;
+          })),
     ));
-    await settle(tester);
+    if (settled) await settle(tester);
   }
 
   Future<void> close(WidgetTester tester) async {
@@ -239,6 +265,7 @@ void main() {
     expect(find.byType(QrImageView), findsNothing);
     expect(find.text(t.t('safety_confirm_change')), findsNothing);
     expect(find.text(t.t('safety_mark_verified')), findsNothing);
+    expect(find.text(t.t('safety_digits_match')), findsNothing);
     expect(find.text(t.t('safety_scan')), findsNothing);
   }
 
@@ -257,7 +284,7 @@ void main() {
       expectDigits(bob);
       expect(find.byType(QrImageView), findsOneWidget);
       expect(find.text(t.t('contact_unverified')), findsOneWidget);
-      await tester.tap(find.text(t.t('safety_mark_verified')));
+      await tester.tap(find.text(t.t('safety_digits_match')));
       await settle(tester);
       expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
       await tester.tap(confirm);
@@ -284,6 +311,7 @@ void main() {
       expect(find.text(l.t('contact_key_changed_chip')), findsOneWidget);
       expect(find.text(l.t('contact_verified')), findsNothing);
       expect(find.text(l.t('safety_mark_verified')), findsNothing);
+      expect(find.text(l.t('safety_digits_match')), findsNothing);
       expect(find.byType(QrImageView), findsNothing);
       expect(tester.takeException(), isNull);
     }
@@ -400,7 +428,7 @@ void main() {
   testWidgets('询问弹窗开着时公钥变了又换回来：点确认也不生效', (tester) async {
     await prepare(tester);
     await show(tester, security);
-    await tester.tap(find.text(t.t('safety_mark_verified')));
+    await tester.tap(find.text(t.t('safety_digits_match')));
     await settle(tester);
     await changeKey(tester, mallory);
     server.current[bobId] = bob.key.base64;
@@ -497,6 +525,7 @@ void main() {
         'contact_verified',
         'safety_verified_body',
         'safety_mark_verified',
+        'safety_digits_match',
         'safety_mark_done',
         'safety_scan_match',
         'group_pending_hint_member',
@@ -1138,5 +1167,342 @@ void main() {
     expect(find.text('who am i'), findsOneWidget);
     expect(find.text(t.t('msg_unconfirmed_label')), findsNothing);
     await close(tester);
+  });
+
+  group('安全码页布局', () {
+    void useMac(bool mac) {
+      DesktopLayout.debugOverride = mac;
+      addTearDown(() => DesktopLayout.debugOverride = null);
+    }
+
+    double extent(WidgetTester tester) => tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .maxScrollExtent;
+
+    Finder qr() => find.byType(QrImageView);
+    Finder digit() => find.textContaining(RegExp(r'^\d{5}$')).first;
+
+    // 窗口本身，以及去掉左栏后的右栏
+    for (final size in const [
+      Size(1298, 779),
+      Size(1000, 667),
+      Size(966, 779),
+      Size(668, 667),
+    ]) {
+      testWidgets('Mac ${size.width}×${size.height}：左二维码右数字，三种语言都不用滚动',
+          (tester) async {
+        useMac(true);
+        // 测试字体的字母是整格宽，会多折行；用打包的等宽字体，仍比系统字体宽
+        await tester.runAsync(() => (FontLoader('IBM Plex Mono')
+              ..addFont(File('assets/fonts/IBMPlexMono-Regular.ttf')
+                  .readAsBytes()
+                  .then((b) => ByteData.sublistView(b))))
+            .load());
+        final base = AppSkin.classicBlueTheme();
+        final theme = base.copyWith(
+            textTheme: base.textTheme.apply(fontFamily: 'IBM Plex Mono'));
+        await prepare(tester);
+        await tester.runAsync(() => contacts.refresh(bobId));
+        for (final verified in [false, true]) {
+          if (verified) {
+            unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
+            await settle(tester);
+          }
+          for (final lang in AppLanguage.values) {
+            await tester.runAsync(() => settings.put('app_language', lang.code));
+            await show(tester, security, size: size, theme: theme);
+            expect(tester.takeException(), isNull);
+            expect(extent(tester), 0, reason: '$lang');
+            expect(tester.getRect(qr()).right,
+                lessThan(tester.getRect(digit()).left));
+            final button = find.text(
+                AppText(lang).t(verified ? 'safety_scan' : 'safety_digits_match'));
+            expect(tester.getRect(button).bottom, lessThan(size.height));
+          }
+        }
+        await close(tester);
+      });
+    }
+
+    testWidgets('手机：上下排列；三种语言、超长名字、两倍字号都不溢出，能滚到按钮', (tester) async {
+      useMac(false);
+      await prepare(tester);
+      await tester.runAsync(() => contacts.refresh(bobId));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      for (final lang in AppLanguage.values) {
+        await tester.runAsync(() => settings.put('app_language', lang.code));
+        await show(
+            tester,
+            ContactSecurityScreen(
+                contactId: bobId, contactName: 'Bartholomew' * 12),
+            size: const Size(375, 667));
+        expect(tester.takeException(), isNull);
+        expect(tester.getRect(qr()).bottom,
+            lessThan(tester.getRect(digit()).top));
+        await tester
+            .ensureVisible(find.text(AppText(lang).t('safety_digits_match')));
+        expect(tester.takeException(), isNull);
+      }
+      await close(tester);
+    });
+
+    testWidgets('没核对过时，除了标记按钮哪里都不出现「已验证」和对勾', (tester) async {
+      await prepare(tester);
+      for (final lang in AppLanguage.values) {
+        await tester.runAsync(() => settings.put('app_language', lang.code));
+        final l = AppText(lang);
+        await show(tester, security);
+        expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+        expect(find.text(l.t('contact_unverified')), findsOneWidget);
+        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        final word = l.t('contact_verified').toLowerCase();
+        final hits = [
+          for (final e in find.byType(Text).evaluate())
+            if (((e.widget as Text).data ?? '').toLowerCase().contains(word) &&
+                (e.widget as Text).data != l.t('contact_unverified'))
+              (e.widget as Text).data
+        ];
+        expect(hits, [l.t('safety_digits_match')], reason: '$lang');
+      }
+      await close(tester);
+    });
+
+    testWidgets('取消确认不会标记；验证后显示对勾，没有标记按钮', (tester) async {
+      await prepare(tester);
+      await show(tester, security);
+      await tester.tap(find.text(t.t('safety_digits_match')));
+      await settle(tester);
+      await tester.tap(find.text(t.t('cancel')));
+      await settle(tester);
+      expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
+      await settle(tester);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      expect(find.text(t.t('safety_digits_match')), findsNothing);
+      expect(find.text(t.t('safety_scan')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('变更、记录损坏、没有密钥、只读：不画锁和对勾', (tester) async {
+      void expectNoLock() {
+        expect(find.byIcon(Icons.lock_rounded), findsNothing);
+        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        expect(qr(), findsNothing);
+        expect(find.text(t.t('safety_digits_match')), findsNothing);
+      }
+
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await contacts.markVerified(bobId, verifiedKey: bob.key);
+      });
+      await changeKey(tester, mallory);
+      await show(tester, security);
+      expect(find.text(t.t('contact_key_changed_chip')), findsOneWidget);
+      expect(
+          find.text(
+              t.t('safety_changed_body').replaceAll('{name}', 'Bob')),
+          findsOneWidget);
+      expectNoLock();
+      unawaited(keys.put(recordKey(uid, bobId), 'broken'));
+      await show(tester, security);
+      expect(find.text(t.t('contact_key_unreadable_chip')), findsOneWidget);
+      expect(find.text(t.t('safety_rebuild')), findsOneWidget);
+      expectNoLock();
+      await close(tester);
+
+      await prepare(tester);
+      server.offline = true;
+      await show(tester, security);
+      expect(find.text(t.t('safety_unknown_body')), findsOneWidget);
+      expect(find.text(t.t('retry')), findsOneWidget);
+      expectNoLock();
+      await close(tester);
+
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await contacts.markVerified(bobId, verifiedKey: bob.key);
+        await makeReadOnly(uid);
+      });
+      await show(tester, security);
+      expect(find.text(t.t('contact_verified')), findsNothing);
+      expectNoLock();
+      await close(tester);
+    });
+
+    testWidgets('读屏一组一组念，每组逐位念', (tester) async {
+      final handle = tester.ensureSemantics();
+      await prepare(tester);
+      await show(tester, security);
+      expect(find.bySemanticsLabel(RegExp(r'^\d( \d){4}$')), findsNWidgets(12));
+      handle.dispose();
+      await close(tester);
+    });
+
+    testWidgets('减弱动态效果时连线直接到位', (tester) async {
+      await prepare(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await show(tester, security);
+      expect(
+          tester
+              .widget<TweenAnimationBuilder<double>>(
+                  find.byType(TweenAnimationBuilder<double>).first)
+              .duration,
+          Duration.zero);
+      await close(tester);
+    });
+
+    testWidgets('加载中：没有状态胶囊、锁和对勾', (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await contacts.markVerified(bobId, verifiedKey: bob.key);
+      });
+      await show(tester, security, settled: false);
+      expect(find.byType(SafetyHeader), findsOneWidget);
+      expect(find.byType(QrImageView), findsNothing);
+      for (final key in [
+        'contact_verified',
+        'contact_unverified',
+        'contact_key_changed_chip',
+        'contact_key_unreadable_chip',
+      ]) {
+        expect(find.text(t.t(key)), findsNothing);
+      }
+      // 只有自己头像可能用到的人像图标
+      expect(
+          find.descendant(
+              of: find.byType(SafetyHeader),
+              matching: find.byWidgetPredicate(
+                  (w) => w is Icon && w.icon != Icons.person_rounded)),
+          findsNothing);
+      await settle(tester);
+      expect(find.text(t.t('contact_verified')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('宽窗口两倍字号：三种语言、超长名字、两组安全码都不溢出，名字显示全', (tester) async {
+      useMac(true);
+      await prepare(tester);
+      await tester.runAsync(() => contacts.refresh(bobId));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      final page = ContactSecurityScreen(
+          contactId: bobId, contactName: '${'Bartholomew' * 8}甲');
+      for (final conflict in [false, true]) {
+        if (conflict) {
+          unawaited(contacts.mergeRemoteRecords(
+              {bobId: SyncedIdentityRecord(current: mallory.key)},
+              asUserId: uid));
+          await settle(tester);
+        }
+        for (final lang in AppLanguage.values) {
+          await tester.runAsync(() => settings.put('app_language', lang.code));
+          await show(tester, page, size: const Size(668, 667));
+          expect(tester.takeException(), isNull);
+          expect(find.byType(SafetyDigits), findsNWidgets(conflict ? 2 : 1));
+          final name = tester.renderObject<RenderParagraph>(find.descendant(
+              of: find.text(page.contactName),
+              matching: find.byType(RichText)));
+          expect((name.maxLines, name.didExceedMaxLines), (null, false));
+        }
+      }
+      await close(tester);
+    });
+
+    testWidgets('二维码有三种语言的读屏说明', (tester) async {
+      final handle = tester.ensureSemantics();
+      await prepare(tester);
+      for (final lang in AppLanguage.values) {
+        await tester.runAsync(() => settings.put('app_language', lang.code));
+        await show(tester, security);
+        final label =
+            AppText(lang).t('safety_qr_label').replaceAll('{name}', 'Bob');
+        expect(label, contains('Bob'));
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+      }
+      handle.dispose();
+      await close(tester);
+    });
+
+    for (final (name, theme) in [
+      ('经典蓝', AppSkin.classicBlueTheme()),
+      ('夜间', AppSkin.classicNightTheme()),
+    ]) {
+      testWidgets('$name：胶囊文字对比度够；正在变更等四种是红色，换回来的不是', (tester) async {
+        final error = theme.colorScheme.error;
+
+        void expectPill(String key) {
+          final label = find.text(t.t(key));
+          final text = tester.widget<Text>(label);
+          final box = tester
+              .widget<Container>(find
+                  .ancestor(of: label, matching: find.byType(Container))
+                  .first)
+              .decoration as BoxDecoration;
+          final ground = Color.alphaBlend(box.color!,
+              SettingsColors.background(tester.element(label)));
+          final a = text.style!.color!.computeLuminance();
+          final b = ground.computeLuminance();
+          final ratio = a > b ? (a + .05) / (b + .05) : (b + .05) / (a + .05);
+          expect(ratio, greaterThanOrEqualTo(4.5), reason: key);
+        }
+
+        void expectRed() {
+          expect(tester.widget<Icon>(find.byIcon(Icons.priority_high_rounded)).color,
+              error);
+          expect(tester.widget<SafetyNotice>(find.byType(SafetyNotice)).color,
+              error);
+        }
+
+        await prepare(tester);
+        await show(tester, security, theme: theme);
+        expectPill('contact_unverified');
+        await changeKey(tester, mallory);
+        expectStale();
+        expectRed();
+        await show(tester, security, theme: theme);
+        expectPill('contact_key_changed_chip');
+        expectRed();
+
+        server.current[bobId] = bob.key.base64;
+        unawaited(contacts.refresh(bobId));
+        await settle(tester);
+        await show(tester, security, theme: theme);
+        final seen = tester.widget<SafetyNotice>(find.byType(SafetyNotice));
+        expect(seen.paragraphs, [t.t('safety_change_seen')]);
+        expect(seen.color, isNot(error));
+
+        unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
+        await settle(tester);
+        expectPill('contact_verified');
+        unawaited(contacts.mergeRemoteRecords(
+            {bobId: SyncedIdentityRecord(current: mallory.key)},
+            asUserId: uid));
+        await settle(tester);
+        await show(tester, security, theme: theme);
+        expect(find.text(t.t('md_record_conflict')), findsOneWidget);
+        expectRed();
+        unawaited(keys.put(recordKey(uid, bobId), 'broken'));
+        await show(tester, security, theme: theme);
+        expectPill('contact_key_unreadable_chip');
+        await close(tester);
+
+        await prepare(tester);
+        await tester.runAsync(() async {
+          await contacts.refresh(bobId);
+          await makeReadOnly(uid);
+        });
+        await show(tester, security, theme: theme);
+        expectRed();
+        await close(tester);
+      });
+    }
   });
 }
