@@ -20,22 +20,18 @@ import '../widgets/settings/settings_list.dart' show SettingsColors;
 import 'desktop_call_overlay.dart';
 import 'desktop_nav.dart';
 
-/// 桌面的外壳（方案 1.1、1.2、1.7）：左窄栏放红绿灯和筛选，中栏是悬浮卡片，右栏铺满到
+/// 桌面的外壳（方案 1.1、1.2、1.7）：中栏是悬浮卡片，顶上留给红绿灯，右栏铺满到
 /// 窗口边。HomeScreen 只在 DesktopLayout.enabled
 /// 时用它包住现有的 Scaffold，手机的组件树里没有它。
 ///
-/// 窗口从宽到窄：三栏；收起左窄栏；只剩一栏。中栏和右栏始终挂载、在组件树里的位置不变，宽窄切换只改位置和是否显示，页面状态不丢。
+/// 窗口窄时只剩一栏。中栏和右栏始终挂载、在组件树里的位置不变，宽窄切换只改位置和是否显示，页面状态不丢。
 class DesktopShell extends ConsumerStatefulWidget {
   const DesktopShell({
     super.key,
-    required this.rail,
     required this.master,
     required this.currentTab,
     required this.onSelectTab,
   });
-
-  /// 左窄栏的内容，窗口够宽时才建。参数是「切到聊天标签」、后面是不是聊天背景。
-  final Widget Function(VoidCallback showChats, bool onWallpaper) rail;
 
   /// 中栏内容：现有的首页（四个标签和底栏）。
   final Widget master;
@@ -52,7 +48,6 @@ class DesktopShell extends ConsumerStatefulWidget {
 
 class _DesktopShellState extends ConsumerState<DesktopShell> {
   static const double _wideBreakpoint = 760;
-  static const double _railBreakpoint = 860;
   static const double _defaultLeft = TgMac.master;
   static const double _minLeft = 280;
   static const double _maxLeft = 460;
@@ -250,23 +245,21 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       body: LayoutBuilder(builder: (context, constraints) {
         final total = constraints.maxWidth, height = constraints.maxHeight;
         final wide = _wide = total >= _wideBreakpoint;
-        final rail = total >= _railBreakpoint;
         // 中栏左边、上下的空隙
         final gap = wide ? TgMac.gap : 0.0;
-        final masterLeft = rail ? TgMac.gap * 2 + TgMac.rail : gap;
-        final left = wide ? _fitLeft(_leftWidth, total - masterLeft) : total;
-        final detailLeft = wide ? masterLeft + left : 0.0;
+        final left = wide ? _fitLeft(_leftWidth, total - gap) : total;
+        final detailLeft = wide ? gap + left : 0.0;
         final showDetail = wide || DesktopNav.current.value != null;
         final call = _call;
         final expanded = call != null && call.expanded;
         // 单栏时浮层和通话条都占整个窗口宽
         final covered = expanded && (!wide || call.fullscreen);
         final bar = call != null && !expanded ? CallCompactBar.height : 0.0;
-        // 没有左窄栏时红绿灯在最左边一栏上面，内容往下让；通话条自己让开之后下面的不用再让
+        // 红绿灯在最左边一栏上面，内容往下让；通话条自己让开之后下面的不用再让
         const inset = TgMac.titleInset;
         final barTop = wide ? 0.0 : inset;
         final masterTop = wide || bar == 0 ? gap : barTop + bar;
-        final masterInset = rail || (!wide && bar > 0) ? 0.0 : inset - gap;
+        final masterInset = !wide && bar > 0 ? 0.0 : inset - gap;
         final detailInset = wide || bar > 0 ? 0.0 : inset;
         return Stack(children: [
           // 整窗只有这一份背景，栏和页面都浮在上面；开着灰底页面时藏起来但不拆
@@ -288,27 +281,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           Positioned.fill(
             child: DesktopPaneScope(
               isWide: wide,
-              hasRail: rail,
               child: Stack(children: [
-                if (rail)
-                  Positioned(
-                    left: TgMac.gap,
-                    top: TgMac.gap,
-                    bottom: TgMac.gap,
-                    width: TgMac.rail,
-                    child: ExcludeFocus(
-                      excluding: covered,
-                      child: ValueListenableBuilder(
-                        valueListenable: _covered,
-                        builder: (context, deep, _) => widget.rail(
-                            () => _selectTab(DesktopTab.chats),
-                            !deep && DesktopNav.settingsPage.value == null),
-                      ),
-                    ),
-                  ),
                 Positioned(
                   key: const ValueKey('master'),
-                  left: masterLeft,
+                  left: gap,
                   top: masterTop,
                   bottom: gap,
                   width: left,
@@ -383,8 +359,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             _widthBeforeDrag = _leftWidth,
                         onHorizontalDragUpdate: (details) => setState(() =>
                             _leftWidth = _fitLeft(
-                                details.globalPosition.dx - masterLeft,
-                                total - masterLeft)),
+                                details.globalPosition.dx - gap, total - gap)),
                         onHorizontalDragEnd: (_) {
                           if (_leftWidth != _widthBeforeDrag) _saveLeftWidth();
                         },
@@ -423,7 +398,7 @@ class _Pane extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
         // 每栏单独一个容器：栏里导航的遮罩会挡掉同一容器里先画的内容，不隔开的话
-        // 读屏读不到左边两栏
+        // 读屏读不到左边一栏
         container: true,
         explicitChildNodes: true,
         child: Offstage(

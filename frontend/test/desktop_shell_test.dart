@@ -28,7 +28,6 @@ class _HostState extends State<_Host> {
   var tab = DesktopTab.chats;
   @override
   Widget build(BuildContext context) => DesktopShell(
-        rail: (_, __) => const SizedBox(),
         currentTab: tab,
         onSelectTab: (t) => setState(() => tab = t),
         master: Scaffold(

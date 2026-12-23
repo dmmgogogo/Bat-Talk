@@ -126,7 +126,7 @@ final _recipientsProvider = Provider.autoDispose<_Recipients?>((ref) {
   };
   final recent = [
     for (final t in ref
-        .watch(visibleChatsProvider(ChatFilter.all))
+        .watch(visibleChatsProvider)
         .items
         .take(_maxRecent))
       all.remove(t) ?? _private(ref, t.id, byId[t.id], text)

@@ -392,7 +392,7 @@ void main() {
     expect(find.descendant(of: row(kBob), matching: find.text('0')), findsNothing);
     expect(marks(), 1);
     expect(container.read(otherUnreadProvider(kNew)), others + 1);
-    expect(container.read(visibleChatsProvider(ChatFilter.unread)).items,
+    expect(container.read(unreadTargetsProvider),
         contains(kBob));
     expect(local.get('${prefixOf(kMe)}unread_mark_chats'), [8]);
 

@@ -186,7 +186,7 @@ void main() {
     // 列表一栏的左边、宽度，行的左右边距，顶栏按钮的右边距
     for (final (desktop, origin, width, side, headerSide) in [
       (false, 0.0, 390.0, 16.0, 16.0),
-      (true, 98.0, 316.0, 10.0, 14.0),
+      (true, 8.0, 316.0, 10.0, 14.0),
     ]) {
       testWidgets('$name 桌面=$desktop：三个列表页对齐同一条边线', (tester) async {
         DesktopLayout.debugOverride = desktop;
@@ -264,7 +264,7 @@ void main() {
         title('聊天');
         same(button('新建对话'), to: buttonRight);
         expect(find.byType(TgSegments), findsNothing,
-            reason: '电脑的筛选在左窄栏，手机没有');
+            reason: '聊天列表没有筛选');
         if (!desktop) {
           // 手机上收在顶栏后面，拉出来
           await tester.drag(

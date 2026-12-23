@@ -35,7 +35,6 @@ import '../../../utils/dialogs.dart';
 import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../desktop/desktop_nav.dart';
-import '../../desktop/desktop_rail.dart';
 import '../../desktop/desktop_shell.dart';
 import '../../desktop/desktop_tab_bar.dart';
 import '../../theme/tg_mac_metrics.dart';
@@ -1002,8 +1001,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
     if (!DesktopLayout.enabled) return home;
     return DesktopShell(
-      rail: (showChats, onWallpaper) =>
-          DesktopRail(onSelected: showChats, onWallpaper: onWallpaper),
       master: home,
       currentTab: _currentTab,
       onSelectTab: _selectTab,

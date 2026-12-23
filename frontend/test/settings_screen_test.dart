@@ -94,7 +94,6 @@ void main() {
       overrides: [userProfileProvider.overrideWith((ref) => _Profile())],
       child: _Themed(desktop
           ? DesktopShell(
-        rail: (_, __) => const SizedBox(),
               currentTab: DesktopTab.values.last,
               onSelectTab: (_) {},
               master: const ProfileScreen(),

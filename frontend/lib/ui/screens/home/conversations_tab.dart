@@ -17,7 +17,6 @@ import '../../../services/message_service.dart';
 import '../../../utils/truncate_preview.dart';
 import '../camera/photo_flow.dart';
 import '../friends/new_chat_screen.dart';
-import '../groups/create_group_screen.dart';
 import 'archived_conversations_screen.dart';
 import 'chat_list_row.dart';
 import 'chat_row_actions.dart';
@@ -32,7 +31,6 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/photo_sending.dart';
 import '../../widgets/unread_badge.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
-import '../../widgets/tg/tg_sheet.dart';
 import '../../widgets/tg/tg_widgets.dart';
 
 /// 聊天列表：私聊和群聊混排，见 chat_list_provider.dart。
@@ -266,27 +264,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     );
   }
 
-  void _createGroup() =>
-      showTgSheet<void>(context, (_) => const CreateGroupScreen());
-
-  Widget _filterBar(AppText text) => Consumer(
-        builder: (context, ref, _) {
-          final unread =
-              ref.watch(filterUnreadProvider(ChatFilter.unread));
-          return TgSegments(
-            labels: [
-              text.t('sonar_filter_all'),
-              '${text.t('sonar_filter_unread')}${unread > 0 ? ' $unread' : ''}',
-              text.t('sonar_filter_groups'),
-            ],
-            selected: ref.watch(chatFilterProvider).index,
-            onSelected: (i) => ref.read(chatFilterProvider.notifier).state =
-                ChatFilter.values[i],
-          );
-        },
-      );
-
-  /// 顶栏和筛选条，底色与下面的第一行一致：露着置顶区时是浅灰。
+  /// 顶栏，底色与下面的第一行一致：露着置顶区时是浅灰。
   Widget _header(AppText text,
       {required bool pinned,
       required bool blur,
@@ -342,13 +320,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                 TgMac.side, 0, TgMac.side, TgMac.headerPadding),
             child: _searchField(text),
           ),
-        // 手机上没有筛选，标题下面直接是列表
-        if (desktop && !DesktopNav.hasRail(context)) Padding(
-          padding:
-              EdgeInsets.fromLTRB(
-                  Tg.listSide, 0, Tg.listSide, Tg.segmentBottom),
-          child: _filterBar(text),
-        ),
           ]),
         ),
       ),
@@ -410,29 +381,14 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
         ),
       );
 
-  Widget _emptyView(AppText text, ChatFilter filter) => switch (filter) {
-        ChatFilter.all => EmptyState(
-            icon: Icons.chat_bubble_rounded,
-            title: text.t('empty_conversations'),
-            subtitle: text.t('chats_empty_hint'),
-            actionLabel: text.t('new_chat'),
-            onAction: _newChat,
-            topOffset: 96,
-          ),
-        ChatFilter.unread => EmptyState(
-            icon: Icons.mark_chat_read_rounded,
-            title: text.t('chats_no_unread'),
-            topOffset: 96,
-          ),
-        ChatFilter.groups => EmptyState(
-            icon: Icons.groups_rounded,
-            title: text.t('groups_empty'),
-            subtitle: text.t('groups_empty_hint'),
-            actionLabel: text.t('groups_create'),
-            onAction: _createGroup,
-            topOffset: 96,
-          ),
-      };
+  Widget _emptyView(AppText text) => EmptyState(
+        icon: Icons.chat_bubble_rounded,
+        title: text.t('empty_conversations'),
+        subtitle: text.t('chats_empty_hint'),
+        actionLabel: text.t('new_chat'),
+        onAction: _newChat,
+        topOffset: 96,
+      );
 
   /// 搜索框占的高度。手机上它是列表的第一项，一开始收在顶栏后面，往下拉就露出来。
   static const double _searchExtent = Tg.field + Tg.searchBottom;
@@ -510,11 +466,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
         ref.watch(loadedConversationsProvider.select((m) => m != null));
     final groupsLoaded =
         ref.watch(loadedGroupsProvider.select((m) => m != null));
-    // 筛选只有电脑上有
-    final filter = DesktopLayout.enabled
-        ? ref.watch(chatFilterProvider)
-        : ChatFilter.all;
-    final targets = ref.watch(visibleChatsProvider(filter)).items;
+    final targets = ref.watch(visibleChatsProvider).items;
     final hasArchived =
         ref.watch(archivedChatsProvider.select((t) => t.items.isNotEmpty));
     final editing = !DesktopLayout.enabled &&
@@ -539,10 +491,10 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
       // 有一边没加载出来，不能说「暂无会话」
       placeholder = _errorView(text, error);
     } else {
-      placeholder = _emptyView(text, filter);
+      placeholder = _emptyView(text);
     }
 
-    final pinnedCount = ref.watch(pinnedCountProvider(filter));
+    final pinnedCount = ref.watch(pinnedCountProvider);
     final pinned = pinnedCount > 0 && !DesktopLayout.enabled;
     final rowHeight = ChatListRow.height(context);
     final archivedRows = hasArchived ? 1 : 0;
@@ -552,7 +504,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     final pinnedEnd = searchExtent +
         (pinnedCount + archivedRows) * rowHeight;
 
-    // 换了筛选、置顶变了，位置没动也要重新算
+    // 置顶变了，位置没动也要重新算
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scroll.hasClients) {
         _onScroll(_scroll.position.pixels, pinnedEnd);
@@ -649,14 +601,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
 
   static double _headerHeight(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top + Tg.headerTop;
-    final segments = Tg.segmentSize + Tg.segmentBottom;
     return DesktopLayout.enabled
         ? top +
             TgMac.header +
             Tg.headerBottom +
             TgMac.search +
-            TgMac.headerPadding +
-            (DesktopNav.hasRail(context) ? 0 : segments)
+            TgMac.headerPadding
         : top + Tg.buttonSize + Tg.headerBottom;
   }
 

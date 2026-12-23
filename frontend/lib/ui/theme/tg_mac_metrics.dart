@@ -3,25 +3,15 @@
 abstract final class TgMac {
   // ===== 窗口 =====
 
-  /// 左窄栏、中栏离窗口边和彼此的距离。
+  /// 中栏离窗口边的距离。
   static const double gap = 8;
   static const double paneRadius = 16;
 
-  /// 没有左窄栏时，给红绿灯让出的高度。
+  /// 最左边一栏的顶上给红绿灯让出的高度。
   static const double titleInset = 32;
 
   /// 整窗页面左上角的按钮要让到红绿灯右边。
   static const double trafficLights = 84;
-
-  // ===== 左窄栏 =====
-
-  static const double rail = 82;
-  static const double railItem = 64;
-
-  /// 第一项离窄栏顶边，上面是红绿灯。
-  static const double railTop = 34;
-  static const double railIcon = 29;
-  static const double railText = 10;
 
   // ===== 中栏 =====
 

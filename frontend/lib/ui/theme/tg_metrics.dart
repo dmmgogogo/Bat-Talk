@@ -49,9 +49,6 @@ abstract final class Tg {
   static const double segmentPadding = 16;
   static const double segmentTextSize = 15;
 
-  /// 筛选条到列表第一行的距离。
-  static const double segmentBottom = 3;
-
   // ===== 聊天列表 =====
 
   /// 一行的高度，三行文字各 [chatLine] 高，上下各留 [chatPadding]。

@@ -327,48 +327,23 @@ final unreadTargetsProvider = Provider.autoDispose<Set<DetailTarget>>(
 final chatSelectionProvider = StateProvider.autoDispose
     .family<Set<DetailTarget>?, bool>((ref, archivedPage) => null);
 
-enum ChatFilter { all, unread, groups }
-
-/// 聊天列表当前的筛选，只有电脑上有：在左窄栏里选，窗口窄时在筛选条里选。
-final chatFilterProvider =
-    StateProvider.autoDispose<ChatFilter>((ref) => ChatFilter.all);
-
-/// 某个筛选里有未读的会话数。
-final filterUnreadProvider =
-    Provider.autoDispose.family<int, ChatFilter>((ref, filter) => ref
-        .watch(visibleChatsProvider(ChatFilter.unread))
-        .items
-        .where((t) => filter != ChatFilter.groups || t.isGroup)
-        .length);
-
-/// 主列表（不含已归档）按 [ChatFilter] 筛选后的结果。
-final visibleChatsProvider =
-    Provider.autoDispose.family<ChatTargets, ChatFilter>((ref, filter) {
+/// 主列表，不含已归档。
+final visibleChatsProvider = Provider.autoDispose<ChatTargets>((ref) {
   final archived = ref.watch(_archivedTargetsProvider);
-  final unread = filter == ChatFilter.unread
-      ? ref.watch(_unreadProvider)
-      : const <DetailTarget, int>{};
   return ChatTargets([
     for (final t in ref.watch(_sortedChatsProvider).items)
-      if (!archived.contains(t) &&
-          switch (filter) {
-            ChatFilter.all => true,
-            ChatFilter.unread => unread.containsKey(t),
-            ChatFilter.groups => t.isGroup,
-          })
-        t
+      if (!archived.contains(t)) t
   ]);
 });
 
 /// 主列表最前面有几个是置顶的。单独算成一个数，会话内容变化时列表不用重建。
-final pinnedCountProvider =
-    Provider.autoDispose.family<int, ChatFilter>((ref, filter) {
+final pinnedCountProvider = Provider.autoDispose<int>((ref) {
   final groups = ref.watch(groupPinProvider);
   final chats =
       ref.watch(chatFlagsProvider.select((f) => f.pinnedConversations));
   final conversations = ref.watch(loadedConversationsProvider);
   return ref
-      .watch(visibleChatsProvider(filter))
+      .watch(visibleChatsProvider)
       .items
       .takeWhile((t) => t.isGroup
           ? groups.contains(t.id)

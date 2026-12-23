@@ -1,5 +1,5 @@
 // 电脑界面的尺寸，照 Mac 版 Telegram 在 1298×779 窗口里的实测坐标，误差不超过 2 点；
-// 窄窗口、选中行、筛选、背景。MAC_SHOTS=<目录> MAC_FONTS=<目录> 时出图。
+// 窄窗口、选中行、背景。MAC_SHOTS=<目录> MAC_FONTS=<目录> 时出图。
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -9,7 +9,6 @@ import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
-import 'package:bat_talk/ui/desktop/desktop_rail.dart';
 import 'package:bat_talk/ui/desktop/desktop_row.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/desktop/desktop_tab_bar.dart';
@@ -27,7 +26,6 @@ import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_search_field.dart';
-import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -154,43 +152,42 @@ void main() {
     }
   }
 
-  testWidgets('1298×779：窄栏、中栏、标签条、聊天页的位置', (tester) async {
+  testWidgets('1298×779：中栏、标签条、聊天页的位置', (tester) async {
     await show(tester);
     await openAlice(tester);
     Rect of(Finder f) => tester.getRect(f);
-    near(of(find.byType(DesktopRail)), 8, 8, 82, 763);
-    near(of(find.byKey(DesktopNav.masterKey)), 98, 8, 316, 763);
-    near(of(find.byTooltip('新建对话')), 370, 18, 30, 30);
-    near(of(find.byType(SonarSearchField)), 108, 58, 296, 30);
+    near(of(find.byKey(DesktopNav.masterKey)), 8, 8, 316, 763);
+    near(of(find.byTooltip('新建对话')), 280, 42, 30, 30);
+    near(of(find.byType(SonarSearchField)), 18, 82, 296, 30);
     expect(find.text('搜索 (⌘K)'), findsOneWidget);
     final first = find.byType(ChatListRow).first;
-    near(of(first), 98, 133, 316, 70);
-    near(of(find.descendant(of: first, matching: find.byType(SkinAvatar))), 108,
-        143, 50, 50);
+    near(of(first), 8, 157, 316, 70);
+    near(of(find.descendant(of: first, matching: find.byType(SkinAvatar))), 18,
+        167, 50, 50);
     expect(
         of(find.descendant(of: row('Alice'), matching: find.text('Alice'))).left,
-        closeTo(168, 1));
+        closeTo(78, 1));
     near(
         of(find.descendant(
             of: find.byType(DesktopTabBar), matching: find.byType(ClipRRect))),
-        118, 707, 276, 48);
+        28, 707, 276, 48);
 
     // 聊天页
     final header = find.byType(ChatDesktopHeader);
     final pills = find.descendant(of: header, matching: find.byType(GlassSurface));
-    near(of(pills.first), 426, 12, null, 40);
+    near(of(pills.first), 336, 12, null, 40);
     expect(of(pills.last).right, closeTo(1286, 2));
     expect(find.byType(ChatHeaderAction), findsNWidgets(3));
     expect(tester.getSize(find.byType(ChatHeaderAction).first),
         const Size(40, 40));
     near(of(find.widgetWithIcon(ComposerCircleButton, Icons.attach_file_rounded)),
-        426, 727, 40, 40);
+        336, 727, 40, 40);
     near(of(find.widgetWithIcon(ComposerCircleButton, Icons.mic_none_rounded)),
         1246, 727, 40, 40);
     final last = find
         .ancestor(of: find.text('周末去爬山吗？'), matching: find.byType(ChatTextBubble));
     expect(of(last).height, closeTo(32, 1));
-    expect(of(last).left, closeTo(433, 2));
+    expect(of(last).left, closeTo(343, 2));
     await close(tester);
   });
 
@@ -207,15 +204,15 @@ void main() {
         .widgetList<SettingsRow>(find.byType(SettingsRow))
         .where((r) => r.selected);
     expect(selected.single.title, '语言');
-    near(tester.getRect(find.byWidget(selected.single)), 110,
+    near(tester.getRect(find.byWidget(selected.single)), 20,
         tester.getRect(find.byWidget(selected.single)).top, 292, 41);
-    near(tester.getRect(find.byType(SettingsBackButton)), 426, 12, 40, 40);
+    near(tester.getRect(find.byType(SettingsBackButton)), 336, 12, 40, 40);
     final card = tester.getRect(find
         .ancestor(
             of: find.byType(SettingsChoiceRow), matching: find.byType(SettingsGroup))
         .first);
     expect(card.width, lessThanOrEqualTo(600));
-    expect(card.center.dx, closeTo(856, 1));
+    expect(card.center.dx, closeTo(811, 1));
     await resize(tester, const Size(2200, 1200));
     expect(
         tester
@@ -239,11 +236,11 @@ void main() {
         of: find.byType(ChatDesktopHeader), matching: find.text('Alice')));
     await lists.settleLists(tester);
     final info = find.byType(ContactInfoScreen);
-    near(tester.getRect(info), 414, 0, 884, 779);
+    near(tester.getRect(info), 324, 0, 974, 779);
     near(
         tester.getRect(
             find.descendant(of: info, matching: find.byType(SkinAvatar)).first),
-        796, 22, 120, 120);
+        751, 22, 120, 120);
     final icon = tester.getCenter(
         find.descendant(of: info, matching: find.byIcon(Icons.call)));
     expect(icon.dy, closeTo(251, 2));
@@ -284,7 +281,7 @@ void main() {
             .getRect(find.widgetWithIcon(
                 ComposerCircleButton, Icons.attach_file_rounded))
             .left,
-        closeTo(426, 1));
+        closeTo(336, 1));
     expect(
         tester
             .getRect(find.widgetWithIcon(
@@ -294,7 +291,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('窄窗口：收起窄栏后筛选还在，内容让开红绿灯；安全状态一直完整', (tester) async {
+  testWidgets('窄窗口：内容让开红绿灯；安全状态一直完整', (tester) async {
     await show(tester);
     await openAlice(tester);
     void status() {
@@ -308,53 +305,67 @@ void main() {
     }
 
     status();
-    expect(find.byType(TgSegments), findsNothing);
     await resize(tester, const Size(800, 700));
-    expect(find.byType(DesktopRail), findsNothing);
-    expect(find.byType(TgSegments), findsOneWidget);
     status();
-    // 红绿灯在 18～34
-    expect(tester.getRect(find.byTooltip('新建对话')).top, greaterThan(34));
-    await tester.tap(find.text('群聊'));
-    await lists.settleLists(tester);
-    expect(row('Alice'), findsNothing);
-
     await resize(tester, const Size(400, 560));
     status();
     final back = find.byTooltip('Back');
     expect(tester.getRect(back).top, greaterThan(34));
     await tester.tap(back);
     await lists.settleLists(tester);
-    expect(find.byType(TgSegments).hitTestable(), findsOneWidget);
-
-    // 筛选跟着回到窄栏
-    await resize(tester, const Size(1298, 779));
-    expect(
-        tester
-            .getSemantics(find.ancestor(
-                of: find.descendant(
-                    of: find.byType(DesktopRail), matching: find.text('群聊')),
-                matching: find.byType(MergeSemantics)))
-            .getSemanticsData()
-            .flagsCollection
-            .isSelected,
-        ui.Tristate.isTrue);
+    expect(row('Alice').hitTestable(), findsOneWidget);
     await close(tester);
   });
 
-  testWidgets('窄栏：带未读数；在别的标签点筛选会回到聊天列表', (tester) async {
-    await show(tester);
-    Finder item(String s) =>
-        find.descendant(of: find.byType(DesktopRail), matching: find.text(s));
-    // 群 1、2、4，私聊 Alice、小红、第四个；归档的不算
-    expect(item('6'), findsNWidgets(2));
-    expect(item('3'), findsOneWidget);
-    await tab(tester, '通话');
-    await tester.tap(item('未读'));
-    await lists.settleLists(tester);
-    expect(row('Alice').hitTestable(), findsOneWidget);
-    expect(row('Bob'), findsNothing);
-    await close(tester);
+  testWidgets('红绿灯的位置上没有任何能点的东西，也没有文字', (tester) async {
+    // 实测三个按钮在 19～79 × 19～33，外面留 2
+    const lights = Rect.fromLTRB(17, 17, 81, 35);
+    Future<void> clear(String page) async {
+      for (var x = lights.left; x <= lights.right; x += 4) {
+        for (var y = lights.top; y <= lights.bottom; y += 3) {
+          expect(await window(tester, 'target', [x, y]), 'blank',
+              reason: '$page ($x, $y)');
+        }
+      }
+      for (final e in find.byType(RichText).hitTestable().evaluate()) {
+        final rect = tester.getRect(find.byWidget(e.widget));
+        expect(rect.overlaps(lights), isFalse, reason: '$page ${e.widget}');
+      }
+      expect(tester.takeException(), isNull, reason: page);
+    }
+
+    for (final size in const [
+      Size(1298, 779),
+      Size(800, 700),
+      Size(400, 560),
+    ]) {
+      await show(tester, size: size);
+      for (final name in ['通话', '设置', '联系人', '聊天']) {
+        await tab(tester, name);
+        await clear('$size $name');
+      }
+      await tester.tap(find.text('已归档的聊天'));
+      await lists.settleLists(tester);
+      await clear('$size 归档');
+      await tester.tap(find.byTooltip('Back').hitTestable());
+      await lists.settleLists(tester);
+      await tester.tap(find.text('搜索 (⌘K)'));
+      await lists.settleLists(tester);
+      await clear('$size 搜索');
+      await tester.enterText(find.byType(TextField).hitTestable(), 'Alice');
+      await lists.settleLists(tester);
+      await clear('$size 搜索有内容');
+      await tester.tap(find.byTooltip('Back').hitTestable());
+      await lists.settleLists(tester);
+      await tab(tester, '联系人');
+      await tester.tap(find.text('新的好友'));
+      await lists.settleLists(tester);
+      await clear('$size 新的好友');
+      await tab(tester, '聊天');
+      await openAlice(tester);
+      await clear('$size 聊天页');
+      await close(tester);
+    }
   });
 
   for (final (name, theme) in [
@@ -404,7 +415,7 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('$name：窄栏文字、顶栏副标题在背景上的对比度不低于 4.5', (tester) async {
+    testWidgets('$name：顶栏名字和副标题在背景上的对比度不低于 4.5', (tester) async {
       await show(tester, theme: theme);
       await openAlice(tester);
       final palette = ChatWallpaperPalette.of(theme)!;
@@ -450,15 +461,13 @@ void main() {
         }
       }
 
-      check(find.byType(DesktopRail));
-      expect(checked, 3);
       final capsule = find
           .descendant(
               of: find.byType(ChatDesktopHeader),
               matching: find.byType(GlassSurface))
           .first;
       check(capsule);
-      expect(checked, 5, reason: '名字、在线');
+      expect(checked, 2, reason: '名字、在线');
       // 加密状态只剩图标，三种颜色都要看得清（图形的标准是 3）
       final at = tester.getCenter(find.byType(ChatSecurityIcon));
       final behind = Color.alphaBlend(
@@ -569,10 +578,10 @@ void main() {
     await openAlice(tester);
     Future<Object?> at(Offset p) => window(tester, 'target', [p.dx, p.dy]);
 
-    // 窄栏顶部、中栏标题旁、两个胶囊之间的聊天区、窗口上边的缝隙
+    // 红绿灯下面、中栏标题旁、两个胶囊之间的聊天区、窗口上边的缝隙
     for (final p in const [
       Offset(49, 38),
-      Offset(150, 33),
+      Offset(70, 57),
       Offset(900, 30),
       Offset(256, 3)
     ]) {

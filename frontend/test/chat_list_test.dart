@@ -1,4 +1,4 @@
-// 聊天列表：私聊和群聊混排、筛选、归档、一边失败、搜索。
+// 聊天列表：私聊和群聊混排、归档、一边失败、搜索。
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
@@ -194,11 +194,9 @@ void main() {
     });
   }
 
-  testWidgets('手机没有筛选行，也不受筛选状态影响；会话再少搜索框也收着，下拉才出来', (tester) async {
-    final container = await show(tester);
+  testWidgets('手机没有筛选行；会话再少搜索框也收着，下拉才出来', (tester) async {
+    await show(tester);
     expect(find.byType(TgSegments), findsNothing);
-    container.read(chatFilterProvider.notifier).state = ChatFilter.unread;
-    await tester.pumpAndSettle();
     expect(shown(tester), hasLength(4));
 
     // 标题下面直接是第一行，没有空白
@@ -218,21 +216,6 @@ void main() {
     await tester.drag(list, const Offset(0, -80));
     await tester.pumpAndSettle();
     expect(firstRow(), top);
-    await close(tester);
-  });
-
-  testWidgets('电脑窄窗口的筛选：未读带数量、群聊；读过之后从未读里消失', (tester) async {
-    DesktopLayout.debugOverride = true;
-    final container = await show(tester);
-    await tester.tap(find.text('未读 2'));
-    await tester.pumpAndSettle();
-    expect(shown(tester), [_hike, _alice]);
-    container.read(groupListProvider.notifier).clearUnreadCount(7);
-    await tester.pumpAndSettle();
-    expect(shown(tester), [_alice]);
-    await tester.tap(find.text('群聊'));
-    await tester.pumpAndSettle();
-    expect(shown(tester), [_fresh, _hike]);
     await close(tester);
   });
 
@@ -329,7 +312,7 @@ void main() {
     }
     var orders = 0;
     container.listen(
-        visibleChatsProvider(ChatFilter.all), (_, __) => orders++);
+        visibleChatsProvider, (_, __) => orders++);
     container.read(conversationsProvider.notifier).onNewMessage(
         fromUserId: 7, lastMessage: '你好', timestamp: _sec(60));
     await tester.pumpAndSettle();
