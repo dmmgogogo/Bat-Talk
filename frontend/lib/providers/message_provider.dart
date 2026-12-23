@@ -300,6 +300,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
 
   /// 重试没有解开、或密钥未确认的消息。只用本机的钥，不联网。
   Future<void> _retryUndecrypted() async {
+    if (!mounted) return; // 本机缓存还没读完，聊天页就关了
     final current = state;
     if (current is! AsyncData<List<Message>>) return;
     final updated = <String, Message?>{};
