@@ -261,6 +261,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final masterTop = wide || bar == 0 ? gap : barTop + bar;
         final masterInset = !wide && bar > 0 ? 0.0 : inset - gap;
         final detailInset = wide || bar > 0 ? 0.0 : inset;
+        final palette = ChatWallpaperPalette.of(Theme.of(context));
+        // 没选会话时只留渐变
+        final pattern = !wide || palette == null
+            ? 1.0
+            : DesktopNav.current.value == null
+                ? 0.0
+                : palette.windowOpacity;
         return Stack(children: [
           // 整窗只有这一份背景，栏和页面都浮在上面；开着灰底页面时藏起来但不拆
           Positioned.fill(
@@ -272,7 +279,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                   color: SettingsColors.background(context),
                   child: Offstage(
                     offstage: plain,
-                    child: const ChatWallpaper(child: SizedBox.expand()),
+                    child: ChatWallpaper(
+                      patternOpacity: pattern,
+                      child: const SizedBox.expand(),
+                    ),
                   ),
                 );
               },

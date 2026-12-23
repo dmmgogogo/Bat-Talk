@@ -17,6 +17,7 @@ enum ChatWallpaperPalette {
       (0.90, 0.90, Color(0xFFC6DBA0)),
     ],
     Color(0x3D2F6B45),
+    0.3,
   ),
 
   /// 夜间：近黑，只带一点冷暖变化。
@@ -28,15 +29,19 @@ enum ChatWallpaperPalette {
       (0.90, 0.90, Color(0xFF14131B)),
     ],
     Color(0x17FFFFFF),
+    0.45,
   );
 
-  const ChatWallpaperPalette(this._points, this.line);
+  const ChatWallpaperPalette(this._points, this.line, this.windowOpacity);
 
   /// 色点的位置（0～1）和颜色。
   final List<(double, double, Color)> _points;
 
   /// 线条图案的颜色。
   final Color line;
+
+  /// 电脑宽窗口里图案有多浓，1 是原样。铺得大，和手机一样浓会抢眼。
+  final double windowOpacity;
 
   /// 没有单独聊天底色的皮肤不画背景，返回 null。
   static ChatWallpaperPalette? of(ThemeData theme) =>
@@ -95,6 +100,7 @@ class ChatWallpaper extends StatefulWidget {
     super.key,
     this.theme,
     this.patternScale = 1,
+    this.patternOpacity = 1,
     required this.child,
   });
 
@@ -103,6 +109,9 @@ class ChatWallpaper extends StatefulWidget {
 
   /// 图案缩放，小预览里用小一点的。
   final double patternScale;
+
+  /// 图案的浓淡，0 时只画渐变。
+  final double patternOpacity;
   final Widget child;
 
   /// 电脑外壳在整个窗口后面铺了一份背景，里面的聊天页自己不用再画，底色要留透明。
@@ -154,6 +163,7 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
                     palette: palette,
                     tile: _tile!,
                     patternScale: widget.patternScale,
+                    patternOpacity: widget.patternOpacity,
                     fullHeight: constraints.maxHeight +
                         view.viewInsets.bottom / view.devicePixelRatio,
                   ),
@@ -174,12 +184,14 @@ class ChatWallpaperPainter extends CustomPainter {
     required this.palette,
     required this.tile,
     required this.patternScale,
+    required this.patternOpacity,
     required this.fullHeight,
   });
 
   final ChatWallpaperPalette palette;
   final PatternTile tile;
   final double patternScale;
+  final double patternOpacity;
 
   /// 没有键盘时的高度，渐变按它铺开，超出的部分裁掉。
   final double fullHeight;
@@ -194,6 +206,7 @@ class ChatWallpaperPainter extends CustomPainter {
       ..scale(size.width, math.max(size.height, fullHeight))
       ..drawVertices(palette._mesh, BlendMode.dst, Paint())
       ..restore();
+    if (patternOpacity == 0) return canvas.restore();
     final image = tile.image;
     final source =
         Offset.zero & Size(image.width.toDouble(), image.height.toDouble());
@@ -201,6 +214,7 @@ class ChatWallpaperPainter extends CustomPainter {
     // 关掉边缘抗锯齿，相邻两块之间才没有接缝
     final paint = Paint()
       ..isAntiAlias = false
+      ..color = Color.fromRGBO(0, 0, 0, patternOpacity)
       ..filterQuality =
           patternScale == 1 ? FilterQuality.low : FilterQuality.medium;
     for (var y = 0.0; y < size.height; y += step.height) {
@@ -216,6 +230,7 @@ class ChatWallpaperPainter extends CustomPainter {
       palette != old.palette ||
       tile != old.tile ||
       patternScale != old.patternScale ||
+      patternOpacity != old.patternOpacity ||
       fullHeight != old.fullHeight;
 }
 

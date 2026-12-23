@@ -596,6 +596,60 @@ void main() {
     await close(tester);
   });
 
+  for (final (name, theme) in [
+    ('经典蓝', AppSkin.classicBlueTheme()),
+    ('夜间', AppSkin.classicNightTheme()),
+  ]) {
+    testWidgets('$name：没选会话时只有渐变，选了才有淡图案', (tester) async {
+      await show(tester, theme: theme);
+      final palette = ChatWallpaperPalette.of(theme)!;
+      /// 右栏空白处和纯渐变相差最多的一点，三个色道取最大。
+      Future<double> pattern() async {
+        var most = 0.0;
+        await tester.runAsync(() async {
+          final image = await (_shot.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary)
+              .toImage();
+          final bytes = (await image.toByteData())!;
+          for (var y = 100; y < 300; y++) {
+            for (var x = 700; x < 1280; x++) {
+              final i = (y * image.width + x) * 4;
+              final plain = palette.colorAt(x / 1298, y / 779);
+              for (final (c, v) in [plain.r, plain.g, plain.b].indexed) {
+                final d = (bytes.getUint8(i + c) - v * 255).abs();
+                if (d > most) most = d;
+              }
+            }
+          }
+          image.dispose();
+        });
+        return most;
+      }
+
+      // 渐变本身有一点取整误差
+      expect(await pattern(), lessThan(3));
+      await openAlice(tester);
+      final faint = await pattern();
+      expect(faint, greaterThan(4));
+      expect(faint, lessThan(16), reason: '不抢眼');
+      await close(tester);
+    });
+  }
+
+  testWidgets('手机聊天页的图案不减淡', (tester) async {
+    DesktopLayout.debugOverride = false;
+    await show(tester, size: const Size(390, 844));
+    await tester.tap(find.text('Alice'));
+    await lists.settleLists(tester);
+    final painter = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((p) => p.painter)
+        .whereType<ChatWallpaperPainter>()
+        .single;
+    expect(painter.patternOpacity, 1);
+    await close(tester);
+  });
+
   testWidgets('整窗只有一份背景，切会话、滚动都不重画', (tester) async {
     _Messages.extra = 80;
     addTearDown(() => _Messages.extra = 0);
