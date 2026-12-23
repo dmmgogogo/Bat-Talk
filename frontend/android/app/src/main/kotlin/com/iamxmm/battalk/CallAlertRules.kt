@@ -85,8 +85,9 @@ internal object CallAlertRules {
         return current.copy(state = State.DONE) to missed
     }
 
+    /** 切回前台时 Dart 也用 answered_elsewhere 撤通知，再切到后台还要能响，所以只有 declined 是定局 */
     fun afterDartEnd(current: Call, reason: String?): Call = when {
-        current.state == State.ANSWERED || reason == "declined" || reason == "answered_elsewhere" ->
+        current.state == State.ANSWERED || reason == "declined" ->
             current.copy(state = State.DONE, delivered = true)
         current.state == State.RINGING -> current.copy(state = State.CLOSED)
         else -> current

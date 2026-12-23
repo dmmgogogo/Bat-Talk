@@ -114,7 +114,8 @@ class CallAlertRulesTest {
     @Test
     fun dartEnd() {
         assertEquals(State.CLOSED, CallAlertRules.afterDartEnd(call(), "unanswered").state)
-        assertEquals(State.DONE, CallAlertRules.afterDartEnd(call(), "answered_elsewhere").state)
+        // 切回前台撤掉通知后再切到后台，还要能响
+        assertTrue(ring(CallAlertRules.afterDartEnd(call(), "answered_elsewhere"), fromPush = false))
         assertEquals(State.DONE, CallAlertRules.afterDartEnd(call(), "declined").state)
         assertEquals(State.DONE, CallAlertRules.afterDartEnd(call(state = State.ANSWERED), "failed").state)
         assertEquals(State.DECLINED, CallAlertRules.afterDartEnd(call(state = State.DECLINED), "failed").state)
