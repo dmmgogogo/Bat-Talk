@@ -22,9 +22,23 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     MainActor.assumeIsolated { SparkleUpdater.shared.start() }
 
     delegate = self
+    hideTitleBar()
     restoreFrame()
 
     super.awakeFromNib()
+  }
+
+  /// 内容铺满整个窗口，只留红绿灯。空工具栏让系统把标题栏加高，红绿灯跟着下移到左窄栏
+  /// 顶部；这一条仍由系统处理拖动和双击缩放，下面的按钮照常收到点击。
+  /// 要在 restoreFrame 之前：它会改变窗口边框和内容的换算。
+  private func hideTitleBar() {
+    styleMask.insert(.fullSizeContentView)
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+    let bar = NSToolbar(identifier: "BatTalkMain")
+    bar.showsBaselineSeparator = false
+    toolbar = bar
+    toolbarStyle = .unified
   }
 
   /// 恢复上次的位置和大小；第一次打开、或原来的显示器已经不在时用默认大小居中。
@@ -57,6 +71,13 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       hide()
     }
     return false
+  }
+
+  /// 全屏时工具栏跟菜单栏一起自动收起，否则空工具栏会盖住顶部的内容。
+  func window(
+    _ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []
+  ) -> NSApplication.PresentationOptions {
+    [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
