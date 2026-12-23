@@ -4,7 +4,6 @@ import '../../../models/group_model.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
-import '../../../providers/contact_key_provider.dart';
 import '../../../services/group_inviter.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
@@ -51,9 +50,7 @@ class _InviteFriendsScreenState extends ConsumerState<InviteFriendsScreen> {
   @override
   Widget build(BuildContext context) {
     ref.watch(appLanguageProvider);
-    // 公钥有未确认的变更时不能给他群密钥，所以先不让邀请。被搜索过滤掉的也要检查
-    _selectedUserIds.removeWhere(
-        (id) => ref.watch(contactKeyStateProvider(id)).blocked);
+    pruneSelection(ref, _selectedUserIds);
     ref.watch(groupMembersProvider(widget.groupId)).whenData(
         (members) => _memberIds = {for (final m in members) m.userId});
     final count = _selectedUserIds.length;

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../models/friend_model.dart';
 import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/contact_key_provider.dart';
+import '../../../providers/friend_provider.dart';
 import '../../../utils/last_seen.dart';
 import '../../../utils/name_index.dart';
 import '../../i18n/app_language_provider.dart';
@@ -397,6 +398,21 @@ class _IndexBarState extends State<_IndexBar> {
           );
         },
       );
+}
+
+/// 从 [selected] 里去掉不能再选的人，在 build 里调用，被搜索过滤掉的也会检查：
+/// 已经不是好友的；公钥有未确认的变更、不能给他群密钥的。
+void pruneSelection(WidgetRef ref, Set<int> selected) {
+  // 刷新途中和失败时好友名单不准，先不动
+  if (ref.watch(friendListProvider) case AsyncData(value: final all)) {
+    final friends = {
+      for (final f in all)
+        if (f.status == FriendStatus.accepted) f.userId
+    };
+    selected.removeWhere((id) => !friends.contains(id));
+  }
+  selected
+      .removeWhere((id) => ref.watch(contactKeyStateProvider(id)).blocked);
 }
 
 /// 选人页的好友：加载中、失败、一个好友都没有时显示对应的内容。
