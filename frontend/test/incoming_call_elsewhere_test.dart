@@ -224,6 +224,8 @@ void main() {
         }
       }
 
+      // 处理过的编号会被当成重复来电，每条用例各用各的
+      final first = '$how-1', second = '$how-2';
       final shown = <CallTarget>[];
       VoidCallback? ready;
       presentCall = (_, call, {onReady}) async {
@@ -231,14 +233,14 @@ void main() {
         ready = onReady;
       };
       addTearDown(() => presentCall = pushCallScreen);
-      await ring(tester, '第一通');
-      await deliver(tester, 'call_hangup', {'call_id': '第一通'});
-      await deliver(tester, 'call_offer', {'call_id': '第二通'},
+      await ring(tester, first);
+      await deliver(tester, 'call_hangup', {'call_id': first});
+      await deliver(tester, 'call_offer', {'call_id': second},
           jsonEncode({'sdp': 'x', 'type': 'offer'}));
       expect(alerts, ['startAlert', 'stopAlert', 'startAlert']);
 
       if (how == '第二通也结束') {
-        await deliver(tester, 'call_hangup', {'call_id': '第二通'});
+        await deliver(tester, 'call_hangup', {'call_id': second});
       }
       await frames();
       if (how == '第二通也结束') {
@@ -268,7 +270,7 @@ void main() {
         });
       }
       expect(channel.sent.single['type'], 'call_reject');
-      expect(channel.sent.single['metadata']['call_id'], '第二通');
+      expect(channel.sent.single['metadata']['call_id'], second);
       await finish(tester);
     });
   }
