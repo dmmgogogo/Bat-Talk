@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
+import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
 import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
 import 'package:bat_talk/services/e2ee/identity_key_record.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
@@ -71,13 +72,15 @@ void main() {
           memberUserId: bobId,
           requireVerified: requireVerified);
 
+  Future<String> opened(String wrapped) => bob.unwrapFrom(me.key, wrapped,
+      groupId: 1, keyVersion: 1, from: uid, to: bobId);
+
   group('发送', () {
-    test('第一次见到：记下完整公钥，对方能解开，格式不变', () async {
+    test('第一次见到：记下完整公钥，对方能解开，默认是 v3', () async {
       final content = await encrypt('你好');
       expect(await bob.openFrom(me.key, content), '你好');
       final json = jsonDecode(utf8.decode(base64Decode(content))) as Map;
-      expect(json.keys, ['v', 'iv', 'ciphertext', 'sfp', 'rfp']);
-      expect((json['v'], json['sfp'], json['rfp']), (2, me.fp, bob.fp));
+      expect((json['v'], json['sfp'], json['rfp']), (3, me.fp, bob.fp));
       expect(stored().current, bob.key);
       expect(contacts.stateOf(bobId).status, ContactKeyStatus.unverified);
     });
@@ -95,7 +98,7 @@ void main() {
 
     test('第一次就包裹群密钥之后换公钥，同样停止', () async {
       final wrapped = await wrap();
-      expect(await bob.openFrom(me.key, wrapped), base64Encode(Uint8List(32)));
+      expect(await opened(wrapped), base64Encode(Uint8List(32)));
       server.current[bobId] = mallory.key.base64;
       await expectLater(wrap(), changed);
     });
@@ -117,7 +120,7 @@ void main() {
       await sessions.put(legacyFpKey(uid, bobId, bob.fp),
           legacyCache(await me.sessionWith(mallory.key)));
       expect(await bob.openFrom(me.key, await encrypt('x')), 'x');
-      expect(await bob.openFrom(me.key, await wrap()), isNotEmpty);
+      expect(await opened(await wrap()), base64Encode(Uint8List(32)));
       server.current[bobId] = mallory.key.base64;
       await expectLater(encrypt(), changed);
     });
@@ -298,6 +301,8 @@ void main() {
 
   group('解密', () {
     test('有记录时离线解密 v2、v1 和自己发的，不联网', () async {
+      signal.sendV3 = false; // 自己以前发的旧格式
+      addTearDown(() => signal.sendV3 = kSendV3);
       final mine = await encrypt('mine');
       server
         ..offline = true

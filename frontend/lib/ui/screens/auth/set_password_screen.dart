@@ -122,6 +122,13 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       _fail(_ErrorAt.confirm, _text.t('login_password_mismatch'));
       return;
     }
+    // 后端也不收，但只会说强度不足
+    if (_isTemporary &&
+        newPassword ==
+            (_authService.temporaryPassword ?? _oldPasswordController.text)) {
+      _fail(_ErrorAt.fresh, _text.t('temp_password_same'));
+      return;
+    }
     // 这里拿不到手机号，手机号相关规则交给后端校验（ValidatePassword 会带上手机号）
     final errKey = AuthService.validatePasswordKey(newPassword, '');
     if (errKey != null) {

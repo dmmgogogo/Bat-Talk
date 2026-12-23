@@ -177,10 +177,11 @@ void main() {
         'sent_at': 1000 + id,
       };
 
-  test('发送开关默认关', () => expect(signal.sendV3, isFalse));
+  test('发送开关默认开', () => expect(signal.sendV3, isTrue));
 
   group('私聊', () {
     test('开关关：发 v2，旧版能解；开：发 v3，对方按 v3 能解；两种自己都能读', () async {
+      signal.sendV3 = false;
       final old = await signal.encryptMessage(
           plaintext: '旧', recipientUserId: bobId, messageType: 1);
       expect(SignalProtocolService.messageVersion(old), 2);
@@ -208,6 +209,7 @@ void main() {
     });
 
     test('开关关着也能读 v3', () async {
+      signal.sendV3 = false;
       expect((await open(await seal('hi'))).text, 'hi');
     });
 
@@ -765,6 +767,7 @@ void main() {
 
     test('有了更高版本之后还用旧版本发的带标注，之前的历史不带', () async {
       final v3 = await sealGroup('x');
+      signal.sendV3 = false; // 历史消息是旧格式
       final v1 = await signal.encryptGroupMessage(
           plaintext: 'y', groupId: gid, messageType: 1);
       final later = DateTime.now().add(const Duration(minutes: 1));
@@ -804,6 +807,7 @@ void main() {
     });
 
     test('发出的包裹随开关切换', () async {
+      signal.sendV3 = false;
       Future<String> send() => signal.encryptGroupKeyForMember(
           groupKey: groupKey, groupId: gid, keyVersion: 2, memberUserId: bobId);
       expect(await bob.openFrom(me.key, await send()), base64Encode(groupKey));
@@ -820,6 +824,7 @@ void main() {
     });
 
     test('旧格式包裹：开关打开后只有版本 1 接受', () async {
+      signal.sendV3 = false;
       final old = await bob.sealTo(me.key, base64Encode(groupKey), v2: false);
       expect(await unwrap(old, kv: 2), groupKey);
       signal.sendV3 = true;

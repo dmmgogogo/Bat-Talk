@@ -47,7 +47,7 @@
 
 账号首次上传身份公钥时，同一事务里把上传设备那一行的 `identity_fp` 写为新指纹：钥就是这台设备生成的，下次登录不必再走挑战。
 
-开关 `require_device_id` 默认 `false`，放 `app.example.conf`。打开后 `default-device` 的 token 在校验时一律按 `CLIENT_UPGRADE_REQUIRED` 拒绝，只放行 `/auth/device-session` 和 `/auth/logout`。
+开关 `require_device_id` 默认 `true`（2026-12-23 起），放 `app.example.conf`。打开时 `default-device` 的 token 在校验时一律按 `CLIENT_UPGRADE_REQUIRED` 拒绝，只放行 `/auth/device-session`、`/auth/refresh-token` 和 `/auth/logout`：续期换出来的仍是 `default-device`，不放行的话，access token 过期的手机装上新版后换不了证。新客户端用旧 token 发出的请求收到这个错误码时，先换证再自动重试；本机没有身份钥、换不了的，回登录页。
 
 ### 1.3 token
 
@@ -377,7 +377,7 @@ ALTER TABLE group_members ADD INDEX idx_group_members_group_user (group_id, user
 ### 4.2 包裹格式
 
 - 群主自包：分发者和接收者都是自己，会话密钥由自己的私钥和自己的公钥算出。
-- `kSendV3 = false`：用现有格式。`kSendV3 = true`：用批一规格的 v3 群密钥包裹，分发者和接收者都填自己的 uid。读取端两种都要能读。
+- 1.10.0 起 `kSendV3 = true`：用批一规格的 v3 群密钥包裹，分发者和接收者都填自己的 uid。读取端两种都要能读。
 
 ### 4.3 客户端
 
@@ -739,14 +739,33 @@ F1 先做，并把后面要互相引用的类和页面放空实现。之后 F2�
 | F5 | 编码和密钥派生的测试向量；替换 `eph_pub_o`、改密文一个比特、换 `pairing_id`、换 `uid` 都解密失败；`nonce` 不同短码不同；短码输错后会话作废且没有写入；载荷指纹与服务器不符时不写入 | 附加认证数据去掉 `T`；密钥派生去掉 `S`；短码输错可以重试 |
 | F6 | 三种 `reason` 的处理；补投的 offer 不重复响铃 | 不按 `call_id` 去重 |
 
-### 8.4 上线顺序
+### 8.4 上线顺序（2026-12-23 改为一次切换，没有过渡期）
 
-1. 后端先上线：按 2.1 的三步做 021，022、023 在换二进制之前执行。换二进制之前（021 第一步之后）再执行一次 `backend/scripts/mark_legacy_seen`：默认只统计，核对数量后加 `-write` 写入，可以重复执行。漏掉这一步，旧版用户从换二进制到下次重连之间的好友请求、删除等通知会丢。两个开关保持关闭，旧版客户端行为不变。
-2. 发新版客户端。此时新旧手机混用：旧版看不到另一台设备发的消息，属于预期。
-3. 抬高最低版本之后，再打开 `require_device_id`。
-4. `kSendV3` 的切换按批一规格的节奏，与本批无关。
+只支持 1.10.0 及以后的客户端，旧版一律提示升级。代码默认值和 `app.example.conf` 已经是新规则：`reject_login_without_password`、`reject_register_without_password`、`reject_identity_overwrite`、`require_device_id` 都是 `true`；客户端 `kSendV3`、`kSendEncryptedCall` 都是 `true`。
 
-部署、抬高最低版本、打开开关都要先得到用户确认。
+**先后步骤**（部署、发布、改正式服配置都要先得到用户确认）：
+
+1. **准备新包**：1.10.0 三端打包并在自己的设备上走完实测；iOS 在 TestFlight 过审、可以下载，但先不通知用户。
+2. **上线前查数据**（只读）：没有密码的账号数（`password-auth-spec.md` 7.4 的 SQL）、4.1 和批一规格末尾的自查 SQL。没有密码的账号会受影响，见下。
+3. **迁移**：按 2.1 的三步做 021，022、023 在换二进制之前执行；021 第一步之后跑一次 `backend/scripts/mark_legacy_seen`（默认只统计，核对后加 `-write`）。旧版从换二进制到升级之间的好友请求、删除等通知靠它保留。
+4. **改正式服 `app.conf`**：
+   - 四个开关删掉或写成 `true`。**线上如果留着从旧示例抄来的 `= false`，新默认值不会生效。**
+   - `[upgrade]`：`force = true`，`min_ios_version`、`min_android_version`、`min_macos_version` 填新包的版本号（如 `1.10.0+20`），`message` 和两个地址照 `app.example.conf`。旧版只认这里，不认签名清单的 `min_build`。
+5. **同一个时间窗内**：换后端二进制并重启 → 发布安卓、Mac 的签名清单 → 放开 iOS 的 TestFlight。顺序不能反：新客户端不支持旧后端；后端换上后旧版立即不能用，新包必须已经能下载。
+6. **验证**：不带 `device_id` 调 `/auth/login` 得到 `2305`；`/api/health` 的 `upgrade.force` 为 `true`；一台 1.9.0 冷启动弹出不能关闭的升级框，升级后不用重新登录；新版之间收发消息、语音和视频通话正常。
+
+**旧版（1.9.0）会看到什么**：冷启动弹出不能关闭的升级框（1.1.3 及更早没有这个弹窗）；登录、注册在登录页显示「当前版本过低，请升级到最新版本后再试」；一直开着没重启的，WebSocket 连不上（服务器日志「拒绝未上报设备号的客户端」带累计次数，按次数不按用户），各接口返回同一句提示。登录状态保留，装上新版后自动换证（`/auth/device-session`），不用重新登录。续期接口因此对旧 token 放行，换出来的仍是 `default-device`，只能换证、续期和登出。
+
+**没有密码的老账号**：
+- 还在登录状态：装上新版后自动换证，然后必须先设密码才能进首页，设完继续使用。access token 过期、只剩 refresh token（180 天内）的也走得通：先续期，再换证，再设密码。启动时查不到服务器的先放行进首页，连上后再要求设密码。
+- 设第一个密码：每个账号每小时 5 次，每个来源 IP 每小时合计 100 次，同一出口的老用户可以集中升级。显式写了 `reject_login_without_password = false` 时，仍按每个来源 IP 每小时 5 次。
+- 设密码后该账号其他设备的旧登录全部失效，要用新密码重新登录。
+- 已退出登录、refresh token 也过期、或本机没有可用的身份钥（停在换机询问页，或身份已在别处重置）：要重新登录，而登录返回 `2701`，没有自助办法，只能由管理员写临时密码（`password-auth-spec.md` 第 8 节路径 B）。
+
+**回滚**：
+- 只想放宽服务端规则：在 `app.conf` 的默认段显式写 `= false` 并重启，不用换二进制。`require_device_id = false` 且 `force = false` 后 1.9.0 能重新登录和使用，但**读不了新版发出的 v3 消息，也接不了新版打来的电话**，所以这只能用来应急。
+- 换回旧后端二进制：021 到 023 只增不减，按 2.1 的回滚说明做；新版客户端连旧后端不受支持。
+- 客户端不能退回 1.9.0（读不了已经发出的 v3 消息和 v3 群密钥）。要退只能发一个构建号更高、把两个常量改回 `false` 的新包；它仍能读 v3，也能收明文来电。
 
 ## 9. 验收
 

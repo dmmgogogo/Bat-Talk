@@ -10,6 +10,7 @@ import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/device_identity.dart';
+import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
@@ -404,6 +405,119 @@ void main() {
       ws.disconnect();
       await ws.connect();
       expect(to('/auth/device-session').length, 3, reason: '成功后不再换');
+    });
+
+    group('服务器只收带设备号的 token（require_device_id）', () {
+      /// 旧 token 只能换证、续期、登出，其他接口一律 2305；[expired] 是已过期的 token。
+      Object? strict(_Request r, {Set<String> expired = const {}}) {
+        if (r.path == '/auth/refresh-token') {
+          return ok({'token': _jwt('old-renewed'), 'expires_in': 1});
+        }
+        if (r.path == '/auth/logout') return defaults(r);
+        final token = r.auth?.replaceFirst('Bearer ', '');
+        if (expired.contains(token)) return {'code': 2201, 'msg': '过期'};
+        if (r.path != '/auth/device-session' && token != newToken) {
+          return {'code': 2305, 'msg': '请升级'};
+        }
+        return defaults(r);
+      }
+
+      test('先发出去的请求被要求升级：换证后自动重试，不把提示露给用户', () async {
+        respond = strict;
+        final replies = await Future.wait(
+            [ApiService().get('/friends/list'), ApiService().get('/groups')]);
+        expect([for (final r in replies) r.data['code']], [200, 200]);
+        expect(to('/auth/device-session').length, 1);
+        expectNewPair();
+      });
+
+      test('access token 已过期：续期后仍能换证，不用重新登录', () async {
+        respond = (r) => strict(r, expired: {oldToken});
+        await ws.connect();
+        expectNewPair();
+        expect(sockets.single.queryParameters['token'], newToken);
+      });
+
+      for (final expired in [false, true]) {
+        test('没有密码的老账号升级后冷启动${expired ? '（access token 已过期）' : ''}：'
+            '过闸门、要求设密码、设上后能连接', () async {
+          await user.delete('has_password'); // 上一条用例的后台补查可能刚写过
+          final reissued = _jwt('reissued');
+          var hasPassword = false;
+          respond = (r) {
+            final reply = r.auth == 'Bearer $reissued'
+                ? defaults(r)
+                : strict(r, expired: {if (expired) oldToken});
+            if ((reply as Map)['code'] != 200) return reply;
+            switch (r.path) {
+              case '/auth/profile':
+                return ok({'has_password': hasPassword});
+              case '/auth/password':
+                hasPassword = true;
+                return ok({
+                  'token': reissued,
+                  'refresh_token': 'r2',
+                  'expires_in': 1
+                });
+            }
+            return reply;
+          };
+          // 顺序与 main.dart 的冷启动一致
+          final errors = <Object>[];
+          expect(await IdentityKeyGate().onColdStart(onBackgroundError: errors.add),
+              KeyGateResult.ready);
+          expect(errors, isEmpty, reason: '出错会跳过设密码，先进首页');
+          expect(await auth.mustSetPassword(), isTrue);
+          await auth.setPassword(newPassword: 'x');
+          expect(to('/auth/password').single.auth, 'Bearer $newToken');
+          expect(AuthSession.token, reissued);
+          expect(AuthSession.deviceId, savedId);
+          await ws.connect();
+          expect(sockets.last.queryParameters['token'], reissued);
+          expect(to('/auth/device-session').where((r) => r.auth != 'Bearer $oldToken').length,
+              expired ? 1 : 0, reason: '过期的先续期再换证');
+          await settle();
+        });
+      }
+
+      test('直接设密码也先换证；换不了时报错，不会卡住', () async {
+        respond = (r) => r.path == '/auth/device-session'
+            ? {'code': 500, 'msg': 'x'}
+            : strict(r);
+        await expectLater(
+            auth
+                .setPassword(newPassword: 'x')
+                .timeout(const Duration(seconds: 5)),
+            throwsA(isNot(isA<TimeoutException>())));
+        expectOldPairKept();
+        final reissued = _jwt('reissued');
+        respond = (r) => r.path == '/auth/password' &&
+                r.auth == 'Bearer $newToken'
+            ? ok({'token': reissued, 'refresh_token': 'r2', 'expires_in': 1})
+            : strict(r);
+        await auth.setPassword(newPassword: 'x');
+        expect(AuthSession.token, reissued);
+      });
+
+      test('换证失败：保留登录态，下次请求再试', () async {
+        respond = (r) =>
+            r.path == '/auth/device-session' ? null : strict(r);
+        expect((await ApiService().get('/friends/list')).data['code'], 2305);
+        expectOldPairKept();
+        respond = strict;
+        expect((await ApiService().get('/friends/list')).data['code'], 200);
+        expectNewPair();
+      });
+
+      test('本机没有身份钥：不能换证，回登录页重新登录', () async {
+        await Hive.box(AppConfig.keysBox).clear();
+        await signal.initialize(
+            userId: 42, deviceId: AppConfig.defaultDeviceId);
+        respond = strict;
+        await ApiService().get('/keys/status');
+        expect(to('/auth/device-session'), isEmpty);
+        expect(auth.isLoggedIn(), isFalse);
+      });
     });
 
     test('保存后、作废前中断：新的一对有效，下次启动不再换', () async {

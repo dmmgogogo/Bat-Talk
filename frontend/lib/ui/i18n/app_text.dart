@@ -28,6 +28,7 @@ class AppText {
         'You signed in with a temporary password from the administrator. Set a new password to continue.',
     'temp_password_desc_ask':
         'The administrator created a temporary password for your account. Enter it as the current password, then set a new one.',
+    'temp_password_same': 'The new password must be different from the temporary one',
     'temp_password_logout_warning':
         'You have not changed the temporary password yet. After signing out you need it to sign in again, and once it expires you will have to contact the administrator.',
     'login_temp_password_expired':
@@ -981,6 +982,7 @@ class AppText {
         '管理者が発行した仮パスワードでログインしています。新しいパスワードを設定すると続けられます。',
     'temp_password_desc_ask':
         '管理者がこのアカウントの仮パスワードを発行しました。「現在のパスワード」に入力し、新しいパスワードを設定してください。',
+    'temp_password_same': '仮パスワードとは別のパスワードにしてください',
     'temp_password_logout_warning':
         '仮パスワードをまだ変更していません。ログアウトすると、再度ログインするには仮パスワードが必要です。期限が切れた場合は管理者にご連絡ください。',
     'login_temp_password_expired':
@@ -1837,6 +1839,7 @@ class AppText {
         '你是用管理员生成的临时密码登录的，设置新密码后才能继续使用。',
     'temp_password_desc_ask':
         '管理员为你的账号生成了临时密码。请在「当前密码」中填写它，再设置新密码。',
+    'temp_password_same': '新密码不能和临时密码相同',
     'temp_password_logout_warning':
         '你还没有修改临时密码。退出后要用它重新登录，过期后需要联系管理员。',
     'login_temp_password_expired':

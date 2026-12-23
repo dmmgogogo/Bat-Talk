@@ -321,6 +321,8 @@ func TestPairing_OnlyTheRightCaller(t *testing.T) {
 
 	// 旧版的正式 token 可以当 O，不能建会话
 	legacy := b5Token(t, b5User, utils.DefaultDeviceID, false)
+	p.want("peer", legacy, conf.CLIENT_UPGRADE_REQUIRED)
+	allowLegacyDevice(t)
 	p.want("peer", legacy, conf.SUCCESS)
 	if r := b5Call(h, "POST", "/pairing/sessions", legacy, nil); r.Code != conf.PARAMS_ERROR {
 		t.Errorf("default-device 建会话: code got %d", r.Code)
@@ -649,6 +651,7 @@ func TestRecordSync_RemovedDeviceStaleCache(t *testing.T) {
 		t.Errorf("code got %d", r.Code)
 	}
 	// 旧版没有自己的设备行，照常可写
+	allowLegacyDevice(t)
 	legacy := b5Token(t, b5User, utils.DefaultDeviceID, false)
 	if r := b5Call(h, "PUT", "/keys/record-sync", legacy, recordBody(0, 1, fp, b64(1, 50))); r.Code != conf.SUCCESS {
 		t.Errorf("旧版: code got %d", r.Code)

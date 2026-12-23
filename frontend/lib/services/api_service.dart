@@ -86,6 +86,13 @@ class ApiService {
   /// 本机以为 token 是正式的、服务器却说待授权时调用，由 AuthService 设置，用来回登录闸门。
   static void Function()? onDeviceNotAuthorized;
 
+  /// 服务器不接受没有设备号的 token。升级前登录的手机装上新版后，换证之前会收到。
+  static const int _codeUpgradeRequired = 2305;
+
+  /// 用升级前的 token 发请求、被要求升级时调用，由 AuthService 设置，用来换成带设备号的。
+  /// 返回 true 表示这个登录态换不了，只能重新登录。
+  static Future<bool> Function()? onLegacySessionRejected;
+
   /// 续期时返回，只发给桌面：这台设备已被其他设备移除。
   static const int _codeDeviceRemoved = 2206;
 
@@ -180,6 +187,15 @@ class ApiService {
           }
           if (code == _codeDeviceNotAuthorized) {
             _handleDeviceNotAuthorized(response.requestOptions).then(
+              (retryResp) => retryResp != null
+                  ? handler.resolve(retryResp)
+                  : handler.next(response),
+              onError: (Object _) => handler.next(response),
+            );
+            return;
+          }
+          if (code == _codeUpgradeRequired) {
+            _handleLegacySession(response.requestOptions).then(
               (retryResp) => retryResp != null
                   ? handler.resolve(retryResp)
                   : handler.next(response),
@@ -287,6 +303,11 @@ class ApiService {
 
     return autoLogoutCodes.contains(code);
   }
+
+  /// 续期接口返回这些时，登录态已经没救了。用临时密码登录的会话不给续期（2711），
+  /// 过期后连密码也改不了，只能重新登录。
+  bool _endsSession(Object? code) =>
+      _shouldAutoLogout(code) || code == _codeMustChangePassword;
 
   bool _isRefreshRequest(RequestOptions options) {
     final path = options.path.toLowerCase();
@@ -400,6 +421,26 @@ class ApiService {
     return null;
   }
 
+  /// 升级前的 token 被拒：换证后用新 token 重试一次，换不了就回登录页。
+  /// 刚续期过再重试的请求也要处理：access token 过期时，续期换来的仍是没有设备号的。
+  ///
+  /// 改密码的请求不能在这里等换证：两者排同一个队，会互相等。它自己先换好再发。
+  Future<Response<dynamic>?> _handleLegacySession(
+      RequestOptions requestOptions) async {
+    final handle = onLegacySessionRejected;
+    if (handle == null ||
+        requestOptions.path == '/auth/password' ||
+        requestOptions.path == '/auth/device-session' ||
+        _accountChanged(requestOptions)) {
+      return null;
+    }
+    final mustLogin = await handle();
+    if (mustLogin) _handleTokenInvalid(requestOptions);
+    // 没换成就不重试，否则会一直被拒
+    if (AuthSession.isLegacyDevice) return null;
+    return _retryWithRotatedToken(requestOptions);
+  }
+
   Future<Response<dynamic>> _requestWithToken(
       RequestOptions requestOptions, String token) {
     final headers = Map<String, dynamic>.from(requestOptions.headers);
@@ -474,7 +515,7 @@ class ApiService {
           _removedRefreshToken = refreshToken.toString();
           return _RefreshResult.rejected;
         }
-        return resp.data is Map && _shouldAutoLogout(resp.data['code'])
+        return _endsSession(_codeOf(resp.data))
             ? _RefreshResult.rejected
             : _RefreshResult.unavailable;
       }
@@ -503,7 +544,8 @@ class ApiService {
       if (handleAccountBanned(e.response?.data, refreshToken.toString())) {
         return _RefreshResult.unavailable;
       }
-      return e.response?.statusCode == 401
+      return e.response?.statusCode == 401 ||
+              _endsSession(_codeOf(e.response?.data))
           ? _RefreshResult.rejected
           : _RefreshResult.unavailable;
     } catch (e) {

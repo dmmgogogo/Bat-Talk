@@ -9,6 +9,7 @@ import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/device_identity.dart';
+import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
 import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
@@ -135,10 +136,13 @@ void main() {
     AuthService();
     ws.beforeConnect = null;
     await ws.connect();
+    // 这里只要一通电话在响，用不加密的 offer 最省事；默认拒绝明文来电见 call_encryption_test
+    CallService().sendEncryptedCall = false;
     CallService().initialize();
     channel.sent.clear();
   });
   tearDown(() async {
+    CallService().sendEncryptedCall = kSendEncryptedCall;
     DesktopLayout.debugOverride = null;
     CallService().endForDeviceRemoval();
     // 登录服务还有后台请求没回来

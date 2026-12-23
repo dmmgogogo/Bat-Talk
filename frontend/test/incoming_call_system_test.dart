@@ -12,6 +12,7 @@ import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_wake.dart';
 import 'package:bat_talk/services/device_identity.dart';
+import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
@@ -153,6 +154,8 @@ void main() {
     }
   });
   setUp(() async {
+    // 这里只要一通电话在响，用不加密的 offer 最省事；默认拒绝明文来电见 call_encryption_test
+    CallService().sendEncryptedCall = false;
     id = nextId();
     systemRings = true;
     final settings = await openMemoryBox(AppConfig.settingsBox);
@@ -179,6 +182,7 @@ void main() {
     };
   });
   tearDown(() async {
+    CallService().sendEncryptedCall = kSendEncryptedCall;
     presentCall = pushCallScreen;
     debugDefaultTargetPlatformOverride = null;
     await Hive.close();

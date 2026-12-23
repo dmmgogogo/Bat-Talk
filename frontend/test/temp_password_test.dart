@@ -1,4 +1,5 @@
 // 管理员生成的临时密码：用它登录后先改密码，改掉之前不请求别的接口；账号被封禁时退出但保留本机内容。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,7 @@ import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_wake.dart';
 import 'package:bat_talk/services/device_identity.dart';
 import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
+import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
@@ -24,6 +26,7 @@ import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,6 +72,9 @@ void main() {
   /// 服务器上的状态。除改密码、登出、读自己资料外，[mustChange] 时一律 403 + 2711。
   var mustChange = false;
   var banned = false;
+
+  /// 不收没有设备号的 token（标签是 legacy 的），和后端一样先于要改密码判断。
+  var requireDevice = false;
   var authState = AuthSession.stateFull;
   String? serverFingerprint;
   Map? loginReply;
@@ -107,11 +113,13 @@ void main() {
       var status = 200;
       Map reply;
       if (banned && path != '/auth/login') {
-        status = 403;
         reply = {'code': 2713, 'msg': 'banned'};
+      } else if (requireDevice &&
+          '${requests.last.token}'.endsWith('.legacy') &&
+          path != '/auth/device-session') {
+        reply = {'code': 2305, 'msg': 'upgrade'};
       } else if (path == '/auth/login') {
         reply = loginReply ?? {'code': 200, 'data': session('login')};
-        if (loginReply != null) status = 403;
       } else if (path == '/auth/password') {
         reply = passwordReply ?? {};
         if (passwordReply == null) {
@@ -136,6 +144,10 @@ void main() {
       } else if (mustChange) {
         status = 403;
         reply = {'code': 2711, 'msg': '请先修改密码'};
+      } else if (path == '/auth/refresh-token') {
+        reply = {'code': 200, 'data': {'token': _jwt('renewed')}};
+      } else if (path == '/auth/device-session') {
+        reply = {'code': 200, 'data': session('bound')};
       } else if (path == '/keys/status') {
         reply = {
           'code': 200,
@@ -176,13 +188,16 @@ void main() {
     user = await openMemoryBox(AppConfig.userBox);
     await openMemoryBox(AppConfig.keysBox);
     await openMemoryBox(AppConfig.sessionsBox);
+    // 退出时的清理、首页会打开它们：在假时钟里打开文件的话，结束时关不掉
+    await openMemoryBox('sync_state');
+    await openMemoryBox('chat_local_state');
     await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
     await signal.generateIdentityKey(
         userId: 42, expectedFingerprint: '', reset: false);
     serverFingerprint = signal.localIdentityFingerprint();
     await signal.confirmIdentityKeyOnServer(
         userId: 42, localFingerprint: serverFingerprint!);
-    mustChange = banned = false;
+    mustChange = banned = requireDevice = false;
     authState = AuthSession.stateFull;
     loginReply = passwordReply = null;
     sockets = 0;
@@ -234,8 +249,8 @@ void main() {
   Future<void> settle(WidgetTester tester, [int rounds = 60]) async {
     for (var i = 0; i < rounds; i++) {
       await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)));
-      await tester.pump(const Duration(milliseconds: 50));
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 100));
     }
   }
 
@@ -325,6 +340,55 @@ void main() {
       expect(requests, must ? isEmpty : isNotEmpty);
       expect(sockets, must ? 0 : greaterThan(0));
     }
+  });
+
+  Future<Object?> codeOf(Future<dynamic> request) async {
+    try {
+      return (await request).data['code'];
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      return body is Map ? body['code'] : null;
+    }
+  }
+
+  test('升级前的登录被要求升级：先换证再重试，和改密码无关', () async {
+    requireDevice = true;
+    await signedIn(label: 'legacy', device: AppConfig.defaultDeviceId);
+    expect(await codeOf(ApiService().get('/friends/list')), 200);
+    expect(paths().where((p) => p != '/auth/logout'),
+        ['/friends/list', '/auth/device-session', '/friends/list']);
+    expect(AuthSession.deviceId, _device);
+    expect(auth.mustChangePassword, isFalse);
+  });
+
+  test('换证时得知要先改密码：记下就停，不来回换证，改密码也不再等换证', () async {
+    requireDevice = mustChange = true;
+    await signedIn(label: 'legacy', device: AppConfig.defaultDeviceId);
+    expect(await codeOf(ApiService().get('/friends/list')), 2305);
+    expect(auth.mustChangePassword, isTrue);
+    expect(await codeOf(ApiService().get('/friends/list')), 2305);
+    expect(paths(),
+        ['/friends/list', '/auth/device-session', '/friends/list']);
+    requests.clear();
+    await expectLater(
+        auth
+            .setPassword(oldPassword: _temp, newPassword: _fresh)
+            .timeout(const Duration(seconds: 5)),
+        throwsA(isNot(isA<TimeoutException>())));
+    expect(paths(), ['/auth/password']);
+  });
+
+  test('临时密码的会话过期后不给续期：退出登录，不停在改不了密码的页面', () async {
+    await signedIn(must: true);
+    mustChange = true;
+    passwordReply = {'code': 2201, 'msg': '已失效'};
+    try {
+      await auth.setPassword(oldPassword: _temp, newPassword: _fresh);
+    } catch (_) {}
+    expect(paths(), ['/auth/password', '/auth/refresh-token']);
+    expect(AuthSession.token, isEmpty);
+    expect(auth.mustChangePassword, isFalse);
+    await LocalContentCleaner.idle;
   });
 
   for (final desktop in [false, true]) {
@@ -481,6 +545,11 @@ void main() {
     await save(tester);
     await tester.pump();
     expect(shownError(tester, '请输入密码'), isNotNull);
+    expect(requests, isEmpty);
+    await tester.enterText(fields.first, _fresh);
+    await save(tester);
+    await tester.pump();
+    expect(shownError(tester, '新密码不能和临时密码相同'), isNotNull);
     expect(requests, isEmpty);
     await tester.enterText(fields.first, _temp);
     await save(tester);

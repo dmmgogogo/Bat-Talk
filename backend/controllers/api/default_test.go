@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/beego/beego/v2/core/config"
@@ -21,13 +20,8 @@ func TestHealth_UpgradeMatchesExampleConf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 示例里 macOS 留空，换成有值的才能看出有没有下发
-	const empty = `min_macos_version = ""`
-	if strings.Count(string(b), empty) != 1 {
-		t.Fatalf("示例配置里应有一行 %s", empty)
-	}
 	path := filepath.Join(t.TempDir(), "app.conf")
-	if err := os.WriteFile(path, []byte(strings.Replace(string(b), empty, `min_macos_version = "1.10.0+20"`, 1)), 0o600); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.NewConfig("ini", path)
@@ -62,6 +56,24 @@ func TestHealth_UpgradeMatchesExampleConf(t *testing.T) {
 			}
 		} else if got[k] != v {
 			t.Errorf("%s got %v, want %q", k, got[k], v)
+		}
+	}
+}
+
+// TestExampleConf_OnlyNewClients 示例配置：四个开关都在默认段里打开，低于 1.10.0 的一律强制升级。
+func TestExampleConf_OnlyNewClients(t *testing.T) {
+	c, err := config.NewConfig("ini", "../../conf/app.example.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"reject_login_without_password", "reject_register_without_password", "reject_identity_overwrite", "require_device_id", "upgrade::force"} {
+		if v, err := c.Bool(k); err != nil || !v {
+			t.Errorf("%s got %v err=%v", k, v, err)
+		}
+	}
+	for _, k := range []string{"min_ios_version", "min_android_version", "min_macos_version"} {
+		if v, _ := c.String("upgrade::" + k); v != "1.10.0+20" {
+			t.Errorf("%s got %q", k, v)
 		}
 	}
 }

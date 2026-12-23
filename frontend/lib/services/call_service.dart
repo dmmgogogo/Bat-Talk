@@ -247,7 +247,7 @@ class CallService {
     Future<RTCPeerConnection> Function(Map<String, dynamic>)? peerConnection,
     Future<MediaStream> Function(Map<String, dynamic>)? userMedia,
     CallMediaPlatform mediaPlatform = const CallMediaPlatform(),
-    bool sendEncryptedCall = kSendEncryptedCall,
+    this.sendEncryptedCall = kSendEncryptedCall,
     SystemCallAlert? alert,
   })  : _wsService = wsService ?? WebSocketService(),
         _apiService = apiService ?? ApiService(),
@@ -258,8 +258,7 @@ class CallService {
             ((constraints) =>
                 navigator.mediaDevices.getUserMedia(constraints)),
         _mediaPlatform = mediaPlatform,
-        _systemAlert = alert,
-        _sendEncryptedCall = sendEncryptedCall;
+        _systemAlert = alert;
 
   final WebSocketService _wsService;
   final ApiService _apiService;
@@ -270,8 +269,10 @@ class CallService {
   final Future<MediaStream> Function(Map<String, dynamic>) _getUserMedia;
   final CallMediaPlatform _mediaPlatform;
 
-  /// 拨语音用密文，同时拒绝明文信令。拨视频总是密文，不看它。
-  final bool _sendEncryptedCall;
+  /// 拨语音用密文，同时拒绝明文信令，默认是编译期常量 [kSendEncryptedCall]，只有测试可以改。
+  /// 拨视频总是密文，不看它。
+  @visibleForTesting
+  bool sendEncryptedCall;
 
   /// 用到时才取，创建它要注册通道。
   SystemCallAlert? _systemAlert;
@@ -579,8 +580,8 @@ class CallService {
     _signalService.ensureIdentityWritable();
 
     final call = CallSignaling.outgoing(
-      // 视频一律用密文。不能去改 _sendEncryptedCall，它还决定收不收明文来电
-      encrypted: video || _sendEncryptedCall,
+      // 视频一律用密文。不能去改 sendEncryptedCall，它还决定收不收明文来电
+      encrypted: video || sendEncryptedCall,
       localUserId: _signalService.currentUserId ?? 0,
       remoteUserId: recipientUserId,
       // 明文的也用同样的格式：服务器和原生只认这种编号，别的不发来电推送
@@ -1007,7 +1008,7 @@ class CallService {
       unawaited(_openEncryptedOffer(from, callId, content));
       return;
     }
-    if (_sendEncryptedCall) {
+    if (sendEncryptedCall) {
       _refuseOffer(from, callId, CallNotice.peerUpgradeRequired,
           reason: CallRejectReason.upgradeRequired);
       return;
