@@ -41,6 +41,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
   final AudioService _audioService = AudioService();
   int _duration = 0;
   StreamSubscription<int>? _durationSub;
+  StreamSubscription<void>? _interruptedSub;
   late AnimationController _pulseController;
   bool _started = false;
 
@@ -66,6 +67,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
   @override
   void dispose() {
     _durationSub?.cancel();
+    _interruptedSub?.cancel();
     _pulseController.dispose();
     _keysFocus.dispose();
     // 如果组件销毁时还在录音，取消录音
@@ -93,6 +95,12 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
     }
 
     _started = true;
+    // 接了电话，录音已经丢弃
+    _interruptedSub = _audioService.interruptedStream.listen((_) {
+      _durationSub?.cancel();
+      _started = false;
+      if (mounted) widget.onCancel();
+    });
     _durationSub = _audioService.recordDurationStream.listen((d) {
       if (mounted) setState(() => _duration = d);
       // 最长 60 秒自动发送

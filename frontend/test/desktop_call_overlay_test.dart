@@ -100,6 +100,15 @@ class _Service implements CallService {
   Future<double?> readAudioLevel() async => null;
   @override
   Future<void> ensureInCallAudioReady() async {}
+  /// 用户点过「视频接听」，视频也可用了。
+  bool cameraRequested = false;
+  @override
+  bool takeCameraRequest() {
+    final requested = cameraRequested;
+    cameraRequested = false;
+    return requested;
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -496,6 +505,26 @@ void main() {
     await tester.tap(find.text('打开系统设置'));
     await settle(tester);
     expect(opened, contains('openMicrophoneSettings'));
+    await finish(tester);
+  });
+
+  testWidgets('视频接听：浮层上先说明再开；没权限给出原因，通话不断；双画面', (tester) async {
+    await show(tester);
+    call(outgoing: false, video: true);
+    service.cameraRequested = true;
+    service.camera = CallCameraResult.permissionDenied;
+    service.videoState.value = CallVideoState.start(
+            encrypted: true, isOutgoing: false, intent: CallMedia.video)
+        .channelOpened();
+    service.go(CallState.connected);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('call_small_window')), findsOneWidget);
+    expect(find.text('开启摄像头？'), findsOneWidget);
+    await tester.tap(find.text('开启'));
+    await settle(tester);
+    expect(service.log.last, '摄像头 true');
+    expect(find.textContaining('隐私与安全性'), findsOneWidget);
+    expect(service.state, CallState.connected);
     await finish(tester);
   });
 

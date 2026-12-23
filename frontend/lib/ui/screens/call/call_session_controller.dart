@@ -33,6 +33,9 @@ class CallSessionController extends ChangeNotifier {
   /// 拨出时要不要开视频，来电不看这个。通话中的状态见 [video]。
   final bool startsWithVideo;
 
+  /// 用户点了「视频接听」，该打开摄像头了：界面先给出第一次的说明，返回是否继续。
+  final Future<bool> Function()? onConfirmCamera;
+
   /// 刚结束时调用一次，用来显示提示，文字见 [endMessage]。
   final void Function(CallStateEvent event)? onEnded;
 
@@ -84,6 +87,7 @@ class CallSessionController extends ChangeNotifier {
     required this.contactId,
     required this.isOutgoing,
     bool video = false,
+    this.onConfirmCamera,
     this.onEnded,
     this.onClose,
     this.onRecordSent,
@@ -147,6 +151,20 @@ class CallSessionController extends ChangeNotifier {
     _syncNotice();
     _syncAwake();
     notifyListeners();
+    _openRequestedCamera();
+  }
+
+  /// 点「视频接听」的那一通，接通并且视频可用后打开摄像头，只试一次。
+  Future<void> _openRequestedCamera() async {
+    if (isOutgoing ||
+        _state != CallState.connected ||
+        !_callService.takeCameraRequest()) {
+      return;
+    }
+    if (!(await onConfirmCamera?.call() ?? false)) return;
+    // 看说明的时候可能已经结束，或自己点开了
+    if (_ended || _disposed || video.localCamera != CallCameraState.off) return;
+    _onCameraResult(await _callService.setCameraEnabled(true));
   }
 
   /// 摄像头开着或在看对方画面时不熄屏。
@@ -213,6 +231,7 @@ class CallSessionController extends ChangeNotifier {
       // 铃声播放器可能覆盖 iOS 音频会话，停止后再确保一次通话路由
       _callService.ensureInCallAudioReady();
       _startDurationTimer();
+      _openRequestedCamera();
     }
 
     if (event.state == CallState.ended) {

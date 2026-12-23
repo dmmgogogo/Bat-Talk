@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
+import 'audio_service.dart';
 
 /// 铃声服务 - 来电铃声 & 回铃音
 ///
@@ -27,6 +28,9 @@ class RingtoneService {
 
   /// 正在响的这一次来电，停铃后为 null。准备途中停了铃，后面的步骤据此作废。
   Object? _ring;
+
+  /// 来电正在响铃（包括只震动、只弹窗的）。
+  bool get isRinging => _ring != null;
   AudioPlayer? _ringtonePlayer;
   AudioPlayer? _ringbackPlayer;
 
@@ -95,14 +99,15 @@ class RingtoneService {
     if (_isIOS && _ring == null) await _invoke('releaseAudio');
   }
 
-  /// 开始震动，返回要不要播放铃声：安卓震动、静音、勿扰时不播。
+  /// 开始震动，返回要不要播放铃声：安卓震动、静音、勿扰时，iOS 正在录语音时不播。
   /// 问不到就播，不能漏掉来电。
   Future<bool> _startAlert() async =>
-      !_isPhone || await _invoke('startAlert') != false;
+      !_isPhone ||
+      await _invoke('startAlert', AudioService.microphoneInUse) != false;
 
-  Future<Object?> _invoke(String method) async {
+  Future<Object?> _invoke(String method, [Object? arguments]) async {
     try {
-      return await _channel.invokeMethod<Object?>(method);
+      return await _channel.invokeMethod<Object?>(method, arguments);
     } catch (e) {
       _logger.w('来电提醒 $method 失败: $e');
       return null;
