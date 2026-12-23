@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../../providers/contact_avatar_seed.dart';
+import '../../../providers/user_provider.dart';
+import '../../../models/user_profile.dart';
 import '../../../services/call_control.dart';
 import '../../../services/call_service.dart';
 import '../../i18n/app_text.dart';
@@ -9,6 +12,15 @@ import 'call_camera.dart';
 import 'call_session_controller.dart';
 import 'call_video_view.dart';
 import 'call_voice_wave.dart';
+
+/// 已经加载的本人资料，没有就是 null，不为它发请求。
+UserProfile? _selfProfile(BuildContext context) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  // 没人用时会销毁，用 exists 避免重新创建
+  return container.exists(userProfileProvider)
+      ? container.read(userProfileProvider).valueOrNull
+      : null;
+}
 
 /// 把 [call] 的状态变成 [CallVideoView] 和 [CallCompactBar] 要显示的内容。
 CallViewState callViewState(
@@ -20,11 +32,17 @@ CallViewState callViewState(
   bool isFullscreen = false,
 }) {
   final video = call.video;
+  final self = _selfProfile(context);
   return CallViewState(
     contactId: call.contactId,
     contactName: contactName,
     contactAvatar: contactAvatar,
     avatarSeed: contactAvatarSeedOf(context, call.contactId),
+    selfName: self?.displayName ?? '',
+    selfAvatar: self?.avatarUrl,
+    // 和个人页同一个种子
+    selfSeed: self?.username,
+    isVideoCall: video.isVideoCall,
     callState: call.state,
     statusText: call.statusText(text),
     security: call.security,

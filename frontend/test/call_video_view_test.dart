@@ -4,13 +4,37 @@ import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/call/call_video_view.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _remote = SizedBox.expand(key: ValueKey('remote'));
 const _local = SizedBox.expand(key: ValueKey('local'));
-final _window = find.byKey(const ValueKey('call_local_window'));
+final _window = find.byKey(const ValueKey('call_small_window'));
+
+final _selfPane = find.byKey(const ValueKey('call_pane_self'));
+final _peerPane = find.byKey(const ValueKey('call_pane_peer'));
+
+/// 记下画面组件被创建了几次：重新创建就可能黑一下。
+class _Probe extends StatefulWidget {
+  final String name;
+  final List<String> created;
+  _Probe(this.name, this.created) : super(key: ValueKey(name));
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.created.add(widget.name);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
+}
 
 const _sizes = [Size(390, 844), Size(844, 390), Size(900, 600)];
 
@@ -27,6 +51,8 @@ void main() {
     String name = 'Bob',
     String? notice,
     bool reconnecting = false,
+    bool videoCall = false,
+    String selfName = '',
   }) =>
       CallViewState(
         contactId: 9,
@@ -35,6 +61,8 @@ void main() {
         statusText: '03:27',
         security: CallSecurity(security, const ['🐶', '🌵', '🚀', '🎸']),
         video: video,
+        isVideoCall: videoCall,
+        selfName: selfName,
         localCamera: local,
         remoteCameraOn: remote,
         notice: notice,
@@ -50,6 +78,8 @@ void main() {
     double textScale = 1,
     bool accessible = false,
     bool settle = true,
+    Widget remote = _remote,
+    Widget local = _local,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -65,8 +95,8 @@ void main() {
           child: CallVideoView(
             state: s,
             text: AppText(language),
-            remoteVideo: _remote,
-            localVideo: _local,
+            remoteVideo: remote,
+            localVideo: local,
             actions: CallViewActions(
               onHangup: on('挂断'),
               onToggleMute: on('静音'),
@@ -287,7 +317,9 @@ void main() {
     expect(_window, findsOneWidget);
     await show(tester, state(remote: true));
     expect(find.byKey(const ValueKey('local')), findsNothing);
-    expect(_window, findsNothing);
+    expect(_window, findsOneWidget, reason: '小窗还在，换成自己的头像');
+    expect(find.descendant(of: _selfPane, matching: find.byType(SkinAvatar)),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -305,6 +337,9 @@ void main() {
     expect(opacity(tester), 1);
     await tester.tapAt(hangup);
     expect(log, ['挂断']);
+    // 刚才点到的是贴在角上的小窗，换回来
+    await tester.tap(_window);
+    await tester.pump();
 
     // 每秒的计时重建不会让按钮一直留着
     await tester.pump(const Duration(seconds: 2));
@@ -377,6 +412,209 @@ void main() {
       expect(rect(), corner);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  Finder inPane(Finder pane, String key) =>
+      find.descendant(of: pane, matching: find.byKey(ValueKey(key)));
+  Finder letter(Finder pane, String text) =>
+      find.descendant(of: pane, matching: find.text(text));
+
+  Future<void> swap(WidgetTester tester) async {
+    await tester.tap(_window);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  testWidgets('四种摄像头组合、互换前后：开着的显示画面，关着的显示头像', (tester) async {
+    for (final size in _sizes) {
+      for (final (local, remote) in [
+        (true, true), (true, false), (false, true), (false, false), //
+      ]) {
+        final s = state(
+            videoCall: true,
+            selfName: '小明',
+            local: local ? CallViewCamera.on : CallViewCamera.off,
+            remote: remote);
+        await show(tester, s, size: size);
+        for (final swapped in [false, true]) {
+          final reason = '$size 自己=$local 对方=$remote 互换=$swapped';
+          if (swapped) await swap(tester);
+          final big = swapped ? _selfPane : _peerPane;
+          final small = swapped ? _peerPane : _selfPane;
+          expect(tester.getSize(big), size, reason: reason);
+          expect(tester.getSize(small).width, lessThan(size.width / 2),
+              reason: reason);
+          expect(tester.getRect(_window), tester.getRect(small));
+          expect(inPane(_selfPane, 'local'),
+              local ? findsOneWidget : findsNothing,
+              reason: reason);
+          expect(letter(_selfPane, '小'), local ? findsNothing : findsOneWidget,
+              reason: reason);
+          expect(inPane(_peerPane, 'remote'),
+              remote ? findsOneWidget : findsNothing,
+              reason: reason);
+          expect(letter(_peerPane, 'B'), remote ? findsNothing : findsOneWidget,
+              reason: reason);
+          expect(find.text('Bob'), findsOneWidget, reason: '名字和时长一直是对方的');
+          expect(find.text('03:27'), findsOneWidget);
+          // 铺满的是实时画面才收起按钮
+          await hide(tester);
+          expect(opacity(tester), (swapped ? local : remote) ? 0 : 1,
+              reason: reason);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
+  testWidgets('等待、接通、互换、拖动、收起按钮，画面组件都只创建一次', (tester) async {
+    final created = <String>[];
+    Future<void> to(CallViewState s, {bool settle = true}) =>
+        show(tester, s,
+            settle: settle,
+            remote: _Probe('r', created),
+            local: _Probe('l', created));
+    await to(state(call: CallState.ringing, local: CallViewCamera.on));
+    expect(tester.getSize(_selfPane), const Size(390, 844));
+
+    // 接通：从铺满缩成小窗，中间有过渡
+    await to(state(videoCall: true, local: CallViewCamera.on, remote: true),
+        settle: false);
+    await tester.pump(const Duration(milliseconds: 60));
+    final half = tester.getSize(_selfPane).width;
+    expect(half, inExclusiveRange(110, 388));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getSize(_selfPane).width, 108);
+
+    for (var i = 0; i < 4; i++) {
+      await swap(tester);
+    }
+    await tester.timedDrag(
+        _window, const Offset(-300, -500), const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await swap(tester);
+    await hide(tester);
+    expect(created, ['l', 'r']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('点小窗互换并让按钮出来；点大画面收起按钮；拖过的角互换后不变', (tester) async {
+    final s = state(videoCall: true, local: CallViewCamera.on, remote: true);
+    await show(tester, s);
+    await tester.timedDrag(
+        _window, const Offset(-300, 0), const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final corner = tester.getRect(_selfPane);
+    expect(corner.left, 12);
+    expect(tester.getSize(_peerPane), const Size(390, 844), reason: '拖动不算点');
+    await swap(tester);
+    expect(tester.getRect(_peerPane), corner);
+    expect(opacity(tester), 1);
+
+    await tester.tapAt(const Offset(195, 300));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(opacity(tester), 0);
+    expect(tester.getSize(_selfPane), const Size(390, 844));
+    await swap(tester);
+    expect(tester.getSize(_peerPane), const Size(390, 844));
+    expect(opacity(tester), 1, reason: '互换时按钮也出来，再点一次就能挂断');
+    expect(log, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('互换后对方关摄像头：下一帧小窗就是头像；自己关掉，按钮回来不再收起', (tester) async {
+    await show(tester,
+        state(videoCall: true, local: CallViewCamera.on, remote: true));
+    await swap(tester);
+    await hide(tester);
+    expect(opacity(tester), 0);
+    await show(tester, state(videoCall: true, local: CallViewCamera.on),
+        settle: false);
+    expect(find.byKey(const ValueKey('remote')), findsNothing);
+    expect(letter(_peerPane, 'B'), findsOneWidget);
+    expect(find.text('对方未开摄像头'), findsOneWidget);
+    await show(tester, state(videoCall: true), settle: false);
+    expect(find.byKey(const ValueKey('local')), findsNothing);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(opacity(tester), 1);
+    await hide(tester);
+    expect(opacity(tester), 1);
+    expect(tester.getSize(_selfPane), const Size(390, 844), reason: '布局不自己换回去');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('语音通话没有小窗；中途任一方开摄像头就有，关掉后还在', (tester) async {
+    for (final s in [
+      state(local: CallViewCamera.starting),
+      state(local: CallViewCamera.on, videoCall: true),
+      state(remote: true, videoCall: true),
+    ]) {
+      await show(tester, state());
+      expect(_window, findsNothing);
+      expect(_selfPane, findsNothing);
+      await show(tester, s);
+      expect(_window, findsOneWidget);
+      if (s.isVideoCall) {
+        await show(tester, state(videoCall: true));
+        expect(_window, findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+    // 接通前也没有
+    await show(tester, state(call: CallState.ringing, videoCall: true));
+    expect(_window, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('互换后断线：只压暗对方的小窗，文字在按钮上方；自己的画面不压暗', (tester) async {
+    CallViewState s(bool lost) => state(
+        videoCall: true,
+        local: CallViewCamera.on,
+        remote: true,
+        reconnecting: lost);
+    await show(tester, s(true));
+    final full = find.byKey(const ValueKey('call_reconnecting'));
+    final small = find.byKey(const ValueKey('call_reconnecting_small'));
+    expect(full, findsOneWidget);
+    expect(small, findsNothing);
+    await tester.tap(_window);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(full, findsNothing);
+    expect(tester.getRect(small), tester.getRect(_window));
+    expect(find.text('正在重新连接…'), findsOneWidget);
+    await show(tester, s(false));
+    expect(small, findsNothing);
+    expect(find.text('正在重新连接…'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('下一通恢复默认布局；拖到一半双画面没了，不会卡住', (tester) async {
+    final s = state(videoCall: true, local: CallViewCamera.on, remote: true);
+    await show(tester, s);
+    await tester.timedDrag(
+        _window, const Offset(-300, -500), const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await swap(tester);
+    final drag = await tester.startGesture(tester.getCenter(_window));
+    await drag.moveBy(const Offset(40, 40));
+    await drag.moveBy(const Offset(40, 40));
+    await tester.pump();
+    await show(tester, state(call: CallState.ended));
+    expect(_window, findsNothing);
+    await drag.up();
+    await show(tester, state(call: CallState.idle));
+    await show(tester, s);
+    expect(tester.getSize(_peerPane), const Size(390, 844));
+    expect(tester.getRect(_selfPane).right, 378);
+    await hide(tester);
+    expect(opacity(tester), 0, reason: '拖动状态清掉了，按钮照常收起');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('接通后没有常驻动画，关掉后没有剩下的计时器', (tester) async {

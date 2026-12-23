@@ -32,12 +32,20 @@ class CallViewState {
 
   /// 字母头像的取色种子，见 contactAvatarSeedOf。
   final String? avatarSeed;
+
+  /// 自己的资料，关着摄像头时显示。取不到名字就用人形图标。
+  final String selfName;
+  final String? selfAvatar;
+  final String? selfSeed;
   final CallState callState;
 
   /// 名字下面一行：「对方振铃中…」或通话时长。
   final String statusText;
   final CallSecurity security;
   final CallViewVideo video;
+
+  /// 视频通话，或语音通话里任何一方开过摄像头。
+  final bool isVideoCall;
   final CallViewCamera localCamera;
 
   /// 对方正在发送画面。为假时立刻换回头像，不留最后一帧。
@@ -57,10 +65,14 @@ class CallViewState {
     required this.contactName,
     this.contactAvatar,
     this.avatarSeed,
+    this.selfName = '',
+    this.selfAvatar,
+    this.selfSeed,
     required this.callState,
     required this.statusText,
     this.security = const CallSecurity(CallSecurityPhase.none),
     this.video = CallViewVideo.unavailable,
+    this.isVideoCall = false,
     this.localCamera = CallViewCamera.off,
     this.remoteCameraOn = false,
     this.isMuted = false,
@@ -127,7 +139,9 @@ const callWaitingColors = [
 
 /// 一对一通话界面，语音和视频共用。铺满父组件，手机竖屏、横屏和电脑浮层都能放。
 ///
-/// 有对方画面时画面铺满，几秒没有操作就收起文字和按钮，点一下或移动鼠标再出现。
+/// 视频通话接通后始终有两个画面：一个铺满，一个是角上的小窗，点小窗互换。开着摄像头的
+/// 显示画面，关着的显示头像。铺满的是实时画面时，几秒没有操作就收起文字和按钮，
+/// 点一下或移动鼠标再出现。
 /// [remoteVideo]、[localVideo] 由使用方提供并自己铺满（含前置镜像），
 /// 只在对应的摄像头开着时才放进界面。
 class CallVideoView extends StatefulWidget {
@@ -165,18 +179,35 @@ class _CallVideoViewState extends State<CallVideoView> {
   Alignment _corner = Alignment.bottomRight;
   Offset? _dragging;
 
+  /// 自己在大画面、对方在小窗。每通电话开始时都是对方在大画面。
+  bool _swapped = false;
+
+  /// 正在互换。其余时候（例如拉窗口）大画面直接跟着变，不做过渡。
+  bool _moving = false;
+
+  /// 上次处理时大画面是不是实时画面。
+  bool _wasLive = false;
+
   CallViewState get _s => widget.state;
 
-  bool get _showsRemote =>
+  bool get _remoteLive =>
       _s._connected && _s.remoteCameraOn && widget.remoteVideo != null;
   bool get _localOn =>
       _s.callState != CallState.ended && _s.localCamera != CallViewCamera.off;
-
-  /// 等待接听时自己的画面铺满，接通后缩成小窗。
-  bool get _localFull =>
-      _s._waiting &&
+  bool get _localLive =>
+      _localOn &&
       _s.localCamera == CallViewCamera.on &&
       widget.localVideo != null;
+
+  /// 等待接听时自己的画面铺满，接通后缩成小窗。
+  bool get _localFull => _s._waiting && _localLive;
+
+  /// 同时有大画面和小窗。双方都没开过摄像头的语音通话没有。
+  bool get _dual =>
+      _s._connected && (_s.isVideoCall || _localOn || _s.remoteCameraOn);
+
+  /// 接通后铺满的是实时画面，而不是头像。
+  bool get _bigLive => _dual && (_swapped ? _localLive : _remoteLive);
 
   @override
   void didChangeDependencies() {
@@ -187,11 +218,13 @@ class _CallVideoViewState extends State<CallVideoView> {
   @override
   void didUpdateWidget(CallVideoView old) {
     super.didUpdateWidget(old);
+    if (!_dual) _dragging = null;
+    if (!_s._connected) {
+      _swapped = false;
+      _corner = Alignment.bottomRight;
+    }
     // 计时每秒都会重建，只有画面出现或消失时才重新算
-    final before = old.state._connected &&
-        old.state.remoteCameraOn &&
-        old.remoteVideo != null;
-    if (before != _showsRemote) _showControls();
+    if (_bigLive != _wasLive) _showControls();
   }
 
   @override
@@ -202,8 +235,9 @@ class _CallVideoViewState extends State<CallVideoView> {
 
   void _restartHideTimer() {
     _hideTimer?.cancel();
+    _wasLive = _bigLive;
     // 读屏用户找不到会消失的按钮，所以不收起
-    if (!_showsRemote || MediaQuery.accessibleNavigationOf(context)) {
+    if (!_bigLive || MediaQuery.accessibleNavigationOf(context)) {
       _controlsVisible = true;
       return;
     }
@@ -219,7 +253,7 @@ class _CallVideoViewState extends State<CallVideoView> {
   }
 
   void _onTapBackground() {
-    if (!_showsRemote) return;
+    if (!_bigLive) return;
     if (_controlsVisible && !MediaQuery.accessibleNavigationOf(context)) {
       _hideTimer?.cancel();
       setState(() => _controlsVisible = false);
@@ -228,9 +262,18 @@ class _CallVideoViewState extends State<CallVideoView> {
     }
   }
 
+  void _swap() {
+    setState(() {
+      _swapped = !_swapped;
+      _moving = true;
+    });
+    // 按钮收起后小窗会贴到角上，压着挂断原来的位置：点到它时按钮也要出来
+    _showControls();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final onVideo = _showsRemote || _localFull;
+    final onVideo = _dual || _localFull;
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.3,
       child: Material(
@@ -248,34 +291,17 @@ class _CallVideoViewState extends State<CallVideoView> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _onTapBackground,
-                    child: AnimatedSwitcher(
-                      duration: CallVideoView._fade,
-                      // 换回头像时画面立刻拿掉，不带着最后一帧淡出
-                      reverseDuration: Duration.zero,
-                      layoutBuilder: (current, previous) => Stack(
-                        fit: StackFit.expand,
-                        children: [...previous, if (current != null) current],
-                      ),
-                      child: KeyedSubtree(
-                        key: ValueKey((_showsRemote, _localFull)),
-                        child: _showsRemote
-                            ? widget.remoteVideo!
-                            : _localFull
-                                ? widget.localVideo!
-                                : _buildAvatarStage(metrics),
-                      ),
-                    ),
-                  ),
-                  if (_showsRemote && _s.reconnecting) _buildReconnecting(),
+                  _buildPane(size, metrics,
+                      self: _localFull || (_dual && _swapped), big: true),
+                  if (_bigLive && !_swapped && _s.reconnecting)
+                    _buildReconnecting(),
                   if (onVideo) ...[
                     _scrim(top: true, metrics: metrics),
                     _scrim(top: false, metrics: metrics),
                     _buildVideoHeader(metrics),
                   ],
-                  if (_localOn && !_localFull) _buildLocalWindow(size, metrics),
+                  if (_dual)
+                    _buildPane(size, metrics, self: !_swapped, big: false),
                   _buildBottom(metrics, onVideo),
                 ],
               ),
@@ -335,6 +361,7 @@ class _CallVideoViewState extends State<CallVideoView> {
         : metrics.bottomSpace;
     final height = solid + fade;
     return Align(
+      key: ValueKey(top),
       alignment: top ? Alignment.topCenter : Alignment.bottomCenter,
       child: IgnorePointer(
         child: _fading(
@@ -382,7 +409,7 @@ class _CallVideoViewState extends State<CallVideoView> {
         hintStyle: TextStyle(color: color, fontSize: 12),
       );
 
-  /// 画面上方：名字、时长、校验 emoji。没核对成功的警告不跟着收起。
+  /// 画面上方：对方的名字、时长、校验 emoji，互换后也不变。没核对成功的警告不跟着收起。
   Widget _buildVideoHeader(_Metrics m) {
     final warns = _s.security.phase == CallSecurityPhase.sasMissing ||
         _s.security.phase == CallSecurityPhase.plain;
@@ -398,6 +425,7 @@ class _CallVideoViewState extends State<CallVideoView> {
           color: Colors.white, fontSize: 15, fontFeatures: _tabular),
     );
     return Positioned(
+      key: const ValueKey('call_header'),
       top: m.padding.top + (m.short ? 10 : 14),
       left: m.padding.left + 20,
       right: m.padding.right + 20,
@@ -449,7 +477,7 @@ class _CallVideoViewState extends State<CallVideoView> {
     );
   }
 
-  /// 没有画面时：渐变底、头像、名字、状态、校验 emoji。矮的时候左右排。
+  /// 语音通话，或接通前没有自己的画面：渐变底、头像、名字、状态、校验 emoji。矮的时候左右排。
   Widget _buildAvatarStage(_Metrics m) {
     final s = _s;
     final avatar = CallAvatarHalo(
@@ -489,7 +517,7 @@ class _CallVideoViewState extends State<CallVideoView> {
           constraints: const BoxConstraints(minHeight: 60),
           child: _sas(),
         ),
-        if (widget.voiceWave != null && !_localOn)
+        if (widget.voiceWave != null)
           SizedBox(
             width: 220,
             height: 46,
@@ -527,95 +555,167 @@ class _CallVideoViewState extends State<CallVideoView> {
     );
   }
 
-  Widget _buildLocalWindow(Size size, _Metrics m) {
-    // 让开按钮和上方的文字，它们收起后可以贴边
-    final belowHeader =
-        _showsRemote && _controlsVisible && !m.short && size.width < 800;
-    final area = Rect.fromLTRB(
-      m.padding.left + 12,
-      belowHeader ? m.headerSpace : m.padding.top + 12,
-      size.width - m.padding.right - 12,
-      size.height - (_controlsVisible ? m.bottomSpace : m.padding.bottom + 12),
-    );
-    final w = m.local;
-    final range = Rect.fromLTRB(
-      area.left,
-      area.top,
-      (area.right - w.width).clamp(area.left, double.infinity),
-      (area.bottom - w.height).clamp(area.top, double.infinity),
-    );
+  /// 自己或对方的一格，铺满或在角上。
+  ///
+  /// 互换只改位置和大小：两格各有固定的 key，画面组件一直是同一个，不会重建黑一下。
+  Widget _buildPane(Size size, _Metrics m,
+      {required bool self, required bool big}) {
+    final range = _windowRange(size, m);
     final rest = Offset(
       _corner.x < 0 ? range.left : range.right,
       _corner.y < 0 ? range.top : range.bottom,
     );
-    final at = _dragging ?? rest;
+    final rect =
+        big ? Offset.zero & size : (_dragging ?? rest) & m.local;
+    final still = big ? !_moving : _dragging != null;
+    final radius = BorderRadius.circular(big ? 0 : 14);
 
-    return AnimatedPositioned(
-      duration:
-          _dragging == null ? const Duration(milliseconds: 260) : Duration.zero,
+    return AnimatedPositioned.fromRect(
+      key: ValueKey(self ? 'call_pane_self' : 'call_pane_peer'),
+      duration: still ? Duration.zero : const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
-      left: at.dx,
-      top: at.dy,
-      width: w.width,
-      height: w.height,
-      child: GestureDetector(
-        key: const ValueKey('call_local_window'),
-        onTap: _onTapBackground,
-        onPanStart: (_) => setState(() => _dragging = rest),
-        onPanUpdate: (d) {
-          final p = _dragging! + d.delta;
-          setState(() => _dragging = Offset(
-                p.dx.clamp(range.left, range.right),
-                p.dy.clamp(range.top, range.bottom),
-              ));
-        },
-        onPanCancel: () => setState(() => _dragging = null),
-        onPanEnd: (d) {
-          // 甩出去的算上惯性
-          final p = _dragging! + d.velocity.pixelsPerSecond * 0.15;
-          setState(() {
-            _corner = Alignment(
-              p.dx < range.center.dx ? -1 : 1,
-              p.dy < range.center.dy ? -1 : 1,
-            );
-            _dragging = null;
-          });
-          _restartHideTimer();
-        },
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: const [
-              BoxShadow(
+      onEnd: () => _moving = false,
+      rect: rect,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [
+            if (!big)
+              const BoxShadow(
                   color: Color(0x66000000),
                   blurRadius: 16,
                   offset: Offset(0, 4)),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildContent(m, self: self, big: big),
+              if (!big && !self && _remoteLive && _s.reconnecting)
+                const ColoredBox(
+                  key: ValueKey('call_reconnecting_small'),
+                  color: Color(0xA6000000),
+                  child: _Spinner(),
+                ),
+              if (big)
+                GestureDetector(
+                  key: const ValueKey('call_background'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _onTapBackground,
+                )
+              else
+                _buildWindowTouch(range, rest),
             ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child:
-                _s.localCamera == CallViewCamera.on && widget.localVideo != null
-                    ? widget.localVideo
-                    : const ColoredBox(
-                        color: Color(0xFF2A3140),
-                        child: Center(
-                          child: SizedBox.square(
-                            dimension: 22,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white70),
-                          ),
-                        ),
-                      ),
           ),
         ),
       ),
     );
   }
 
+  /// 一格里的内容。摄像头一关就换成头像，不管这一格在哪。
+  Widget _buildContent(_Metrics m, {required bool self, required bool big}) {
+    final live = self ? _localLive : _remoteLive;
+    final (kind, child) = !_dual && !_localFull
+        ? ('stage', _buildAvatarStage(m))
+        : live
+            ? ('video', self ? widget.localVideo! : widget.remoteVideo!)
+            : self && _localOn
+                ? (
+                    'starting',
+                    const ColoredBox(color: Color(0xFF2A3140), child: _Spinner())
+                  )
+                : ('avatar', _buildAvatar(m, self: self, big: big));
+    return AnimatedSwitcher(
+      duration: CallVideoView._fade,
+      // 换回头像时画面立刻拿掉，不带着最后一帧淡出
+      reverseDuration: Duration.zero,
+      layoutBuilder: (current, previous) => Stack(
+        fit: StackFit.expand,
+        children: [...previous, if (current != null) current],
+      ),
+      child: KeyedSubtree(key: ValueKey(kind), child: child),
+    );
+  }
+
+  /// 视频通话里没开摄像头的一方：深色底上的头像。小窗的底色浅一点，和大画面分得开。
+  Widget _buildAvatar(_Metrics m, {required bool self, required bool big}) {
+    final s = _s;
+    final name = self ? s.selfName : s.contactName;
+    final size = big ? m.avatar : m.local.shortestSide * 0.5;
+    return ColoredBox(
+      color: Color(big ? 0xFF171C26 : 0xFF343D4F),
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SkinAvatar(
+            seed: self
+                ? s.selfSeed ?? name
+                : s.avatarSeed ?? '${s.contactId}-$name',
+            label: name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+            icon: self && name.isEmpty ? Icons.person_rounded : null,
+            size: size,
+            avatarUrl: self ? s.selfAvatar : s.contactAvatar,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 小窗左上角能到的范围：让开按钮和上方的文字，它们收起后可以贴边。
+  Rect _windowRange(Size size, _Metrics m) {
+    final belowHeader = _controlsVisible && !m.short && size.width < 800;
+    final area = Rect.fromLTRB(
+      m.padding.left + 12,
+      belowHeader ? m.headerSpace : m.padding.top + 12,
+      size.width - m.padding.right - 12,
+      size.height - (_controlsVisible ? m.bottomSpace : m.padding.bottom + 12),
+    );
+    return Rect.fromLTRB(
+      area.left,
+      area.top,
+      (area.right - m.local.width).clamp(area.left, double.infinity),
+      (area.bottom - m.local.height).clamp(area.top, double.infinity),
+    );
+  }
+
+  /// 小窗的点击互换和拖动。盖在画面上面，画面组件不跟着它重建。
+  Widget _buildWindowTouch(Rect range, Offset rest) => Semantics(
+        key: const ValueKey('call_small_window'),
+        button: true,
+        label: widget.text.t('call_swap_views'),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _swap,
+          onPanStart: (_) => setState(() => _dragging = rest),
+          onPanUpdate: (d) {
+            final p = (_dragging ?? rest) + d.delta;
+            setState(() => _dragging = Offset(
+                  p.dx.clamp(range.left, range.right),
+                  p.dy.clamp(range.top, range.bottom),
+                ));
+          },
+          onPanCancel: () => setState(() => _dragging = null),
+          onPanEnd: (d) {
+            // 甩出去的算上惯性
+            final p =
+                (_dragging ?? rest) + d.velocity.pixelsPerSecond * 0.15;
+            setState(() {
+              _corner = Alignment(
+                p.dx < range.center.dx ? -1 : 1,
+                p.dy < range.center.dy ? -1 : 1,
+              );
+              _dragging = null;
+            });
+            _restartHideTimer();
+          },
+        ),
+      );
+
   /// 按钮上方的一句话，最要紧的一条。
   String? get _hint {
-    if (_s.reconnecting && !_showsRemote) {
+    if (_s.reconnecting && !(_bigLive && !_swapped)) {
       return widget.text.t('call_reconnecting');
     }
     if (_s.notice != null) return _s.notice;
@@ -633,8 +733,7 @@ class _CallVideoViewState extends State<CallVideoView> {
   Widget _buildBottom(_Metrics m, bool onVideo) {
     final hint = _hint;
     // 不压在小窗上：宽的时候两边都让开，保持居中；窄的时候只让一边，挨着小窗
-    final beside =
-        _localOn && !_localFull && _corner.y > 0 ? m.local.width + 12 : 0.0;
+    final beside = _dual && _corner.y > 0 ? m.local.width + 12 : 0.0;
     final narrow = beside > 0 && !m.short && !m._wide;
     return Positioned(
       left: m.padding.left + 12,
@@ -760,6 +859,19 @@ class _CallVideoViewState extends State<CallVideoView> {
       button(Icons.call_end_rounded, 'call_hangup', a.onHangup, color: callRejectColor),
     ];
   }
+}
+
+class _Spinner extends StatelessWidget {
+  const _Spinner();
+
+  @override
+  Widget build(BuildContext context) => const Center(
+        child: SizedBox.square(
+          dimension: 22,
+          child: CircularProgressIndicator(
+              strokeWidth: 2, color: Colors.white70),
+        ),
+      );
 }
 
 const callRejectColor = Color(0xFFEB4B45);
