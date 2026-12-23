@@ -86,6 +86,10 @@ abstract final class Tg {
   static const double navInset = 4;
   static const double navSelectedExtra = 17;
   static const double navIcon = 27;
+
+  /// 底栏里自己的头像。比图标小，选中时外面那圈才不碰到下面的字。
+  static const double navAvatar = 24;
+  static const double navAvatarRing = 1.5;
   static const double navLabelSize = 10;
 
   // ===== 弹出的整页卡片 =====

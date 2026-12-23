@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bat_talk/models/user_profile.dart';
+import 'package:bat_talk/providers/user_provider.dart';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/chat_visibility.dart';
 import 'package:bat_talk/main.dart' show debugOpenNotification, navigatorKey;
@@ -2355,6 +2357,16 @@ void main() {
             };
       expect(labels, ['联系人', '通话', '聊天', '设置']);
       expect(index, 2);
+      Widget? avatar() => desktop
+          ? tester.widget<DesktopTabBar>(find.byType(DesktopTabBar)).items.last.avatar
+          : tester.widget<SonarBottomNav>(find.byType(SonarBottomNav)).items.last.avatar;
+      container(tester).read(userProfileProvider.notifier).state =
+          AsyncValue.data(UserProfile(
+              userId: 1, username: 'me', nickname: '阿狸', avatarUrl: '',
+              phoneNumber: '13800000000', createdAt: 1, lastLoginAt: 1));
+      await tester.pump();
+      expect(avatar(), isA<SkinAvatar>().having((a) => a.label, '字', '阿'),
+          reason: '「设置」显示自己的头像');
       List<int> badges() => desktop
           ? [
               for (final i in tester

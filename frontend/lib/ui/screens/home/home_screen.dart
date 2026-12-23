@@ -37,6 +37,7 @@ import '../../desktop/desktop_rail.dart';
 import '../../desktop/desktop_shell.dart';
 import '../../desktop/desktop_tab_bar.dart';
 import '../../theme/tg_mac_metrics.dart';
+import '../../theme/tg_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../route_stack.dart';
 import '../../widgets/sonar/sonar_support.dart';
@@ -843,7 +844,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               currentIndex: _currentTab.index,
               onTap: (index) => _selectTab(DesktopTab.values[index]),
               items: [
-                // 图标参照 Telegram：圆形人像 / 电话 / 双气泡 / 齿轮
+                // 图标参照 Telegram：圆形人像 / 电话 / 双气泡 / 自己的头像
                 SonarNavItem(
                     icon: Icons.account_circle,
                     label: text.t('tab_contacts'),
@@ -853,7 +854,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     icon: Icons.forum,
                     label: text.t('tab_chats'),
                     badge: _chatUnread),
-                SonarNavItem(icon: Icons.settings, label: meTabLabel),
+                SonarNavItem(
+                  icon: Icons.settings,
+                  label: meTabLabel,
+                  // 资料没加载出来时先用齿轮
+                  avatar: switch (profileAsync.valueOrNull) {
+                    null => null,
+                    final me => SkinAvatar(
+                        seed: me.username,
+                        label: meMonogram,
+                        size: Tg.navAvatar,
+                        avatarUrl: me.avatarUrl),
+                  },
+                ),
               ],
             )
           : SafeArea(

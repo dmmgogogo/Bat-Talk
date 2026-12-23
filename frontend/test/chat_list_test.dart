@@ -22,6 +22,7 @@ import 'package:bat_talk/ui/widgets/draft_preview.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
 import 'package:flutter/material.dart';
@@ -421,6 +422,50 @@ void main() {
       }
     }
   }, skip: !File(realFont).existsSync());
+
+  testWidgets('底栏「设置」用头像代替图标，选中时外面加一圈，大小和位置不变', (tester) async {
+    Future<Rect> show(int index, {Widget? avatar}) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppSkin.classicBlueTheme(),
+        home: Scaffold(
+          bottomNavigationBar: SonarBottomNav(
+            currentIndex: index,
+            onTap: (_) {},
+            items: [
+              const SonarNavItem(icon: Icons.forum, label: '聊天'),
+              SonarNavItem(icon: Icons.settings, label: '设置', avatar: avatar),
+            ],
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return tester.getRect(avatar == null
+          ? find.byIcon(Icons.settings)
+          : find.byType(SkinAvatar));
+    }
+
+    BorderSide ring() => ((tester
+            .widgetList<Container>(find.ancestor(
+                of: find.byType(SkinAvatar), matching: find.byType(Container)))
+            .map((c) => c.foregroundDecoration)
+            .whereType<ShapeDecoration>()
+            .single)
+        .shape as CircleBorder)
+        .side;
+
+    final icon = await show(0);
+    const me = SkinAvatar(seed: 'me', label: '我', size: Tg.navAvatar);
+    final off = await show(0, avatar: me);
+    expect(find.byIcon(Icons.settings), findsNothing);
+    expect(off.center, icon.center, reason: '和原来的图标占同样的位置');
+    expect(off.height + Tg.navAvatarRing * 2, lessThanOrEqualTo(icon.height),
+        reason: '加上圈也不碰到下面的字');
+    expect(ring().color, Colors.transparent);
+    final on = await show(1, avatar: me);
+    expect(on, off);
+    expect(ring().color, AppSkin.classicBlueTheme().colorScheme.primary);
+    expect(ring().strokeAlign, BorderSide.strokeAlignOutside);
+  });
 
   // 几种字体的上下比例不同，混在一行会互相撑高
   const latinFont = '/System/Library/Fonts/SFNS.ttf';

@@ -11,7 +11,11 @@ class SonarNavItem {
 
   /// 角标数字，0 不显示。
   final int badge;
-  const SonarNavItem({required this.icon, required this.label, this.badge = 0});
+
+  /// 有就代替 [icon]，选中时外面加一圈主色。自己按 [Tg.navAvatar] 定大小。
+  final Widget? avatar;
+  const SonarNavItem(
+      {required this.icon, required this.label, this.badge = 0, this.avatar});
 }
 
 /// 悬浮胶囊底栏，照 Telegram：毛玻璃、细描边、淡阴影，列表内容可从后面透出
@@ -138,7 +142,27 @@ class _NavCell extends StatelessWidget {
                   textScaler: TextScaler.noScaling,
                   style: const TextStyle(
                       fontSize: 13, height: 1.2, letterSpacing: 0, fontWeight: FontWeight.w400)),
-              child: Icon(item.icon, size: Tg.navIcon, color: color),
+              child: switch (item.avatar) {
+                null => Icon(item.icon, size: Tg.navIcon, color: color),
+                final avatar => SizedBox.square(
+                    dimension: Tg.navIcon,
+                    child: Center(
+                      child: Container(
+                        // 画在头像外面，选中前后头像大小不变
+                        foregroundDecoration: ShapeDecoration(
+                          shape: CircleBorder(
+                            side: BorderSide(
+                              color: selected ? color : Colors.transparent,
+                              width: Tg.navAvatarRing,
+                              strokeAlign: BorderSide.strokeAlignOutside,
+                            ),
+                          ),
+                        ),
+                        child: ExcludeSemantics(child: avatar),
+                      ),
+                    ),
+                  ),
+              },
             ),
             const SizedBox(height: 2),
             Text(
