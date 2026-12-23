@@ -207,7 +207,7 @@ class GroupInfoScreen extends ConsumerWidget {
         Icon(Icons.mic_off, size: 16, color: cs.onSurfaceVariant),
       if (member.role != GroupRole.member)
         RoleTag(
-            label: member.role.displayName,
+            label: text.t(member.role.labelKey),
             owner: member.role == GroupRole.owner),
       if (canKick)
         IconButton(

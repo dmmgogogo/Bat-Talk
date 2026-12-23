@@ -19,14 +19,15 @@ extension GroupRoleExtension on GroupRole {
     }
   }
 
-  String get displayName {
+  /// 界面上的叫法，AppText 的键。
+  String get labelKey {
     switch (this) {
       case GroupRole.owner:
-        return '群主';
+        return 'group_role_owner';
       case GroupRole.admin:
-        return '管理员';
+        return 'group_role_admin';
       case GroupRole.member:
-        return '成员';
+        return 'group_role_member';
     }
   }
 

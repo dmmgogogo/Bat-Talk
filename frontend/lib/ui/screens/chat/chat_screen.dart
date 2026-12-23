@@ -2688,17 +2688,17 @@ class _ChatMessageBubbleState extends State<ChatMessageBubble>
   }
 
   String _formatCallDuration(int seconds) {
-    if (seconds < 60) {
-      return '$seconds秒';
-    }
-
     final minutes = seconds ~/ 60;
     final remainingSeconds = seconds % 60;
-    if (remainingSeconds == 0) {
-      return '$minutes分';
-    }
-
-    return '$minutes分$remainingSeconds秒';
+    final key = minutes == 0
+        ? 'call_duration_s'
+        : remainingSeconds == 0
+            ? 'call_duration_m'
+            : 'call_duration_ms';
+    return widget.text
+        .t(key)
+        .replaceAll('{m}', '$minutes')
+        .replaceAll('{s}', '$remainingSeconds');
   }
 
   /// 贴纸消息显示的大小（参照 Telegram，不带气泡）。

@@ -592,6 +592,13 @@ void main() {
   ProviderContainer container(WidgetTester tester) =>
       ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
 
+  Future<void> useLanguage(WidgetTester tester, AppLanguage language) async {
+    await tester.runAsync(() => container(tester)
+        .read(appLanguageProvider.notifier)
+        .setLanguage(language));
+    await settle(tester);
+  }
+
   NavigatorState navigatorKeyOf(WidgetTester tester) =>
       tester.state<NavigatorState>(find.byType(Navigator).first);
 
@@ -3151,8 +3158,25 @@ void main() {
       received(3,
           text: record('false,"reason":"timeout","media":"video"'),
           type: AppConfig.messageTypeCall),
+      received(4,
+          text: '{"duration":31,"connected":true}',
+          type: AppConfig.messageTypeCall),
+      received(5,
+          text: '{"duration":120,"connected":true}',
+          type: AppConfig.messageTypeCall),
     ];
     await show(tester, chat);
+    expect(find.text('语音通话 · 31秒'), findsOneWidget);
+    expect(find.text('语音通话 · 2分'), findsOneWidget);
+    await useLanguage(tester, AppLanguage.en);
+    for (final label in [
+      'Voice call · 31 sec',
+      'Voice call · 2 min',
+      'Voice call · 1 min 5 sec',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await useLanguage(tester, AppLanguage.zh);
     for (final label in ['语音通话 · 1分5秒', '视频通话 · 1分5秒', '视频通话 · 未接来电']) {
       await tester.tap(find.text(label));
       await settle(tester);
@@ -3306,6 +3330,10 @@ void main() {
       expect(find.widgetWithText(RoleTag, '群主'), findsOneWidget);
       expect(find.widgetWithText(RoleTag, '管理员'), findsOneWidget);
       expect(find.widgetWithText(RoleTag, '成员'), findsNothing);
+      await useLanguage(tester, AppLanguage.en);
+      expect(find.widgetWithText(RoleTag, 'owner'), findsOneWidget);
+      expect(find.widgetWithText(RoleTag, 'admin'), findsOneWidget);
+      await useLanguage(tester, AppLanguage.zh);
       // 群主不能被移除，其余两人管理员以上可以
       expect(find.byTooltip(t.t('kick_member')),
           canEdit ? findsNWidgets(2) : findsNothing);

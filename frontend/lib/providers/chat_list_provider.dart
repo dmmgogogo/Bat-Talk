@@ -447,11 +447,12 @@ String? _url(String? avatar) => avatar == null || avatar.trim().isEmpty
     : AppConfig.resolveFileUrl(avatar.trim());
 
 String _memberLine(Group group, AppLanguage language) {
-  final count = AppText(language)
+  final text = AppText(language);
+  final count = text
       .t('groups_people_count')
       .replaceAll('{count}', '${group.memberCount}');
   final role = group.myRole;
-  return role == null ? count : '$count • ${role.displayName}';
+  return role == null ? count : '$count • ${text.t(role.labelKey)}';
 }
 
 /// 聊天页返回键上的未读数：除 [DetailTarget] 这个会话以外的合计，免打扰的群不计，

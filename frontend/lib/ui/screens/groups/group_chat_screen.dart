@@ -1974,7 +1974,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 theme.brightness == Brightness.dark ? 0 : 0.15)!,
             tag: role == GroupRole.owner || role == GroupRole.admin
                 ? RoleTag(
-                    label: role!.displayName,
+                    label: text.t(role!.labelKey),
                     owner: role == GroupRole.owner,
                     height: 17,
                   )
