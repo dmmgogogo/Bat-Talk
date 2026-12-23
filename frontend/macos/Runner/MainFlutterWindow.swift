@@ -33,7 +33,6 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       with: flutterViewController.registrar(forPlugin: "NonInteractiveSecureStorage"))
     NativeBridge.register(
       with: flutterViewController.registrar(forPlugin: "NativeBridge"))
-    MainActor.assumeIsolated { SparkleUpdater.shared.start() }
     hitChannel = FlutterMethodChannel(
       name: "bat_talk/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
 

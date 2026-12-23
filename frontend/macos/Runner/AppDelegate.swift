@@ -33,6 +33,9 @@ class AppDelegate: FlutterAppDelegate {
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if NativeBridge.shared?.delayQuitForCall() == true { return .terminateLater }
+    if SparkleUpdater.shared.discardBeforeQuit(reply: {
+      NSApp.reply(toApplicationShouldTerminate: true)
+    }) { return .terminateLater }
     return super.applicationShouldTerminate(sender)
   }
 
@@ -84,7 +87,8 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   @MainActor @objc private func checkForUpdates(_ sender: Any?) {
-    SparkleUpdater.shared.checkForUpdates()
+    showMainWindow()
+    NativeBridge.shared?.sendMenuCommand("check_updates")
   }
 
   @MainActor @objc private func openSettings(_ sender: Any?) {

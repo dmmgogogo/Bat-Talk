@@ -38,6 +38,7 @@ class CallAlertCoordinator {
     required Stream<void> onConnected,
     required this.presentAnsweredCall,
     required this.onAnswerFailed,
+    this.onPendingAnswerChanged,
     AppLifecycleState? lifecycle,
     this.now = DateTime.now,
   })  : _calls = callService,
@@ -66,6 +67,9 @@ class CallAlertCoordinator {
 
   /// 点了接听但没能接通。
   final void Function(String callId, int fromUserId) onAnswerFailed;
+
+  /// [hasPendingAnswer] 可能变了。
+  final void Function()? onPendingAnswerChanged;
   final DateTime Function() now;
 
   static const Duration _offerWait = Duration(seconds: 8);
@@ -292,6 +296,7 @@ class CallAlertCoordinator {
     unawaited(_alert.ackPending(entry.callId));
     if (entry.wish == _Wish.answer) return;
     entry.wish = _Wish.answer;
+    onPendingAnswerChanged?.call();
     entry.cancelTimers();
     if (entry.ready) {
       _answer(entry);
@@ -341,6 +346,7 @@ class CallAlertCoordinator {
       _calls.hangup();
     } else if (entry != null) {
       entry.wish = abandoned ? _Wish.abandon : _Wish.decline;
+      onPendingAnswerChanged?.call();
       entry.cancelTimers();
       _startExpiry(entry);
       if (isConnected()) _awaitOffer(entry);
@@ -491,6 +497,7 @@ class CallAlertCoordinator {
     entry.closedAs = reason;
     if (entry.wish != null) unawaited(_alert.ackPending(entry.callId));
     _end(entry, reason);
+    onPendingAnswerChanged?.call();
   }
 }
 

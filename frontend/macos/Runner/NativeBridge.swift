@@ -102,7 +102,13 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
 
   private var notificationTickets = NotificationTickets()
 
-  private let quitGate = CallQuitGate()
+  /// 挂断之后，下载好还没装的更新也要先放弃再退
+  private let quitGate = CallQuitGate(reply: {
+    MainActor.assumeIsolated {
+      let quit = { NSApp.reply(toApplicationShouldTerminate: true) }
+      if !SparkleUpdater.shared.discardBeforeQuit(reply: quit) { quit() }
+    }
+  })
   /// 通话期间的活动声明，不为空表示正在生效
   private(set) var callActivity: NSObjectProtocol?
   /// 正在进行的 Dock 跳动
@@ -189,16 +195,27 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
       }
       NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       result(nil)
-    case "checkForUpdates":
-      SparkleUpdater.shared.checkForUpdates()
-      // Sparkle 没接入（U3 才写入 SUFeedURL）时什么也不会打开，回 false 让 Dart 改开下载页
-      result(Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil)
+    case "startUpdate":
+      guard let force = call.arguments as? Bool else {
+        result(Self.badArguments(call.method))
+        return
+      }
+      result(SparkleUpdater.shared.startUpdate(installOnQuit: force))
+    case "discardUpdate":
+      SparkleUpdater.shared.driver.discard()
+      result(nil)
+    case "installUpdate":
+      SparkleUpdater.shared.driver.installNow()
+      result(nil)
+    case "cancelUpdate":
+      SparkleUpdater.shared.driver.cancel()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  /// 应用菜单的命令 `settings`、通话中请求退出的 `quit_requested`、
+  /// 应用菜单的命令 `settings` 和 `check_updates`、通话中请求退出的 `quit_requested`、
   /// 关窗口、最小化或 ⌘H 之后的 `window_hidden`。
   func sendMenuCommand(_ name: String) {
     channel?.invokeMethod("onMenuCommand", arguments: name)

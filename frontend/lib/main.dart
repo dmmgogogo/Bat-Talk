@@ -37,7 +37,6 @@ import 'services/desktop_call_notifier.dart';
 import 'services/desktop_notifier.dart';
 import 'services/local_store.dart';
 import 'services/update/update_coordinator.dart';
-import 'services/update_service.dart' show UpdateStatus;
 import 'ui/desktop/desktop_call_overlay.dart';
 import 'ui/desktop/desktop_nav.dart';
 import 'ui/screens/local_store_error_screen.dart';
@@ -95,6 +94,9 @@ class _PushTapRouter {
       if (call.method == 'onMenuCommand') {
         final name = call.arguments;
         if (name is String) DesktopBridge.dispatchMenuCommand(name);
+      }
+      if (call.method == 'onUpdatePhase') {
+        DesktopBridge.dispatchUpdatePhase(call.arguments);
       }
     });
   }
@@ -397,6 +399,26 @@ void _runMainApp() {
   );
 }
 
+/// 来电和通话中不弹强制升级，结束后补弹。返回的函数用来停止。
+///
+/// 从系统界面接听的，通话结束的事件先到这里时 [CallWake.hasPendingAnswer] 还没收掉；点了接听
+/// 却没等到来电的，根本没有通话事件。所以两边都要听。
+@visibleForTesting
+VoidCallback followCallsForUpdate({CallWake? wake, CallService? calls}) {
+  final callWake = wake ?? CallWake();
+  final callService = calls ?? CallService();
+  final updates = UpdateCoordinator.instance;
+  updates.isInCall = () =>
+      callWake.hasPendingAnswer || callService.state != CallState.idle;
+  final events =
+      callService.stateStream.listen((_) => updates.onCallChanged());
+  callWake.pendingAnswer.addListener(updates.onCallChanged);
+  return () {
+    events.cancel();
+    callWake.pendingAnswer.removeListener(updates.onCallChanged);
+  };
+}
+
 class SecureChatApp extends ConsumerStatefulWidget {
   const SecureChatApp({super.key});
 
@@ -406,6 +428,8 @@ class SecureChatApp extends ConsumerStatefulWidget {
 
 class _SecureChatAppState extends ConsumerState<SecureChatApp>
     with WidgetsBindingObserver {
+  VoidCallback? _unfollowCalls;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -417,6 +441,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _pushTapRouter.init();
+    _unfollowCalls = followCallsForUpdate();
     if (DesktopCaps.isDesktop) {
       DesktopNotifier.instance
           .start(container: ProviderScope.containerOf(context, listen: false));
@@ -431,6 +456,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _unfollowCalls?.call();
     super.dispose();
   }
 
@@ -542,7 +568,6 @@ class _AuthCheckState extends State<AuthCheck> {
   bool _isInitializing = true;
   KeyGateResult _keyGate = KeyGateResult.ready;
   bool _mustSetPassword = false;
-  UpdateStatus _update = const UpdateStatus();
 
   @override
   void initState() {
@@ -555,7 +580,7 @@ class _AuthCheckState extends State<AuthCheck> {
     var serverUnreachable = false;
     final logger = createLogger();
 
-    _update = await UpdateCoordinator.instance.checkOnLaunch();
+    await UpdateCoordinator.instance.checkOnLaunch();
 
     await _warmUpLocalNetworkPermission(logger);
 
@@ -634,6 +659,9 @@ class _AuthCheckState extends State<AuthCheck> {
       canEnterHome = false;
     }
 
+    // 本页已经被登录页换掉时也要：强制升级照样挡住，定时检查和菜单照样可用
+    UpdateCoordinator.instance.start();
+
     // 比对指纹时 token 失效会直接跳到登录页，本页已不在
     if (!mounted) return;
 
@@ -641,19 +669,6 @@ class _AuthCheckState extends State<AuthCheck> {
     setState(() {
       _isInitializing = false;
     });
-
-    if (_update.available) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        // 从来电启动的，不盖住通话页，下次启动再提示
-        if (!mounted ||
-            CallWake().hasPendingAnswer ||
-            CallService().state != CallState.idle) {
-          return;
-        }
-        UpdateCoordinator.instance.promptIfNeeded(context, _update);
-      });
-    }
-    UpdateCoordinator.instance.start();
 
     if (canEnterHome) {
       // 冷启动场景：用户点击通知启动 App
@@ -702,7 +717,7 @@ class _AuthCheckState extends State<AuthCheck> {
   @override
   Widget build(BuildContext context) {
     if (_isInitializing) {
-      return const _BootSplashScreen();
+      return const BootSplashScreen();
     }
 
     final box = Hive.box(AppConfig.userBox);
@@ -720,14 +735,15 @@ class _AuthCheckState extends State<AuthCheck> {
   }
 }
 
-class _BootSplashScreen extends StatefulWidget {
-  const _BootSplashScreen();
+@visibleForTesting
+class BootSplashScreen extends StatefulWidget {
+  const BootSplashScreen({super.key});
 
   @override
-  State<_BootSplashScreen> createState() => _BootSplashScreenState();
+  State<BootSplashScreen> createState() => _BootSplashScreenState();
 }
 
-class _BootSplashScreenState extends State<_BootSplashScreen>
+class _BootSplashScreenState extends State<BootSplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _logoOpacity;
@@ -796,25 +812,11 @@ class _BootSplashScreenState extends State<_BootSplashScreen>
                     opacity: _logoOpacity,
                     child: Transform.scale(
                       scale: _logoScale.value,
-                      child: Container(
-                        width: 140,
-                        height: 140,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.28),
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF00C8FF).withValues(alpha: 0.22),
-                              blurRadius: 38,
-                              spreadRadius: 8,
-                            ),
-                          ],
-                        ),
-                        padding: const EdgeInsets.all(16),
-                        child: Image.asset(
-                          'assets/icon/app_icon.png',
-                          fit: BoxFit.contain,
-                        ),
+                      // 图是黑底的，和背景一样黑；周围不要加光晕，会把方形的边透出来
+                      child: Image.asset(
+                        'assets/icon/app_icon.png',
+                        width: 108,
+                        height: 108,
                       ),
                     ),
                   ),

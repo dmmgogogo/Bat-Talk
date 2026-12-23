@@ -6,6 +6,8 @@ import 'package:bat_talk/services/update/android_apk_installer.dart';
 import 'package:bat_talk/services/update/release_manifest.dart';
 import 'package:bat_talk/services/update/update_coordinator.dart';
 import 'package:bat_talk/services/update_service.dart';
+import 'package:bat_talk/services/desktop_bridge.dart';
+import 'package:bat_talk/ui/route_stack.dart';
 import 'package:bat_talk/ui/widgets/update_tile.dart';
 import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
 import 'package:dio/dio.dart' show CancelToken;
@@ -43,10 +45,12 @@ class _FakeInstaller implements AndroidApkInstaller {
   final result = Completer<ApkInstallResult>();
   void Function(double progress)? onProgress;
   CancelToken? cancelToken;
+  int starts = 0;
 
   @override
   Future<ApkInstallResult> downloadAndInstall(ReleaseInfo release,
       {void Function(double progress)? onProgress, CancelToken? cancelToken}) {
+    starts++;
     this.onProgress = onProgress;
     this.cancelToken = cancelToken;
     return result.future;
@@ -82,6 +86,7 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(
         navigatorKey: navigatorKey,
+        navigatorObservers: [appRouteStack],
         home: home,
         routes: {'/login': (_) => const Scaffold(body: Text('登录页'))}));
   }
@@ -93,24 +98,126 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// 查一次并打开弹窗，相当于点了提醒。
+  Future<void> open(WidgetTester tester, UpdateStatus status) async {
+    next = status;
+    await coordinator.checkOnLaunch();
+    coordinator.openDialog(navigatorKey.currentContext!);
+    await tester.pumpAndSettle();
+  }
+
   final dialog = find.byType(UpgradeDialog);
 
-  testWidgets('可选升级每个版本只弹一次，显示版本和说明；更新的版本再弹', (tester) async {
+  testWidgets('可选升级不弹窗，只出提醒；关掉后这个版本不再出现，红点还在，下个版本再出现',
+      (tester) async {
     await start(tester);
     await prompt(tester, _newer());
+    expect(dialog, findsNothing);
+    expect(coordinator.banner.value?.version, '1.10.0+20');
+    coordinator.closeBanner();
+    expect(coordinator.banner.value, isNull);
+    await prompt(tester, _newer());
+    expect(coordinator.banner.value, isNull);
+    expect(coordinator.status.value!.latest, isNotNull);
+    await prompt(tester, _newer(21));
+    expect(coordinator.banner.value?.buildNumber, 21);
+    expect(dialog, findsNothing);
+    // 已经是最新：提醒跟着消失
+    await prompt(tester, const UpdateStatus());
+    expect(coordinator.banner.value, isNull);
+  });
+
+  testWidgets('点提醒打开的弹窗显示版本和说明，重复点不叠第二个', (tester) async {
+    await start(tester);
+    await open(tester, _newer());
     expect(find.text('Version 1.10.0'), findsOneWidget);
     expect(find.text('• Faster startup'), findsOneWidget);
+    await open(tester, _newer(22));
+    expect(dialog, findsOneWidget);
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
     expect(dialog, findsNothing);
+    expect(coordinator.banner.value, isNotNull); // 「以后再说」不等于关掉提醒
+  });
+
+  testWidgets('离线、清单核对不了：不出提醒也不弹窗，已知的提醒留着', (tester) async {
+    await start(tester);
+    await prompt(tester, _unverified);
+    expect(dialog, findsNothing);
+    expect(coordinator.banner.value, isNull);
+    await prompt(tester, _newer());
+    await prompt(tester, _unverified);
+    expect(coordinator.banner.value?.buildNumber, 20);
+  });
+
+  testWidgets('通话中查到强制升级不弹，结束后马上弹；弹着时来电可以关，结束后重新弹出',
+      (tester) async {
+    await start(tester);
+    var calling = true;
+    coordinator.isInCall = () => calling;
+    await prompt(tester, _forced);
+    expect(dialog, findsNothing);
+    expect(coordinator.banner.value, isNull);
+    await coordinator.checkManually(navigatorKey.currentContext!);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+
+    Future<void> change(bool value) async {
+      calling = value;
+      coordinator.onCallChanged();
+      await tester.pumpAndSettle();
+    }
+
+    await change(false);
+    expect(dialog, findsOneWidget);
+    expect(find.text('Later'), findsNothing);
+    await change(true);
+    await tester.tap(find.text('Later'));
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    await change(false);
+    expect(dialog, findsOneWidget);
+    expect(find.text('Later'), findsNothing);
+  });
+
+  testWidgets('通话中从通知打开的整页，通话结束后不再盖着已经弹出的强制弹窗', (tester) async {
+    await start(tester);
+    var calling = false;
+    coordinator.isInCall = () => calling;
+    await prompt(tester, _forced);
+    coordinator.start();
+    calling = true;
+    coordinator.onCallChanged();
+    unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('聊天页')))));
+    await tester.pumpAndSettle();
+    expect(dialog.hitTestable(), findsNothing); // 通话中不抢
+    calling = false;
+    coordinator.onCallChanged();
+    await tester.pumpAndSettle();
+    expect(dialog.hitTestable(), findsOneWidget);
+    coordinator.debugReset();
+  });
+
+  testWidgets('强制升级时点通知打开了整页：弹窗回到最上面；可选的不抢', (tester) async {
+    await start(tester);
+    Future<void> push() async {
+      unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('聊天页')))));
+      await tester.pumpAndSettle();
+    }
+
+    await prompt(tester, _forced);
+    coordinator.start();
+    await push();
+    expect(find.text('聊天页'), findsOneWidget);
+    expect(dialog.hitTestable(), findsOneWidget);
+    expect(find.text('Later'), findsNothing);
 
     await prompt(tester, _newer());
-    expect(dialog, findsNothing);
-    await prompt(tester, _newer(21));
-    expect(dialog, findsOneWidget);
-    // 已经开着时不叠第二个
-    await prompt(tester, _newer(22));
-    expect(dialog, findsOneWidget);
+    await push();
+    expect(dialog.hitTestable(), findsNothing);
+    coordinator.debugReset();
   });
 
   testWidgets('强制升级：返回键和点外面都关不掉，每次都弹，页面栈被换掉后重新弹出', (tester) async {
@@ -133,7 +240,7 @@ void main() {
 
   testWidgets('弹窗开着时查到强制升级，原地变成关不掉的；解除后又能关', (tester) async {
     await start(tester);
-    await prompt(tester, _newer());
+    await open(tester, _newer());
     final shown = tester.state(dialog);
     await prompt(tester, _forced);
     expect(find.text('Later'), findsNothing);
@@ -150,7 +257,7 @@ void main() {
     await start(tester);
     final installer = _FakeInstaller();
     UpgradeDialog.installer = installer;
-    await prompt(tester, _unverified);
+    await open(tester, _unverified);
     const failed =
         'Cannot verify the new version right now. Please try again later.';
     expect(find.text(failed), findsOneWidget);
@@ -177,9 +284,9 @@ void main() {
     expect(dialog, findsNothing);
   });
 
-  testWidgets('清单取不到时的提示每装一版只弹一次；重查后没有新版就显示已是最新', (tester) async {
+  testWidgets('清单取不到，重查后没有新版就显示已是最新', (tester) async {
     await start(tester);
-    await prompt(tester, _unverified);
+    await open(tester, _unverified);
     next = const UpdateStatus(belowMinimum: true);
     await tester.tap(find.text('Update Now'));
     await tester.pumpAndSettle();
@@ -187,13 +294,12 @@ void main() {
     expect(find.text('Update Now'), findsNothing);
     await tester.tap(find.text('Got it'));
     await tester.pumpAndSettle();
-    await prompt(tester, _unverified);
     expect(dialog, findsNothing);
   });
 
   testWidgets('重查时清单和服务器都连不上：不说已是最新，仍可下载、重试、关闭', (tester) async {
     await start(tester);
-    await prompt(tester, _unverified);
+    await open(tester, _unverified);
     next = const UpdateStatus(
         checkFailed: true, storeUrl: 'https://chat.example.com/');
     await tester.tap(find.text('Update Now'));
@@ -215,7 +321,7 @@ void main() {
 
   testWidgets('安卓弹窗写明不要先卸载、签名不一致就停止', (tester) async {
     await start(tester);
-    await prompt(tester, _newer());
+    await open(tester, _newer());
     expect(find.textContaining('Do not uninstall'), findsOneWidget);
     expect(find.textContaining('signatures do not match, stop installing'),
         findsOneWidget);
@@ -241,7 +347,7 @@ void main() {
     coordinator.onResumed();
     await tester.pumpAndSettle();
     expect(checks, 2);
-    expect(dialog, findsOneWidget);
+    expect(coordinator.banner.value, isNotNull);
 
     await tester.pump(const Duration(hours: 5, minutes: 59));
     expect(checks, 2);
@@ -260,7 +366,7 @@ void main() {
     coordinator.start();
     await tester.pumpAndSettle();
     expect(checks, 2);
-    expect(dialog, findsOneWidget);
+    expect(coordinator.banner.value, isNotNull);
     next = const UpdateStatus(checkFailed: true);
     expect((await coordinator.checkOnLaunch()).latest, isNotNull);
     expect(coordinator.status.value!.available, isTrue);
@@ -300,7 +406,7 @@ void main() {
     await start(tester);
     var installer = _FakeInstaller();
     UpgradeDialog.installer = installer;
-    await prompt(tester, _newer());
+    await open(tester, _newer());
     await tester.tap(find.text('Update Now'));
     await tester.pump();
     installer.onProgress!(0.426);
@@ -327,11 +433,71 @@ void main() {
     expect(launched, ['https://chat.example.com/']);
   });
 
-  testWidgets('弹窗被移除时取消下载', (tester) async {
+  testWidgets('强制升级：弹窗被盖住、页面栈被换掉后重弹，下载不停也不重复，接着显示进度',
+      (tester) async {
     await start(tester);
     final installer = _FakeInstaller();
     UpgradeDialog.installer = installer;
-    await prompt(tester, _newer());
+    await prompt(tester, _forced);
+    coordinator.start();
+    await tester.tap(find.text('Update Now'));
+    await tester.pump();
+    installer.onProgress!(0.3);
+    Future<void> frames() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    final shown = tester.state(dialog);
+    unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('聊天页')))));
+    await frames();
+    expect(tester.state(dialog), isNot(same(shown)));
+    expect(dialog.hitTestable(), findsOneWidget);
+    expect(find.text('Downloading 30%'), findsOneWidget);
+    unawaited(navigatorKey.currentState!
+        .pushNamedAndRemoveUntil('/login', (_) => false));
+    await frames();
+    installer.onProgress!(0.5);
+    await tester.pump();
+    expect(find.text('Downloading 50%'), findsOneWidget);
+    expect(find.text('Update Now'), findsNothing);
+    expect(installer.cancelToken!.isCancelled, isFalse);
+    expect(installer.starts, 1);
+    installer.result.complete(ApkInstallResult.verifyFailed);
+    await tester.pumpAndSettle();
+    expect(find.text('The downloaded package failed verification'),
+        findsOneWidget);
+    coordinator.debugReset();
+  });
+
+  testWidgets('强制升级下载中弹窗不在，又不再强制：取消下载', (tester) async {
+    await start(tester);
+    final installer = _FakeInstaller();
+    UpgradeDialog.installer = installer;
+    var calling = false;
+    coordinator.isInCall = () => calling;
+    await prompt(tester, _forced);
+    await tester.tap(find.text('Update Now'));
+    await tester.pump();
+    calling = true;
+    unawaited(navigatorKey.currentState!
+        .pushNamedAndRemoveUntil('/login', (_) => false));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(dialog, findsNothing);
+    expect(installer.cancelToken!.isCancelled, isFalse);
+    next = _newer();
+    await coordinator.checkOnLaunch();
+    expect(installer.cancelToken!.isCancelled, isTrue);
+  });
+
+  testWidgets('可选升级：弹窗被移除时取消下载', (tester) async {
+    await start(tester);
+    final installer = _FakeInstaller();
+    UpgradeDialog.installer = installer;
+    await open(tester, _newer());
     await tester.tap(find.text('Update Now'));
     await tester.pump();
     unawaited(navigatorKey.currentState!
@@ -342,10 +508,10 @@ void main() {
     expect(installer.cancelToken!.isCancelled, isTrue);
   });
 
-  testWidgets('iOS 打开 TestFlight；macOS 可选升级不弹窗，手动检查打开下载站', (tester) async {
-    await start(tester, home: const Scaffold(body: UpdateTile()));
+  testWidgets('iOS 打开 TestFlight', (tester) async {
+    await start(tester);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await prompt(
+    await open(
         tester,
         UpdateStatus(
             latest: _newer().latest, storeUrl: AppConfig.testFlightUrl));
@@ -353,29 +519,162 @@ void main() {
     await tester.tap(find.text('Update Now'));
     await tester.pumpAndSettle();
     expect(launched, [AppConfig.testFlightUrl]);
-    await tester.tap(find.text('Later'));
-    await tester.pumpAndSettle();
-
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    // 真的通道在假时钟下不会返回，这里模拟原生没有打开 Sparkle
-    final bridge = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        const MethodChannel('secure_chat/push'), (call) async {
-      bridge.add(call.method);
-      return false;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-            const MethodChannel('secure_chat/push'), null));
-    await prompt(tester, _newer(30));
-    expect(dialog, findsNothing);
-    launched.clear();
-    checks = 0;
-    await tester.tap(find.byType(UpdateTile));
-    await tester.pumpAndSettle();
-    expect(checks, 0);
-    expect(bridge, ['checkForUpdates']);
-    expect(launched, ['https://chat.example.com/']);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  group('Mac', () {
+    final bridge = <String>[];
+    var accepts = true;
+
+    Future<void> startMac(WidgetTester tester) async {
+      await start(tester, home: const Scaffold(body: UpdateTile()));
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      bridge.clear();
+      accepts = true;
+      DesktopBridge.dispatchUpdatePhase({'phase': 'idle'});
+      // 真的通道在假时钟下不会返回
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('secure_chat/push'), (call) async {
+        bridge.add(call.arguments == null
+            ? call.method
+            : '${call.method} ${call.arguments}');
+        return accepts;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('secure_chat/push'), null));
+    }
+
+    Future<void> phase(WidgetTester tester, String name, [int? percent]) async {
+      DesktopBridge.dispatchUpdatePhase({'phase': name, 'percent': percent});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('不自动弹窗也不碰原生；点更新才开始，显示进度，装好了等用户点', (tester) async {
+      await startMac(tester);
+      await prompt(tester, _newer());
+      expect(dialog, findsNothing);
+      expect(bridge, isEmpty);
+      await tester.tap(find.byType(UpdateTile));
+      await tester.pumpAndSettle();
+      expect(dialog, findsOneWidget);
+      expect(bridge, isEmpty);
+      await tester.tap(find.text('Update Now'));
+      await tester.pump();
+      expect(bridge, ['startUpdate false']);
+      await phase(tester, 'downloading', 42);
+      expect(find.text('Downloading 42%'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5)); // 下载中点外面关不掉
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(dialog, findsOneWidget);
+      await phase(tester, 'extracting');
+      expect(find.text('Verifying…'), findsOneWidget);
+      expect(find.text('Cancel Download'), findsNothing);
+      await phase(tester, 'ready');
+      expect(bridge, ['startUpdate false']);
+      await tester.tap(find.text('Install and Reopen'));
+      await tester.pump();
+      expect(bridge, ['startUpdate false', 'installUpdate']);
+      expect(launched, isEmpty);
+      await phase(tester, 'idle');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('取消、下载失败可重试或用浏览器；关掉弹窗后失败不带进下一次', (tester) async {
+      await startMac(tester);
+      await open(tester, _newer());
+      await phase(tester, 'downloading', 3);
+      await tester.tap(find.text('Cancel Download'));
+      expect(bridge, ['cancelUpdate']);
+      await phase(tester, 'idle');
+      expect(find.text('Update Now'), findsOneWidget);
+      await phase(tester, 'failed');
+      expect(find.textContaining('Download failed'), findsOneWidget);
+      await tester.tap(find.text('Download in Browser'));
+      await tester.pump();
+      expect(launched, ['https://chat.example.com/']);
+      await tester.tap(find.text('Later'));
+      await tester.pumpAndSettle();
+      await open(tester, _newer());
+      expect(find.textContaining('Download failed'), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('下载好后点「以后再说」或点外面关掉：放弃安装，还能再更新', (tester) async {
+      await startMac(tester);
+      for (final close in [
+        () => tester.tap(find.text('Later')),
+        () => tester.tapAt(const Offset(5, 5)),
+      ]) {
+        await open(tester, _newer());
+        await tester.tap(find.text('Update Now'));
+        await phase(tester, 'ready');
+        expect(find.textContaining('nothing will be installed'), findsOneWidget);
+        await close();
+        await tester.pumpAndSettle();
+        expect(dialog, findsNothing);
+        expect(bridge, ['startUpdate false', 'discardUpdate']);
+        bridge.clear();
+        DesktopBridge.dispatchUpdatePhase({'phase': 'idle'});
+      }
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('强制更新：没有「以后再说」；弹窗重弹不取消下载，下载好后不放弃', (tester) async {
+      await startMac(tester);
+      await prompt(tester, _forced);
+      expect(find.text('Later'), findsNothing);
+      await tester.tap(find.text('Update Now'));
+      await phase(tester, 'downloading', 42);
+      Future<void> replace() async {
+        unawaited(navigatorKey.currentState!
+            .pushNamedAndRemoveUntil('/login', (_) => false));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      await replace();
+      expect(find.text('Downloading 42%'), findsOneWidget);
+      await phase(tester, 'ready');
+      await replace();
+      expect(find.text('Later'), findsNothing);
+      expect(find.textContaining('also be installed when you quit'),
+          findsOneWidget);
+      await tester.tap(find.text('Install and Reopen'));
+      await tester.pump();
+      expect(bridge, ['startUpdate true', 'installUpdate']);
+      await phase(tester, 'idle');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('没有配置更新地址：打开下载页', (tester) async {
+      await startMac(tester);
+      accepts = false;
+      await open(tester, _newer());
+      await tester.tap(find.text('Update Now'));
+      await tester.pumpAndSettle();
+      expect(launched, ['https://chat.example.com/']);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('应用菜单「检查更新…」走同一套：没有新版提示已是最新，有就弹窗', (tester) async {
+      await startMac(tester);
+      coordinator.start();
+      Future<void> menu() async {
+        DesktopBridge.dispatchMenuCommand(DesktopBridge.checkUpdates);
+        await tester.pumpAndSettle();
+      }
+
+      await menu();
+      expect(find.text('You are on the latest version'), findsOneWidget);
+      next = _newer();
+      await menu();
+      expect(dialog, findsOneWidget);
+      expect(bridge, isEmpty);
+      coordinator.debugReset();
+      debugDefaultTargetPlatformOverride = null;
+    });
   });
 }

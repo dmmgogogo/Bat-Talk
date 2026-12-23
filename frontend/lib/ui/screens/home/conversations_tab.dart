@@ -14,6 +14,7 @@ import '../../../providers/chat_list_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/message_service.dart';
+import '../../../services/update/update_coordinator.dart';
 import '../../../utils/truncate_preview.dart';
 import '../camera/photo_flow.dart';
 import '../friends/new_chat_screen.dart';
@@ -30,6 +31,7 @@ import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/photo_sending.dart';
 import '../../widgets/unread_badge.dart';
+import '../../widgets/update_banner.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
 import '../../widgets/tg/tg_widgets.dart';
 
@@ -49,6 +51,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
   void initState() {
     super.initState();
     DesktopCommands.search.addListener(_openSearch);
+    UpdateCoordinator.instance.banner.addListener(_onBanner);
     Future.microtask(
         () => ref.read(conversationsProvider.notifier).loadConversations());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -56,8 +59,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     });
   }
 
+  void _onBanner() => setState(() {});
+
   @override
   void dispose() {
+    UpdateCoordinator.instance.banner.removeListener(_onBanner);
     DesktopCommands.search.removeListener(_openSearch);
     _scroll.dispose();
     _headerState.dispose();
@@ -444,7 +450,13 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     });
   }
 
-  /// 编辑时没有搜索框。去掉和放回时把位置也挪一下，列表看起来不动。
+  /// 新版本提醒占的高度，没有提醒时为 0。
+  static double get _bannerExtent =>
+      UpdateCoordinator.instance.banner.value == null
+          ? 0
+          : UpdateBanner.extent;
+
+  /// 编辑时没有搜索框和新版本提醒。去掉和放回时把位置也挪一下，列表看起来不动。
   bool _wasEditing = false;
   void _keepPosition(bool editing) {
     if (editing == _wasEditing) return;
@@ -452,8 +464,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
     position.correctBy(editing
-        ? -math.min(position.pixels, _searchExtent)
-        : _searchExtent);
+        ? -math.min(position.pixels, _searchExtent + _bannerExtent)
+        // 停在最上面时只收起搜索框，提醒照常露出来
+        : _searchExtent + (position.pixels > 0 ? _bannerExtent : 0));
   }
 
   /// 私聊和群聊各自加载，一边失败或还没好时先显示另一边。
@@ -501,7 +514,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
     // 滚过置顶区之后顶栏换回白底
     final searchExtent =
         DesktopLayout.enabled || editing ? 0.0 : _searchExtent;
+    final update =
+        editing ? null : UpdateCoordinator.instance.banner.value;
+    final mobileBanner =
+        update == null || DesktopLayout.enabled ? 0.0 : UpdateBanner.extent;
     final pinnedEnd = searchExtent +
+        mobileBanner +
         (pinnedCount + archivedRows) * rowHeight;
 
     // 置顶变了，位置没动也要重新算
@@ -543,6 +561,9 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                       child: _searchField(text),
                     ),
                   ),
+                if (update != null && !DesktopLayout.enabled)
+                  SliverToBoxAdapter(
+                      child: UpdateBanner(release: update, pinned: pinned)),
                 const SliverToBoxAdapter(child: PhotoSendingStrip()),
                 if (error != null && !nothingLoaded)
                   SliverToBoxAdapter(
@@ -564,7 +585,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
                   ),
                 if (placeholder == null)
                   SliverToBoxAdapter(
-                      child: SizedBox(height: Tg.listBottom)),
+                      // 电脑上的提醒悬浮在列表上面，末尾多留一点
+                      child: SizedBox(
+                          height: Tg.listBottom +
+                              (update != null && DesktopLayout.enabled
+                                  ? UpdateBanner.extent
+                                  : 0))),
                 if (placeholder == null && !DesktopLayout.enabled && !editing)
                   _searchFiller(),
               ],

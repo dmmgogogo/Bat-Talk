@@ -42,7 +42,7 @@ class _UpdateTileState extends State<UpdateTile> {
         iconColor: SettingsIconColors.blue,
         title: t.t(_checking ? 'update_checking' : 'update_check'),
         value: AppConfig.appVersion.split('+').first,
-        trailing: status == null || !status.available
+        trailing: status?.latest == null
             ? null
             : Container(
                 key: const ValueKey('update_dot'),

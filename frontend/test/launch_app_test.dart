@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/services/desktop_bridge.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/update/release_manifest.dart';
@@ -178,6 +180,55 @@ void main() {
     await waitForScreen(tester, find.byType(MigrationPromptScreen));
     expect(find.byType(SecureChatApp), findsOneWidget);
     expect(LocalContentCleaner.unfinishedLogout, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+    UpdateCoordinator.instance.debugReset(); // 停掉定时检查
+  });
+
+  testWidgets('启动途中登录失效，启动页被登录页换掉：强制升级照样弹出，菜单「检查更新…」可用',
+      (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('launch_expired')))!;
+    Hive.init(dir.path);
+    DesktopLayout.debugOverride = true;
+    addTearDown(() async {
+      DesktopLayout.debugOverride = null;
+      await Hive.close();
+      await dir.delete(recursive: true);
+    });
+    var checks = 0;
+    final replaced = Completer<void>();
+    var status = const UpdateStatus(
+        force: true,
+        latest: ReleaseInfo(
+            platform: ReleasePlatform.android,
+            version: '1.10.0+99',
+            buildNumber: 99));
+    UpdateCoordinator.instance.runCheck = (_) async {
+      if (checks++ == 0) await replaced.future;
+      return status;
+    };
+    // 先画一帧：启动页的动画从上一帧的时间算起，那可能还是上一个用例的
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(launchApp);
+    await waitForScreen(tester, find.byType(AuthCheck));
+    expect(find.byType(AuthCheck), findsOneWidget);
+    unawaited(navigatorKey.currentState!
+        .pushNamedAndRemoveUntil('/login', (_) => false));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(AuthCheck), findsNothing);
+    replaced.complete();
+    await waitForScreen(tester, find.byType(UpgradeDialog));
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byType(AuthCheck), findsNothing);
+    expect(find.byType(UpgradeDialog), findsOneWidget);
+    expect(find.text('Later'), findsNothing);
+
+    status = const UpdateStatus();
+    DesktopBridge.dispatchMenuCommand(DesktopBridge.checkUpdates);
+    await tester.pump();
+    expect(checks, 2);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1));
     UpdateCoordinator.instance.debugReset(); // 停掉定时检查

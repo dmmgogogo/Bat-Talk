@@ -53,6 +53,10 @@ class RouteStack extends NavigatorObserver {
   Iterable<Route<dynamic>> _above(Route<dynamic> page) =>
       _routes.skipWhile((r) => r != page).skip(1);
 
+  /// [route] 上面有没有盖着整页。
+  bool pageAbove(Route<dynamic> route) =>
+      _above(route).any((r) => r is PageRoute);
+
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     final below = previousRoute == null ? -1 : _routes.indexOf(previousRoute);
