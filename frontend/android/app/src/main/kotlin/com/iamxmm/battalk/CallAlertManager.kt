@@ -131,8 +131,27 @@ internal object CallAlertManager {
         val editor = prefs(context).edit().putBoolean("ready", ready)
         if (userId == null) editor.remove("user_id") else editor.putLong("user_id", userId)
         editor.commit()
+        saveNamePreview(context, CallAlertRules.previewFor(namePreview(context), userId))
         val switched = previous != null && userId != null && previous != userId
         if (!ready || switched) clear(context)
+    }
+
+    /** 为假时来电通知、锁屏界面、未接来电都不显示名字 */
+    fun setNamePreview(context: Context, show: Boolean) =
+        saveNamePreview(context, CallAlertRules.NamePreview(show, currentUser(context)))
+
+    private fun namePreview(context: Context) = prefs(context).let {
+        CallAlertRules.NamePreview(
+            it.getBoolean("name_preview", true),
+            it.getLong("name_preview_user", 0).takeIf { id -> id > 0 }
+        )
+    }
+
+    private fun saveNamePreview(context: Context, preview: CallAlertRules.NamePreview) {
+        prefs(context).edit()
+            .putBoolean("name_preview", preview.show)
+            .putLong("name_preview_user", preview.userId ?: 0)
+            .commit()
     }
 
     private fun currentUser(context: Context): Long? =
@@ -193,7 +212,9 @@ internal object CallAlertManager {
     // ---- 来自通知和全屏界面 ----
 
     fun callerName(context: Context, userId: Long): String =
-        names(context).getString(userId.toString(), null) ?: CallAlertRules.UNKNOWN_CALLER
+        CallAlertRules.displayName(
+            names(context).getString(userId.toString(), null), namePreview(context)
+        )
 
     @Synchronized
     fun answerableCall(context: Context, callId: String?): Call? =

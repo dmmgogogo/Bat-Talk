@@ -13,6 +13,7 @@ import android.content.Intent
  *
  * 结束用 `--es type call_end --es call_id … --es reason cancelled`。
  * `--ez ready true --es user 7` 设置当前用户号，再用 `--es to 8` 模拟发给别的账号的推送。
+ * `--ez preview false` 等于关闭通知预览。
  * `--es name 小明` 把 42 号记成好友（会覆盖本机的好友名镜像）。
  */
 class DebugCallReceiver : BroadcastReceiver() {
@@ -22,6 +23,9 @@ class DebugCallReceiver : BroadcastReceiver() {
         if (extras.containsKey("ready")) {
             val user = CallAlertRules.validUserId(extras.getString("user"))
             CallAlertManager.setReady(context, extras.getBoolean("ready"), user)
+        }
+        if (extras.containsKey("preview")) {
+            CallAlertManager.setNamePreview(context, extras.getBoolean("preview"))
         }
         extras.getString("name")?.let { CallAlertManager.setFriendNames(context, mapOf(42L to it)) }
         val data = extras.keySet().mapNotNull { key -> (extras.get(key) as? String)?.let { key to it } }.toMap()

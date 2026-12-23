@@ -2,6 +2,7 @@ package com.iamxmm.battalk
 
 import com.iamxmm.battalk.CallAlertRules.Call
 import com.iamxmm.battalk.CallAlertRules.End
+import com.iamxmm.battalk.CallAlertRules.NamePreview
 import com.iamxmm.battalk.CallAlertRules.PushAction
 import com.iamxmm.battalk.CallAlertRules.State
 import org.junit.Assert.assertEquals
@@ -182,5 +183,23 @@ class CallAlertRulesTest {
         for (bad in listOf("", "0", "07", "x", " 7")) for (user in listOf(7L, null)) {
             assertFalse(bad, CallAlertRules.isForUser(push + ("to" to bad), user))
         }
+    }
+
+    @Test
+    fun hidesNameWhenPreviewIsOff() {
+        assertEquals("小明", CallAlertRules.displayName("小明", NamePreview()))
+        assertEquals(CallAlertRules.UNKNOWN_CALLER, CallAlertRules.displayName("小明", NamePreview(show = false)))
+        assertEquals(CallAlertRules.UNKNOWN_CALLER, CallAlertRules.displayName(null, NamePreview()))
+    }
+
+    @Test
+    fun previewSettingFollowsTheAccount() {
+        val hidden = NamePreview(show = false, userId = 7)
+        assertEquals(hidden, CallAlertRules.previewFor(hidden, 7))
+        // 暂时不能接来电，恢复后仍然不显示
+        assertEquals(hidden, CallAlertRules.previewFor(hidden, null))
+        assertEquals(NamePreview(show = true, userId = 8), CallAlertRules.previewFor(hidden, 8))
+        // 设置比登录先到，归后来登录的账号
+        assertEquals(hidden, CallAlertRules.previewFor(NamePreview(show = false), 7))
     }
 }

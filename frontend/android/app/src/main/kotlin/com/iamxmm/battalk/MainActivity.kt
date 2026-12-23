@@ -210,6 +210,12 @@ class MainActivity : FlutterActivity() {
                 CallAlertManager.setFriendNames(applicationContext, friends.toMap())
                 result.success(null)
             }
+            "setNamePreview" -> {
+                (call.arguments as? Boolean)?.let {
+                    CallAlertManager.setNamePreview(applicationContext, it)
+                }
+                result.success(null)
+            }
             "show" -> {
                 val from = CallAlertRules.validUserId(args?.get("fromUserId")?.toString())
                 val expMs = (args?.get("expMs") as? Number)?.toLong()
