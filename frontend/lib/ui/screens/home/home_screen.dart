@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/debug_log_buffer.dart';
 import 'calls_tab.dart';
 import 'conversations_tab.dart';
+import 'home_pager.dart';
 import '../friends/friends_screen.dart';
 import '../profile/profile_screen.dart';
 import '../auth/identity_mismatch_screen.dart';
@@ -51,7 +52,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
+  late final HomePager _pager;
   DesktopTab _currentTab = DesktopTab.chats;
   StreamSubscription<WsMessage>? _wsSubscription;
   StreamSubscription<void>? _connectedSubscription;
@@ -96,6 +98,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         _friendBadgeConsumedByPush = true;
       }
     }
+    _pager = HomePager(
+      vsync: this,
+      initial: _currentTab.index,
+      count: _pages.length,
+      onSelected: (index) => _selectTab(DesktopTab.values[index], jump: false),
+    );
     Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
     // 不阻塞启动：等首帧画完再查补丁状态，查不到/出错都静默跳过。
     WidgetsBinding.instance.addPostFrameCallback(
@@ -128,6 +136,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pager.dispose();
     _wsSubscription?.cancel();
     _connectedSubscription?.cancel();
     _sync.detachHost(_syncHost);
@@ -632,7 +641,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// 切换底栏标签：底栏点击和推送跳转共用，保证清红点等副作用一致。
   /// [clearFriendBadge] 为 false 时只切标签不清红点，用于 friend_accepted 这类
   /// 落在「好友列表」子标签的推送——用户压根没看到「新的好友」，待处理请求的红点不能清。
-  void _selectTab(DesktopTab tab, {bool clearFriendBadge = true}) {
+  /// [jump] 为 false 时页面正由滑动带过去，不用再跳。
+  void _selectTab(DesktopTab tab,
+      {bool clearFriendBadge = true, bool jump = true}) {
+    if (jump) _pager.jumpTo(tab.index);
     setState(() {
       _currentTab = tab;
       // 切换到联系人标签时清除好友请求未读数
@@ -796,8 +808,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               child: MediaQuery.removePadding(
                 context: context,
                 removeTop: mismatch,
-                child: IndexedStack(
+                child: HomePages(
                   index: _currentTab.index,
+                  pager: _pager,
                   children: _pages,
                 ),
               ),
@@ -845,8 +858,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               ],
             )
           : sonar
-          ? SonarBottomNav(
-              currentIndex: _currentTab.index,
+          ? AnimatedBuilder(
+              animation: _pager,
+              builder: (context, _) => SonarBottomNav(
+              currentIndex: _pager.following
+                  ? _pager.page.round()
+                  : _currentTab.index,
+              position: _pager.following ? _pager.page : null,
               onTap: (index) => _selectTab(DesktopTab.values[index]),
               items: [
                 // 图标参照 Telegram：圆形人像 / 电话 / 双气泡 / 自己的头像
@@ -873,7 +891,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   },
                 ),
               ],
-            )
+            ))
           : SafeArea(
         top: false,
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 28),

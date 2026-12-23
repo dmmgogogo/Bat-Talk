@@ -106,18 +106,27 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     });
 
     final text = AppText(ref.watch(appLanguageProvider));
+    final pages = [_buildFriendList(), _buildPendingRequests()];
     return Scaffold(
       body: AppSkin.background(
         child: Column(
           children: [
             _header(text),
             Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _buildFriendList(),
-                  _buildPendingRequests(),
-                ],
+              child: AnimatedBuilder(
+                animation: Listenable.merge(
+                    [_tabController, _tabController.animation]),
+                builder: (context, _) => TabBarView(
+                  controller: _tabController,
+                  // 手机上停在好友列表时，横滑留给首页切换标签；好友请求从第一行进，
+                  // 进去之后右滑回来
+                  physics: !DesktopLayout.enabled &&
+                          _tabController.index == 0 &&
+                          _tabController.animation!.value == 0
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  children: pages,
+                ),
               ),
             ),
           ],

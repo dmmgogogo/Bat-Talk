@@ -962,7 +962,7 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('手机首页：打开聊天在当前导航推入一层 MaterialPageRoute，长按是底部弹层',
+  testWidgets('手机首页：打开聊天在当前导航推入一层 MaterialPageRoute，长按是预览和菜单',
       (tester) async {
     await show(tester, const HomeScreen());
     await tester.longPress(find.text('U$_bob'));
@@ -970,7 +970,7 @@ void main() {
     expect(find.byKey(const ValueKey('chat_preview_menu')), findsOneWidget);
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('chat_preview_menu')), findsNothing);
 
     await tester.tap(find.text('U$_bob'));
     await settle(tester);

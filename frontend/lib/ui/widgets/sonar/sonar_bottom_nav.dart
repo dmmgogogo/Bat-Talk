@@ -25,11 +25,15 @@ class SonarBottomNav extends StatelessWidget {
   final ValueChanged<int> onTap;
   final List<SonarNavItem> items;
 
+  /// 左右滑动切页时选中块的位置（0 是第一格，可以是小数）。为空时停在 [currentIndex]。
+  final double? position;
+
   const SonarBottomNav({
     super.key,
     required this.currentIndex,
     required this.onTap,
     required this.items,
+    this.position,
   });
 
   @override
@@ -71,9 +75,12 @@ class SonarBottomNav extends StatelessWidget {
                         items.length;
                 return Stack(children: [
                   AnimatedPositionedDirectional(
-                    duration: const Duration(milliseconds: 240),
+                    // 跟手时不能再有动画，否则总慢一截
+                    duration: position == null
+                        ? const Duration(milliseconds: 240)
+                        : Duration.zero,
                     curve: Curves.easeOutCubic,
-                    start: Tg.navInset + cell * currentIndex,
+                    start: Tg.navInset + cell * (position ?? currentIndex),
                     width: cell + extra,
                     top: Tg.navInset - Tg.hairline,
                     bottom: Tg.navInset - Tg.hairline,
