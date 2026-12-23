@@ -325,10 +325,12 @@ func TestPendingToken_OnlyWhitelistedRoutes(t *testing.T) {
 func TestPrepare_RequireDeviceID(t *testing.T) {
 	_, h := setupB2Test(t)
 	legacy := b2Formal(t, utils.DefaultDeviceID)
-	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", legacy); got != conf.SUCCESS {
-		t.Fatalf("开关关闭时旧版应放行, got %d", got)
-	}
-	withRequireDeviceID(t)
+	t.Run("显式关掉", func(t *testing.T) {
+		allowLegacyDevice(t)
+		if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", legacy); got != conf.SUCCESS {
+			t.Fatalf("旧版应放行, got %d", got)
+		}
+	})
 	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", legacy); got != conf.CLIENT_UPGRADE_REQUIRED {
 		t.Errorf("旧版应要求升级, got %d", got)
 	}
@@ -424,6 +426,7 @@ func TestActivate_Rejected(t *testing.T) {
 			t.Errorf("%s: code got %d", name, r.Code)
 		}
 	}
+	allowLegacyDevice(t)
 	for name, token := range map[string]string{"正式": b2Formal(t, b2DeviceA), "旧版": b2Formal(t, utils.DefaultDeviceID)} {
 		if r := post(t, h, "/auth/activate/challenge", token, nil); r.Code != conf.PARAMS_ERROR {
 			t.Errorf("%s token 不需要授权, got %d", name, r.Code)
@@ -650,6 +653,7 @@ func TestFirstUpload_MarksUploadingDevice(t *testing.T) {
 	_, pub := b2Identity(t, 1)
 	fp := key.ComputeKeyFingerprint(pub)
 	body := map[string]interface{}{"registration_id": 1, "identity_key": pub, "expected_fingerprint": ""}
+	allowLegacyDevice(t)
 	for device, want := range map[string]string{b2DeviceA: fp, utils.DefaultDeviceID: ""} {
 		o, h := setupB2Test(t)
 		if r := post(t, h, "/keys/identity", b2Formal(t, device), body); r.Code != conf.SUCCESS {

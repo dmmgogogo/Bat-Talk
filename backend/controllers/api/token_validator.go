@@ -91,15 +91,15 @@ func validateDeviceSession(claims *utils.Claims) error {
 }
 
 // deviceIDOptionalPaths require_device_id 打开后，default-device 的 token 仍能调用的接口：
-// 换成带设备号的 token，以及登出。
+// 换成带设备号的 token，以及登出。续期接口不走 Prepare，也不拦，见 AuthController.RefreshToken。
 var deviceIDOptionalPaths = []string{
 	"/api/v1/auth/device-session",
 	"/api/v1/auth/logout",
 }
 
-// requireDeviceID 读配置 require_device_id，默认 false
+// requireDeviceID 读配置 require_device_id，默认 true
 func requireDeviceID() bool {
-	return web.AppConfig.DefaultBool("require_device_id", false)
+	return web.AppConfig.DefaultBool("require_device_id", true)
 }
 
 // CheckDeviceIDRequired 开关 require_device_id 打开时，拒绝 default-device 的 token（返回 ErrDeviceIDRequired）。

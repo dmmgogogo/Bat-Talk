@@ -129,15 +129,24 @@ func isDeviceActive(t *testing.T, o orm.Ormer, installID string) bool {
 	return active
 }
 
-func withRequireDeviceID(t *testing.T) {
+// switchOff 把默认打开的开关显式关掉，用例结束后还原（空串等于没写，回到默认值）。
+func switchOff(t *testing.T, key string) {
 	t.Helper()
-	if err := web.AppConfig.Set("require_device_id", "true"); err != nil {
+	original, _ := web.AppConfig.String(key)
+	if err := web.AppConfig.Set(key, "false"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = web.AppConfig.Set("require_device_id", "false") })
+	t.Cleanup(func() { _ = web.AppConfig.Set(key, original) })
+}
+
+// allowLegacyDevice 显式关掉 require_device_id：没有设备号的旧版还能用
+func allowLegacyDevice(t *testing.T) {
+	t.Helper()
+	switchOff(t, "require_device_id")
 }
 
 func TestLogin_AuthStateTable(t *testing.T) {
+	allowLegacyDevice(t) // 表里有旧版的行
 	for _, tc := range []struct {
 		name      string
 		deviceID  string
@@ -211,6 +220,7 @@ func TestLogin_DeviceParams(t *testing.T) {
 	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SERVER_ERROR {
 		t.Errorf("指纹查询失败时 code got %d, want %d", r.Code, conf.SERVER_ERROR)
 	}
+	allowLegacyDevice(t)
 	if r := login(t, h, nil); r.Code != conf.SUCCESS {
 		t.Errorf("旧版登录不依赖指纹查询, got %d", r.Code)
 	}
@@ -238,19 +248,24 @@ func TestRequireDeviceID(t *testing.T) {
 	_, h := setupSessionTest(t)
 	_, legacyRefresh := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
 	legacy := &utils.Claims{DeviceID: utils.DefaultDeviceID}
-	if err := CheckDeviceIDRequired(legacy, "/api/v1/friends/list"); err != nil {
-		t.Fatalf("开关关闭时应放行: %v", err)
-	}
+	t.Run("显式关掉", func(t *testing.T) {
+		allowLegacyDevice(t)
+		if err := CheckDeviceIDRequired(legacy, "/api/v1/friends/list"); err != nil {
+			t.Fatalf("应放行: %v", err)
+		}
+	})
 
-	withRequireDeviceID(t)
+	// 不写配置就是新规则
 	if r := login(t, h, nil); r.Code != conf.CLIENT_UPGRADE_REQUIRED {
 		t.Errorf("旧版登录 code got %d", r.Code)
 	}
 	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS {
 		t.Errorf("新版登录 code got %d", r.Code)
 	}
-	if r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": legacyRefresh}); r.Code != conf.CLIENT_UPGRADE_REQUIRED {
-		t.Errorf("旧版刷新 code got %d", r.Code)
+	if r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": legacyRefresh}); r.Code != conf.SUCCESS {
+		t.Errorf("旧版刷新应放行，否则升级后换不了证, code got %d", r.Code)
+	} else if _, c := tokenClaims(t, r, "token"); !c.IsLegacyDevice() {
+		t.Errorf("刷新不能换出带设备号的 token, got %s", c.DeviceID)
 	}
 	if err := CheckDeviceIDRequired(legacy, "/api/v1/friends/list"); !errors.Is(err, ErrDeviceIDRequired) {
 		t.Errorf("err got %v", err)
@@ -326,6 +341,7 @@ func TestDeviceSession(t *testing.T) {
 }
 
 func TestSetPassword_KeepsDeviceClaims(t *testing.T) {
+	allowLegacyDevice(t) // 最后一段是旧版 token
 	const newPassword = "New-pass-8642"
 	o, h := setupSessionTest(t)
 	sessionExec(t, o, `UPDATE devices SET session_version = 2 WHERE install_id = ?`, keyTestDeviceID)
@@ -413,6 +429,7 @@ func TestLogout_DeactivatesOnlyOwnFormalDevice(t *testing.T) {
 }
 
 func TestDeviceAPI_LegacyAndInstall(t *testing.T) {
+	allowLegacyDevice(t)
 	o, h := setupSessionTest(t)
 	legacy, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
 	install, _ := signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID})
@@ -465,4 +482,83 @@ func TestValidateTokenFully_DeviceSession(t *testing.T) {
 			t.Errorf("%s: err got %v, want %v", tc.name, err, tc.wantErr)
 		}
 	}
+}
+
+// legacyUpgradeMessages 旧版登录页、各页面原样显示的文案
+var legacyUpgradeMessages = map[string]string{"zh-CN": "升级", "en-US": "update the App", "ja-JP": "更新"}
+
+// TestDefaults_LegacyClientToldToUpgrade 不写任何开关：1.9.0 走到的每个入口都明确提示升级。
+// 请求体与 1.9.0 发的一致（main 分支 auth_service.dart、key_service.dart）。
+func TestDefaults_LegacyClientToldToUpgrade(t *testing.T) {
+	o, h := setupSessionTest(t)
+	token, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	phone := "+6590000611"
+	for name, tc := range map[string]struct {
+		path, token string
+		body        map[string]interface{}
+	}{
+		"登录":     {"/auth/login", "", map[string]interface{}{"phone_number": sessionTestPhone, "answer": 1, "math_token": "x", "password": keyTestPassword}},
+		"没填密码登录": {"/auth/login", "", map[string]interface{}{"phone_number": sessionTestPhone, "answer": 1, "math_token": "x", "password": ""}},
+		"注册":     {"/auth/verify-sms", "", map[string]interface{}{"phone_number": phone, "username": "legacyuser", "answer": 1, "math_token": "x", "password": keyTestPassword}},
+		"无密码注册":  {"/auth/verify-sms", "", map[string]interface{}{"phone_number": phone, "username": "legacyuser", "answer": 1, "math_token": "x"}},
+		"改密码":    {"/auth/password", token, map[string]interface{}{"old_password": keyTestPassword, "new_password": "New-pass-8642"}},
+		"上报设备":   {"/devices/register", token, map[string]interface{}{"device_id": "x", "device_type": "ios", "push_token": "tk"}},
+	} {
+		for lang, want := range legacyUpgradeMessages {
+			b, err := json.Marshal(tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, strings.NewReader(string(b)))
+			req.Header.Set("Accept-Language", lang)
+			r := doKeyTestRequest(t, h, req, tc.token)
+			if r.Code != conf.CLIENT_UPGRADE_REQUIRED || !strings.Contains(r.Msg, want) {
+				t.Errorf("%s %s: got %d %q", name, lang, r.Code, r.Msg)
+			}
+		}
+	}
+	var n int
+	if err := o.Raw(`SELECT COUNT(*) FROM users`).QueryRow(&n); err != nil || n != 1 {
+		t.Errorf("被拒的注册不应建账号, got %d err=%v", n, err)
+	}
+}
+
+// TestDefaults_PasswordlessAccount 不写任何开关时，没有密码的账号：登录、注册都被拒；
+// 还在登录状态的升级后可以换证、设密码，再用密码登录。
+func TestDefaults_PasswordlessAccount(t *testing.T) {
+	o, h := setupSessionTest(t)
+	sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, keyTestUserID)
+	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.PASSWORD_NOT_SET {
+		t.Errorf("登录 code got %d", r.Code)
+	}
+	reg := deviceBody(sessionDeviceB)
+	reg["phone_number"], reg["username"] = "+6590000612", "nopassword"
+	if r := post(t, h, "/auth/verify-sms", "", reg); r.Code != conf.PASSWORD_REQUIRED {
+		t.Errorf("注册 code got %d", r.Code)
+	}
+
+	// access token 已过期，只剩 refresh token：先续期，再换证
+	_, legacyRefresh := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	r := post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": legacyRefresh})
+	legacy, _ := tokenClaims(t, r, "token")
+	r = post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB))
+	token, _ := tokenClaims(t, r, "token")
+	if r = post(t, h, "/auth/password", token, map[string]interface{}{"new_password": keyTestPassword}); r.Code != conf.SUCCESS {
+		t.Fatalf("设密码 code got %d", r.Code)
+	}
+	if r = login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS {
+		t.Errorf("设完密码登录 code got %d", r.Code)
+	}
+
+	t.Run("显式关掉", func(t *testing.T) {
+		switchOff(t, "reject_login_without_password")
+		switchOff(t, "reject_register_without_password")
+		sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, keyTestUserID)
+		if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS || r.Data["has_password"] != false {
+			t.Errorf("登录 code got %d", r.Code)
+		}
+		if r := post(t, h, "/auth/verify-sms", "", reg); r.Code != conf.SUCCESS || r.Data["has_password"] != false {
+			t.Errorf("注册 code got %d", r.Code)
+		}
+	})
 }

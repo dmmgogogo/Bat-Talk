@@ -156,11 +156,9 @@ func (c *AuthController) VerifySMS() {
 	// ValidatePassword 返回的是中文 error，透传会让英文客户端收到中文文案。
 	withPassword := req.Password != ""
 	if !withPassword {
-		// 过渡期开关：后端必须先于新版客户端上线（否则新版 App 传的 password 会被老后端
-		// 静默忽略，用户以为设了密码其实没有），而后端上线后老客户端注册不带 password。
-		// 开关为 false 时放行，创建无密码账号（客户端后续读到 has_password=false 会弹强制设置密码页）；
-		// 老用户设置率达标后改为 true，恢复"不再产生新的无密码账号"的目标状态。
-		if web.AppConfig.DefaultBool("reject_register_without_password", false) {
+		// 默认拒绝，不再产生新的无密码账号。显式配成 false 才放行，
+		// 创建无密码账号（客户端后续读到 has_password=false 会弹强制设置密码页）。
+		if web.AppConfig.DefaultBool("reject_register_without_password", true) {
 			c.Error(conf.PASSWORD_REQUIRED)
 			return
 		}
@@ -303,10 +301,9 @@ func (c *AuthController) Login() {
 	// 密码校验。password_hash 为空表示老用户尚未设置密码。
 	// 判断一律用 Go 侧 user.PasswordHash == ""，历史行里该列可能是 NULL 也可能是 ''。
 	if user.PasswordHash == "" {
-		// 过渡期开关：为 false 时放行老用户（此时请求里带的 password 无从比对，直接忽略），
-		// 客户端会读到 has_password=false 并弹出强制设置密码页。
-		// 老用户设置率达标后把配置改为 true，开始拒绝无密码账号登录。
-		if web.AppConfig.DefaultBool("reject_login_without_password", false) {
+		// 默认拒绝无密码账号登录。显式配成 false 才放行（此时请求里带的 password 无从比对，
+		// 直接忽略），客户端会读到 has_password=false 并弹出强制设置密码页。
+		if web.AppConfig.DefaultBool("reject_login_without_password", true) {
 			c.Error(conf.PASSWORD_NOT_SET)
 			return
 		}
@@ -366,7 +363,6 @@ func (c *AuthController) Login() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2201 {object} map[string]interface{} "refresh token 无效或过期"
 // @Failure 2206 {object} map[string]interface{} "这台桌面设备已被移除"
-// @Failure 2305 {object} map[string]interface{} "token 没有设备号（require_device_id 开启时）"
 // @router /api/v1/auth/refresh-token [post]
 func (c *AuthController) RefreshToken() {
 	var req dto.RefreshTokenReq
@@ -413,15 +409,14 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
-	// 同样因为不走 Prepare()，设备会话和 require_device_id 也要在这里查，
-	// 否则被移除的设备能靠 refresh token 一直续期。
+	// 同样因为不走 Prepare()，设备会话也要在这里查，否则被移除的设备能靠 refresh token 一直续期。
+	//
+	// require_device_id 不拦 default-device 的续期：换出来的 token 仍是 default-device，只能换证和登出。
+	// 拦下的话，1.9.0 会当成续期失败而清掉登录态，升级后就没法免登录换证；
+	// access token 已过期的手机装上新版后也换不了证。
 	if err := validateDeviceSession(claims); err != nil {
 		logs.Warn("[RefreshToken] %v", err)
 		c.rejectRefresh(claims)
-		return
-	}
-	if err := CheckDeviceIDRequired(claims, c.Ctx.Request.URL.Path); err != nil {
-		c.Error(conf.CLIENT_UPGRADE_REQUIRED)
 		return
 	}
 

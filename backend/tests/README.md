@@ -1,5 +1,7 @@
 # Backend Tests
 
+> 这些脚本按旧版客户端的方式登录、注册（不传 `device_id`）。运行前要在测试后端的 `app.conf` 默认段显式写 `require_device_id = false`，否则会收到 `2305`。
+
 此目录包含所有后端 API 测试脚本。
 
 ## 测试文件

@@ -17,10 +17,19 @@ import (
 
 // 登录、注册去掉口算题之后的兼容与限流。环境要求同 key_controller_test.go。
 
+// asNewClient 补上新版客户端都会带的设备字段，不改动 [body]
+func asNewClient(body map[string]interface{}) map[string]interface{} {
+	all := deviceBody(sessionDeviceB)
+	for k, v := range body {
+		all[k] = v
+	}
+	return all
+}
+
 // postFrom 从指定来源发请求，remoteAddr 为空时用 httptest 默认的外网地址。
 func postFrom(t *testing.T, h http.Handler, path, remoteAddr string, header map[string]string, body map[string]interface{}) keyTestResp {
 	t.Helper()
-	b, err := json.Marshal(body)
+	b, err := json.Marshal(asNewClient(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +45,7 @@ func postFrom(t *testing.T, h http.Handler, path, remoteAddr string, header map[
 
 // TestAuth_MathAnswerIgnored 新版不带答案；旧版先取题，再带对的、错的、作废的答案，都照常登录和注册。
 func TestAuth_MathAnswerIgnored(t *testing.T) {
+	allowLegacyDevice(t) // 只有旧版会带答案
 	_, h := setupSessionTest(t)
 	challenge := func(phone string) string {
 		r := post(t, h, "/auth/math-challenge", "", map[string]interface{}{"phone_number": phone, "scene": "login"})
@@ -166,6 +176,7 @@ func TestSetPassword_OldPasswordRateLimited(t *testing.T) {
 
 // TestPasswordless_RateLimitedByIP 无密码登录、首次设密码，同一来源每小时各 5 次；弱密码不占次数。
 func TestPasswordless_RateLimitedByIP(t *testing.T) {
+	switchOff(t, "reject_login_without_password")
 	o, h := setupSessionTest(t)
 	clear := func() { sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, keyTestUserID) }
 	clear()
@@ -241,7 +252,7 @@ func TestRegister_TakenUsernameHidesPhone(t *testing.T) {
 	o, h := setupSessionTest(t)
 	sessionExec(t, o, `UPDATE users SET username = 'takenname' WHERE id = ?`, keyTestUserID)
 	for _, phone := range []string{sessionTestPhone, "+6590000777"} {
-		if r := post(t, h, "/auth/verify-sms", "", map[string]interface{}{"phone_number": phone, "username": "takenname", "password": "Probe-pass-1"}); r.Code != conf.USERNAME_TAKEN {
+		if r := post(t, h, "/auth/verify-sms", "", asNewClient(map[string]interface{}{"phone_number": phone, "username": "takenname", "password": "Probe-pass-1"})); r.Code != conf.USERNAME_TAKEN {
 			t.Errorf("%s code got %d", phone, r.Code)
 		}
 	}
@@ -288,9 +299,9 @@ func TestAuth_RateLimitedByIP(t *testing.T) {
 func TestRegister_DoesNotUseUpLoginQuota(t *testing.T) {
 	_, h := setupSessionTest(t)
 	for i := 0; i <= authIPMaxPerMin; i++ {
-		post(t, h, "/auth/verify-sms", "", map[string]interface{}{"phone_number": fmt.Sprintf("+65920%05d", i)})
+		post(t, h, "/auth/verify-sms", "", asNewClient(map[string]interface{}{"phone_number": fmt.Sprintf("+65920%05d", i)}))
 	}
-	if r := login(t, h, nil); r.Code != conf.SUCCESS {
+	if r := login(t, h, deviceBody(sessionDeviceB)); r.Code != conf.SUCCESS {
 		t.Errorf("登录 code got %d", r.Code)
 	}
 }

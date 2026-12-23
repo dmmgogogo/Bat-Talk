@@ -345,7 +345,14 @@ func TestUploadIdentityKeyAPI_ConflictAndLegacy(t *testing.T) {
 	}
 	assertCurrentKey(t, o, keyA)
 
-	// 没传：旧版覆盖，不作废 token、不返回新 token
+	// 没传：默认要求升级
+	if r = postIdentity(t, h, token, `{"identity_key":"`+keyC+`"}`); r.Code != conf.CLIENT_UPGRADE_REQUIRED {
+		t.Fatalf("默认应要求升级, got %d", r.Code)
+	}
+	assertCurrentKey(t, o, keyA)
+
+	// 显式关掉：旧版覆盖，不作废 token、不返回新 token
+	switchOff(t, "reject_identity_overwrite")
 	r = postIdentity(t, h, token, `{"identity_key":"`+keyB+`"}`)
 	if r.Code != conf.SUCCESS || r.Data["token"] != nil {
 		t.Fatalf("旧版覆盖应成功且不带 token, got %d", r.Code)
@@ -357,14 +364,6 @@ func TestUploadIdentityKeyAPI_ConflictAndLegacy(t *testing.T) {
 	}
 	assertCurrentKey(t, o, keyA)
 
-	if err := web.AppConfig.Set("reject_identity_overwrite", "true"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = web.AppConfig.Set("reject_identity_overwrite", "false") })
-	if r = postIdentity(t, h, token, `{"identity_key":"`+keyC+`"}`); r.Code != conf.CLIENT_UPGRADE_REQUIRED {
-		t.Fatalf("开关打开时应要求升级, got %d", r.Code)
-	}
-	assertCurrentKey(t, o, keyA)
 }
 
 // 传其他 device_id 时仍落到 default-device，不能借此绕过冲突判断另插一行。
