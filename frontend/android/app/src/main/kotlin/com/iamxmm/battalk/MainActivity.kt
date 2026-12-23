@@ -218,17 +218,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** 正在响的每次都返回；用户点过的操作只返回一次，带 action。格式和 iOS 相同。 */
     private fun takePendingCall(): Map<String, Any?>? {
         val call = CallAlertManager.pending(applicationContext) ?: return null
-        if (call.state == State.RINGING) {
-            return mapOf("incoming" to listOf(callArguments(call)), "actions" to emptyList<Any>())
+        val action = when (call.state) {
+            State.ANSWERED -> "answer"
+            State.DECLINED -> "decline"
+            else -> return callArguments(call)
         }
         CallAlertManager.markDelivered(applicationContext, call.callId)
-        val type = if (call.state == State.ANSWERED) "answer" else "decline"
-        return mapOf(
-            "incoming" to emptyList<Any>(),
-            "actions" to listOf(callArguments(call) + ("type" to type))
-        )
+        return callArguments(call) + ("action" to action)
     }
 
     private fun callArguments(call: Call): Map<String, Any?> =
