@@ -101,6 +101,87 @@ func (s *APNsService) SendNotification(deviceToken, title, body string, data map
 		Priority:    apns2.PriorityHigh,
 		Expiration:  time.Now().Add(24 * time.Hour),
 	}
+	return s.push(notification)
+}
+
+// callRingSound 备选推送的长铃声，文件在 iOS 应用包里
+const callRingSound = "call_ring.caf"
+
+// SendVoIP 发送 VoIP 来电推送。voipToken 是 PushKit token，和普通推送 token 不通用
+func (s *APNsService) SendVoIP(voipToken string, call CallPush) error {
+	if !s.enabled {
+		return fmt.Errorf("APNs 推送服务未启用")
+	}
+	if err := call.validateTTL(); err != nil {
+		return err
+	}
+	return s.push(&apns2.Notification{
+		DeviceToken: voipToken,
+		Topic:       s.bundleID + ".voip",
+		Payload: payload.NewPayload().
+			Custom("t", "call").
+			Custom("v", 1).
+			Custom("call_id", call.CallID).
+			Custom("from", call.CallerID).
+			Custom("ttl", call.TTL),
+		PushType:   apns2.PushTypeVOIP,
+		Priority:   apns2.PriorityHigh,
+		Expiration: time.Now().Add(time.Duration(call.TTL) * time.Second),
+	})
+}
+
+// SendCallFallback 不用 VoIP 推送时的来电通知：长铃声、能穿过专注模式、响铃到期后不再送达。
+// deviceToken 是普通推送 token
+func (s *APNsService) SendCallFallback(deviceToken, title, body string, call CallPush) error {
+	if !s.enabled {
+		return fmt.Errorf("APNs 推送服务未启用")
+	}
+	if err := call.validateTTL(); err != nil {
+		return err
+	}
+	pl := callFallbackPayload(title, body, call).
+		Sound(callRingSound).
+		InterruptionLevel(payload.InterruptionLevelTimeSensitive)
+	return s.pushCallFallback(deviceToken, call.CallID, pl, time.Duration(call.TTL)*time.Second)
+}
+
+// SendCallFallbackEnded 来电结束后用同一个折叠号替换掉 SendCallFallback 那条通知，没有声音。不看 call.TTL
+func (s *APNsService) SendCallFallbackEnded(deviceToken, title, body string, call CallPush) error {
+	if !s.enabled {
+		return fmt.Errorf("APNs 推送服务未启用")
+	}
+	return s.pushCallFallback(deviceToken, call.CallID, callFallbackPayload(title, body, call), 24*time.Hour)
+}
+
+func callFallbackPayload(title, body string, call CallPush) *payload.Payload {
+	return payload.NewPayload().
+		AlertTitle(title).
+		AlertBody(body).
+		MutableContent().
+		Badge(1).
+		Custom("type", "call").
+		Custom("call_id", call.CallID).
+		Custom("from_user_id", call.CallerID)
+}
+
+func (s *APNsService) pushCallFallback(deviceToken, callID string, pl *payload.Payload, ttl time.Duration) error {
+	return s.push(&apns2.Notification{
+		DeviceToken: deviceToken,
+		Topic:       s.bundleID,
+		CollapseID:  callID,
+		Payload:     pl,
+		PushType:    apns2.PushTypeAlert,
+		Priority:    apns2.PriorityHigh,
+		Expiration:  time.Now().Add(ttl),
+	})
+}
+
+// push 发送并检查结果，日志和错误里不带完整的推送 token
+func (s *APNsService) push(notification *apns2.Notification) error {
+	deviceToken := notification.DeviceToken
+	if deviceToken == "" {
+		return fmt.Errorf("设备 token 为空")
+	}
 
 	// 发送推送
 	res, err := s.client.Push(notification)
