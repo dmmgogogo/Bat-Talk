@@ -621,8 +621,10 @@ class GroupService {
 
   /// 错误处理
   String _handleError(DioException error) {
-    if (error.response?.data != null) {
-      return error.response!.data['msg'] ?? '请求失败';
+    final data = error.response?.data;
+    if (data != null) {
+      // 网关出错时正文是网页，不是我们的 JSON
+      return (data is Map ? data['msg'] : null)?.toString() ?? '请求失败';
     }
     
     switch (error.type) {
