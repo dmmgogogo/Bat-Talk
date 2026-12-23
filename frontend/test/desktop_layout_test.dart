@@ -285,8 +285,10 @@ void main() {
     await resize(tester, const Size(1298, 779));
     expect(
         tester
-            .getSemantics(find.descendant(
-                of: find.byType(DesktopRail), matching: find.text('群聊')))
+            .getSemantics(find.ancestor(
+                of: find.descendant(
+                    of: find.byType(DesktopRail), matching: find.text('群聊')),
+                matching: find.byType(MergeSemantics)))
             .getSemanticsData()
             .flagsCollection
             .isSelected,
@@ -391,8 +393,8 @@ void main() {
     await show(tester);
     for (final name in ['联系人', '通话', '聊天', '设置']) {
       expect(find.byTooltip(name), findsOneWidget);
-      final node = tester.getSemantics(find
-          .descendant(of: find.byTooltip(name), matching: find.byType(InkWell)));
+      final node = tester.getSemantics(find.ancestor(
+          of: find.byTooltip(name), matching: find.byType(MergeSemantics)));
       expect(node.getSemanticsData().tooltip, name);
     }
     // 悬浮条不会盖住最后一行

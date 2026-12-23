@@ -412,21 +412,27 @@ class _Pane extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Offstage(
-        offstage: !visible,
-        child: TickerMode(
-          enabled: visible,
-          child: ExcludeFocus(
-            excluding: !visible || covered,
-            child: ExcludeSemantics(
-              excluding: covered,
-              // 页面按屏宽算的布局拿到的是栏宽
-              child: MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                    size: size,
-                    padding: EdgeInsets.only(top: top),
-                    viewPadding: EdgeInsets.only(top: top)),
-                child: ScaffoldMessenger(child: child),
+  Widget build(BuildContext context) => Semantics(
+        // 每栏单独一个容器：栏里导航的遮罩会挡掉同一容器里先画的内容，不隔开的话
+        // 读屏读不到左边两栏
+        container: true,
+        explicitChildNodes: true,
+        child: Offstage(
+          offstage: !visible,
+          child: TickerMode(
+            enabled: visible,
+            child: ExcludeFocus(
+              excluding: !visible || covered,
+              child: ExcludeSemantics(
+                excluding: covered,
+                // 页面按屏宽算的布局拿到的是栏宽
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                      size: size,
+                      padding: EdgeInsets.only(top: top),
+                      viewPadding: EdgeInsets.only(top: top)),
+                  child: ScaffoldMessenger(child: child),
+                ),
               ),
             ),
           ),
