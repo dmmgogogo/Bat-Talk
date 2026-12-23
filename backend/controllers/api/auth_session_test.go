@@ -615,8 +615,10 @@ func TestRefresh_OnlyRefreshToken(t *testing.T) {
 	if r := refreshWith(t, h, signUntyped(t, utils.AccessTokenTTL)); r.Code != conf.TOKEN_INVALID {
 		t.Errorf("没有类型的 access token got %d", r.Code)
 	}
-	if r := refreshWith(t, h, signUntyped(t, utils.RefreshTokenTTL)); r.Code != conf.SUCCESS {
-		t.Errorf("没有类型的 refresh token got %d", r.Code)
+	for _, ttl := range []time.Duration{utils.RefreshTokenTTL, utils.AccessTokenTTL + 24*time.Hour} {
+		if r := refreshWith(t, h, signUntyped(t, ttl)); r.Code != conf.SUCCESS {
+			t.Errorf("没有类型、有效期 %s 的 refresh token got %d", ttl, r.Code)
+		}
 	}
 }
 

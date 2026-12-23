@@ -76,12 +76,12 @@ const (
 )
 
 // IsRefresh 是否 refresh token，只有它能续期。没有类型字段的旧 token 看签发时的有效期：
-// 两种的有效期从第一版起就是 30 天和 180 天，没有变过。
+// 比 access token 的长就是。不和 RefreshTokenTTL 比相等，以后调整它不影响已经发出去的。
 func (c *Claims) IsRefresh() bool {
 	if c.Type != "" {
 		return c.Type == tokenTypeRefresh
 	}
-	return c.IssuedAt != nil && c.ExpiresAt != nil && c.ExpiresAt.Sub(c.IssuedAt.Time) == RefreshTokenTTL
+	return c.IssuedAt != nil && c.ExpiresAt != nil && c.ExpiresAt.Sub(c.IssuedAt.Time) > AccessTokenTTL
 }
 
 // IsPending 是否待授权 token

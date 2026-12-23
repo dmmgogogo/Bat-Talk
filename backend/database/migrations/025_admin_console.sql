@@ -5,11 +5,12 @@
 --   users.banned_at                 封禁时间，NULL=未封禁。不用 is_active，那是注销在用的
 --   users.must_change_password      1=当前密码是后台生成的一次性密码，改掉之前不能用其他接口
 --   users.temp_password_expires_at  一次性密码的过期时间
+--   users.ban_base_tv               不为空时，token_version 从这个值起的自增都是封禁造成的，解封后客户端据此保留本机记录
 --   admin_upgrade_settings          版本升级设置，只有 id=1 一行；没有这一行时用配置文件 [upgrade] 的值
 --   admin_audit_logs                后台操作记录，程序只插入，不修改、不删除
 --
 -- ⚠️ 执行须知：
---   1. 必须在新二进制之前执行：新二进制读 users 时会带上这三列，缺列会让登录等接口全部报错。
+--   1. 必须在新二进制之前执行：新二进制读 users 时会带上这四列，缺列会让登录等接口全部报错。
 --      旧二进制不读这些列和表，可以照常运行。
 --   2. 可以重复执行，列和表已存在时什么都不做。
 --   3. 换回旧二进制后封禁和一次性密码的限制不再生效（被封禁的账号能重新登录）。
@@ -54,6 +55,19 @@ SET @sql_temp_expires := IF(
 PREPARE stmt3 FROM @sql_temp_expires;
 EXECUTE stmt3;
 DEALLOCATE PREPARE stmt3;
+
+SET @has_ban_base := (
+  SELECT COUNT(1) FROM information_schema.columns
+  WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'ban_base_tv'
+);
+SET @sql_ban_base := IF(
+  @has_ban_base = 0,
+  'ALTER TABLE users ADD COLUMN ban_base_tv INT NULL COMMENT ''封禁前的 token_version；NULL=最近的自增不只是封禁''',
+  'SELECT 1'
+);
+PREPARE stmt4 FROM @sql_ban_base;
+EXECUTE stmt4;
+DEALLOCATE PREPARE stmt4;
 
 CREATE TABLE IF NOT EXISTS admin_upgrade_settings (
   id INT NOT NULL PRIMARY KEY COMMENT '恒为 1',

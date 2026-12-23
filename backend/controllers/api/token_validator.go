@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"secure-chat/conf"
 	"secure-chat/models/auth"
 	"secure-chat/utils"
 
@@ -73,25 +74,55 @@ func ValidateTokenFully(tokenString string) (*utils.Claims, error) {
 	return claims, nil
 }
 
-// isUserBanned 测试缝，用途同 getUserTokenVersion
-var isUserBanned = auth.IsUserBanned
+// getRevokeReason、isSessionSuperseded 测试缝，用途同 getUserTokenVersion
+var (
+	getRevokeReason     = auth.GetRevokeReason
+	isSessionSuperseded = auth.IsSessionSuperseded
+)
 
-// isBannedTokenError token 失效是不是因为账号被封禁。封禁会让 token_version 加一，
-// 所以只在这种失败时查库，正常请求不多一次查询。err 是 ValidateTokenFully 返回的。
-func isBannedTokenError(err error, tokenString string) bool {
-	if !errors.Is(err, ErrTokenVersionMismatch) {
-		return false
+// revokedCode token 失效时回给客户端的业务码，err 是 ValidateTokenFully 或 validateDeviceSession 返回的。
+// 只在失效后查库，正常请求不多一次查询；查不出来按 TOKEN_INVALID。
+// 旧版客户端不认识新码，会既不退出也不续期，default-device 的 token 除了封禁一律 TOKEN_INVALID。
+func revokedCode(err error, claims *utils.Claims) int64 {
+	switch {
+	case claims == nil:
+		return conf.TOKEN_INVALID
+	case errors.Is(err, ErrTokenVersionMismatch):
+		reason, dbErr := getRevokeReason(claims.UserID, claims.TokenVersion)
+		if dbErr != nil {
+			logs.Warn("[TokenValidator] 查询失效原因失败，按 token 失效处理: userID=%d error=%v", claims.UserID, dbErr)
+			return conf.TOKEN_INVALID
+		}
+		if reason == auth.RevokedBanned {
+			return conf.ACCOUNT_BANNED
+		}
+		if claims.IsLegacyDevice() {
+			return conf.TOKEN_INVALID
+		}
+		switch reason {
+		case auth.RevokedByBan:
+			return conf.REVOKED_BY_BAN
+		case auth.RevokedByReset:
+			return conf.REVOKED_BY_RESET
+		}
+	case errors.Is(err, ErrDeviceSessionInvalid):
+		superseded, dbErr := isSessionSuperseded(claims.UserID, claims.DeviceID, claims.DeviceVersion)
+		if dbErr != nil {
+			logs.Warn("[TokenValidator] 查询设备会话失效原因失败，按 token 失效处理: userID=%d error=%v", claims.UserID, dbErr)
+		} else if superseded {
+			return conf.SESSION_SUPERSEDED
+		}
 	}
+	return conf.TOKEN_INVALID
+}
+
+// revokedTokenCode 同 revokedCode，只有 token 串时用。解析不了的按 TOKEN_INVALID。
+func revokedTokenCode(err error, tokenString string) int64 {
 	claims, parseErr := utils.ParseToken(tokenString)
 	if parseErr != nil {
-		return false
+		return conf.TOKEN_INVALID
 	}
-	banned, dbErr := isUserBanned(claims.UserID)
-	if dbErr != nil {
-		logs.Warn("[TokenValidator] 查询封禁状态失败，按 token 失效处理: userID=%d error=%v", claims.UserID, dbErr)
-		return false
-	}
-	return banned
+	return revokedCode(err, claims)
 }
 
 // validateDeviceSession 校验设备会话：设备行必须存在，且 dv 等于行里的 session_version。

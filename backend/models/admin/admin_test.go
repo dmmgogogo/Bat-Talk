@@ -32,7 +32,7 @@ func setup(t *testing.T) orm.Ormer {
 	stmts := append([]string{
 		"DROP TABLE IF EXISTS users, devices, messages, group_messages, admin_upgrade_settings, admin_audit_logs",
 		`CREATE TABLE users (id BIGINT PRIMARY KEY, username VARCHAR(50), phone_number VARCHAR(20), created_at DATETIME, last_login_at DATETIME,
-			deleted_at DATETIME, password_hash VARCHAR(255), banned_at DATETIME, must_change_password TINYINT(1) NOT NULL DEFAULT 0)`,
+			deleted_at DATETIME, password_hash VARCHAR(255), banned_at DATETIME, ban_base_tv INT, must_change_password TINYINT(1) NOT NULL DEFAULT 0)`,
 		`CREATE TABLE devices (id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT, is_active TINYINT(1))`,
 		`CREATE TABLE messages (id BIGINT PRIMARY KEY AUTO_INCREMENT, message_type VARCHAR(20), created_at DATETIME)`,
 		`CREATE TABLE group_messages (id BIGINT PRIMARY KEY AUTO_INCREMENT, sent_at DATETIME)`,

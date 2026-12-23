@@ -65,7 +65,7 @@ func (c *WebSocketController) Connect() {
 	claims, err := ValidateTokenFully(token)
 	if err != nil {
 		logs.Warn("[WebSocket] Token 验证失败: error=%v", err)
-		if isBannedTokenError(err, token) {
+		if revokedTokenCode(err, token) == conf.ACCOUNT_BANNED {
 			c.writeHTTPError(http.StatusForbidden, accountErrorBody(conf.ACCOUNT_BANNED, "account banned"))
 			return
 		}

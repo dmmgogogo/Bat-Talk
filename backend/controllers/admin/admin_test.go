@@ -84,7 +84,7 @@ func setup(t *testing.T, allowed string) (orm.Ormer, http.Handler) {
 			vip INT NOT NULL DEFAULT 0, support_total_amount DECIMAL(12,2) NOT NULL DEFAULT 0, support_level INT NOT NULL DEFAULT 0,
 			notification_preview TINYINT(1) NOT NULL DEFAULT 1, deleted_at DATETIME,
 			password_hash VARCHAR(255), password_set_at DATETIME, token_version INT NOT NULL DEFAULT 0,
-			banned_at DATETIME, must_change_password TINYINT(1) NOT NULL DEFAULT 0, temp_password_expires_at DATETIME) ENGINE=InnoDB`,
+			banned_at DATETIME, ban_base_tv INT, must_change_password TINYINT(1) NOT NULL DEFAULT 0, temp_password_expires_at DATETIME) ENGINE=InnoDB`,
 		`CREATE TABLE devices (id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, install_id CHAR(32), is_active TINYINT(1) NOT NULL DEFAULT 1,
 			push_token VARCHAR(500), voip_token VARCHAR(200) NOT NULL DEFAULT '', call_push TINYINT NOT NULL DEFAULT 0, updated_at DATETIME) ENGINE=InnoDB`,
 		`CREATE TABLE messages (id BIGINT PRIMARY KEY AUTO_INCREMENT, message_type VARCHAR(20) NOT NULL, created_at DATETIME NOT NULL) ENGINE=InnoDB`,

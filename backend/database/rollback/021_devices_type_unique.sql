@@ -1,5 +1,5 @@
 -- ============================================================================
--- 021_rollback_devices_type_unique.sql  （MySQL / MariaDB 方言）
+-- rollback/021_devices_type_unique.sql  （MySQL / MariaDB 方言）
 --
 -- 迁移 021 的回滚，只在第三步执行之后、要换回旧二进制之前使用。
 -- 第三步之前回滚不需要任何 SQL，直接换回旧二进制。

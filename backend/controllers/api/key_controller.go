@@ -115,6 +115,13 @@ func (c *KeyController) UploadIdentityKey() {
 		Message:     "身份密钥上传成功",
 		Fingerprint: result.Fingerprint,
 	}
+	if len(result.Superseded) > 0 {
+		// 断开后它们重连会被拒，核对登录态时得知原因（SESSION_SUPERSEDED）
+		if hub := websocket.GetHub(); hub != nil {
+			hub.DisconnectUser(userID, claims.DeviceID)
+		}
+		logs.Info("[UploadIdentityKey] 首次登记公钥，作废其他设备的登录: user=%d, devices=%d", userID, len(result.Superseded))
+	}
 	if result.Reset {
 		// WebSocket 只在握手时校验 token，必须主动断开，原因见 AuthController.SetPassword
 		if hub := websocket.GetHub(); hub != nil {

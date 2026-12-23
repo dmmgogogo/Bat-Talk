@@ -86,8 +86,8 @@ func (c *BaseController) Prepare() {
 		default:
 			logs.Error("[BaseController] Token 解析失败: %v", err)
 		}
-		if isBannedTokenError(err, tokenString) {
-			c.Error(conf.ACCOUNT_BANNED)
+		if code := revokedTokenCode(err, tokenString); code != conf.TOKEN_INVALID {
+			c.Error(code)
 			return
 		}
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
@@ -139,6 +139,7 @@ var pendingAllowedRoutes = map[string]bool{
 	"POST /api/v1/auth/activate/challenge": true,
 	"POST /api/v1/auth/activate":           true,
 	"GET /api/v1/keys/status":              true,
+	"GET /api/v1/auth/profile":             true, // 要知道有没有密码，才能让没有密码的先设一个
 	"POST /api/v1/keys/identity":           true,
 	"POST /api/v1/auth/password":           true,
 	"POST /api/v1/pairing/sessions":        true,

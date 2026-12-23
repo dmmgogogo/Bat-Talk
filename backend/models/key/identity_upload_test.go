@@ -79,7 +79,7 @@ func setupUploadTestDB(t *testing.T) orm.Ormer {
 		`CREATE TABLE users (
 			id BIGINT PRIMARY KEY AUTO_INCREMENT,
 			password_hash VARCHAR(255) NULL,
-			token_version INT NOT NULL DEFAULT 0,
+			token_version INT NOT NULL DEFAULT 0, ban_base_tv INT,
 			updated_at DATETIME NULL
 		) ENGINE=InnoDB`,
 	} {

@@ -93,7 +93,7 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 			vip INT NOT NULL DEFAULT 0, support_total_amount DECIMAL(12,2) NOT NULL DEFAULT 0, support_level INT NOT NULL DEFAULT 0,
 			notification_preview TINYINT(1) NOT NULL DEFAULT 1, deleted_at DATETIME,
 			password_hash VARCHAR(255), password_set_at DATETIME, token_version INT NOT NULL DEFAULT 0,
-			banned_at DATETIME, must_change_password TINYINT(1) NOT NULL DEFAULT 0, temp_password_expires_at DATETIME
+			banned_at DATETIME, ban_base_tv INT, must_change_password TINYINT(1) NOT NULL DEFAULT 0, temp_password_expires_at DATETIME
 		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS devices`,
 		`CREATE TABLE devices (

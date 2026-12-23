@@ -595,9 +595,10 @@ func resetIdentityForTest(t *testing.T, o orm.Ormer, userID int64, installID str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = ? AND voip_token <> ''`, userID); n != 2 {
-		t.Fatalf("首次上传公钥不踢设备，不应清推送, 剩 %d", n)
+	if n := b2Count(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = ? AND voip_token <> ''`, userID); n != 1 {
+		t.Fatalf("首次登记公钥要清掉其他设备的推送凭据, 剩 %d", n)
 	}
+	sessionExec(t, o, `UPDATE devices SET voip_token = install_id, call_push = 1 WHERE user_id = ?`, userID)
 	if err := o.Raw(`SELECT password_hash FROM users WHERE id = ?`, userID).QueryRow(&upload.VerifiedPasswordHash); err != nil {
 		t.Fatal(err)
 	}

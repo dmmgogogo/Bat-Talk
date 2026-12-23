@@ -1,11 +1,16 @@
 package auth
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	"secure-chat/utils"
 
+	"std-library-slim/redis"
+
 	"github.com/beego/beego/v2/client/orm"
+	"github.com/beego/beego/v2/core/logs"
 )
 
 // clearPushTokenParams 只停止推送、不停用设备要写的字段
@@ -130,4 +135,49 @@ func IsSessionCurrent(userID int64, tokenVersion int, deviceID string, deviceVer
 		return false, err
 	}
 	return device.SessionVersion == deviceVersion, nil
+}
+
+// SupersededDevice 登录被 SupersedeOtherDevices 作废的设备，SessionVersion 是作废前的值
+type SupersededDevice struct {
+	InstallID      string `orm:"column(install_id)"`
+	SessionVersion int    `orm:"column(session_version)"`
+}
+
+// SupersedeOtherDevices 账号首次登记身份公钥时，让其他设备的登录失效并清推送凭据。
+// 它们是账号还没有公钥时直接拿到正式登录的，没有证明过持有这把钥。必须持有 users 行锁；
+// 调用方提交后要对返回的设备调 MarkSessionsSuperseded，并断开连接。
+func SupersedeOtherDevices(tx orm.TxOrmer, userID int64, keepDeviceID string) ([]SupersededDevice, error) {
+	var devices []SupersededDevice
+	const others = ` user_id = ? AND install_id IS NOT NULL AND install_id <> ? AND is_active = 1`
+	if _, err := tx.Raw(`SELECT install_id, session_version FROM devices WHERE`+others, userID, keepDeviceID).
+		QueryRows(&devices); err != nil || len(devices) == 0 {
+		return nil, err
+	}
+	if _, err := tx.Raw(`UPDATE devices SET session_version = session_version + 1, identity_fp = '' WHERE`+others,
+		userID, keepDeviceID).Exec(); err != nil {
+		return nil, err
+	}
+	return devices, ClearOtherDevicesPush(tx, userID, keepDeviceID)
+}
+
+// supersededKey 按会话记，设备之后再登录、被移除都不会混淆
+func supersededKey(userID int64, installID string, deviceVersion int) string {
+	return fmt.Sprintf("session_superseded:%d:%s:%d", userID, installID, deviceVersion)
+}
+
+// MarkSessionsSuperseded 提交之后调用：删会话缓存，并记下失效原因，客户端据此保留本机记录。
+// 记到 refresh token 过期为止；写失败只记日志，那台设备会按普通失效处理。
+func MarkSessionsSuperseded(userID int64, devices []SupersededDevice) {
+	for _, d := range devices {
+		_ = InvalidateDeviceSessionCache(userID, d.InstallID)
+		if err := redis.RDB().Set(supersededKey(userID, d.InstallID, d.SessionVersion), 1, utils.RefreshTokenTTL); err != nil {
+			logs.Warn("[DeviceSession] 记录失效原因失败: userID=%d error=%v", userID, err)
+		}
+	}
+}
+
+// IsSessionSuperseded 这次设备会话失效是不是 SupersedeOtherDevices 造成的
+func IsSessionSuperseded(userID int64, installID string, deviceVersion int) (bool, error) {
+	n, err := redis.RDB().Cli().Exists(context.Background(), supersededKey(userID, installID, deviceVersion)).Result()
+	return n > 0, err
 }

@@ -439,7 +439,7 @@ func (c *AuthController) RefreshToken() {
 	// 必须在此单独比对，否则改密码后旧 refresh token 仍能换出新 access token。
 	if claims.TokenVersion != user.TokenVersion {
 		logs.Warn("[RefreshToken] refresh token 已失效（密码已修改）: userID=%d", claims.UserID)
-		c.rejectRefresh(claims)
+		c.rejectRefresh(claims, ErrTokenVersionMismatch)
 		return
 	}
 
@@ -450,7 +450,7 @@ func (c *AuthController) RefreshToken() {
 	// access token 已过期的手机装上新版后也换不了证。
 	if err := validateDeviceSession(claims); err != nil {
 		logs.Warn("[RefreshToken] %v", err)
-		c.rejectRefresh(claims)
+		c.rejectRefresh(claims, err)
 		return
 	}
 
@@ -482,8 +482,8 @@ func (c *AuthController) RefreshToken() {
 }
 
 // rejectRefresh 拒绝续期。桌面设备被移除时单独给一个错误码，客户端据此清掉本机密钥。
-// 手机一律返回 TOKEN_INVALID：装出去的旧版不认识新错误码，会当成暂时无法续期而不退出。
-func (c *AuthController) rejectRefresh(claims *utils.Claims) {
+// 封禁后解封、管理员重置密码、别处首次登记公钥各有自己的码，见 revokedCode；其余一律 TOKEN_INVALID。
+func (c *AuthController) rejectRefresh(claims *utils.Claims, reason error) {
 	if !claims.IsLegacyDevice() {
 		removed, err := auth.IsDesktopDeviceRemoved(claims.UserID, claims.DeviceID, claims.DeviceVersion)
 		if err != nil {
@@ -492,6 +492,10 @@ func (c *AuthController) rejectRefresh(claims *utils.Claims) {
 			c.Error(conf.DEVICE_REMOVED)
 			return
 		}
+	}
+	if code := revokedCode(reason, claims); code != conf.TOKEN_INVALID {
+		c.Error(code)
+		return
 	}
 	c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
 }

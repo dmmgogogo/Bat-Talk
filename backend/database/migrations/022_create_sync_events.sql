@@ -9,17 +9,13 @@
 -- ⚠️ 执行须知：
 --   1. 必须在新二进制之前执行：新二进制的删除、清空、撤回、标记已读都会在同一事务里写 sync_events，
 --      没有这张表这些接口会全部失败。旧二进制不读这张表，可以照常运行。
---   2. 执行前先跑下面四条只读自查：
+--   2. 执行前先跑下面两条只读自查：
 --        SELECT group_id, user_id, key_version, COUNT(*) c FROM group_encrypted_keys
 --        GROUP BY group_id, user_id, key_version HAVING c > 1;
 --          应无结果。有结果要先处理重复数据，否则 ALTER 会失败。
 --        SELECT key_version, COUNT(*) FROM group_encrypted_keys GROUP BY key_version;
 --          应只有版本 1。有别的版本要先处理：取密钥时取的是最大版本，会盖过正常的版本 1。
---        SHOW INDEX FROM group_encrypted_keys;
---          已有 (group_id, user_id, key_version) 的唯一键就跳过下面的 ALTER，不论它叫什么名字。
---        SHOW INDEX FROM group_members;
---          已有以 group_id、user_id 开头的索引就跳过下面对 group_members 的 ALTER，不论它叫什么名字、是不是唯一键。
---   3. 建表和占位事件可以重复执行；ALTER 重复执行会报唯一键已存在，不影响数据。
+--   3. 可以重复执行。两个索引按列判断，已有等效的就跳过，不论叫什么名字。
 --   4. 占位事件的时间写成一天前：数据库和后端的时区可能不同，写当前时间会让它几小时内都不算「满 5 秒」。
 --   5. 本脚本仅供人工执行，执行前要得到确认。
 -- ============================================================================
@@ -41,6 +37,20 @@ SELECT 0, 'placeholder', '{}', NOW(3) - INTERVAL 1 DAY FROM DUAL WHERE NOT EXIST
 
 -- 分发群密钥时按 (group_id, user_id) 锁目标的成员行。只有单列索引时会锁住全群或该用户的全部成员行。
 -- 不用唯一键：线上可能有重复的成员行，建不上。
-ALTER TABLE group_members ADD INDEX idx_group_members_group_user (group_id, user_id);
+SET @sql_members := IF(
+  (SELECT COUNT(1) FROM (SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) AS cols FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'group_members' GROUP BY index_name) AS k WHERE CONCAT(cols, ',') LIKE 'group\_id,user\_id,%') = 0,
+  'ALTER TABLE group_members ADD INDEX idx_group_members_group_user (group_id, user_id)',
+  'SELECT 1'
+);
+PREPARE stmt FROM @sql_members;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
-ALTER TABLE group_encrypted_keys ADD UNIQUE KEY uk_group_user_version (group_id, user_id, key_version);
+SET @sql_wrap_unique := IF(
+  (SELECT COUNT(1) FROM (SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) AS cols FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'group_encrypted_keys' AND non_unique = 0 GROUP BY index_name) AS k WHERE cols = 'group_id,user_id,key_version') = 0,
+  'ALTER TABLE group_encrypted_keys ADD UNIQUE KEY uk_group_user_version (group_id, user_id, key_version)',
+  'SELECT 1'
+);
+PREPARE stmt FROM @sql_wrap_unique;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

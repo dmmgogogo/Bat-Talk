@@ -79,9 +79,7 @@ func setupDB(t *testing.T) (orm.Ormer, time.Time) {
 	exec(t, o, `CREATE TABLE group_members (
 		id BIGINT AUTO_INCREMENT PRIMARY KEY, group_id BIGINT NOT NULL, user_id BIGINT NOT NULL, KEY (group_id), KEY (user_id)
 	) ENGINE=InnoDB`)
-	for _, stmt := range migration022(t) {
-		exec(t, o, stmt)
-	}
+	runMigration022(t)
 	exec(t, o, `TRUNCATE TABLE sync_events`) // 占位事件单独测，其余用例自己指定 id
 	now := time.Now().Truncate(time.Second)
 	original := Now
@@ -91,6 +89,25 @@ func setupDB(t *testing.T) (orm.Ormer, time.Time) {
 }
 
 const migration022Path = "../../database/migrations/022_create_sync_events.sql"
+
+// runMigration022 整份执行一遍。脚本里有会话变量，全程要用同一条连接。
+func runMigration022(t *testing.T) {
+	t.Helper()
+	db, err := orm.GetDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, stmt := range migration022(t) {
+		if _, err := conn.ExecContext(context.Background(), stmt); err != nil {
+			t.Fatalf("执行迁移 022 失败: %v\nSQL: %s", err, stmt)
+		}
+	}
+}
 
 // migration022 迁移 022 的各条语句
 func migration022(t *testing.T) []string {
@@ -143,11 +160,7 @@ func TestMigration022_Placeholder(t *testing.T) {
 	o, now := setupDB(t)
 	exec(t, o, `DROP TABLE sync_events`)
 	for i := 0; i < 2; i++ {
-		for _, stmt := range migration022(t) {
-			if !strings.Contains(stmt, "ALTER TABLE") {
-				exec(t, o, stmt)
-			}
-		}
+		runMigration022(t)
 	}
 	if ids := eventIDs(t, o); !reflect.DeepEqual(ids, []int64{1}) {
 		t.Fatalf("应只有一行占位事件, got %v", ids)

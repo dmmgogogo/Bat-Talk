@@ -40,7 +40,7 @@ const (
 func clearB2Redis() {
 	for _, uid := range []int64{b2User, b2OtherUser} {
 		id := strconv.FormatInt(uid, 10)
-		for _, pattern := range []string{"user:tv:" + id, "device_sv:" + id + ":*", "activate:*:" + id + ":*"} {
+		for _, pattern := range []string{"user:tv:" + id, "device_sv:" + id + ":*", "activate:*:" + id + ":*", "session_superseded:" + id + ":*"} {
 			if keys, _ := redis.RDB().Keys(pattern); len(keys) > 0 {
 				_, _ = redis.RDB().Del(keys...)
 			}
@@ -724,5 +724,55 @@ func TestLegacyExchange_NoServerKey(t *testing.T) {
 	}
 	if deviceFP(t, o, sessionDeviceB) != key.ComputeKeyFingerprint(pub) {
 		t.Error("上传后应记上指纹")
+	}
+}
+
+// TestFirstUpload_SupersedesOthers 账号还没有公钥时，几台设备都直接拿到正式登录。其中一台首次登记公钥后，
+// 其他的要重新登录、证明持有这把钥；登记的这台和重传都不受影响。
+func TestFirstUpload_SupersedesOthers(t *testing.T) {
+	o, h := setupB2Test(t)
+	_, pub := b2Identity(t, 1)
+	body := map[string]interface{}{"registration_id": 1, "identity_key": pub, "expected_fingerprint": ""}
+	session := func(device string) (string, string) {
+		r := post(t, h, "/auth/device-session", b2Formal(t, utils.DefaultDeviceID), deviceBody(device))
+		if r.Data["auth_state"] != dto.AuthStateFull {
+			t.Fatalf("前提不成立: %v", r.Data["auth_state"])
+		}
+		token, _ := tokenClaims(t, r, "token")
+		refresh, _ := tokenClaims(t, r, "refresh_token")
+		return token, refresh
+	}
+	const mine, other = sessionDeviceB, macTestDevice
+	token, _ := session(mine)
+	otherToken, otherRefresh := session(other)
+	sessionExec(t, o, `UPDATE devices SET push_token = 'p' WHERE install_id IN (?, ?)`, mine, other)
+	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", otherToken); got != conf.SUCCESS { // 顺带写进会话缓存
+		t.Fatalf("登记之前 got %d", got)
+	}
+	for i := 0; i < 2; i++ {
+		if r := post(t, h, "/keys/identity", token, body); r.Code != conf.SUCCESS {
+			t.Fatalf("第 %d 次上传 got %d", i+1, r.Code)
+		}
+		if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", token); got != conf.SUCCESS {
+			t.Errorf("登记的这台 got %d", got)
+		}
+	}
+	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", otherToken); got != conf.SESSION_SUPERSEDED {
+		t.Errorf("另一台 got %d", got)
+	}
+	if r := refreshWith(t, h, otherRefresh); r.Code != conf.SESSION_SUPERSEDED {
+		t.Errorf("另一台续期 got %d", r.Code)
+	}
+	if pushTokenOf(t, o, other) != "" || pushTokenOf(t, o, mine) != "p" {
+		t.Error("只应清掉另一台的推送凭据")
+	}
+	// 之后重新登录过又被移除：那次登录不能说成是这个原因，客户端要清本机记录
+	r := login(t, h, map[string]interface{}{"phone_number": "+6590000201", "device_id": other, "device_type": "ios"})
+	again, _ := tokenClaims(t, r, "token")
+	if code := remove(t, h, token, other); code != conf.SUCCESS {
+		t.Fatalf("移除 got %d", code)
+	}
+	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", again); got != conf.TOKEN_INVALID {
+		t.Errorf("被移除的 got %d", got)
 	}
 }

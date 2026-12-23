@@ -55,6 +55,9 @@ type User struct {
 	BannedAt              *time.Time `orm:"column(banned_at);null;type(datetime)" json:"-"`
 	MustChangePassword    bool       `orm:"column(must_change_password);default(false)" json:"-"`
 	TempPasswordExpiresAt *time.Time `orm:"column(temp_password_expires_at);null;type(datetime)" json:"-"`
+	// BanBaseTV 不为空时，token_version 从这个值到现在的每次自增都是封禁造成的，见 GetRevokeReason。
+	// 其他任何自增 token_version 的地方都要把它清成 NULL。
+	BanBaseTV *int `orm:"column(ban_base_tv);null" json:"-"`
 }
 
 func (u *User) TableName() string {
@@ -382,7 +385,7 @@ func updatePassword(o orm.TxOrmer, userID int64, oldHash, passwordHash string) (
 	// 唯一安全的读法是 Exec 返回的 sql.Result.LastInsertId()，它取自这条语句自己的 OK 包。
 	res, err := o.Raw(`UPDATE users
 		SET password_hash = ?, password_set_at = ?, token_version = LAST_INSERT_ID(token_version + 1), updated_at = ?,
-			must_change_password = 0, temp_password_expires_at = NULL
+			must_change_password = 0, temp_password_expires_at = NULL, ban_base_tv = NULL
 		WHERE id = ? AND banned_at IS NULL AND BINARY COALESCE(password_hash, '') = ?`, passwordHash, now, now, userID, oldHash).Exec()
 	if err != nil {
 		return 0, err

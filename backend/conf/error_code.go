@@ -32,6 +32,7 @@ const (
 	DEVICE_NOT_AUTHORIZED int64 = 2204 // 设备待授权，不能调用该接口
 	ACTIVATE_FAILED       int64 = 2205 // 设备授权校验未通过
 	DEVICE_REMOVED        int64 = 2206 // 设备已被移除，只在续期接口对桌面设备返回
+	SESSION_SUPERSEDED    int64 = 2207 // 账号在另一台设备上首次登记了身份公钥，这台要重新登录
 
 	// 密钥相关 2300-2399
 	PREKEY_NOT_FOUND        int64 = 2301 // PreKey 不存在
@@ -73,6 +74,8 @@ const (
 	MUST_CHANGE_PASSWORD  int64 = 2711 // 当前是一次性密码，要先修改；HTTP 状态是 403
 	TEMP_PASSWORD_EXPIRED int64 = 2712 // 一次性密码已过期
 	ACCOUNT_BANNED        int64 = 2713 // 账号已被封禁
+	REVOKED_BY_BAN        int64 = 2714 // 登录因封禁失效，现在已解封
+	REVOKED_BY_RESET      int64 = 2715 // 登录因管理员重置密码失效
 )
 
 // NonLoginPathsBackend 无需登录的后端路径

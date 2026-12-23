@@ -26,11 +26,33 @@ func (u *User) TempPasswordExpired(now time.Time) bool {
 	return u.MustChangePassword && (u.TempPasswordExpiresAt == nil || !now.Before(*u.TempPasswordExpiresAt))
 }
 
-// IsUserBanned 直接查库
-func IsUserBanned(userID int64) (bool, error) {
-	var n int
-	err := orm.NewOrm().Raw("SELECT COUNT(*) FROM users WHERE id = ? AND banned_at IS NOT NULL", userID).QueryRow(&n)
-	return n > 0, err
+// RevokeReason 旧登录是怎么失效的，决定客户端看到什么提示、本机记录留不留
+type RevokeReason int
+
+const (
+	RevokedOther   RevokeReason = iota // 改了密码、重置了身份
+	RevokedBanned                      // 封禁中
+	RevokedByBan                       // 只因封禁失效，现在已解封
+	RevokedByReset                     // 管理员重置了密码，用户还没改
+)
+
+// GetRevokeReason token_version 对不上的 token 是怎么失效的，直接查库。tokenVersion 是 token 里的值。
+func GetRevokeReason(userID int64, tokenVersion int) (RevokeReason, error) {
+	var banned, mustChange bool
+	var banBase *int
+	err := orm.NewOrm().Raw(`SELECT banned_at IS NOT NULL, must_change_password, ban_base_tv FROM users WHERE id = ?`, userID).
+		QueryRow(&banned, &mustChange, &banBase)
+	switch {
+	case err != nil:
+		return RevokedOther, err
+	case banned:
+		return RevokedBanned, nil
+	case banBase != nil && tokenVersion >= *banBase:
+		return RevokedByBan, nil
+	case mustChange:
+		return RevokedByReset, nil
+	}
+	return RevokedOther, nil
 }
 
 // SetUserBanned 封禁或解封。封禁时同一事务里让所有旧 token 失效、清掉全部设备的推送凭据；
@@ -44,7 +66,11 @@ func SetUserBanned(userID int64, banned bool, inTx func(tx orm.TxOrmer, before *
 		if !banned {
 			return orm.Params{"banned_at": nil}, nil
 		}
-		return orm.Params{"banned_at": now, "token_version": user.TokenVersion + 1}, nil
+		base := user.TokenVersion
+		if user.BanBaseTV != nil {
+			base = *user.BanBaseTV
+		}
+		return orm.Params{"banned_at": now, "token_version": user.TokenVersion + 1, "ban_base_tv": base}, nil
 	})
 	if err == nil && banned {
 		invalidateTokenVersionTwice(userID)
@@ -61,7 +87,7 @@ func ResetUserPassword(userID int64, passwordHash string, expiresAt time.Time, i
 	err := updateUserByAdmin(userID, inTx, func(user *User, now time.Time) (orm.Params, error) {
 		return orm.Params{
 			"password_hash": passwordHash, "password_set_at": now, "token_version": user.TokenVersion + 1,
-			"must_change_password": true, "temp_password_expires_at": expiresAt,
+			"must_change_password": true, "temp_password_expires_at": expiresAt, "ban_base_tv": nil,
 		}, nil
 	})
 	if err == nil {

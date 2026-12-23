@@ -56,6 +56,8 @@ type UploadIdentityKeyResult struct {
 	// Reset 为 true 时旧 token 已全部作废，调用方必须用 TokenVersion 签发新 token，并断开该用户的 WebSocket
 	Reset        bool
 	TokenVersion int
+	// Superseded 首次登记公钥时被作废登录的其他设备，调用方要断开它们
+	Superseded []auth.SupersededDevice
 }
 
 // DecodeIdentityKey 解码 Base64 身份公钥并校验长度
@@ -128,7 +130,14 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 		if err = markDeviceIdentity(tx, p.UserID, p.InstallID, result.Fingerprint); err != nil {
 			return nil, err
 		}
-		return result, tx.Commit()
+		if result.Superseded, err = auth.SupersedeOtherDevices(tx, p.UserID, p.InstallID); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		auth.MarkSessionsSuperseded(p.UserID, result.Superseded)
+		return result, nil
 	}
 
 	// 比较完整公钥，不比较 64 位指纹
@@ -168,7 +177,7 @@ func UploadIdentityKey(p UploadIdentityKeyParams) (*UploadIdentityKeyResult, err
 		// 持有 users 行锁，读到的 token_version 不会被别人改，直接加一即可
 		result.TokenVersion = tokenVersion + 1
 		_, err = tx.Raw(
-			`UPDATE users SET token_version = ?, updated_at = ? WHERE id = ?`,
+			`UPDATE users SET token_version = ?, ban_base_tv = NULL, updated_at = ? WHERE id = ?`,
 			result.TokenVersion, now, p.UserID,
 		).Exec()
 		if err != nil {

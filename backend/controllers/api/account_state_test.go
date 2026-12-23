@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -177,4 +178,49 @@ func TestBannedAccount(t *testing.T) {
 	if r := login(t, h, nil); r.Code != conf.SUCCESS {
 		t.Errorf("解封后登录 code=%d", r.Code)
 	}
+}
+
+// TestRevokedReasonCodes 旧登录是因封禁、管理员重置还是改密码失效的，续期和普通接口给不同的码。
+func TestRevokedReasonCodes(t *testing.T) {
+	_, h := setupAccountStateTest(t)
+	sign := func(tv int) (string, string) {
+		return signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID, TokenVersion: tv})
+	}
+	ban := func() {
+		t.Helper()
+		for _, banned := range []bool{true, false} {
+			if err := auth.SetUserBanned(keyTestUserID, banned, noAudit); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := func(name string, tv int, code int64) {
+		t.Helper()
+		access, refresh := sign(tv)
+		if r := refreshWith(t, h, refresh); r.Code != code {
+			t.Errorf("%s 续期 got %d, want %d", name, r.Code, code)
+		}
+		wantRaw(t, h, "GET", "/auth/profile", access, 200, fmt.Sprint(code))
+	}
+
+	ban() // tv 0 → 1
+	want("封禁后解封", 0, conf.REVOKED_BY_BAN)
+	ban() // tv 1 → 2
+	want("连续封禁两次，第一次之前的", 0, conf.REVOKED_BY_BAN)
+	want("连续封禁两次，中间登录的", 1, conf.REVOKED_BY_BAN)
+	legacy, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	wantRaw(t, h, "GET", "/auth/profile", legacy, 200, "2201") // 旧版不认识新码
+
+	resetToTemp(t, time.Now().Add(time.Hour)) // tv 2 → 3
+	want("管理员重置", 2, conf.REVOKED_BY_RESET)
+	want("封禁之后又重置，不再算封禁造成的", 0, conf.REVOKED_BY_RESET)
+	ban() // tv 3 → 4
+	want("重置之前的登录", 2, conf.REVOKED_BY_RESET)
+	want("重置之后、封禁之前的登录", 3, conf.REVOKED_BY_BAN)
+
+	r := login(t, h, map[string]interface{}{"password": tempTestPassword, "device_id": keyTestDeviceID, "device_type": "ios"})
+	if r = post(t, h, "/auth/password", str(r, "token"), map[string]interface{}{"old_password": tempTestPassword, "new_password": "New-pass-2468"}); r.Code != conf.SUCCESS {
+		t.Fatalf("改密码 got %d", r.Code)
+	} // tv 4 → 5
+	want("用户自己改了密码", 3, conf.TOKEN_INVALID)
 }
