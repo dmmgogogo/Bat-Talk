@@ -2,6 +2,7 @@ import AVFoundation
 import Cocoa
 @preconcurrency import FlutterMacOS
 import ImageIO
+import ServiceManagement
 import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 
@@ -79,6 +80,54 @@ final class CallQuitGate {
   }
 }
 
+/// 登录 Mac 时自动打开本应用（苹果文档 SMAppService.mainApp，macOS 13 起）。
+/// 状态只以系统的为准。测试换成假的，不在本机真的登记。
+@MainActor
+struct LoginItem {
+  enum State: String {
+    case enabled, disabled, requiresApproval
+  }
+
+  /// 系统不支持时返回 nil
+  var state: () -> State?
+  var set: (Bool) throws -> Void
+  var openSettings: () -> Void
+
+  static let system = LoginItem(
+    state: {
+      guard #available(macOS 13.0, *) else { return nil }
+      return state(of: SMAppService.mainApp.status)
+    },
+    set: { on in
+      guard #available(macOS 13.0, *) else { return }
+      if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    },
+    openSettings: {
+      if #available(macOS 13.0, *) { SMAppService.openSystemSettingsLoginItems() }
+    })
+
+  @available(macOS 13.0, *)
+  static func state(of status: SMAppService.Status) -> State {
+    switch status {
+    case .enabled: return .enabled
+    case .requiresApproval: return .requiresApproval
+    // 从没登记过时可能是 notFound，照样可以登记
+    default: return .disabled
+    }
+  }
+
+  /// 登记或取消，返回之后的状态。已经登记、已经取消、用户没有批准时系统也报错，所以看结果不看错误。
+  func change(_ on: Bool) throws -> State? {
+    do {
+      try set(on)
+    } catch {
+      let now = state()
+      guard now != nil, on ? now != .disabled : now == .disabled else { throw error }
+    }
+    return state()
+  }
+}
+
 /// 桌面原生桥，通道 `secure_chat/push`（docs/desktop-and-distribution-plan.md 2.1）。
 /// 每个方法恰好回复一次；失败回 FlutterError，由 DesktopBridge 统一吞掉。
 @MainActor
@@ -101,6 +150,8 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
   private var pendingTap: [String: Any]?
 
   private var notificationTickets = NotificationTickets()
+
+  var loginItem = LoginItem.system
 
   /// 挂断之后，下载好还没装的更新也要先放弃再退
   private let quitGate = CallQuitGate(reply: {
@@ -175,6 +226,30 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
       result(AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined)
     case "openMicrophoneSettings":
       result(NSWorkspace.shared.open(Self.microphoneSettingsURL))
+    case "permissions":
+      permissions(result: result)
+    case "openSystemSettings":
+      guard let kind = call.arguments as? String, let url = Self.settingsURL(kind) else {
+        result(Self.badArguments(call.method))
+        return
+      }
+      result(NSWorkspace.shared.open(url))
+    case "loginItem":
+      result(loginItem.state()?.rawValue)
+    case "setLoginItem":
+      guard let on = call.arguments as? Bool else {
+        result(Self.badArguments(call.method))
+        return
+      }
+      do {
+        result(try loginItem.change(on)?.rawValue)
+      } catch {
+        result(
+          FlutterError(code: "LOGIN_ITEM_FAILED", message: error.localizedDescription, details: nil))
+      }
+    case "openLoginItemSettings":
+      loginItem.openSettings()
+      result(nil)
     case "setBadge":
       guard let count = call.arguments as? Int else {
         result(Self.badArguments(call.method))
@@ -223,15 +298,65 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
 
   /// 系统设置的麦克风隐私页。苹果没有公开文档；13 起的写法与 Chromium 的
   /// base/mac/mac_util.mm 相同（它在 13、14、15、26 上测过），12 用旧的偏好设置面板。
-  static var microphoneSettingsURL: URL {
+  static var microphoneSettingsURL: URL { privacySettingsURL("Privacy_Microphone") }
+
+  private static func privacySettingsURL(_ anchor: String) -> URL {
     if #available(macOS 13.0, *) {
       return URL(
-        string:
-          "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
-      )!
+        string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
     }
-    return URL(
-      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
+    return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
+  }
+
+  /// [kind] 对应的系统设置页面，名字与 Dart 的 SystemPermission 一致。
+  static func settingsURL(_ kind: String) -> URL? {
+    switch kind {
+    case "microphone": return microphoneSettingsURL
+    case "camera": return privacySettingsURL("Privacy_Camera")
+    case "notifications":
+      // 与系统里「通知」设置扩展的标识一致，id 让它直接定位到本应用
+      let id = Bundle.main.bundleIdentifier ?? ""
+      if #available(macOS 13.0, *) {
+        return URL(
+          string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")
+      }
+      return URL(string: "x-apple.systempreferences:com.apple.preference.notifications?id=\(id)")
+    default: return nil
+    }
+  }
+
+  // MARK: - 权限
+
+  /// 只读状态，不会弹授权框
+  private func permissions(result: @escaping FlutterResult) {
+    let reply = Reply(send: result)
+    // 回调在后台线程
+    UNUserNotificationCenter.current().getNotificationSettings { @Sendable settings in
+      let notifications = Self.permissionName(settings.authorizationStatus)
+      DispatchQueue.main.async {
+        reply.send([
+          "notifications": notifications,
+          "microphone": Self.permissionName(AVCaptureDevice.authorizationStatus(for: .audio)),
+          "camera": Self.permissionName(AVCaptureDevice.authorizationStatus(for: .video)),
+        ])
+      }
+    }
+  }
+
+  nonisolated static func permissionName(_ status: UNAuthorizationStatus) -> String {
+    switch status {
+    case .denied: return "denied"
+    case .notDetermined: return "undetermined"
+    default: return "granted"
+    }
+  }
+
+  nonisolated static func permissionName(_ status: AVAuthorizationStatus) -> String {
+    switch status {
+    case .authorized: return "granted"
+    case .notDetermined: return "undetermined"
+    default: return "denied"  // 拒绝，或被管理策略禁止
+    }
   }
 
   static func badgeLabel(_ count: Int) -> String? {
