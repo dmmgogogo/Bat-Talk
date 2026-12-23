@@ -73,6 +73,7 @@ import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
+import 'package:bat_talk/ui/widgets/toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -547,8 +548,20 @@ void main() {
     private = [];
   });
 
-  /// 失败提示盖着发送按钮，等它消失。
+  /// 等提示消失。提示和输入框在同一页时，不能盖住它。
   Future<void> waitForSnackBar(WidgetTester tester) async {
+    for (final toast in find.byType(ToastBar).evaluate()) {
+      final inputs = find.descendant(
+          of: find.byWidget(Scaffold.of(toast).widget),
+          matching: find.byType(ToastObstacle));
+      if (inputs.evaluate().isEmpty) continue;
+      final capsule = find.descendant(
+          of: find.byWidget(toast.widget),
+          matching: find.byType(ToastCapsule));
+      expect(tester.getRect(capsule).bottom,
+          lessThan(tester.getRect(find.descendant(
+              of: inputs, matching: find.byType(TextField))).top));
+    }
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(seconds: 1));
     await settle(tester);

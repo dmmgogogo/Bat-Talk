@@ -386,4 +386,16 @@ void main() {
     };
     expect(found, isEmpty);
   });
+
+  test('两个聊天页的输入框、多选按钮都告诉了轻提示要让开', () {
+    for (final (file, child) in [
+      ('chat/chat_screen', '_buildInputArea(theme, text)'),
+      ('groups/group_chat_screen', '_buildInputArea(theme, text)'),
+      ('home/conversations_tab', 'selectionBar(targets)'),
+    ]) {
+      expect(File('lib/ui/screens/$file.dart').readAsStringSync(),
+          contains('ToastObstacle(child: $child)'),
+          reason: file);
+    }
+  });
 }

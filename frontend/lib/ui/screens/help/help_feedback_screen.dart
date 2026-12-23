@@ -130,7 +130,7 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
-                  // 短文案：整句留给 SnackBar，按钮位放不下 en/ja 的长句。
+                  // 短文案：整句留给轻提示，按钮位放不下 en/ja 的长句。
                   text.t('help_sent_short'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -182,7 +182,10 @@ class _HelpFeedbackScreenState extends ConsumerState<HelpFeedbackScreen> {
       setState(() => _states[account.username] = _AddState.idle);
       showSnackBar(
         context,
-        '${text.t('help_add_failed')}: ${_friendlyError(e.toString(), text)}', kind: ToastKind.error);
+        '${text.t('help_add_failed')}: ${_friendlyError(e.toString(), text)}',
+        kind: ToastKind.error,
+        duration: const Duration(seconds: 4),
+      );
     }
   }
 

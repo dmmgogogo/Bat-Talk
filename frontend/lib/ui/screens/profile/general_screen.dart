@@ -77,7 +77,10 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
     _changingLoginItem = false;
     if (!mounted) return;
     setState(() => _loginItem = now);
-    if (changed == null) showSnackBar(context, _text.t('general_login_failed'));
+    if (changed == null) {
+      showSnackBar(context, _text.t('general_login_failed'),
+          kind: ToastKind.error);
+    }
   }
 
   Future<void> _clearCache() async {
@@ -96,7 +99,10 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
     _clearing = false;
     if (!mounted) return;
     setState(() => _cacheSize = size);
-    if (!done) showSnackBar(context, text.t('general_clear_cache_failed'));
+    if (!done) {
+      showSnackBar(context, text.t('general_clear_cache_failed'),
+          kind: ToastKind.error);
+    }
   }
 
   static String _formatSize(int bytes) {
