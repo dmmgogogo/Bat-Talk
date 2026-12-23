@@ -131,7 +131,9 @@ class IncomingCallManager {
     final context = (navigatorKey ?? app.navigatorKey).currentContext;
     if (context == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger != null) showToastOn(messenger, message);
+    if (messenger != null) {
+      showToastOn(messenger, message, priority: ToastPriority.important);
+    }
   }
 
   /// 在系统界面上点了接听，但没能接通。应用可能刚启动，等界面画出来再提示。

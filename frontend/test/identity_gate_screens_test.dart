@@ -14,6 +14,7 @@ import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/auth/reset_identity_screen.dart';
 import 'package:bat_talk/ui/screens/devices/pairing_request_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -107,6 +108,31 @@ void main() {
       await drain(tester);
     });
   }
+
+  testWidgets('继续前要确认，确认按钮是红字', (tester) async {
+    final signal = SignalProtocolService();
+    await tester.runAsync(() async {
+      await settings.put('app_language', 'zh');
+      await signal.generateIdentityKey(
+          userId: 8001, expectedFingerprint: '', reset: false);
+      await signal.markIdentityMismatch(
+          userId: 8001, localFingerprint: signal.localIdentityFingerprint()!);
+    });
+    expect(signal.identityMismatch, isTrue);
+    await show(tester, const IdentityMismatchScreen(), AppSkin.classicBlueTheme());
+    await tester.tap(find.widgetWithText(ElevatedButton, '继续'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TgDialogButton>(find.widgetWithText(TgDialogButton, '确定'))
+            .destructive,
+        isTrue);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(IdentityMismatchScreen), findsOneWidget);
+    await tester.runAsync(() => signal.archiveIdentityKey(userId: 8001));
+    await drain(tester);
+  });
 
   testWidgets('说明页停留期间不一致已清除：点继续不再确认、不报错，直接进首页',
       (tester) async {

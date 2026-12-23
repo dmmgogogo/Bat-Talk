@@ -30,15 +30,18 @@ import 'package:hive/hive.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'chat_home_test_helpers.dart';
+import 'dialog_test_helpers.dart';
 
-UpdateStatus _newer([int build = 20, bool force = false]) => UpdateStatus(
+UpdateStatus _newer(
+        [int build = 20, bool force = false, List<String>? notes]) =>
+    UpdateStatus(
       force: force,
       latest: ReleaseInfo(
         platform: ReleasePlatform.android,
         version: '1.10.${build - 20}+$build',
         buildNumber: build,
-        notes: const {
-          'zh': ['聊天列表支持多选', '修复回到前台时收不到来电'],
+        notes: {
+          'zh': notes ?? const ['聊天列表支持多选', '修复回到前台时收不到来电'],
         },
       ),
     );
@@ -204,6 +207,18 @@ void main() {
     await settle(tester);
     expect(banner, findsNothing);
     expect(dot(), 1);
+    await close(tester);
+  });
+
+  testWidgets('更新说明很长：安全区内按钮都点得到', (tester) async {
+    await show(tester);
+    await found(tester,
+        _newer(20, false, [for (var i = 1; i <= 40; i++) '第 $i 条说明']));
+    await tester.tap(find.text('更新'));
+    await settle(tester);
+    expect(find.byType(UpgradeDialog), findsOneWidget);
+    expect(find.textContaining('第 40 条'), findsOneWidget);
+    await expectDialogButtonsReachable(tester, keyboard: false);
     await close(tester);
   });
 

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../../platform/desktop_caps.dart';
 import '../../route_stack.dart';
@@ -35,11 +36,17 @@ Future<T?> showTgConfirm<T>(
             TgDialogButton(
               action.label,
               destructive: action.destructive,
+              autofocus: action.value == null &&
+                  dialogFocusCancel(actions.any((a) => a.destructive)),
               onPressed: () => Navigator.pop(context, action.value),
             ),
         ],
       ),
     );
+
+/// 电脑上危险操作的框打开时，焦点要不要放在「取消」上：放了误按回车就不会执行。
+bool dialogFocusCancel(bool destructive) =>
+    destructive && DesktopLayout.enabled;
 
 /// 弹出一个 [TgDialog]。不传 [settings] 时跟着打开它的页面一起关。
 Future<T?> showTgDialog<T>(
@@ -200,13 +207,55 @@ class TgDialog extends StatelessWidget {
     final media = MediaQuery.of(context);
     final scale = media.textScaler.clamp(maxScaleFactor: 1.6);
     final side = EdgeInsets.symmetric(horizontal: _padding + _inset);
-    // 内容太长时只滚内容，按钮留在外面；键盘弹出、按钮又多，放不下时整个框再滚
-    final chrome = 90 +
-        (icon == null ? 0 : 50) +
-        actions.length *
-            (TgDialogButton._gap + scale.scale(TgDialogButton._height));
-    final room =
-        media.size.height - media.viewInsets.bottom - media.padding.vertical;
+    final top = _mac ? 18.0 : 22.0;
+    final header = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (icon != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Icon(icon, size: _mac ? 32 : 40, color: cs.primary),
+          ),
+        Padding(
+          padding: side,
+          child: Semantics(
+            header: true,
+            child: Text(title,
+                textAlign: icon == null ? null : TextAlign.center,
+                style: TextStyle(
+                    fontSize: _mac ? TgMac.dialogTitle : 17,
+                    height: 1.25,
+                    letterSpacing: 0,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface)),
+          ),
+        ),
+        if (content != null) const SizedBox(height: 7),
+      ],
+    );
+    final body = content == null
+        ? const SizedBox.shrink()
+        : SingleChildScrollView(
+            primary: false,
+            padding: side,
+            child: DefaultTextStyle.merge(
+              style: TextStyle(
+                  fontSize: _mac ? TgMac.text : 15,
+                  height: 1.35,
+                  letterSpacing: 0,
+                  color: cs.onSurface),
+              child: content!,
+            ),
+          );
+    final buttons = Padding(
+      padding: EdgeInsets.fromLTRB(_padding, 14, _padding, _padding),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: actions,
+      ),
+    );
     return AnimatedPadding(
       padding: media.viewInsets,
       duration: const Duration(milliseconds: 100),
@@ -226,62 +275,15 @@ class TgDialog extends StatelessWidget {
                 data: media.copyWith(textScaler: scale),
                 child: TgDialogPanel(
                   radius: _mac ? 20 : 34,
-                  child: SingleChildScrollView(
-                    primary: false,
-                    padding: EdgeInsets.only(top: _mac ? 18 : 22),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (icon != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Icon(icon,
-                                size: _mac ? 32 : 40, color: cs.primary),
-                          ),
-                        Padding(
-                          padding: side,
-                          child: Semantics(
-                            header: true,
-                            child: Text(title,
-                                textAlign:
-                                    icon == null ? null : TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: _mac ? TgMac.dialogTitle : 17,
-                                    height: 1.25,
-                                    letterSpacing: 0,
-                                    fontWeight: FontWeight.w600,
-                                    color: cs.onSurface)),
-                          ),
-                        ),
-                        if (content != null) ...[
-                          const SizedBox(height: 7),
-                          ConstrainedBox(
-                            constraints: BoxConstraints(
-                                maxHeight: math.max(120, room - 24 - chrome)),
-                            child: SingleChildScrollView(
-                              primary: false,
-                              padding: side,
-                              child: DefaultTextStyle.merge(
-                                style: TextStyle(
-                                    fontSize: _mac ? TgMac.text : 15,
-                                    height: 1.35,
-                                    letterSpacing: 0,
-                                    color: cs.onSurface),
-                                child: content!,
-                              ),
-                            ),
-                          ),
-                        ],
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                              _padding, 14, _padding, _padding),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: actions,
-                          ),
-                        ),
-                      ],
+                  // 这里的高度已经扣掉刘海、底部安全区和键盘
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      primary: false,
+                      padding: EdgeInsets.only(top: top),
+                      child: _DialogColumn(
+                        maxHeight: constraints.maxHeight - top,
+                        children: [header, body, buttons],
+                      ),
                     ),
                   ),
                 ),
@@ -292,6 +294,71 @@ class TgDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 标题、内容、按钮三段：太高时只压缩中间的内容，它自己滚，按钮一直看得到。
+/// 连内容的最小高度都放不下（横屏、大字号），才比 [maxHeight] 高，由外层滚。
+class _DialogColumn extends MultiChildRenderObjectWidget {
+  const _DialogColumn({required this.maxHeight, required super.children});
+
+  final double maxHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderDialogColumn(maxHeight);
+
+  @override
+  void updateRenderObject(
+          BuildContext context, _RenderDialogColumn renderObject) =>
+      renderObject.maxHeight = maxHeight;
+}
+
+class _DialogPart extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderDialogColumn extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _DialogPart>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _DialogPart> {
+  _RenderDialogColumn(this._maxHeight);
+
+  static const double _minBody = 72;
+
+  double _maxHeight;
+  set maxHeight(double value) {
+    if (value == _maxHeight) return;
+    _maxHeight = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _DialogPart) child.parentData = _DialogPart();
+  }
+
+  @override
+  void performLayout() {
+    final header = firstChild!, body = childAfter(header)!, buttons = lastChild!;
+    final width = BoxConstraints.tightFor(width: constraints.maxWidth);
+    header.layout(width, parentUsesSize: true);
+    buttons.layout(width, parentUsesSize: true);
+    final rest = _maxHeight - header.size.height - buttons.size.height;
+    body.layout(width.copyWith(maxHeight: math.max(_minBody, rest)),
+        parentUsesSize: true);
+    var y = 0.0;
+    for (final child in [header, body, buttons]) {
+      (child.parentData! as _DialogPart).offset = Offset(0, y);
+      y += child.size.height;
+    }
+    size = constraints.constrain(Size(constraints.maxWidth, y));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 /// [TgDialog] 里的按钮。[onPressed] 为空时变灰、不能点。

@@ -110,7 +110,9 @@ class DesktopCallSession extends ChangeNotifier {
         event.failure == null;
     showMessage(
       end.message,
-      duration: denied ? const Duration(seconds: 8) : end.duration,
+      duration: end.duration,
+      // 等用户去开权限：浮层自己收起后还留着，点了按钮、划掉或打下一通才没
+      persist: denied,
       action: denied
           ? ToastAction(_text.t('call_open_settings'),
               DesktopBridge.openMicrophoneSettings)
@@ -125,14 +127,28 @@ class DesktopCallSession extends ChangeNotifier {
         .invalidate(conversationsProvider);
   }
 
+  /// 收掉上一通「没有麦克风权限」的提示，没有就是 null。
+  static VoidCallback? _closeDenied;
+
   void showMessage(String message,
       {Duration duration = const Duration(seconds: 4),
-      ToastAction? action}) {
+      ToastAction? action,
+      bool persist = false}) {
     final context = navigatorKey.currentContext;
     if (context == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    showToastOn(messenger, message, duration: duration, action: action);
+    final toast = showToastOn(messenger, message,
+        duration: duration,
+        action: action,
+        persist: persist,
+        priority: ToastPriority.important);
+    if (!persist || toast == null) return;
+    void close() => toast.close();
+    _closeDenied = close;
+    toast.closed.then((_) {
+      if (_closeDenied == close) _closeDenied = null;
+    });
   }
 
   void _close() {
@@ -178,6 +194,7 @@ class DesktopCallOverlay {
     if (DesktopNav.masterKey.currentState == null) return null;
     // 上一通刚结束、还停在结果上
     _current.value?._close();
+    DesktopCallSession._closeDenied?.call();
     final session = DesktopCallSession._(
       contactId: contactId,
       contactName: contactName,
@@ -207,6 +224,7 @@ class DesktopCallOverlay {
 
   /// 首页没了（登出、登录失效）：通话已经没有地方显示，挂断并收掉。
   static void shutdown() {
+    DesktopCallSession._closeDenied?.call();
     final session = _current.value;
     if (session == null) return;
     if (!session.controller.ended) session.service.endForDeviceRemoval();

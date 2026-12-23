@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
+import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
@@ -41,6 +42,16 @@ void main() {
     for (final language in AppLanguage.values) {
       await notifier.setLanguage(language);
       expect(AppLanguageNotifier.currentLanguage(), language);
+    }
+  });
+
+  test('三种语言的键完全一致', () {
+    final keys = AppText.tables[AppLanguage.zh]!.keys.toSet();
+    expect(AppText.tables.keys, containsAll(AppLanguage.values));
+    for (final MapEntry(key: language, value: table)
+        in AppText.tables.entries) {
+      expect(keys.difference(table.keys.toSet()), isEmpty, reason: '$language 缺');
+      expect(table.keys.toSet().difference(keys), isEmpty, reason: '$language 多');
     }
   });
 }

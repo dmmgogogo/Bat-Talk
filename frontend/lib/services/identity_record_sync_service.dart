@@ -386,6 +386,7 @@ class IdentityRecordSyncService {
     showSnackBar(
         context,
         AppText(AppLanguageNotifier.currentLanguage())
-            .t('md_record_server_invalid'));
+            .t('md_record_server_invalid'),
+        priority: ToastPriority.important);
   }
 }

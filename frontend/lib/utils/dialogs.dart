@@ -8,7 +8,8 @@ import '../ui/widgets/tg/tg_confirm.dart';
 import '../ui/widgets/toast.dart';
 import 'exceptions.dart';
 
-export '../ui/widgets/toast.dart' show ToastAction, ToastKind, showToastOn;
+export '../ui/widgets/toast.dart' 
+    show ToastAction, ToastKind, ToastPriority, showToastOn;
 
 String _t(String key) => AppText(AppLanguageNotifier.currentLanguage()).t(key);
 
@@ -18,10 +19,11 @@ void showSnackBar(
   String message, {
   ToastKind? kind,
   Duration duration = const Duration(seconds: 2),
+  ToastPriority priority = ToastPriority.normal,
 }) {
   if (!context.mounted) return;
   showToastOn(ScaffoldMessenger.of(context), message,
-      kind: kind, duration: duration);
+      kind: kind, duration: duration, priority: priority);
 }
 
 /// 没做成的轻提示：「[title]: 原因」。[error] 可以直接传捕获的异常。
@@ -148,7 +150,9 @@ Future<bool?> showConfirmDialog(
         TgDialogButton(confirm,
             destructive: destructive,
             onPressed: () => Navigator.pop(context, true)),
-        TgDialogButton(cancel, onPressed: () => Navigator.pop(context, false)),
+        TgDialogButton(cancel,
+            autofocus: dialogFocusCancel(destructive),
+            onPressed: () => Navigator.pop(context, false)),
       ],
     ),
   );

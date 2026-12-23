@@ -25,28 +25,55 @@ class ToastAction {
   final VoidCallback onPressed;
 }
 
+/// 轻提示的轻重。正在显示的比新来的重，新来的就不弹了。
+enum ToastPriority {
+  normal,
+
+  /// 通话没接通的原因、服务器数据异常等。
+  important,
+
+  /// 为什么被退出登录。
+  critical,
+}
+
+final _showing = Expando<ToastBar>();
+
 /// 在 [messenger] 上弹一条轻提示，正在显示和还在排队的都让给它。
+/// 有 [priority] 更高的正在显示时不弹，返回 null。
 ///
 /// 页面关掉后还要提示的，事先取好 messenger 再调这个；平时用 showSnackBar。
-ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showToastOn(
+/// [persist] 时不会自己消失，读屏开着时带按钮的也一样。
+ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showToastOn(
   ScaffoldMessengerState messenger,
   String message, {
   ToastKind? kind,
   ToastAction? action,
   Duration duration = const Duration(seconds: 4),
+  bool persist = false,
+  ToastPriority priority = ToastPriority.normal,
   VoidCallback? onVisible,
 }) {
+  final current = _showing[messenger];
+  if (current != null && current.priority.index > priority.index) return null;
   messenger.clearSnackBars();
-  return messenger.showSnackBar(ToastBar(
+  final bar = ToastBar(
     message: message,
     kind: kind,
     toastAction: action,
+    priority: priority,
     duration: duration,
     // 读屏时按钮要等用户找到它，不自动收掉
-    persist: action != null &&
-        MediaQuery.accessibleNavigationOf(messenger.context),
+    persist: persist ||
+        action != null &&
+            MediaQuery.accessibleNavigationOf(messenger.context),
     onVisible: onVisible,
-  ));
+  );
+  final controller = messenger.showSnackBar(bar);
+  _showing[messenger] = bar;
+  controller.closed.then((_) {
+    if (_showing[messenger] == bar) _showing[messenger] = null;
+  });
+  return controller;
 }
 
 /// 深色半透明胶囊，通话界面里的提示和轻提示共用。
@@ -76,7 +103,8 @@ class ToastCapsule extends StatelessWidget {
             color: Colors.white,
             fontSize: mac ? TgMac.text : 14,
             height: 1.3,
-            letterSpacing: 0);
+            letterSpacing: 0,
+            decoration: TextDecoration.none);
     final kind = this.kind, action = this.action;
     return Container(
       constraints: const BoxConstraints(maxWidth: 360),
@@ -134,16 +162,22 @@ class ToastBar extends SnackBar {
     required this.message,
     this.kind,
     this.toastAction,
+    this.priority = ToastPriority.normal,
+    Object? heroTag,
     super.duration,
     super.persist,
     super.onVisible,
     super.animation,
-  }) : super(
-            content: Text(message), behavior: SnackBarBehavior.floating);
+  })  : heroTag = heroTag ?? Object(),
+        super(content: Text(message), behavior: SnackBarBehavior.floating);
 
   final String message;
   final ToastKind? kind;
   final ToastAction? toastAction;
+  final ToastPriority priority;
+
+  /// 每条一个：同一条在前后两页各有一份，切换页面时合成一份；两栏里文字相同的互不相干。
+  final Object heroTag;
 
   /// ScaffoldMessenger 显示之前会换上自己的动画，仍要是 [ToastBar]。
   @override
@@ -153,6 +187,8 @@ class ToastBar extends SnackBar {
         message: message,
         kind: kind,
         toastAction: toastAction,
+        priority: priority,
+        heroTag: heroTag,
         duration: duration,
         persist: persist,
         onVisible: onVisible,
@@ -171,6 +207,7 @@ class _ToastBarState extends State<SnackBar> {
   late final _fade =
       CurvedAnimation(parent: widget.animation!, curve: Curves.easeOut);
   bool _shown = false;
+  bool _acted = false;
   double _covered = 0;
 
   ToastBar get _toast => widget as ToastBar;
@@ -249,6 +286,9 @@ class _ToastBarState extends State<SnackBar> {
           action: action == null
               ? null
               : ToastAction(action.label, () {
+                  // 收起动画期间再点不算
+                  if (_acted) return;
+                  _acted = true;
                   messenger.hideCurrentSnackBar(
                       reason: SnackBarClosedReason.action);
                   action.onPressed();
@@ -265,7 +305,15 @@ class _ToastBarState extends State<SnackBar> {
           _covered > 0 ? _covered + _gap : math.max(safe.bottom, _gap)),
       child: Align(
         heightFactor: 1,
-        child: FadeTransition(opacity: _fade, child: capsule),
+        child: FadeTransition(
+          opacity: _fade,
+          // 前后两页都画着这一条，切换页面时只留一份，和系统提示条一样
+          child: Hero(
+            tag: toast.heroTag,
+            transitionOnUserGestures: true,
+            child: Material(type: MaterialType.transparency, child: capsule),
+          ),
+        ),
       ),
     );
   }

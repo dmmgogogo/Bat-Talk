@@ -742,8 +742,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// 发送图片消息，返回是否发出去了。排在后面的文件轮到时页面可能已经关了，不能直接用 ref。
-  Future<bool> _sendImageMessage(XFile imageFile) async {
+  /// 发送图片消息，返回是否发出去了。传了 [onFailed] 就不自己提示失败。排在后面的文件轮到时页面可能已经关了，不能直接用 ref。
+  Future<bool> _sendImageMessage(XFile imageFile,
+      {void Function(String reason)? onFailed}) async {
     if (_blockedByContactKey()) return false;
     final checkAccount = sendingAccountGuard();
     if (mounted) {
@@ -777,9 +778,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return true;
     } catch (e) {
       if (mounted) {
-        showToastOn(ScaffoldMessenger.of(context),
-            '${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}',
-            kind: ToastKind.error);
+        final reason = '${_text.t('send_image_failed')}: ${sendErrorText(e, _text)}';
+        onFailed != null
+            ? onFailed(reason)
+            : showToastOn(ScaffoldMessenger.of(context), reason,
+                kind: ToastKind.error);
       }
       return false;
     } finally {
@@ -803,20 +806,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _pendingFiles++;
     try {
       await SendQueue.run('files_${myId}_${widget.contactId}', () async {
+        final failed = <String>[];
         for (final path in paths) {
           checkAccount();
           final file = XFile(path);
           final isImage = isImageFileName(file.name);
+          String? reason;
+          void onFailed(String message) => reason = message;
           final sent = isImage
-              ? await _sendImageMessage(file)
-              : await _sendFileMessage(file);
-          // 页面还在时，发送的方法自己提示
-          if (!sent && !mounted && text != null && messenger!.mounted) {
-            showToastOn(messenger,
-                '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: ${displayFileName(file.name, fallback: text.t('unknown_file'))}',
-                kind: ToastKind.error);
-          }
+              ? await _sendImageMessage(file, onFailed: onFailed)
+              : await _sendFileMessage(file, onFailed: onFailed);
+          // 页面还在、没有原因的是不能发，已经单独提示过
+          if (sent || text == null || (reason == null && mounted)) continue;
+          failed.add(reason ??
+              '${text.t(isImage ? 'send_image_failed' : 'send_file_failed')}: '
+                  '${displayFileName(file.name, fallback: text.t('unknown_file'))}');
         }
+        if (text != null) showFilesFailed(messenger!, text, failed);
       });
     } on IdentityAccountChangedException {
       _logger.w('账号已变，剩下的文件不再发送');
@@ -827,7 +833,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// 发送文件消息，返回是否发出去了
-  Future<bool> _sendFileMessage(XFile file) async {
+  Future<bool> _sendFileMessage(XFile file,
+      {void Function(String reason)? onFailed}) async {
     if (_blockedByContactKey()) return false;
     final checkAccount = sendingAccountGuard();
     if (mounted) {
@@ -861,9 +868,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return true;
     } catch (e) {
       if (mounted) {
-        showToastOn(ScaffoldMessenger.of(context),
-            '${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}',
-            kind: ToastKind.error);
+        final reason = '${_text.t('send_file_failed')}: ${sendErrorText(e, _text)}';
+        onFailed != null
+            ? onFailed(reason)
+            : showToastOn(ScaffoldMessenger.of(context), reason,
+                kind: ToastKind.error);
       }
       return false;
     } finally {
@@ -1621,6 +1630,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               },
             ),
             TgDialogButton(text.t('cancel'),
+                autofocus: dialogFocusCancel(true),
                 onPressed: () => Navigator.pop(dialogCtx)),
           ],
         ),

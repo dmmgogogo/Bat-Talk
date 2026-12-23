@@ -8,12 +8,15 @@ import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_dialogs.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_confirm.dart';
 import 'package:bat_talk/ui/widgets/toast.dart';
-import 'package:bat_talk/utils/dialogs.dart' hide ToastAction, ToastKind, showToastOn;
+import 'package:bat_talk/utils/dialogs.dart' 
+    hide ToastAction, ToastKind, ToastPriority, showToastOn;
 import 'package:flutter/cupertino.dart' show CupertinoTextField;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
+
+import 'dialog_test_helpers.dart';
 
 const _long = '发送失败: 网络连接不稳定，请检查网络后重试。这条提示故意写得很长，用来看换行和最宽的宽度';
 
@@ -221,6 +224,70 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('按钮连点只执行一次', (tester) async {
+      await show(tester, page());
+      var opened = 0;
+      showToastOn(ScaffoldMessenger.of(context(tester)), '没有权限',
+          action: ToastAction('打开设置', () => opened++));
+      await tester.pumpAndSettle();
+      final at = tester.getCenter(find.text('打开设置'));
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+    });
+
+    testWidgets('被登出的原因在自己的时长里不被普通提示顶掉，反过来可以', (tester) async {
+      await show(tester, page());
+      final messenger = ScaffoldMessenger.of(context(tester));
+      showSnackBar(context(tester), '普通');
+      await tester.pumpAndSettle();
+      showToastOn(messenger, '设备已被移除',
+          duration: const Duration(seconds: 6),
+          priority: ToastPriority.critical);
+      await tester.pumpAndSettle();
+      expect(find.text('普通'), findsNothing);
+      expect(showToastOn(messenger, '普通'), isNull);
+      expect(
+          showToastOn(messenger, '通话结束', priority: ToastPriority.important),
+          isNull);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text('设备已被移除'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(capsule, findsNothing);
+      showSnackBar(context(tester), '普通');
+      await tester.pumpAndSettle();
+      expect(find.text('普通'), findsOneWidget);
+    });
+
+    testWidgets('切换页面途中只有一份，到了新页还在', (tester) async {
+      await show(tester, page());
+      showToastOn(ScaffoldMessenger.of(context(tester)), '已保存');
+      await tester.pumpAndSettle();
+      final navigator = Navigator.of(context(tester));
+      unawaited(navigator.push(MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('第二页')))));
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('已保存'), findsOneWidget, reason: '进 $i');
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('第二页'), findsOneWidget);
+      expect(find.text('已保存'), findsOneWidget);
+      navigator.pop();
+      await tester.pump();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('已保存'), findsOneWidget, reason: '退 $i');
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('读屏能念出来', (tester) async {
       final handle = tester.ensureSemantics();
       await show(tester, page());
@@ -320,6 +387,48 @@ void main() {
         }
       });
     }
+
+    testWidgets('长文案、安全区、键盘弹出：按钮都看得到点得到', (tester) async {
+      final actions = [
+        for (final label in ['为我和对方删除', '仅为我删除', '取消'])
+          TgConfirmAction<int>(label, 1),
+      ];
+      await show(tester, page());
+      unawaited(showTgConfirm<int>(context(tester),
+          title: '标题写得很长很长很长很长很长很长很长', message: _long * 30, actions: actions));
+      await tester.pumpAndSettle();
+      await expectDialogButtonsReachable(tester);
+    });
+
+    testWidgets('电脑危险操作的确认框：焦点在取消上，回车等于取消；普通的不抢焦点', (tester) async {
+      await show(tester, page(), mac: true);
+      for (final open in <Future<Object?> Function(bool)>[
+        (red) => showConfirmDialog(context(tester), '标题', '说明',
+            destructive: red),
+        (red) => showTgConfirm<bool>(context(tester),
+                title: '标题',
+                message: '说明',
+                actions: [
+                  TgConfirmAction('删除', true, destructive: red),
+                  const TgConfirmAction('取消', null),
+                ]),
+      ]) {
+        final future = open(true);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byType(TgDialog), findsNothing);
+        expect(await future, isNot(true));
+        final plain = open(false);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byType(TgDialog), findsOneWidget);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        await plain;
+      }
+    });
 
     testWidgets('电脑退出登录这类确认：焦点在取消上，回车不会执行', (tester) async {
       await show(tester, page(), mac: true);

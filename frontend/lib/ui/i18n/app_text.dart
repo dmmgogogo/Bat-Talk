@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../../platform/desktop_caps.dart';
 import 'app_language_provider.dart';
 
@@ -5,6 +7,13 @@ class AppText {
   final AppLanguage language;
 
   const AppText(this.language);
+
+  @visibleForTesting
+  static const tables = {
+    AppLanguage.en: _en,
+    AppLanguage.zh: _zh,
+    AppLanguage.ja: _ja,
+  };
 
   /// 有「[key]_desktop」这一项时，电脑上显示它，手机上不变。
   String t(String key) {
@@ -672,6 +681,7 @@ class AppText {
     'ok': 'OK',
     'friends_resent': 'Friend request sent again',
     'voice_mic_denied': 'Can’t record. Check microphone access',
+    'send_files_failed': '{count} files couldn’t be sent',
     'msg_unconfirmed_key': 'Encrypted with an unconfirmed key',
     'msg_unconfirmed_label': 'Key not confirmed',
     'msg_unconfirmed_body':
@@ -1699,6 +1709,39 @@ class AppText {
     'ok': 'OK',
     'friends_resent': '友だち申請を再送信しました',
     'voice_mic_denied': '録音できません。マイクの許可を確認してください',
+    'send_files_failed': '{count} 件のファイルを送信できませんでした',
+    'friends_accept': '承認',
+    'friends_accept_success': '友だち申請を承認しました',
+    'friends_action_failed': '操作に失敗しました',
+    'friends_add_title': '友だちを追加',
+    'friends_block': '友だちをブロック',
+    'friends_block_confirm': '「{name}」をブロックしますか？',
+    'friends_block_failed': 'ブロックに失敗しました',
+    'friends_block_loading': 'ブロック中...',
+    'friends_block_success': 'ブロックしました',
+    'friends_delete': '友だちを削除',
+    'friends_delete_confirm': '友だち「{name}」を削除しますか？',
+    'friends_delete_failed': '削除に失敗しました',
+    'friends_delete_loading': '削除中...',
+    'friends_delete_success': '友だちを削除しました',
+    'friends_processing': '処理中...',
+    'friends_reject': '拒否',
+    'friends_reject_success': '友だち申請を拒否しました',
+    'friends_requests_empty': '新しい友だち申請はありません',
+    'friends_requests_empty_hint': 'あなたを追加した人の申請がここに表示されます',
+    'friends_send': '送信',
+    'friends_send_loading': '送信中...',
+    'friends_username': 'ユーザー名',
+    'friends_username_hint': '相手のユーザー名を入力',
+    'friends_verify_hint': '自己紹介を入力...',
+    'friends_verify_message': '確認メッセージ（任意）',
+    'friends_waiting': '相手の承認待ち',
+    'preview_audio': '[音声]',
+    'preview_call': '[通話]',
+    'preview_file': '[ファイル]',
+    'preview_image': '[画像]',
+    'preview_new_message': '[新しいメッセージ]',
+    'preview_video': '[動画]',
     'msg_unconfirmed_key': '未確認の鍵で暗号化されています',
     'msg_unconfirmed_label': '鍵は未確認です',
     'msg_unconfirmed_body':
@@ -2692,6 +2735,7 @@ class AppText {
     'ok': '好',
     'friends_resent': '已重新发送好友请求',
     'voice_mic_denied': '无法录音，请检查麦克风权限',
+    'send_files_failed': '{count} 个文件发送失败',
     'msg_unconfirmed_key': '使用未确认的密钥加密',
     'msg_unconfirmed_label': '密钥未经确认',
     'msg_unconfirmed_body':

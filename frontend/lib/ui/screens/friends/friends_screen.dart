@@ -644,28 +644,25 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   void _addFriend() =>
       showNewContact(context, onSent: () => _tabController.animateTo(1));
 
-  /// 关掉 showLoadingDialog 的等待框。它在根导航上，桌面的 context 在左栏导航里。
-  void _closeLoading() => Navigator.of(context, rootNavigator: true).pop();
-
   /// 重新发送好友请求（被拒绝后）
   Future<void> _resendFriendRequest(Friend friend) async {
     final text = AppText(ref.read(appLanguageProvider));
+    final closeLoading =
+        showLoadingDialog(context, message: text.t('friends_send_loading'));
     try {
-      showLoadingDialog(context, message: text.t('friends_send_loading'));
-
       await ref
           .read(friendListProvider.notifier)
           .sendRequestByUsername(friend.username);
       await ref.read(pendingRequestsProvider.notifier).refresh();
 
+      closeLoading();
       if (mounted) {
-        _closeLoading();
         showSnackBar(context, text.t('friends_resent'),
             kind: ToastKind.success);
       }
     } catch (e) {
+      closeLoading();
       if (mounted) {
-        _closeLoading();
         showErrorToast(context, text.t('send_failed'), e);
       }
     }
@@ -674,21 +671,21 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   /// 接受好友请求
   Future<void> _acceptRequest(int friendId) async {
     final text = AppText(ref.read(appLanguageProvider));
+    final closeLoading =
+        showLoadingDialog(context, message: text.t('friends_processing'));
     try {
-      showLoadingDialog(context, message: text.t('friends_processing'));
-
       await ref.read(friendListProvider.notifier).acceptRequest(friendId);
       await ref.read(pendingRequestsProvider.notifier).refresh();
 
+      closeLoading();
       if (mounted) {
-        _closeLoading();
         showSnackBar(context, text.t('friends_accept_success'),
             kind: ToastKind.success);
         _tabController.animateTo(0); // 切换到好友列表
       }
     } catch (e) {
+      closeLoading();
       if (mounted) {
-        _closeLoading();
         showErrorToast(context, text.t('friends_action_failed'), e);
       }
     }
@@ -697,20 +694,20 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   /// 拒绝好友请求
   Future<void> _rejectRequest(int friendId) async {
     final text = AppText(ref.read(appLanguageProvider));
+    final closeLoading =
+        showLoadingDialog(context, message: text.t('friends_processing'));
     try {
-      showLoadingDialog(context, message: text.t('friends_processing'));
-
       await ref.read(friendListProvider.notifier).rejectRequest(friendId);
       await ref.read(pendingRequestsProvider.notifier).refresh();
 
+      closeLoading();
       if (mounted) {
-        _closeLoading();
         showSnackBar(context, text.t('friends_reject_success'),
             kind: ToastKind.success);
       }
     } catch (e) {
+      closeLoading();
       if (mounted) {
-        _closeLoading();
         showErrorToast(context, text.t('friends_action_failed'), e);
       }
     }
@@ -741,19 +738,20 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       );
 
       if (confirmed == true) {
+        final closeLoading =
+            showLoadingDialog(context, message: text.t('friends_delete_loading'));
         try {
-          showLoadingDialog(context, message: text.t('friends_delete_loading'));
           await ref
               .read(friendListProvider.notifier)
               .deleteFriend(friend.userId);
+          closeLoading();
           if (mounted) {
-            _closeLoading();
             showSnackBar(context, text.t('friends_delete_success'),
                 kind: ToastKind.success);
           }
         } catch (e) {
+          closeLoading();
           if (mounted) {
-            _closeLoading();
             showErrorToast(context, text.t('friends_delete_failed'), e);
           }
         }
@@ -771,19 +769,20 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       );
 
       if (confirmed == true) {
+        final closeLoading =
+            showLoadingDialog(context, message: text.t('friends_block_loading'));
         try {
-          showLoadingDialog(context, message: text.t('friends_block_loading'));
           await ref
               .read(friendListProvider.notifier)
               .blockFriend(friend.userId);
+          closeLoading();
           if (mounted) {
-            _closeLoading();
             showSnackBar(context, text.t('friends_block_success'),
                 kind: ToastKind.success);
           }
         } catch (e) {
+          closeLoading();
           if (mounted) {
-            _closeLoading();
             showErrorToast(context, text.t('friends_block_failed'), e);
           }
         }
