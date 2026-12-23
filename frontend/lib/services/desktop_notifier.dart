@@ -18,6 +18,7 @@ import '../ui/i18n/app_text.dart';
 import '../utils/debug_log_buffer.dart';
 import 'chat_visibility.dart';
 import 'desktop_bridge.dart';
+import 'desktop_prefs.dart';
 import 'signal_protocol_service.dart';
 import 'websocket_service.dart';
 
@@ -73,6 +74,8 @@ class DesktopNotifier {
   }
 
   Future<void> _notify(ProviderContainer container, WsMessage message) async {
+    // 只管新消息，来电由 DesktopCallNotifier 发，不受影响
+    if (!DesktopPref.notifications.isOn) return;
     final isGroup = message.type == WsMessageType.groupMessage;
     if (!isGroup && message.type != WsMessageType.message) return;
 

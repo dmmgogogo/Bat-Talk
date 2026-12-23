@@ -10,6 +10,7 @@ import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/chat_visibility.dart';
 import 'package:bat_talk/services/desktop_bridge.dart';
 import 'package:bat_talk/services/desktop_notifier.dart';
+import 'package:bat_talk/services/desktop_prefs.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
@@ -321,6 +322,21 @@ void main() {
         await notifier.handleMessage(container, m);
       }
       expect(shown(), isEmpty);
+    });
+
+    test('关掉新消息通知：私聊、群聊都不弹，打开后照常', () async {
+      final box = Hive.box(AppConfig.settingsBox);
+      addTearDown(() async {
+        if (box.isOpen) await box.delete(DesktopPref.notifications.key);
+      });
+      await box.put(DesktopPref.notifications.key, false);
+      await notifier.handleMessage(container, _message());
+      await notifier.handleMessage(container, _groupMessage());
+      expect(shown(), isEmpty);
+      await box.put(DesktopPref.notifications.key, true);
+      await notifier.handleMessage(container, _message());
+      await notifier.handleMessage(container, _groupMessage());
+      expect(shown(), hasLength(2));
     });
 
     test('静音的群不弹，取消静音后弹', () async {
