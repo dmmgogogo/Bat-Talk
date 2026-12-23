@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +10,8 @@ import '../../desktop/adaptive_sheet.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_metrics.dart';
+import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_info.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../../widgets/settings/settings_people.dart';
@@ -36,7 +39,7 @@ class GroupInfoScreen extends ConsumerWidget {
   final int groupId;
 
   /// 本机有群密钥，能给新成员分发。
-  final bool Function() canReviewPending;
+  final ValueListenable<bool> canReviewPending;
   final VoidCallback onInvite;
   final VoidCallback onPending;
   final VoidCallback onSecurity;
@@ -45,17 +48,19 @@ class GroupInfoScreen extends ConsumerWidget {
   final VoidCallback onClearHistory;
   final VoidCallback onLeave;
   final VoidCallback onDissolve;
-  final void Function(BuildContext context, GroupMember member, WidgetRef ref)
-      onKick;
+  final void Function(BuildContext context, GroupMember member) onKick;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = AppText(ref.watch(appLanguageProvider));
-    final group = ref.watch(groupDetailProvider(groupId)).valueOrNull;
+    final detail = ref.watch(groupDetailProvider(groupId));
+    final group = detail.valueOrNull;
     final members = ref.watch(groupMembersProvider(groupId));
     final muted =
         ref.watch(groupMuteProvider.select((s) => s.contains(groupId)));
-    final name = group?.groupName ?? '';
+    // 没加载出来时与聊天页顶栏写的一样
+    final name =
+        group?.groupName ?? text.t(detail.hasError ? 'tab_groups' : 'loading');
     final role = group?.myRole;
     final canEdit = role == GroupRole.owner || role == GroupRole.admin;
     final description = group?.description ?? '';
@@ -65,7 +70,9 @@ class GroupInfoScreen extends ConsumerWidget {
         avatar: SkinAvatar(
           // 与群组列表同一 seed，颜色一致
           seed: 'group-$groupId-$name',
-          label: name.isEmpty ? '#' : name.characters.first.toUpperCase(),
+          label: group == null || name.isEmpty
+              ? '#'
+              : name.characters.first.toUpperCase(),
           size: TgChat.infoAvatar,
           avatarUrl: group?.avatar,
         ),
@@ -85,12 +92,30 @@ class GroupInfoScreen extends ConsumerWidget {
         (
           icon: Icons.more_horiz_rounded,
           label: text.t('more'),
-          onTap: (button) => _showMore(button, text, role == GroupRole.owner),
+          onTap: (button) => _showMore(button, text, role),
         ),
       ],
       slivers: [
         SliverToBoxAdapter(
           child: Column(children: [
+            if (detail.hasError || members.hasError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Tg.cardGap),
+                child: Column(spacing: 10, children: [
+                  SettingsErrorNotice('${text.t('load_failed')}: '
+                      '${errorText(detail.error ?? members.error!)}'),
+                  SettingsSecondaryButton(
+                    label: text.t('retry'),
+                    icon: Icons.refresh_rounded,
+                    onPressed: detail.isLoading || members.isLoading
+                        ? null
+                        : () {
+                            ref.invalidate(groupDetailProvider(groupId));
+                            ref.invalidate(groupMembersProvider(groupId));
+                          },
+                  ),
+                ]),
+              ),
             if (description.isNotEmpty)
               SettingsGroup(children: [
                 Padding(
@@ -101,35 +126,38 @@ class GroupInfoScreen extends ConsumerWidget {
                           fontSize: TgChat.settingsTitle, height: 1.35)),
                 ),
               ]),
-            SettingsGroup(children: [
-              if (canEdit) ...[
+            ValueListenableBuilder(
+              valueListenable: canReviewPending,
+              builder: (context, canReview, _) => SettingsGroup(children: [
+                if (canEdit) ...[
+                  SettingsRow(
+                    icon: Icons.edit_rounded,
+                    iconColor: SettingsIconColors.blue,
+                    title: text.t('group_edit_info'),
+                    onTap: onEdit,
+                  ),
+                  SettingsRow(
+                    icon: Icons.photo_camera_rounded,
+                    iconColor: SettingsIconColors.green,
+                    title: text.t('group_set_avatar'),
+                    onTap: onAvatar,
+                  ),
+                ],
+                if (canReview)
+                  SettingsRow(
+                    icon: Icons.how_to_reg_rounded,
+                    iconColor: SettingsIconColors.orange,
+                    title: text.t('group_pending_title'),
+                    onTap: onPending,
+                  ),
                 SettingsRow(
-                  icon: Icons.edit_rounded,
-                  iconColor: SettingsIconColors.blue,
-                  title: text.t('group_edit_info'),
-                  onTap: onEdit,
+                  icon: Icons.shield,
+                  iconColor: SettingsIconColors.grey,
+                  title: text.t('group_security_title'),
+                  onTap: onSecurity,
                 ),
-                SettingsRow(
-                  icon: Icons.photo_camera_rounded,
-                  iconColor: SettingsIconColors.green,
-                  title: text.t('group_set_avatar'),
-                  onTap: onAvatar,
-                ),
-              ],
-              if (canReviewPending())
-                SettingsRow(
-                  icon: Icons.how_to_reg_rounded,
-                  iconColor: SettingsIconColors.orange,
-                  title: text.t('group_pending_title'),
-                  onTap: onPending,
-                ),
-              SettingsRow(
-                icon: Icons.shield,
-                iconColor: SettingsIconColors.grey,
-                title: text.t('group_security_title'),
-                onTap: onSecurity,
-              ),
-            ]),
+              ]),
+            ),
           ]),
         ),
         ..._members(context, ref, text, members, canEdit),
@@ -159,16 +187,11 @@ class GroupInfoScreen extends ConsumerWidget {
               : _memberRow(context, ref, text, members[i - 1], canEdit, me),
         ),
       ),
-      if (state.hasError || (state.isLoading && members.isEmpty))
-        SliverToBoxAdapter(
+      if (state.isLoading && members.isEmpty)
+        const SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Center(
-              child: state.hasError
-                  ? Text('${text.t('load_failed')}: ${errorText(state.error!)}',
-                      textAlign: TextAlign.center)
-                  : const CircularProgressIndicator(),
-            ),
+            padding: EdgeInsets.all(20),
+            child: Center(child: CircularProgressIndicator()),
           ),
         ),
     ];
@@ -190,7 +213,7 @@ class GroupInfoScreen extends ConsumerWidget {
         IconButton(
           icon: Icon(Icons.remove_circle_outline, size: 22, color: cs.error),
           tooltip: text.t('kick_member'),
-          onPressed: () => onKick(context, member, ref),
+          onPressed: () => onKick(context, member),
         )
       else
         // 有按钮的行右边距由按钮自己的留白补足
@@ -206,7 +229,8 @@ class GroupInfoScreen extends ConsumerWidget {
     );
   }
 
-  void _showMore(BuildContext button, AppText text, bool owner) {
+  /// [role] 还没加载出来时不显示退群和解散，免得给错。
+  void _showMore(BuildContext button, AppText text, GroupRole? role) {
     final red = Theme.of(button).colorScheme.error;
     ListTile tile(
             BuildContext sheet, IconData icon, String key, VoidCallback onTap,
@@ -225,11 +249,11 @@ class GroupInfoScreen extends ConsumerWidget {
       builder: (sheet) => ListView(shrinkWrap: true, children: [
         tile(sheet, Icons.cleaning_services_outlined, 'group_clear_history',
             onClearHistory),
-        owner
-            ? tile(sheet, Icons.delete_forever, 'group_dissolve', onDissolve,
-                color: red)
-            : tile(sheet, Icons.exit_to_app, 'group_leave', onLeave,
-                color: red),
+        if (role == GroupRole.owner)
+          tile(sheet, Icons.delete_forever, 'group_dissolve', onDissolve,
+              color: red)
+        else if (role != null)
+          tile(sheet, Icons.exit_to_app, 'group_leave', onLeave, color: red),
       ]),
     );
   }

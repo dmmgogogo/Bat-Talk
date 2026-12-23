@@ -39,6 +39,7 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/desktop/desktop_call_overlay.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/start_call.dart';
+import 'package:bat_talk/ui/route_stack.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
@@ -239,6 +240,9 @@ class _Groups extends GroupService {
   }
 
   @override
+  Future<void> removeMember({required int groupId, required int userId}) =>
+      slow!.future;
+  @override
   Future<void> leaveGroup(int groupId) =>
       slow?.future ?? super.leaveGroup(groupId);
   @override
@@ -385,6 +389,11 @@ class _Call implements CallService {
 
 class _NoFriends extends FriendService {
   static List<Friend> friends = [];
+
+  /// 屏蔽请求等它完成才返回
+  static Completer<void>? blocking;
+  @override
+  Future<void> blockFriend(int friendId) => blocking!.future;
   @override
   Future<List<Friend>> getFriendList() async => friends;
 }
@@ -516,6 +525,7 @@ void main() {
       },
           child: MaterialApp(
               navigatorKey: navigatorKey,
+              navigatorObservers: [appRouteStack],
               theme: AppSkin.classicBlueTheme(),
               home: screen)),
     ));
@@ -3143,24 +3153,271 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('手机通话盖着时群被解散：只关掉群聊页和资料页，通话页还在', (tester) async {
+  final chatPages = find.byType(ChatScreen, skipOffstage: false);
+  final groupPages = find.byType(GroupChatScreen, skipOffstage: false);
+  final infoPages = find.byType(GroupInfoScreen, skipOffstage: false);
+  Finder headerAvatar() => find.descendant(
+      of: find.byType(ChatHeader), matching: find.byType(SkinAvatar));
+
+  /// 首页上面打开 [page]，再进它的资料页。
+  Future<void> openInfoOver(WidgetTester tester, Widget page) async {
     silence(tester);
     await show(tester, const Scaffold(body: Text('首页')));
-    await pushPage(tester, group);
-    await tester.tap(find.descendant(
-        of: find.byType(ChatHeader), matching: find.byType(SkinAvatar)));
+    await pushPage(tester, page);
+    await tester.tap(headerAvatar());
     await settle(tester);
-    final call = _Call();
-    await pushPage(tester, callPage(call));
-    await push(tester, 'group_dissolved', {'group_id': _gid, 'group_name': 'G'});
-    await settle(tester);
-    expect(find.byType(CallScreen), findsOneWidget);
-    expect(find.byType(GroupChatScreen, skipOffstage: false), findsNothing);
-    expect(find.byType(GroupInfoScreen, skipOffstage: false), findsNothing);
+  }
+
+  Future<void> endCall(WidgetTester tester, _Call call) async {
     call.end();
     await tester.pump(const Duration(seconds: 3));
     await settle(tester);
+    expect(find.byType(CallScreen), findsNothing);
     expect(find.text('首页'), findsOneWidget);
+  }
+
+  for (final notice in ['解散', '被踢']) {
+    final (type, extra) = notice == '解散'
+        ? ('group_dissolved', <String, Object>{'group_name': 'G'})
+        : ('group_member_removed', <String, Object>{'reason': 'kicked'});
+    Map<String, Object> data() => {
+          'group_id': _gid,
+          if (notice == '被踢') 'removed_user_id': uid,
+          ...extra,
+        };
+
+    testWidgets('手机通话盖着资料页和下级页时群$notice：全部关掉，通话页还在', (tester) async {
+      await openInfoOver(tester, group);
+      await tester.tap(find.text(t.t('group_invite')));
+      await settle(tester);
+      expect(find.byType(InviteFriendsScreen), findsOneWidget);
+      final call = _Call();
+      await pushPage(tester, callPage(call));
+      await push(tester, type, data());
+      await settle(tester);
+      expect(find.byType(CallScreen), findsOneWidget);
+      expect(groupPages, findsNothing);
+      expect(infoPages, findsNothing);
+      expect(find.byType(InviteFriendsScreen, skipOffstage: false),
+          findsNothing);
+      await endCall(tester, call);
+      await close(tester);
+    });
+  }
+
+  testWidgets('自己被移出群：手机和桌面都关掉群聊页和下级页并提示；别人被移出、自己退出不关',
+      (tester) async {
+    Future<void> removed(int who, String reason) async {
+      await push(tester, 'group_member_removed', {
+        'group_id': _gid,
+        'removed_user_id': who,
+        'removed_username': 'X',
+        'reason': reason
+      });
+      await settle(tester);
+    }
+
+    await openInfoOver(tester, group);
+    await removed(_carol, 'kicked');
+    await removed(uid, 'left');
+    expect(infoPages, findsOneWidget);
+    await removed(uid, 'kicked');
+    expect(find.text(t.t('group_kicked_notice')), findsOneWidget);
+    expect(groupPages, findsNothing);
+    expect(infoPages, findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+
+    await showDesktop(tester);
+    await openGroup(tester);
+    await tester.tap(menuButton);
+    await settle(tester);
+    await tester.tap(find.text(t.t('group_info')));
+    await settle(tester);
+    await removed(uid, 'kicked');
+    expect(groupPages, findsNothing);
+    expect(infoPages, findsNothing);
+    expect(find.byType(DesktopEmptyDetail), findsOneWidget);
+    expect(DesktopNav.current.value, isNull);
+    await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  for (final dissolve in [false, true]) {
+    final key = dissolve ? 'group_dissolve' : 'group_leave';
+    testWidgets('手机${dissolve ? '解散' : '退群'}等待时来电：成功后只关群聊页，通话页还在',
+        (tester) async {
+      groups.role = dissolve ? GroupRole.owner : GroupRole.member;
+      await openInfoOver(tester, group);
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      await tester.tap(find.text(t.t(key)));
+      await settle(tester);
+      groups.slow = Completer();
+      await tester.tap(find.widgetWithText(FilledButton, t.t(key)));
+      await settle(tester);
+      final call = _Call();
+      await pushPage(tester, callPage(call));
+      groups.slow!.complete();
+      await settle(tester);
+      expect(find.byType(CallScreen), findsOneWidget);
+      expect(groupPages, findsNothing);
+      await endCall(tester, call);
+      await close(tester);
+    });
+  }
+
+  testWidgets('从资料页屏蔽成功：资料页和聊天页一起关；等待时来电不关通话页；失败都留着',
+      (tester) async {
+    addTearDown(() => _NoFriends.blocking = null);
+    final infos = find.byType(ContactInfoScreen, skipOffstage: false);
+    Future<void> block() async {
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      await tester.tap(find.text(t.t('block_user')));
+      await settle(tester);
+      _NoFriends.blocking = Completer();
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(TextButton, t.t('block_user'))));
+      await settle(tester);
+    }
+
+    await openInfoOver(tester, chat);
+    await block();
+    _NoFriends.blocking!.completeError(Exception('断网'));
+    await settle(tester);
+    expect(infos, findsOneWidget);
+    expect(chatPages, findsOneWidget);
+    await waitForSnackBar(tester);
+    await block();
+    _NoFriends.blocking!.complete();
+    await settle(tester);
+    expect(infos, findsNothing);
+    expect(chatPages, findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+
+    await openInfoOver(tester, chat);
+    await block();
+    final call = _Call();
+    await pushPage(tester, callPage(call));
+    _NoFriends.blocking!.complete();
+    await settle(tester);
+    expect(find.byType(CallScreen), findsOneWidget);
+    expect(infos, findsNothing);
+    expect(chatPages, findsNothing);
+    await endCall(tester, call);
+    await close(tester);
+
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    await tester.tap(menuButton);
+    await settle(tester);
+    await tester.tap(find.text(t.t('contact_info')));
+    await settle(tester);
+    await block();
+    _NoFriends.blocking!.complete();
+    await settle(tester);
+    expect(infos, findsNothing);
+    expect(chatPages, findsNothing);
+    expect(find.byType(DesktopEmptyDetail), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  testWidgets('群资料没加载出来：资料页能打开，静音、安全、清除照常；重试成功后才有退群',
+      (tester) async {
+    groups
+      ..offline = true
+      ..role = GroupRole.member;
+    await openInfoOver(tester, group);
+    expect(infoPages, findsOneWidget);
+    final muted = container(tester).read(groupMuteProvider).contains(_gid);
+    await tester.tap(find.text(t.t(muted ? 'group_unmute' : 'group_mute')));
+    await settle(tester);
+    expect(container(tester).read(groupMuteProvider).contains(_gid), !muted);
+    await tester.tap(find.text(t.t('group_security_title')));
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text(t.t('close')));
+    await settle(tester);
+    Future<void> more() async {
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      expect(find.text(t.t('group_clear_history')), findsOneWidget);
+      expect(find.text(t.t('group_dissolve')), findsNothing);
+    }
+
+    await more();
+    expect(find.text(t.t('group_leave')), findsNothing);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+
+    groups.offline = false;
+    await tester.tap(find.text(t.t('retry')));
+    await settle(tester);
+    expect(find.text(t.t('retry')), findsNothing);
+    await more();
+    expect(find.text(t.t('group_leave')), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await close(tester);
+  });
+
+  testWidgets('群资料页开着时群密钥到了又没了：待确认成员跟着出现、消失', (tester) async {
+    final hasKey = ValueNotifier(false);
+    addTearDown(hasKey.dispose);
+    void none() {}
+    await show(
+        tester,
+        GroupInfoScreen(
+          groupId: _gid,
+          canReviewPending: hasKey,
+          onInvite: none,
+          onPending: none,
+          onSecurity: none,
+          onEdit: none,
+          onAvatar: none,
+          onClearHistory: none,
+          onLeave: none,
+          onDissolve: none,
+          onKick: (_, __) {},
+        ));
+    final pending = find.text(t.t('group_pending_title'));
+    expect(pending, findsNothing);
+    hasKey.value = true;
+    await tester.pump();
+    expect(pending, findsOneWidget);
+    hasKey.value = false;
+    await tester.pump();
+    expect(pending, findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('移除成员后马上返回聊天页：仍提示成功', (tester) async {
+    groups
+      ..role = GroupRole.owner
+      ..members = [member(3, '丙', GroupRole.member)];
+    await openInfoOver(tester, group);
+    await tester.ensureVisible(find.byTooltip(t.t('kick_member')));
+    await tester.tap(find.byTooltip(t.t('kick_member')));
+    await settle(tester);
+    groups.slow = Completer();
+    await tester.tap(find.widgetWithText(TextButton, t.t('confirm')));
+    await settle(tester);
+    await tester.tap(find.byType(SettingsBackButton));
+    await settle(tester);
+    expect(infoPages, findsNothing);
+    groups.slow!.complete();
+    await settle(tester);
+    expect(find.text(t.t('kick_member_failed')), findsNothing);
+    expect(find.text(t.t('kick_member_success').replaceAll('{name}', '丙')),
+        findsOneWidget);
+    await waitForSnackBar(tester);
     await close(tester);
   });
 

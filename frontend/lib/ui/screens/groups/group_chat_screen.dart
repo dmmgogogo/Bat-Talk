@@ -42,6 +42,7 @@ import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../i18n/group_notice.dart';
+import '../../route_stack.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_chat_metrics.dart';
 import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
@@ -122,6 +123,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
   bool _isDissolving = false;
+
+  /// 本机有没有群密钥，资料页的「待确认成员」跟着它显示。
+  final _hasGroupKey = ValueNotifier(false);
   bool _isRecording = false;
   bool _isLoadingGroupKeys = true;
   _GroupKeyIssue? _groupKeyIssue;
@@ -256,6 +260,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       issue = _GroupKeyIssue.unavailable;
     } finally {
       // 无论成功失败都结束加载状态，避免永久 loading
+      if (mounted) _hasGroupKey.value = _groupKey != null;
       _changedDistributorId = changedDistributorId;
       _groupKeyOffer = offer;
       _openGeneration++;
@@ -426,6 +431,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         if (gid != null) {
           final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
           if (groupId == widget.groupId) {
+            // 服务器也会通知被移除的本人
+            final me = _cryptoService.currentUserId;
+            if (me != null &&
+                wsMsg.metadata?['reason'] == 'kicked' &&
+                '${wsMsg.metadata?['removed_user_id']}' == '$me') {
+              if (!mounted) return;
+              showSnackBar(context, _text.t('group_kicked_notice'));
+              _closePage();
+              return;
+            }
             ref.invalidate(groupMembersProvider(widget.groupId));
             ref.invalidate(groupDetailProvider(widget.groupId));
             _recheckWaitingMembers();
@@ -554,6 +569,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _wsSubscription?.cancel();
     _contactKeySubscription?.cancel();
     _keyConflictSubscription?.cancel();
+    _hasGroupKey.dispose();
     _draft.dispose();
     _messageController.dispose();
     _scrollController.dispose();
@@ -562,18 +578,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   /// 关掉本页，连同盖在上面的资料页、成员页；手机上正盖着的通话页不能动。
-  void _closePage() {
-    if (!DesktopLayout.enabled && _reads.covered) {
-      final route = ModalRoute.of(context);
-      final navigator = Navigator.of(context);
-      final info = _infoRoute;
-      if (info != null && info.isActive) navigator.removeRoute(info);
-      if (route != null && route.isActive) navigator.removeRoute(route);
-      return;
-    }
-    _popToThisPage();
-    Navigator.pop(context);
-  }
+  void _closePage() => closeChatPage(context, covered: _reads.covered);
 
   void _popToThisPage() {
     final route = ModalRoute.of(context);
@@ -1294,7 +1299,12 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   : text.t('groups_people_count').replaceAll(
                       '{count}', '${groupAsync.value!.memberCount}'),
               avatar: switch (groupAsync.valueOrNull) {
-                null => null,
+                null => SkinAvatar(
+                    seed: 'group-${widget.groupId}-',
+                    label: '#',
+                    size: TgChat.headerAvatar,
+                    fontSize: 17,
+                  ),
                 // 与群组列表同一 seed，颜色一致
                 final group => SkinAvatar(
                     seed: 'group-${group.id}-${group.groupName}',
@@ -1483,7 +1493,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           : text
               .t('groups_people_count')
               .replaceAll('{count}', '${group.memberCount}'),
-      onTap: group == null ? null : _openGroupInfo,
+      onTap: _openGroupInfo,
       actions: [
         Builder(
           builder: (button) => ComposerCircleButton(
@@ -2513,8 +2523,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       closeLoading();
       _container.invalidate(groupListProvider);
       if (mounted) {
-        Navigator.pop(screenContext); // back to group list
         showSnackBar(screenContext, _text.t('group_dissolved_success'));
+        _closePage();
       }
     } catch (e) {
       _isDissolving = false;
@@ -2557,11 +2567,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     }
   }
 
-  Route<void>? _infoRoute;
-
   /// 群资料页。清除历史、退群、解散要先回到群聊页再确认，关掉的才是本页。
   void _openGroupInfo() {
-    if (!ref.read(groupDetailProvider(widget.groupId)).hasValue) return;
     _dismissInputUi();
     VoidCallback here(VoidCallback action) => () {
           if (mounted) action();
@@ -2571,10 +2578,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           _popToThisPage();
           action();
         };
-    final route = _infoRoute = MaterialPageRoute<void>(
+    final route = MaterialPageRoute<void>(
       builder: (_) => GroupInfoScreen(
         groupId: widget.groupId,
-        canReviewPending: () => _groupKey != null,
+        canReviewPending: _hasGroupKey,
         onInvite: here(_openInvite),
         onPending: here(_openPendingMembers),
         onSecurity: here(_showGroupSecurityDialog),
@@ -2583,8 +2590,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         onClearHistory: back(() => _confirmClearHistory(context)),
         onLeave: back(() => _confirmLeaveGroup(context)),
         onDissolve: back(() => _confirmDissolveGroup(context)),
-        onKick: (page, member, ref) {
-          if (mounted) _confirmKickMember(context, page, member, ref);
+        onKick: (page, member) {
+          if (mounted) _confirmKickMember(context, page, member);
         },
       ),
     );
@@ -2781,9 +2788,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             .leaveGroup(widget.groupId);
         closeLoading();
         if (mounted) {
-          Navigator.pop(screenContext);
-          showSnackBar(
-              screenContext, _text.t('group_left_success'));
+          showSnackBar(screenContext, _text.t('group_left_success'));
+          _closePage();
         }
       } catch (e) {
         closeLoading();
@@ -2799,7 +2805,6 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     BuildContext screenContext,
     BuildContext sheetContext,
     GroupMember member,
-    WidgetRef ref,
   ) async {
     final confirmed = await showDialog<bool>(
       context: sheetContext,
@@ -2827,12 +2832,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (confirmed != true) return;
 
     try {
-      await GroupService().removeMember(
+      await _groupService.removeMember(
         groupId: widget.groupId,
         userId: member.userId,
       );
-      ref.invalidate(groupMembersProvider(widget.groupId));
-      ref.invalidate(groupDetailProvider(widget.groupId));
+      // 等待时可能已经离开资料页或群聊页，不能用页面的 ref
+      _container.invalidate(groupMembersProvider(widget.groupId));
+      _container.invalidate(groupDetailProvider(widget.groupId));
       _sync.requestGroupList();
       if (screenContext.mounted) {
         showSnackBar(
