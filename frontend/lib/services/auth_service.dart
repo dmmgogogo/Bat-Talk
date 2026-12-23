@@ -140,7 +140,8 @@ class AuthService {
       if (!navigator.mounted) return;
       final text = AppText(AppLanguageNotifier.currentLanguage());
       showToastOn(ScaffoldMessenger.of(navigator.context), text.t(notice),
-          duration: const Duration(seconds: 6));
+          duration: const Duration(seconds: 6),
+          priority: ToastPriority.critical);
     });
   }
 

@@ -510,8 +510,19 @@ void main() {
 
     service.go(CallState.ended, notice: CallNotice.microphoneDenied);
     await settle(tester);
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.textContaining('隐私与安全性 → 麦克风'), findsOneWidget);
+    final denied = find.textContaining('隐私与安全性 → 麦克风');
+    expect(denied, findsOneWidget);
+    // 浮层自己收起后还留着，打下一通才收掉
+    await tester.pump(const Duration(minutes: 2));
+    await settle(tester);
+    expect(DesktopCallOverlay.current.value, isNull);
+    expect(denied, findsOneWidget);
+    call();
+    await settle(tester);
+    expect(denied, findsNothing);
+    service.go(CallState.ended, notice: CallNotice.microphoneDenied);
+    await settle(tester);
+    expect(denied, findsOneWidget);
     await tester.tap(find.text('打开系统设置'));
     await settle(tester);
     expect(opened, contains('openMicrophoneSettings'));

@@ -14,6 +14,7 @@ import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/screens/friends/new_contact_screen.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
+import 'package:bat_talk/utils/dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,7 @@ class _Service extends FriendService {
 
   final Future<List<Friend>> Function() friends;
   final List<String> calls = [];
+  Completer<void>? slow;
 
   @override
   Future<List<Friend>> getFriendList() => friends();
@@ -51,8 +53,10 @@ class _Service extends FriendService {
       ];
 
   @override
-  Future<void> acceptFriendRequest(int friendId) async =>
-      calls.add('accept $friendId');
+  Future<void> acceptFriendRequest(int friendId) async {
+    calls.add('accept $friendId');
+    await slow?.future;
+  }
 
   @override
   Future<void> rejectFriendRequest(int friendId) async =>
@@ -115,6 +119,27 @@ void main() {
     await tester.pumpAndSettle();
     return service;
   }
+
+  testWidgets('等待途中来电页盖上来：处理完只关等待框，来电页还在', (tester) async {
+    for (final fail in [false, true]) {
+      final service =
+          await show(tester, AppLanguage.zh, AppSkin.classicBlueTheme());
+      service.slow = Completer();
+      await tester.tap(find.text('接受'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(TgLoading), findsOneWidget);
+      unawaited(Navigator.of(tester.element(find.byType(TgLoading)))
+          .push(MaterialPageRoute<void>(builder: (_) => const Text('来电'))));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      fail ? service.slow!.completeError(Exception('断网')) : service.slow!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('来电'), findsOneWidget);
+      expect(find.byType(TgLoading, skipOffstage: false), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    }
+  });
 
   testWidgets('手机 320、电脑左栏 280：三种语言两套皮肤都没有溢出', (tester) async {
     for (final desktop in [false, true]) {

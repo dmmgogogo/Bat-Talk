@@ -219,8 +219,20 @@ class ComposerDraft {
   }
 }
 
+/// 一次发的文件全部试完后，把没发出去的合成一条提示，[failed] 每项是一个的说明。
+void showFilesFailed(
+    ScaffoldMessengerState messenger, AppText text, List<String> failed) {
+  if (failed.isEmpty || !messenger.mounted) return;
+  showToastOn(
+      messenger,
+      failed.length == 1
+          ? failed.single
+          : text.t('send_files_failed').replaceAll('{count}', '${failed.length}'),
+      kind: ToastKind.error);
+}
+
 /// 提示发送失败。没能放回输入框的原文别处已经没有了（[onResend] 不为空），
-/// 一直显示到用户重发、复制或关闭，有几条就依次显示。
+/// 一直显示到用户重发、复制或关闭，有几条就依次显示；放回了输入框的只弹一条轻提示。
 void showSendFailure(ScaffoldMessengerState messenger, AppText text,
     String reason, OutgoingMessage message,
     {void Function()? onResend}) {
@@ -249,6 +261,7 @@ void showSendFailure(ScaffoldMessengerState messenger, AppText text,
   if (onResend == null) {
     final bar = showToastOn(messenger, failed,
         kind: ToastKind.error, onVisible: onVisible);
+    if (bar == null) return onClosed();
     close = bar.close;
     bar.closed.then((_) => onClosed());
     return;

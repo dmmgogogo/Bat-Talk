@@ -85,6 +85,7 @@ import 'package:hive/hive.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'dialog_test_helpers.dart';
 import 'contact_key_test_helpers.dart';
 import 'sync_test_helpers.dart';
 
@@ -3381,6 +3382,73 @@ void main() {
     await tester.tap(headerAvatar());
     await settle(tester);
   }
+
+  testWidgets('一次发几个文件都失败：合成一条写明几个；只有一个时写原因或文件名', (tester) async {
+    final dir = useTempDir(tester);
+    final files = [
+      for (final n in ['a', 'b', 'c'])
+        File('${dir.path}/$n.txt')..writeAsStringSync('x')
+    ];
+    for (final inGroup in [false, true]) {
+      for (final (count, leave) in [(3, false), (3, true), (1, false), (1, true)]) {
+        final reason = '群聊 $inGroup，$count 个，离开 $leave';
+        final uploading = Completer<void>();
+        await showDesktop(tester);
+        messages.upload = (_) async {
+          await uploading.future;
+          throw Exception('断网');
+        };
+        if (inGroup) {
+          await openGroup(tester);
+        } else {
+          await tester.tap(inList('U$_bob'));
+          await settle(tester);
+        }
+        await dragCall(tester, 'entered', [700.0, 400.0]);
+        await drop(tester, files.take(count).toList());
+        await tester.tap(
+            find.widgetWithText(TgDialogButton, t.t('desktop_send_confirm')));
+        await settle(tester);
+        if (leave) {
+          await tester.tap(inList('U$_carol'));
+          await settle(tester);
+        }
+        uploading.complete();
+        await settle(tester);
+        expect(find.byType(ToastBar), findsOneWidget, reason: reason);
+        expect(
+            tester.widget<ToastBar>(find.byType(ToastBar)).message,
+            count > 1
+                ? '$count 个文件发送失败'
+                : '${t.t('send_file_failed')}: ${leave ? 'a.txt' : '断网'}',
+            reason: reason);
+        await waitForSnackBar(tester);
+        expect(find.byType(ToastBar), findsNothing);
+        await close(tester);
+      }
+    }
+  });
+
+  testWidgets('手机举报、改群资料：安全区和键盘都不挡按钮', (tester) async {
+    addTearDown(tester.view.reset);
+    await openInfoOver(tester, chat);
+    await tester.tap(find.text(t.t('more')));
+    await settle(tester);
+    await tester.tap(find.text(t.t('report_user')));
+    await settle(tester);
+    expect(find.text(t.t('report_submit')), findsOneWidget);
+    await expectDialogButtonsReachable(tester);
+    await close(tester);
+    tester.view.reset();
+
+    groups.role = GroupRole.admin;
+    await openInfoOver(tester, group);
+    await tester.tap(find.text(t.t('group_edit_info')));
+    await settle(tester);
+    expect(find.text(t.t('save')), findsOneWidget);
+    await expectDialogButtonsReachable(tester);
+    await close(tester);
+  });
 
   Future<void> endCall(WidgetTester tester, _Call call) async {
     call.end();

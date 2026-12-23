@@ -1149,6 +1149,7 @@ void main() {
           findsOneWidget);
       await tester.tap(find.text(t.t('ok')));
       await settle(tester);
+      expect(find.byType(TgDialog), findsNothing);
       expect(find.byType(TgLoading), findsNothing);
       expect(find.text('open'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -1518,6 +1519,12 @@ void main() {
       await settle(tester);
       expect(groups.fetches, 0);
       expect(find.textContaining('78'), findsWidgets);
+      expect(
+          tester
+              .widget<TgDialogButton>(find.widgetWithText(
+                  TgDialogButton, t.t('group_key_reused_discard')))
+              .destructive,
+          isTrue);
       await tester.tap(find.text(t.t('group_key_reused_discard')));
       await settle(tester);
       expect(groups.fetches, 1);
@@ -1749,6 +1756,7 @@ void main() {
       await tester.pump();
       await tester.tap(sendButton);
       await settle(tester);
+      expect(find.byType(TgDialog), findsNothing);
       expect(find.byType(TgLoading), findsNothing);
       expect(groups.recipients, [_bob]);
       await close(tester);
@@ -1772,6 +1780,7 @@ void main() {
           () => keys.put(recordKey(uid, _bob), jsonEncode(record)));
       await tester.tap(sendButton);
       await settle(tester);
+      expect(find.byType(TgDialog), findsNothing);
       expect(find.byType(TgLoading), findsNothing);
       expect(server.currentCalls, contains(_bob));
       expect(groups.uploads, isEmpty);

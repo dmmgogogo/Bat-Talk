@@ -363,6 +363,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
               },
             ),
             TgDialogButton(text.t('cancel'),
+                autofocus: dialogFocusCancel(true),
                 onPressed: () => Navigator.pop(dialogCtx)),
           ],
         ),

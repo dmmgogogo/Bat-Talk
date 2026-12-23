@@ -38,6 +38,7 @@ class _IdentityMismatchScreenState
         text.t('identity_mismatch_continue_body'),
         confirmText: text.t('confirm'),
         cancelText: text.t('cancel'),
+        destructive: true,
       );
       if (confirmed != true || !mounted) return;
     }
