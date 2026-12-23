@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -120,17 +121,6 @@ func (s *FCMService) SendNotification(deviceToken, title, body string, data map[
 	if !s.enabled {
 		return fmt.Errorf("FCM 推送服务未启用")
 	}
-	if strings.TrimSpace(deviceToken) == "" {
-		return fmt.Errorf("设备 token 为空")
-	}
-
-	accessToken, err := s.getAccessToken()
-	if err != nil {
-		return fmt.Errorf("获取 FCM access token 失败: %v", err)
-	}
-
-	endpoint := fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", s.projectID)
-
 	// FCM v1 API 要求 data 所有 value 必须是 string
 	strData := make(map[string]string, len(data))
 	for k, v := range data {
@@ -147,6 +137,40 @@ func (s *FCMService) SendNotification(deviceToken, title, body string, data map[
 	payload.Message.Android = map[string]interface{}{
 		"priority": "HIGH",
 	}
+	return s.send(payload)
+}
+
+// SendData 发送只带数据的高优先级消息，由应用自己处理，系统不弹通知。ttl 过后不再送达，不足 1 秒的不发
+func (s *FCMService) SendData(deviceToken string, data map[string]string, ttl time.Duration) error {
+	if !s.enabled {
+		return fmt.Errorf("FCM 推送服务未启用")
+	}
+	if ttl < time.Second {
+		return fmt.Errorf("存活时间不合规: %v", ttl)
+	}
+
+	var payload fcmV1Message
+	payload.Message.Token = deviceToken
+	payload.Message.Data = data
+	payload.Message.Android = map[string]interface{}{
+		"priority": "HIGH",
+		"ttl":      fmt.Sprintf("%ds", int(ttl.Seconds())),
+	}
+	return s.send(payload)
+}
+
+func (s *FCMService) send(payload fcmV1Message) error {
+	deviceToken := payload.Message.Token
+	if strings.TrimSpace(deviceToken) == "" {
+		return fmt.Errorf("设备 token 为空")
+	}
+
+	accessToken, err := s.getAccessToken()
+	if err != nil {
+		return fmt.Errorf("获取 FCM access token 失败: %v", err)
+	}
+
+	endpoint := fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", s.projectID)
 
 	reqBody, err := json.Marshal(payload)
 	if err != nil {
@@ -169,7 +193,8 @@ func (s *FCMService) SendNotification(deviceToken, title, body string, data map[
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var errBody map[string]interface{}
 		_ = json.NewDecoder(resp.Body).Decode(&errBody)
-		return fmt.Errorf("FCM 响应异常: status=%d body=%v", resp.StatusCode, errBody)
+		// 响应可能回显请求内容，错误会进日志，不能带完整的推送 token
+		return errors.New(strings.ReplaceAll(fmt.Sprintf("FCM 响应异常: status=%d body=%v", resp.StatusCode, errBody), deviceToken, "<token>"))
 	}
 
 	return nil

@@ -61,7 +61,7 @@ func (u *User) TableName() string {
 // 新版客户端每台设备一行，按 (user_id, install_id) 定位；旧版每种类型一行，按 (user_id, device_type) 定位。
 // 「旧版行」就是 install_id IS NULL 的行。旧版行之间没有唯一键兜底（迁移 021 删掉了），
 // 注册时靠锁 users 行防重。
-// 末尾三个字段不出现在接口响应里：/devices/list 目前直接返回本结构体，旧版响应要保持不变。
+// 末尾带 json:"-" 的字段不出现在接口响应里：/devices/list 目前直接返回本结构体，旧版响应要保持不变。
 type Device struct {
 	ID           int64      `orm:"pk;auto;column(id)" json:"id"`
 	UserID       int64      `orm:"column(user_id);index" json:"user_id"`
@@ -81,6 +81,10 @@ type Device struct {
 	SessionVersion int `orm:"column(session_version);default(0)" json:"-"`
 	// IdentityFP 这台设备最近一次证明持有的身份公钥指纹，空串表示没有
 	IdentityFP string `orm:"column(identity_fp);size(16)" json:"-"`
+	// VoIPToken iOS 的 PushKit token，非空表示这台设备用 VoIP 推送接来电
+	VoIPToken string `orm:"column(voip_token);size(200)" json:"-"`
+	// CallPush 来电推送协议版本，0 表示没有上报（旧版客户端）
+	CallPush int `orm:"column(call_push);default(0)" json:"-"`
 }
 
 func (d *Device) TableName() string {
@@ -937,6 +941,87 @@ func UpdateInstallPushToken(userID int64, session InstallSession, deviceType, pu
 	})
 }
 
+// CallPushUpdate 设备上报的来电推送能力，nil 表示没有上报、保留已有值
+type CallPushUpdate struct {
+	VoIPToken *string
+	CallPush  *int
+}
+
+// UpdateInstallCallPush 新版客户端更新来电推送能力（按 user_id + install_id 定位）。
+// 空 token 和 0 是有效值，表示这台设备不再接来电推送。
+// 不接推送的类型忽略，voip_token 只存 iOS 的，类型以设备行为准。
+// token 的会话已失效返回 ErrTokenVersionChanged。
+func UpdateInstallCallPush(userID int64, session InstallSession, update CallPushUpdate) error {
+	if update.VoIPToken == nil && update.CallPush == nil {
+		return nil
+	}
+	return withUserRowLock(userID, func(tx orm.TxOrmer, tokenVersion int) error {
+		device, err := getSessionDevice(tx, userID, tokenVersion, session)
+		if err != nil {
+			return err
+		}
+		if !supportsPush(device.DeviceType) {
+			return nil
+		}
+		cols := []string{"UpdatedAt"}
+		device.UpdatedAt = time.Now()
+		if update.VoIPToken != nil && device.DeviceType == "ios" {
+			device.VoIPToken = strings.TrimSpace(*update.VoIPToken)
+			cols = append(cols, "VoIPToken")
+		}
+		if update.CallPush != nil {
+			device.CallPush = *update.CallPush
+			cols = append(cols, "CallPush")
+		}
+		if _, err := tx.Update(device, cols...); err != nil {
+			return err
+		}
+		if update.VoIPToken == nil {
+			return nil
+		}
+		return releaseVoIPTokenFromOtherDevices(tx, device)
+	})
+}
+
+// releaseVoIPTokenFromOtherDevices 把 owner 刚写入的 voip_token 从其他所有设备行上摘掉，包括同账号的行。
+//
+// PushKit token 和 push_token 一样属于物理设备，同一时刻只能归一个登录账号。只靠 push_token 触发不够：
+// 换账号后新账号没给通知权限就没有 push_token，旧账号的来电会继续让这台手机响。
+// 同一台手机的 push_token 也已经不属于旧账号，一起清掉，否则旧账号的来电会退回成普通推送发过来。
+// 新版设备的行只清推送、不停用，理由见 releasePushTokenFromOtherDevices。
+//
+// 归属校验和 push_token 相同：以客户端自报的为准，服务端证明不了。能这样做的前提是 token 是
+// 苹果生成的随机值，猜不到，只有本机、苹果和服务器知道，而且不出现在任何接口响应和日志里。
+// 万一泄露，后果是对方收不到推送，下次启动重新上报即恢复，拿不到任何内容。
+//
+// 同样必须在写入之后、同一事务里调用；空 token 必须直接返回，否则会清掉所有没有 voip_token 的设备。
+func releaseVoIPTokenFromOtherDevices(tx orm.TxOrmer, owner *Device) error {
+	if owner.VoIPToken == "" {
+		return nil
+	}
+	var previous []*Device
+	if _, err := tx.Raw(`SELECT id, user_id FROM devices WHERE voip_token = ? AND id <> ? FOR UPDATE`,
+		owner.VoIPToken, owner.ID).QueryRows(&previous); err != nil && err != orm.ErrNoRows {
+		return err
+	}
+	if len(previous) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(previous))
+	for _, d := range previous {
+		ids = append(ids, d.ID)
+	}
+	if _, err := tx.QueryTable(new(Device).TableName()).
+		Filter("id__in", ids).
+		Update(clearPushTokenParams(time.Now())); err != nil {
+		return err
+	}
+	for _, d := range previous {
+		logs.Info("[Device] VoIP token 已从 userID=%d 转移到 userID=%d，原设备停止接收推送", d.UserID, owner.UserID)
+	}
+	return nil
+}
+
 func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, find func(tx orm.TxOrmer, tokenVersion int) (*Device, error)) error {
 	// 空 token 一律拒绝：这个接口的唯一用途就是写入有效 token，
 	// 允许空值只会把库里已有的 token 抹掉。
@@ -1027,6 +1112,8 @@ func deactivateDeviceParams(now time.Time) orm.Params {
 	return orm.Params{
 		"is_active":  false,
 		"push_token": "",
+		"voip_token": "",
+		"call_push":  0,
 		"updated_at": now,
 	}
 }

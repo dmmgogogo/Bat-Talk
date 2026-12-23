@@ -1,5 +1,7 @@
 package push
 
+import "fmt"
+
 // PushService 推送服务接口
 type PushService interface {
 	// SendNotification 发送推送通知
@@ -17,6 +19,24 @@ type PushNotification struct {
 	Title string                 `json:"title"` // 通知标题
 	Body  string                 `json:"body"`  // 通知内容
 	Data  map[string]interface{} `json:"data"`  // 自定义数据
+}
+
+// CallPush 响铃来电推送的内容。没有名字、通话类型和密文
+type CallPush struct {
+	CallID   string // 32 位十六进制
+	CallerID int64  // 主叫用户号
+	TTL      int    // 剩余响铃秒数，1 到 MaxCallPushTTL
+}
+
+// MaxCallPushTTL 剩余响铃秒数的上限，客户端把超出范围的推送当作不合规
+const MaxCallPushTTL = 120
+
+// validateTTL 到期的来电不能再发：苹果要求每条 VoIP 推送都上报来电，发出去就会响
+func (c CallPush) validateTTL() error {
+	if c.TTL < 1 || c.TTL > MaxCallPushTTL {
+		return fmt.Errorf("剩余响铃秒数不合规: %d", c.TTL)
+	}
+	return nil
 }
 
 // PushConfig 推送服务配置
@@ -40,6 +60,11 @@ type PushConfig struct {
 	FCMEnabled            bool   `json:"fcm_enabled"`
 	FCMProjectID          string `json:"fcm_project_id"`
 	FCMServiceAccountPath string `json:"fcm_service_account_path"`
+
+	// 来电推送开关，配置里默认都为 true
+	CallVoIPEnabled bool `json:"call_voip_enabled"` // 关掉后无视 voip_token
+	CallDataEnabled bool `json:"call_data_enabled"` // 关掉后无视 call_push
+	CallFriendsOnly bool `json:"call_friends_only"` // 关掉后非好友的来电也响铃
 }
 
 // DeviceType 设备类型
