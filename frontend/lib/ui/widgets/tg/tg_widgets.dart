@@ -109,12 +109,16 @@ class TgHeader extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.trailing,
+    this.middle,
   });
 
   final String title;
   final String? subtitle;
   final Widget? leading;
   final Widget? trailing;
+
+  /// 代替标题显示，例如通话页的「全部 / 未接」。
+  final Widget? middle;
 
   @override
   Widget build(BuildContext context) {
@@ -133,7 +137,7 @@ class TgHeader extends StatelessWidget {
         child: NavigationToolbar(
           middleSpacing: 8,
           leading: leading == null ? null : Center(widthFactor: 1, child: leading),
-          middle: Semantics(
+          middle: middle ?? Semantics(
             header: true,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -185,11 +189,15 @@ class TgSegments extends StatefulWidget {
     required this.labels,
     required this.selected,
     required this.onSelected,
+    this.compact = false,
   });
 
   final List<String> labels;
   final int selected;
   final ValueChanged<int> onSelected;
+
+  /// 宽度只包住内容，和按钮一样高，放在顶栏中间。
+  final bool compact;
 
   @override
   State<TgSegments> createState() => _TgSegmentsState();
@@ -216,7 +224,7 @@ class _TgSegmentsState extends State<TgSegments> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
-    final height = Tg.segmentSize;
+    final height = widget.compact ? Tg.buttonSize : Tg.segmentSize;
     final widths = [for (final l in widget.labels) _width(context, l)];
     final starts = <double>[];
     var total = 0.0;
@@ -237,6 +245,7 @@ class _TgSegmentsState extends State<TgSegments> {
         clipBehavior: Clip.antiAlias,
         child: Align(
           alignment: AlignmentDirectional.centerStart,
+          widthFactor: widget.compact ? 1 : null,
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.all(Tg.segmentInset),
@@ -474,11 +483,16 @@ class TgPersonRow extends StatelessWidget {
 /// 「新建群组」这类蓝色操作行。
 class TgActionRow extends StatelessWidget {
   const TgActionRow(
-      {super.key, required this.icon, required this.label, required this.onTap});
+      {super.key,
+      required this.icon,
+      required this.label,
+      required this.onTap,
+      this.trailing});
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -501,6 +515,7 @@ class TgActionRow extends StatelessWidget {
                   style: TextStyle(
                       fontSize: Tg.personName, height: 1.2, color: color)),
             ),
+            if (trailing case final trailing?) trailing,
             const SizedBox(width: Tg.side),
           ]),
         ),

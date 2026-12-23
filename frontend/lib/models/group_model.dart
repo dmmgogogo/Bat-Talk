@@ -45,6 +45,9 @@ extension GroupRoleExtension on GroupRole {
 }
 
 /// 群组信息模型
+/// 群成员上限（含自己），和服务端的 social.GroupMaxMembers 一致。
+const int groupMaxMembers = 500;
+
 class Group {
   final int id;
   final String groupName;

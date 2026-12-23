@@ -67,8 +67,8 @@ abstract final class Tg {
   static const double badgeTextSize = 14;
 
   /// 置顶图标，右边比圆标再缩进 [pinInset]。
-  static const double pin = 16;
-  static const double pinInset = 3;
+  static const double pin = 19;
+  static const double pinInset = 1;
 
   // ===== 底部导航 =====
 
@@ -101,6 +101,9 @@ abstract final class Tg {
   // ===== 搜索框、输入框 =====
 
   static const double field = 44;
+
+  /// 搜索框到列表第一行。
+  static const double searchBottom = 13;
   static const double fieldTextSize = 17;
 
   /// 选人页输入框的字号。
@@ -245,7 +248,7 @@ class TgColors {
 
   static const _dark = TgColors._(
     pinned: Color(0xFF1C1C1D),
-    separator: Color(0xFF38383A),
+    separator: Color(0xFF434346),
     secondary: Color(0xFF8D8E93),
     placeholder: Color(0xFF636366),
     mark: Color(0xFF636366),
