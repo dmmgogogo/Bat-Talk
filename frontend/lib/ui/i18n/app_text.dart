@@ -234,7 +234,7 @@ class AppText {
     'group_e2ee_notice':
         'Messages you send to this group are end-to-end encrypted.\nTap for group info.',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
-    'sonar_login_privacy': 'Private keys stay on your devices',
+    'sonar_login_privacy': 'End-to-end encrypted. Only you and your contact can read it',
     'sonar_code_verified': 'End-to-end encrypted',
     'sonar_sas_hint': "Same emoji on both phones = your contact's keys match",
     'thanks': 'Thanks',
@@ -1202,7 +1202,7 @@ class AppText {
     'group_e2ee_notice':
         'このグループに送信するメッセージはエンドツーエンドで暗号化されます\nタップしてグループ情報を表示',
     'sonar_login_tagline': 'エコーでつながり、静寂に消える',
-    'sonar_login_privacy': '秘密鍵はあなたの端末だけにあり、サーバーには渡りません',
+    'sonar_login_privacy': '端末で暗号化。あなたと相手以外は誰も読めません',
     'sonar_code_verified': 'エンドツーエンド暗号化',
     'sonar_sas_hint': '両端の絵文字が同じなら、相手の鍵は差し替えられていません',
     'thanks': 'ありがとう',
@@ -2140,7 +2140,7 @@ class AppText {
     'group_e2ee_notice':
         '你在群里发送的消息都经过端到端加密\n点此查看群资料',
     'sonar_login_tagline': '回声交流，静默消失',
-    'sonar_login_privacy': '私钥只在你自己的设备上，服务器拿不到',
+    'sonar_login_privacy': '端到端加密，除了你和对方，谁也看不到',
     'sonar_code_verified': '端到端加密',
     'sonar_sas_hint': '两端表情一致，说明对方的密钥没被替换',
     'thanks': '感谢',
