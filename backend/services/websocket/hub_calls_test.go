@@ -771,7 +771,12 @@ func TestPhoneDeviceIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`CREATE TABLE IF NOT EXISTS devices (
+	// 先删再建：同一个库里可能留着缺列的旧表。库名要求带 test，免得误连别的库
+	if !strings.Contains(dsn, "test") {
+		t.Fatal("TEST_MYSQL_DSN 的库名必须含 test")
+	}
+	exec(`DROP TABLE IF EXISTS devices`)
+	exec(`CREATE TABLE devices (
 		id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, device_id VARCHAR(100) NOT NULL,
 		device_name VARCHAR(100), device_type VARCHAR(50), push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
 		push_token VARCHAR(500), is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
@@ -963,7 +968,7 @@ func TestCall_PushContent(t *testing.T) {
 	}
 }
 
-// 同一通重复的 offer：补投给在线设备，但不再推送、不重新计时
+// 同一通重复的 offer：收到过的设备不再投，不再推送，也不重新计时
 func TestCall_DuplicateOffer(t *testing.T) {
 	e := newCallEnv(t)
 	a1, _, b1, b2 := e.ring()
@@ -972,7 +977,7 @@ func TestCall_DuplicateOffer(t *testing.T) {
 	e.send(b2, callerID, MessageTypeCallBusy, "c1", "")
 	for range 3 {
 		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
-		e.expect(b1, "重复的 offer", MessageTypeCallOffer)
+		e.expect(b1, "已经收到过的不再投")
 		e.expect(b2, "回绝过的不再投")
 	}
 	e.expect(a1, "有设备在线")
@@ -1067,6 +1072,29 @@ func TestCall_LegacyRingTimeout(t *testing.T) {
 		e.expectRecords("旧版到时限", 1, 0)
 		e.send(b, callerID, MessageTypeCallAnswer, "c1", "")
 		e.expect(a, "另一台接听", MessageTypeCallAnswer)
+	})
+	t.Run("只有一台旧版被叫，到时限按没人接", func(t *testing.T) {
+		e := setup(t)
+		a, legacy := e.connect(callerID, "a1"), e.connect(calleeID, utils.DefaultDeviceID)
+		e.phones = []string{utils.DefaultDeviceID}
+		e.send(a, calleeID, MessageTypeCallOffer, "c1", "")
+		time.Sleep(120 * time.Millisecond)
+		e.send(legacy, callerID, MessageTypeCallReject, "c1", "")
+		if m := <-a.send; m.Type != MessageTypeCallBusy || m.Metadata["reason"] != "offline" {
+			t.Fatalf("主叫收到的不对: %+v", m)
+		}
+		e.expectRecords("没人接", 0, 0)
+	})
+	t.Run("旧版回过振铃后重连不补投", func(t *testing.T) {
+		e := setup(t)
+		a, legacy := e.connect(callerID, "a1"), e.connect(calleeID, utils.DefaultDeviceID)
+		e.send(a, calleeID, MessageTypeCallOffer, "c1", "")
+		e.expect(legacy, "来电", MessageTypeCallOffer)
+		e.send(legacy, callerID, MessageTypeCallRinging, "c1", "")
+		legacy = e.connect(calleeID, utils.DefaultDeviceID)
+		e.expect(legacy, "旧版不去重，再投会回忙线")
+		e.send(a, calleeID, MessageTypeCallHangup, "c1", "")
+		e.expect(legacy, "挂断仍要收到", MessageTypeCallHangup)
 	})
 	t.Run("旧版被叫手动拒接", func(t *testing.T) {
 		e, a, b := legacyCallee(t, 0)

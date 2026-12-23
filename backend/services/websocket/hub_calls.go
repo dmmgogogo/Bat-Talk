@@ -64,6 +64,7 @@ type callSession struct {
 
 	delivered   map[string]*Client   // 已向它投递过 offer 的被叫设备，值是当时的连接
 	deliveredAt map[string]time.Time // 第一次向它投递的时刻
+	confirmed   map[string]bool      // 回过振铃的被叫设备
 	declined    map[string]bool      // 自动回绝的被叫设备
 	lastDecline *WebSocketMessage    // 最后一条自动回绝
 
@@ -375,6 +376,7 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 		offer:        msg,
 		delivered:    make(map[string]*Client),
 		deliveredAt:  make(map[string]time.Time),
+		confirmed:    make(map[string]bool),
 		declined:     make(map[string]bool),
 		ringUntil:    time.Now().Add(r.ringTimeout),
 	}
@@ -383,7 +385,7 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 			return false
 		}
 		if old.callID != "" && old.callID == s.callID {
-			// 同一通重复发来：补投给在线的设备，不重新计时，也不再推送
+			// 同一通重复发来：只投给还没收到的设备，不重新计时，也不再推送
 			old.callerDevice, old.offer = client.deviceID, msg
 			h.deliverToCallees(old, client)
 			return true
@@ -407,10 +409,10 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 	return true
 }
 
-// deliverToCallees 把 offer 投给被叫在线、没有回绝过的设备。调用方持有 calls.mu。
+// deliverToCallees 把 offer 投给被叫在线、还要投的设备。调用方持有 calls.mu。
 func (h *Hub) deliverToCallees(s *callSession, caller *Client) {
 	for _, c := range h.callClients(s.calleeID) {
-		if !s.declined[c.deviceID] {
+		if s.needsOffer(c) {
 			s.deliverOffer(c)
 		}
 	}
@@ -425,6 +427,16 @@ func (h *Hub) deliverToCallees(s *callSession, caller *Client) {
 		ringing.Metadata[callCalleeOffline] = 1
 		caller.Send(ringing)
 	}
+}
+
+// needsOffer 要不要给这条连接投 offer：同一条连接只投一次，回绝过的不投。
+// 新版回过振铃的换了连接也要投：进程可能在那之后被杀，又被推送唤醒成新进程；同一进程收到重复的会按 call_id 去重。
+// 旧版不去重，响铃中再收到会回忙线，所以它回过振铃就不再投。
+func (s *callSession) needsOffer(c *Client) bool {
+	if s.declined[c.deviceID] || s.delivered[c.deviceID] == c {
+		return false
+	}
+	return c.deviceID != utils.DefaultDeviceID || !s.confirmed[c.deviceID]
 }
 
 func (s *callSession) deliverOffer(c *Client) {
@@ -477,12 +489,17 @@ func (h *Hub) routeFromRingingCallee(s *callSession, client *Client, msg *WebSoc
 	case MessageTypeCallICE:
 		h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 	case MessageTypeCallRinging:
+		s.confirmed[client.deviceID] = true
 		h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 	case MessageTypeCallAnswer:
 		h.answerCall(s, client, msg)
 	case MessageTypeCallBusy, MessageTypeCallReject, MessageTypeCallHangup:
+		if msg.Type == MessageTypeCallReject && callMetadata(msg, "reason") == "" && h.legacyRingExpired(s, client.deviceID) {
+			// 没人接，不是拒接：告诉主叫的内容和服务器自己超时一样
+			msg = serverCallSignal(MessageTypeCallBusy, s.callerID, s.callID, "offline")
+		}
 		if msg.Type == MessageTypeCallBusy ||
-			(msg.Type == MessageTypeCallReject && (callMetadata(msg, "reason") != "" || h.legacyRingExpired(s, client.deviceID))) {
+			(msg.Type == MessageTypeCallReject && callMetadata(msg, "reason") != "") {
 			// 单台设备的自动回复，其他设备继续响
 			s.declined[client.deviceID] = true
 			s.lastDecline = msg
@@ -522,7 +539,7 @@ func (h *Hub) answerCall(s *callSession, client *Client, msg *WebSocketMessage) 
 
 	h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 	h.notifyHandledElsewhere(s, client.deviceID, callElsewhereAnswered)
-	s.offer, s.lastDecline, s.delivered, s.deliveredAt, s.declined = nil, nil, nil, nil, nil
+	s.offer, s.lastDecline, s.delivered, s.deliveredAt, s.confirmed, s.declined = nil, nil, nil, nil, nil, nil
 
 	// 响铃期间就断线的不会再有断线事件，在这里补上宽限
 	h.startGraceIfGone(s, s.callerID, s.callerDevice)
@@ -618,15 +635,14 @@ func (h *Hub) dropAnsweredCall(s *callSession) {
 	h.calls.remove(s)
 }
 
-// callDeviceConnected 支持通话的设备连上：补投正在响铃、它没有回绝过的来电；正在通话的取消断线宽限。
-// 回过振铃的也要补投：进程可能在那之后被杀，又被推送唤醒成新进程。同一进程收到重复的，客户端按 call_id 去重
+// callDeviceConnected 支持通话的设备连上：补投正在响铃的来电；正在通话的取消断线宽限
 func (h *Hub) callDeviceConnected(client *Client) {
 	r := h.calls
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	// 同一条连接已经投过的不重复投：offer 可能正好在它登记之后、走到这里之前到达
-	if s := r.ringing[client.userID]; s != nil && !s.declined[client.deviceID] && s.delivered[client.deviceID] != client {
+	if s := r.ringing[client.userID]; s != nil && s.needsOffer(client) {
 		s.deliverOffer(client)
 	}
 	for _, calls := range r.answered {
