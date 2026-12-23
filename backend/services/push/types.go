@@ -25,6 +25,7 @@ type PushNotification struct {
 type CallPush struct {
 	CallID   string // 32 位十六进制
 	CallerID int64  // 主叫用户号
+	CalleeID int64  // 被叫用户号。手机和当前登录的账号对不上就不响：token 可能还留在别的账号名下
 	TTL      int    // 剩余响铃秒数，1 到 MaxCallPushTTL
 }
 

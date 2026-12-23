@@ -20,9 +20,11 @@ import (
 
 // callPushEnv 被叫有若干台设备，APNs 和 FCM 都发到桩上。got 的键是推送 token
 type callPushEnv struct {
-	m   *Manager
-	mu  sync.Mutex
-	got map[string]string
+	m       *Manager
+	reply   func(token string) (status int, body string) // APNs 对某个 token 的答复，nil 表示都成功
+	cleared []string                                     // 被清掉的 voip_token
+	mu      sync.Mutex
+	got     map[string]string
 }
 
 func (e *callPushEnv) record(token, summary string) {
@@ -37,10 +39,18 @@ func (e *callPushEnv) record(token, summary string) {
 func newCallPushEnv(t *testing.T, preview bool, devices ...*auth.Device) *callPushEnv {
 	t.Helper()
 	e := &callPushEnv{got: map[string]string{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		h := r.Header
-		e.record(strings.TrimPrefix(r.URL.Path, "/3/device/"), h.Get("apns-push-type")+" "+h.Get("apns-topic")+" "+h.Get("apns-collapse-id")+" "+string(b))
+		token := strings.TrimPrefix(r.URL.Path, "/3/device/")
+		if e.reply != nil {
+			if status, body := e.reply(token); status != 200 {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, body)
+				return
+			}
+		}
+		e.record(token, h.Get("apns-push-type")+" "+h.Get("apns-topic")+" "+h.Get("apns-collapse-id")+" "+string(b))
 	}))
 	t.Cleanup(srv.Close)
 	fcm := &FCMService{enabled: true, projectID: "p", cachedToken: "a", tokenExpires: time.Now().Add(time.Hour)}
@@ -56,10 +66,16 @@ func newCallPushEnv(t *testing.T, preview bool, devices ...*auth.Device) *callPu
 		apnsService: &APNsService{enabled: true, bundleID: "app", client: &apns2.Client{Host: srv.URL, HTTPClient: srv.Client()}},
 		fcmService:  fcm, callVoIPEnabled: true, callDataEnabled: true, callFriendsOnly: true,
 	}
-	origDevices, origPreview := callDevices, callPreviewEnabled
+	origDevices, origPreview, origClear := callDevices, callPreviewEnabled, clearVoIPToken
+	clearVoIPToken = func(_ int64, token string) error {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.cleared = append(e.cleared, token)
+		return nil
+	}
 	callDevices = func(int64) ([]*auth.Device, error) { return devices, nil }
 	callPreviewEnabled = func(int64) bool { return preview }
-	t.Cleanup(func() { callDevices, callPreviewEnabled = origDevices, origPreview })
+	t.Cleanup(func() { callDevices, callPreviewEnabled, clearVoIPToken = origDevices, origPreview, origClear })
 	return e
 }
 
@@ -116,12 +132,12 @@ func plainFCM(token, body string) string {
 }
 
 func fallbackAPNs(body string) string {
-	return `alert app ` + testCallID + ` {"aps":{"alert":{"body":"` + body + `","title":"来电"},"badge":1,"interruption-level":"time-sensitive","mutable-content":1,"sound":"call_ring.caf"},"call_id":"` + testCallID + `","from_user_id":7,"type":"call"}`
+	return `alert app ` + testCallID + ` {"aps":{"alert":{"body":"` + body + `","title":"来电"},"badge":1,"interruption-level":"time-sensitive","mutable-content":1,"sound":"call_ring.caf"},"call_id":"` + testCallID + `","from_user_id":7,"to":"2","type":"call"}`
 }
 
 const (
-	voipAPNs = `voip app.voip  {"aps":{},"call_id":"` + testCallID + `","from":7,"t":"call","ttl":45,"v":1}`
-	dataFCM  = `fcm {"message":{"token":"and1","data":{"call_id":"` + testCallID + `","from_user_id":"7","ttl":"45","type":"call","v":"1"},"android":{"priority":"HIGH","ttl":"45s"}}}`
+	voipAPNs = `voip app.voip  {"aps":{},"call_id":"` + testCallID + `","from":7,"t":"call","to":"2","ttl":45,"v":1}`
+	dataFCM  = `fcm {"message":{"token":"and1","data":{"call_id":"` + testCallID + `","from_user_id":"7","to":"2","ttl":"45","type":"call","v":"1"},"android":{"priority":"HIGH","ttl":"45s"}}}`
 )
 
 func TestSendCallPush_ByDevice(t *testing.T) {
@@ -168,7 +184,7 @@ func TestSendCallPush_ByDevice(t *testing.T) {
 			if tc.change != nil {
 				tc.change(e.m, &call)
 			}
-			if err := e.m.SendCallPush(call); err != nil {
+			if _, err := e.m.SendCallPush(call); err != nil {
 				t.Fatal(err)
 			}
 			e.expect(t, tc.want)
@@ -178,10 +194,10 @@ func TestSendCallPush_ByDevice(t *testing.T) {
 
 func TestSendCallEnded(t *testing.T) {
 	data := func(reason string) string {
-		return `fcm {"message":{"token":"and1","data":{"call_id":"` + testCallID + `","reason":"` + reason + `","type":"call_end"},"android":{"priority":"HIGH","ttl":"30s"}}}`
+		return `fcm {"message":{"token":"and1","data":{"call_id":"` + testCallID + `","reason":"` + reason + `","to":"2","type":"call_end"},"android":{"priority":"HIGH","ttl":"30s"}}}`
 	}
 	fallback := func(title, body string) string {
-		return `alert app ` + testCallID + ` {"aps":{"alert":{"body":"` + body + `","title":"` + title + `"},"badge":1,"mutable-content":1},"call_id":"` + testCallID + `","from_user_id":7,"type":"call"}`
+		return `alert app ` + testCallID + ` {"aps":{"alert":{"body":"` + body + `","title":"` + title + `"},"badge":1,"mutable-content":1},"call_id":"` + testCallID + `","from_user_id":7,"to":"2","type":"call"}`
 	}
 	for _, tc := range []struct {
 		reason, except string
@@ -191,16 +207,24 @@ func TestSendCallEnded(t *testing.T) {
 		{CallEndAnswered, "", true, map[string]string{"and1": data("answered"), "ios3": fallback("来电", "已在其他设备接听")}},
 		{CallEndAnswered, "a1", true, map[string]string{"ios3": fallback("来电", "已在其他设备接听")}},
 		{CallEndAnswered, "i3", true, map[string]string{"and1": data("answered")}},
+		{CallEndRejected, "a1", true, map[string]string{"ios3": fallback("来电", "已在其他设备拒接")}},
 		{CallEndRejected, "", true, map[string]string{"and1": data("rejected"), "ios3": fallback("来电", "已在其他设备拒接")}},
 		{CallEndTimeout, "", true, map[string]string{"and1": data("timeout"), "ios3": fallback("未接来电", "甲 邀请你通话")}},
 		{CallEndCancelled, "", false, map[string]string{"and1": data("cancelled"), "ios3": fallback("未接来电", "有人邀请你通话")}},
 	} {
 		t.Run(tc.reason+tc.except, func(t *testing.T) {
 			e, call := newCallPushEnv(t, tc.preview, allCallDevices()...), testCall()
-			call.RingUntil = time.Now().Add(-time.Second) // 到期后也要能发
-			if err := e.m.SendCallEnded(call, tc.except, tc.reason); err != nil {
+			targets, err := e.m.SendCallPush(call)
+			if err != nil {
 				t.Fatal(err)
 			}
+			e.mu.Lock()
+			e.got = map[string]string{}
+			e.mu.Unlock()
+			// 响铃期间改了密码，设备行上的 token 都清了：手机还在响，照样要通知到
+			callDevices = func(int64) ([]*auth.Device, error) { t.Error("不应再查设备行"); return nil, nil }
+			call.RingUntil = time.Now().Add(-time.Second) // 到期后也要能发
+			e.m.SendCallEnded(call, targets, tc.except, tc.reason)
 			e.expect(t, tc.want)
 		})
 	}
@@ -208,21 +232,21 @@ func TestSendCallEnded(t *testing.T) {
 	// 当初没有让手机响铃的，结束时也不发
 	e, stranger := newCallPushEnv(t, true, allCallDevices()...), testCall()
 	stranger.IsFriend = false
-	if err := e.m.SendCallEnded(stranger, "", CallEndCancelled); err != nil {
-		t.Fatal(err)
+	targets, err := e.m.SendCallPush(stranger)
+	if err != nil || len(targets) != 0 {
+		t.Fatalf("got %v %v", targets, err)
 	}
-	e.expect(t, nil)
 }
 
 // 服务没启用、查库失败只能报错或记日志，不能崩；一台慢不耽误其他台
 func TestSendCallPush_Failures(t *testing.T) {
 	e := newCallPushEnv(t, true, allCallDevices()...)
 	e.m.apnsService, e.m.fcmService = nil, nil
-	if err := e.m.SendCallPush(testCall()); err != nil {
+	if _, err := e.m.SendCallPush(testCall()); err != nil {
 		t.Fatal(err)
 	}
 	callDevices = func(int64) ([]*auth.Device, error) { return nil, errors.New("模拟抖动") }
-	if e.m.SendCallPush(testCall()) == nil || e.m.SendCallEnded(testCall(), "", CallEndTimeout) == nil {
+	if _, err := e.m.SendCallPush(testCall()); err == nil {
 		t.Error("查库失败应报错")
 	}
 
@@ -236,8 +260,78 @@ func TestSendCallPush_Failures(t *testing.T) {
 		return nil, errors.New("超时")
 	})
 	start := time.Now()
-	_ = e.m.SendCallPush(testCall())
+	_, _ = e.m.SendCallPush(testCall())
 	if d := time.Since(start); d > 600*time.Millisecond {
 		t.Errorf("各台应同时发，用了 %v", d)
+	}
+}
+
+// VoIP 发不成时有普通 token 的改发通知；苹果明确说 token 无效的才清掉
+func TestSendCallPush_VoIPFailure(t *testing.T) {
+	const gone, bad, busy = `{"reason":"Unregistered"}`, `{"reason":"BadDeviceToken"}`, `{"reason":"TooManyRequests"}`
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		change  func(m *Manager, d *auth.Device)
+		want    map[string]string
+		cleared bool
+		targets int
+	}{
+		{"410", 410, gone, nil, map[string]string{"ios1": fallbackAPNs("甲 邀请你通话")}, true, 1},
+		{"BadDeviceToken", 400, bad, nil, map[string]string{"ios1": fallbackAPNs("甲 邀请你通话")}, true, 1},
+		{"暂时失败不清", 429, busy, nil, map[string]string{"ios1": fallbackAPNs("甲 邀请你通话")}, false, 1},
+		{"没有普通 token", 410, gone, func(_ *Manager, d *auth.Device) { d.PushToken = "" }, nil, true, 0},
+		{"数据开关关掉，改发普通通知", 429, busy, func(m *Manager, _ *auth.Device) { m.callDataEnabled = false },
+			map[string]string{"ios1": plainAPNs("甲 邀请你通话")}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := callDevice("i1", "ios", "ios1", "voip1", 1)
+			e := newCallPushEnv(t, true, d)
+			e.reply = func(token string) (int, string) {
+				if token == "voip1" {
+					return tc.status, tc.body
+				}
+				return 200, ""
+			}
+			if tc.change != nil {
+				tc.change(e.m, d)
+			}
+			targets, err := e.m.SendCallPush(testCall())
+			if err != nil || len(targets) != tc.targets {
+				t.Errorf("结束时要通知 %d 台, err=%v, want %d", len(targets), err, tc.targets)
+			}
+			e.expect(t, tc.want)
+			if got := len(e.cleared) == 1 && e.cleared[0] == "voip1"; got != tc.cleared {
+				t.Errorf("清掉的 token %v", e.cleared)
+			}
+		})
+	}
+	// 已经到期的不改发
+	e, call := newCallPushEnv(t, true, callDevice("i1", "ios", "ios1", "voip1", 0)), testCall()
+	call.RingUntil = time.Now()
+	if _, err := e.m.SendCallPush(call); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(t, nil)
+}
+
+func TestWillPushVoIP(t *testing.T) {
+	d := callDevice("i1", "ios", "", "voip1", 1)
+	for name, tc := range map[string]struct {
+		change func(m *Manager, c *IncomingCall)
+		want   bool
+	}{
+		"好友":      {func(*Manager, *IncomingCall) {}, true},
+		"非好友":     {func(_ *Manager, c *IncomingCall) { c.IsFriend = false }, false},
+		"开关关掉":    {func(m *Manager, _ *IncomingCall) { m.callVoIPEnabled = false }, false},
+		"推送没启用":   {func(m *Manager, _ *IncomingCall) { m.enabled = false }, false},
+		"旧格式的通话号": {func(_ *Manager, c *IncomingCall) { c.CallID = "1-2" }, false},
+	} {
+		e, call := newCallPushEnv(t, true), testCall()
+		tc.change(e.m, &call)
+		if got := e.m.WillPushVoIP(d, call); got != tc.want {
+			t.Errorf("%s: got %v", name, got)
+		}
 	}
 }

@@ -4,8 +4,8 @@
 // 用法（在 backend 目录下）：
 //
 //	APNS_KEY_PATH=… APNS_KEY_ID=… APNS_TEAM_ID=… APNS_BUNDLE_ID=… APNS_DEVICE_TOKEN=… \
-//	  go run ./cmd/voippush -env production          只检查参数和密钥，不发送
-//	  go run ./cmd/voippush -env production -send    真的发送
+//	  go run ./cmd/voippush -env production -to 用户号          只检查参数和密钥，不发送
+//	  go run ./cmd/voippush -env production -to 用户号 -send    真的发送
 //
 // 发 VoIP 推送要用 PushKit token，发普通推送（-type alert）要用普通推送 token，两者不通用。
 // TestFlight 和商店包用 production，Xcode 直接装的包用 sandbox。
@@ -66,6 +66,7 @@ func parse(args []string, getenv func(string) string, output io.Writer) (*option
 	fs.StringVar(&o.kind, "type", "voip", "voip 或 alert")
 	fs.StringVar(&o.call.CallID, "call-id", "", "32 位十六进制，不填就随机生成")
 	fs.Int64Var(&o.call.CallerID, "from", 0, "主叫用户号")
+	fs.Int64Var(&o.call.CalleeID, "to", 0, "被叫用户号，发 VoIP 推送必填：要和手机上登录的账号一致，否则手机不响")
 	fs.IntVar(&o.call.TTL, "ttl", 45, "剩余响铃秒数")
 	fs.BoolVar(&o.send, "send", false, "真的发送；不加只检查")
 	if err := fs.Parse(args); err != nil {
@@ -92,6 +93,9 @@ func parse(args []string, getenv func(string) string, output io.Writer) (*option
 	if o.kind != "voip" && o.kind != "alert" {
 		return nil, errors.New("-type 只能是 voip 或 alert")
 	}
+	if o.kind == "voip" && o.call.CalleeID <= 0 {
+		return nil, errors.New("缺少 -to")
+	}
 	if o.call.TTL < 1 || o.call.TTL > push.MaxCallPushTTL {
 		return nil, fmt.Errorf("-ttl 要在 1 到 %d 之间", push.MaxCallPushTTL)
 	}
@@ -115,8 +119,8 @@ func run(o *options) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("类型 %s，环境 %s，包名 %s，token %.8s…，call_id %s，主叫 %d，ttl %d\n",
-		o.kind, o.env, o.config.APNsBundleID, o.token, o.call.CallID, o.call.CallerID, o.call.TTL)
+	fmt.Printf("类型 %s，环境 %s，包名 %s，token %.8s…，call_id %s，主叫 %d，被叫 %d，ttl %d\n",
+		o.kind, o.env, o.config.APNsBundleID, o.token, o.call.CallID, o.call.CallerID, o.call.CalleeID, o.call.TTL)
 	if !o.send {
 		fmt.Println("参数和密钥文件没有问题，没有发送。加 -send 才会发送")
 		return nil

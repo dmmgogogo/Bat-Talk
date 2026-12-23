@@ -6,7 +6,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +21,12 @@ import (
 	"secure-chat/models/auth"
 	"secure-chat/utils"
 )
+
+// apnsTimeout 一条推送最多等多久。依赖库默认 60 秒，来电推送会拖住排在后面的「结束」推送
+const apnsTimeout = 8 * time.Second
+
+// ErrPushTokenInvalid 苹果说这个 token 已失效或不是它发的，再发也没有用
+var ErrPushTokenInvalid = errors.New("推送 token 已失效")
 
 // APNsService iOS APNs 推送服务
 type APNsService struct {
@@ -62,6 +70,8 @@ func NewAPNsService(config *PushConfig) (*APNsService, error) {
 		client = apns2.NewTokenClient(authToken).Development()
 		logs.Info("[APNs] 使用开发环境")
 	}
+
+	client.HTTPClient.Timeout = apnsTimeout
 
 	logs.Info("[APNs] APNs 推送服务初始化成功")
 	return &APNsService{
@@ -123,6 +133,7 @@ func (s *APNsService) SendVoIP(voipToken string, call CallPush) error {
 			Custom("v", 1).
 			Custom("call_id", call.CallID).
 			Custom("from", call.CallerID).
+			Custom("to", strconv.FormatInt(call.CalleeID, 10)).
 			Custom("ttl", call.TTL),
 		PushType:   apns2.PushTypeVOIP,
 		Priority:   apns2.PriorityHigh,
@@ -161,7 +172,8 @@ func callFallbackPayload(title, body string, call CallPush) *payload.Payload {
 		Badge(1).
 		Custom("type", "call").
 		Custom("call_id", call.CallID).
-		Custom("from_user_id", call.CallerID)
+		Custom("from_user_id", call.CallerID).
+		Custom("to", strconv.FormatInt(call.CalleeID, 10))
 }
 
 func (s *APNsService) pushCallFallback(deviceToken, callID string, pl *payload.Payload, ttl time.Duration) error {
@@ -195,6 +207,9 @@ func (s *APNsService) push(notification *apns2.Notification) error {
 	// 检查结果
 	if res.StatusCode != 200 {
 		logs.Error("[APNs] 推送失败，状态码: %d, 原因: %s", res.StatusCode, res.Reason)
+		if res.StatusCode == http.StatusGone || res.Reason == apns2.ReasonBadDeviceToken {
+			return fmt.Errorf("%w: %s", ErrPushTokenInvalid, res.Reason)
+		}
 		return fmt.Errorf("推送失败: %s", res.Reason)
 	}
 

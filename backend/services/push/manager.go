@@ -1,6 +1,7 @@
 package push
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -169,7 +170,7 @@ type IncomingCall struct {
 
 // push 剩余秒数在发送那一刻算，前面的查库可能已经用掉一些时间
 func (c IncomingCall) push() CallPush {
-	return CallPush{CallID: c.CallID, CallerID: c.CallerID, TTL: int(time.Until(c.RingUntil).Seconds())}
+	return CallPush{CallID: c.CallID, CallerID: c.CallerID, CalleeID: c.CalleeID, TTL: int(time.Until(c.RingUntil).Seconds())}
 }
 
 // 来电结束的原因，写进「结束」推送
@@ -185,10 +186,11 @@ const callEndTTL = 30 * time.Second
 
 var callIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
-// 测试缝：查库的两处
+// 测试缝：读写库的几处
 var (
 	callDevices        = auth.GetUserDevices
 	callPreviewEnabled = auth.IsNotificationPreviewEnabled
+	clearVoIPToken     = auth.ClearVoIPToken
 )
 
 // callPushKind 给一台设备发哪种来电推送
@@ -224,10 +226,23 @@ func (m *Manager) callPushKind(d *auth.Device, rings bool) callPushKind {
 	return callPushPlain
 }
 
+// CallTarget 一台被来电推送叫响、来电结束时要通知的手机。记下当时的 token：
+// 响铃期间设备行可能被清掉（退出登录、改密码），手机却还在响。
+type CallTarget struct {
+	deviceID string
+	token    string
+	kind     callPushKind
+}
+
 // SendCallPush 给被叫全部在用的手机推送来电，不看是否在线。各台同时发，全部发完才返回。
-func (m *Manager) SendCallPush(call IncomingCall) error {
+// 返回来电结束时要通知的手机，发送失败的也算：超时的那条可能已经送到了。
+func (m *Manager) SendCallPush(call IncomingCall) ([]CallTarget, error) {
 	if !m.enabled {
-		return nil
+		return nil, nil
+	}
+	devices, err := callDevices(call.CalleeID)
+	if err != nil {
+		return nil, fmt.Errorf("获取用户设备失败: %v", err)
 	}
 	rings := m.rings(call)
 	title, body := callNotificationText(call.CallerName)
@@ -240,33 +255,69 @@ func (m *Manager) SendCallPush(call IncomingCall) error {
 	// type=call：前端收到后只重连 WebSocket，不跳转聊天页
 	data := map[string]interface{}{"type": "call", "from_user_id": call.CallerID}
 
-	return m.eachCallDevice(call.CalleeID, "来电", func(d *auth.Device) (bool, error) {
-		switch m.callPushKind(d, rings) {
+	send := func(d *auth.Device, kind callPushKind) error {
+		switch kind {
 		case callPushVoIP:
-			return true, m.apns().SendVoIP(d.VoIPToken, call.push())
+			return m.apns().SendVoIP(d.VoIPToken, call.push())
 		case callPushData:
 			p := call.push()
-			return true, m.fcm().SendData(d.PushToken, map[string]string{
+			return m.fcm().SendData(d.PushToken, map[string]string{
 				"type":         "call",
 				"v":            "1",
 				"call_id":      p.CallID,
 				"from_user_id": strconv.FormatInt(p.CallerID, 10),
+				"to":           strconv.FormatInt(p.CalleeID, 10),
 				"ttl":          strconv.Itoa(p.TTL),
 			}, time.Duration(p.TTL)*time.Second)
 		case callPushFallback:
-			return true, m.apns().SendCallFallback(d.PushToken, title, privateBody(), call.push())
-		case callPushPlain:
-			return true, m.sendToDeviceRecord(d, title, plainBody, data)
+			return m.apns().SendCallFallback(d.PushToken, title, privateBody(), call.push())
 		}
-		return false, nil
+		return m.sendToDeviceRecord(d, title, plainBody, data)
+	}
+
+	kinds := make([]callPushKind, len(devices))
+	eachCallTarget("来电", call.CalleeID, len(devices), func(i int) (bool, error) {
+		d := devices[i]
+		kinds[i] = m.callPushKind(d, rings)
+		if kinds[i] == callPushNone {
+			return false, nil
+		}
+		err := send(d, kinds[i])
+		if err == nil || kinds[i] != callPushVoIP {
+			return true, err
+		}
+		if errors.Is(err, ErrPushTokenInvalid) {
+			if clearErr := clearVoIPToken(d.ID, d.VoIPToken); clearErr != nil {
+				logs.Warn("[Push] 清除失效的 VoIP token 失败: user=%d, err=%v", call.CalleeID, clearErr)
+			}
+		}
+		// VoIP 没发成，有普通 token 的改发通知，总比不响强。已经到期的不用再发
+		withoutVoIP := *d
+		withoutVoIP.VoIPToken = ""
+		retry := m.callPushKind(&withoutVoIP, rings)
+		if retry == callPushNone || call.push().validateTTL() != nil {
+			return true, err
+		}
+		logs.Warn("[Push] VoIP 推送失败，改发通知: user=%d, device=%s, err=%v", call.CalleeID, utils.ShortDeviceID(d.DeviceID), err)
+		kinds[i] = retry
+		return true, send(d, retry)
 	})
+
+	var targets []CallTarget
+	for i, d := range devices {
+		// 走 VoIP 推送的 iPhone 不发「结束」：系统要求每条 VoIP 推送都上报来电，它们靠长连接得知
+		if kinds[i] == callPushData || kinds[i] == callPushFallback {
+			targets = append(targets, CallTarget{deviceID: callDeviceID(d), token: d.PushToken, kind: kinds[i]})
+		}
+	}
+	return targets, nil
 }
 
-// SendCallEnded 来电结束，让 SendCallPush 叫响的手机停下来。exceptDevice 是接听的那台，没有传空串。
-// 走 VoIP 推送的 iPhone 不发：系统要求每条 VoIP 推送都上报来电，它们靠长连接得知结束。
-func (m *Manager) SendCallEnded(call IncomingCall, exceptDevice, reason string) error {
-	if !m.enabled || !m.rings(call) {
-		return nil
+// SendCallEnded 来电结束，让 SendCallPush 叫响的手机停下来。targets 是它的返回值，
+// exceptDevice 是接听或拒接的那台，没有传空串。
+func (m *Manager) SendCallEnded(call IncomingCall, targets []CallTarget, exceptDevice, reason string) {
+	if !m.enabled || len(targets) == 0 {
+		return
 	}
 	title, text := "来电", ""
 	switch reason {
@@ -284,43 +335,42 @@ func (m *Manager) SendCallEnded(call IncomingCall, exceptDevice, reason string) 
 		return m.callBody(call)
 	})
 
-	return m.eachCallDevice(call.CalleeID, "来电结束", func(d *auth.Device) (bool, error) {
-		if exceptDevice != "" && callDeviceID(d) == exceptDevice {
+	eachCallTarget("来电结束", call.CalleeID, len(targets), func(i int) (bool, error) {
+		t := targets[i]
+		if exceptDevice != "" && t.deviceID == exceptDevice {
 			return false, nil
 		}
-		switch m.callPushKind(d, true) {
-		case callPushData:
-			return true, m.fcm().SendData(d.PushToken, map[string]string{
-				"type": "call_end", "call_id": call.CallID, "reason": reason,
-			}, callEndTTL)
-		case callPushFallback:
-			return true, m.apns().SendCallFallbackEnded(d.PushToken, title, body(), call.push())
+		if t.kind == callPushFallback {
+			return true, m.apns().SendCallFallbackEnded(t.token, title, body(), call.push())
 		}
-		return false, nil
+		return true, m.fcm().SendData(t.token, map[string]string{
+			"type": "call_end", "call_id": call.CallID, "to": strconv.FormatInt(call.CalleeID, 10), "reason": reason,
+		}, callEndTTL)
 	})
 }
 
-// eachCallDevice 对被叫每台在用的设备同时执行 send，一台慢不耽误其他台。send 返回是否真的发了。
-func (m *Manager) eachCallDevice(userID int64, what string, send func(d *auth.Device) (bool, error)) error {
-	devices, err := callDevices(userID)
-	if err != nil {
-		return fmt.Errorf("获取用户设备失败: %v", err)
-	}
+// WillPushVoIP 会不会给这台设备发 VoIP 推送
+func (m *Manager) WillPushVoIP(d *auth.Device, call IncomingCall) bool {
+	return m.enabled && m.callPushKind(d, m.rings(call)) == callPushVoIP
+}
+
+// eachCallTarget 对 n 台设备同时执行 send，一台慢不耽误其他台，全部执行完才返回。send 返回是否真的发了。
+func eachCallTarget(what string, userID int64, n int, send func(i int) (bool, error)) {
 	var (
 		wg           sync.WaitGroup
 		mu           sync.Mutex
 		sent, failed int
 	)
-	for _, d := range devices {
+	for i := range n {
 		wg.Add(1)
-		utils.SafeGo("Push.eachCallDevice", func() {
+		utils.SafeGo("Push.eachCallTarget", func() {
 			defer wg.Done()
-			ok, err := send(d)
+			ok, err := send(i)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				failed++
-				logs.Warn("[Push] %s推送失败: user=%d, device=%s, err=%v", what, userID, utils.ShortDeviceID(d.DeviceID), err)
+				logs.Warn("[Push] %s推送失败: user=%d, err=%v", what, userID, err)
 			} else if ok {
 				sent++
 			}
@@ -328,7 +378,6 @@ func (m *Manager) eachCallDevice(userID int64, what string, send func(d *auth.De
 	}
 	wg.Wait()
 	logs.Info("[Push] %s推送完成: user=%d, 成功 %d, 失败 %d", what, userID, sent, failed)
-	return nil
 }
 
 // callDeviceID 设备行对应的长连接设备号，旧版行算 default-device

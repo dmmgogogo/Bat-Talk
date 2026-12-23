@@ -1,9 +1,16 @@
 package push
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,21 +103,21 @@ func TestSendNotification_LegacyPayload(t *testing.T) {
 
 func TestSendVoIP(t *testing.T) {
 	s, sent := newAPNsTest(t)
-	if err := s.SendVoIP(testPushToken, CallPush{CallID: testCallID, CallerID: 7, TTL: 45}); err != nil {
+	if err := s.SendVoIP(testPushToken, CallPush{CallID: testCallID, CallerID: 7, CalleeID: 2, TTL: 45}); err != nil {
 		t.Fatal(err)
 	}
 	// 没有名字、没有 alert，也没有通话类型
-	checkAPNs(t, sent, `{"aps":{},"call_id":"`+testCallID+`","from":7,"t":"call","ttl":45,"v":1}`,
+	checkAPNs(t, sent, `{"aps":{},"call_id":"`+testCallID+`","from":7,"t":"call","to":"2","ttl":45,"v":1}`,
 		"com.test.app.voip", "voip", "", 45*time.Second)
 }
 
 func TestSendCallFallback(t *testing.T) {
 	s, sent := newAPNsTest(t)
-	call := CallPush{CallID: testCallID, CallerID: 7, TTL: 45}
+	call := CallPush{CallID: testCallID, CallerID: 7, CalleeID: 2, TTL: 45}
 	if err := s.SendCallFallback(testPushToken, "来电", "有人邀请你通话", call); err != nil {
 		t.Fatal(err)
 	}
-	checkAPNs(t, sent, `{"aps":{"alert":{"body":"有人邀请你通话","title":"来电"},"badge":1,"interruption-level":"time-sensitive","mutable-content":1,"sound":"call_ring.caf"},"call_id":"`+testCallID+`","from_user_id":7,"type":"call"}`,
+	checkAPNs(t, sent, `{"aps":{"alert":{"body":"有人邀请你通话","title":"来电"},"badge":1,"interruption-level":"time-sensitive","mutable-content":1,"sound":"call_ring.caf"},"call_id":"`+testCallID+`","from_user_id":7,"to":"2","type":"call"}`,
 		"com.test.app", "alert", testCallID, 45*time.Second)
 
 	// 结束时用同一个折叠号替换，没有声音；响铃已经到期也要能发
@@ -118,7 +125,7 @@ func TestSendCallFallback(t *testing.T) {
 	if err := s.SendCallFallbackEnded(testPushToken, "未接来电", "有人邀请你通话", call); err != nil {
 		t.Fatal(err)
 	}
-	checkAPNs(t, sent, `{"aps":{"alert":{"body":"有人邀请你通话","title":"未接来电"},"badge":1,"mutable-content":1},"call_id":"`+testCallID+`","from_user_id":7,"type":"call"}`,
+	checkAPNs(t, sent, `{"aps":{"alert":{"body":"有人邀请你通话","title":"未接来电"},"badge":1,"mutable-content":1},"call_id":"`+testCallID+`","from_user_id":7,"to":"2","type":"call"}`,
 		"com.test.app", "alert", testCallID, 24*time.Hour)
 }
 
@@ -171,5 +178,28 @@ func TestSendError_HidesToken(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "<token>") || strings.Contains(err.Error(), testPushToken) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// 依赖库默认等 60 秒，会拖住排在后面的「结束」推送
+func TestNewAPNsService_Timeout(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "k.p8")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewAPNsService(&PushConfig{APNsEnabled: true, APNsKeyID: "k", APNsTeamID: "t", APNsKeyPath: path, APNsBundleID: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := s.client.HTTPClient.Timeout; d <= 0 || d > 10*time.Second {
+		t.Errorf("超时 %v", d)
 	}
 }

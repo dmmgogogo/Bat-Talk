@@ -79,19 +79,23 @@ func newCallEnv(t *testing.T) *callEnv {
 	stubIsBlocked(t, func(int64, int64) bool { return false })
 	origPhones, origPush, origCaller, origEnabled := phoneDeviceIDs, sendCallPush, describeCaller, callPushEnabled
 	callPushEnabled = func(*Hub) bool { return true }
-	phoneDeviceIDs = func(int64) ([]string, error) { return e.phones, nil }
+	phoneDeviceIDs = func(*Hub, *callSession) ([]string, error) { return e.phones, nil }
 	describeCaller = func(int64, int64) (string, bool) { return "甲", true }
-	sendCallPush = func(_ *Hub, call push.IncomingCall) {
+	sendCallPush = func(_ *Hub, call push.IncomingCall) []push.CallTarget {
 		e.pushMu.Lock()
 		defer e.pushMu.Unlock()
 		e.pushed = append(e.pushed, call)
 		e.log = append(e.log, "call "+call.CallID)
+		return make([]push.CallTarget, 1)
 	}
 	origEnded := sendCallEnded
-	sendCallEnded = func(_ *Hub, call push.IncomingCall, except, reason string) {
+	sendCallEnded = func(_ *Hub, p *pushedCall, except, reason string) {
 		e.pushMu.Lock()
 		defer e.pushMu.Unlock()
-		e.log = append(e.log, strings.TrimSpace("end "+call.CallID+" "+reason+" "+except))
+		e.log = append(e.log, strings.TrimSpace("end "+p.call.CallID+" "+reason+" "+except))
+		if len(p.targets) != 1 {
+			e.log = append(e.log, "没有带上推送时记下的手机")
+		}
 	}
 	t.Cleanup(func() {
 		defer func() { sendCallEnded = origEnded }()
@@ -258,7 +262,7 @@ func TestCall_BusyWaitsForOfflinePhone(t *testing.T) {
 	e.expect(a1, "还有一台手机等推送唤醒")
 
 	// 查不到设备行时不能当作都回绝了
-	phoneDeviceIDs = func(int64) ([]string, error) { return nil, errors.New("模拟抖动") }
+	phoneDeviceIDs = func(*Hub, *callSession) ([]string, error) { return nil, errors.New("模拟抖动") }
 	e.send(b2, callerID, MessageTypeCallBusy, "c1", "")
 	e.expect(a1, "查库失败")
 	e.expectRecords("查库失败", 1, 0)
@@ -809,13 +813,29 @@ func TestPhoneDeviceIDs(t *testing.T) {
 		exec(`INSERT INTO devices (user_id, device_id, device_type, voip_token, install_id, created_at, updated_at)
 			VALUES (?, ?, ?, 'aa', ?, NOW(), NOW())`, user, i, typ, testDeviceID(i))
 	}
-	ids, err := phoneDeviceIDs(user)
-	if err != nil {
+	if err := push.InitPushManager(&push.PushConfig{Enabled: true, CallVoIPEnabled: true, CallFriendsOnly: true}); err != nil {
 		t.Fatal(err)
 	}
-	slices.Sort(ids)
-	if want := []string{testDeviceID(1), testDeviceID(2), testDeviceID(6), utils.DefaultDeviceID}; !slices.Equal(ids, want) {
-		t.Fatalf("got %v, want %v", ids, want)
+	h := NewHub(DefaultConfig(), push.GetManager(), nil)
+	originalCaller := describeCaller
+	t.Cleanup(func() {
+		describeCaller = originalCaller
+		_ = push.InitPushManager(&push.PushConfig{})
+	})
+	for _, isFriend := range []bool{true, false} {
+		describeCaller = func(int64, int64) (string, bool) { return "甲", isFriend }
+		ids, err := phoneDeviceIDs(h, &callSession{calleeID: user, callID: strings.Repeat("a", 32)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(ids)
+		want := []string{testDeviceID(1), testDeviceID(2), utils.DefaultDeviceID}
+		if isFriend { // 非好友来电不发 VoIP 推送，只有 voip_token 的那台叫不醒，不用等
+			want = slices.Insert(want, 2, testDeviceID(6))
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("好友=%v: got %v, want %v", isFriend, ids, want)
+		}
 	}
 }
 
@@ -1085,6 +1105,21 @@ func TestCall_LegacyRingTimeout(t *testing.T) {
 		}
 		e.expectRecords("没人接", 0, 0)
 	})
+	t.Run("重新投递后按新的一次算", func(t *testing.T) {
+		e := setup(t)
+		a, legacy := e.connect(callerID, "a1"), e.connect(calleeID, utils.DefaultDeviceID)
+		b := e.connect(calleeID, "b1")
+		e.send(a, calleeID, MessageTypeCallOffer, "c1", "")
+		e.expect(legacy, "来电", MessageTypeCallOffer)
+		drainTypes(b)
+		time.Sleep(120 * time.Millisecond)
+		// 还没回振铃就重启了，它的 30 秒从这里重新开始，这时拒接是用户按的
+		legacy = e.connect(calleeID, utils.DefaultDeviceID)
+		e.expect(legacy, "补投", MessageTypeCallOffer)
+		e.send(legacy, callerID, MessageTypeCallReject, "c1", "")
+		e.expect(a, "手动拒接", MessageTypeCallReject)
+		e.expectElsewhere(b, callElsewhereRejected)
+	})
 	t.Run("旧版回过振铃后重连不补投", func(t *testing.T) {
 		e := setup(t)
 		a, legacy := e.connect(callerID, "a1"), e.connect(calleeID, utils.DefaultDeviceID)
@@ -1110,7 +1145,7 @@ func TestCall_EndedPush(t *testing.T) {
 		want []string
 	}{
 		"接听":      {func(e *callEnv, _, b1, _ *Client) { e.send(b1, callerID, MessageTypeCallAnswer, "c1", "") }, []string{"end c1 answered b1"}},
-		"手动拒接":    {func(e *callEnv, _, b1, _ *Client) { e.send(b1, callerID, MessageTypeCallReject, "c1", "") }, []string{"end c1 rejected"}},
+		"手动拒接":    {func(e *callEnv, _, b1, _ *Client) { e.send(b1, callerID, MessageTypeCallReject, "c1", "") }, []string{"end c1 rejected b1"}},
 		"超时":      {func(e *callEnv, _, _, _ *Client) { e.h.expireRinging(e.h.calls.ringing[calleeID]) }, []string{"end c1 timeout"}},
 		"主叫挂断":    {func(e *callEnv, a1, _, _ *Client) { e.send(a1, calleeID, MessageTypeCallHangup, "c1", "") }, []string{"end c1 cancelled"}},
 		"主叫重拨":    {func(e *callEnv, a1, _, _ *Client) { e.send(a1, calleeID, MessageTypeCallOffer, "c2", "") }, []string{"end c1 cancelled", "call c2"}},
@@ -1157,12 +1192,12 @@ func TestCall_EndedPushOrder(t *testing.T) {
 	e := newCallEnv(t)
 	record := sendCallPush
 	entered, release := make(chan struct{}), make(chan struct{})
-	sendCallPush = func(h *Hub, call push.IncomingCall) {
+	sendCallPush = func(h *Hub, call push.IncomingCall) []push.CallTarget {
 		if call.CallID == "c1" {
 			close(entered)
 			<-release
 		}
-		record(h, call)
+		return record(h, call)
 	}
 	a1 := e.connect(callerID, "a1")
 	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
