@@ -16,8 +16,7 @@
 -- ⚠️ 执行须知（重要）：
 --   1. Device 模型的 push_token 字段没有 index/unique 的 orm tag，ORM 不会自动建这个索引，
 --      必须在生产手动执行本脚本。
---   2. MySQL 不支持 CREATE INDEX IF NOT EXISTS。执行前先确认同名索引不存在，
---      否则报 "Duplicate key name"。自查：
+--   2. 可以重复执行：已有以 push_token 开头的索引就跳过，不论叫什么名字。自查：
 --
 --        SELECT INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols
 --        FROM information_schema.STATISTICS
@@ -31,4 +30,15 @@
 --   6. 本脚本仅供人工在生产库执行，禁止连接生产库自动跑 DDL。
 -- ============================================================================
 
-CREATE INDEX idx_devices_push_token ON devices (push_token);
+-- 已有以这些列开头的索引就跳过，不论叫什么名字
+SET @sql_push_token := IF(
+  (SELECT COUNT(1) FROM (
+    SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) AS cols FROM information_schema.statistics
+    WHERE table_schema = DATABASE() AND table_name = 'devices' GROUP BY index_name
+  ) AS k WHERE CONCAT(cols, ',') LIKE 'push\_token,%') = 0,
+  'CREATE INDEX idx_devices_push_token ON devices (push_token)',
+  'SELECT 1'
+);
+PREPARE stmt FROM @sql_push_token;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

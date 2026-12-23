@@ -28,4 +28,15 @@ SET c.user_1_id = x.lo, c.user_2_id = x.hi
 WHERE c.user_1_id > c.user_2_id;
 
 -- 2) 加「用户对」唯一索引。此后并发插入同一对用户会撞唯一键，被 ON DUPLICATE KEY 复用为同一条。
-ALTER TABLE conversations ADD UNIQUE KEY uk_conversations_pair (user_1_id, user_2_id);
+-- 已有以这些列开头的索引就跳过，不论叫什么名字
+SET @sql_conv_pair := IF(
+  (SELECT COUNT(1) FROM (
+    SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) AS cols FROM information_schema.statistics
+    WHERE table_schema = DATABASE() AND table_name = 'conversations' AND non_unique = 0 GROUP BY index_name
+  ) AS k WHERE cols = 'user_1_id,user_2_id') = 0,
+  'ALTER TABLE conversations ADD UNIQUE KEY uk_conversations_pair (user_1_id, user_2_id)',
+  'SELECT 1'
+);
+PREPARE stmt FROM @sql_conv_pair;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;

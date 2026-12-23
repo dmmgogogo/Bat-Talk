@@ -12,7 +12,7 @@
 --   2. 执行前先跑下面两条只读自查：
 --        SELECT group_id, user_id, key_version, COUNT(*) c FROM group_encrypted_keys
 --        GROUP BY group_id, user_id, key_version HAVING c > 1;
---          应无结果。有结果要先处理重复数据，否则 ALTER 会失败。
+--          应无结果。有结果先执行 022_0_dedup_group_encrypted_keys.sql，否则唯一键建不上。
 --        SELECT key_version, COUNT(*) FROM group_encrypted_keys GROUP BY key_version;
 --          应只有版本 1。有别的版本要先处理：取密钥时取的是最大版本，会盖过正常的版本 1。
 --   3. 可以重复执行。两个索引按列判断，已有等效的就跳过，不论叫什么名字。
