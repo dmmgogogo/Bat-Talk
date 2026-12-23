@@ -37,6 +37,7 @@ void main() {
   test('发给原生的方法名和参数', () async {
     await alert.setReady(true);
     await alert.setFriendNames({7: '小明'});
+    await alert.setNamePreview(false);
     await alert.show(id, 7, 123);
     for (final reason in SystemCallEndReason.values) {
       await alert.end(id, reason);
@@ -51,6 +52,7 @@ void main() {
     ], [
       ('setReady', 'true'),
       ('setFriendNames', '{7: 小明}'),
+      ('setNamePreview', 'false'),
       ('show', '{callId: $id, fromUserId: 7, expMs: 123}'),
       for (final r in [
         'answered_elsewhere',

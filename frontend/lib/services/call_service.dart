@@ -1490,6 +1490,10 @@ class CallService {
       return;
     }
     _systemAudio = system && accepted && isSystemCallId(call.callId);
+    // 可能只是没等到答复：收掉系统里的这一通，否则音频会一直等系统激活
+    if (system && !_systemAudio) {
+      unawaited(_alert.end(call.callId, SystemCallEndReason.failed));
+    }
   }
 
   /// 接通了系统却一直没有激活音频（中途拒绝了这通等）：退出系统通话，自己来，不能没有声音。

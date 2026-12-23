@@ -26,6 +26,7 @@ import 'local_content_cleaner.dart';
 import 'message_cache_service.dart';
 import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
+import 'system_call_alert.dart';
 import 'websocket_service.dart';
 import '../main.dart' show navigatorKey;
 import '../platform/desktop_caps.dart';
@@ -789,13 +790,20 @@ class AuthService {
   }
 
   /// 从服务器刷新 has_password 并写入本地缓存
+  /// 同一份资料里的通知预览设置顺带告诉系统来电界面。
   Future<bool> refreshHasPassword() async {
+    final userId = getCurrentUserId();
     try {
       final response = await _apiService.get('/auth/profile');
       if (response.data['code'] != 200) {
         throw Exception(response.data['msg'] ?? '获取用户信息失败');
       }
-      final has = response.data['data']['has_password'] as bool? ?? true;
+      final profile = response.data['data'];
+      if (getCurrentUserId() == userId) {
+        unawaited(SystemCallAlert()
+            .setNamePreview(profile['notification_preview'] != false));
+      }
+      final has = profile['has_password'] as bool? ?? true;
       await Hive.box(AppConfig.userBox).put('has_password', has);
       return has;
     } on DioException catch (e) {

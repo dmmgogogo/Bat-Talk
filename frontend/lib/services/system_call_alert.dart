@@ -11,7 +11,7 @@ import '../utils/debug_log_buffer.dart';
 /// 接口见 docs/background-call-ringing-plan.md 5.1。
 ///
 /// 两端原生照这里的格式实现：
-/// - 只有一个参数的方法直接传值：`setReady(bool)`、`setFriendNames(Map)`、`connected(String)`、
+/// - 只有一个参数的方法直接传值：`setReady(bool)`、`setFriendNames(Map)`、`setNamePreview(bool)`、`connected(String)`、
 ///   `setMuted(bool)`、`setBusy(bool)`、`ackPending(String)`、
 ///   `onDecline(String)`、`onAudioActive(bool)`、`onSetMuted(bool)`、`onVoipToken(String)`；
 ///   多个参数的传 Map，键就是参数名：`{callId, fromUserId, expMs}`、`{callId, reason}` 等。
@@ -43,6 +43,9 @@ abstract class SystemCallAlert {
   Future<SystemCallCapabilities> capabilities();
   Future<void> setReady(bool ready);
   Future<void> setFriendNames(Map<int, String> names);
+
+  /// 系统来电界面能不能显示名字，跟随账号的通知预览设置。原生会记住，没设过算能。
+  Future<void> setNamePreview(bool show);
 
   /// 返回系统是不是真的在响。为假时要改由应用内响铃。
   Future<bool> show(String callId, int fromUserId, int expMs);
@@ -158,6 +161,8 @@ class NoSystemCallAlert implements SystemCallAlert {
   @override
   Future<void> setFriendNames(Map<int, String> names) async {}
   @override
+  Future<void> setNamePreview(bool show) async {}
+  @override
   Future<bool> show(String callId, int fromUserId, int expMs) async => false;
   @override
   Future<void> end(String callId, SystemCallEndReason reason) async {}
@@ -217,6 +222,9 @@ class ChannelSystemCallAlert implements SystemCallAlert {
   @override
   Future<void> setFriendNames(Map<int, String> names) => _invoke(
       'setFriendNames', {for (final e in names.entries) '${e.key}': e.value});
+
+  @override
+  Future<void> setNamePreview(bool show) => _invoke('setNamePreview', show);
 
   @override
   Future<bool> show(String callId, int fromUserId, int expMs) => _accepted(

@@ -179,6 +179,8 @@ void main() {
       await settle();
       expect(configured, 1);
       expect(server.sent('call_offer'), hasLength(1));
+      // 可能只是答复得晚：系统里的那一通要收掉，不然音频一直等它激活
+      expect(logOf('结束'), hasLength(alert.system ? 1 : 0));
     });
   }
 
