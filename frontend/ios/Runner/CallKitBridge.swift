@@ -247,6 +247,7 @@ final class CallKitBridge: NSObject {
     )
     switch decision {
     case .ring(let push, let uuid):
+      NSLog("[CallKit] 收到来电推送，开始响铃")
       let call = RingingCall(
         push: push, uuid: uuid, expiresAt: Date().addingTimeInterval(TimeInterval(push.ttl)))
       // 上报完成之前就记下，紧跟着的第二条推送才知道已经有一通
@@ -338,6 +339,7 @@ final class CallKitBridge: NSObject {
   func attach(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "secure_chat/call_alert", binaryMessenger: messenger)
     self.channel = channel
+    NSLog("[CallKit] 引擎已就绪，来电通道已挂上")
     channel.setMethodCallHandler { [weak self] call, result in
       // self 为 nil 时也必须回复，否则 Dart 侧的 await 会永远挂住
       guard let self = self else {
