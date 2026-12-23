@@ -45,7 +45,7 @@
 	<key>SUAllowsAutomaticUpdates</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>
-	<true/>
+	<false/>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUFeedURL</key>
@@ -54,8 +54,6 @@
 	<string>DFkuBChDGQJkmz3sZcAh0BM/qK2TiAybhrcsR18a9WA=</string>
 	<key>SURequireSignedFeed</key>
 	<true/>
-	<key>SUScheduledCheckInterval</key>
-	<integer>21600</integer>
 	<key>SUSignedFeedFailureExpirationInterval</key>
 	<integer>0</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>

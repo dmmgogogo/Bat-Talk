@@ -84,7 +84,8 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   @MainActor @objc private func checkForUpdates(_ sender: Any?) {
-    SparkleUpdater.shared.checkForUpdates()
+    showMainWindow()
+    NativeBridge.shared?.sendMenuCommand("check_updates")
   }
 
   @MainActor @objc private func openSettings(_ sender: Any?) {

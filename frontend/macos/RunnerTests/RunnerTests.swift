@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import Security
+import Sparkle
 import UniformTypeIdentifiers
 import XCTest
 
@@ -432,5 +433,95 @@ final class WindowAndMenuTests: XCTestCase {
     XCTAssertEqual(AppDelegate.menuTitle("settings", languages: ["en-SG", "zh-Hans"]), "Settings…")
     XCTAssertEqual(AppDelegate.menuTitle("update", languages: ["ja-JP"]), "Check for Updates…")
     XCTAssertEqual(AppDelegate.menuTitle("update", languages: []), "Check for Updates…")
+  }
+}
+
+/// 应用内升级（方案 4.3）。只测自己的部分，不启动 Sparkle，不联网。
+@MainActor
+final class InAppUpdateTests: XCTestCase {
+  func testInfoPlistNeverChecksByItselfAndKeepsVerification() {
+    let info = Bundle.main.infoDictionary ?? [:]
+    XCTAssertEqual(info["SUEnableAutomaticChecks"] as? Bool, false)
+    XCTAssertEqual(info["SUAllowsAutomaticUpdates"] as? Bool, false)
+    XCTAssertEqual(info["SURequireSignedFeed"] as? Bool, true)
+    XCTAssertEqual(info["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
+    XCTAssertEqual(info["SUSignedFeedFailureExpirationInterval"] as? Int, 0)
+    XCTAssertNotNil(info["SUPublicEDKey"])
+  }
+
+  func testMissingFeedURLIsUnavailable() {
+    XCTAssertNil(SparkleUpdater.feedURL(nil))
+    XCTAssertNil(SparkleUpdater.feedURL([:]))
+    XCTAssertNil(SparkleUpdater.feedURL(["SUFeedURL": ""]))
+    XCTAssertEqual(SparkleUpdater.feedURL(["SUFeedURL": "https://a/b"]), "https://a/b")
+  }
+
+  func testOldChoicesAreCleared() throws {
+    let name = "InAppUpdateTests-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set(true, forKey: "SUEnableAutomaticChecks")
+    defaults.set(true, forKey: "SUAutomaticallyUpdate")
+    SparkleUpdater.clearOldChoices(defaults)
+    XCTAssertNil(defaults.persistentDomain(forName: name)?["SUEnableAutomaticChecks"])
+    XCTAssertNil(defaults.persistentDomain(forName: name)?["SUAutomaticallyUpdate"])
+  }
+
+  func testChoice() {
+    XCTAssertEqual(InAppUserDriver.choice(userInitiated: true, informationOnly: false), .install)
+    XCTAssertEqual(InAppUserDriver.choice(userInitiated: false, informationOnly: false), .dismiss)
+    XCTAssertEqual(InAppUserDriver.choice(userInitiated: true, informationOnly: true), .dismiss)
+  }
+
+  private func recorded() -> (InAppUserDriver, () -> [String]) {
+    let driver = InAppUserDriver()
+    var log: [String] = []
+    driver.report = { log.append("\($0.rawValue) \($1)") }
+    return (driver, { log })
+  }
+
+  func testPermissionIsAnsweredWithoutAsking() {
+    let (driver, log) = recorded()
+    var answer: SUUpdatePermissionResponse?
+    driver.show(SPUUpdatePermissionRequest(systemProfile: [])) { answer = $0 }
+    XCTAssertEqual(answer?.automaticUpdateChecks, false)
+    XCTAssertEqual(answer?.sendSystemProfile, false)
+    XCTAssertTrue(log().isEmpty)
+  }
+
+  func testProgressAndInstallOnlyAfterTap() {
+    let (driver, log) = recorded()
+    driver.begin()
+    driver.showDownloadInitiated {}
+    driver.showDownloadDidReceiveExpectedContentLength(200)
+    driver.showDownloadDidReceiveData(ofLength: 100)
+    driver.showDownloadDidReceiveData(ofLength: 300)
+    driver.showDownloadDidStartExtractingUpdate()
+    driver.cancel()
+    var choices: [SPUUserUpdateChoice] = []
+    driver.showReady { choices.append($0) }
+    XCTAssertTrue(choices.isEmpty, "用户点之前不安装")
+    driver.installNow()
+    driver.installNow()
+    XCTAssertEqual(choices, [.install], "只回答一次")
+    XCTAssertEqual(
+      log(),
+      ["checking 0", "downloading 0", "downloading 50", "downloading 100", "extracting 0", "ready 0"])
+  }
+
+  func testCancelIsRememberedAndFailureIsKept() {
+    let (driver, log) = recorded()
+    var cancelled = 0
+    driver.begin()
+    driver.cancel()
+    driver.showUserInitiatedUpdateCheck { cancelled += 1 }
+    XCTAssertEqual(cancelled, 1)
+    driver.dismissUpdateInstallation()
+    driver.begin()
+    var acknowledged = false
+    driver.showUpdaterError(CocoaError(.fileReadCorruptFile)) { acknowledged = true }
+    driver.dismissUpdateInstallation()
+    XCTAssertTrue(acknowledged)
+    XCTAssertEqual(log(), ["checking 0", "idle 0", "checking 0", "failed 0"], "收尾不盖掉失败")
   }
 }

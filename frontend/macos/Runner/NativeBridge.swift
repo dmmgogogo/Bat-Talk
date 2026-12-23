@@ -189,16 +189,20 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
       }
       NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       result(nil)
-    case "checkForUpdates":
-      SparkleUpdater.shared.checkForUpdates()
-      // Sparkle 没接入（U3 才写入 SUFeedURL）时什么也不会打开，回 false 让 Dart 改开下载页
-      result(Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil)
+    case "startUpdate":
+      result(SparkleUpdater.shared.startUpdate())
+    case "installUpdate":
+      SparkleUpdater.shared.driver.installNow()
+      result(nil)
+    case "cancelUpdate":
+      SparkleUpdater.shared.driver.cancel()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  /// 应用菜单的命令 `settings`、通话中请求退出的 `quit_requested`、
+  /// 应用菜单的命令 `settings` 和 `check_updates`、通话中请求退出的 `quit_requested`、
   /// 关窗口、最小化或 ⌘H 之后的 `window_hidden`。
   func sendMenuCommand(_ name: String) {
     channel?.invokeMethod("onMenuCommand", arguments: name)
