@@ -797,6 +797,45 @@ class AppText {
         'The verification data returned by the server is abnormal',
     // 来电（7.4）
     'md_call_answered_elsewhere': 'Answered on another device',
+    // 后台和锁屏来电；call_alert_check_、call_alert_guide_、call_alert_test 用在来电提醒检查页
+    'call_connecting_to': 'Connecting to {name}…',
+    'call_answer_failed': "Couldn't connect the call",
+    'call_alert_missed_body': 'You have a missed call',
+    'call_alert_no_google':
+        "This phone doesn't have Google services, so messages and calls can't alert you while Bat Talk is in the background or closed. Keep Bat Talk open when you're expecting a call.",
+    'call_alert_check_title': 'Incoming call check',
+    'call_alert_check_intro':
+        'Check these settings so calls ring when the screen is locked or Bat Talk is in the background.',
+    'call_alert_check_notification': 'Notifications',
+    'call_alert_check_channel': 'Incoming call ringtone',
+    'call_alert_check_full_screen': 'Full-screen incoming calls',
+    'call_alert_check_battery': 'Unrestricted battery use',
+    'call_alert_check_ok': 'On',
+    'call_alert_check_off': 'Off',
+    'call_alert_check_silent': 'Muted',
+    'call_alert_check_unknown': 'Check manually',
+    'call_alert_check_fix': 'Turn on',
+    'call_alert_check_manual_title': 'Check these yourself',
+    'call_alert_check_manual_intro':
+        "Bat Talk can't read these settings. Names may differ between system versions.",
+    'call_alert_guide_coloros':
+        'ColorOS: in the app settings, allow auto launch, background activity, lock screen notifications and floating windows.',
+    'call_alert_guide_miui':
+        'HyperOS or MIUI: in the app settings, turn on Autostart, set battery saver to No restrictions, and allow showing on the lock screen and opening windows in the background.',
+    'call_alert_guide_harmony':
+        'HarmonyOS or EMUI: in App launch, switch Bat Talk to manual and allow auto-launch, secondary launch and running in the background.',
+    'call_alert_guide_originos':
+        'OriginOS: in the app settings, allow autostart, high background power use, showing on the lock screen and opening windows in the background.',
+    'call_alert_guide_magicos':
+        'MagicOS: in App launch, switch Bat Talk to manual and allow auto-launch, secondary launch and running in the background.',
+    'call_alert_guide_other':
+        'In the app settings, allow notifications, lock screen display and background activity.',
+    'call_alert_open_settings': 'Open app settings',
+    'call_alert_test': 'Test an incoming call',
+    'call_alert_test_hint':
+        'A test call arrives in 5 seconds. Lock the screen now and wait for it to ring.',
+    'call_alert_test_failed':
+        "Couldn't start the test call. Please try again.",
     // 桌面版外壳：右栏还没打开会话时居中显示（1.5）
     'desktop_empty_detail': 'Select a chat to start messaging',
     // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
@@ -1594,6 +1633,41 @@ class AppText {
     'md_record_server_invalid': 'サーバーから返された検証データに異常があります',
     // 来电（7.4）
     'md_call_answered_elsewhere': '別の端末で応答しました',
+    // 后台和锁屏来电；call_alert_check_、call_alert_guide_、call_alert_test 用在来电提醒检查页
+    'call_connecting_to': '{name}さんに接続しています…',
+    'call_answer_failed': '通話に接続できませんでした',
+    'call_alert_missed_body': '不在着信があります',
+    'call_alert_no_google':
+        'この端末では Google サービスを利用できないため、Bat Talk がバックグラウンドにあるときや終了しているときは、メッセージや着信をお知らせできません。着信を待つときは Bat Talk を開いたままにしてください。',
+    'call_alert_check_title': '着信通知の確認',
+    'call_alert_check_intro': '画面ロック中やバックグラウンドでも着信音が鳴るように、次の設定を確認してください。',
+    'call_alert_check_notification': '通知',
+    'call_alert_check_channel': '着信音',
+    'call_alert_check_full_screen': '着信の全画面表示',
+    'call_alert_check_battery': 'バッテリー使用の制限なし',
+    'call_alert_check_ok': 'オン',
+    'call_alert_check_off': 'オフ',
+    'call_alert_check_silent': '消音',
+    'call_alert_check_unknown': '手動で確認',
+    'call_alert_check_fix': 'オンにする',
+    'call_alert_check_manual_title': '手動で確認する項目',
+    'call_alert_check_manual_intro':
+        '次の設定は Bat Talk では確認できません。名称はシステムのバージョンによって異なる場合があります。',
+    'call_alert_guide_coloros':
+        'ColorOS：アプリの設定で、自動起動、バックグラウンドでの動作、ロック画面の通知、フローティングウィンドウを許可してください。',
+    'call_alert_guide_miui':
+        'HyperOS / MIUI：アプリの設定で自動起動をオンにし、バッテリーセーバーを「制限なし」にして、ロック画面での表示とバックグラウンドでのポップアップ表示を許可してください。',
+    'call_alert_guide_harmony':
+        'HarmonyOS / EMUI：「アプリ起動」で Bat Talk を手動管理に切り替え、自動起動、他のアプリによる起動、バックグラウンドでの実行を許可してください。',
+    'call_alert_guide_originos':
+        'OriginOS：アプリの設定で、自動起動、バックグラウンドでの高い電力消費、ロック画面での表示、バックグラウンドでのポップアップ表示を許可してください。',
+    'call_alert_guide_magicos':
+        'MagicOS：「アプリ起動」で Bat Talk を手動管理に切り替え、自動起動、他のアプリによる起動、バックグラウンドでの実行を許可してください。',
+    'call_alert_guide_other': 'アプリの設定で、通知、ロック画面での表示、バックグラウンドでの動作を許可してください。',
+    'call_alert_open_settings': 'アプリの設定を開く',
+    'call_alert_test': '着信をテスト',
+    'call_alert_test_hint': '5 秒後にテスト着信が届きます。今すぐ画面をロックして、着信音が鳴るのを待ってください。',
+    'call_alert_test_failed': 'テスト着信を開始できませんでした。もう一度お試しください。',
     // 桌面版外壳：右栏还没打开会话时居中显示（1.5）
     'desktop_empty_detail': 'チャットを選んで会話を始めましょう',
     // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
@@ -2389,6 +2463,38 @@ class AppText {
     'md_record_server_invalid': '服务器返回的验证数据异常',
     // 来电（7.4）
     'md_call_answered_elsewhere': '已在其他设备接听',
+    // 后台和锁屏来电；call_alert_check_、call_alert_guide_、call_alert_test 用在来电提醒检查页
+    'call_connecting_to': '正在接通 {name}…',
+    'call_answer_failed': '未能接通',
+    'call_alert_missed_body': '你有一通未接来电',
+    'call_alert_no_google':
+        '这台手机没有 Google 服务，Bat Talk 在后台或关闭时，收不到消息和来电提醒。等电话时请让 Bat Talk 保持打开。',
+    'call_alert_check_title': '来电提醒检查',
+    'call_alert_check_intro': '检查下面的设置，让锁屏或应用在后台时也能响铃。',
+    'call_alert_check_notification': '通知',
+    'call_alert_check_channel': '来电铃声',
+    'call_alert_check_full_screen': '全屏显示来电',
+    'call_alert_check_battery': '电池用量不受限制',
+    'call_alert_check_ok': '已开启',
+    'call_alert_check_off': '未开启',
+    'call_alert_check_silent': '已静音',
+    'call_alert_check_unknown': '需要手动检查',
+    'call_alert_check_fix': '去开启',
+    'call_alert_check_manual_title': '需要手动检查的设置',
+    'call_alert_check_manual_intro': '这几项应用读不到，请自己确认。不同系统版本的名称可能不一样。',
+    'call_alert_guide_coloros': 'ColorOS：在应用设置里允许自启动、后台运行、锁屏通知和悬浮窗。',
+    'call_alert_guide_miui':
+        'HyperOS 或 MIUI：在应用设置里打开自启动，省电策略选「无限制」，并允许锁屏显示和后台弹出界面。',
+    'call_alert_guide_harmony':
+        'HarmonyOS 或 EMUI：在「应用启动管理」里把 Bat Talk 改为手动管理，允许自启动、关联启动和后台活动。',
+    'call_alert_guide_originos': 'OriginOS：在应用设置里允许自启动、后台高耗电、锁屏显示和后台弹出界面。',
+    'call_alert_guide_magicos':
+        'MagicOS：在「应用启动管理」里把 Bat Talk 改为手动管理，允许自启动、关联启动和后台活动。',
+    'call_alert_guide_other': '在应用设置里允许通知、锁屏显示和后台运行。',
+    'call_alert_open_settings': '打开应用设置',
+    'call_alert_test': '测试来电',
+    'call_alert_test_hint': '5 秒后会有一通测试来电。现在锁屏，等它响铃。',
+    'call_alert_test_failed': '没能发起测试来电，请重试',
     // 桌面版外壳：右栏还没打开会话时居中显示（1.5）
     'desktop_empty_detail': '选择一个会话开始聊天',
     // 桌面版拖放、粘贴发送：拖入时的提示、发送前的确认框（1.7）。单个超限用 desktop_send_too_large 标红
