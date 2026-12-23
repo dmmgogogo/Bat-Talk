@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,28 +39,30 @@ import '../../../services/report_service.dart';
 import '../../desktop/adaptive_sheet.dart';
 import '../../desktop/chat_drop_region.dart';
 import '../../desktop/desktop_nav.dart';
-import '../../desktop/desktop_side_padding.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../i18n/group_notice.dart';
+import '../../route_stack.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_chat_metrics.dart';
 import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/message_id_ledger.dart';
 import '../chat/widgets/encrypted_image.dart';
+import '../chat/widgets/chat_bubble.dart';
 import '../chat/widgets/chat_composer.dart';
+import '../chat/widgets/chat_header.dart';
 import '../chat/widgets/composer_sending.dart';
 import '../chat/widgets/expression_panel.dart';
 import '../chat/widgets/chat_date_separator.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/widgets/voice_recorder_button.dart';
 import '../chat/widgets/voice_message_bubble.dart';
+import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/settings/settings_form.dart';
-import '../../widgets/settings/settings_list.dart';
-import '../../widgets/settings/settings_people.dart';
 import '../security/contact_security_screen.dart';
+import 'group_info_screen.dart';
 import 'invite_friends_screen.dart';
 import 'pending_members_screen.dart';
 
@@ -121,6 +124,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   bool _showEmojiPicker = false;
   bool _isDownloading = false;
   bool _isDissolving = false;
+
+  /// 本机有没有群密钥，资料页的「待确认成员」跟着它显示。
+  final _hasGroupKey = ValueNotifier(false);
   bool _isRecording = false;
   bool _isLoadingGroupKeys = true;
   _GroupKeyIssue? _groupKeyIssue;
@@ -255,6 +261,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       issue = _GroupKeyIssue.unavailable;
     } finally {
       // 无论成功失败都结束加载状态，避免永久 loading
+      if (mounted) _hasGroupKey.value = _groupKey != null;
       _changedDistributorId = changedDistributorId;
       _groupKeyOffer = offer;
       _openGeneration++;
@@ -425,6 +432,16 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         if (gid != null) {
           final groupId = gid is int ? gid : int.tryParse(gid.toString()) ?? 0;
           if (groupId == widget.groupId) {
+            // 服务器也会通知被移除的本人
+            final me = _cryptoService.currentUserId;
+            if (me != null &&
+                wsMsg.metadata?['reason'] == 'kicked' &&
+                '${wsMsg.metadata?['removed_user_id']}' == '$me') {
+              if (!mounted) return;
+              showSnackBar(context, _text.t('group_kicked_notice'));
+              _closePage();
+              return;
+            }
             ref.invalidate(groupMembersProvider(widget.groupId));
             ref.invalidate(groupDetailProvider(widget.groupId));
             _recheckWaitingMembers();
@@ -553,6 +570,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     _wsSubscription?.cancel();
     _contactKeySubscription?.cancel();
     _keyConflictSubscription?.cancel();
+    _hasGroupKey.dispose();
     _draft.dispose();
     _messageController.dispose();
     _scrollController.dispose();
@@ -560,11 +578,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     super.dispose();
   }
 
-  /// 关掉本页。桌面上先收起盖在上面的成员页等，否则关掉的是它们。
-  void _closePage() {
-    if (DesktopLayout.enabled) _popToThisPage();
-    Navigator.pop(context);
-  }
+  /// 关掉本页，连同盖在上面的资料页、成员页；手机上正盖着的通话页不能动。
+  void _closePage() => closeChatPage(context, covered: _reads.covered);
 
   void _popToThisPage() {
     final route = ModalRoute.of(context);
@@ -1144,40 +1159,15 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   /// 不显示内容、只显示一句说明的气泡。
-  Widget _buildPlaceholderBubble(String text, ThemeData theme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Text(text,
-          style: theme.textTheme.bodyMedium
-              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-    );
-  }
-
-  String _formatTime(DateTime dateTime, AppLanguage language, AppText text) {
-    final now = DateTime.now();
-    final diff = now.difference(dateTime);
-    final timeStr = DateFormat('HH:mm').format(dateTime);
-    final locale = switch (language) {
-      AppLanguage.zh => 'zh_CN',
-      AppLanguage.ja => 'ja_JP',
-      AppLanguage.en => 'en_US',
-    };
-
-    if (diff.inDays == 0) {
-      return timeStr;
-    } else if (diff.inDays == 1) {
-      return '${text.t('yesterday')} $timeStr';
-    } else if (diff.inDays < 7) {
-      final weekday = DateFormat('EEEE', locale).format(dateTime);
-      return '$weekday $timeStr';
-    } else {
-      return DateFormat('MM-dd HH:mm').format(dateTime);
-    }
-  }
+  Widget _buildPlaceholderBubble(
+          String text, GroupMessage message, bool isMe, BubbleRun run) =>
+      ChatTextBubble(
+        text: text,
+        isMine: isMe,
+        run: run,
+        muted: true,
+        time: _buildTime(message, isMe, count: true),
+      );
 
   String _formatFileSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
@@ -1260,8 +1250,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final messagesAsync = ref.watch(groupMessagesProvider(widget.groupId));
     final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
     final memberAvatarMap = <int, String?>{};
+    final roles = <int, GroupRole>{};
     // 出错时 .value 会抛异常
     for (final m in membersAsync.valueOrNull ?? const <GroupMember>[]) {
+      roles[m.userId] = m.role;
       memberAvatarMap[m.userId] = (m.avatar != null && m.avatar!.isNotEmpty)
           ? AppConfig.resolveFileUrl(m.avatar!)
           : null;
@@ -1271,8 +1263,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final text = AppText(language);
 
     // 参照 Telegram（iOS 26）：不铺整条顶栏，圆形返回键、群名胶囊、群头像都以玻璃底浮在消息上；
-    // 点群名看群信息，点群头像出群菜单。消息可以滚到顶栏下面，所以列表顶部要留出顶栏高度。
-    const headerRowHeight = 52.0;
+    // 点群名或群头像进群资料页。消息可以滚到顶栏下面，所以列表顶部要留出顶栏高度。
+    final headerRowHeight = DesktopLayout.enabled ? 52.0 : ChatHeader.height;
     const noticeRowHeight = 32.0;
     // 只提示群主和管理员；其他成员从群菜单的「待确认成员」进
     final showWaiting = _waitingMembers.isNotEmpty && _canEditGroup(ref);
@@ -1282,6 +1274,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final backButton = ComposerCircleButton(
       icon: Icons.arrow_back_ios_new_rounded,
       iconColor: theme.colorScheme.onSurface,
+      size: ChatComposerStyle.headerSize,
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
       onPressed: () => Navigator.pop(context),
     );
@@ -1293,92 +1286,38 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             DesktopNav.showBackButton(context) ? backButton : null,
           )
         : Padding(
-            padding:
-                EdgeInsets.fromLTRB(10, MediaQuery.paddingOf(context).top + 4, 10, 4),
-            child: Row(
-              children: [
-                backButton,
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Center(
-                    child: GestureDetector(
-                      onTap: groupAsync.hasValue
-                          ? () => _showGroupInfoDialog(context)
-                          : null,
-                      child: GlassSurface(
-                        radius: ChatComposerStyle.buttonSize / 2,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minWidth: 150,
-                            minHeight: ChatComposerStyle.buttonSize,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 22),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  groupAsync.when(
-                                    skipError: true,
-                                    data: (group) => group.groupName,
-                                    loading: () => text.t('loading'),
-                                    error: (_, __) => text.t('tab_groups'),
-                                  ),
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: theme.colorScheme.onSurface,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                if (groupAsync.valueOrNull != null)
-                                  Text(
-                                    text.t('groups_people_count').replaceAll(
-                                        '{count}',
-                                        groupAsync.value!.memberCount.toString()),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+            child: ChatHeader(
+              target: DetailTarget.group(widget.groupId),
+              title: groupAsync.when(
+                skipError: true,
+                data: (group) => group.groupName,
+                loading: () => text.t('loading'),
+                error: (_, __) => text.t('tab_groups'),
+              ),
+              subtitle: groupAsync.valueOrNull == null
+                  ? null
+                  : text.t('groups_people_count').replaceAll(
+                      '{count}', '${groupAsync.value!.memberCount}'),
+              avatar: switch (groupAsync.valueOrNull) {
+                null => SkinAvatar(
+                    seed: 'group-${widget.groupId}-',
+                    label: '#',
+                    size: TgChat.headerAvatar,
+                    fontSize: 17,
                   ),
-                ),
-                const SizedBox(width: 10),
-                GestureDetector(
-                  onTap: () => _showGroupMenu(context),
-                  behavior: HitTestBehavior.opaque,
-                  child: Builder(builder: (context) {
-                    final group = groupAsync.valueOrNull;
-                    if (group == null) {
-                      return const SizedBox(width: ChatComposerStyle.buttonSize);
-                    }
-                    // 与群组列表同一 seed，颜色一致
-                    return DecoratedBox(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: ChatComposerStyle.shadow(theme),
-                      ),
-                      child: SkinAvatar(
-                        seed: 'group-${group.id}-${group.groupName}',
-                        label: group.groupName.isNotEmpty
-                            ? group.groupName[0].toUpperCase()
-                            : '#',
-                        size: ChatComposerStyle.buttonSize,
-                        fontSize: 17,
-                        avatarUrl: group.avatar,
-                      ),
-                    );
-                  }),
-                ),
-              ],
+                // 与群组列表同一 seed，颜色一致
+                final group => SkinAvatar(
+                    seed: 'group-${group.id}-${group.groupName}',
+                    label: group.groupName.isNotEmpty
+                        ? group.groupName[0].toUpperCase()
+                        : '#',
+                    size: TgChat.headerAvatar,
+                    fontSize: 17,
+                    avatarUrl: group.avatar,
+                  ),
+              },
+              onInfo: _openGroupInfo,
             ),
           );
 
@@ -1392,7 +1331,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         child: ChatDropRegion(
           recipient: _recipientName,
           onFiles: sendLocalFiles,
-          child: AppSkin.background(
+          child: ChatWallpaper(
             child: Column(
               children: [
                 Expanded(
@@ -1425,7 +1364,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                     : ScrollViewKeyboardDismissBehavior.onDrag,
                                 reverse: true,
                                 padding:
-                                    EdgeInsets.fromLTRB(16, topInset + 8, 16, 16) +
+                                    EdgeInsets.only(top: topInset + 8) +
                                         _sideInset,
                                 itemCount: messages.length,
                                 itemBuilder: (context, index) {
@@ -1439,8 +1378,11 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                   final bubble = _buildMessageBubble(
                                     message,
                                     memberAvatarMap,
-                                    isRunStart: !_isSameRun(message, older),
-                                    isRunEnd: !_isSameRun(message, newer),
+                                    roles[message.fromUserId],
+                                    (
+                                      first: !_isSameRun(message, older),
+                                      last: !_isSameRun(message, newer),
+                                    ),
                                   );
                                   // 跨天时在这条上方插日期条
                                   if (older != null &&
@@ -1461,8 +1403,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                 },
                               );
                             },
-                            loading: () =>
-                                const Center(child: CircularProgressIndicator()),
+                            loading: () => Center(
+                                child: CircularProgressIndicator(
+                                    color: theme.colorScheme.onSurface)),
                             error: (error, stack) => Center(
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -1542,7 +1485,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       avatar: SkinAvatar(
         seed: 'group-${widget.groupId}-$name',
         label: group != null && name.isNotEmpty ? name[0].toUpperCase() : '#',
-        size: ChatComposerStyle.buttonSize,
+        size: ChatComposerStyle.headerSize,
         fontSize: 17,
         avatarUrl: group?.avatar,
       ),
@@ -1552,12 +1495,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           : text
               .t('groups_people_count')
               .replaceAll('{count}', '${group.memberCount}'),
-      onTap: group == null ? null : () => _showGroupInfoDialog(context),
+      onTap: _openGroupInfo,
       actions: [
         Builder(
           builder: (button) => ComposerCircleButton(
             icon: Icons.more_horiz_rounded,
             iconColor: theme.colorScheme.onSurface,
+            size: ChatComposerStyle.headerSize,
             tooltip: MaterialLocalizations.of(context).showMenuTooltip,
             onPressed: () {
               final box = button.findRenderObject()! as RenderBox;
@@ -1584,9 +1528,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     required VoidCallback onTap,
     bool highlight = false,
   }) {
-    final color = highlight
-        ? theme.colorScheme.primary
-        : theme.colorScheme.onSurfaceVariant;
+    final colors = TgChatColors.forTheme(theme);
+    final color = highlight ? colors.glassAccent : colors.glassSecondary;
     return Container(
       height: height,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -1643,51 +1586,62 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final shown = issue == _GroupKeyIssue.waiting && _isGroupOwner(ref)
         ? _GroupKeyIssue.unavailable
         : issue;
+    final colors = TgChatColors.forTheme(theme);
     final color = shown == _GroupKeyIssue.waiting
-        ? theme.colorScheme.onSurfaceVariant
-        : theme.colorScheme.error;
+        ? colors.glassSecondary
+        : colors.glassError;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: InkWell(
-        onTap: switch (shown) {
-          // 解不开别人发给我的包裹时重试无用，不给点
-          _GroupKeyIssue.wrongIdentity => null,
-          _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
-          _GroupKeyIssue.distributorUntrusted => _askTrustDistributor,
-          _GroupKeyIssue.reused => _resolveKeyConflict,
-          _ => _loadGroupKey,
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-                shown == _GroupKeyIssue.waiting
-                    ? Icons.hourglass_empty
-                    : Icons.lock_outline,
-                size: 16,
-                color: color),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                text.t(switch (shown) {
-                  _GroupKeyIssue.unavailable => 'group_key_unavailable',
-                  _GroupKeyIssue.waiting => 'group_key_waiting',
-                  _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
-                  _GroupKeyIssue.distributorChanged =>
-                    'group_key_distributor_changed',
-                  _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
-                  _GroupKeyIssue.reused => 'group_key_reused_banner',
-                }).replaceAll('{name}',
-                    _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
-                style: TextStyle(color: color, fontSize: 13),
+      child: GlassSurface(
+        radius: 16,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: switch (shown) {
+              // 解不开别人发给我的包裹时重试无用，不给点
+              _GroupKeyIssue.wrongIdentity => null,
+              _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
+              _GroupKeyIssue.distributorUntrusted => _askTrustDistributor,
+              _GroupKeyIssue.reused => _resolveKeyConflict,
+              _ => _loadGroupKey,
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                      shown == _GroupKeyIssue.waiting
+                          ? Icons.hourglass_empty
+                          : Icons.lock_outline,
+                      size: 16,
+                      color: color),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      text.t(switch (shown) {
+                        _GroupKeyIssue.unavailable => 'group_key_unavailable',
+                        _GroupKeyIssue.waiting => 'group_key_waiting',
+                        _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
+                        _GroupKeyIssue.distributorChanged =>
+                          'group_key_distributor_changed',
+                        _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
+                        _GroupKeyIssue.reused => 'group_key_reused_banner',
+                      }).replaceAll('{name}',
+                          _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
+                      style: TextStyle(color: color, fontSize: 13),
+                    ),
+                  ),
+                  if (shown == _GroupKeyIssue.wrongIdentity && !_isGroupOwner(ref))
+                    TextButton(
+                      onPressed: _isRerequestingKey ? null : _rerequestGroupKey,
+                      child: Text(text.t('group_key_rerequest')),
+                    ),
+                ],
               ),
             ),
-            if (shown == _GroupKeyIssue.wrongIdentity && !_isGroupOwner(ref))
-              TextButton(
-                onPressed: _isRerequestingKey ? null : _rerequestGroupKey,
-                child: Text(text.t('group_key_rerequest')),
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -1831,7 +1785,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8) + _sideInset,
+      padding: ChatComposerStyle.padding + _sideInset,
       child: SafeArea(
         top: false,
         // 表情面板打开时，底部安全区由面板自己留
@@ -1856,9 +1810,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 // 附件（最左侧）
                 ComposerCircleButton(
                   icon: Icons.attach_file_rounded,
+                  angle: math.pi / 4,
                   onPressed: _isUploading ? null : _showAttachmentMenu,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: TgChat.inputGap),
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1872,7 +1827,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     onFiles: sendLocalFiles,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: TgChat.inputGap),
                 // 语音（最右侧），有文字时换成发送
                 _buildSendOrVoiceButton(),
               ],
@@ -1921,158 +1876,127 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
   Widget _buildMessageBubble(
     GroupMessage message,
-    Map<int, String?> memberAvatarMap, {
-    required bool isRunStart,
-    required bool isRunEnd,
-  }) {
+    Map<int, String?> memberAvatarMap,
+    GroupRole? role,
+    BubbleRun run,
+  ) {
     final theme = Theme.of(context);
     final text = _text;
-    final language = ref.read(appLanguageProvider);
 
     // 系统通知：居中显示一行提示文字
     if (message.isSystemNotice) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.fromLTRB(
+            24, TgChat.dateGap - TgChat.bubbleGap, 24, TgChat.dateGap),
         child: Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest
-                  .withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              formatGroupNotice(message.systemNotice!, language),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
+          child: ChatServicePill(formatGroupNotice(
+              message.systemNotice!, ref.read(appLanguageProvider))),
         ),
       );
     }
 
-    final currentUserId = AuthService().getCurrentUserId();
-    final isMe = message.fromUserId == currentUserId;
+    final isMe = message.fromUserId == AuthService().getCurrentUserId();
     final senderName = message.senderName;
-    final avatarLetter =
-        senderName.isNotEmpty ? senderName[0].toUpperCase() : 'U';
-    final senderAvatarUrl = memberAvatarMap[message.fromUserId];
     final isInlineText = !message.isRecalled &&
         _contentOf(message)?.unencrypted != true &&
         message.messageType != AppConfig.messageTypeImage &&
         message.messageType != AppConfig.messageTypeFile &&
         message.messageType != AppConfig.messageTypeAudio &&
         message.messageType != AppConfig.messageTypeSticker;
+    final sender = isMe || !run.first
+        ? null
+        : ChatBubbleSender(
+            name: senderName,
+            // 取头像渐变的深色端再压暗一档，白底气泡上更易读
+            color: Color.lerp(
+                AppSkin.avatarGradientFromSeed(_senderSeed(message))[1],
+                Colors.black,
+                theme.brightness == Brightness.dark ? 0 : 0.15)!,
+            tag: role == GroupRole.owner || role == GroupRole.admin
+                ? RoleTag(
+                    label: role!.displayName,
+                    owner: role == GroupRole.owner,
+                    height: 17,
+                  )
+                : null,
+          );
+    // 只显示别人的头像，在一串的最后一条旁边，其余留同宽空白对齐
+    const avatarGap = TgChat.groupBubbleLeft -
+        TgChat.groupAvatarLeft -
+        TgChat.groupAvatar;
 
     return Padding(
-      padding: EdgeInsets.only(bottom: isRunEnd ? 12 : 4),
+      padding: EdgeInsets.fromLTRB(
+          isMe ? TgChat.bubbleSide : TgChat.groupAvatarLeft,
+          0,
+          TgChat.bubbleSide,
+          run.last ? TgChat.bubbleGap : TgChat.bubbleJoinedGap),
       child: Row(
         mainAxisAlignment:
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // 只显示别人的头像；自己的不显示。组内非最后一条留同宽空白保持对齐。
           if (!isMe) ...[
-            if (isRunEnd)
+            if (run.last)
               SkinAvatar(
                 seed: _senderSeed(message),
-                label: avatarLetter,
-                size: 32,
-                avatarUrl: senderAvatarUrl,
+                label:
+                    senderName.isNotEmpty ? senderName[0].toUpperCase() : 'U',
+                size: TgChat.groupAvatar,
+                avatarUrl: memberAvatarMap[message.fromUserId],
               )
             else
-              const SizedBox(width: 32),
-            const SizedBox(width: 8),
+              const SizedBox(width: TgChat.groupAvatar),
+            const SizedBox(width: avatarGap),
           ],
           Flexible(
-            child: Column(
-              crossAxisAlignment:
-                  isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-              children: [
-                if (!isMe && isRunStart && !isInlineText)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      senderName,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w500,
-                      ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxWidth: ChatComposerStyle.bubbleMaxWidth(context,
+                      besideAvatar: !isMe)),
+              child: Column(
+                crossAxisAlignment:
+                    isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                children: [
+                  // 文字消息的名字在气泡里，其他类型的在气泡上面
+                  if (sender != null && !isInlineText)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                          TgChat.bubblePaddingX, 0, 0, 2),
+                      child: IntrinsicWidth(child: sender),
                     ),
-                  ),
-                // 文字消息参照 Telegram：昵称在气泡内顶部、时间和勾在气泡内右下角
-                if (isInlineText)
-                  ConstrainedBox(
-                    constraints: DesktopLayout.enabled
-                        ? BoxConstraints(
-                            maxWidth: ChatComposerStyle.bubbleMaxWidth(context))
-                        : const BoxConstraints(),
-                    child: _buildTextBubble(
-                      message,
-                      isMe,
-                      theme,
-                      senderName: (!isMe && isRunStart) ? senderName : null,
-                      meta: _buildInlineMeta(message, isMe, theme),
+                  if (isInlineText)
+                    _buildTextBubble(message, isMe, run, sender: sender)
+                  else
+                    _withDesktopMenu(message, isMe,
+                        _buildBubbleContent(message, isMe, run, theme)),
+                  for (final note in _notesOf(message))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: ChatServicePill.note(text.t(note)),
                     ),
-                  )
-                else
-                  _withDesktopMenu(
-                      message, isMe, _buildBubbleContent(message, isMe, theme)),
-                for (final note in _notesOf(message))
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
-                    child: Text(
-                      text.t(note),
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: theme.colorScheme.onSurfaceVariant),
-                    ),
-                  ),
-                if (!isInlineText) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _formatTime(message.sentAt, language, text),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontSize: 11),
-                      ),
-                      if (isMe) ...[
-                        const SizedBox(width: 4),
-                        Icon(
-                          (message.readCount != null && message.readCount! > 0)
-                              ? Icons.done_all
-                              : Icons.done,
-                          size: 14,
-                          color: (message.readCount != null &&
-                                  message.readCount! > 0)
-                              ? theme.colorScheme.secondary
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ],
-                      if (message.readCount != null &&
-                          message.readCount! > 0) ...[
-                        const SizedBox(width: 4),
-                        Text(
-                            text
-                                .t('group_read_count')
-                                .replaceAll('{count}', '${message.readCount}'),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.secondary,
-                                fontSize: 11)),
-                      ],
-                    ],
-                  ),
                 ],
-              ],
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  /// 时间和勾（单勾 = 已发送，双勾 = 有人已读）。[count] 为 true 时前面写有几人已读。
+  Widget _buildTime(GroupMessage message, bool isMe,
+      {bool overlay = false, bool count = false}) {
+    final read = message.readCount ?? 0;
+    return ChatBubbleTime(
+      time: DateFormat('HH:mm').format(message.sentAt),
+      color: overlay
+          ? Colors.white
+          : chatBubbleColors(context, isMine: isMe).meta,
+      read: isMe ? read > 0 : null,
+      note: count && read > 0
+          ? _text.t('group_read_count').replaceAll('{count}', '$read')
+          : null,
     );
   }
 
@@ -2154,68 +2078,67 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   /// 构建气泡内容（根据消息类型分发）
-  Widget _buildBubbleContent(GroupMessage message, bool isMe, ThemeData theme) {
+  Widget _buildBubbleContent(
+      GroupMessage message, bool isMe, BubbleRun run, ThemeData theme) {
     if (message.isRecalled) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color:
-              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Text(_text.t('group_message_recalled'),
-            style: theme.textTheme.bodyMedium?.copyWith(
-                fontStyle: FontStyle.italic,
-                color: theme.colorScheme.onSurfaceVariant)),
-      );
+      return _buildPlaceholderBubble(
+          _text.t('group_message_recalled'), message, isMe, run);
     }
 
     // 不是加密格式：任何人（包括服务器）都能写，内容一概不显示
     if (_contentOf(message)?.unencrypted == true) {
-      return _buildPlaceholderBubble(_text.t('msg_unencrypted'), theme);
+      return _buildPlaceholderBubble(
+          _text.t('msg_unencrypted'), message, isMe, run);
     }
 
     switch (message.messageType) {
       case AppConfig.messageTypeImage:
-        return _buildImageBubble(message, isMe, theme);
+        return _buildImageBubble(message, isMe, run, theme);
       case AppConfig.messageTypeFile:
-        return _buildFileBubble(message, isMe, theme);
+        return _buildFileBubble(message, isMe, run, theme);
       case AppConfig.messageTypeAudio:
-        return _buildVoiceBubble(message, isMe, theme);
+        return _buildVoiceBubble(message, isMe, run);
       case AppConfig.messageTypeSticker:
-        return _buildStickerBubble(message, theme);
+        return _buildStickerBubble(message, isMe, run);
       default:
-        return _buildTextBubble(message, isMe, theme);
+        return _buildTextBubble(message, isMe, run);
     }
   }
 
-  /// 贴纸：不带气泡的大图（昵称在上、时间在下，和图片一样）。
+  /// 贴纸：不带气泡的大图，时间在右下角的半透明胶囊里（和图片一样）。
   /// 本机没有群密钥解不开时显示「[加密消息]」（和文字消息一致）；
   /// 解开了但不认识（比如新版本才有的组）时显示「[贴纸]」占位。
-  Widget _buildStickerBubble(GroupMessage message, ThemeData theme) {
+  Widget _buildStickerBubble(GroupMessage message, bool isMe, BubbleRun run) {
     final content = _contentOf(message);
-    if (content == null) return _buildLoadingBubble(theme);
+    if (content == null) return _buildLoadingBubble(isMe, run);
     final sticker = StickerCodec.decode(content.text);
     if (sticker == null) {
       return _buildPlaceholderBubble(
           _text.t(content.text == null
               ? 'preview_encrypted_message'
               : 'preview_sticker'),
-          theme);
+          message,
+          isMe,
+          run);
     }
-    return StickerImage(sticker: sticker, size: 140);
+    return Stack(children: [
+      StickerImage(sticker: sticker, size: 140),
+      ChatBubbleTimeOverlay(
+          child: _buildTime(message, isMe, overlay: true, count: true)),
+    ]);
   }
 
   /// 语音消息气泡
-  Widget _buildVoiceBubble(GroupMessage message, bool isMe, ThemeData theme) {
+  Widget _buildVoiceBubble(GroupMessage message, bool isMe, BubbleRun run) {
     final content = _contentOf(message);
-    if (content == null) return _buildLoadingBubble(theme);
+    if (content == null) return _buildLoadingBubble(isMe, run);
     final payload = AttachmentPayload.parse(content.text);
-    if (payload == null) return _buildTextBubble(message, isMe, theme);
+    if (payload == null) return _buildTextBubble(message, isMe, run);
     if (!payload.isTrusted) {
-      return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
+      return _buildPlaceholderBubble(
+          _text.t('attachment_untrusted'), message, isMe, run);
     }
-
+    final colors = chatBubbleColors(context, isMine: isMe);
     return ChatComposerStyle.clickable(VoiceMessageBubble(
       audioUrl: payload.url,
       duration: payload.duration,
@@ -2223,34 +2146,24 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       fileKey: payload.fileKey,
       fileIv: payload.fileIv,
       fileName: payload.name,
+      decoration: chatBubbleDecoration(context, isMine: isMe, run: run),
+      foregroundColor: colors.text,
+      secondaryColor: colors.meta,
+      // 最短的语音气泡放不下「N 人已读」和时间，缩小而不溢出
+      footer: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: _buildTime(message, isMe, count: true)),
     ));
   }
 
-  /// 文本消息气泡。传了 [meta] 时时间/勾放进气泡右下角，
-  /// [senderName] 非空时在气泡内顶部显示按人着色的昵称（参照 Telegram）。
-  Widget _buildTextBubble(
-    GroupMessage message,
-    bool isMe,
-    ThemeData theme, {
-    String? senderName,
-    Widget? meta,
-  }) {
+  /// 文本消息气泡。[sender] 是气泡内顶部按人着色的昵称（参照 Telegram）。
+  Widget _buildTextBubble(GroupMessage message, bool isMe, BubbleRun run,
+      {Widget? sender}) {
     final opened = _contentOf(message);
     // null = 密钥正在加载或还没解完，显示进度占位
-    if (opened == null) {
-      return _buildLoadingBubble(theme);
-    }
+    if (opened == null) return _buildLoadingBubble(isMe, run);
     // 本机没有能解开它的群密钥（换设备后的历史消息就是这样）、或核对不上时显示占位
     final content = opened.text ?? _text.t('preview_encrypted_message');
-    final bubbleMeta = theme.extension<ChatBubbleMeta>();
-    final textStyle = TextStyle(
-      color: bubbleMeta != null
-          ? (isMe ? bubbleMeta.sentTextColor : bubbleMeta.receivedTextColor)
-          : (isMe
-              ? theme.colorScheme.onSecondary
-              : theme.colorScheme.onSurface),
-      fontSize: 16,
-    );
     final desktop = DesktopLayout.enabled;
     void openMenu([Offset? anchor]) =>
         _showMessageMenu(message, isMe, copyText: content, anchor: anchor);
@@ -2260,245 +2173,108 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           desktop ? (details) => openMenu(details.globalPosition) : null,
       onSecondaryTapUp:
           desktop ? (details) => openMenu(details.globalPosition) : null,
-      child: Container(
-        padding: meta != null
-            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
-            : const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: bubbleMeta != null
-            ? _metaBubbleDecoration(bubbleMeta, isMe)
-            : BoxDecoration(
-                gradient: isMe
-                    ? LinearGradient(colors: [
-                        theme.colorScheme.secondary,
-                        theme.colorScheme.primary,
-                      ])
-                    : null,
-                color: isMe
-                    ? null
-                    : theme.colorScheme.surfaceContainerHighest
-                        .withValues(alpha: 0.9),
-                border: Border.all(
-                  color: isMe
-                      ? theme.colorScheme.secondary.withValues(alpha: 0.12)
-                      : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-                ),
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(18),
-                  topRight: const Radius.circular(18),
-                  bottomLeft: isMe
-                      ? const Radius.circular(18)
-                      : const Radius.circular(4),
-                  bottomRight: isMe
-                      ? const Radius.circular(4)
-                      : const Radius.circular(18),
-                ),
-              ),
-        child: meta == null
-            ? Text(content, style: textStyle)
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (senderName != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: Text(
-                        senderName,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          // 取头像渐变的深色端再压暗一档，白底气泡上更易读
-                          color: Color.lerp(
-                              AppSkin.avatarGradientFromSeed(
-                                  _senderSeed(message))[1],
-                              Colors.black,
-                              0.15),
-                        ),
-                      ),
-                    ),
-                  // 正文右侧预留时间宽度，时间叠在右下角（与单聊气泡同一做法）
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Padding(
-                        padding:
-                            EdgeInsets.only(right: isMe ? 56 : 40, bottom: 2),
-                        child: Text(content, style: textStyle),
-                      ),
-                      Positioned(right: -2, bottom: -1, child: meta),
-                    ],
-                  ),
-                ],
-              ),
+      child: ChatTextBubble(
+        text: content,
+        isMine: isMe,
+        run: run,
+        sender: sender,
+        time: _buildTime(message, isMe),
       ),
-    );
-  }
-
-  /// 气泡内右下角的时间 + 已读勾（单勾 = 已发送，双勾 = 有人已读）。
-  Widget _buildInlineMeta(GroupMessage message, bool isMe, ThemeData theme) {
-    final bubbleMeta = theme.extension<ChatBubbleMeta>();
-    final color =
-        (isMe ? bubbleMeta?.sentMetaColor : bubbleMeta?.receivedMetaColor) ??
-            theme.colorScheme.onSurfaceVariant;
-    final read = (message.readCount ?? 0) > 0;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          DateFormat('HH:mm').format(message.sentAt),
-          style: TextStyle(
-              fontSize: 10, fontWeight: FontWeight.w500, color: color),
-        ),
-        if (isMe) ...[
-          const SizedBox(width: 4),
-          Icon(read ? Icons.done_all : Icons.done, size: 13, color: color),
-        ],
-      ],
-    );
-  }
-
-  /// 文字气泡跟单聊用同一份皮肤气泡配置（颜色、描边、投影、圆角），
-  /// 避免群聊和单聊同一皮肤下气泡长得不一样。
-  BoxDecoration _metaBubbleDecoration(ChatBubbleMeta meta, bool isMe) {
-    final borderColor = isMe ? meta.sentBorderColor : meta.receivedBorderColor;
-    final r = Radius.circular(meta.bubbleRadius);
-    final t = Radius.circular(meta.tailRadius);
-    return BoxDecoration(
-      color: isMe ? meta.sentBgColor : meta.receivedBgColor,
-      border: borderColor != null
-          ? Border.all(color: borderColor, width: 0.8)
-          : null,
-      borderRadius: BorderRadius.only(
-        topLeft: r,
-        topRight: r,
-        bottomLeft: isMe ? r : t,
-        bottomRight: isMe ? t : r,
-      ),
-      boxShadow: isMe ? meta.sentShadow : meta.receivedShadow,
     );
   }
 
   /// 图片消息气泡
-  Widget _buildImageBubble(GroupMessage message, bool isMe, ThemeData theme) {
+  Widget _buildImageBubble(
+      GroupMessage message, bool isMe, BubbleRun run, ThemeData theme) {
     final content = _contentOf(message);
-    if (content == null) return _buildLoadingBubble(theme);
+    if (content == null) return _buildLoadingBubble(isMe, run);
     final payload = AttachmentPayload.parse(content.text);
-    if (payload == null) return _buildTextBubble(message, isMe, theme);
+    if (payload == null) return _buildTextBubble(message, isMe, run);
     if (!payload.isTrusted) {
-      return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
+      return _buildPlaceholderBubble(
+          _text.t('attachment_untrusted'), message, isMe, run);
     }
 
     return ChatComposerStyle.clickable(GestureDetector(
       onTap: () => openChatImage(context,
           payload: payload, heroTag: 'grp_img_${message.id}'),
-      child: Container(
-        constraints: DesktopLayout.enabled
-            ? const BoxConstraints(maxWidth: 320, maxHeight: 360)
-            : const BoxConstraints(maxWidth: 220, maxHeight: 300),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(18),
-            topRight: const Radius.circular(18),
-            bottomLeft:
-                isMe ? const Radius.circular(18) : const Radius.circular(4),
-            bottomRight:
-                isMe ? const Radius.circular(4) : const Radius.circular(18),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Hero(
-          tag: 'grp_img_${message.id}',
-          child: EncryptedImage(
-            imageUrl: payload.url,
-            fileKey: payload.fileKey,
-            fileIv: payload.fileIv,
-            fit: BoxFit.cover,
-            placeholder: (context, url) => Container(
-              width: 180,
-              height: 120,
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: const Center(
-                  child: CircularProgressIndicator(strokeWidth: 2)),
-            ),
-            errorWidget: (context, url, error) => Container(
-              width: 180,
-              height: 120,
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.broken_image,
-                      color: theme.colorScheme.onSurfaceVariant),
-                  const SizedBox(height: 4),
-                  Text(_text.t('image_load_failed'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant)),
-                ],
+      child: ChatImageBubble(
+        isMine: isMe,
+        run: run,
+        child: Stack(children: [
+          ConstrainedBox(
+            constraints: ChatComposerStyle.imageConstraints,
+            child: Hero(
+              tag: 'grp_img_${message.id}',
+              child: EncryptedImage(
+                imageUrl: payload.url,
+                fileKey: payload.fileKey,
+                fileIv: payload.fileIv,
+                fit: BoxFit.cover,
+                placeholder: (context, url) => Container(
+                  width: 180,
+                  height: 120,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  child: const Center(
+                      child: CircularProgressIndicator(strokeWidth: 2)),
+                ),
+                errorWidget: (context, url, error) => Container(
+                  width: 180,
+                  height: 120,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.broken_image,
+                          color: theme.colorScheme.onSurfaceVariant),
+                      const SizedBox(height: 4),
+                      Text(_text.t('image_load_failed'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+          ChatBubbleTimeOverlay(
+              child: _buildTime(message, isMe, overlay: true, count: true)),
+        ]),
       ),
     ));
   }
 
   /// 文件消息气泡
-  Widget _buildFileBubble(GroupMessage message, bool isMe, ThemeData theme) {
+  Widget _buildFileBubble(
+      GroupMessage message, bool isMe, BubbleRun run, ThemeData theme) {
     final content = _contentOf(message);
-    if (content == null) return _buildLoadingBubble(theme);
+    if (content == null) return _buildLoadingBubble(isMe, run);
     final payload = AttachmentPayload.parse(content.text);
-    if (payload == null) return _buildTextBubble(message, isMe, theme);
+    if (payload == null) return _buildTextBubble(message, isMe, run);
     if (!payload.isTrusted) {
-      return _buildPlaceholderBubble(_text.t('attachment_untrusted'), theme);
+      return _buildPlaceholderBubble(
+          _text.t('attachment_untrusted'), message, isMe, run);
     }
     final name =
         displayFileName(payload.name, fallback: _text.t('unknown_file'));
     // 和文字气泡、私聊的文件气泡同一套颜色
-    final cs = theme.colorScheme;
-    final meta = theme.extension<ChatBubbleMeta>();
-    final foreground = meta != null
-        ? (isMe ? meta.sentTextColor : meta.receivedTextColor)
-        : (isMe ? cs.onSecondary : cs.onSurface);
-    final secondary = meta != null
-        ? (isMe ? meta.sentMetaColor : meta.receivedMetaColor)
-        : (isMe ? cs.onSecondary : cs.onSurfaceVariant).withValues(alpha: 0.7);
-    final tint = meta != null || isMe ? foreground : cs.primary;
+    final colors = chatBubbleColors(context, isMine: isMe);
+    final foreground = colors.text, secondary = colors.meta;
+    final tint = foreground;
 
     return ChatComposerStyle.clickable(GestureDetector(
       onTap: () {
         if (!_isDownloading) _downloadAndOpenFile(payload);
       },
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
         constraints: const BoxConstraints(maxWidth: 260),
-        decoration: meta != null
-            ? _metaBubbleDecoration(meta, isMe)
-            : BoxDecoration(
-              gradient: isMe
-                  ? LinearGradient(colors: [
-                      theme.colorScheme.secondary,
-                      theme.colorScheme.primary,
-                    ])
-                  : null,
-              color: isMe
-                  ? null
-                  : theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.9),
-              border: Border.all(
-                color: isMe
-                    ? theme.colorScheme.secondary.withValues(alpha: 0.12)
-                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-              ),
-              borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(18),
-                topRight: const Radius.circular(18),
-                bottomLeft:
-                    isMe ? const Radius.circular(18) : const Radius.circular(4),
-                bottomRight:
-                    isMe ? const Radius.circular(4) : const Radius.circular(18),
-              ),
-            ),
-        child: Row(
+        decoration: chatBubbleDecoration(context, isMine: isMe, run: run),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+        Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
@@ -2556,26 +2332,27 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   ),
           ],
         ),
+            const SizedBox(height: 3),
+            _buildTime(message, isMe, count: true),
+          ],
+        ),
       ),
     ));
   }
 
   /// 密钥加载中的占位气泡
-  Widget _buildLoadingBubble(ThemeData theme) {
+  Widget _buildLoadingBubble(bool isMe, BubbleRun run) {
+    final color = chatBubbleColors(context, isMine: isMe).meta;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(18),
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: chatBubbleDecoration(context, isMine: isMe, run: run),
       child: SizedBox(
         width: 60,
         height: 16,
         child: LinearProgressIndicator(
           borderRadius: BorderRadius.circular(4),
-          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
-          backgroundColor:
-              theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.1),
+          color: color.withValues(alpha: 0.4),
+          backgroundColor: color.withValues(alpha: 0.1),
         ),
       ),
     );
@@ -2753,8 +2530,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       closeLoading();
       _container.invalidate(groupListProvider);
       if (mounted) {
-        Navigator.pop(screenContext); // back to group list
         showSnackBar(screenContext, _text.t('group_dissolved_success'));
+        _closePage();
       }
     } catch (e) {
       _isDissolving = false;
@@ -2797,107 +2574,43 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     }
   }
 
-  /// 群信息、成员弹层：桌面右栏很宽时限宽居中。手机用默认的。
-  BoxConstraints? get _sheetConstraints => DesktopLayout.enabled
-      ? const BoxConstraints(maxWidth: kDesktopContentWidth)
-      : null;
-
-  /// 灰底、圆角、带拖动条的弹层，里面放设置页那样的卡片。
-  void _showCardSheet(BuildContext screenContext,
-          {required WidgetBuilder builder}) =>
-      showModalBottomSheet(
-        context: screenContext,
-        isScrollControlled: true,
-        constraints: _sheetConstraints,
-        backgroundColor: SettingsColors.background(screenContext),
-        showDragHandle: true,
-        clipBehavior: Clip.antiAlias,
-        // 夜间弹层和后面的页面都是黑的，靠细边分开
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          side: BorderSide(
-              color: SettingsColors.separator(screenContext), width: 0.5),
-        ),
-        builder: builder,
-      );
-
-  void _showGroupInfoDialog(BuildContext screenContext) {
-    final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
-    if (group == null) return;
-    final canEdit = _canEditGroup(ref);
-    final theme = Theme.of(screenContext);
-
-    _showCardSheet(
-      screenContext,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.55,
-        minChildSize: 0.3,
-        maxChildSize: 0.85,
-        expand: false,
-        builder: (_, scrollController) => ListView(
-          controller: scrollController,
-          padding: EdgeInsets.fromLTRB(
-              16, 0, 16, MediaQuery.paddingOf(ctx).bottom + 16),
-          children: [
-            Center(
-              child: SkinAvatar(
-                seed: 'group-${group.id}-${group.groupName}',
-                label: group.groupName.isEmpty
-                    ? '#'
-                    : group.groupName.characters.first.toUpperCase(),
-                size: 88,
-                avatarUrl: group.avatar,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(group.groupName,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 22,
-                    height: 1.25,
-                    fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurface)),
-            const SizedBox(height: 4),
-            Text(
-              _text
-                  .t('groups_people_count')
-                  .replaceAll('{count}', group.memberCount.toString()),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 14, color: theme.colorScheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 22),
-            if (group.description != null && group.description!.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 22),
-                child: SettingsTextCard(group.description!),
-              ),
-            if (canEdit)
-              SettingsGroup(children: [
-                SettingsRow(
-                  icon: Icons.edit_rounded,
-                  iconColor: SettingsIconColors.blue,
-                  title: _text.t('group_edit_info'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showEditGroupDialog(screenContext);
-                  },
-                ),
-                SettingsRow(
-                  icon: Icons.photo_camera_rounded,
-                  iconColor: SettingsIconColors.green,
-                  title: _text.t('group_set_avatar'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _pickAndSetGroupAvatar(screenContext);
-                  },
-                ),
-              ]),
-          ],
-        ),
+  /// 群资料页。清除历史、退群、解散要先回到群聊页再确认，关掉的才是本页。
+  void _openGroupInfo() {
+    _dismissInputUi();
+    VoidCallback here(VoidCallback action) => () {
+          if (mounted) action();
+        };
+    VoidCallback back(VoidCallback action) => () {
+          if (!mounted) return;
+          _popToThisPage();
+          action();
+        };
+    final route = MaterialPageRoute<void>(
+      builder: (_) => GroupInfoScreen(
+        groupId: widget.groupId,
+        canReviewPending: _hasGroupKey,
+        onInvite: here(_openInvite),
+        onPending: here(_openPendingMembers),
+        onSecurity: here(_showGroupSecurityDialog),
+        onEdit: here(() => _showEditGroupDialog(context)),
+        onAvatar: here(() => _pickAndSetGroupAvatar(context)),
+        onClearHistory: back(() => _confirmClearHistory(context)),
+        onLeave: back(() => _confirmLeaveGroup(context)),
+        onDissolve: back(() => _confirmDissolveGroup(context)),
+        onKick: (page, member) {
+          if (mounted) _confirmKickMember(context, page, member);
+        },
       ),
     );
+    Navigator.of(context).push(route);
   }
+
+  void _openInvite() => Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => InviteFriendsScreen(groupId: widget.groupId),
+        ),
+      );
 
   void _showEditGroupDialog(BuildContext screenContext) {
     final group = ref.read(groupDetailProvider(widget.groupId)).valueOrNull;
@@ -2978,7 +2691,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
-  /// [anchor] 是桌面上菜单按钮的位置（全局坐标）。
+  /// 桌面顶栏右侧「…」的菜单，[anchor] 是按钮的位置（全局坐标）。
   void _showGroupMenu(BuildContext screenContext, {Offset? anchor}) {
     _dismissInputUi();
     showAdaptiveSheet(
@@ -2992,15 +2705,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             title: Text(_text.t('group_info')),
             onTap: () {
               Navigator.pop(sheetContext);
-              _showGroupInfoDialog(screenContext);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.people),
-            title: Text(_text.t('group_members')),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              _showGroupMembers();
+              _openGroupInfo();
             },
           ),
           ListTile(
@@ -3008,13 +2713,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
             title: Text(_text.t('group_invite')),
             onTap: () {
               Navigator.pop(sheetContext);
-              Navigator.push(
-                screenContext,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      InviteFriendsScreen(groupId: widget.groupId),
-                ),
-              );
+              _openInvite();
             },
           ),
           if (_groupKey != null)
@@ -3058,47 +2757,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               leading: const Icon(Icons.exit_to_app, color: Colors.red),
               title: Text(_text.t('group_leave'),
                   style: const TextStyle(color: Colors.red)),
-              onTap: () async {
+              onTap: () {
                 Navigator.pop(sheetContext);
-                final confirmed = await showDialog<bool>(
-                  context: screenContext,
-                  builder: (dlgContext) => AlertDialog(
-                    title: Text(_text.t('group_leave')),
-                    content: Text(_text.t('group_leave_confirm')),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(dlgContext, false),
-                        child: Text(_text.t('cancel')),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(dlgContext, true),
-                        child: Text(_text.t('group_leave')),
-                      ),
-                    ],
-                  ),
-                );
-
-                if (confirmed == true && mounted) {
-                  final closeLoading =
-                      showLoadingDialog(screenContext, message: _text.t('group_leaving'));
-                  try {
-                    await ref
-                        .read(groupListProvider.notifier)
-                        .leaveGroup(widget.groupId);
-                    closeLoading();
-                    if (mounted) {
-                      Navigator.pop(screenContext);
-                      showSnackBar(
-                          screenContext, _text.t('group_left_success'));
-                    }
-                  } catch (e) {
-                    closeLoading();
-                    if (mounted) {
-                      showErrorDialog(screenContext,
-                          _text.t('group_leave_failed'), e.toString());
-                    }
-                  }
-                }
+                _confirmLeaveGroup(screenContext);
               },
             ),
         ],
@@ -3106,110 +2767,51 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     );
   }
 
-  void _showGroupMembers() {
-    final screenContext = context;
-    final isAdmin = _canEditGroup(ref);
-    final currentUserId = AuthService().getCurrentUserId();
-
-    _showCardSheet(
-      screenContext,
-      builder: (sheetContext) => Consumer(
-        builder: (consumerContext, ref, _) {
-          final membersAsync = ref.watch(groupMembersProvider(widget.groupId));
-          return DraggableScrollableSheet(
-            initialChildSize: 0.7,
-            minChildSize: 0.5,
-            maxChildSize: 0.9,
-            expand: false,
-            builder: (dragContext, scrollController) {
-              return membersAsync.when(
-                data: (members) => Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-                      child: Row(
-                        children: [
-                          // 和右边的关闭按钮一样宽，标题才居中
-                          const SizedBox(width: 40),
-                          Expanded(
-                            child: Text(
-                              _text.t('group_members_count').replaceAll(
-                                  '{count}', members.length.toString()),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                  fontSize: 17, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.pop(sheetContext),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: ListView.builder(
-                        controller: scrollController,
-                        padding: EdgeInsets.fromLTRB(16, 0, 16,
-                            MediaQuery.paddingOf(dragContext).bottom + 16),
-                        itemCount: members.length,
-                        itemBuilder: (listContext, index) {
-                          final member = members[index];
-                          final canKick = isAdmin &&
-                              member.userId != currentUserId &&
-                              member.role != GroupRole.owner;
-                          return SettingsListItem(
-                            index: index,
-                            count: members.length,
-                            child: SettingsPersonRow(
-                              seed: '${member.userId}-${member.displayName}',
-                              name: member.displayName,
-                              avatarUrl: member.avatar,
-                              subtitle: member.role.displayName,
-                              trailing: canKick
-                                  ? IconButton(
-                                      icon: Icon(Icons.remove_circle_outline,
-                                          size: 22,
-                                          color: Theme.of(listContext)
-                                              .colorScheme
-                                              .error),
-                                      tooltip: _text.t('kick_member'),
-                                      onPressed: () => _confirmKickMember(
-                                        screenContext,
-                                        sheetContext,
-                                        member,
-                                        ref,
-                                      ),
-                                    )
-                                  : member.isMuted
-                                      ? const Padding(
-                                          padding: EdgeInsets.only(right: 10),
-                                          child: Icon(Icons.mic_off, size: 16),
-                                        )
-                                      : null,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, _) =>
-                    Center(child: Text('${_text.t('load_failed')}: ${errorText(error)}')),
-              );
-            },
-          );
-        },
+  Future<void> _confirmLeaveGroup(BuildContext screenContext) async {
+    final confirmed = await showDialog<bool>(
+      context: screenContext,
+      builder: (dlgContext) => AlertDialog(
+        title: Text(_text.t('group_leave')),
+        content: Text(_text.t('group_leave_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgContext, false),
+            child: Text(_text.t('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dlgContext, true),
+            child: Text(_text.t('group_leave')),
+          ),
+        ],
       ),
     );
+
+    if (confirmed == true && mounted) {
+      final closeLoading =
+          showLoadingDialog(screenContext, message: _text.t('group_leaving'));
+      try {
+        await ref
+            .read(groupListProvider.notifier)
+            .leaveGroup(widget.groupId);
+        closeLoading();
+        if (mounted) {
+          showSnackBar(screenContext, _text.t('group_left_success'));
+          _closePage();
+        }
+      } catch (e) {
+        closeLoading();
+        if (mounted) {
+          showErrorDialog(screenContext,
+              _text.t('group_leave_failed'), e.toString());
+        }
+      }
+    }
   }
 
   Future<void> _confirmKickMember(
     BuildContext screenContext,
     BuildContext sheetContext,
     GroupMember member,
-    WidgetRef ref,
   ) async {
     final confirmed = await showDialog<bool>(
       context: sheetContext,
@@ -3237,12 +2839,13 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     if (confirmed != true) return;
 
     try {
-      await GroupService().removeMember(
+      await _groupService.removeMember(
         groupId: widget.groupId,
         userId: member.userId,
       );
-      ref.invalidate(groupMembersProvider(widget.groupId));
-      ref.invalidate(groupDetailProvider(widget.groupId));
+      // 等待时可能已经离开资料页或群聊页，不能用页面的 ref
+      _container.invalidate(groupMembersProvider(widget.groupId));
+      _container.invalidate(groupDetailProvider(widget.groupId));
       _sync.requestGroupList();
       if (screenContext.mounted) {
         showSnackBar(

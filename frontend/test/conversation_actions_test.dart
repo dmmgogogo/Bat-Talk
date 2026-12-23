@@ -21,6 +21,7 @@ import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
+import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -152,7 +153,7 @@ void main() {
       await ChatLocalState().open();
     });
     await pumpTab(tester);
-    expect(find.text('Alice'), findsNothing);
+    expect(find.widgetWithText(ChatListRow, 'Alice'), findsNothing);
     expect(find.text('Bob'), findsOneWidget);
     expect(box.get('dev_u42_archived_conversations'), [1]);
   });
@@ -367,13 +368,13 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(find.text('Alice'), findsNothing);
-    expect(find.text('已归档'), findsOneWidget);
+    expect(find.widgetWithText(ChatListRow, 'Alice'), findsNothing);
+    expect(find.text('已归档的聊天'), findsOneWidget);
 
     // 重新拉取也不该把归档会话放回主列表
     await notifier.loadConversations();
     await tester.pumpAndSettle();
-    expect(find.text('Alice'), findsNothing);
+    expect(find.widgetWithText(ChatListRow, 'Alice'), findsNothing);
   });
 
   for (final (name, theme) in [

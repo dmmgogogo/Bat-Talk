@@ -11,6 +11,8 @@ import '../../desktop/desktop_logout_dialog.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_metrics.dart';
 import '../../theme/theme_skin_provider.dart';
 import '../../widgets/debug_tap_to_reveal.dart';
 import '../../widgets/settings/settings_dialogs.dart';
@@ -134,10 +136,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         ? 0
         : resolveSupportLevel(profile);
 
-    return SettingsListView(
-      top: DesktopNav.isWide(context)
+    final sidebar = DesktopNav.isWide(context);
+    return SettingsGap(
+      gap: Tg.cardGap,
+      child: SettingsListView(
+      top: sidebar
           ? 6
-          : MediaQuery.paddingOf(context).top + 16,
+          : MediaQuery.paddingOf(context).top + TgChat.infoAvatarTop,
       onRefresh: () => ref.read(userProfileProvider.notifier).refresh(),
       children: [
         // 资料没加载出来时，下面的设置照样能用
@@ -150,6 +155,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
             onAvatar: changeAvatar,
             onOpen: _openMyProfile,
           ),
+        // 电脑左栏的头像上有相机角标
+        if (!sidebar && profile != null)
+          SettingsGroup(children: [
+            SettingsActionRow(
+              icon: Icons.add_a_photo_outlined,
+              title: text.t('settings_change_photo'),
+              onTap: changeAvatar,
+            ),
+          ]),
         SettingsGroup(children: [
           row('profile', Icons.account_circle, SettingsIconColors.red,
               'settings_my_profile',
@@ -224,6 +238,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         // 首页的底栏浮在列表上面，列表已按它的高度留白，这里再离开一段
         const SizedBox(height: 16),
       ],
+      ),
     );
   }
 

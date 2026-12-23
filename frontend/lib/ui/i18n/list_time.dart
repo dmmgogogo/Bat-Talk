@@ -17,7 +17,7 @@ String formatListTime(DateTime date, AppLanguage language) {
   } else if (diff.inDays == 1) {
     return AppText(language).t('yesterday');
   } else if (diff.inDays < 7) {
-    return DateFormat('EEEE', locale).format(date);
+    return DateFormat('EEE', locale).format(date);
   } else {
     return DateFormat('MM-dd').format(date);
   }

@@ -2,23 +2,20 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_metrics.dart';
+
 class SonarNavItem {
   final IconData icon;
   final String label;
 
-  /// 用头像代替图标（参照 Telegram：「设置」页签显示自己的头像）。
-  final Widget? avatar;
-
   /// 角标数字，0 不显示。
   final int badge;
-  const SonarNavItem(
-      {required this.icon, required this.label, this.avatar, this.badge = 0});
+  const SonarNavItem({required this.icon, required this.label, this.badge = 0});
 }
 
-/// 悬浮药丸底栏（声呐版式，参照 Telegram）：半透明 surface + 毛玻璃 + 细描边 + 淡阴影，
-/// 列表内容可从底栏后透出（首页 Scaffold 为 extendBody）。
-/// 底部只留安全区的一半，贴近 Home 指示条；无安全区的机型留 12。
-/// 四标签等宽，图标在上、文字在下；选中项整格垫一块浅灰胶囊、图标和文字用主色。
+/// 悬浮胶囊底栏，照 Telegram：毛玻璃、细描边、淡阴影，列表内容可从后面透出
+/// （首页 Scaffold 为 extendBody）。选中块比一格稍宽，在各格之间滑动。
 class SonarBottomNav extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
@@ -33,49 +30,71 @@ class SonarBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
-    final bottomGap = safeBottom > 0 ? safeBottom / 2 : 12.0;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final colors = TgColors.of(context);
+    const radius = Tg.navHeight / 2;
+    final side = DesktopLayout.enabled ? 12.0 : Tg.navSide;
+    final bottom = DesktopLayout.enabled ? 12.0 : Tg.navBottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 8, 16, bottomGap),
+      padding: EdgeInsets.fromLTRB(side, 8, side, bottom),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(31),
+          borderRadius: BorderRadius.circular(radius),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(
-                alpha: theme.brightness == Brightness.dark ? 0.45 : 0.10,
-              ),
+              color: Colors.black.withValues(alpha: dark ? 0.45 : 0.10),
               blurRadius: 24,
               offset: const Offset(0, 6),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(31),
+          borderRadius: BorderRadius.circular(radius),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
             child: Container(
-              height: 62,
-              padding: const EdgeInsets.all(4),
+              height: Tg.navHeight,
               decoration: BoxDecoration(
-                color: cs.surface.withValues(alpha: 0.82),
-                borderRadius: BorderRadius.circular(31),
-                border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.8)),
+                color: colors.glass.withValues(alpha: 0.82),
+                borderRadius: BorderRadius.circular(radius),
+                border:
+                    Border.all(color: colors.glassBorder, width: Tg.hairline),
               ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < items.length; i++)
-                    Expanded(
-                      child: _NavCell(
-                        item: items[i],
-                        selected: i == currentIndex,
-                        onTap: () => onTap(i),
-                      ),
+              child: LayoutBuilder(builder: (context, constraints) {
+                const extra = Tg.navSelectedExtra;
+                final cell =
+                    (constraints.maxWidth - Tg.navInset * 2 - extra) /
+                        items.length;
+                return Stack(children: [
+                  AnimatedPositionedDirectional(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    start: Tg.navInset + cell * currentIndex,
+                    width: cell + extra,
+                    top: Tg.navInset - Tg.hairline,
+                    bottom: Tg.navInset - Tg.hairline,
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                          color: colors.selected.withValues(alpha: 0.9),
+                          shape: const StadiumBorder()),
                     ),
-                ],
-              ),
+                  ),
+                  Positioned.fill(
+                    left: Tg.navInset + extra / 2,
+                    right: Tg.navInset + extra / 2,
+                    child: Row(children: [
+                      for (var i = 0; i < items.length; i++)
+                        Expanded(
+                          child: _NavCell(
+                            item: items[i],
+                            selected: i == currentIndex,
+                            onTap: () => onTap(i),
+                          ),
+                        ),
+                    ]),
+                  ),
+                ]);
+              }),
             ),
           ),
         ),
@@ -99,32 +118,38 @@ class _NavCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final color = selected ? cs.primary : cs.onSurface;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(27),
-      child: Container(
-        decoration: selected
-            ? BoxDecoration(
-                color: cs.onSurface.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(27),
-              )
-            : null,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const StadiumBorder(),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            // 图标中心离顶边 24，文字中心离顶边 46
+            const SizedBox(height: 24 - Tg.navIcon / 2),
             Badge(
               isLabelVisible: item.badge > 0,
-              label: Text(item.badge > 99 ? '99+' : '${item.badge}'),
-              child: item.avatar ?? Icon(item.icon, size: 26, color: color),
+              backgroundColor: const Color(0xFFFF3B30),
+              textColor: Colors.white,
+              largeSize: 18,
+              offset: const Offset(9, -5),
+              label: Text(item.badge > 99 ? '99+' : '${item.badge}',
+                  textScaler: TextScaler.noScaling,
+                  style: const TextStyle(
+                      fontSize: 13, height: 1.2, letterSpacing: 0, fontWeight: FontWeight.w400)),
+              child: Icon(item.icon, size: Tg.navIcon, color: color),
             ),
             const SizedBox(height: 2),
             Text(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              textScaler: TextScaler.noScaling,
               style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                fontSize: Tg.navLabelSize,
+                height: 1.2, letterSpacing: 0,
+                fontWeight: FontWeight.w600,
                 color: color,
               ),
             ),

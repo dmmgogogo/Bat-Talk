@@ -6,7 +6,7 @@ import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/list_metrics.dart';
+import '../../theme/tg_metrics.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import 'chat_list_row.dart';
 
@@ -99,7 +99,7 @@ class ChatSearchDelegate
           onPressed: () => query = '',
         )
       else
-        SizedBox(width: listSide(context)),
+        const SizedBox(width: Tg.side),
     ];
   }
 
@@ -166,8 +166,8 @@ class ChatSearchDelegate
             separatorBuilder: (_, __) => Divider(
               height: 1,
               thickness: 0.5,
-              indent: ChatListRow.textStart(context),
-              endIndent: listSide(context),
+              indent: ChatListRow.textStart,
+              endIndent: Tg.side,
               color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
             ),
             itemBuilder: (context, index) {
@@ -176,9 +176,9 @@ class ChatSearchDelegate
                 final row = ref.watch(chatRowProvider(result.target));
                 if (row == null) return const SizedBox.shrink();
                 return ListTile(
-                  contentPadding: EdgeInsets.symmetric(
-                      horizontal: listSide(context), vertical: 6),
-                  horizontalTitleGap: 12,
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Tg.side, vertical: 6),
+                  horizontalTitleGap: Tg.avatarGap,
                   leading: ChatAvatar(row: row),
                   title: Row(
                     children: [

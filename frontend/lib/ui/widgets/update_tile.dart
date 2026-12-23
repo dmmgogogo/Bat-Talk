@@ -5,6 +5,7 @@ import '../../services/update/update_coordinator.dart';
 import '../../services/update_service.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import '../theme/tg_chat_metrics.dart';
 import 'settings/settings_list.dart';
 
 /// 设置页里的「检查更新」行（方案 4.6）：有新版时带红点，点击调
@@ -13,7 +14,7 @@ class UpdateTile extends StatefulWidget implements SettingsSeparated {
   const UpdateTile({super.key});
 
   @override
-  double get separatorIndent => 16 + SettingsIcon.size + 14;
+  double get separatorIndent => TgChat.settingsDivider;
 
   @override
   State<UpdateTile> createState() => _UpdateTileState();

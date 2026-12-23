@@ -23,10 +23,10 @@ import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
-import 'package:bat_talk/ui/widgets/settings/settings_form.dart';
+import 'package:bat_talk/ui/theme/tg_metrics.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_search_field.dart';
-import 'package:bat_talk/ui/widgets/sonar/sonar_support.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,7 +36,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'contact_key_test_helpers.dart';
 
 final now = DateTime.now();
-const names = ['产品讨论组', '新加坡本地套利机器人通知群名字很长很长', '周末爬山', '家人', '读书会', '新建的群'];
+const names = ['产品讨论组', '城南读书会活动报名通知群名字很长很长', '周末爬山', '家人', '读书会', '新建的群'];
 class FakeGroups extends GroupService {
   @override
   Future<List<Group>> getUserGroups() async => [
@@ -52,10 +52,10 @@ class FakePreviews extends GroupPreviewNotifier {
     DateTime at(int h) => now.subtract(Duration(hours: h));
     state = {
       1: GroupPreview(sentAt: at(0), sender: '小明', text: '今天下午三点开会，记得带上昨天改好的那份原型文档，我们一起过'),
-      2: GroupPreview(sentAt: at(1), sender: 'mm的套利', text: 'taoli 套利汇报 2026-12-22 23:40'),
+      2: GroupPreview(sentAt: at(1), sender: '小林', text: '活动安排 2026-12-22 23:40'),
       3: GroupPreview(sentAt: at(26), isMine: true, messageType: AppConfig.messageTypeImage, text: ''),
-      4: GroupPreview(sentAt: at(80), sender: 'yitest01'),
-      5: GroupPreview(sentAt: at(300), notice: '{"action":"joined","name":"yitest01"}'),
+      4: GroupPreview(sentAt: at(80), sender: '阿青'),
+      5: GroupPreview(sentAt: at(300), notice: '{"action":"joined","name":"阿青"}'),
       6: null,
     };
   }
@@ -69,7 +69,7 @@ class FakeConvs extends ConversationsNotifier {
   Future<List<Conversation>> fetchConversations() async => [
         for (var i = 0; i < 6; i++)
           Conversation(id: i + 1, contactUserId: 100 + i, contactUsername: 'u$i',
-            contactDisplayName: ['Alice', '小红', 'Bob', '名字很长很长很长很长很长很长的朋友', 'yitest01', '归档的人'][i],
+            contactDisplayName: ['Alice', '小红', 'Bob', '名字很长很长很长很长很长很长的朋友', '阿青', '归档的人'][i],
             lastMessage: ['晚上一起吃饭吗？', '[图片]', '好的', '今天下午三点开会，记得带上昨天改好的那份原型文档', '[加密消息]', 'x'][i],
             lastMessageType: 1, unreadCount: [1, 23, 0, 100, 0, 5][i],
             lastActiveAt: now.subtract(Duration(hours: i * 20)).millisecondsSinceEpoch ~/ 1000),
@@ -184,7 +184,7 @@ void main() {
     ('夜间', AppSkin.classicNightTheme()),
   ]) {
     for (final (desktop, width, side) in [
-      (false, 390.0, 24.0),
+      (false, 390.0, 16.0),
       (true, 340.0, 16.0),
     ]) {
       testWidgets('$name 桌面=$desktop：三个列表页对齐同一条边线', (tester) async {
@@ -213,69 +213,99 @@ void main() {
           }
         }
 
-        void dividers() {
-          final all = tester.widgetList<Divider>(find.byType(Divider).hitTestable());
-          expect(all, isNotEmpty);
-          for (final d in all) {
+        /// [full] 是允许分隔线从左画到右的行，按名字认。
+        void dividers([Set<String> full = const {}]) {
+          final all = find.byType(Divider).hitTestable();
+          expect(all, findsWidgets);
+          final seen = <String>{};
+          for (final e in all.evaluate()) {
+            final d = e.widget as Divider;
+            if (d.indent == 0) {
+              expect(d.endIndent, 0);
+              final row = e.findAncestorWidgetOfExactType<ChatRowFrame>();
+              expect(row, isNotNull, reason: '只有聊天列表的行可以');
+              seen.add(row!.name);
+              continue;
+            }
             expect(d.endIndent, side);
             expect(d.indent, greaterThan(side));
           }
+          expect(seen, full);
         }
 
-        // 名字左边第一个是头像；时间是行里唯一的等宽字
-        final times = find.byWidgetPredicate(
-            (w) => w is Text && w.style?.fontFamily == kSonarMono);
+        // 名字左边第一个是头像；时间按字号认
+        final times = find.byWidgetPredicate((w) =>
+            w is Text &&
+            w.style?.fontSize == Tg.chatTime &&
+            w.style?.height == 1.2 &&
+            RegExp(r'\d|天|周').hasMatch(w.data ?? ''));
         Finder avatarsIn(Finder rows) =>
             find.descendant(of: rows, matching: find.byType(SkinAvatar));
-        Finder title(String s) => find.byWidgetPredicate((w) =>
-            w is Text && w.data == s && (w.style?.fontSize ?? 0) >= 22);
+        // 标题居中
+        void title(String s) => expect(
+            tester
+                .getCenter(find.descendant(
+                    of: find.byType(TgHeader), matching: find.text(s)))
+                .dx,
+            moreOrLessEquals(width / 2, epsilon: 1));
+        Finder button(String tip) => find.descendant(
+            of: find.byTooltip(tip), matching: find.byType(Material));
 
-        same(title('聊天'), left: side);
-        same(find.byType(PopupMenuButton<int>), to: right);
+        title('聊天');
+        same(button('新建对话'), to: right);
+        same(find.byType(TgSegments), left: side, to: right);
         same(find.byType(SonarSearchField), left: side, to: right);
-        same(find.byIcon(Icons.archive_outlined), left: side);
+        same(
+            find.ancestor(
+                of: find.byIcon(Icons.archive_rounded),
+                matching: find.byType(Container)).first,
+            left: side);
         same(avatarsIn(find.byType(ChatListRow)), left: side);
         same(find.descendant(of: find.byType(ChatListRow), matching: times),
             to: right);
-        dividers();
+        // 归档行，和置顶区的最后一行
+        final lastPinned = tester
+            .widgetList<ChatRowFrame>(find.byType(ChatRowFrame))
+            .lastWhere((r) => r.pinned)
+            .name;
+        dividers({'已归档的聊天', lastPinned});
 
-        await tester.tap(find.text('已归档'));
+        await tester.tap(find.text('已归档的聊天'));
         await settleLists(tester);
         final archived = tester.getRect(find.byType(ChatListRow).last);
         same(find.byIcon(Icons.unarchive_outlined), to: archived.right - side);
-        await tester.pageBack();
+        await tester.tap(find.byTooltip('Back'));
         await settleLists(tester);
 
         await tester.tap(find.text('通话').last);
         await settleLists(tester);
-        same(title('通话'), left: side);
-        same(find.byTooltip('新通话'), to: right);
+        same(button('新通话'), to: right);
         final calls = find.byIcon(Icons.info_outline);
         same(calls, to: right);
         same(
             avatarsIn(find.ancestor(
                 of: calls.first, matching: find.byType(InkWell)).last),
-            left: side);
+            left: Tg.personSide);
         dividers();
 
         await tester.tap(find.text('联系人').last);
         await settleLists(tester);
-        same(title('联系人'), left: side);
+        title('联系人');
         same(find.byType(SonarSearchField), left: side, to: right);
-        same(find.byTooltip('添加好友'), to: right);
+        same(button('添加好友'), to: right);
         same(find.byIcon(Icons.more_horiz), to: right);
         same(
             avatarsIn(find.ancestor(
                 of: find.text('小红'), matching: find.byType(InkWell)).first),
-            left: side);
+            left: Tg.personSide);
         dividers();
-        await tester.tap(find.textContaining('新的好友'));
+        await tester.tap(find.text('新的好友'));
         await settleLists(tester);
         if (desktop) {
           same(find.ancestor(of: find.text('陈'), matching: find.byType(SkinAvatar)),
               left: side);
         } else {
-          same(find.byType(SettingsCard), left: side, to: right);
+          same(find.byType(TgCard), left: side, to: right);
         }
 
         expect(tester.takeException(), isNull);

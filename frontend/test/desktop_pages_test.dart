@@ -237,7 +237,8 @@ void main() {
           picks.add((call.arguments as Map)['source']);
           return null;
         });
-        await tester.tap(find.byIcon(Icons.photo_camera));
+        // 单栏和手机一样，头像下面有单独一行
+        await tester.tap(find.text(zh.t('settings_change_photo')));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         // 电脑没有拍照，只剩一种来源，不再多问一次

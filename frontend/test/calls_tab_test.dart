@@ -124,8 +124,17 @@ void main() {
       await dir.delete(recursive: true);
     });
 
-    Future<void> settle() =>
-        Future<void>.delayed(const Duration(milliseconds: 80));
+    // 每一轮都真的读写一次磁盘：机器忙时被测代码的读写变慢，这里也跟着变慢
+    Future<void> settle() async {
+      final probe = File('${dir.path}/settle.tmp');
+      for (var i = 0; i < 20; i++) {
+        await probe.writeAsString('$i', flush: true);
+        await probe.readAsString();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await probe.delete();
+    }
+
     CallHistoryNotifier open(
         [Future<Message> Function(Message, int)? decrypt]) {
       final n = CallHistoryNotifier(open: decrypt);

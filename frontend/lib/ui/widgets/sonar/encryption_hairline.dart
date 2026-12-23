@@ -16,6 +16,9 @@ class EncryptionHairline extends StatelessWidget {
   /// 行尾的附加内容（会话页放验证状态）。
   final Widget? trailing;
 
+  /// 文字颜色，默认主色。
+  final Color? color;
+
   const EncryptionHairline({
     super.key,
     required this.text,
@@ -24,6 +27,7 @@ class EncryptionHairline extends StatelessWidget {
     this.divider = true,
     this.padding = const EdgeInsets.only(bottom: 11),
     this.trailing,
+    this.color,
   });
 
   @override
@@ -45,7 +49,7 @@ class EncryptionHairline extends StatelessWidget {
               text,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, color: cs.primary),
+              style: TextStyle(fontSize: 12.5, color: color ?? cs.primary),
             ),
           ),
           if (showWaveform) ...[

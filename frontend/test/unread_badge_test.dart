@@ -14,6 +14,10 @@ import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
+import 'package:bat_talk/services/chat_drafts.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
+import 'package:bat_talk/ui/theme/tg_metrics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,6 +116,9 @@ void main() {
       ('旧版式', AppSkin.modernBusinessLightTheme()),
     ]) {
       testWidgets('群列表行：$name，${desktop ? '电脑' : '手机'}', (tester) async {
+        // 草稿按账号存，要有登录的账号
+        await SignalProtocolService().initialize(userId: 1, deviceId: 'd');
+        addTearDown(() => SignalProtocolService().endSession(1));
         DesktopLayout.debugOverride = desktop;
         tester.view.physicalSize = Size(desktop ? 340 : 390, 800);
         tester.view.devicePixelRatio = 1;
@@ -130,18 +137,40 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(tester.takeException(), isNull);
 
-        expect(find.text('小明: 你好'), findsOneWidget);
+        // 发送者一行，内容一行
+        expect(find.text('小明'), findsOneWidget);
+        expect(find.text('你好'), findsOneWidget);
+        expect(tester.getRect(find.text('小明')).bottom,
+            lessThanOrEqualTo(tester.getRect(find.text('你好')).top + 0.5));
         expect(find.text('2 人'), findsOneWidget); // 只有没有消息的那个群
-        // 时间在上，未读数在下，与预览对齐
+        // 时间在上，未读数在下，对着发送者和内容两行的中间
         final badge = tester.getRect(pill('3'));
         expect(badge.top, greaterThan(tester.getRect(find.text('03-04')).bottom - 1));
-        expect((badge.center.dy - tester.getCenter(find.text('小明: 你好')).dy).abs(),
+        expect((badge.center.dy - tester.getRect(find.text('你好')).top).abs(),
             lessThan(2));
         expect(badge.right,
             moreOrLessEquals(tester.getRect(find.text('03-04')).right, epsilon: 1));
         expect(colorOf(tester, '3'), theme.colorScheme.primary);
         expect(colorOf(tester, '99+'), isNot(theme.colorScheme.primary));
-        expect(find.byType(UnreadBadge), findsNWidgets(3));
+        // 有草稿时不显示最后发言人，草稿占两行
+        final draft = ChatDrafts.of(SignalProtocolService().currentUserId,
+            isGroup: true, id: 1);
+        addTearDown(ChatDrafts.clear);
+        draft.edit('草稿' * 60);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('小明'), findsNothing);
+        expect(find.text('你好'), findsNothing);
+        final shown = find.textContaining('草稿: ', findRichText: true);
+        expect(tester.getSize(shown).height,
+            moreOrLessEquals(Tg.chatLineHeight * 2, epsilon: 1));
+        expect(tester.getSize(find.byType(ChatListRow).first).height,
+            Tg.chatRowHeight);
+        draft.edit('');
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('小明'), findsOneWidget);
+        expect(find.byType(UnreadBadge), findsNWidgets(2), reason: '没有未读的行不放圆标');
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 10)); // AuthService 的定时器
       });

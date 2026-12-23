@@ -273,6 +273,22 @@ final visibleChatsProvider =
   ]);
 });
 
+/// 主列表最前面有几个是置顶的。单独算成一个数，会话内容变化时列表不用重建。
+final pinnedCountProvider =
+    Provider.autoDispose.family<int, ChatFilter>((ref, filter) {
+  final groups = ref.watch(groupPinProvider);
+  final chats =
+      ref.watch(chatFlagsProvider.select((f) => f.pinnedConversations));
+  final conversations = ref.watch(loadedConversationsProvider);
+  return ref
+      .watch(visibleChatsProvider(filter))
+      .items
+      .takeWhile((t) => t.isGroup
+          ? groups.contains(t.id)
+          : chats.contains(conversations?[t.id]?.id))
+      .length;
+});
+
 /// 已归档的，顺序同主列表。
 final archivedChatsProvider = Provider.autoDispose<ChatTargets>((ref) {
   final archived = ref.watch(_archivedTargetsProvider);
@@ -299,6 +315,8 @@ typedef ChatRowData = ({
   String? avatarUrl,
   String avatarSeed,
   DateTime? time,
+  /// 群里最后一条是谁发的，单独占一行。
+  String? sender,
   String preview,
   int unread,
   bool pinned,
@@ -320,6 +338,7 @@ final chatRowProvider = Provider.autoDispose
       avatarUrl: _url(c.contactAvatar),
       avatarSeed: contactAvatarSeed(c.contactUserId, c.contactUsername),
       time: JsonUtils.dateFromSeconds(c.lastActiveAt),
+      sender: null,
       preview: c.lastMessage,
       unread: c.unreadCount,
       pinned: ref.watch(chatFlagsProvider
@@ -341,7 +360,8 @@ final chatRowProvider = Provider.autoDispose
     avatarSeed: 'group-${g.id}-${g.groupName}',
     time: last?.sentAt,
     // 还没读出来时留空；没有消息时是人数和我的角色
-    preview: last?.format(language) ?? (known ? _memberLine(g, language) : ''),
+    sender: last?.senderName(language),
+    preview: last?.body(language) ?? (known ? _memberLine(g, language) : ''),
     unread: ref.watch(groupUnreadCountsProvider.select((m) => m[id] ?? 0)),
     pinned: ref.watch(groupPinProvider.select((s) => s.contains(id))),
     muted: ref.watch(groupMuteProvider.select((s) => s.contains(id))),
@@ -364,3 +384,15 @@ String _memberLine(Group group, AppLanguage language) {
   final role = group.myRole;
   return role == null ? count : '$count • ${role.displayName}';
 }
+
+/// 聊天页返回键上的未读数：除 [DetailTarget] 这个会话以外的合计，免打扰的群不计，
+/// 与底栏角标一致。
+final otherUnreadProvider =
+    Provider.autoDispose.family<int, DetailTarget>((ref, current) {
+  final muted = ref.watch(groupMuteProvider);
+  var total = 0;
+  ref.watch(_unreadProvider).forEach((t, count) {
+    if (t != current && !(t.isGroup && muted.contains(t.id))) total += count;
+  });
+  return total;
+});

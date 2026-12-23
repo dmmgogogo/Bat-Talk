@@ -11,6 +11,7 @@ import 'package:bat_talk/models/conversation_model.dart';
 import 'package:bat_talk/models/friend_model.dart';
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';
+import 'package:bat_talk/providers/chat_list_provider.dart';
 import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
@@ -38,14 +39,19 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/desktop/desktop_call_overlay.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/start_call.dart';
+import 'package:bat_talk/ui/route_stack.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/chat/image_viewer_screen.dart';
+import 'package:bat_talk/ui/screens/chat/contact_info_screen.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_header.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/composer_sending.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
+import 'package:bat_talk/ui/screens/groups/group_info_screen.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
@@ -59,6 +65,7 @@ import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -154,6 +161,9 @@ class _Conversations extends ConversationsNotifier {
   _Conversations(super.service);
   static bool hidden = false;
 
+  /// 联系人 → 未读数
+  static Map<int, int> unread = {};
+
   @override
   Future<List<Conversation>> fetchConversations() async => hidden ? [] : [
         for (final (id, contact) in [(54, _carol), (_conv, _bob)])
@@ -165,7 +175,7 @@ class _Conversations extends ConversationsNotifier {
             lastMessage: '旧消息',
             lastMessageType: 1,
             lastActiveAt: 500,
-            unreadCount: 0,
+            unreadCount: unread[contact] ?? 0,
           ),
       ];
 }
@@ -230,6 +240,9 @@ class _Groups extends GroupService {
   }
 
   @override
+  Future<void> removeMember({required int groupId, required int userId}) =>
+      slow!.future;
+  @override
   Future<void> leaveGroup(int groupId) =>
       slow?.future ?? super.leaveGroup(groupId);
   @override
@@ -241,7 +254,8 @@ class _Groups extends GroupService {
 
   @override
   Future<List<GroupMember>> getGroupMembers(int groupId) async =>
-      offline ? throw Exception('无法连接到服务器') : [];
+      offline ? throw Exception('无法连接到服务器') : members;
+  List<GroupMember> members = [];
   @override
   Future<Map<String, dynamic>> getGroupKeyStatus(int groupId) async {
     statusCalls++;
@@ -375,6 +389,11 @@ class _Call implements CallService {
 
 class _NoFriends extends FriendService {
   static List<Friend> friends = [];
+
+  /// 屏蔽请求等它完成才返回
+  static Completer<void>? blocking;
+  @override
+  Future<void> blockFriend(int friendId) => blocking!.future;
   @override
   Future<List<Friend>> getFriendList() async => friends;
 }
@@ -506,6 +525,7 @@ void main() {
       },
           child: MaterialApp(
               navigatorKey: navigatorKey,
+              navigatorObservers: [appRouteStack],
               theme: AppSkin.classicBlueTheme(),
               home: screen)),
     ));
@@ -1783,23 +1803,24 @@ void main() {
     }
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
-    // 其余操作点头像进
+    // 其余操作点头像进资料页，屏蔽和举报在「更多」里
     await tester.tap(find
         .descendant(
             of: find.byType(ChatScreen), matching: find.byType(SkinAvatar))
         .last);
     await settle(tester);
-    expect(find.byType(BottomSheet), findsOneWidget);
-    for (final k in [
-      'safety_title',
-      'voice_call',
-      'call_video',
-      'block_user',
-      'report_user'
-    ]) {
+    expect(find.byType(ContactInfoScreen), findsOneWidget);
+    for (final k in ['safety_title', 'voice_call', 'call_video']) {
+      expect(find.text(t.t(k)), findsOneWidget, reason: k);
+    }
+    await tester.tap(find.text(t.t('more')));
+    await settle(tester);
+    for (final k in ['block_user', 'report_user']) {
       expect(find.text(t.t(k)), findsOneWidget, reason: k);
     }
     await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await tester.tap(find.byType(SettingsBackButton));
     await settle(tester);
     await tester.longPress(find.text('合同.pdf'));
     await settle(tester);
@@ -2552,7 +2573,7 @@ void main() {
 
     await tester.tap(find.descendant(of: groupPage, matching: find.text('2 人')));
     await settle(tester);
-    inRightPane(find.byType(BottomSheet));
+    inRightPane(find.byType(GroupInfoScreen));
     expect(find.text(t.t('group_edit_info')), findsOneWidget);
     tester.view.physicalSize = const Size(1700, 900);
     await settle(tester);
@@ -2564,13 +2585,13 @@ void main() {
         reason: '右栏很宽时不拉满');
     tester.view.physicalSize = const Size(1080, 900);
     await settle(tester);
-    await tester.tapAt(const Offset(700, 30));
+    await tester.tap(find.byType(SettingsBackButton));
     await settle(tester);
-    await choose('group_members');
-    inRightPane(find.byType(BottomSheet));
-    await tester.tap(find.byIcon(Icons.close));
-    await settle(tester);
-    expect(find.byType(BottomSheet), findsNothing);
+    await choose('group_info');
+    inRightPane(find.byType(GroupInfoScreen));
+    // 盖着资料页时再点同一个群：回到聊天
+    await openGroup(tester);
+    expect(find.byType(GroupInfoScreen), findsNothing);
     await choose('group_pending_title');
     inRightPane(find.byType(PendingMembersScreen));
     // 盖着下级页时再点同一个群：回到聊天
@@ -2605,7 +2626,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text(t.t('group_invite')));
     await settle(tester);
-    await tester.tap(find.byType(Checkbox));
+    await tester.tap(find.byType(TgCheck));
     await settle(tester);
     groups.slow = Completer();
     await tester.tap(find.text('${t.t('invite_confirm')} (1)'));
@@ -2696,7 +2717,14 @@ void main() {
       await showDesktop(tester);
       await openGroup(tester);
       final box = find.byType(CircularProgressIndicator);
+      // 改资料、换头像在群资料页里进行，完成后仍停在那里
+      final chatPage = find.byType(GroupChatScreen, skipOffstage: false);
       Future<void> begin() async {
+        final info = find.byType(SettingsBackButton);
+        if (info.evaluate().isNotEmpty) {
+          await tester.tap(info);
+          await settle(tester);
+        }
         groups.slow = Completer();
         await start(tester);
         await settle(tester);
@@ -2709,7 +2737,7 @@ void main() {
       await settle(tester);
       expect(box, findsNothing);
       expect(find.text(t.t(failed)), findsOneWidget);
-      expect(groupPage, findsOneWidget);
+      expect(chatPage, findsOneWidget);
       if (find.text('确定').evaluate().isNotEmpty) {
         await tester.tap(find.text('确定'));
       }
@@ -2730,7 +2758,7 @@ void main() {
       groups.slow!.complete();
       await settle(tester);
       expect(box, findsNothing);
-      expect(groupPage, closes ? findsNothing : findsOneWidget);
+      expect(chatPage, closes ? findsNothing : findsOneWidget);
       expect(find.byType(DesktopShell), findsOneWidget);
       expect(tester.takeException(), isNull);
       await close(tester);
@@ -2925,8 +2953,499 @@ void main() {
       await settle(tester);
       await tester.tap(find.text(t.t(key)));
       await settle(tester);
+      await tester.tap(find.byType(SettingsBackButton));
+      await settle(tester);
     }
     expect(calls, [(_bob, false), (_bob, true)]);
+    await close(tester);
+  });
+
+  testWidgets('返回胶囊的未读：不算当前会话和免打扰的群；读完消失', (tester) async {
+    _Conversations.unread = {_bob: 5, _carol: 3};
+    addTearDown(() => _Conversations.unread = {});
+    groups
+      ..second = true
+      ..unread = 4;
+    Finder badge(String s) =>
+        find.descendant(of: find.byType(ChatHeader), matching: find.text(s));
+    await show(tester, chat);
+    expect(badge('11'), findsOneWidget, reason: '3 + 两个群各 4');
+    // 打开聊天会清掉它自己的未读，排除的是哪个会话要直接问
+    expect(
+        container(tester)
+            .read(otherUnreadProvider(const DetailTarget.chat(_carol))),
+        8);
+    expect(
+        container(tester)
+            .read(otherUnreadProvider(const DetailTarget.group(_gid))),
+        7);
+    container(tester).read(groupMuteProvider.notifier).toggle(_gid + 1);
+    await settle(tester);
+    expect(badge('7'), findsOneWidget);
+    container(tester).read(groupMuteProvider.notifier).toggle(_gid);
+    container(tester).read(conversationsProvider.notifier).clearUnread(_carol);
+    await settle(tester);
+    expect(
+        find.descendant(
+            of: find.byType(ChatHeader),
+            matching: find.textContaining(RegExp(r'^\d+\+?$'))),
+        findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('私聊连发：同一串挨着、只有最后一条带尾巴；换人或跨天断开', (tester) async {
+    private = [
+      received(1, text: '一'),
+      received(2, text: '二'),
+      received(3, text: '三', from: _carol),
+    ];
+    await show(tester, chat);
+    Rect of(String s) => tester.getRect(find.widgetWithText(ChatTextBubble, s));
+    BubbleRun run(String s) => tester
+        .widget<ChatTextBubble>(find.widgetWithText(ChatTextBubble, s))
+        .run;
+    expect(of('一').left, 10);
+    expect(of('二').top - of('一').bottom, 2);
+    expect(of('三').top - of('二').bottom, 8);
+    expect(run('一'), (first: true, last: false));
+    expect(run('二'), (first: false, last: true));
+    expect(run('三'), kSingleBubble);
+    await close(tester);
+  });
+
+  testWidgets('联系人资料页：每一项都真的能用，没有的功能不摆按钮', (tester) async {
+    _NoFriends.friends = [
+      Friend(
+          userId: _bob,
+          username: 'bobby',
+          status: FriendStatus.accepted,
+          isInitiator: true,
+          createdAt: DateTime(2026)),
+    ];
+    addTearDown(() => _NoFriends.friends = []);
+    await show(tester, chat);
+    final info = find.byType(ContactInfoScreen);
+    await tester.tap(find.descendant(
+          of: find.byType(ChatHeader), matching: find.byType(SkinAvatar)));
+    await settle(tester);
+    expect(info, findsOneWidget);
+    expect(find.text('@bobby'), findsOneWidget);
+    expect(find.text(t.t('contact_unverified')), findsOneWidget);
+    for (final fake in ['静音', '搜索', '媒体', '链接', '动态']) {
+      expect(find.descendant(of: info, matching: find.text(fake)), findsNothing);
+    }
+    await tester.tap(find.text(t.t('safety_title')));
+    await settle(tester);
+    expect(find.byType(ContactSecurityScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ContactSecurityScreen))).pop();
+    await settle(tester);
+    for (final (key, shown) in [
+      ('block_user', find.byType(AlertDialog)),
+      ('report_user', find.text(t.t('report_reason_label'))),
+    ]) {
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      await tester.tap(find.text(t.t(key)));
+      await settle(tester);
+      expect(shown, findsOneWidget, reason: key);
+      await tester.tap(find.text(t.t('cancel')));
+      await settle(tester);
+      expect(info, findsOneWidget, reason: '关弹窗不关资料页');
+    }
+    await close(tester);
+  });
+
+  GroupMember member(int id, String name, GroupRole role) => GroupMember(
+      userId: id,
+      username: 'user$id',
+      displayName: name,
+      role: role,
+      joinedAt: DateTime(2026),
+      isMuted: false);
+
+  testWidgets('手机群资料页：旧菜单的每一项都在，静音真的生效，普通成员不能改也不能移除',
+      (tester) async {
+    groups.members = [
+      member(1, '甲', GroupRole.owner),
+      member(2, '乙', GroupRole.admin),
+      member(3, '丙', GroupRole.member),
+    ];
+    for (final role in GroupRole.values) {
+      groups.role = role;
+      await show(tester, group);
+      await tester.tap(find.descendant(
+          of: find.byType(ChatHeader), matching: find.byType(SkinAvatar)));
+      await settle(tester);
+      expect(find.byType(GroupInfoScreen), findsOneWidget);
+      final canEdit = role != GroupRole.member;
+      for (final key in ['group_edit_info', 'group_set_avatar']) {
+        expect(find.text(t.t(key)), canEdit ? findsOneWidget : findsNothing);
+      }
+      for (final key in [
+        'group_pending_title',
+        'group_security_title',
+        'group_invite'
+      ]) {
+        expect(find.text(t.t(key)), findsOneWidget, reason: '$role $key');
+      }
+      expect(find.widgetWithText(RoleTag, '群主'), findsOneWidget);
+      expect(find.widgetWithText(RoleTag, '管理员'), findsOneWidget);
+      expect(find.widgetWithText(RoleTag, '成员'), findsNothing);
+      // 群主不能被移除，其余两人管理员以上可以
+      expect(find.byTooltip(t.t('kick_member')),
+          canEdit ? findsNWidgets(2) : findsNothing);
+
+      final muted = container(tester).read(groupMuteProvider).contains(_gid);
+      await tester.tap(find.text(t.t(muted ? 'group_unmute' : 'group_mute')));
+      await settle(tester);
+      expect(container(tester).read(groupMuteProvider).contains(_gid), !muted);
+
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      final owner = role == GroupRole.owner;
+      expect(find.text(t.t('group_clear_history')), findsOneWidget);
+      expect(find.text(t.t('group_dissolve')),
+          owner ? findsOneWidget : findsNothing);
+      expect(
+          find.text(t.t('group_leave')), owner ? findsNothing : findsOneWidget);
+      await tester.tapAt(const Offset(200, 20));
+      await settle(tester);
+      await close(tester);
+    }
+  });
+
+  testWidgets('手机群资料页退群：关掉资料页和群聊页；开着资料页时群被解散也一样', (tester) async {
+    final chatPage = find.byType(GroupChatScreen, skipOffstage: false);
+    final infoPage = find.byType(GroupInfoScreen, skipOffstage: false);
+    Future<void> openInfo() async {
+      await show(tester, const Scaffold(body: Text('首页')));
+      navigatorKey.currentState!
+          .push(MaterialPageRoute<void>(builder: (_) => group));
+      await settle(tester);
+      await tester.tap(find.descendant(
+          of: find.byType(ChatHeader), matching: find.byType(SkinAvatar)));
+      await settle(tester);
+      expect(infoPage, findsOneWidget);
+    }
+
+    groups.role = GroupRole.member;
+    await openInfo();
+    await tester.tap(find.text(t.t('more')));
+    await settle(tester);
+    await tester.tap(find.text(t.t('group_leave')));
+    await settle(tester);
+    groups.slow = Completer()..complete();
+    await tester.tap(find.widgetWithText(FilledButton, t.t('group_leave')));
+    await settle(tester);
+    expect(chatPage, findsNothing);
+    expect(infoPage, findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+
+    await openInfo();
+    await push(tester, 'group_dissolved', {'group_id': _gid, 'group_name': 'G'});
+    await settle(tester);
+    expect(chatPage, findsNothing);
+    expect(infoPage, findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  final chatPages = find.byType(ChatScreen, skipOffstage: false);
+  final groupPages = find.byType(GroupChatScreen, skipOffstage: false);
+  final infoPages = find.byType(GroupInfoScreen, skipOffstage: false);
+  Finder headerAvatar() => find.descendant(
+      of: find.byType(ChatHeader), matching: find.byType(SkinAvatar));
+
+  /// 首页上面打开 [page]，再进它的资料页。
+  Future<void> openInfoOver(WidgetTester tester, Widget page) async {
+    silence(tester);
+    await show(tester, const Scaffold(body: Text('首页')));
+    await pushPage(tester, page);
+    await tester.tap(headerAvatar());
+    await settle(tester);
+  }
+
+  Future<void> endCall(WidgetTester tester, _Call call) async {
+    call.end();
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.byType(CallScreen), findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+  }
+
+  for (final notice in ['解散', '被踢']) {
+    final (type, extra) = notice == '解散'
+        ? ('group_dissolved', <String, Object>{'group_name': 'G'})
+        : ('group_member_removed', <String, Object>{'reason': 'kicked'});
+    Map<String, Object> data() => {
+          'group_id': _gid,
+          if (notice == '被踢') 'removed_user_id': uid,
+          ...extra,
+        };
+
+    testWidgets('手机通话盖着资料页和下级页时群$notice：全部关掉，通话页还在', (tester) async {
+      await openInfoOver(tester, group);
+      await tester.tap(find.text(t.t('group_invite')));
+      await settle(tester);
+      expect(find.byType(InviteFriendsScreen), findsOneWidget);
+      final call = _Call();
+      await pushPage(tester, callPage(call));
+      await push(tester, type, data());
+      await settle(tester);
+      expect(find.byType(CallScreen), findsOneWidget);
+      expect(groupPages, findsNothing);
+      expect(infoPages, findsNothing);
+      expect(find.byType(InviteFriendsScreen, skipOffstage: false),
+          findsNothing);
+      await endCall(tester, call);
+      await close(tester);
+    });
+  }
+
+  testWidgets('自己被移出群：手机和桌面都关掉群聊页和下级页并提示；别人被移出、自己退出不关',
+      (tester) async {
+    Future<void> removed(int who, String reason) async {
+      await push(tester, 'group_member_removed', {
+        'group_id': _gid,
+        'removed_user_id': who,
+        'removed_username': 'X',
+        'reason': reason
+      });
+      await settle(tester);
+    }
+
+    await openInfoOver(tester, group);
+    await removed(_carol, 'kicked');
+    await removed(uid, 'left');
+    expect(infoPages, findsOneWidget);
+    await removed(uid, 'kicked');
+    expect(find.text(t.t('group_kicked_notice')), findsOneWidget);
+    expect(groupPages, findsNothing);
+    expect(infoPages, findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+
+    await showDesktop(tester);
+    await openGroup(tester);
+    await tester.tap(menuButton);
+    await settle(tester);
+    await tester.tap(find.text(t.t('group_info')));
+    await settle(tester);
+    await removed(uid, 'kicked');
+    expect(groupPages, findsNothing);
+    expect(infoPages, findsNothing);
+    expect(find.byType(DesktopEmptyDetail), findsOneWidget);
+    expect(DesktopNav.current.value, isNull);
+    await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  for (final dissolve in [false, true]) {
+    final key = dissolve ? 'group_dissolve' : 'group_leave';
+    testWidgets('手机${dissolve ? '解散' : '退群'}等待时来电：成功后只关群聊页，通话页还在',
+        (tester) async {
+      groups.role = dissolve ? GroupRole.owner : GroupRole.member;
+      await openInfoOver(tester, group);
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      await tester.tap(find.text(t.t(key)));
+      await settle(tester);
+      groups.slow = Completer();
+      await tester.tap(find.widgetWithText(FilledButton, t.t(key)));
+      await settle(tester);
+      final call = _Call();
+      await pushPage(tester, callPage(call));
+      groups.slow!.complete();
+      await settle(tester);
+      expect(find.byType(CallScreen), findsOneWidget);
+      expect(groupPages, findsNothing);
+      await endCall(tester, call);
+      await close(tester);
+    });
+  }
+
+  testWidgets('从资料页屏蔽成功：资料页和聊天页一起关；等待时来电不关通话页；失败都留着',
+      (tester) async {
+    addTearDown(() => _NoFriends.blocking = null);
+    final infos = find.byType(ContactInfoScreen, skipOffstage: false);
+    Future<void> block() async {
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      await tester.tap(find.text(t.t('block_user')));
+      await settle(tester);
+      _NoFriends.blocking = Completer();
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(TextButton, t.t('block_user'))));
+      await settle(tester);
+    }
+
+    await openInfoOver(tester, chat);
+    await block();
+    _NoFriends.blocking!.completeError(Exception('断网'));
+    await settle(tester);
+    expect(infos, findsOneWidget);
+    expect(chatPages, findsOneWidget);
+    await waitForSnackBar(tester);
+    await block();
+    _NoFriends.blocking!.complete();
+    await settle(tester);
+    expect(infos, findsNothing);
+    expect(chatPages, findsNothing);
+    expect(find.text('首页'), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+
+    await openInfoOver(tester, chat);
+    await block();
+    final call = _Call();
+    await pushPage(tester, callPage(call));
+    _NoFriends.blocking!.complete();
+    await settle(tester);
+    expect(find.byType(CallScreen), findsOneWidget);
+    expect(infos, findsNothing);
+    expect(chatPages, findsNothing);
+    await endCall(tester, call);
+    await close(tester);
+
+    await showDesktop(tester);
+    await tester.tap(inList('U$_bob'));
+    await settle(tester);
+    await tester.tap(menuButton);
+    await settle(tester);
+    await tester.tap(find.text(t.t('contact_info')));
+    await settle(tester);
+    await block();
+    _NoFriends.blocking!.complete();
+    await settle(tester);
+    expect(infos, findsNothing);
+    expect(chatPages, findsNothing);
+    expect(find.byType(DesktopEmptyDetail), findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  testWidgets('群资料没加载出来：资料页能打开，静音、安全、清除照常；重试成功后才有退群',
+      (tester) async {
+    groups
+      ..offline = true
+      ..role = GroupRole.member;
+    await openInfoOver(tester, group);
+    expect(infoPages, findsOneWidget);
+    final muted = container(tester).read(groupMuteProvider).contains(_gid);
+    await tester.tap(find.text(t.t(muted ? 'group_unmute' : 'group_mute')));
+    await settle(tester);
+    expect(container(tester).read(groupMuteProvider).contains(_gid), !muted);
+    await tester.tap(find.text(t.t('group_security_title')));
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text(t.t('close')));
+    await settle(tester);
+    Future<void> more() async {
+      await tester.tap(find.text(t.t('more')));
+      await settle(tester);
+      expect(find.text(t.t('group_clear_history')), findsOneWidget);
+      expect(find.text(t.t('group_dissolve')), findsNothing);
+    }
+
+    await more();
+    expect(find.text(t.t('group_leave')), findsNothing);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+
+    groups.offline = false;
+    await tester.tap(find.text(t.t('retry')));
+    await settle(tester);
+    expect(find.text(t.t('retry')), findsNothing);
+    await more();
+    expect(find.text(t.t('group_leave')), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await settle(tester);
+    await close(tester);
+  });
+
+  testWidgets('群资料页开着时群密钥到了又没了：待确认成员跟着出现、消失', (tester) async {
+    final hasKey = ValueNotifier(false);
+    addTearDown(hasKey.dispose);
+    void none() {}
+    await show(
+        tester,
+        GroupInfoScreen(
+          groupId: _gid,
+          canReviewPending: hasKey,
+          onInvite: none,
+          onPending: none,
+          onSecurity: none,
+          onEdit: none,
+          onAvatar: none,
+          onClearHistory: none,
+          onLeave: none,
+          onDissolve: none,
+          onKick: (_, __) {},
+        ));
+    final pending = find.text(t.t('group_pending_title'));
+    expect(pending, findsNothing);
+    hasKey.value = true;
+    await tester.pump();
+    expect(pending, findsOneWidget);
+    hasKey.value = false;
+    await tester.pump();
+    expect(pending, findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('移除成员后马上返回聊天页：仍提示成功', (tester) async {
+    groups
+      ..role = GroupRole.owner
+      ..members = [member(3, '丙', GroupRole.member)];
+    await openInfoOver(tester, group);
+    await tester.ensureVisible(find.byTooltip(t.t('kick_member')));
+    await tester.tap(find.byTooltip(t.t('kick_member')));
+    await settle(tester);
+    groups.slow = Completer();
+    await tester.tap(find.widgetWithText(TextButton, t.t('confirm')));
+    await settle(tester);
+    await tester.tap(find.byType(SettingsBackButton));
+    await settle(tester);
+    expect(infoPages, findsNothing);
+    groups.slow!.complete();
+    await settle(tester);
+    expect(find.text(t.t('kick_member_failed')), findsNothing);
+    expect(find.text(t.t('kick_member_success').replaceAll('{name}', '丙')),
+        findsOneWidget);
+    await waitForSnackBar(tester);
+    await close(tester);
+  });
+
+  testWidgets('桌面资料页：Tab 到操作按钮上按回车能用', (tester) async {
+    await showDesktop(tester);
+    await openGroup(tester);
+    await tester.tap(menuButton);
+    await settle(tester);
+    await tester.tap(find.text(t.t('group_info')));
+    await settle(tester);
+    final muted = container(tester).read(groupMuteProvider).contains(_gid);
+    final label = find.text(t.t(muted ? 'group_unmute' : 'group_mute'));
+    var reached = false;
+    for (var i = 0; i < 12 && !reached; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = primaryFocus?.context;
+      reached = focused != null &&
+          find
+              .ancestor(of: label, matching: find.byWidget(focused.widget))
+              .evaluate()
+              .isNotEmpty &&
+          tester.getSize(find.byWidget(focused.widget)).height < 100;
+    }
+    expect(reached, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(container(tester).read(groupMuteProvider).contains(_gid), !muted);
     await close(tester);
   });
 
