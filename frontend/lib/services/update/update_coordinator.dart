@@ -13,6 +13,8 @@ import '../../ui/widgets/upgrade_dialog.dart';
 import '../chat_visibility.dart';
 import '../desktop_bridge.dart';
 import '../update_service.dart';
+import '../../utils/dialogs.dart';
+import '../../ui/widgets/tg/tg_confirm.dart';
 import 'android_apk_installer.dart';
 import 'release_manifest.dart';
 
@@ -164,8 +166,8 @@ class UpdateCoordinator {
   /// 弹窗自己监听 [status]，途中变成强制升级就关不掉了，不用另开一个。
   Future<void> _showDialog(BuildContext context) {
     final navigator = Navigator.of(context, rootNavigator: true);
-    final dialog = _dialog = DialogRoute<void>(
-      context: navigator.context,
+    final dialog = _dialog = tgDialogRoute<void>(
+      navigator.context,
       settings: const IndependentRoute(),
       builder: (_) => UpgradeDialog(
         status: _status,
@@ -245,12 +247,15 @@ class UpdateCoordinator {
       return;
     }
     final t = AppText(AppLanguageNotifier.currentLanguage());
-    messenger?.showSnackBar(SnackBar(
-      content: Text(t.t(waiting
+    if (messenger == null || !messenger.mounted) return;
+    showToastOn(
+      messenger,
+      t.t(waiting
           ? 'upgrade_after_call'
           : status.checkFailed
               ? 'update_check_failed'
-              : 'update_latest')),
-    ));
+              : 'update_latest'),
+      kind: status.checkFailed && !waiting ? ToastKind.error : null,
+    );
   }
 }

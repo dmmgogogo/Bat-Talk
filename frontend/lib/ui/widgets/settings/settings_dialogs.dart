@@ -1,12 +1,11 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-import '../../route_stack.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../theme/tg_mac_metrics.dart';
-import 'settings_list.dart';
+import '../tg/tg_confirm.dart';
 
-/// 确认框：手机是 iOS 样式，电脑是居中的小对话框。确认返回 true。
+/// 确认框，说明可以有几段。确认返回 true。
 /// [messages] 每项一段；[note] 是最后的小字补充。
 Future<bool?> showSettingsConfirm(
   BuildContext context, {
@@ -19,9 +18,7 @@ Future<bool?> showSettingsConfirm(
 }) {
   Widget body(BuildContext context) => Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: DesktopLayout.enabled
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final (i, message) in messages.indexed)
             Padding(
@@ -41,9 +38,9 @@ Future<bool?> showSettingsConfirm(
             ),
         ],
       );
-  return _show<bool>(
+  return showTgDialog<bool>(
     context,
-    (context) => _SettingsDialog(
+    builder: (context) => _SettingsDialog(
       title: title,
       content: body(context),
       confirmText: confirmText,
@@ -68,9 +65,9 @@ Future<String?> showSettingsInput(
   required String cancelText,
   bool destructive = false,
 }) =>
-    _show<String>(
+    showTgDialog<String>(
       context,
-      (_) => _InputDialog(
+      builder: (_) => _InputDialog(
         title: title,
         message: message,
         initial: initial,
@@ -107,15 +104,6 @@ Future<T?> showSettingsActionSheet<T>(
       ),
     );
 
-Future<T?> _show<T>(BuildContext context, WidgetBuilder builder) =>
-    DesktopLayout.enabled
-        ? showDialog<T>(
-            context: context,
-            routeSettings: OwnedRoute.of(context),
-            builder: builder)
-        : showCupertinoDialog<T>(
-            context: context, barrierDismissible: true, builder: builder);
-
 class _SettingsDialog extends StatelessWidget {
   const _SettingsDialog({
     required this.title,
@@ -140,102 +128,17 @@ class _SettingsDialog extends StatelessWidget {
   final bool focusCancel;
 
   @override
-  Widget build(BuildContext context) {
-    if (!DesktopLayout.enabled) {
-      return CupertinoAlertDialog(
-        title: Text(title),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: content,
-        ),
+  Widget build(BuildContext context) => TgDialog(
+        title: title,
+        content: content,
         actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context),
-            child: Text(cancelText),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: !destructive,
-            isDestructiveAction: destructive,
-            onPressed: onConfirm,
-            child: Text(confirmText),
-          ),
+          TgDialogButton(confirmText,
+              destructive: destructive, onPressed: onConfirm),
+          TgDialogButton(cancelText,
+              autofocus: focusCancel && DesktopLayout.enabled,
+              onPressed: () => Navigator.pop(context)),
         ],
       );
-    }
-    final cs = Theme.of(context).colorScheme;
-    final shape =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
-    const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
-    // 两侧留白加在里面，滚动条贴着对话框边
-    const side = EdgeInsets.symmetric(horizontal: 22);
-    return Dialog(
-      backgroundColor: SettingsColors.card(context),
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 20, 0, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: side,
-                child: Text(title,
-                    style: TextStyle(
-                        fontSize: TgMac.dialogTitle,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurface)),
-              ),
-              const SizedBox(height: 10),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: side,
-                  child: DefaultTextStyle.merge(
-                    style: TextStyle(
-                        fontSize: TgMac.text, height: 1.45, color: cs.onSurface),
-                    child: content,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              // 窄窗口、长文案时按钮自动换成上下排列
-              Padding(
-                padding: side,
-                child: OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  overflowAlignment: OverflowBarAlignment.end,
-                  spacing: 8,
-                  overflowSpacing: 8,
-                  children: [
-                    TextButton(
-                      autofocus: focusCancel,
-                      onPressed: () => Navigator.pop(context),
-                      style:
-                          TextButton.styleFrom(shape: shape, padding: padding),
-                      child: Text(cancelText),
-                    ),
-                    FilledButton(
-                      onPressed: onConfirm,
-                      style: FilledButton.styleFrom(
-                        shape: shape,
-                        padding: padding,
-                        backgroundColor: destructive ? cs.error : null,
-                        foregroundColor: destructive ? cs.onError : null,
-                      ),
-                      child: Text(confirmText),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _InputDialog extends StatefulWidget {

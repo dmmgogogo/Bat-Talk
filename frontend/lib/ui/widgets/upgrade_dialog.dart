@@ -3,14 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/app_config.dart';
-import '../../platform/desktop_caps.dart';
 import '../../services/desktop_bridge.dart';
 import '../../services/update/android_apk_installer.dart';
 import '../../services/update/release_manifest.dart';
 import '../../services/update_service.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
-import 'centered_scroll.dart';
+import 'tg/tg_confirm.dart';
 
 /// 升级弹窗，只由 UpdateCoordinator 打开。跟着 [status] 重建，强制升级时关不掉。
 class UpgradeDialog extends StatefulWidget {
@@ -181,16 +180,11 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
 
     return PopScope(
       canPop: !force && !busy,
-      child: AlertDialog(
-        icon: Icon(Icons.system_update_alt,
-            size: DesktopLayout.enabled ? 32 : 40, color: cs.primary),
-        title: Text(t.t(title), textAlign: TextAlign.center),
-        contentPadding: dialogContentPadding,
-        content: SizedBox(
-          width: DesktopLayout.enabled ? 344 : 320,
-          child: SingleChildScrollView(
-            padding: dialogScrollPadding,
-            child: Column(
+      child: TgDialog(
+        icon: Icons.system_update_alt,
+        title: t.t(title),
+        width: 340,
+        content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -242,42 +236,33 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                 ],
               ],
             ),
-          ),
-        ),
         actions: busy
             ? [
                 if (_apk.active || _phase.cancellable)
-                  TextButton(
-                    onPressed: UpgradeDialog.cancelDownload,
-                    child: Text(t.t('upgrade_cancel_download')),
-                  ),
+                  TgDialogButton(t.t('upgrade_cancel_download'),
+                      onPressed: UpgradeDialog.cancelDownload),
               ]
             : [
-                if (latest == null
-                    ? _pending
-                    : android ||
-                        _phase == DesktopUpdatePhase.notFound ||
-                        _phase == DesktopUpdatePhase.failed)
-                  TextButton(
-                    onPressed: _openInBrowser,
-                    child: Text(t.t('upgrade_use_browser')),
-                  ),
-                if (!force)
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: Text(t.t(
-                        _pending ? 'upgrade_later' : 'patch_ready_ok')),
-                  ),
                 if (_pending)
-                  FilledButton(
+                  TgDialogButton(
+                    t.t(ready ? 'upgrade_install_relaunch' : 'upgrade_now'),
                     onPressed: _checking
                         ? null
                         : ready
                             ? DesktopBridge.installUpdate
                             : _update,
-                    child: Text(
-                        t.t(ready ? 'upgrade_install_relaunch' : 'upgrade_now')),
                   ),
+                if (latest == null
+                    ? _pending
+                    : android ||
+                        _phase == DesktopUpdatePhase.notFound ||
+                        _phase == DesktopUpdatePhase.failed)
+                  TgDialogButton(t.t('upgrade_use_browser'),
+                      onPressed: _openInBrowser),
+                if (!force)
+                  TgDialogButton(
+                      t.t(_pending ? 'upgrade_later' : 'patch_ready_ok'),
+                      onPressed: () => Navigator.of(context).pop()),
               ],
       ),
     );
