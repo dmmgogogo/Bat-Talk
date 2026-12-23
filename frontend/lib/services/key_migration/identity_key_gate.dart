@@ -136,6 +136,9 @@ class IdentityGateNetwork {
         authState: AuthSession.stateFull,
       );
 
+  /// 升级前登录的换成带设备号的会话，不需要换时立即返回。不抛异常。
+  Future<void> upgradeSession() => AuthService().ensureDeviceSession();
+
   /// 当前会话是不是待授权。
   bool get sessionPending => !AuthSession.isAuthorized;
 
@@ -238,6 +241,7 @@ class IdentityKeyGate {
     return _serialized(() async {
       await _network.verifyInstall();
       _requireSession(userId);
+      await _upgradeSession(userId);
       return _activateIfPending(
           userId, await _evaluate(userId, onError: onBackgroundError));
     });
@@ -252,6 +256,7 @@ class IdentityKeyGate {
     final userId = _requireInitialized();
     return _serialized(() async {
       _requireSession(userId);
+      await _upgradeSession(userId);
       final wasPending = _network.sessionPending;
       final result = await _activateIfPending(
           userId, await _evaluate(userId, onError: onBackgroundError));
@@ -263,6 +268,12 @@ class IdentityKeyGate {
       }
       return result;
     });
+  }
+
+  /// 在比对指纹之前换证：旧 token 查不了指纹。换不了（断网）时照旧按本机记录判断，下次再换。
+  Future<void> _upgradeSession(int userId) async {
+    await _network.upgradeSession().timeout(_startupTimeout, onTimeout: () {});
+    _requireSession(userId);
   }
 
   /// 结论是放行、会话却待授权时走挑战。所有会返回 ready 的入口都要经过这里。
@@ -386,8 +397,10 @@ class IdentityKeyGate {
   /// - 服务器有别的钥：返回 [KeyGateResult.needsResetPassword]，此时还没生成新钥。
   Future<KeyGateResult> beginReset() {
     final userId = _requireInitialized();
-    return _serialized(() async =>
-        _activateIfPending(userId, (await _beginReset(userId)).result));
+    return _serialized(() async {
+      await _upgradeSession(userId);
+      return _activateIfPending(userId, (await _beginReset(userId)).result);
+    });
   }
 
   Future<({KeyGateResult result, String? serverFingerprint})> _beginReset(
@@ -420,6 +433,7 @@ class IdentityKeyGate {
   Future<KeyGateResult> resetIdentity(String password) {
     final userId = _requireInitialized();
     return _serialized(() async {
+      await _upgradeSession(userId);
       if (_signal.pendingIdentityUpload?.reset != true ||
           !_signal.hasIdentityKey()) {
         final begin = await _beginReset(userId);

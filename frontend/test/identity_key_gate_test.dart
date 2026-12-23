@@ -83,6 +83,17 @@ class _FakeServer extends IdentityGateNetwork {
   @override
   Future<void> verifyInstall() async {}
 
+  /// 升级前的会话：换来的是待授权的
+  bool legacy = false;
+
+  @override
+  Future<void> upgradeSession() async {
+    if (!legacy) return;
+    events.add('upgrade');
+    legacy = false;
+    pending = true;
+  }
+
   @override
   Future<void> startNetworkServices() async => servicesStarted++;
 
@@ -725,6 +736,23 @@ void main() {
       }
       expect(server.servicesStarted, 1,
           reason: '只有 2204 那条路径由闸门启动，其他由调用方启动');
+    });
+
+    test('升级前的会话：比对指纹之前就换证，对得上才走挑战；对不上、没有钥的不走', () async {
+      final fp = await seedKey();
+      for (final (fingerprint, result, activations) in [
+        (fp, KeyGateResult.ready, 1),
+        ('ffffffffffffffff', KeyGateResult.identityMismatch, 0),
+      ]) {
+        server
+          ..fingerprints[uid] = fingerprint
+          ..legacy = true
+          ..pending = false
+          ..activations = 0
+          ..duringStatus = () async => expect(server.legacy, isFalse);
+        expect(await gate.onColdStart(), result);
+        expect(server.activations, activations);
+      }
     });
 
     test('正式会话不走挑战，连上 WS 时也不重复启动网络服务', () async {

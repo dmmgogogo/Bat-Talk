@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart' show navigatorKey;
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/chat_local_state.dart';
@@ -14,6 +15,7 @@ import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
+import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/push_token_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/sync/sync_state_store.dart';
@@ -21,6 +23,7 @@ import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
+import 'package:cryptography/cryptography.dart' show X25519;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -83,9 +86,11 @@ void main() {
   final ws = WebSocketService();
   final oldToken = _jwt('old');
   final newToken = _jwt('new');
+  final pendingToken = _jwt('pending'); // 换证换来的，转正后才是 newToken
   const savedId = '0123456789abcdef0123456789abcdef';
 
   late HttpServer backend;
+  late String serverPub;
   late Box user;
   late Box settings;
   final requests = <_Request>[];
@@ -108,7 +113,15 @@ void main() {
       };
 
   Object? defaults(_Request r) => switch (r.path) {
-        '/auth/device-session' => ok(session(newToken, 'new-refresh')),
+        '/auth/device-session' =>
+          ok(session(pendingToken, 'pending-refresh', state: 'pending')),
+        '/auth/activate/challenge' => ok({
+            'challenge_id': '0f1e2d3c4b5a69788796a5b4c3d2e1f0',
+            'server_pub': serverPub,
+            'nonce': base64Encode(List.generate(32, (i) => i)),
+            'expires_in': 60,
+          }),
+        '/auth/activate' => ok(session(newToken, 'new-refresh')),
         '/keys/status' => ok({
             'identity_key_fingerprint': signal.localIdentityFingerprint(),
             'remaining_prekeys': 80,
@@ -151,6 +164,8 @@ void main() {
                   'requestPushPermission' => true,
                   _ => null,
                 });
+    serverPub = base64Encode(
+        (await (await X25519().newKeyPair()).extractPublicKey()).bytes);
     backend = await HttpServer.bind('127.0.0.1', 0);
     HttpOverrides.global = _LocalOnly(backend.port);
     backend.listen((req) async {
@@ -334,6 +349,12 @@ void main() {
     });
   });
 
+  /// 停在换机询问页：账号在服务器上有公钥，本机没有钥。
+  Future<void> noLocalKey() async {
+    await Hive.box(AppConfig.keysBox).clear();
+    await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
+  }
+
   group('存量安装换设备号', () {
     void expectOldPairKept() {
       expect(AuthSession.token, oldToken);
@@ -353,7 +374,8 @@ void main() {
       respond = (r) {
         if (r.path == '/auth/device-session') expect(sockets, isEmpty);
         if (r.path == '/auth/logout') {
-          expect(user.get('token'), newToken, reason: '新 token 要先保存好');
+          expect('Bearer ${user.get('token')}', isNot(r.auth),
+              reason: '新 token 要先保存好');
         }
         return defaults(r);
       };
@@ -362,7 +384,7 @@ void main() {
       expect(to('/auth/device-session').single.auth, 'Bearer $oldToken');
       expect(sockets.single.queryParameters['token'], newToken);
       await until(() => to('/auth/logout').isNotEmpty, '作废旧 token');
-      final revoke = to('/auth/logout').single;
+      final revoke = to('/auth/logout').first;
       expect(revoke.auth, 'Bearer $oldToken');
       expect(revoke.body['refresh_token'], 'old-refresh');
       await until(
@@ -416,7 +438,14 @@ void main() {
         if (r.path == '/auth/logout') return defaults(r);
         final token = r.auth?.replaceFirst('Bearer ', '');
         if (expired.contains(token)) return {'code': 2201, 'msg': '过期'};
-        if (r.path != '/auth/device-session' && token != newToken) {
+        if (token == pendingToken &&
+            !r.path.startsWith('/auth/activate') &&
+            r.path != '/keys/status') {
+          return {'code': 2204, 'msg': '待授权'};
+        }
+        if (r.path != '/auth/device-session' &&
+            token != newToken &&
+            token != pendingToken) {
           return {'code': 2305, 'msg': '请升级'};
         }
         return defaults(r);
@@ -488,7 +517,8 @@ void main() {
             auth
                 .setPassword(newPassword: 'x')
                 .timeout(const Duration(seconds: 5)),
-            throwsA(isNot(isA<TimeoutException>())));
+            throwsA(isA<Exception>()
+                .having((e) => '$e', '提示', contains('网络错误'))));
         expectOldPairKept();
         final reissued = _jwt('reissued');
         respond = (r) => r.path == '/auth/password' &&
@@ -499,24 +529,129 @@ void main() {
         expect(AuthSession.token, reissued);
       });
 
-      test('换证失败：保留登录态，下次请求再试', () async {
+      final networkError = throwsA(isA<DioException>()
+          .having((e) => e.type, 'type', DioExceptionType.connectionError));
+
+      test('换证失败：按网络错误报，不说请升级；保留登录态，下次请求再试', () async {
         respond = (r) =>
             r.path == '/auth/device-session' ? null : strict(r);
-        expect((await ApiService().get('/friends/list')).data['code'], 2305);
+        await expectLater(ApiService().get('/friends/list'), networkError);
         expectOldPairKept();
         respond = strict;
         expect((await ApiService().get('/friends/list')).data['code'], 200);
         expectNewPair();
       });
 
-      test('本机没有身份钥：不能换证，回登录页重新登录', () async {
-        await Hive.box(AppConfig.keysBox).clear();
-        await signal.initialize(
-            userId: 42, deviceId: AppConfig.defaultDeviceId);
-        respond = strict;
-        await ApiService().get('/keys/status');
+      test('换了证但没转正：普通请求按网络错误报，不当成已授权', () async {
+        respond = (r) =>
+            r.path == '/auth/activate/challenge' ? null : strict(r);
+        await expectLater(ApiService().get('/friends/list'), networkError);
+        expect(AuthSession.token, pendingToken);
+        expect(AuthSession.isAuthorized, isFalse);
+        await ws.connect();
+        expect(sockets, isEmpty);
+      });
+
+      test('带设备号的 token 也被要求升级：原样交给界面', () async {
+        await newLogin();
+        respond = (r) => {'code': 2305, 'msg': '请升级'};
+        expect((await ApiService().get('/friends/list')).data['msg'], '请升级');
         expect(to('/auth/device-session'), isEmpty);
-        expect(auth.isLoggedIn(), isFalse);
+      });
+
+      group('升级时停在闸门页：不退出登录，本机记录都在', () {
+        late MessageCacheService cache;
+        const other = 'ffffffffffffffff';
+        setUp(() async {
+          cache = MessageCacheService(account: 'prod_u42_');
+          await cache.saveChatMessages(5, [
+            {'id': 1}
+          ]);
+        });
+
+        /// 服务器上是别的钥，其余同 [strict]。
+        Object? elsewhere(_Request r) {
+          final reply = strict(r);
+          return r.path == '/keys/status' && (reply as Map)['code'] == 200
+              ? ok({'identity_key_fingerprint': other, 'remaining_prekeys': 80})
+              : reply;
+        }
+
+        Future<void> expectKept() async {
+          await LocalContentCleaner.idle;
+          expect(AuthSession.token, pendingToken);
+          expect(AuthSession.isAuthorized, isFalse);
+          expect(auth.getCurrentUserId(), 42);
+          expect(await cache.getChatMessages(5), hasLength(1));
+          expect(to('/auth/activate'), isEmpty);
+        }
+
+        test('身份在别处重置过', () async {
+          respond = elsewhere;
+          final before = signal.localIdentityFingerprint();
+          expect(await IdentityKeyGate().onColdStart(),
+              KeyGateResult.identityMismatch);
+          await expectKept();
+          expect(signal.localIdentityFingerprint(), before);
+          // 「查看历史」进首页：列出本机的会话，不请求服务器
+          await cache.saveChatMessages(6, [
+            {'message_id': 1, 'sender_user_id': 7, 'sent_at': 100}
+          ]);
+          final list = ConversationsNotifier(MessageService());
+          addTearDown(list.dispose);
+          await list.refresh();
+          expect([for (final c in list.state.value!) (c.id, c.contactUserId)],
+              [(6, 7)]);
+          expect(to('/messages/conversations'), isEmpty);
+          await expectKept();
+        });
+
+        test('换机询问页：选重置时闸门接口可用', () async {
+          await noLocalKey();
+          respond = elsewhere;
+          expect(await IdentityKeyGate().onColdStart(),
+              KeyGateResult.needsMigrationPrompt);
+          await expectKept();
+          expect(await IdentityKeyGate().beginReset(),
+              KeyGateResult.needsResetPassword);
+          await expectKept();
+        });
+
+        test('重置待输密码：输了密码就能完成', () async {
+          await noLocalKey();
+          await signal.generateIdentityKey(
+              userId: 42, expectedFingerprint: other, reset: true);
+          respond = (r) => r.path == '/keys/identity' &&
+                  r.auth == 'Bearer $pendingToken'
+              ? ok({
+                  'fingerprint': signal.localIdentityFingerprint(),
+                  'token': newToken,
+                  'refresh_token': 'new-refresh',
+                })
+              : elsewhere(r);
+          expect(await IdentityKeyGate().onColdStart(),
+              KeyGateResult.needsResetPassword);
+          await expectKept();
+          expect(await IdentityKeyGate().resetIdentity('pw'),
+              KeyGateResult.ready);
+          expect(AuthSession.token, newToken);
+          expect(AuthSession.isAuthorized, isTrue);
+          expect(await cache.getChatMessages(5), hasLength(1));
+        });
+
+        test('服务器上从没登记过公钥：换来的是正式的，接着上传', () async {
+          respond = (r) => switch (r.path) {
+                '/auth/device-session' => ok(session(newToken, 'new-refresh')),
+                '/keys/status' when r.auth == 'Bearer $newToken' =>
+                  ok({'identity_key_fingerprint': ''}),
+                '/keys/identity' =>
+                  ok({'fingerprint': signal.localIdentityFingerprint()}),
+                _ => strict(r),
+              };
+          expect(await IdentityKeyGate().onColdStart(), KeyGateResult.ready);
+          expect(to('/keys/identity').single.auth, 'Bearer $newToken');
+          expect(to('/auth/activate/challenge'), isEmpty);
+        });
       });
     });
 
@@ -531,7 +666,7 @@ void main() {
       ws.disconnect();
       await ws.connect();
       expect(to('/auth/device-session').length, 1);
-      expect(to('/auth/logout').where((r) => r.auth != 'Bearer $oldToken'),
+      expect(to('/auth/logout').where((r) => r.auth == 'Bearer $newToken'),
           isEmpty);
     });
 
@@ -646,14 +781,15 @@ void main() {
       expect(user.get('user_id'), 42);
     });
 
-    test('本机没有可用的钥（停在询问页）时不换；已有设备号的不换', () async {
-      await Hive.box(AppConfig.keysBox).clear();
-      await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
-      await auth.ensureDeviceSession();
-      expectOldPairKept();
+    test('已有设备号的不换；本机没有钥的照样换，只是待授权', () async {
       await newLogin();
       await auth.ensureDeviceSession();
       expect(to('/auth/device-session'), isEmpty);
+      await legacyLogin();
+      await noLocalKey();
+      await auth.ensureDeviceSession();
+      expect(AuthSession.token, pendingToken);
+      expect(AuthSession.isAuthorized, isFalse);
     });
   });
 
@@ -718,6 +854,68 @@ void main() {
       }
       await LocalContentCleaner.idle;
       expect(await cache.getChatMessages(5), isEmpty);
+    });
+
+    test('旧 token 失效、待授权的失效、refresh token 到期：退出登录，但不清聊天记录、附件和密钥',
+        () async {
+      refreshReply = () => {'code': 2201, 'msg': 'x'};
+      final temp = await Directory.systemTemp.createTemp('bat_talk_keep');
+      addTearDown(() => temp.delete(recursive: true));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(pathProvider, (_) async => temp.path);
+      addTearDown(
+          () => messenger.setMockMethodCallHandler(pathProvider, null));
+      final attachment = File('${temp.path}/attachments/x')
+        ..createSync(recursive: true);
+      final fingerprint = signal.localIdentityFingerprint();
+      await settings.delete('content_wipe_pending'); // 前面的用例留下的
+      for (final (name, enter) in <(String, Future<void> Function())>[
+        ('旧 token', legacyLogin),
+        ('待授权', () => newLogin(state: 'pending')),
+        ('refresh token 到期', () => AuthSession.save(
+              token: newToken,
+              refreshToken: _jwt('r', expired: true),
+              deviceId: savedId,
+              authState: 'full',
+              extra: {'user_id': 42},
+            )),
+      ]) {
+        await enter();
+        await ApiService().get('/probe');
+        expect(AuthSession.token, '', reason: name);
+        await LocalContentCleaner.idle;
+        expect(await cache.getChatMessages(5), hasLength(1), reason: name);
+        expect(attachment.existsSync(), isTrue, reason: name);
+        await signal.initialize(
+            userId: 42, deviceId: AppConfig.defaultDeviceId);
+        expect(signal.localIdentityFingerprint(), fingerprint, reason: name);
+      }
+      expect(settings.get('content_wipe_pending'), isNull);
+      // 同一账号重新登录后照样在，重启补做清理也不会删它
+      await LocalContentCleaner.resume();
+      await LocalContentCleaner.beginSession('prod_u42_');
+      expect(await cache.getChatMessages(5), hasLength(1));
+    });
+
+    test('会清本机记录的只有这几处', () {
+      final callers = <String>[];
+      for (final f in Directory('lib').listSync(recursive: true)) {
+        if (f is! File || !f.path.endsWith('.dart')) continue;
+        if (f.path.endsWith('local_content_cleaner.dart')) continue;
+        for (final m in RegExp(r'LocalContentCleaner\s*\.(wipe\w*)\(')
+            .allMatches(f.readAsStringSync())) {
+          callers.add('${f.uri.pathSegments.last} ${m[1]}');
+        }
+      }
+      // auth_service：logout（用户主动登出、注销账号、被其他设备移除）
+      // api_service：正式登录被服务器作废，见 _keepContentOnInvalidToken
+      expect(callers..sort(), [
+        'api_service.dart wipe',
+        'auth_service.dart wipe',
+        'auth_service.dart wipeAccount',
+      ]);
     });
 
     test('WebSocket 不认当前 token：核对后登出；已经换过 token 的不管', () async {

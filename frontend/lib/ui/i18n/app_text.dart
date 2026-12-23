@@ -797,6 +797,9 @@ class AppText {
     'md_verify_title': 'Verifying device',
     'md_verify_body': 'Confirming that this device holds your encryption key.',
     'md_verify_network_failed': 'Network error. The device was not verified.',
+    // 待授权时从本机缓存列出的会话，后面跟编号
+    'local_history_user': 'User',
+    'local_history_group': 'Group',
     'md_verify_retry': 'Retry',
     // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': 'Authorize with a logged-in device',
@@ -1661,6 +1664,9 @@ class AppText {
     'md_verify_title': '端末を確認しています',
     'md_verify_body': 'この端末があなたの鍵を持っていることを確認しています',
     'md_verify_network_failed': 'ネットワークエラーのため、確認が完了しませんでした',
+    // 待授权时从本机缓存列出的会话，后面跟编号
+    'local_history_user': 'ユーザー',
+    'local_history_group': 'グループ',
     'md_verify_retry': '再試行',
     // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': 'ログイン済みの端末で承認',
@@ -2516,6 +2522,9 @@ class AppText {
     'md_verify_title': '正在验证设备',
     'md_verify_body': '正在确认这台设备持有你的密钥',
     'md_verify_network_failed': '网络错误，没有完成验证',
+    // 待授权时从本机缓存列出的会话，后面跟编号
+    'local_history_user': '用户',
+    'local_history_group': '群',
     'md_verify_retry': '重试',
     // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': '用已登录的设备授权',

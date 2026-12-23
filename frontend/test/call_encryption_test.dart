@@ -239,6 +239,9 @@ class Phone {
   final List<FakeStream> streams = [];
   final List<CallStateEvent> events = [];
   final List<CallNotice> notices = [];
+
+  /// 不再提示、只用来收掉系统来电界面的拒绝。
+  int repeatedRefusals = 0;
   final List<CallSecurityPhase> phases = [];
   late CallService call;
 
@@ -280,7 +283,13 @@ class Phone {
     )..initialize();
     call.stateStream.listen(events.add);
     call.security.addListener(() => phases.add(phase));
-    call.noticeStream.listen((r) => notices.add(r.notice));
+    call.noticeStream.listen((r) {
+      if (r.repeated) {
+        repeatedRefusals++;
+      } else {
+        notices.add(r.notice);
+      }
+    });
   }
 
   String candidate(int i) => 'candidate:$userId-$i typ host';

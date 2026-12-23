@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -65,9 +66,8 @@ class ApiService {
   /// 服务器不接受没有设备号的 token。升级前登录的手机装上新版后，换证之前会收到。
   static const int _codeUpgradeRequired = 2305;
 
-  /// 用升级前的 token 发请求、被要求升级时调用，由 AuthService 设置，用来换成带设备号的。
-  /// 返回 true 表示这个登录态换不了，只能重新登录。
-  static Future<bool> Function()? onLegacySessionRejected;
+  /// 用升级前的 token 发请求、被要求升级时调用，由 AuthService 设置，用来换成带设备号的并转正。
+  static Future<void> Function({required bool inGate})? onLegacySessionRejected;
 
   /// 续期时返回，只发给桌面：这台设备已被其他设备移除。
   static const int _codeDeviceRemoved = 2206;
@@ -166,7 +166,8 @@ class ApiService {
               (retryResp) => retryResp != null
                   ? handler.resolve(retryResp)
                   : handler.next(response),
-              onError: (Object _) => handler.next(response),
+              onError: (Object e) => handler
+                  .reject(_asDioException(e, response.requestOptions)),
             );
             return;
           }
@@ -348,24 +349,41 @@ class ApiService {
     return null;
   }
 
-  /// 升级前的 token 被拒：换证后用新 token 重试一次，换不了就回登录页。
+  /// 登录闸门用到的接口，待授权时也能调。
+  static bool _isGateRequest(String path) =>
+      path.startsWith('/keys/status') ||
+      path == '/keys/identity' ||
+      path.startsWith('/auth/activate') ||
+      _isPairing(Uri(path: path));
+
+  /// 升级前的 token 被拒：换证、转正后用新 token 重试一次。没换成时抛网络错误，下次请求再换：
+  /// 本机已经是新版，不能把「请升级」露给用户。返回 null 表示不是这种情况，照原样交给调用方。
+  ///
   /// 刚续期过再重试的请求也要处理：access token 过期时，续期换来的仍是没有设备号的。
   ///
   /// 改密码的请求不能在这里等换证：两者排同一个队，会互相等。它自己先换好再发。
   Future<Response<dynamic>?> _handleLegacySession(
       RequestOptions requestOptions) async {
     final handle = onLegacySessionRejected;
+    final used = requestOptions.headers['Authorization'];
     if (handle == null ||
-        requestOptions.path == '/auth/password' ||
-        requestOptions.path == '/auth/device-session' ||
-        _accountChanged(requestOptions)) {
+        used == null ||
+        DeviceIdentity.deviceType == null ||
+        // 带设备号的 token 也被要求升级：本机真的太旧了
+        (used == 'Bearer ${AuthSession.token}' && !AuthSession.isLegacyDevice)) {
       return null;
     }
-    final mustLogin = await handle();
-    if (mustLogin) _handleTokenInvalid(requestOptions);
-    // 没换成就不重试，否则会一直被拒
-    if (AuthSession.isLegacyDevice) return null;
-    return _retryWithRotatedToken(requestOptions);
+    if (requestOptions.path != '/auth/password' &&
+        !_accountChanged(requestOptions)) {
+      final inGate = _isGateRequest(requestOptions.path);
+      await handle(inGate: inGate);
+      if (!AuthSession.isLegacyDevice && (inGate || AuthSession.isAuthorized)) {
+        final rotated = await _retryWithRotatedToken(requestOptions);
+        if (rotated != null) return rotated;
+      }
+    }
+    throw DioException.connectionError(
+        requestOptions: requestOptions, reason: '还没有换成带设备号的登录');
   }
 
   Future<Response<dynamic>> _requestWithToken(
@@ -530,11 +548,16 @@ class ApiService {
 
     // 只清除登录态和可读内容
     final userId = AuthSession.userId;
+    final keepContent = _keepContentOnInvalidToken();
     AuthSession.clear();
     if (userId != null) {
       SignalProtocolService().endSession(userId);
-      unawaited(LocalContentCleaner.wipe(
-          MessageCacheService.accountPrefix(userId)));
+      final account = MessageCacheService.accountPrefix(userId);
+      if (keepContent) {
+        LocalContentCleaner.leave(account);
+      } else {
+        unawaited(LocalContentCleaner.wipe(account));
+      }
     }
 
     // 导航到登录页（移除所有路由栈）
@@ -544,6 +567,27 @@ class ApiService {
         '/login',
         (route) => false, // 移除所有路由
       );
+    }
+  }
+
+  /// token 失效退出时，本机的聊天记录、附件要不要留着。只有带设备号的正式登录被服务器作废
+  /// （在别处移除了这台、改了密码、重置了身份）才清。下面几种不是有人要这台退出，清了用户就丢了记录：
+  /// - 升级前的 token，或换来还没转正的：换证没成、过了截止日、身份在别处重置过
+  /// - refresh token 到了有效期
+  static bool _keepContentOnInvalidToken() =>
+      AuthSession.isLegacyDevice ||
+      !AuthSession.isAuthorized ||
+      _expired(AuthSession.refreshToken);
+
+  /// JWT 是否已过有效期，读不出来算没过。
+  static bool _expired(String token) {
+    try {
+      final payload = jsonDecode(utf8.decode(
+          base64Url.decode(base64Url.normalize(token.split('.')[1])))) as Map;
+      return DateTime.now().millisecondsSinceEpoch ~/ 1000 >=
+          (payload['exp'] as num);
+    } catch (_) {
+      return false;
     }
   }
 
