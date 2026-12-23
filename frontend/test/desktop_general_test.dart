@@ -6,8 +6,10 @@ import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/services/attachment_cache.dart';
+import 'package:bat_talk/services/chat_drafts.dart';
 import 'package:bat_talk/services/desktop_bridge.dart';
 import 'package:bat_talk/services/desktop_prefs.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
@@ -155,19 +157,70 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('开着聊天时切到设置再切回来：还是同一个聊天页，草稿还在，没有重新打开', (tester) async {
+    testWidgets('开着聊天时切到设置：右边换成设置，切到别的标签换回那个聊天，草稿还在', (tester) async {
+      // 草稿按登录的账号存
+      await tester.runAsync(() => SignalProtocolService()
+          .initialize(userId: 1, deviceId: AppConfig.defaultDeviceId));
+      addTearDown(ChatDrafts.clear);
       await show(tester, const HomeScreen());
       await tap(tester, find.text('Alice').first);
-      final chat = tester.state(find.byType(ChatScreen));
+      final target = DesktopNav.current.value;
       final input = find.descendant(
           of: find.byType(ChatScreen), matching: find.byType(TextField));
       await tester.enterText(input, '没写完');
+      for (final other in ['聊天', '联系人']) {
+        await tab(tester, '设置');
+        expect(find.byType(GeneralScreen), findsOneWidget);
+        expect(selected(tester, '通用'), isTrue);
+        expect(find.byType(ChatScreen, skipOffstage: false), findsNothing);
+        expect(DesktopNav.current.value, isNull, reason: '期间来的消息照常通知');
+        await tab(tester, other);
+        expect(find.byType(ChatScreen), findsOneWidget, reason: other);
+        expect(DesktopNav.current.value, target);
+        expect(tester.widget<TextField>(input).controller!.text, '没写完');
+        expect(find.byType(GeneralScreen, skipOffstage: false), findsNothing);
+      }
+      // 回到设置时点开了别的聊天，就不再换回原来的
       await tab(tester, '设置');
-      expect(find.byType(GeneralScreen, skipOffstage: false), findsNothing);
-      expect(DesktopNav.current.value, isNotNull);
+      unawaited(openChatRoute<void>(null,
+          target: const DetailTarget.chat(999),
+          builder: (_) => const Scaffold(body: Text('通知点开的'))));
+      await lists.settleLists(tester);
       await tab(tester, '聊天');
-      expect(tester.state(find.byType(ChatScreen)), same(chat));
-      expect(tester.widget<TextField>(input).controller!.text, '没写完');
+      expect(find.text('通知点开的'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('改密码、子页里又开了一层时切走不打断，做完再切走才换回聊天', (tester) async {
+      await show(tester, const HomeScreen());
+      await tap(tester, find.text('Alice').first);
+      await tab(tester, '设置');
+      await tap(tester, row('修改密码'));
+      await tab(tester, '聊天');
+      expect(find.byType(SetPasswordScreen), findsOneWidget);
+      await tab(tester, '设置');
+      await tap(tester, row('语言'));
+      unawaited(Navigator.of(tester.element(find.byType(LanguageScreen)))
+          .push(MaterialPageRoute<void>(builder: (_) => const Text('第二层'))));
+      await lists.settleLists(tester);
+      await tab(tester, '聊天');
+      expect(find.text('第二层'), findsOneWidget);
+      await tab(tester, '设置');
+      DesktopNav.detailKey.currentState!.pop();
+      await lists.settleLists(tester);
+      await tab(tester, '聊天');
+      expect(find.byType(ChatScreen), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('在设置里把窗口变窄再切走：不会突然整窗打开聊天', (tester) async {
+      await show(tester, const HomeScreen());
+      await tap(tester, find.text('Alice').first);
+      await tab(tester, '设置');
+      await resize(tester, _narrow);
+      await tab(tester, '聊天');
+      expect(find.byType(ChatScreen), findsNothing);
+      expect(find.text('Alice'), findsWidgets);
       await close(tester);
     });
 
@@ -230,7 +283,7 @@ void main() {
           builder: (_) => Scaffold(body: Text('聊天页$id'))));
       open(1);
       await tab(tester, '设置');
-      expect(find.byType(GeneralScreen), findsNothing);
+      expect(find.byType(GeneralScreen), findsOneWidget);
       open(2);
       await lists.settleLists(tester);
       expect(find.text('聊天页2'), findsOneWidget);

@@ -73,11 +73,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     super.dispose();
   }
 
-  /// 离开设置标签时收起「通用」，聊天标签的右边不该留着它；上面没有填到一半的内容，
-  /// 回来会再打开。别的子页面照旧留着。
-  void _closeGeneral() {
+  /// 离开设置标签：进来之前开着聊天的，换回那个聊天；没有的收起「通用」，聊天标签的右边
+  /// 不该留着它。别的子页面照旧留着。
+  void _leaveDetail() {
     if (!mounted || _wasVisible) return;
+    if (!_wasSidebar) {
+      // 单栏时打开聊天会盖住整个窗口
+      DesktopNav.forgetParkedChat();
+      return;
+    }
+    if (_detailBusy) return;
+    if (DesktopNav.restoreChat()) return;
     if (DesktopNav.settingsPage.value == _general.$1) DesktopNav.closeDetail();
+  }
+
+  /// 右栏正在改密码，或子页面里又打开了一层（授权新设备等），不能关掉。
+  bool get _detailBusy {
+    final page = DesktopNav.settingsPage.value;
+    if (page == null) return false;
+    if (page == 'password') return true;
+    Route<dynamic>? top;
+    DesktopNav.detailKey.currentState?.popUntil((route) {
+      top = route;
+      return true;
+    });
+    return top?.settings.name != 'settings/$page';
   }
 
   /// 没有密码的老账号进首页前会被要求先设，断网查不到时才会放进来；
@@ -102,21 +122,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     }
   }
 
-  /// 右栏空着时显示上次看的子页面，第一次是「通用」。正开着聊天时不动它。返回是否打开了。
-  bool _openLast() {
+  /// 右栏显示上次看的子页面，第一次是「通用」。[park] 为 true 时先让正开着的聊天让出右栏，
+  /// 否则只在空着时打开。返回是否打开了。
+  bool _openLast({required bool park}) {
     final detail = DesktopNav.detailKey.currentState;
-    if (detail == null || detail.canPop()) return false;
+    if (detail == null) return false;
     // 左栏里正盖着单栏时打开的子页面
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    if (park) DesktopNav.parkChat();
+    if (detail.canPop()) return false;
     final (page, screen) = _last;
     unawaited(_show(page, screen, automatic: true));
     return true;
   }
 
-  /// 补上右栏，再把焦点放到列表上。
+  /// 补上右栏，再把焦点放到列表上。[focus] 为 false 是停在设置标签时窗口变宽，不动右栏已有的。
   void _fillDetail({bool focus = true}) {
     if (!mounted) return;
-    final opened = _openLast();
+    final opened = _openLast(park: focus);
     if (!focus) return;
     _listFocus.requestFocus();
     if (!opened) return;
@@ -159,7 +182,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       });
     }
     if (_wasVisible && !visible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _closeGeneral());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _leaveDetail());
     }
     _wasVisible = visible;
     _wasSidebar = sidebar;

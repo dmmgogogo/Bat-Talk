@@ -85,6 +85,28 @@ class DesktopNav {
   /// 聊天页是否显示返回按钮：手机 true，桌面仅单栏时 true。在 build 里调用。
   static bool showBackButton(BuildContext context) => !isWide(context);
 
+  static (DetailTarget, WidgetBuilder)? _opened;
+  static (DetailTarget, WidgetBuilder)? _parked;
+
+  /// 切到设置标签时让出右栏：关掉正开着的聊天并记住，离开时用 [restoreChat] 重新打开。
+  /// 聊天页真的关掉了，这期间来的消息照常通知、计未读；草稿由聊天页自己存着。
+  static void parkChat() {
+    final opened = _opened;
+    if (opened == null || current.value != opened.$1) return;
+    closeDetail();
+    _parked = opened;
+  }
+
+  /// 有让出去的聊天就打开它，换掉右栏的设置子页面。返回是否打开了。
+  static bool restoreChat() {
+    final parked = _parked;
+    if (parked == null || _detailKey.currentState == null) return false;
+    openChatRoute<void>(null, target: parked.$1, builder: parked.$2);
+    return true;
+  }
+
+  static void forgetParkedChat() => _parked = null;
+
   /// 右栏回到空状态。手机上什么都不做。
   static void closeDetail() =>
       _detailKey.currentState?.popUntil((route) => route.isFirst);
@@ -102,6 +124,7 @@ class DesktopNav {
   static void detachShell(Object shell) {
     if (_shell != shell) return;
     _shell = null;
+    _opened = _parked = null;
     visibleOrder.clear();
     current.value = null;
     settingsPage.value = null;
@@ -168,6 +191,8 @@ Future<T?> openChatRoute<T>(
     }
     // 先弹出再推入，被换掉的页面走正常的关闭流程
     detail.popUntil((route) => route.isFirst);
+    DesktopNav._parked = null;
+    DesktopNav._opened = (target, builder);
     DesktopNav.current.value = target;
     return detail.push<T>(_DetailRoute<T>(builder: builder));
   }
@@ -185,7 +210,8 @@ Future<T?> openChatRoute<T>(
 /// 关掉，所以这时来的消息照常弹通知、计未读。子页面里再推入用普通的
 /// Navigator.of(context).push，会留在右栏；再点同一行回到该子页面的第一层。
 ///
-/// 切到别的标签时子页面留在右栏（授权新设备、改密码不会被打断；「通用」例外，会收起），点开任一会话就换成聊天。
+/// 切到别的标签时，进设置之前开着的聊天会回来，没有聊天时子页面留在右栏（「通用」例外，会收起）；
+/// 改密码、正在授权新设备时不打断。点开任一会话就换成聊天。
 /// 窗口变窄时右栏的子页面先隐藏，变宽后还在；单栏里再打开子页面时才关掉它。
 ///
 /// [automatic] 是切到设置标签时自动打开的，不是用户点的：不收起展开着的通话画面。
