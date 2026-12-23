@@ -147,7 +147,7 @@ class AppConfig {
 
   // WebRTC / 语音通话配置
   static const int maxVoiceMessageDuration = 60; // 最长语音消息秒数
-  static const int callRingTimeout = 30; // 来电振铃超时秒数
+  static const int callRingTimeout = 45; // 来电振铃超时秒数
 
   // TURN 配置（建议生产必配，解决跨网络无声/单向语音）
   // 可通过 --dart-define 注入，不写死敏感信息:

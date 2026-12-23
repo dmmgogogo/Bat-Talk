@@ -6,8 +6,10 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- 来电震动（IncomingCallAlert） -->
+    <!-- 来电震动（IncomingCallAlert、CallAlertManager） -->
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- 锁屏时直接亮出来电界面（CallAlertManager） -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <!-- 应用内升级：打开系统安装器（AndroidApkInstaller） -->
@@ -46,6 +48,21 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- 来电界面单独一个任务，不进最近任务，也不会带出主界面 -->
+        <activity
+            android:name=".IncomingCallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.iamxmm.battalk.call"
+            android:theme="@style/IncomingCallTheme"
+            android:turnScreenOn="true"
+            tools:targetApi="o_mr1"/>
+        <receiver
+            android:name=".CallActionReceiver"
+            android:exported="false"/>
         <service
             android:name=".MyFirebaseMessagingService"
             android:exported="false">

@@ -23,6 +23,10 @@ class _Service implements CallService {
   @override
   int callDuration = 0;
   @override
+  CallState state = CallState.idle;
+  @override
+  int? remoteUserId;
+  @override
   Stream<CallStateEvent> get stateStream => states.stream;
   @override
   final ValueNotifier<CallPreparation> preparation =
@@ -221,6 +225,25 @@ void main() {
       emit(async, CallStateEvent(state: CallState.ringing));
       expect(c.statusText(const AppText(AppLanguage.zh)), '对方振铃中...');
       c.dispose();
+    });
+  });
+
+  test('打开页面时已经接通（锁屏上接的）：显示通话中并继续计时；别人的通话不算', () {
+    fakeAsync((async) {
+      service
+        ..state = CallState.connected
+        ..remoteUserId = 9
+        ..callDuration = 42;
+      final page = create(outgoing: false)..start();
+      expect((page.state, page.duration), (CallState.connected, 42));
+      service.callDuration = 43;
+      async.elapse(const Duration(seconds: 1));
+      expect(page.duration, 43);
+      page.dispose();
+      service.remoteUserId = 8;
+      final other = create(outgoing: false)..start();
+      expect(other.state, CallState.idle);
+      other.dispose();
     });
   });
 

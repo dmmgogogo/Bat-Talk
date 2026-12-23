@@ -25,6 +25,10 @@ class _Service implements CallService {
   final states = StreamController<CallStateEvent>.broadcast();
   final cameraCalls = <bool>[];
   @override
+  CallState state = CallState.idle;
+  @override
+  int? remoteUserId;
+  @override
   Stream<CallStateEvent> get stateStream => states.stream;
   @override
   final ValueNotifier<CallPreparation> preparation =

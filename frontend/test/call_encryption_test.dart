@@ -12,6 +12,7 @@ import 'package:bat_talk/services/contact_key_service.dart';
 import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
 import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/system_call_alert.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -246,7 +247,11 @@ class Phone {
   Future<void> gate(String step) => gates[step]?.future ?? Future.value();
   Completer<void> hold(String step) => gates[step] = Completer<void>();
 
-  Phone(this.server, this.userId, this.signal, this.sdp, bool encrypted) {
+  /// 系统通话界面，默认没有。
+  final SystemCallAlert alert;
+
+  Phone(this.server, this.userId, this.signal, this.sdp, bool encrypted,
+      {this.alert = const NoSystemCallAlert()}) {
     start(encrypted);
   }
 
@@ -271,6 +276,7 @@ class Phone {
         return stream;
       },
       sendEncryptedCall: encrypted,
+      alert: alert,
     )..initialize();
     call.stateStream.listen(events.add);
     call.security.addListener(() => phases.add(phase));

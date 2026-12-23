@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
@@ -20,6 +19,7 @@ import 'e2ee/call_signal_codec.dart';
 import 'e2ee/e2ee_exceptions.dart';
 import 'e2ee/e2ee_flags.dart';
 import 'signal_protocol_service.dart';
+import 'system_call_alert.dart';
 import 'websocket_service.dart';
 
 /// 通话状态
@@ -233,6 +233,7 @@ class CallService {
     Future<MediaStream> Function(Map<String, dynamic>)? userMedia,
     CallMediaPlatform mediaPlatform = const CallMediaPlatform(),
     bool sendEncryptedCall = kSendEncryptedCall,
+    SystemCallAlert? alert,
   })  : _wsService = wsService ?? WebSocketService(),
         _apiService = apiService ?? ApiService(),
         _diagService = diagService ?? CallDiagnosticsService(),
@@ -242,6 +243,7 @@ class CallService {
             ((constraints) =>
                 navigator.mediaDevices.getUserMedia(constraints)),
         _mediaPlatform = mediaPlatform,
+        _systemAlert = alert,
         _sendEncryptedCall = sendEncryptedCall;
 
   final WebSocketService _wsService;
@@ -255,7 +257,17 @@ class CallService {
 
   /// 拨语音用密文，同时拒绝明文信令。拨视频总是密文，不看它。
   final bool _sendEncryptedCall;
-  final Random _random = Random();
+
+  /// 用到时才取，创建它要注册通道。
+  SystemCallAlert? _systemAlert;
+  SystemCallAlert get _alert => _systemAlert ??= SystemCallAlert();
+  StreamSubscription<SystemCallEvent>? _alertSub;
+
+  /// 这通电话经过 iOS 的系统通话界面：音频会话由系统激活和停用，自己不能碰。
+  bool _systemAudio = false;
+  bool _systemAudioActive = false;
+  Timer? _systemAudioTimer;
+  static const Duration _systemAudioTimeout = Duration(seconds: 5);
 
   // WebRTC
   RTCPeerConnection? _peerConnection;
@@ -435,6 +447,8 @@ class CallService {
   void initialize() {
     _wsSub?.cancel();
     _wsSub = _wsService.messageStream.listen(_handleWsMessage);
+    _alertSub?.cancel();
+    _alertSub = _alert.events.listen(_onSystemEvent);
     unawaited(Future.sync(_handledCalls.purgeExpired).catchError((Object e) {
       _logger.w('[Call] 清理过期的来电记录失败: $e');
     }));
@@ -550,12 +564,14 @@ class CallService {
       encrypted: video || _sendEncryptedCall,
       localUserId: _signalService.currentUserId ?? 0,
       remoteUserId: recipientUserId,
-      callId: _newCallId(),
+      // 明文的也用同样的格式：服务器和原生只认这种编号，别的不发来电推送
+      callId: newCallId(),
     );
     // 第一个 await 之前就占住，准备期间挂断才能生效
     final media =
         _beginCall(call, video ? CallMedia.video : CallMedia.voice);
     _isSpeakerOn = true;
+    unawaited(_alert.setBusy(true));
     try {
       if (call.encrypted) {
         final session =
@@ -572,6 +588,8 @@ class CallService {
         direction: 'outgoing',
         remoteUserId: recipientUserId,
       );
+      await _startSystemOutgoing(call);
+      if (_call != call) return;
 
       if (video) {
         await _openPreview(call, media);
@@ -991,7 +1009,7 @@ class CallService {
     _ring(CallSignaling.incomingPlain(
       localUserId: _signalService.currentUserId ?? 0,
       remoteUserId: from,
-      callId: callId.isEmpty ? _newCallId() : callId,
+      callId: callId.isEmpty ? newCallId() : callId,
       offer: content,
     ));
   }
@@ -1262,6 +1280,7 @@ class CallService {
     if (_state != CallState.incoming || call == null || _answering) return;
     _answering = true;
     _preparation.value = CallPreparation.preparing;
+    unawaited(_alert.setBusy(true));
     _markRungHandled(call);
 
     try {
@@ -1423,6 +1442,70 @@ class CallService {
       track.enabled = !_isMuted;
     });
     _logger.i('静音: $_isMuted');
+    unawaited(_alert.setMuted(_isMuted));
+  }
+
+  // ============= 系统通话界面 =============
+
+  void _onSystemEvent(SystemCallEvent event) {
+    switch (event) {
+      case SystemCallAudioActive(:final active):
+        _systemAudioActive = active;
+        if (!active || _call == null) return;
+        _systemAudioTimer?.cancel();
+        // 系统激活时会重设路由
+        unawaited(_applyAudioRoute(force: true));
+      case SystemCallSetMuted(:final muted):
+        if (_call != null && muted != _isMuted) {
+          toggleMute();
+        } else {
+          // 没变也要报，系统界面上的动作等着它完成
+          unawaited(_alert.setMuted(_isMuted));
+        }
+      default:
+        break;
+    }
+  }
+
+  /// [callId] 这一通是在 iOS 的系统界面上接听的，要在接听之前调用。
+  void useSystemAudio(String callId) {
+    if (_state == CallState.incoming && _callId == callId) _systemAudio = true;
+  }
+
+  /// 拨出的通话也要经过 iOS 的系统界面。必须在拿麦克风之前：之后音频由系统激活。
+  /// 旧格式的通话号、系统界面停用时也要告诉原生，让它把音频交还给 WebRTC。
+  Future<void> _startSystemOutgoing(CallSignaling call) async {
+    if (_mediaPlatform.isDesktop ||
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    final system = (await _alert.capabilities()).system;
+    if (_call != call) return;
+    final accepted =
+        await _alert.startOutgoing(call.callId, call.remoteUserId);
+    if (_call != call) {
+      if (accepted) {
+        unawaited(_alert.end(call.callId, SystemCallEndReason.remoteEnded));
+      }
+      return;
+    }
+    _systemAudio = system && accepted && isSystemCallId(call.callId);
+  }
+
+  /// 接通了系统却一直没有激活音频（中途拒绝了这通等）：退出系统通话，自己来，不能没有声音。
+  void _watchSystemAudio(CallSignaling call) {
+    _systemAudioTimer?.cancel();
+    if (!_systemAudio || _systemAudioActive) return;
+    _systemAudioTimer = Timer(_systemAudioTimeout, () async {
+      if (_call != call || _systemAudioActive) return;
+      _logger.w('[Call] 系统没有激活音频，改由应用自己管理');
+      _systemAudio = false;
+      // 不属于任何系统通话的编号：原生收到后把音频交还给 WebRTC
+      await _alert.connected('');
+      if (_call != call) return;
+      await _configureCallAudioSession(force: true);
+      await _applyAudioRoute(force: true);
+    });
   }
 
   /// 切换扬声器。电脑上不起作用，换扬声器用 [selectSpeaker]。
@@ -2099,7 +2182,7 @@ class CallService {
 
   Future<void> _configureCallAudioSession({bool force = false}) async {
     // 音频会话和听筒、外放只有手机才有（方案 5.3）
-    if (_mediaPlatform.isDesktop) return;
+    if (_mediaPlatform.isDesktop || _systemAudio) return;
     if (_audioSessionActive && !force) return;
     try {
       final session = await AudioSession.instance;
@@ -2168,6 +2251,8 @@ class CallService {
         _security.value = const CallSecurity(CallSecurityPhase.sasMissing);
       });
     }
+    unawaited(_alert.connected(call.callId));
+    _watchSystemAudio(call);
     // 接通后再强制切一次通话音频会话，避免铃声播放器覆盖会话模式
     await _configureCallAudioSession();
     if (_call != call) {
@@ -2271,6 +2356,10 @@ class CallService {
 
     final call = _call;
     if (call != null) _markRungHandled(call);
+    _systemAudio = false;
+    _systemAudioActive = false;
+    _systemAudioTimer?.cancel();
+    unawaited(_alert.setBusy(false));
     final prevState = _state;
     _call = null;
     // 先改状态：下面几个可监听的值一变，界面就会来读
@@ -2402,12 +2491,6 @@ class CallService {
     _stateController.close();
     _remoteStreamController.close();
     _noticeController.close();
-  }
-
-  String _newCallId() {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final nonce = _random.nextInt(1 << 30);
-    return '$now-$nonce';
   }
 
   int _elapsedMs(DateTime? startAt) {
