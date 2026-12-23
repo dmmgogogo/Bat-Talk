@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../ui/route_stack.dart';
 import 'exceptions.dart';
 
 /// 显示 SnackBar
@@ -27,6 +28,7 @@ VoidCallback showLoadingDialog(BuildContext context,
   // 与 showDialog 相同，只是留下 route 供关闭时用
   final route = DialogRoute<void>(
     context: context,
+    settings: OwnedRoute.of(context),
     barrierDismissible: false,
     barrierColor: DialogTheme.of(context).barrierColor ??
         Theme.of(context).dialogTheme.barrierColor ??
@@ -62,6 +64,7 @@ void showErrorDialog(BuildContext context, String title, String message) {
   
   showDialog(
     context: context,
+    routeSettings: OwnedRoute.of(context),
     builder: (context) => AlertDialog(
       title: Text(title),
       content: Text(errorText(message)),
@@ -85,6 +88,7 @@ Future<bool?> showConfirmDialog(
 }) {
   return showDialog<bool>(
     context: context,
+    routeSettings: OwnedRoute.of(context),
     builder: (context) => AlertDialog(
       title: Text(title),
       content: Text(message),

@@ -100,6 +100,7 @@ void openChatImage(BuildContext context,
     return;
   }
   Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
+    settings: OwnedRoute.of(context),
     transitionDuration: const Duration(milliseconds: 150),
     reverseTransitionDuration: const Duration(milliseconds: 150),
     pageBuilder: (context, _, __) => CallbackShortcuts(
@@ -528,6 +529,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _openContactSecurity() {
     Navigator.of(context).push(MaterialPageRoute(
+      settings: OwnedRoute.of(context),
       builder: (_) => ContactSecurityScreen(
         contactId: widget.contactId,
         contactName: widget.contactName,
@@ -540,6 +542,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final text = _text;
     final view = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(text.t('msg_unconfirmed_key')),
         content: Text(text
@@ -1015,7 +1018,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 手机的通话页盖在本页上面：popUntil 会把它关掉，通话却还在进行，用户就没有界面可以
     // 挂断了。等通话页自己关了再换。
     // 桌面的弹窗在根导航上，popUntil 关不到：等它关了再换，否则确认了也没有效果
-    if ((!DesktopLayout.enabled && _reads.covered) ||
+    // 来电框、从通知打开的另一个聊天页也一样
+    if ((!DesktopLayout.enabled &&
+            (_reads.covered || hasIndependentAbove(context))) ||
         (DesktopLayout.enabled &&
             !(ModalRoute.of(navigator.context)?.isCurrent ?? true))) {
       Timer(const Duration(milliseconds: 300), _openNewConversation);
@@ -1034,11 +1039,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       // 桌面直接换，不要转场
       DesktopLayout.enabled
           ? PageRouteBuilder(
+              settings: const IndependentRoute(),
               pageBuilder: (_, __, ___) => page,
               transitionDuration: Duration.zero,
               reverseTransitionDuration: Duration.zero,
             )
-          : MaterialPageRoute(builder: (_) => page),
+          : MaterialPageRoute(
+              settings: const IndependentRoute(), builder: (_) => page),
     );
   }
 
@@ -1162,6 +1169,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void _openContactInfo() {
     _dismissInputUi();
     Navigator.of(context).push(MaterialPageRoute<void>(
+      settings: OwnedRoute.of(context),
       builder: (_) => ContactInfoScreen(
         contactId: widget.contactId,
         contactName: widget.contactName,
@@ -1406,6 +1414,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Future<void> _handleBlockUser(AppText text) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (context) => AlertDialog(
         title: Text(text.t('block_user')),
         content: Text(
@@ -1434,7 +1443,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(text.t('user_blocked'))),
           );
-          closeChatPage(context, covered: _reads.covered);
+          closeChatPage(context);
         }
       } catch (e) {
         if (mounted) {
@@ -1610,6 +1619,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     var alsoForOther = false;
     showDialog(
       context: ctx,
+      routeSettings: OwnedRoute.of(ctx),
       builder: (dialogCtx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) => AlertDialog(
           title: Text(text.t('msg_delete')),
@@ -1741,6 +1751,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final result = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(text.t('report_user')),

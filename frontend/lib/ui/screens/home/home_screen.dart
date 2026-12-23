@@ -34,6 +34,7 @@ import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_shell.dart';
+import '../../route_stack.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
 
@@ -236,6 +237,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // persist 默认为 true，到期不会自动消失（见 conversations_tab.dart 同处注释）。
     await showDialog<void>(
       context: context,
+      routeSettings: const IndependentRoute(),
       barrierDismissible: true,
       builder: (dialogContext) => AlertDialog(
         title: Text(text.t('patch_ready_title')),

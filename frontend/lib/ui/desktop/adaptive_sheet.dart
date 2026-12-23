@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../platform/desktop_caps.dart';
+import '../route_stack.dart';
 
 /// 操作菜单（方案 1.6）。
 ///
@@ -46,7 +47,7 @@ Future<T?> showAdaptiveSheet<T>({
       barrierDismissible: isDismissible,
       barrierLabel: barrierLabel ??
           MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      settings: routeSettings,
+      settings: routeSettings ?? OwnedRoute.of(context),
       requestFocus: requestFocus,
     ));
   }

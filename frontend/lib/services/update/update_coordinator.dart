@@ -7,6 +7,7 @@ import 'package:hive/hive.dart';
 import '../../config/app_config.dart';
 import '../../main.dart' show navigatorKey;
 import '../../platform/desktop_caps.dart';
+import '../../ui/route_stack.dart';
 import '../../ui/i18n/app_language_provider.dart';
 import '../../ui/i18n/app_text.dart';
 import '../../ui/widgets/upgrade_dialog.dart';
@@ -125,6 +126,7 @@ class UpdateCoordinator {
     final navigator = Navigator.of(context, rootNavigator: true);
     final dialog = _dialog = DialogRoute<void>(
       context: navigator.context,
+      settings: const IndependentRoute(),
       builder: (_) => UpgradeDialog(
         status: _status,
         recheck: _check,

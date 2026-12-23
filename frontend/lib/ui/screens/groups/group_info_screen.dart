@@ -69,7 +69,7 @@ class GroupInfoScreen extends ConsumerWidget {
       header: InfoHeader(
         avatar: SkinAvatar(
           // 与群组列表同一 seed，颜色一致
-          seed: 'group-$groupId-$name',
+          seed: 'group-$groupId-${group?.groupName ?? ''}',
           label: group == null || name.isEmpty
               ? '#'
               : name.characters.first.toUpperCase(),
