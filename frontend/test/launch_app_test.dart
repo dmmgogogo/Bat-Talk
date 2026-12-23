@@ -262,7 +262,8 @@ void main() {
                 version: '1.10.0+20',
                 buildNumber: 20)));
     await tester.pumpAndSettle();
-    expect(find.text('Important Update Required'), findsOneWidget);
+    expect(find.text('Bat Talk 1.10.0'), findsOneWidget);
+    expect(find.text('Please update to continue using the app.'), findsOneWidget);
     expect(find.text('Later'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
