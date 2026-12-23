@@ -382,12 +382,18 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
+	// access token 不能续期，否则拿到一个 access token 就能每 30 天换一次，永远有效
+	if !claims.IsRefresh() {
+		logs.Warn("[RefreshToken] 用的不是 refresh token: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+
 	// 登出黑名单校验。本端点在 conf.NonLoginPathsBackend 白名单里，
 	// BaseController.Prepare() 直接 return，不会走 ValidateTokenFully，所以必须在这里单独查一次。
 	// 漏掉的话登出功能实质失效，有两层后果：
 	//   1. 登出后旧 refresh token（TTL 180 天）仍能换出全新 access token；
-	//   2. 更直接的绕过——被拉黑的 access token 本身也能 POST 到本端点（两者签名/结构一致），
-	//      换出一个全新的、不在黑名单里的 access token。
+	//   2. 被拉黑的 refresh token 能一直换出不在黑名单里的 access token。
 	if utils.IsTokenBlacklisted(req.RefreshToken) {
 		logs.Warn("[RefreshToken] token 已登出（黑名单）: userID=%d", claims.UserID)
 		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
@@ -659,14 +665,7 @@ func (c *AuthController) DeviceSession() {
 		return
 	}
 
-	// 指纹要在 BindInstallDevice 之前查，它会在锁内确认这期间没有重置过身份
-	identityFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
-	if err != nil {
-		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
-		c.Error(conf.SERVER_ERROR)
-		return
-	}
-	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType, identityFP)
+	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType)
 	if errors.Is(err, auth.ErrTokenVersionChanged) {
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
@@ -677,12 +676,26 @@ func (c *AuthController) DeviceSession() {
 		return
 	}
 
-	session, err := issueSession(utils.TokenParams{
+	// 旧 token 证明不了这台设备持有身份私钥，一律待授权，由客户端的登录闸门走挑战转正，
+	// 也不看设备行里已有的 identity_fp。账号从没登记过公钥时没有东西可证明，和登录一样直接给正式的，
+	// 否则首次上传公钥都做不了。查询出错必须失败，不能当成「没有公钥」。
+	serverFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
+	if err != nil {
+		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+	params := utils.TokenParams{
 		UserID:        claims.UserID,
 		DeviceID:      req.DeviceID,
 		TokenVersion:  claims.TokenVersion,
 		DeviceVersion: device.SessionVersion,
-	}, dto.AuthStateFull)
+	}
+	authState := decideAuthState(serverFP, "")
+	if authState == dto.AuthStatePending {
+		params.State = utils.TokenStatePending
+	}
+	session, err := issueSession(params, authState)
 	if err != nil {
 		logs.Error("[DeviceSession] %v: userID=%d", err, claims.UserID)
 		c.Error(conf.SERVER_ERROR)

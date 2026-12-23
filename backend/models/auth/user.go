@@ -838,25 +838,17 @@ func UpsertInstallDevice(userID int64, installID, deviceName, deviceType string)
 	return result, nil
 }
 
-// BindInstallDevice 旧版正式 token 换设备号时写设备行，并把 identity_fp 记为 identityFP。
+// BindInstallDevice 旧版正式 token 换设备号时写设备行。不写 identity_fp：那要等设备证明持有私钥。
 // tokenVersion 是调用方 token 里的值，锁内复核，不一致返回 ErrTokenVersionChanged：
-// 否则等锁期间身份被重置，这台没有新私钥的设备会被记成持有新钥。identityFP 要在调用前查好。
-func BindInstallDevice(userID int64, tokenVersion int, installID, deviceName, deviceType, identityFP string) (*Device, error) {
+// 等锁期间改过密码或重置过身份的，不能再建出设备行。
+func BindInstallDevice(userID int64, tokenVersion int, installID, deviceName, deviceType string) (*Device, error) {
 	var result *Device
-	err := withUserRowLock(userID, func(tx orm.TxOrmer, current int) error {
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, current int) (err error) {
 		if current != tokenVersion {
 			return ErrTokenVersionChanged
 		}
-		device, err := upsertInstallDevice(tx, userID, installID, deviceName, deviceType)
-		if err != nil {
-			return err
-		}
-		device.IdentityFP = identityFP
-		if _, err := tx.Update(device, "IdentityFP"); err != nil {
-			return err
-		}
-		result = device
-		return nil
+		result, err = upsertInstallDevice(tx, userID, installID, deviceName, deviceType)
+		return err
 	})
 	if err != nil {
 		return nil, err

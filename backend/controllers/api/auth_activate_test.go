@@ -667,3 +667,62 @@ func TestFirstUpload_MarksUploadingDevice(t *testing.T) {
 		}
 	}
 }
+
+// TestLegacyExchange_PasswordlessActivates 没有密码的老账号升级后：只剩 refresh token，续期 → 换证（待授权）→
+// 挑战转正 → 设密码 → 用新密码登录。换证之后、转正之前读不到任何内容；没有身份私钥的转不了正。
+func TestLegacyExchange_PasswordlessActivates(t *testing.T) {
+	o, h := setupB2Test(t)
+	priv, pub := b2Identity(t, 1)
+	other, _ := b2Identity(t, 2)
+	fp := seedB2Key(t, o, b2User, pub)
+	sessionExec(t, o, `UPDATE users SET password_hash = NULL WHERE id = ?`, b2User)
+	const device = sessionDeviceB
+
+	refresh, err := utils.GenerateRefreshToken(utils.TokenParams{UserID: b2User, DeviceID: utils.DefaultDeviceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, _ := tokenClaims(t, refreshWith(t, h, refresh), "token")
+	r := post(t, h, "/auth/device-session", legacy, deviceBody(device))
+	pending, _ := tokenClaims(t, r, "token")
+	if r.Data["auth_state"] != dto.AuthStatePending || deviceFP(t, o, device) != "" {
+		t.Fatalf("换证后应待授权且不记指纹, got %v", r.Data["auth_state"])
+	}
+	if got := callCode(t, h, http.MethodGet, "/api/v1/devices/list", pending); got != conf.DEVICE_NOT_AUTHORIZED {
+		t.Errorf("转正之前 got %d", got)
+	}
+
+	ch := getChallenge(t, h, pending)
+	if r = activate(t, h, pending, ch.ID, clientProof(t, other, b2User, device, ch)); r.Code != conf.ACTIVATE_FAILED {
+		t.Errorf("别的私钥 got %d", r.Code)
+	}
+	ch = getChallenge(t, h, pending)
+	r = activate(t, h, pending, ch.ID, clientProof(t, priv, b2User, device, ch))
+	full, _ := tokenClaims(t, r, "token")
+	if r.Data["auth_state"] != dto.AuthStateFull || deviceFP(t, o, device) != fp {
+		t.Fatalf("转正后 got %v", r.Data["auth_state"])
+	}
+	if r = post(t, h, "/auth/password", full, map[string]interface{}{"new_password": keyTestPassword}); r.Code != conf.SUCCESS {
+		t.Fatalf("设密码 got %d", r.Code)
+	}
+	if token, _ := tokenClaims(t, r, "token"); callCode(t, h, http.MethodGet, "/api/v1/devices/list", token) != conf.SUCCESS {
+		t.Error("设密码后应能继续使用")
+	}
+}
+
+// TestLegacyExchange_NoServerKey 从没登记过公钥的账号：换证直接正式，能首次上传公钥，这台设备随之记上指纹。
+func TestLegacyExchange_NoServerKey(t *testing.T) {
+	o, h := setupB2Test(t)
+	_, pub := b2Identity(t, 1)
+	r := post(t, h, "/auth/device-session", b2Formal(t, utils.DefaultDeviceID), deviceBody(sessionDeviceB))
+	token, _ := tokenClaims(t, r, "token")
+	if r.Data["auth_state"] != dto.AuthStateFull {
+		t.Fatalf("got %v", r.Data["auth_state"])
+	}
+	if r = post(t, h, "/keys/identity", token, map[string]interface{}{"registration_id": 1, "identity_key": pub, "expected_fingerprint": ""}); r.Code != conf.SUCCESS {
+		t.Fatalf("首次上传 got %d", r.Code)
+	}
+	if deviceFP(t, o, sessionDeviceB) != key.ComputeKeyFingerprint(pub) {
+		t.Error("上传后应记上指纹")
+	}
+}

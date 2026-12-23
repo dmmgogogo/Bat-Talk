@@ -8,8 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"secure-chat/conf"
 	"secure-chat/dto"
@@ -21,6 +23,8 @@ import (
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/server/web"
+
+	"github.com/golang-jwt/jwt/v4"
 )
 
 // 设备号与登录会话的接口级测试，环境要求同 key_controller_test.go。
@@ -193,8 +197,8 @@ func TestLogin_AuthStateTable(t *testing.T) {
 				if tc.deviceID == "" {
 					payload, _ := base64.RawURLEncoding.DecodeString(strings.Split(s, ".")[1])
 					var m map[string]interface{}
-					if err := json.Unmarshal(payload, &m); err != nil || len(m) != 5 {
-						t.Fatalf("旧版 token 的载荷应与原来一样只有 5 个字段, got %d 个 err=%v", len(m), err)
+					if err := json.Unmarshal(payload, &m); err != nil || len(m) != 6 {
+						t.Fatalf("旧版 token 的载荷应是原来的 5 个字段加 typ, got %d 个 err=%v", len(m), err)
 					}
 				}
 			}
@@ -299,7 +303,7 @@ func TestRefresh_KeepsDeviceClaims(t *testing.T) {
 
 func TestDeviceSession(t *testing.T) {
 	o, h := setupSessionTest(t)
-	fp := seedServerKey(t, o)
+	seedServerKey(t, o)
 	legacy, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
 	withDevice, _ := signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID})
 	legacyPending, _ := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID, State: utils.TokenStatePending})
@@ -321,22 +325,38 @@ func TestDeviceSession(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB))
-		if r.Code != conf.SUCCESS || r.Data["auth_state"] != dto.AuthStateFull {
-			t.Fatalf("第 %d 次: got %d", i+1, r.Code)
+		if r.Code != conf.SUCCESS || r.Data["auth_state"] != dto.AuthStatePending {
+			t.Fatalf("第 %d 次: got %d %v", i+1, r.Code, r.Data["auth_state"])
 		}
 		for _, f := range []string{"token", "refresh_token"} {
 			s, c := tokenClaims(t, r, f)
-			if _, err := ValidateTokenFully(s); err != nil || c.DeviceID != sessionDeviceB || c.IsPending() {
+			if _, err := ValidateTokenFully(s); err != nil || c.DeviceID != sessionDeviceB || !c.IsPending() {
 				t.Fatalf("第 %d 次 %s 不符: err=%v", i+1, f, err)
 			}
 		}
 		var n int
-		if err := o.Raw(`SELECT COUNT(*) FROM devices WHERE install_id = ? AND identity_fp = ?`, sessionDeviceB, fp).QueryRow(&n); err != nil || n != 1 {
-			t.Fatalf("第 %d 次: 应只有一行且指纹为当前指纹, got %d %v", i+1, n, err)
+		if err := o.Raw(`SELECT COUNT(*) FROM devices WHERE install_id = ? AND identity_fp = ''`, sessionDeviceB).QueryRow(&n); err != nil || n != 1 {
+			t.Fatalf("第 %d 次: 应只有一行且不记指纹, got %d %v", i+1, n, err)
 		}
 	}
 	if _, err := ValidateTokenFully(legacy); err != nil {
 		t.Fatalf("旧 token 不应被作废: %v", err)
+	}
+
+	// 这台以前证明过，用旧 token 再换也要重新证明：设备号不是秘密
+	sessionExec(t, o, `UPDATE devices SET identity_fp = (SELECT key_fingerprint FROM identity_keys WHERE user_id = ? LIMIT 1) WHERE install_id = ?`, keyTestUserID, sessionDeviceB)
+	if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Data["auth_state"] != dto.AuthStatePending {
+		t.Errorf("已有指纹的设备行 got %v", r.Data["auth_state"])
+	}
+	// 账号从没登记过公钥：没有东西可证明，直接正式，才能首次上传
+	sessionExec(t, o, `DELETE FROM identity_keys`)
+	if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Data["auth_state"] != dto.AuthStateFull {
+		t.Errorf("没有公钥 got %v", r.Data["auth_state"])
+	}
+	// 查不出来不能当成没有公钥
+	sessionExec(t, o, `DROP TABLE identity_keys`)
+	if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Code != conf.SERVER_ERROR {
+		t.Errorf("公钥查询失败 got %d", r.Code)
 	}
 }
 
@@ -561,4 +581,72 @@ func TestDefaults_PasswordlessAccount(t *testing.T) {
 			t.Errorf("注册 code got %d", r.Code)
 		}
 	})
+}
+
+// signUntyped 签一个没有 typ 字段的 token，和 2026-12 之前签发的一样
+func signUntyped(t *testing.T, ttl time.Duration) string {
+	t.Helper()
+	now := time.Now()
+	s, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"user_id": keyTestUserID, "device_id": utils.DefaultDeviceID, "tv": 0, "exp": now.Add(ttl).Unix(), "iat": now.Unix(),
+	}).SignedString([]byte(os.Getenv("JWT_SECRET")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestRefresh_OnlyRefreshToken access token 不能当 refresh token 用，有没有类型字段都一样
+func TestRefresh_OnlyRefreshToken(t *testing.T) {
+	_, h := setupSessionTest(t)
+	for name, p := range map[string]utils.TokenParams{
+		"旧设备号": {DeviceID: utils.DefaultDeviceID}, "新设备号": {DeviceID: keyTestDeviceID},
+	} {
+		access, refresh := signFor(t, p)
+		if r := refreshWith(t, h, access); r.Code != conf.TOKEN_INVALID {
+			t.Errorf("%s access token got %d", name, r.Code)
+		}
+		r := refreshWith(t, h, refresh)
+		renewed, _ := tokenClaims(t, r, "token")
+		if r = refreshWith(t, h, renewed); r.Code != conf.TOKEN_INVALID {
+			t.Errorf("%s 续期得到的 token 不能再续期, got %d", name, r.Code)
+		}
+	}
+	if r := refreshWith(t, h, signUntyped(t, utils.AccessTokenTTL)); r.Code != conf.TOKEN_INVALID {
+		t.Errorf("没有类型的 access token got %d", r.Code)
+	}
+	if r := refreshWith(t, h, signUntyped(t, utils.RefreshTokenTTL)); r.Code != conf.SUCCESS {
+		t.Errorf("没有类型的 refresh token got %d", r.Code)
+	}
+}
+
+func refreshWith(t *testing.T, h http.Handler, token string) keyTestResp {
+	t.Helper()
+	return post(t, h, "/auth/refresh-token", "", map[string]interface{}{"refresh_token": token})
+}
+
+// TestLegacyTokenUntil 过了截止日，旧 token 换证、续期一律 2201，带设备号的不受影响
+func TestLegacyTokenUntil(t *testing.T) {
+	_, h := setupSessionTest(t)
+	legacy, legacyRefresh := signFor(t, utils.TokenParams{DeviceID: utils.DefaultDeviceID})
+	current, _ := signFor(t, utils.TokenParams{DeviceID: keyTestDeviceID})
+	t.Cleanup(func() { _ = web.AppConfig.Set("legacy_token_until", "") })
+	day := func(offset int) string { return time.Now().AddDate(0, 0, offset).Format(time.DateOnly) }
+	for _, tc := range []struct {
+		until string
+		want  int64
+	}{{"", conf.SUCCESS}, {day(1), conf.SUCCESS}, {day(0), conf.SUCCESS}, {"写错了", conf.SUCCESS}, {day(-1), conf.TOKEN_INVALID}} {
+		if err := web.AppConfig.Set("legacy_token_until", tc.until); err != nil {
+			t.Fatal(err)
+		}
+		if r := post(t, h, "/auth/device-session", legacy, deviceBody(sessionDeviceB)); r.Code != tc.want {
+			t.Errorf("%q 换证 got %d", tc.until, r.Code)
+		}
+		if r := refreshWith(t, h, legacyRefresh); r.Code != tc.want {
+			t.Errorf("%q 续期 got %d", tc.until, r.Code)
+		}
+		if _, err := ValidateTokenFully(current); err != nil {
+			t.Errorf("%q 带设备号的 token: %v", tc.until, err)
+		}
+	}
 }
