@@ -61,8 +61,12 @@ func TestWebSocketConnect_RejectsRestrictedTokens(t *testing.T) {
 	if got := dial(pending); got != http.StatusForbidden {
 		t.Errorf("待授权 token got %d", got)
 	}
+	before := legacyWSRejected.Load()
 	if got := dial(legacy); got != http.StatusForbidden {
 		t.Errorf("旧版 token got %d", got)
+	}
+	if got := legacyWSRejected.Load() - before; got != 1 {
+		t.Errorf("拒绝旧版应计 1 次, got %d", got)
 	}
 	if got := dial(full); got != http.StatusSwitchingProtocols {
 		t.Errorf("带设备号的 token got %d", got)

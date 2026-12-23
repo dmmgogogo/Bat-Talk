@@ -8,6 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"std-library-slim/redis"
 
 	"secure-chat/conf"
 	"secure-chat/models/auth"
@@ -174,7 +177,79 @@ func TestSetPassword_OldPasswordRateLimited(t *testing.T) {
 	}
 }
 
-// TestPasswordless_RateLimitedByIP 无密码登录、首次设密码，同一来源每小时各 5 次；弱密码不占次数。
+// TestFirstPassword_RateLimited 默认配置下首次设密码：同一出口多个账号互不影响，单个账号换来源也只有 5 次。
+func TestFirstPassword_RateLimited(t *testing.T) {
+	o, h := setupSessionTest(t)
+	const from = "203.0.113.40:1"
+	setFirst := func(userID int64, remote string) int64 {
+		t.Helper()
+		sessionExec(t, o, `UPDATE users SET password_hash = NULL, token_version = 0 WHERE id = ?`, userID)
+		_, _ = redis.RDB().Del(fmt.Sprintf("user:tv:%d", userID))
+		token, err := utils.GenerateToken(utils.TokenParams{UserID: userID, DeviceID: sessionDeviceB})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password", strings.NewReader(`{"new_password":"First-pass-1"}`))
+		req.RemoteAddr = remote
+		return doKeyTestRequest(t, h, req, token).Code
+	}
+	const first = int64(990501)
+	for id := first; id <= first+passwordlessIPMaxPerHour; id++ {
+		sessionExec(t, o, `INSERT INTO users (id, phone_number, username, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())`, id, fmt.Sprintf("+65%d", id), fmt.Sprintf("u%d", id))
+		sessionExec(t, o, `INSERT INTO devices (user_id, device_id, install_id, device_type, created_at, updated_at) VALUES (?, ?, ?, 'ios', NOW(), NOW())`, id, sessionDeviceB, sessionDeviceB)
+		clearCache := func() {
+			_, _ = redis.RDB().Del(fmt.Sprintf("user:tv:%d", id))
+			_, _ = redis.RDB().Del(fmt.Sprintf("device_sv:%d:%s", id, sessionDeviceB))
+		}
+		clearCache()
+		t.Cleanup(clearCache)
+		if code := setFirst(id, from); code != conf.SUCCESS {
+			t.Fatalf("同一出口第 %d 个账号 code got %d", id-first+1, code)
+		}
+	}
+	for i := 1; i <= firstPasswordUserMaxPerHour; i++ { // 上面已用掉 1 次
+		want := int64(conf.SUCCESS)
+		if i == firstPasswordUserMaxPerHour {
+			want = conf.SMS_SEND_TOO_FREQUENT
+		}
+		if code := setFirst(first, fmt.Sprintf("203.0.113.%d:1", 50+i)); code != want {
+			t.Fatalf("同一账号第 %d 次 code got %d, want %d", i+1, code, want)
+		}
+	}
+}
+
+// TestFirstPassword_IPTotal 每个来源另有总上限；被拒的账号继续发不占总上限。
+func TestFirstPassword_IPTotal(t *testing.T) {
+	reset := func() {
+		firstPasswordLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
+		firstPasswordUserLimiter = ratelimit.New(firstPasswordUserMaxPerHour, time.Hour)
+		firstPasswordIPLimiter = ratelimit.New(firstPasswordIPMaxPerHour, time.Hour)
+	}
+	reset()
+	t.Cleanup(reset)
+	for i := 0; i < 2*firstPasswordIPMaxPerHour; i++ {
+		if got := allowFirstPassword(1, "a"); got != (i < firstPasswordUserMaxPerHour) {
+			t.Fatalf("同一账号第 %d 次 got %v", i+1, got)
+		}
+	}
+	for i := firstPasswordUserMaxPerHour; i <= firstPasswordIPMaxPerHour; i++ {
+		if got := allowFirstPassword(int64(1000+i), "a"); got != (i < firstPasswordIPMaxPerHour) {
+			t.Fatalf("同一来源第 %d 次 got %v", i+1, got)
+		}
+	}
+	if !allowFirstPassword(9999, "b") {
+		t.Error("别的来源不应受影响")
+	}
+
+	switchOff(t, "reject_login_without_password")
+	for i := 0; i <= passwordlessIPMaxPerHour; i++ {
+		if got := allowFirstPassword(int64(2000+i), "a"); got != (i < passwordlessIPMaxPerHour) {
+			t.Errorf("显式关掉后同一来源第 %d 次 got %v", i+1, got)
+		}
+	}
+}
+
+// TestPasswordless_RateLimitedByIP 显式关掉 reject_login_without_password 时：无密码登录、首次设密码，同一来源每小时各 5 次；弱密码不占次数。
 func TestPasswordless_RateLimitedByIP(t *testing.T) {
 	switchOff(t, "reject_login_without_password")
 	o, h := setupSessionTest(t)

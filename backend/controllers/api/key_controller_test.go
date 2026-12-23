@@ -157,6 +157,8 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 	registerIPLimiter = ratelimit.New(registerIPMaxPerHour, time.Hour)
 	passwordlessLoginLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
 	firstPasswordLimiter = ratelimit.New(passwordlessIPMaxPerHour, time.Hour)
+	firstPasswordUserLimiter = ratelimit.New(firstPasswordUserMaxPerHour, time.Hour)
+	firstPasswordIPLimiter = ratelimit.New(firstPasswordIPMaxPerHour, time.Hour)
 
 	for _, lang := range []string{"zh", "en", "ja"} {
 		if !i18n.IsExist(lang) {

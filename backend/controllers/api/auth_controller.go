@@ -303,7 +303,7 @@ func (c *AuthController) Login() {
 	if user.PasswordHash == "" {
 		// 默认拒绝无密码账号登录。显式配成 false 才放行（此时请求里带的 password 无从比对，
 		// 直接忽略），客户端会读到 has_password=false 并弹出强制设置密码页。
-		if web.AppConfig.DefaultBool("reject_login_without_password", true) {
+		if rejectPasswordlessLogin() {
 			c.Error(conf.PASSWORD_NOT_SET)
 			return
 		}
@@ -781,7 +781,7 @@ func (c *AuthController) SetPassword() {
 
 	// 放在新密码校验之后，填错不占次数
 	isFirst := user.PasswordHash == ""
-	if isFirst && !firstPasswordLimiter.Allow(ip) {
+	if isFirst && !allowFirstPassword(userID, ip) {
 		logs.Warn("[SetPassword] 首次设密码过于频繁: userID=%d phone=%s ip=%s", userID, maskPhone(user.PhoneNumber), ip)
 		c.Error(conf.SMS_SEND_TOO_FREQUENT, "操作过于频繁，请稍后再试")
 		return
