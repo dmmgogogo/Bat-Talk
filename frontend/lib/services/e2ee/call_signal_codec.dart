@@ -128,7 +128,6 @@ class DecryptedCallIce {
 }
 
 /// 主叫生成 `call_id`：16 字节随机数的小写十六进制，32 位。
-@visibleForTesting
 String newCallId() => hexLower(randomBytes(16));
 
 /// 生成 rA 或 rB。每通电话重新生成。

@@ -8,6 +8,9 @@ import UserNotifications
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let pushChannelName = "secure_chat/push"
   private let incomingCallAlert = IncomingCallAlert()
+  private let callKitBridge = CallKitBridge()
+  /// Dart 问过一次能不能读本机数据、得到的是不能，等解锁后通知它
+  private var isWaitingForFirstUnlock = false
   private var apnsTokenHex: String?
   private var pushChannel: FlutterMethodChannel?
   private var pendingNotificationTap: [String: Any]?
@@ -38,6 +41,15 @@ import UserNotifications
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // 被来电推送拉起时系统等着上报，放在最前面
+    callKitBridge.start()
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(notifyIfDataBecameReadable),
+      name: UIApplication.protectedDataDidBecomeAvailableNotification,
+      object: nil
+    )
+
     if let remoteNotification = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {
       pendingNotificationTap = parseNotificationData(remoteNotification)
       NSLog("[Push] launchOptions remoteNotification: \(remoteNotification)")
@@ -88,10 +100,16 @@ import UserNotifications
       case "setActiveGroup":
         AppDelegate.activeGroupId = call.arguments as? Int
         result(nil)
+      case "isProtectedDataAvailable":
+        let isReadable = FirstUnlock.isDataReadable()
+        self.isWaitingForFirstUnlock = !isReadable
+        result(isReadable)
       default:
         result(FlutterMethodNotImplemented)
       }
     }
+
+    callKitBridge.attach(messenger: engineBridge.applicationRegistrar.messenger())
 
     let alert = incomingCallAlert
     FlutterMethodChannel(
@@ -150,9 +168,17 @@ import UserNotifications
     super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 
+  @objc private func notifyIfDataBecameReadable() {
+    guard isWaitingForFirstUnlock, FirstUnlock.isDataReadable() else { return }
+    isWaitingForFirstUnlock = false
+    pushChannel?.invokeMethod("onProtectedDataAvailable", arguments: nil)
+  }
+
   /// 回到前台：清角标、补注册 APNs、清掉已投递的通知。
   /// UIScene 生命周期下系统不再调用 applicationDidBecomeActive，由 SceneDelegate 转调。
   func handleSceneDidBecomeActive() {
+    // 应用挂起时可能错过解锁通知
+    notifyIfDataBecameReadable()
     let application = UIApplication.shared
     application.applicationIconBadgeNumber = 0
     // Apple 文档对注册失败的要求是"set a flag and try to register again at a later time"。

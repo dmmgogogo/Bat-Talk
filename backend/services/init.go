@@ -83,6 +83,11 @@ func InitPushService() {
 		FCMEnabled:            web.AppConfig.DefaultBool("push::fcm_enabled", false),
 		FCMProjectID:          web.AppConfig.DefaultString("push::fcm_project_id", ""),
 		FCMServiceAccountPath: web.AppConfig.DefaultString("push::fcm_service_account_path", ""),
+
+		// 来电推送开关
+		CallVoIPEnabled: web.AppConfig.DefaultBool("push::call_voip_enabled", true),
+		CallDataEnabled: web.AppConfig.DefaultBool("push::call_data_enabled", true),
+		CallFriendsOnly: web.AppConfig.DefaultBool("push::call_friends_only", true),
 	}
 
 	if err := push.InitPushManager(config); err != nil {

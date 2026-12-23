@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"std-library-slim/redis"
+
 	"github.com/beego/beego/v2/client/orm"
 	_ "github.com/go-sql-driver/mysql"
 )
@@ -56,8 +58,11 @@ func setupDeviceTestDB(t *testing.T) orm.Ormer {
 			install_id CHAR(32) NULL,
 			session_version INT NOT NULL DEFAULT 0,
 			identity_fp VARCHAR(16) NOT NULL DEFAULT '',
+			voip_token VARCHAR(200) NOT NULL DEFAULT '',
+			call_push TINYINT NOT NULL DEFAULT 0,
 			UNIQUE KEY uk_devices_user_install (user_id, install_id),
-			KEY idx_devices_push_token (push_token)
+			KEY idx_devices_push_token (push_token),
+			KEY idx_devices_voip_token (voip_token)
 		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS users`,
 		`CREATE TABLE users (id BIGINT PRIMARY KEY AUTO_INCREMENT, token_version INT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
@@ -307,5 +312,183 @@ func TestDeactivateDevice_ClearsPushToken(t *testing.T) {
 	// 只停指定平台，同账号另一台设备不受影响
 	if got := readDevice(t, o, 100, "android"); !got.IsActive || got.PushToken != "fcm-token-KEEP" {
 		t.Fatalf("另一平台的设备不该被影响, got %+v", got)
+	}
+}
+
+// seedCallPush 给一行写上推送 token 和来电推送能力
+func seedCallPush(t *testing.T, o orm.Ormer, id int64) {
+	t.Helper()
+	execForTest(t, o, `UPDATE devices SET push_token = CONCAT('tk-', id), voip_token = 'aabb', call_push = 1, is_active = 1 WHERE id = ?`, id)
+}
+
+func TestUpdateInstallCallPush(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	ios := mustUpsert(t, 100, installA, "iPhone", "ios")
+	mustUpsert(t, 100, installB, "Pixel", "android")
+	mustUpsert(t, 200, installA, "Mac", "macos")
+	str := func(s string) *string { return &s }
+	num := func(n int) *int { return &n }
+	check := func(step string, userID int64, installID, voip string, callPush int) {
+		t.Helper()
+		if d := readInstall(t, o, userID, installID); d.VoIPToken != voip || d.CallPush != callPush {
+			t.Errorf("%s: voip=%q call_push=%d，应为 %q / %d", step, d.VoIPToken, d.CallPush, voip, callPush)
+		}
+	}
+	update := func(userID int64, installID string, u CallPushUpdate) {
+		t.Helper()
+		if err := UpdateInstallCallPush(userID, InstallSession{InstallID: installID}, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	update(100, installA, CallPushUpdate{VoIPToken: str(" aabb "), CallPush: num(1)})
+	check("上报", 100, installA, "aabb", 1)
+	check("同账号的另一台不受影响", 100, installB, "", 0)
+	update(100, installA, CallPushUpdate{})
+	check("都没上报", 100, installA, "aabb", 1)
+	update(100, installA, CallPushUpdate{CallPush: num(2)})
+	check("只上报 call_push", 100, installA, "aabb", 2)
+	update(100, installA, CallPushUpdate{VoIPToken: str("")})
+	check("清空 voip_token", 100, installA, "", 2)
+	update(100, installA, CallPushUpdate{CallPush: num(0)})
+	check("清空 call_push", 100, installA, "", 0)
+
+	update(100, installB, CallPushUpdate{VoIPToken: str("aabb"), CallPush: num(1)})
+	check("安卓不存 voip_token", 100, installB, "", 1)
+	update(200, installA, CallPushUpdate{VoIPToken: str("aabb"), CallPush: num(1)})
+	check("电脑不接推送", 200, installA, "", 0)
+
+	// 只更新推送 token、重新注册、重新登录都不改这两列
+	seedCallPush(t, o, ios.ID)
+	if err := UpdateInstallPushToken(100, InstallSession{InstallID: installA}, "ios", "", "tk-new"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterInstallDevice(100, InstallSession{InstallID: installA}, "", "ios", "", "tk-new"); err != nil {
+		t.Fatal(err)
+	}
+	mustUpsert(t, 100, installA, "iPhone", "ios")
+	check("旧接口路径", 100, installA, "aabb", 1)
+
+	execForTest(t, o, `UPDATE devices SET session_version = 5 WHERE id = ?`, ios.ID)
+	if err := UpdateInstallCallPush(100, InstallSession{InstallID: installA}, CallPushUpdate{CallPush: num(0)}); err != ErrTokenVersionChanged {
+		t.Errorf("会话已失效应拒绝, got %v", err)
+	}
+	check("会话已失效", 100, installA, "aabb", 1)
+}
+
+// 清 push_token 的每条路径都要一起清掉来电推送能力，否则退出登录后来电仍会让这台手机响
+func TestCallPushClearedWithPushToken(t *testing.T) {
+	// 退出登录会删会话缓存，连不上不算失败
+	redis.Init(&redis.Opt{AliasName: "default", Addrs: []string{"127.0.0.1:1"}, PoolSize: 1})
+	session := InstallSession{InstallID: installB}
+	for name, clear := range map[string]func(token string) error{
+		"新版停推送": func(string) error { return ClearInstallPushToken(100, installA) },
+		"新版退出登录": func(string) error {
+			_, err := DeactivateInstallDevice(100, installA, 0, false)
+			return err
+		},
+		"移除设备": func(string) error {
+			return RemoveInstallDevice(RemoveInstallDeviceParams{UserID: 100, CallerDeviceID: installB, TargetID: installA})
+		},
+		"推送 token 被别的设备拿走": func(token string) error { return UpdateInstallPushToken(100, session, "ios", "", token) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := setupDeviceTestDB(t)
+			d := mustUpsert(t, 100, installA, "iPhone", "ios")
+			other := mustUpsert(t, 100, installB, "iPhone", "ios")
+			seedCallPush(t, o, d.ID)
+			seedCallPush(t, o, other.ID)
+			if err := clear(readInstall(t, o, 100, installA).PushToken); err != nil {
+				t.Fatal(err)
+			}
+			if got := readInstall(t, o, 100, installA); got.PushToken != "" || got.VoIPToken != "" || got.CallPush != 0 {
+				t.Errorf("没有清干净: push=%q voip=%q call_push=%d", got.PushToken, got.VoIPToken, got.CallPush)
+			}
+			if got := readInstall(t, o, 100, installB); got.VoIPToken != "aabb" || got.CallPush != 1 {
+				t.Errorf("另一台设备不该受影响: voip=%q call_push=%d", got.VoIPToken, got.CallPush)
+			}
+		})
+	}
+
+	t.Run("旧版停用", func(t *testing.T) {
+		o := setupDeviceTestDB(t)
+		seedDevice(t, o, 100, "ios", "tk")
+		execForTest(t, o, `UPDATE devices SET voip_token = 'aabb', call_push = 1`)
+		if err := DeactivateDevice(100, "ios"); err != nil {
+			t.Fatal(err)
+		}
+		if n := queryIntForTest(t, o, `SELECT COUNT(*) FROM devices WHERE voip_token = '' AND call_push = 0`); n != 1 {
+			t.Error("没有清干净")
+		}
+	})
+}
+
+// 换账号且新账号没给通知权限：新账号只有 voip_token，旧账号那行必须一起失去全部推送凭据
+func TestUpdateInstallCallPush_TakesOverVoIPToken(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	str := func(s string) *string { return &s }
+	one := 1
+	old := mustUpsert(t, 100, installA, "iPhone", "ios")
+	sameAccount := mustUpsert(t, 200, installB, "iPhone", "ios")
+	seedCallPush(t, o, old.ID)
+	seedCallPush(t, o, sameAccount.ID)
+	other := mustUpsert(t, 300, installA, "iPhone", "ios") // 不相干的手机
+	execForTest(t, o, `UPDATE devices SET push_token = 'tk', voip_token = 'ccdd', call_push = 1 WHERE id = ?`, other.ID)
+	noToken := mustUpsert(t, 300, installB, "Pixel", "android") // 没有 voip_token 的手机
+	execForTest(t, o, `UPDATE devices SET push_token = 'fcm', call_push = 1 WHERE id = ?`, noToken.ID)
+
+	mustUpsert(t, 200, installA, "iPhone", "ios")
+	session := InstallSession{InstallID: installA}
+	if _, err := RegisterInstallDevice(200, session, "", "ios", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	// 清空和不传都不能碰别的行
+	for _, u := range []CallPushUpdate{{VoIPToken: str("")}, {CallPush: &one}} {
+		if err := UpdateInstallCallPush(200, session, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := queryIntForTest(t, o, `SELECT COUNT(*) FROM devices WHERE push_token <> '' AND call_push = 1`); n != 4 {
+		t.Fatalf("空 token 动了别的设备，剩 %d 台", n)
+	}
+
+	if err := UpdateInstallCallPush(200, session, CallPushUpdate{VoIPToken: str("aabb"), CallPush: &one}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []*Device{readInstall(t, o, 100, installA), readInstall(t, o, 200, installB)} {
+		if d.PushToken != "" || d.VoIPToken != "" || d.CallPush != 0 || !d.IsActive {
+			t.Errorf("用户 %d 的旧行: push=%q voip=%q call_push=%d active=%v", d.UserID, d.PushToken, d.VoIPToken, d.CallPush, d.IsActive)
+		}
+	}
+	if d := readInstall(t, o, 200, installA); d.VoIPToken != "aabb" || d.CallPush != 1 {
+		t.Errorf("新账号应持有 token: %q %d", d.VoIPToken, d.CallPush)
+	}
+	if n := queryIntForTest(t, o, `SELECT COUNT(*) FROM devices WHERE user_id = 300 AND push_token <> '' AND call_push = 1`); n != 2 {
+		t.Errorf("不相干的设备受影响，剩 %d 台", n)
+	}
+}
+
+// 两个账号同时上报同一个 voip_token，最后只能剩一行
+func TestUpdateInstallCallPush_ConcurrentTakeover(t *testing.T) {
+	o := setupDeviceTestDB(t)
+	mustUpsert(t, 100, installA, "", "ios")
+	mustUpsert(t, 200, installA, "", "ios")
+	token := "aabb"
+	for round := 0; round < 20; round++ {
+		execForTest(t, o, `UPDATE devices SET voip_token = ''`)
+		var wg sync.WaitGroup
+		for _, uid := range []int64{100, 200} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := UpdateInstallCallPush(uid, InstallSession{InstallID: installA}, CallPushUpdate{VoIPToken: &token}); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		if n := queryIntForTest(t, o, `SELECT COUNT(*) FROM devices WHERE voip_token = 'aabb'`); n != 1 {
+			t.Fatalf("第 %d 轮剩 %d 行", round, n)
+		}
 	}
 }

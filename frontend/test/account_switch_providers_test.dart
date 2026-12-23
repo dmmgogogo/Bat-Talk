@@ -9,6 +9,7 @@ import 'package:hive/hive.dart';
 
 /// 同一个进程里退出、换另一个账号登录：上一个账号的状态不能留下来。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   late ProviderContainer container;
 

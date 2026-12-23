@@ -148,6 +148,14 @@ class CallSessionController extends ChangeNotifier {
       _callService.makeCall(contactId, video: startsWithVideo);
       if (_playsRingback) _ringtoneService.playRingback();
     }
+    // 锁屏上先接通、解锁后才打开的页面，收不到接通的事件
+    if (!isOutgoing &&
+        _callService.state == CallState.connected &&
+        _callService.remoteUserId == contactId) {
+      _state = CallState.connected;
+      _duration = _callService.callDuration;
+      _startDurationTimer();
+    }
     // 拨出时服务的状态已经同步变过，放在后面免得在页面初始化时就通知
     _serviceState.addListener(_onServiceChanged);
     _syncNotice();

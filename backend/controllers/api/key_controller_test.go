@@ -100,7 +100,8 @@ func setupKeyAPITest(t *testing.T) (orm.Ormer, http.Handler) {
 			device_name VARCHAR(100), device_type VARCHAR(50), push_provider VARCHAR(20) NOT NULL DEFAULT 'auto',
 			push_token VARCHAR(500), is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL,
 			updated_at DATETIME NOT NULL, last_seen_at DATETIME, install_id CHAR(32), session_version INT NOT NULL DEFAULT 0,
-			identity_fp VARCHAR(16) NOT NULL DEFAULT '', UNIQUE KEY uk_devices_user_install (user_id, install_id)
+			identity_fp VARCHAR(16) NOT NULL DEFAULT '', voip_token VARCHAR(200) NOT NULL DEFAULT '',
+			call_push TINYINT NOT NULL DEFAULT 0, KEY idx_devices_voip_token (voip_token), UNIQUE KEY uk_devices_user_install (user_id, install_id)
 		) ENGINE=InnoDB`,
 		`DROP TABLE IF EXISTS identity_keys`,
 		`CREATE TABLE identity_keys (

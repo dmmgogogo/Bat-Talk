@@ -7,6 +7,7 @@ import 'package:logger/logger.dart';
 
 import '../platform/desktop_caps.dart';
 import '../utils/debug_log_buffer.dart';
+import 'system_call_alert.dart';
 
 class PushRegistration {
   final String provider; // apns, fcm, jpush
@@ -46,12 +47,35 @@ class PushTokenService {
     _tokenRefreshController.add(PushRegistration(provider: provider, token: token));
   }
 
+  /// iOS 的 PushKit token 有了、换了或失效了。首个可能在订阅之前就到了，
+  /// 要用 [voipToken] 主动取。
+  Stream<void> get voipTokenChanges =>
+      SystemCallAlert().events.where((e) => e is SystemCallVoipToken);
+
+  static final RegExp _voipTokenPattern = RegExp(r'^[0-9a-fA-F]{1,200}$');
+
+  /// 当前的 PushKit token，没有时为空串。格式不对也当作没有：服务器会拒绝整个请求，
+  /// 连带普通推送的 token 都报不上去。
+  Future<String> voipToken() async {
+    final token = await SystemCallAlert().voipToken();
+    if (token.isEmpty || _voipTokenPattern.hasMatch(token)) return token;
+    _logger.w('[PushToken] PushKit token 格式不对，忽略');
+    return '';
+  }
+
+  bool _permissionDenied = false;
+
+  /// 系统里关掉了通知，来电也提醒不了。只对安卓有意义：iOS 的来电走系统通话界面，
+  /// 不需要通知权限。
+  bool get callAlertsBlocked =>
+      _permissionDenied && defaultTargetPlatform == TargetPlatform.android;
+
   Future<PushRegistration?> getRegistration() async {
     if (kIsWeb || !DesktopCaps.remotePush) {
       return null;
     }
 
-    await _requestPushPermission();
+    _permissionDenied = await _requestPushPermission() == false;
 
     final provider = await _resolveProvider();
     final token = await _resolveToken();
@@ -90,9 +114,7 @@ class PushTokenService {
 
   /// 请求通知授权，返回原生侧的授权结果（拿不到结果时为 null）。
   ///
-  /// ⚠️ 平台差异：iOS 回传用户在系统弹窗上的真实选择；Android 侧
-  /// （MainActivity.kt）目前固定回 true，不代表用户真的授权了。
-  /// 要按授权结果分支处理时必须先把 Android 补齐，否则只有 iOS 是准的。
+  /// 两端都回传真实结果；旧版安卓原生固定回 true。
   ///
   /// iOS 的 result 是在授权弹窗回调里才返回的，用户不点弹窗就不会返回，
   /// 因此加超时上限：超时后照常继续取 token（token 由 App 启动时的 APNs

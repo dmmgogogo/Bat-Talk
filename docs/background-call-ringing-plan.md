@@ -93,7 +93,7 @@
 - 手机端 Hive 不加密：`LocalStore.init` 在手机上直接返回，`openBox` 不带密钥 `[代码引用：local_store.dart]`。身份私钥在 `keysBox`，登录 token 在 `userBox`，都是应用文档目录下的普通文件 `[代码引用：key_service.dart、signal_protocol_service.dart、main.dart]`。
 - 工程没有声明任何数据保护级别（权限文件只有 `aps-environment`，代码里搜不到 `NSFileProtection`）`[代码引用]`，所以是系统默认级别：「Complete until first user authentication. (Default) The file is inaccessible until the first time the user unlocks the device. After the first unlocking of the device, the file remains accessible until the device shuts down or reboots.」`[文档：https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files ]`
 - 唯一用钥匙串的是设备号，已经显式设成 `first_unlock_this_device` `[代码引用：device_identity.dart]`，锁屏时可读。
-- **重启后还没解锁过**：文件读不到。此时若被 VoIP 推送拉起 `[推测：这种状态下推送是否送达没有核实]`，原生层照常上报（不上报会被系统终止），随即以失败结束，并发一条本地通知「解锁后查看未接来电」。Dart 入口在打开任何 box 之前先问原生 `isProtectedDataAvailable`，为假就等 `protectedDataDidBecomeAvailable` 事件，不去碰文件。这一条是新风险：现在应用不会在后台被拉起，所以从没遇到过。
+- **重启后还没解锁过**：文件读不到。此时若被 VoIP 推送拉起 `[推测：这种状态下推送是否送达没有核实]`，原生层照常上报（不上报会被系统终止），随即以失败结束，并发一条本地通知「解锁后查看未接来电」。Dart 入口在打开任何 box 之前先问原生 `isProtectedDataAvailable`，为假就等 `onProtectedDataAvailable` 事件，不去碰文件。这个方法回答的是「**重启后解锁过没有**」，不是 UIApplication 的同名属性：后者在每次锁屏时都为假（「The value of this property is false if data protection is enabled and the device is currently locked」`[文档：https://developer.apple.com/documentation/uikit/uiapplication/isprotecteddataavailable ]`），照搬的话锁屏来电永远等不到 Dart 启动。原生靠读一个同为默认保护级别的探针文件来判断 `[代码引用：CallKitBridge.swift 的 FirstUnlock]`；首次解锁前读它会报权限错误 `[推测，待实测]`。这一条是新风险：现在应用不会在后台被拉起，所以从没遇到过。
 - **不要**为了「更安全」把保护级别改成 Complete：那样锁屏就读不到，接不了电话，后台收消息的补同步也会坏。
 
 ### 2.7 通话记录与隐私
@@ -241,17 +241,28 @@ FCM 结束
 | Dart → 原生 | `capabilities()` | 返回 `{system: bool, reason}`。iOS：CallKit 是否启用。安卓：恒为真 |
 | | `setReady(bool)` | 4.2 的四个条件是否都满足。原生存下来，为假时安卓忽略来电推送，iOS 上报后立刻结束 |
 | | `setFriendNames({用户号: 名字})` | 好友名镜像，原生存在自己的偏好存储里。好友列表变化时全量覆盖，退出登录时清空 |
-| | `show(callId, fromUserId, expMs)` | 让系统界面为这通来电响铃，按 `callId` 幂等。应用在后台但进程活着、来电经长连接到达时用 |
+| | `show(callId, fromUserId, expMs)` | 让系统界面为这通来电响铃，按 `callId` 幂等。返回布尔：系统来电是否真的显示出来（勿扰、停用、参数不合规、另一通正在接听或通话中、用户刚挂断过这一通都是假）。应用在后台但进程活着、来电经长连接到达时用。iOS 上正在响的若是另一通只有推送说过、没验证的来电，让位给这一通 |
 | | `end(callId, reason)` | 结束系统来电界面。`reason`：`answered_elsewhere`、`remote_ended`、`failed`、`unanswered`、`declined` |
-| | `connected(callId)` / `startOutgoing(callId, toUserId)` | iOS 专用，见 I3。安卓空实现 |
-| | `takePending()` | 取走 Dart 还不知道的事：原生正在响的来电（`callId`、`fromUserId`、`expMs`）和用户已经在系统界面上点的操作。**通道注册后、每次 `ensureStarted` 都调一次**：冷启动时原生上报在前、Dart 注册通道在后，那时发的事件会丢 |
-| | `voipToken()` | iOS 专用，取当前的 PushKit token，没有返回空 |
-| 原生 → Dart | `onIncoming(callId, fromUserId, expMs)` | 原生已经在响铃 |
-| | `onAnswer(callId, fromUserId)` / `onDecline(callId)` | 用户在系统界面上的操作 |
+| | `connected(callId)` / `startOutgoing(callId, toUserId)` | iOS 专用，见 I3。安卓空实现。iOS 上**每一通**电话接通时都要调 `connected`，包括应用内接听的和旧格式通话号的：原生据此决定音频由系统还是由 WebRTC 激活，漏调会没有声音 |
+| | `setMuted(bool)` | iOS 专用，报告应用内**现在**是否静音，让系统界面跟上。两种时候要调：应用内改了静音；处理完 `onSetMuted`（**即使状态没变也要调**，原生靠它完成系统界面上的动作）。值和系统界面相同时什么都不做，由它引起的系统动作也不会再发 `onSetMuted`，不会成环。安卓空实现 |
+| | `takePending()` | 取得 Dart 还没处理的事：原生正在响的来电（`callId`、`fromUserId`、`expMs`）和用户已经在系统界面上点的操作。**通道注册后、每次 `ensureStarted` 都调一次**：冷启动时原生上报在前、Dart 注册通道在后，那时发的事件会丢 |
+| | `ackPending(callId)` | Dart 处理了这一通的接听或挂断后回执，原生才清掉。接听在交给协调器后就回执，**不要等接通**：iOS 上 10 秒内没有回执会当作 Dart 没起来，以失败结束。收到 `onAnswer`、`onDecline` 事件处理完也要回执 |
+| | `setBusy(bool)` | 应用内正有电话。iOS 用来补强占线判断（没有经过系统界面的通话原生不知道）：为真时别的来电推送上报后立刻结束；不影响 `show` |
+| | `voipToken()` | iOS 专用，取当前的 PushKit token，没有返回空串。首个 token 可能早于 Dart 注册通道，注册后要主动取一次 |
+| 原生 → Dart | `onIncoming(callId, fromUserId, expMs)` | 原生因推送开始响铃。系统没有显示（勿扰等）时不发，由 `show` 引起的不发 |
+| | `onAnswer(callId, fromUserId)` / `onDecline(callId)` | 用户在系统界面上的操作。通话中、拨出中从系统界面挂断也是 `onDecline` |
 | | `onAudioActive(bool)` | iOS 专用，系统激活或收回音频会话 |
+| | `onSetMuted(bool)` | iOS 专用，用户在系统界面上按了静音。Dart 把麦克风设成这个状态后调 `setMuted(实际状态)`；一直不调，系统界面上的动作会超时 |
 | | `onVoipToken(token)` | iOS 专用，PushKit token 更新或失效（空串）。走这条新通道，不经 `main.dart` 里 `secure_chat/push` 的统一处理器 |
 
-`call_id` 是 16 字节的十六进制 `[规格 1.5]`，iOS 直接把这 32 个字符加上连字符当作 CallKit 的 UUID，不需要映射表。
+参数格式以 `system_call_alert.dart` 的注释为准：单个参数直接传值，多个参数传以参数名为键的 Map。`takePending` 返回 `{incoming: [{callId, fromUserId, expMs}], actions: [{type, callId, fromUserId}]}`，`type` 是 `answer` 或 `decline`，没有时返回空：
+
+- Dart 第一次调 `takePending` 之后，原生才发 `onIncoming`、`onAnswer`、`onDecline`；之前的都留给 `takePending`。
+- 正在响的来电、没有回执的接听和挂断，到期前每次都返回，同一件事 Dart 会收到多次。不能取一次就清掉：Dart 等结果会超时，用户的操作就丢了。
+- iOS 的到期：接听等到 10 秒上限为止；已接听或拨出的通话从系统界面挂断的，保留 120 秒；其余到 `expMs`。
+- iOS 上挂断了一通 Dart 还不知道的来电时，`incoming` 和 `actions` 里都有它。
+
+`call_id` 是 16 字节的十六进制 `[规格 1.5]`，iOS 把这 32 个字符加上连字符当作 CallKit 的 UUID，不需要映射表。例外：上报后立刻结束的、结束后又重新响的，用新的随机 UUID。
 
 ### 5.2 协调器
 
@@ -310,7 +321,7 @@ CallService 这通进入 ended（任何原因）─► end(callId, 对应原因)
 
 `CallWake` 可能先于联网的身份钥核对连上长连接。核对随后判定未就绪（回询问页、只读）时：`setReady(false)`、清空能力上报、协调器把正在响的系统来电以失败结束；长连接的处理沿用现有离开主页时的逻辑，不另写一套。
 
-iOS 重启后未解锁的保护（2.6）：`main()` 在 `Hive.initFlutter()` 之前先调通道 `secure_chat/push` 的 `isProtectedDataAvailable`，为假就等原生的 `onProtectedDataAvailable` 事件。安卓恒返回真。
+iOS 重启后未解锁的保护（2.6）：`main()` 在 `Hive.initFlutter()` 之前先调通道 `secure_chat/push` 的 `isProtectedDataAvailable`，为假就等原生的 `onProtectedDataAvailable` 事件。方法名沿用，含义是「重启后解锁过没有」，锁屏但解锁过时为真（2.6）。事件没有参数，只在 Dart 问过且得到假之后才发。安卓恒返回真。
 
 ### 5.4 与 `wip/ring` 的衔接
 
@@ -373,7 +384,7 @@ iOS 重启后未解锁的保护（2.6）：`main()` 在 `Hive.initFlutter()` 之
 | 主叫挂断 | `call_end(cancelled)`，撤通知，改发「未接来电」 | 收 `call_hangup`，以对方结束收尾；offer 已验证过的由 `CallService` 照常记未接 |
 | 超时 | 本机通知在 `exp` 前 8 秒自动消失；`call_end(timeout)` 到了就改发「未接来电」 | 协调器到 `exp` 结束；未接记录同上 |
 | 「结束」推送没送到 | 靠通知自带的超时（`setTimeoutAfter`） | 不依赖推送 |
-| 本机正在通话 | 应用在前台，原生不发通知，Dart 回 `call_busy` | 上报后立刻结束，Dart 回 `call_busy` |
+| 本机正在通话 | 不论前台还是后台，原生都不发通知，只发 `onIncoming`（Dart 用 `setBusy(bool)` 告诉原生正在通话或呼出），Dart 回 `call_busy` | 上报后立刻结束，Dart 回 `call_busy` |
 | 被屏蔽 | 服务器不推送（现状） | 同左 |
 | 身份只读的设备 | `setReady(false)`，不响 | 不上传 VoIP token；残留推送上报后立刻结束 |
 | 勿扰或专注模式 | 由通知渠道和系统设置决定 | 上报会返回错误，协调器当作「本机不响」，不回绝，让其他设备继续 |
@@ -461,7 +472,7 @@ T0a 的第 ①② 项若为否：改为在 `AppDelegate` 里显式创建并持�
 |---|---|---|---|---|
 | I1a | `CallKitBridge`：`PKPushRegistry`、`CXProvider`（2.7 的配置）、收到推送立刻上报、推送校验与「上报后立刻结束」的各分支、`exp` 硬超时、好友名镜像与 `ready` 标志（`UserDefaults`）、地区开关；登记进工程文件并 `flutter build ios --no-codesign` 通过 | `ios/Runner/CallKitBridge.swift`（新）、`ios/Runner.xcodeproj/project.pbxproj` | 无 | 复杂 |
 | I1b | 接进应用：`didFinishLaunching` 里创建 `CallKitBridge`；引擎回调里挂 `secure_chat/call_alert` 通道（先只实现 `voipToken`、`onVoipToken`、`takePending`）；`secure_chat/push` 加 `isProtectedDataAvailable` 方法和 `onProtectedDataAvailable` 事件；Info.plist 与权限文件按 2.5 改 | `ios/Runner/AppDelegate.swift`、`ios/Runner/Info.plist`、`ios/Runner/Runner.entitlements` | I1a | 复杂 |
-| I2 | 通道其余方法的原生一侧（顺序）：`show`、`end`、`setReady`、`setFriendNames`、`capabilities`；接听和挂断动作转成事件，接听动作挂起到 Dart 回 `connected` 或超时 | `ios/Runner/CallKitBridge.swift` | I1b、T0a | 复杂 |
+| I2 | 通道其余方法的原生一侧（顺序）：`show`、`end`、`setReady`、`setFriendNames`、`capabilities`，以及 `onIncoming` 事件；接听和挂断动作转成事件，接听动作挂起到 Dart 回 `connected` 或超时 | `ios/Runner/CallKitBridge.swift` | I1b、T0a | 复杂 |
 | I3 | 音频与拨出（顺序）：手动音频模式、`didActivate`/`didDeactivate`、`onAudioActive` 事件；`startOutgoing` 用 `CXStartCallAction`，通话结束时上报 | 同 I2 | I2 | 复杂 |
 | I4 | 备选推送用的铃声（29 秒以内的 CAF）加进应用包 | `ios/Runner/call_ring.caf`（新）、`ios/Runner.xcodeproj/project.pbxproj`（顺序，接 I1a） | I1a | 免 |
 
