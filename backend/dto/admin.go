@@ -4,10 +4,11 @@ package dto
 
 // AdminLoginReq 管理员登录
 type AdminLoginReq struct {
-	Password string `json:"password"`
+	Password     string `json:"password"`
+	RevokeOthers bool   `json:"revoke_others"` // 同时让以前的会话都失效
 }
 
-// AdminConfirmReq 写操作的确认。封禁和重置密码还要填管理员密码
+// AdminConfirmReq 写操作的确认，要再填一次管理员密码
 type AdminConfirmReq struct {
 	Confirm       bool   `json:"confirm"`
 	AdminPassword string `json:"admin_password"`
@@ -66,9 +67,27 @@ type UpgradeSettings struct {
 	Message           string `json:"message"`
 }
 
+// ReleasedVersions 管理员填的各端已发布版本，只用来核对最低版本有没有填得过高，不下发给客户端。空串表示没填
+type ReleasedVersions struct {
+	IOS     string `json:"released_ios_version"`
+	Android string `json:"released_android_version"`
+	MacOS   string `json:"released_macos_version"`
+}
+
+// AdminUpgradeReq 保存升级设置。打开强制升级或提高最低版本时要填管理员密码
+type AdminUpgradeReq struct {
+	UpgradeSettings
+	ReleasedVersions
+	Confirm       bool   `json:"confirm"`
+	AdminPassword string `json:"admin_password"`
+	// ConfirmAboveReleased 最低版本高于已发布版本（或没填已发布版本）时，必须明确确认
+	ConfirmAboveReleased bool `json:"confirm_above_released"`
+}
+
 // AdminUpgradeResp 升级设置和来源
 type AdminUpgradeResp struct {
 	UpgradeSettings
+	ReleasedVersions
 	FromDB bool `json:"from_db"` // false 表示没有保存过，用的是配置文件的值
 }
 

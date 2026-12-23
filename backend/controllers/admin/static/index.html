@@ -14,6 +14,7 @@
       <h1>管理后台</h1>
       <label for="login-password">管理员密码</label>
       <input id="login-password" type="password" autocomplete="current-password" required>
+      <label class="check" for="login-revoke"><input id="login-revoke" type="checkbox"><span>同时退出以前登录的会话</span></label>
       <p id="login-error" class="error" role="alert"></p>
       <button class="primary" type="submit">登录</button>
     </form>
@@ -29,6 +30,7 @@
           <a href="#upgrade">版本升级</a>
           <a href="#audit">操作记录</a>
         </nav>
+        <button id="logout-all" class="plain" type="button">退出所有会话</button>
         <button id="logout" class="plain" type="button">退出</button>
       </div>
     </header>

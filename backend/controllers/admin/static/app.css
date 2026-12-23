@@ -38,10 +38,16 @@ input, textarea { width: 100%; min-height: 44px; padding: 9px 12px; font: inheri
 textarea { min-height: 110px; resize: vertical; }
 input[type=checkbox] { width: 20px; min-height: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex: none; }
 label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; margin: 0; }
+.login label.check { margin-top: 10px; font-weight: 400; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 24px 0 0; padding: 16px 0 0; }
+legend { float: left; width: 100%; font-weight: 650; padding: 0; margin-bottom: 4px; }
+legend + * { clear: both; }
+.warning { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 10px 14px; }
 button, .button { min-height: 44px; padding: 8px 18px; font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.danger { color: var(--danger); border-color: currentColor; }
 button.plain { border: 0; background: none; color: var(--muted); padding: 8px; }
+button.plain + button.plain { margin-left: -12px; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
@@ -82,6 +88,7 @@ dialog .actions { justify-content: flex-end; }
 @media (max-width: 680px) {
   .bar { flex-wrap: wrap; gap: 0; padding: 4px 16px 0; }
   .bar strong { flex: 1; }
+  button.plain + button.plain { margin-left: 4px; }
   nav { order: 3; flex: 0 0 100%; justify-content: space-between; }
   nav a { padding: 8px 6px 9px; }
   .view { padding-top: 18px; }

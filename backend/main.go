@@ -12,6 +12,7 @@ import (
 	"secure-chat/models/admin"
 	_ "secure-chat/routers"
 	"secure-chat/services"
+	"secure-chat/services/adminauth"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
@@ -42,6 +43,7 @@ func main() {
 	// 初始化数据库连接（统一使用 services 包）
 	services.InitMySQL()
 	services.InitRedis()
+	adminauth.Load()
 	if err := admin.LoadUpgradeSettings(); err != nil {
 		// 读不到就用配置文件的值，不影响启动
 		logs.Error("[Upgrade] 读取升级设置失败，本次运行使用配置文件的值: %v", err)

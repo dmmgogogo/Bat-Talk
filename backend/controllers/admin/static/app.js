@@ -88,7 +88,8 @@ $('login-form').addEventListener('submit', (e) => {
   submit(e.submitter, $('login-error'), async () => {
     const password = $('login-password').value;
     $('login-password').value = '';
-    await api('login', { password });
+    await api('login', { password, revoke_others: $('login-revoke').checked });
+    $('login-revoke').checked = false;
     route();
   });
 });
@@ -102,6 +103,11 @@ $('logout').addEventListener('click', async () => {
   }
 });
 
+$('logout-all').addEventListener('click', () => confirmDialog({
+  title: '退出所有会话？', text: '所有浏览器上登录的后台都会退出，包括这里。', action: '全部退出',
+  run: async () => { await api('logout-all', {}); showLogin('已退出所有会话'); },
+}));
+
 // ---------- 对话框 ----------
 
 function openDialog(...nodes) {
@@ -112,8 +118,8 @@ function openDialog(...nodes) {
   return d;
 }
 
-// run 拿到管理员密码（不需要时为空串）；返回 true 表示它自己换了对话框内容，不用关
-function confirmDialog({ title, text, action, danger, needPassword, run }) {
+// warning 不为空时要勾选确认才能提交。run 拿到管理员密码（不需要时为空串）；返回 true 表示它自己换了对话框内容，不用关
+function confirmDialog({ title, text, action, danger, needPassword, warning, run }) {
   const error = el('p', { className: 'error', role: 'alert' });
   const password = el('input', { type: 'password', id: 'confirm-password', autocomplete: 'current-password', required: true });
   const ok = el('button', { type: 'submit', className: danger ? 'danger' : 'primary', text: action });
@@ -130,6 +136,8 @@ function confirmDialog({ title, text, action, danger, needPassword, run }) {
     },
   },
   el('h2', { text: title }), el('p', { text }),
+  warning ? el('p', { className: 'warning', text: warning }) : null,
+  warning ? el('label', { className: 'check' }, el('input', { type: 'checkbox', required: true }), el('span', { text: '我确认新版本已经可以下载' })) : null,
   needPassword ? el('label', { htmlFor: 'confirm-password', text: '管理员密码' }) : null,
   needPassword ? password : null, error,
   el('div', { className: 'actions' },
@@ -240,8 +248,8 @@ async function userPage(id) {
     ? el('button', {
       type: 'button', text: '解封', on: {
         click: () => confirmDialog({
-          title: `解封 ${u.username}？`, text: '解封后对方可以重新登录。', action: '解封',
-          run: async () => { await api(`users/${u.id}/unban`, { confirm: true }); toast('已解封'); route(); },
+          title: `解封 ${u.username}？`, text: '解封后对方可以重新登录。', action: '解封', needPassword: true,
+          run: async (password) => { await api(`users/${u.id}/unban`, { confirm: true, admin_password: password }); toast('已解封'); route(); },
         }),
       },
     })
@@ -278,39 +286,64 @@ async function userPage(id) {
   ];
 }
 
-const upgradeFields = [
-  ['min_ios_version', 'iPhone 最低版本'], ['min_android_version', '安卓最低版本'], ['min_macos_version', 'Mac 最低版本'],
-  ['app_store_url', 'iPhone 下载链接'], ['play_store_url', '安卓下载链接'], ['message', '提示文字'],
-];
+const platforms = [['ios', 'iPhone'], ['android', '安卓'], ['macos', 'Mac']];
+const upgradeNames = {
+  ...Object.fromEntries(platforms.flatMap(([key, name]) => [[`min_${key}_version`, name + '最低版本'], [`released_${key}_version`, name + '已发布版本']])),
+  app_store_url: 'iPhone 下载链接', play_store_url: '安卓下载链接', message: '提示文字',
+};
+
+// 与服务端的 compareVersion 相同：空串和格式不对的最小，没写构建号按 0 算。这里只决定界面怎么提示，最终以服务端为准
+function compareVersion(a, b) {
+  const parts = (v) => (/^\d{1,5}\.\d{1,5}\.\d{1,5}(\+\d{1,9})?$/.test(v) ? [...v.split(/[.+]/).map(Number), 0].slice(0, 4) : [-1]);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? -1) !== (y[i] ?? -1)) return (x[i] ?? -1) - (y[i] ?? -1);
+  return 0;
+}
+
+function releasedWarning(body) {
+  for (const [key, name] of platforms) {
+    const [lowest, released] = [body[`min_${key}_version`], body[`released_${key}_version`]];
+    if (lowest && !released) return `没有填${name}已发布版本，无法核对最低版本是否过高。`;
+    if (lowest && compareVersion(lowest, released) > 0) return `${name}最低版本 ${lowest} 高于已发布版本 ${released}，用户会没有版本可升级。`;
+  }
+  return '';
+}
 
 async function upgradePage() {
   const s = await api('upgrade');
-  const inputs = Object.fromEntries(upgradeFields.map(([key]) => [key, key === 'message'
+  const inputs = Object.fromEntries(Object.keys(upgradeNames).map((key) => [key, key === 'message'
     ? el('textarea', { id: key, value: s[key], maxLength: 500 })
-    : el('input', { id: key, value: s[key], type: 'text', autocomplete: 'off', spellcheck: false, placeholder: key.endsWith('url') ? 'https://' : '例如 1.10.0+20，留空不检查' })]));
+    : el('input', { id: key, value: s[key], type: 'text', autocomplete: 'off', spellcheck: false, placeholder: key.endsWith('url') ? 'https://' : '例如 1.10.0+20' })]));
   const force = el('input', { type: 'checkbox', checked: s.force });
-  const field = ([key, name]) => el('div', {}, el('label', { htmlFor: key, text: name }), inputs[key]);
-  const error = el('p', { className: 'error', role: 'alert' });
+  const field = (key) => el('div', {}, el('label', { htmlFor: key, text: upgradeNames[key] }), inputs[key]);
   const save = el('button', { type: 'submit', className: 'primary', text: '保存' });
   const form = el('form', {
     className: 'card', on: {
       submit: (e) => {
         e.preventDefault();
-        error.textContent = '';
-        const body = { force: force.checked };
-        for (const [key] of upgradeFields) body[key] = inputs[key].value;
+        const body = { force: force.checked, confirm: true };
+        for (const key of Object.keys(upgradeNames)) body[key] = inputs[key].value.trim();
+        const stricter = (body.force && !s.force) || platforms.some(([key]) => compareVersion(body[`min_${key}_version`], s[`min_${key}_version`]) > 0);
+        const warning = stricter ? releasedWarning(body) : '';
         confirmDialog({
           title: '保存升级设置？',
-          text: body.force ? '保存后立即生效。低于最低版本的用户必须升级才能继续使用，请确认新版本已经可以下载。' : '保存后立即生效。',
-          action: '保存',
-          run: async () => { await api('upgrade', body); toast('已保存'); route(); },
+          text: body.force ? '保存后立即生效。低于最低版本的用户必须升级才能继续使用。' : '保存后立即生效。',
+          action: '保存', needPassword: stricter, warning,
+          run: async (password) => {
+            await api('upgrade', { ...body, admin_password: password, confirm_above_released: warning !== '' });
+            toast('已保存');
+            route();
+          },
         });
       },
     },
   },
   el('label', { className: 'check' }, force, el('span', { text: '强制升级' })),
-  el('p', { className: 'muted', text: '打开后，低于最低版本的用户必须升级才能使用。' }),
-  el('div', { className: 'grid' }, ...upgradeFields.slice(0, 5).map(field)), field(upgradeFields[5]), error,
+  el('p', { className: 'muted', text: '打开后，低于最低版本的用户必须升级才能使用。最低版本留空表示不检查。已发布版本只用来核对，不会发给用户。' }),
+  el('div', { className: 'grid' }, ...platforms.flatMap(([key]) => [field(`min_${key}_version`), field(`released_${key}_version`)])),
+  el('fieldset', {}, el('legend', { text: '旧版专用' }),
+    el('p', { className: 'muted', text: '只对 1.9.0 及更早的版本有效，新版不使用这几项。' }),
+    el('div', { className: 'grid' }, field('app_store_url'), field('play_store_url')), field('message')),
   el('div', { className: 'actions' }, save));
   return [
     el('h1', { text: '版本升级' }),
@@ -320,12 +353,12 @@ async function upgradePage() {
 }
 
 const actionNames = {
-  login_success: '登录成功', login_failed: '登录失败', logout: '退出登录', confirm_failed: '操作时密码错误',
+  login_success: '登录成功', login_failed: '登录失败', logout: '退出登录', logout_all: '退出所有会话', confirm_failed: '操作时密码错误',
   ban_user: '封禁用户', unban_user: '解封用户', reset_password: '重置密码', update_upgrade: '修改升级设置',
 };
 const fieldNames = {
-  force: '强制升级', ...Object.fromEntries(upgradeFields), banned: '封禁', has_password: '有密码',
-  must_change_password: '需要改密码', temp_password_expires_at: '一次性密码过期时间', reason: '原因',
+  force: '强制升级', ...upgradeNames, banned: '封禁', has_password: '有密码',
+  must_change_password: '需要改密码', temp_password_expires_at: '一次性密码过期时间', reason: '原因', revoke_others: '退出旧会话',
 };
 const reasonNames = { wrong_password: '密码错误', locked: '错误次数过多，已锁定', rate_limited: '过于频繁' };
 

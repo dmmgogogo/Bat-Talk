@@ -17,6 +17,7 @@ const (
 	ActionLoginSuccess  = "login_success"
 	ActionLoginFailed   = "login_failed"
 	ActionLogout        = "logout"
+	ActionLogoutAll     = "logout_all"
 	ActionConfirmFailed = "confirm_failed" // 高危操作里管理员密码填错
 	ActionBanUser       = "ban_user"
 	ActionUnbanUser     = "unban_user"

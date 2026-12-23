@@ -22,6 +22,7 @@ func init() {
 	web.Router("/admin/app.js", &admin.PageController{}, "get:JS")
 	web.Router("/admin/api/login", &admin.AuthController{}, "post:Login")
 	web.Router("/admin/api/logout", &admin.AuthController{}, "post:Logout")
+	web.Router("/admin/api/logout-all", &admin.LogoutAllController{}, "post:LogoutAll")
 	web.Router("/admin/api/overview", &admin.SystemController{}, "get:Overview")
 	web.Router("/admin/api/upgrade", &admin.SystemController{}, "get:GetUpgrade;post:SaveUpgrade")
 	web.Router("/admin/api/audit", &admin.SystemController{}, "get:AuditLogs")

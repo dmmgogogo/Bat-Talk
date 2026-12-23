@@ -1,9 +1,12 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -43,46 +46,122 @@ func (c *SystemController) Overview() {
 	c.Success(resp)
 }
 
+func currentUpgrade() (state admin.UpgradeState, fromDB bool) {
+	state.UpgradeSettings, fromDB = api.CurrentUpgrade()
+	if s := admin.CurrentUpgradeSettings(); s != nil {
+		state.ReleasedVersions = s.Released()
+	}
+	return state, fromDB
+}
+
+func upgradeResp(s admin.UpgradeState, fromDB bool) dto.AdminUpgradeResp {
+	return dto.AdminUpgradeResp{UpgradeSettings: s.UpgradeSettings, ReleasedVersions: s.ReleasedVersions, FromDB: fromDB}
+}
+
 // GetUpgrade 当前生效的升级设置
 // @Title 读取升级设置
 // @Success 200 {object} dto.AdminUpgradeResp
 // @router /admin/api/upgrade [get]
 func (c *SystemController) GetUpgrade() {
-	upgrade, fromDB := api.CurrentUpgrade()
-	c.Success(dto.AdminUpgradeResp{UpgradeSettings: upgrade, FromDB: fromDB})
+	c.Success(upgradeResp(currentUpgrade()))
 }
 
 // SaveUpgrade 保存升级设置，立即生效
 // @Title 保存升级设置
-// @Param body body dto.UpgradeSettings true "全部字段"
+// @Param body body dto.AdminUpgradeReq true "全部字段"
 // @router /admin/api/upgrade [post]
 func (c *SystemController) SaveUpgrade() {
-	var req dto.UpgradeSettings
+	// ⚠️ 请求体可能含明文密码，禁止打印
+	var req dto.AdminUpgradeReq
 	if err := c.ParseJson(&req); err != nil {
 		c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, "参数格式不正确")
 	}
-	if msg := normalizeUpgrade(&req); msg != "" {
+	next := admin.UpgradeState{UpgradeSettings: req.UpgradeSettings, ReleasedVersions: req.ReleasedVersions}
+	if msg := normalizeUpgrade(&next); msg != "" {
 		c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, msg)
 	}
-	err := admin.SaveUpgradeSettings(req, c.IP, func() dto.UpgradeSettings {
-		current, _ := api.CurrentUpgrade()
+	if !req.Confirm {
+		c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, "请先确认操作")
+	}
+	before, _ := currentUpgrade()
+	if tightensUpgrade(before.UpgradeSettings, next.UpgradeSettings) {
+		if warning := aboveReleased(next); warning != "" && !req.ConfirmAboveReleased {
+			c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, warning)
+		}
+		c.confirmPassword(req.AdminPassword, "upgrade")
+	}
+	err := admin.SaveUpgradeSettings(next, before, c.IP, func() admin.UpgradeState {
+		current, _ := currentUpgrade()
 		return current
 	})
+	if errors.Is(err, admin.ErrUpgradeChanged) {
+		c.Fail(http.StatusConflict, conf.PARAMS_ERROR, "设置刚被别处修改，请刷新后再改")
+	}
 	if err != nil {
 		c.serverError("保存升级设置失败", err)
 	}
-	c.Success(dto.AdminUpgradeResp{UpgradeSettings: req, FromDB: true})
+	c.Success(upgradeResp(next, true))
+}
+
+// tightensUpgrade 会不会让更多用户用不了：打开强制升级，或提高（含新填）任何一个最低版本
+func tightensUpgrade(before, next dto.UpgradeSettings) bool {
+	return next.Force && !before.Force ||
+		compareVersion(next.MinIOSVersion, before.MinIOSVersion) > 0 ||
+		compareVersion(next.MinAndroidVersion, before.MinAndroidVersion) > 0 ||
+		compareVersion(next.MinMacOSVersion, before.MinMacOSVersion) > 0
+}
+
+// aboveReleased 最低版本高于已发布版本的提示，没有问题时返回空串。没填已发布版本的无从核对，也要提示。
+func aboveReleased(s admin.UpgradeState) string {
+	for _, p := range []struct{ name, min, released string }{
+		{"iPhone", s.MinIOSVersion, s.IOS}, {"安卓", s.MinAndroidVersion, s.Android}, {"Mac", s.MinMacOSVersion, s.MacOS},
+	} {
+		if p.min == "" {
+			continue
+		}
+		if p.released == "" {
+			return "没有填" + p.name + "已发布版本，无法核对最低版本是否过高，请确认新版本已经可以下载"
+		}
+		if compareVersion(p.min, p.released) > 0 {
+			return p.name + "最低版本 " + p.min + " 高于已发布版本 " + p.released + "，用户会没有版本可升级"
+		}
+	}
+	return ""
+}
+
+// compareVersion 比较两个通过了 versionPattern 的版本号，空串最小，没写构建号按 0 算。
+// 配置文件里格式不对的值按空串算，宁可多要一次密码。
+func compareVersion(a, b string) int { return slices.Compare(versionParts(a), versionParts(b)) }
+
+func versionParts(v string) []int {
+	if !versionPattern.MatchString(v) {
+		return nil
+	}
+	parts := make([]int, 4)
+	for i, s := range strings.FieldsFunc(v, func(r rune) bool { return r == '.' || r == '+' }) {
+		parts[i], _ = strconv.Atoi(s)
+	}
+	return parts
 }
 
 // versionPattern 主.次.修订+构建号，构建号可省略；位数上限防止客户端解析溢出
 var versionPattern = regexp.MustCompile(`^\d{1,5}\.\d{1,5}\.\d{1,5}(\+\d{1,9})?$`)
 
 // normalizeUpgrade 去掉首尾空白并校验，返回空串表示通过
-func normalizeUpgrade(s *dto.UpgradeSettings) string {
+func normalizeUpgrade(s *admin.UpgradeState) string {
 	versions := []struct {
 		name string
 		v    *string
 	}{{"iPhone", &s.MinIOSVersion}, {"安卓", &s.MinAndroidVersion}, {"Mac", &s.MinMacOSVersion}}
+	for _, f := range []struct {
+		name string
+		v    *string
+	}{{"iPhone", &s.IOS}, {"安卓", &s.Android}, {"Mac", &s.MacOS}} {
+		*f.v = strings.TrimSpace(*f.v)
+		if *f.v != "" && !versionPattern.MatchString(*f.v) {
+			return f.name + "已发布版本格式不正确，应为 1.10.0+20 这样"
+		}
+	}
 	hasVersion := false
 	for _, f := range versions {
 		*f.v = strings.TrimSpace(*f.v)

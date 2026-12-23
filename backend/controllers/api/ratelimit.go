@@ -107,51 +107,57 @@ func allowAuthByPhone(phone, ip string) bool {
 // 追加的那段；直接连到后端端口的一律用连接地址。X-Real-IP 与它不一致，说明 nginx 只设了其中一个、
 // 另一个是客户端伪造的，此时也用连接地址。
 func rateLimitIP(r *http.Request) string {
-	if client, ok := ClientAddr(r); ok {
-		return ipBucket(client)
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		peer = host
 	}
-	// 请求头不可信，退回连接地址
-	peer := peerHost(r)
-	if peerIP, err := netip.ParseAddr(peer); err == nil {
-		return ipBucket(peerIP)
-	}
-	return peer
-}
-
-func peerHost(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
-}
-
-// ClientAddr 请求的真实来源地址，取法见 rateLimitIP 的说明。
-// 同机转来的请求带了请求头但对不上时返回 false：按 IP 放行的地方必须拒绝，不能当成来自本机。
-// 完全没带这两个请求头的，来源就是本机。
-func ClientAddr(r *http.Request) (netip.Addr, bool) {
-	peerIP, err := netip.ParseAddr(peerHost(r))
+	peerIP, err := netip.ParseAddr(peer)
 	if err != nil {
-		return netip.Addr{}, false
+		return peer
 	}
-	peerIP = peerIP.Unmap().WithZone("")
-	if !peerIP.IsLoopback() {
-		return peerIP, true
+	if !peerIP.Unmap().IsLoopback() {
+		return ipBucket(peerIP)
 	}
 
 	forwarded := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
 	last := strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:])
 	real := strings.TrimSpace(r.Header.Get("X-Real-IP"))
 	if last == "" {
-		if real == "" && forwarded == "" {
-			return peerIP, true
-		}
 		last = real
 	}
 	client, err := netip.ParseAddr(last)
 	if err != nil || (real != "" && real != last) {
+		return ipBucket(peerIP)
+	}
+	return ipBucket(client)
+}
+
+// ClientAddr 请求的真实来源地址，给按 IP 放行的地方用，比 rateLimitIP 严格：
+// 同机转来的请求必须同时带 X-Real-IP 和 X-Forwarded-For，且后者最后一段与前者相同，否则返回 false，
+// 调用方必须拒绝。不能退回成「来自本机」，那样 nginx 漏设请求头时所有人都成了本机。
+func ClientAddr(r *http.Request) (netip.Addr, bool) {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
 		return netip.Addr{}, false
 	}
-	return client.Unmap().WithZone(""), true
+	peerIP := peer.Addr().Unmap().WithZone("")
+	if !peerIP.IsLoopback() {
+		return peerIP, true
+	}
+	forwarded := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	last, err := netip.ParseAddr(strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:]))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	realValues := r.Header.Values("X-Real-IP")
+	if len(realValues) != 1 {
+		return netip.Addr{}, false
+	}
+	real, err := netip.ParseAddr(strings.TrimSpace(realValues[0]))
+	if err != nil || real != last {
+		return netip.Addr{}, false
+	}
+	return last.Unmap().WithZone(""), true
 }
 
 // ipBucket IPv6 按 /64 归并：一个用户通常分到整段 /64，按单个地址限流换地址就能绕过。

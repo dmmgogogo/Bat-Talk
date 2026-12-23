@@ -62,13 +62,17 @@ func setup(t *testing.T, allowed string) (orm.Ormer, http.Handler) {
 		t.Fatal(err)
 	}
 	originalConfig, originalBConfig := web.AppConfig, *web.BConfig
-	t.Cleanup(func() { web.AppConfig = originalConfig })
+	t.Cleanup(func() {
+		web.AppConfig = originalConfig
+		adminauth.Load()
+	})
 	err = web.LoadAppConfig("ini", path)
 	*web.BConfig = originalBConfig
 	if err != nil {
 		t.Fatal(err)
 	}
 	utils.InitJWTSecret()
+	adminauth.Load()
 
 	o := orm.NewOrm()
 	stmts := []string{
@@ -110,6 +114,7 @@ func setup(t *testing.T, allowed string) (orm.Ormer, http.Handler) {
 		t.Fatal(err)
 	}
 	loginLimiter = ratelimit.New(1000, time.Minute)
+	limitedAudit = ratelimit.New(1, time.Minute)
 	clearFailures := func() { _, _ = redis.RDB().Del("admin:failures") }
 	clearFailures()
 	t.Cleanup(clearFailures)
@@ -123,6 +128,7 @@ func setup(t *testing.T, allowed string) (orm.Ormer, http.Handler) {
 	}{
 		"/admin": {&PageController{}, "get:Index"}, "/admin/app.js": {&PageController{}, "get:JS"},
 		"/admin/api/login": {&AuthController{}, "post:Login"}, "/admin/api/logout": {&AuthController{}, "post:Logout"},
+		"/admin/api/logout-all":    {&LogoutAllController{}, "post:LogoutAll"},
 		"/admin/api/overview":      {&SystemController{}, "get:Overview"},
 		"/admin/api/upgrade":       {&SystemController{}, "get:GetUpgrade;post:SaveUpgrade"},
 		"/admin/api/audit":         {&SystemController{}, "get:AuditLogs"},
@@ -201,7 +207,7 @@ func mustLogin(t *testing.T, h http.Handler) string {
 
 // TestAccessList 名单外的来源看到的必须与不存在的路径完全一样
 func TestAccessList(t *testing.T) {
-	_, h := setup(t, allowedIP+", 2001:db8:1::/64, 198.51.100.0/24, 坏的, 0.0.0.0/0, ::/0")
+	_, h := setup(t, allowedIP+", 127.0.0.1, 2001:db8:1::/64, 198.51.100.0/24, 坏的, 0.0.0.0/0, ::/0")
 	xff := func(real, forwarded string) map[string]string {
 		return map[string]string{"X-Real-IP": real, "X-Forwarded-For": forwarded}
 	}
@@ -223,7 +229,10 @@ func TestAccessList(t *testing.T) {
 		{"伪造 X-Real-IP", "", xff(allowedIP, "9.9.9.9"), false},
 		{"请求头乱写", "", xff("", "abc"), false},
 		{"直接连到后端并伪造请求头", "9.9.9.9:4000", nil, false},
-		{"本机没有请求头，名单里没有本机", "", xff("", ""), false},
+		{"没有请求头", "", xff("", ""), false},
+		{"只有 X-Real-IP", "", xff(allowedIP, ""), false},
+		{"只有 X-Forwarded-For", "", xff("", allowedIP), false},
+		{"X-Forwarded-For 最后一段是空的", "", xff(allowedIP, allowedIP+","), false},
 	} {
 		for _, p := range [][2]string{{"GET", "/admin"}, {"GET", "/admin/app.js"}, {"GET", "/admin/api/overview"}, {"POST", "/admin/api/login"}, {"POST", "/admin"}, {"PUT", "/admin/api/users"}} {
 			got := do(h, request{method: p[0], path: p[1], peer: c.peer, headers: c.headers})
@@ -276,11 +285,14 @@ func TestSessionAndCSRF(t *testing.T) {
 	for name, headers := range map[string]map[string]string{
 		"别的网站":               {"Origin": "https://evil.example"},
 		"没有 Origin":          {"Origin": ""},
+		"协议不同":               {"Origin": "http://" + testHost},
+		"nginx 传来的协议是 http":  {"X-Forwarded-Proto": "http"},
+		"端口不同":               {"Origin": "https://" + testHost + ":8443"},
 		"Origin 为 null":      {"Origin": "null"},
 		"没有自定义请求头":           {csrfHeader: ""},
 		"Sec-Fetch-Site 不同源": {"Sec-Fetch-Site": "same-site"},
 	} {
-		for _, path := range []string{"/admin/api/users/1/unban", "/admin/api/login", "/admin/api/upgrade", "/admin/api/logout"} {
+		for _, path := range []string{"/admin/api/users/1/unban", "/admin/api/login", "/admin/api/upgrade", "/admin/api/logout", "/admin/api/logout-all"} {
 			want(t, name+" "+path, do(h, request{method: "POST", path: path, body: `{"confirm":true}`, cookie: cookie, headers: headers}), 403, 403)
 		}
 	}
@@ -298,9 +310,9 @@ func TestSessionAndCSRF(t *testing.T) {
 			t.Errorf("会话剩余时间 %v", ttl)
 		}
 		v, _ := redis.RDB().Get(k)
-		_, mark, _ := strings.Cut(v, ":")
+		_, rest, _ := strings.Cut(v, ":")
 		old := time.Now().Add(-adminauth.SessionMax - time.Second).Unix()
-		if err := redis.RDB().Set(k, strings.Join([]string{jsonInt(old), mark}, ":"), time.Minute); err != nil {
+		if err := redis.RDB().Set(k, jsonInt(old)+":"+rest, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -331,8 +343,8 @@ func TestLoginLockout(t *testing.T) {
 	want(t, "锁定后密码正确也不行", do(h, request{method: "POST", path: "/admin/api/login", body: `{"password":"` + testPassword + `"}`}), 429, 2105)
 	want(t, "锁定后不能封禁", do(h, request{method: "POST", path: "/admin/api/users/1/ban", body: `{"confirm":true,"admin_password":"` + testPassword + `"}`, cookie: cookie}), 429, 2105)
 	var n int
-	if err := o.Raw(`SELECT COUNT(*) FROM admin_audit_logs WHERE action IN ('login_failed','confirm_failed')`).QueryRow(&n); err != nil || n != 7 {
-		t.Errorf("失败记录 %d 条, want 7, err=%v", n, err)
+	if err := o.Raw(`SELECT COUNT(*) FROM admin_audit_logs WHERE action IN ('login_failed','confirm_failed')`).QueryRow(&n); err != nil || n != 6 {
+		t.Errorf("失败记录 %d 条, want 6（锁定期间只记第一条）, err=%v", n, err)
 	}
 }
 
@@ -369,12 +381,13 @@ func TestUsers(t *testing.T) {
 	want(t, "没有填密码", post("/admin/api/users/1/ban", `{"confirm":true}`), 400, 400)
 	want(t, "封禁不存在的用户", post("/admin/api/users/99/ban", ok), 404, 2001)
 	want(t, "封禁", post("/admin/api/users/1/ban", ok), 200, 200)
+	want(t, "解封没有填密码", post("/admin/api/users/1/unban", `{"confirm":true}`), 400, 400)
 	want(t, "重复封禁", post("/admin/api/users/1/ban", ok), 409, 400)
 	var tv, tokens int
 	if err := o.Raw(`SELECT token_version, (SELECT COUNT(*) FROM devices WHERE push_token <> '' OR voip_token <> '') FROM users WHERE id = 1`).QueryRow(&tv, &tokens); err != nil || tv != 1 || tokens != 0 {
 		t.Errorf("token_version=%d 推送凭据=%d err=%v", tv, tokens, err)
 	}
-	want(t, "解封", post("/admin/api/users/1/unban", `{"confirm":true}`), 200, 200)
+	want(t, "解封", post("/admin/api/users/1/unban", ok), 200, 200)
 
 	data := want(t, "重置密码", post("/admin/api/users/1/reset-password", ok), 200, 200)
 	password, _ := data["temp_password"].(string)
@@ -390,7 +403,7 @@ func TestUsers(t *testing.T) {
 	if _, err := o.Raw(`RENAME TABLE admin_audit_logs TO admin_audit_logs_off`).Exec(); err != nil {
 		t.Fatal(err)
 	}
-	want(t, "记录失败", post("/admin/api/users/3/unban", `{"confirm":true}`), 409, 400)
+	want(t, "记录失败", post("/admin/api/users/3/unban", ok), 409, 400)
 	want(t, "记录失败时重置密码", post("/admin/api/users/3/reset-password", ok), 500, 500)
 	if _, err := o.Raw(`RENAME TABLE admin_audit_logs_off TO admin_audit_logs`).Exec(); err != nil {
 		t.Fatal(err)
@@ -413,49 +426,128 @@ func TestUsers(t *testing.T) {
 	}
 }
 
+func TestRevokeAllSessions(t *testing.T) {
+	_, h := setup(t, allowedIP)
+	alive := func(cookie string) bool {
+		return do(h, request{method: "GET", path: "/admin/api/overview", cookie: cookie}).Code == 200
+	}
+	a, b := mustLogin(t, h), mustLogin(t, h)
+	if !alive(a) || !alive(b) {
+		t.Fatal("普通登录不应影响已有会话")
+	}
+	want(t, "没有登录时退出所有会话", do(h, request{method: "POST", path: "/admin/api/logout-all"}), 401, 401)
+	want(t, "退出所有会话", do(h, request{method: "POST", path: "/admin/api/logout-all", cookie: a}), 200, 200)
+	if alive(a) || alive(b) {
+		t.Error("退出所有会话之后仍有会话有效")
+	}
+	a = mustLogin(t, h)
+	w := do(h, request{method: "POST", path: "/admin/api/login", body: `{"password":"` + testPassword + `","revoke_others":true}`})
+	want(t, "登录并作废旧会话", w, 200, 200)
+	if alive(a) || !alive(w.Result().Cookies()[0].Value) {
+		t.Error("应当只剩新会话有效")
+	}
+	// 密码不对时不能作废别人的会话
+	a = mustLogin(t, h)
+	want(t, "密码错误", do(h, request{method: "POST", path: "/admin/api/login", body: `{"password":"x","revoke_others":true}`}), 401, 2702)
+	if !alive(a) {
+		t.Error("密码错误却作废了会话")
+	}
+}
+
+func TestLoginRateLimited_AuditOnce(t *testing.T) {
+	o, h := setup(t, allowedIP)
+	loginLimiter = ratelimit.New(1, time.Minute)
+	mustLogin(t, h)
+	for i := 0; i < 5; i++ {
+		want(t, "限流", do(h, request{method: "POST", path: "/admin/api/login", body: `{"password":"x"}`}), 429, 2105)
+	}
+	var n int
+	if err := o.Raw(`SELECT COUNT(*) FROM admin_audit_logs WHERE after_value LIKE '%rate_limited%'`).QueryRow(&n); err != nil || n != 1 {
+		t.Errorf("限流记录 %d 条, want 1, err=%v", n, err)
+	}
+}
+
 func TestUpgrade(t *testing.T) {
 	_, h := setup(t, allowedIP)
 	cookie := mustLogin(t, h)
-	health := func() interface{} {
-		return want(t, "升级检查", do(h, request{method: "GET", path: "/api/health"}), 200, 200)["upgrade"].(map[string]interface{})["min_ios_version"]
+	health := func() map[string]interface{} {
+		return want(t, "升级检查", do(h, request{method: "GET", path: "/api/health"}), 200, 200)["upgrade"].(map[string]interface{})
 	}
-	if v := health(); v != "1.0.0+1" {
-		t.Errorf("没有设置时应当用配置文件的值, got %v", v)
+	minIOS := func(v string) {
+		t.Helper()
+		if got := health()["min_ios_version"]; got != v {
+			t.Errorf("iPhone 最低版本 %v, want %s", got, v)
+		}
 	}
-	save := func(change func(*dto.UpgradeSettings)) *httptest.ResponseRecorder {
-		s := dto.UpgradeSettings{Force: true, MinIOSVersion: "2.0.0+5", AppStoreURL: "https://example.com/a", Message: "请升级"}
+	minIOS("1.0.0+1") // 没有设置时用配置文件的值
+	valid := func() dto.AdminUpgradeReq {
+		return dto.AdminUpgradeReq{
+			UpgradeSettings:  dto.UpgradeSettings{Force: true, MinIOSVersion: "2.0.0+5", AppStoreURL: "https://example.com/a", Message: "请升级"},
+			ReleasedVersions: dto.ReleasedVersions{IOS: "2.0.0+5"}, Confirm: true, AdminPassword: testPassword,
+		}
+	}
+	save := func(change func(*dto.AdminUpgradeReq)) *httptest.ResponseRecorder {
+		s := valid()
 		change(&s)
 		b, _ := json.Marshal(s)
 		return do(h, request{method: "POST", path: "/admin/api/upgrade", body: string(b), cookie: cookie})
 	}
-	for name, change := range map[string]func(*dto.UpgradeSettings){
-		"版本格式":     func(s *dto.UpgradeSettings) { s.MinIOSVersion = "2.0" },
-		"http 链接":  func(s *dto.UpgradeSettings) { s.AppStoreURL = "http://example.com" },
-		"脚本链接":     func(s *dto.UpgradeSettings) { s.PlayStoreURL = "javascript:alert(1)" },
-		"没有域名":     func(s *dto.UpgradeSettings) { s.PlayStoreURL = "https:///a" },
-		"链接带账号":    func(s *dto.UpgradeSettings) { s.PlayStoreURL = "https://a@example.com" },
-		"文字太长":     func(s *dto.UpgradeSettings) { s.Message = strings.Repeat("字", 501) },
-		"强制但没填版本号": func(s *dto.UpgradeSettings) { s.MinIOSVersion = "" },
+	for name, change := range map[string]func(*dto.AdminUpgradeReq){
+		"版本格式":      func(s *dto.AdminUpgradeReq) { s.MinIOSVersion = "2.0" },
+		"已发布版本格式":   func(s *dto.AdminUpgradeReq) { s.IOS = "2" },
+		"http 链接":   func(s *dto.AdminUpgradeReq) { s.AppStoreURL = "http://example.com" },
+		"脚本链接":      func(s *dto.AdminUpgradeReq) { s.PlayStoreURL = "javascript:alert(1)" },
+		"没有域名":      func(s *dto.AdminUpgradeReq) { s.PlayStoreURL = "https:///a" },
+		"链接带账号":     func(s *dto.AdminUpgradeReq) { s.PlayStoreURL = "https://a@example.com" },
+		"文字太长":      func(s *dto.AdminUpgradeReq) { s.Message = strings.Repeat("字", 501) },
+		"强制但没填版本号":  func(s *dto.AdminUpgradeReq) { s.MinIOSVersion = "" },
+		"没有确认":      func(s *dto.AdminUpgradeReq) { s.Confirm = false },
+		"没有填密码":     func(s *dto.AdminUpgradeReq) { s.AdminPassword = "" },
+		"高于已发布版本":   func(s *dto.AdminUpgradeReq) { s.IOS = "2.0.0+4" },
+		"没有填已发布版本":  func(s *dto.AdminUpgradeReq) { s.IOS = "" },
+		"只提高版本也要密码": func(s *dto.AdminUpgradeReq) { s.Force, s.AdminPassword = false, "" },
 	} {
 		want(t, name, save(change), 400, 400)
 	}
-	if v := health(); v != "1.0.0+1" {
-		t.Errorf("校验不通过时不应改动, got %v", v)
+	want(t, "密码错误", save(func(s *dto.AdminUpgradeReq) { s.AdminPassword = "x" }), 403, 2702)
+	minIOS("1.0.0+1")
+
+	want(t, "保存", save(func(*dto.AdminUpgradeReq) {}), 200, 200)
+	minIOS("2.0.0+5")
+	if u := health(); len(u) != 7 {
+		t.Errorf("已发布版本不应下发: %v", u)
 	}
-	want(t, "保存", save(func(*dto.UpgradeSettings) {}), 200, 200)
-	if v := health(); v != "2.0.0+5" {
-		t.Errorf("保存后没有立即生效, got %v", v)
-	}
-	want(t, "再次保存", save(func(s *dto.UpgradeSettings) { s.MinIOSVersion = "2.0.1+6" }), 200, 200)
+	want(t, "没有收紧时不用密码", save(func(s *dto.AdminUpgradeReq) { s.AdminPassword, s.Message = "", "改文字" }), 200, 200)
+	want(t, "明确确认后可以高于已发布版本", save(func(s *dto.AdminUpgradeReq) { s.MinIOSVersion, s.ConfirmAboveReleased = "2.0.1+6", true }), 200, 200)
 	// 模拟重启
 	if err := admin.LoadUpgradeSettings(); err != nil {
 		t.Fatal(err)
 	}
-	if v := health(); v != "2.0.1+6" {
-		t.Errorf("重启后 got %v", v)
-	}
+	minIOS("2.0.1+6")
+	want(t, "关掉强制、降低版本不用密码", save(func(s *dto.AdminUpgradeReq) { s.Force, s.MinIOSVersion, s.AdminPassword = false, "1.0.0", "" }), 200, 200)
+	want(t, "重新打开强制要密码", save(func(s *dto.AdminUpgradeReq) { s.MinIOSVersion, s.AdminPassword = "1.0.0", "" }), 400, 400)
+
 	logs := do(h, request{method: "GET", path: "/admin/api/audit", cookie: cookie}).Body.String()
-	if !strings.Contains(logs, "2.0.0+5") || !strings.Contains(logs, "1.0.0+1") {
-		t.Errorf("操作记录里没有改动前后的值: %s", logs)
+	for _, v := range []string{"2.0.0+5", "1.0.0+1", "confirm_failed"} {
+		if !strings.Contains(logs, v) {
+			t.Errorf("操作记录里没有 %s", v)
+		}
+	}
+	if strings.Contains(logs, testPassword) || strings.Contains(logs, "admin_password") {
+		t.Error("操作记录里有密码")
+	}
+}
+
+func TestCompareVersion(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"1.10.0", "1.9.9+99", 1}, {"1.10.0+20", "1.10.0+19", 1}, {"1.10.0+1", "1.10.0", 1}, {"1.10.0+0", "1.10.0", 0},
+		{"", "1.0.0", -1}, {"0.0.0", "", 1}, {"", "", 0}, {"乱写", "", 0},
+	} {
+		if got := compareVersion(c.a, c.b); got != c.want {
+			t.Errorf("compareVersion(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
 	}
 }

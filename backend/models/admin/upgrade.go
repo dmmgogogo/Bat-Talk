@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,9 @@ type UpgradeSettings struct {
 	AppStoreURL       string    `orm:"column(app_store_url);size(500)"`
 	PlayStoreURL      string    `orm:"column(play_store_url);size(500)"`
 	Message           string    `orm:"column(message);size(500)"`
+	ReleasedIOS       string    `orm:"column(released_ios_version);size(32)"`
+	ReleasedAndroid   string    `orm:"column(released_android_version);size(32)"`
+	ReleasedMacOS     string    `orm:"column(released_macos_version);size(32)"`
 	UpdatedAt         time.Time `orm:"column(updated_at);auto_now;type(datetime)"`
 }
 
@@ -34,6 +38,11 @@ func (s *UpgradeSettings) ToDTO() dto.UpgradeSettings {
 		Force: s.Force, MinIOSVersion: s.MinIOSVersion, MinAndroidVersion: s.MinAndroidVersion, MinMacOSVersion: s.MinMacOSVersion,
 		AppStoreURL: s.AppStoreURL, PlayStoreURL: s.PlayStoreURL, Message: s.Message,
 	}
+}
+
+// Released 管理员填的已发布版本
+func (s *UpgradeSettings) Released() dto.ReleasedVersions {
+	return dto.ReleasedVersions{IOS: s.ReleasedIOS, Android: s.ReleasedAndroid, MacOS: s.ReleasedMacOS}
 }
 
 // 升级检查不用登录、每次启动 App 都会调，所以放在内存里不查库。
@@ -61,14 +70,29 @@ func LoadUpgradeSettings() error {
 	return nil
 }
 
-// SaveUpgradeSettings 保存并立即生效，操作记录写在同一事务里。current 返回改动前生效的设置。
-func SaveUpgradeSettings(v dto.UpgradeSettings, ip string, current func() dto.UpgradeSettings) error {
+// ErrUpgradeChanged 读取之后设置被别处改过，没有保存
+var ErrUpgradeChanged = errors.New("升级设置已被别处修改")
+
+// UpgradeState 一份完整的升级设置，写进操作记录
+type UpgradeState struct {
+	dto.UpgradeSettings
+	dto.ReleasedVersions
+}
+
+// SaveUpgradeSettings 保存并立即生效，操作记录写在同一事务里。
+// before 是调用方判断要不要管理员密码时依据的设置，current 返回此刻生效的；两者不同就不保存，
+// 否则别处刚改过时，提高最低版本可能绕过密码。
+func SaveUpgradeSettings(v, before UpgradeState, ip string, current func() UpgradeState) error {
 	upgradeSaveMu.Lock()
 	defer upgradeSaveMu.Unlock()
+	if current() != before {
+		return ErrUpgradeChanged
+	}
 
 	s := &UpgradeSettings{
 		ID: upgradeSettingsID, Force: v.Force, MinIOSVersion: v.MinIOSVersion, MinAndroidVersion: v.MinAndroidVersion,
 		MinMacOSVersion: v.MinMacOSVersion, AppStoreURL: v.AppStoreURL, PlayStoreURL: v.PlayStoreURL, Message: v.Message,
+		ReleasedIOS: v.IOS, ReleasedAndroid: v.Android, ReleasedMacOS: v.MacOS,
 		UpdatedAt: time.Now(),
 	}
 	tx, err := orm.NewOrm().Begin()
@@ -79,7 +103,7 @@ func SaveUpgradeSettings(v dto.UpgradeSettings, ip string, current func() dto.Up
 	if _, err := tx.InsertOrUpdate(s); err != nil {
 		return err
 	}
-	if err := WriteAudit(tx, ActionUpdateUpgrade, ip, "upgrade", current(), v); err != nil {
+	if err := WriteAudit(tx, ActionUpdateUpgrade, ip, "upgrade", before, v); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

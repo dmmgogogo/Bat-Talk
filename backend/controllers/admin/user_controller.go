@@ -109,21 +109,14 @@ func (c *UserController) Detail() {
 	})
 }
 
-// confirm 写操作的确认，needPassword 为真时还要校验管理员密码
-func (c *UserController) confirm(id int64, needPassword bool) {
+// confirm 写操作的确认，并校验管理员密码
+func (c *UserController) confirm(id int64) {
 	// ⚠️ 请求体含明文密码，禁止打印
 	var req dto.AdminConfirmReq
 	if err := c.ParseJson(&req); err != nil || !req.Confirm {
 		c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, "请先确认操作")
 	}
-	if !needPassword {
-		return
-	}
-	if req.AdminPassword == "" {
-		c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, "请输入管理员密码")
-	}
-	// 不能用 401：页面会当成会话过期而退出登录
-	c.checkPassword(req.AdminPassword, admin.ActionConfirmFailed, fmt.Sprintf("user:%d", id), http.StatusForbidden)
+	c.confirmPassword(req.AdminPassword, fmt.Sprintf("user:%d", id))
 }
 
 func (c *UserController) handleWriteError(what string, err error) {
@@ -157,13 +150,13 @@ func (c *UserController) Ban() { c.setBanned(true, admin.ActionBanUser) }
 
 // Unban 解封，用户要重新登录
 // @Title 解封用户
-// @Param body body dto.AdminConfirmReq true "confirm 为 true"
+// @Param body body dto.AdminConfirmReq true "confirm 为 true，并填管理员密码"
 // @router /admin/api/users/:id/unban [post]
 func (c *UserController) Unban() { c.setBanned(false, admin.ActionUnbanUser) }
 
 func (c *UserController) setBanned(banned bool, action string) {
 	id := c.userID()
-	c.confirm(id, banned)
+	c.confirm(id)
 	err := auth.SetUserBanned(id, banned, func(tx orm.TxOrmer, before *auth.User) error {
 		return admin.WriteAudit(tx, action, c.IP, auditTarget(before),
 			map[string]bool{"banned": before.BannedAt != nil}, map[string]bool{"banned": banned})
@@ -182,7 +175,7 @@ func (c *UserController) setBanned(banned bool, action string) {
 // @router /admin/api/users/:id/reset-password [post]
 func (c *UserController) ResetPassword() {
 	id := c.userID()
-	c.confirm(id, true)
+	c.confirm(id)
 
 	password, err := newTempPassword()
 	if err != nil {

@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"secure-chat/utils"
@@ -34,24 +36,30 @@ const (
 	lockWindow  = 15 * time.Minute
 
 	sessionKeyPrefix = "admin:session:"
-	failureKey       = "admin:failures"
 )
 
-// passwordHash 配置里的管理员密码哈希，没有配置或不是 bcrypt 哈希时返回空串
-func passwordHash() string {
-	hash := strings.TrimSpace(web.AppConfig.DefaultString("admin::password_hash", ""))
-	if _, err := bcrypt.Cost([]byte(hash)); err != nil {
-		return ""
-	}
-	return hash
+// 变量只为了测试时换成别的键，不与 controllers/admin 的用例互相影响
+var (
+	epochKey   = "admin:epoch" // 当前的会话批次号，见 RevokeAllSessions
+	failureKey = "admin:failures"
+)
+
+type settings struct {
+	allowed      []netip.Prefix
+	passwordHash string // 没有配置或不是 bcrypt 哈希时为空
 }
 
-// Allowed 来源地址能不能访问后台。名单为空、没有配置密码哈希时一律不能。
-func Allowed(ip netip.Addr) bool {
-	if passwordHash() == "" {
-		return false
+var current atomic.Pointer[settings]
+
+// Load 启动时读一次配置并缓存，写错的项在这时报一次；改了配置要重启。没有调用过时后台关闭。
+func Load() {
+	s := &settings{}
+	hash := strings.TrimSpace(web.AppConfig.DefaultString("admin::password_hash", ""))
+	if _, err := bcrypt.Cost([]byte(hash)); err == nil {
+		s.passwordHash = hash
+	} else if hash != "" {
+		logs.Error("[Admin] password_hash 不是有效的哈希，后台关闭，请用 cmd/adminpw 重新生成")
 	}
-	ip = ip.Unmap().WithZone("")
 	for _, item := range strings.Split(web.AppConfig.DefaultString("admin::allowed_ips", ""), ",") {
 		if item = strings.TrimSpace(item); item == "" {
 			continue
@@ -61,11 +69,30 @@ func Allowed(ip netip.Addr) bool {
 			logs.Error("[Admin] allowed_ips 里有无效的一项，已忽略: %v", err)
 			continue
 		}
-		if prefix.Contains(ip) {
-			return true
-		}
+		s.allowed = append(s.allowed, prefix)
 	}
-	return false
+	current.Store(s)
+	if s.passwordHash == "" || len(s.allowed) == 0 {
+		logs.Info("[Admin] 管理后台没有打开")
+	} else {
+		logs.Info("[Admin] 管理后台已打开，名单有 %d 项", len(s.allowed))
+	}
+}
+
+func passwordHash() string {
+	if s := current.Load(); s != nil {
+		return s.passwordHash
+	}
+	return ""
+}
+
+// Allowed 来源地址能不能访问后台。名单为空、没有有效的密码哈希时一律不能。
+func Allowed(ip netip.Addr) bool {
+	if passwordHash() == "" {
+		return false
+	}
+	ip = ip.Unmap().WithZone("")
+	return slices.ContainsFunc(current.Load().allowed, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
 func parseAllowed(item string) (netip.Prefix, error) {
@@ -97,6 +124,8 @@ const (
 	PasswordOK PasswordResult = iota
 	PasswordWrong
 	PasswordLocked // 失败次数过多，没有比对
+	// PasswordLockedFirst 同上，且是这次锁定里的第一次，只有它要写操作记录
+	PasswordLockedFirst
 )
 
 // CheckPassword 校验管理员密码。Redis 出错时返回 error，调用方必须拒绝。
@@ -106,6 +135,9 @@ func CheckPassword(password string) (PasswordResult, error) {
 		lockWindow.Milliseconds(), maxFailures).Int64()
 	if err != nil {
 		return PasswordWrong, err
+	}
+	if n == maxFailures+1 {
+		return PasswordLockedFirst, nil
 	}
 	if n > maxFailures {
 		return PasswordLocked, nil
@@ -131,14 +163,38 @@ func passwordMark() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// NewSession 建立会话，返回要写进 Cookie 的令牌
-func NewSession() (string, error) {
+func randomToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	token := base64.RawURLEncoding.EncodeToString(b)
-	value := strconv.FormatInt(time.Now().Unix(), 10) + ":" + passwordMark()
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// getScript 键不存在时返回空串，与出错区分开
+const getScript = `return redis.call('GET', KEYS[1]) or ''`
+
+func get(key string) (string, error) {
+	return redis.RDB().Cli().Eval(context.Background(), getScript, []string{key}).Text()
+}
+
+// NewSession 建立会话，返回要写进 Cookie 的令牌
+func NewSession() (string, error) {
+	token, err := randomToken()
+	if err != nil {
+		return "", err
+	}
+	epoch, err := get(epochKey)
+	if err != nil {
+		return "", err
+	}
+	if epoch == "" {
+		// 第一次使用。两个请求同时到这里时，输的一方会话无效，重新登录即可
+		if epoch, err = RevokeAllSessions(); err != nil {
+			return "", err
+		}
+	}
+	value := strings.Join([]string{strconv.FormatInt(time.Now().Unix(), 10), passwordMark(), epoch}, ":")
 	if err := redis.RDB().Set(sessionKey(token), value, SessionIdle); err != nil {
 		return "", err
 	}
@@ -151,20 +207,35 @@ func TouchSession(token string) bool {
 		return false
 	}
 	key := sessionKey(token)
-	value, err := redis.RDB().Get(key)
+	value, err := get(key)
+	if err != nil || value == "" {
+		return false
+	}
+	epoch, err := get(epochKey)
 	if err != nil {
 		return false
 	}
-	created, mark, _ := strings.Cut(value, ":")
-	at, err := strconv.ParseInt(created, 10, 64)
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 {
+		return false
+	}
+	at, err := strconv.ParseInt(parts[0], 10, 64)
 	left := SessionMax - time.Since(time.Unix(at, 0))
-	if err != nil || mark != passwordMark() || left <= 0 {
+	if err != nil || parts[1] != passwordMark() || epoch == "" || parts[2] != epoch || left <= 0 {
 		_ = EndSession(token)
 		return false
 	}
 	// 只延长、不重写：登出之后不会被并发的请求写回来
 	ok, err := redis.RDB().Expire(key, min(SessionIdle, left), true)
 	return err == nil && ok
+}
+
+// RevokeAllSessions 让所有会话失效：每个会话都记着建立时的批次号，换掉批次号即可，不用逐个找出来删。
+func RevokeAllSessions() (epoch string, err error) {
+	if epoch, err = randomToken(); err != nil {
+		return "", err
+	}
+	return epoch, redis.RDB().Set(epochKey, epoch)
 }
 
 // EndSession 登出

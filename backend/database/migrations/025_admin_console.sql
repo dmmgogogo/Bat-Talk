@@ -64,12 +64,15 @@ CREATE TABLE IF NOT EXISTS admin_upgrade_settings (
   app_store_url VARCHAR(500) NOT NULL DEFAULT '',
   play_store_url VARCHAR(500) NOT NULL DEFAULT '',
   message VARCHAR(500) NOT NULL DEFAULT '',
+  released_ios_version VARCHAR(32) NOT NULL DEFAULT '' COMMENT '管理员填的已发布版本，只用来核对最低版本，不下发',
+  released_android_version VARCHAR(32) NOT NULL DEFAULT '',
+  released_macos_version VARCHAR(32) NOT NULL DEFAULT '',
   updated_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS admin_audit_logs (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  action VARCHAR(32) NOT NULL COMMENT 'login_success, login_failed, logout, ban_user, unban_user, reset_password, confirm_failed, update_upgrade',
+  action VARCHAR(32) NOT NULL COMMENT 'login_success, login_failed, logout, logout_all, ban_user, unban_user, reset_password, confirm_failed, update_upgrade',
   ip VARCHAR(45) NOT NULL,
   target VARCHAR(100) NOT NULL DEFAULT '' COMMENT '操作对象，如 user:12 用户名',
   before_value TEXT NOT NULL COMMENT '改动前，JSON；没有为空串',

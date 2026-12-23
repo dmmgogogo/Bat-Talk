@@ -63,8 +63,13 @@ func sameOrigin(r *http.Request) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
 	}
+	// 协议以 nginx 传来的为准，没有传就当作 https。别的网站没法让浏览器带上这个请求头
+	scheme := "https"
+	if r.Header.Get("X-Forwarded-Proto") == "http" {
+		scheme = "http"
+	}
 	origin, err := url.Parse(r.Header.Get("Origin"))
-	return err == nil && origin.Host != "" && origin.Host == r.Host
+	return err == nil && origin.Host != "" && origin.Host == r.Host && origin.Scheme == scheme
 }
 
 // Fail 返回错误并结束请求
@@ -91,13 +96,26 @@ func (c *BaseController) checkPassword(password, failAction, target string, wron
 	switch {
 	case err != nil:
 		c.serverError("校验管理员密码失败", err)
-	case result == adminauth.PasswordLocked:
-		c.audit(failAction, target, map[string]string{"reason": "locked"})
+	case result == adminauth.PasswordLocked, result == adminauth.PasswordLockedFirst:
+		// 锁定期间只记第一条，免得有人一直试把操作记录刷满
+		if result == adminauth.PasswordLockedFirst {
+			c.audit(failAction, target, map[string]string{"reason": "locked"})
+		}
+		logs.Warn("[Admin] 密码错误次数过多，已锁定: ip=%s", c.IP)
 		c.Fail(http.StatusTooManyRequests, conf.SMS_SEND_TOO_FREQUENT, "密码错误次数过多，请 15 分钟后再试")
 	case result != adminauth.PasswordOK:
 		c.audit(failAction, target, map[string]string{"reason": "wrong_password"})
 		c.Fail(wrongStatus, conf.PASSWORD_INCORRECT, "管理员密码错误")
 	}
+}
+
+// confirmPassword 已登录时，高危操作再校验一次管理员密码
+func (c *BaseController) confirmPassword(password, target string) {
+	if password == "" {
+		c.Fail(http.StatusBadRequest, conf.PARAMS_ERROR, "请输入管理员密码")
+	}
+	// 不能用 401：页面会当成会话过期而退出登录
+	c.checkPassword(password, admin.ActionConfirmFailed, target, http.StatusForbidden)
 }
 
 // SessionController 要登录后台才能用的接口
