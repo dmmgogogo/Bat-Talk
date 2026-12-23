@@ -21,6 +21,7 @@ import 'package:bat_talk/services/update_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
+import 'package:bat_talk/ui/screens/auth/key_gate_screen.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/auth/migration_prompt_screen.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
@@ -75,6 +76,9 @@ void main() {
 
   /// 不收没有设备号的 token（标签是 legacy 的），和后端一样先于要改密码判断。
   var requireDevice = false;
+
+  /// 换证之后才要求改密码，换来的会话是待授权的。
+  var mustChangeAfterBind = false;
   var authState = AuthSession.stateFull;
   String? serverFingerprint;
   Map? loginReply;
@@ -150,7 +154,10 @@ void main() {
       } else if (path == '/auth/refresh-token') {
         reply = {'code': 200, 'data': {'token': _jwt('renewed')}};
       } else if (path == '/auth/device-session') {
+        // 真实后端一律给待授权的，转正见 device_session_test；这里只有测转正途中时才给
+        if (mustChangeAfterBind) authState = AuthSession.statePending;
         reply = {'code': 200, 'data': session('bound')};
+        mustChange |= mustChangeAfterBind;
       } else if (path == '/keys/status') {
         reply = {
           'code': 200,
@@ -201,7 +208,7 @@ void main() {
     serverFingerprint = signal.localIdentityFingerprint();
     await signal.confirmIdentityKeyOnServer(
         userId: 42, localFingerprint: serverFingerprint!);
-    mustChange = banned = requireDevice = false;
+    mustChange = banned = requireDevice = mustChangeAfterBind = false;
     authState = AuthSession.stateFull;
     loginReply = passwordReply = null;
     holdReply = null;
@@ -369,25 +376,53 @@ void main() {
     expect(auth.mustChangePassword, isFalse);
   });
 
-  test('换证时得知要先改密码：记下就停，不来回换证，改密码也不再等换证', () async {
+  /// 存一条聊天记录，返回的函数核对它和密钥都还在。
+  Future<Future<void> Function()> keepsakes() async {
+    // 清理时按设置所在的目录找消息缓存，放在内存里就什么都清不到，测不出来
+    await Hive.box(AppConfig.settingsBox).close();
+    final settings = await Hive.openBox(AppConfig.settingsBox);
+    await settings.put(DeviceIdentity.installIdKey, _device);
+    final account = MessageCacheService.accountPrefix(42);
+    await MessageCacheService(account: account).saveChatMessages(5, [
+      {'id': 9}
+    ]);
+    final keys = Hive.box(AppConfig.keysBox).toMap();
+    expect(keys, isNotEmpty);
+    return () async {
+      // 真要清理的话这时已经删了
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(Hive.box(AppConfig.keysBox).toMap(), keys);
+      expect(await MessageCacheService(account: account).getChatMessages(5),
+          hasLength(1));
+    };
+  }
+
+  test('换证时得知要先改密码：换不了证也改不了密码，直接重新登录，记录都在', () async {
     requireDevice = mustChange = true;
     await signedIn(label: 'legacy', device: AppConfig.defaultDeviceId);
-    expect(await codeOf(ApiService().get('/friends/list')), 2305);
-    expect(auth.mustChangePassword, isTrue);
-    expect(await codeOf(ApiService().get('/friends/list')), 2305);
-    expect(paths(),
-        ['/friends/list', '/auth/device-session', '/friends/list']);
-    requests.clear();
+    final kept = await keepsakes();
+    await codeOf(ApiService().get('/friends/list'));
+    expect(paths(), ['/friends/list', '/auth/device-session']);
+    expect(AuthSession.token, isEmpty);
+    await kept();
+  });
+
+  test('旧登录停在改密码页提交：不等换证，也不来回请求，直接重新登录', () async {
+    requireDevice = mustChange = true;
+    await signedIn(
+        must: true, label: 'legacy', device: AppConfig.defaultDeviceId);
     await expectLater(
         auth
             .setPassword(oldPassword: _temp, newPassword: _fresh)
             .timeout(const Duration(seconds: 5)),
         throwsA(isNot(isA<TimeoutException>())));
     expect(paths(), ['/auth/password']);
+    expect(AuthSession.token, isEmpty);
   });
 
   test('临时密码的会话过期后不给续期：退出登录，不停在改不了密码的页面', () async {
     await signedIn(must: true);
+    final kept = await keepsakes();
     mustChange = true;
     passwordReply = {'code': 2201, 'msg': '已失效'};
     try {
@@ -396,6 +431,7 @@ void main() {
     expect(paths(), ['/auth/password', '/auth/refresh-token']);
     expect(AuthSession.token, isEmpty);
     expect(auth.mustChangePassword, isFalse);
+    await kept();
     await LocalContentCleaner.idle;
   });
 
@@ -412,15 +448,8 @@ void main() {
     ]) {
       test('$where 已登录时账号被封禁（$name）：退出登录，聊天记录和密钥都在', () async {
         DesktopLayout.debugOverride = desktop;
-        // 清理时按设置所在的目录找消息缓存，放在内存里就什么都清不到，测不出来
-        await Hive.box(AppConfig.settingsBox).close();
-        await Hive.openBox(AppConfig.settingsBox);
         await signedIn();
-        final account = MessageCacheService.accountPrefix(42);
-        await MessageCacheService(account: account).saveChatMessages(5, [
-          {'id': 9}
-        ]);
-        final keys = Hive.box(AppConfig.keysBox).toMap();
+        final kept = await keepsakes();
         banned = true;
         try {
           await act();
@@ -428,14 +457,8 @@ void main() {
         for (var i = 0; i < 200 && (user.isNotEmpty || auth.loggingOut); i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
-        // 真要清理的话这时已经删了
-        await Future<void>.delayed(const Duration(milliseconds: 200));
         expect(user.isEmpty, isTrue);
-        expect(Hive.box(AppConfig.keysBox).toMap(), keys);
-        expect(keys, isNotEmpty);
-        expect(
-            await MessageCacheService(account: account).getChatMessages(5),
-            hasLength(1));
+        await kept();
         expect(to('/auth/logout'), isEmpty);
       });
     }
@@ -620,6 +643,26 @@ void main() {
     await settle(tester);
     expect(tester.widget<TextField>(fields.first).controller!.text, _temp);
     await tester.runAsync(ws.connect);
+    expect(sockets, 0);
+    await close(tester);
+  });
+
+  testWidgets('换证成功、转正途中才被要求改密码：停在改密码页，不被设备验证页盖住', (tester) async {
+    requireDevice = mustChangeAfterBind = true;
+    await tester.runAsync(
+        () => signedIn(label: 'legacy', device: AppConfig.defaultDeviceId));
+    await show(tester, const Text('BASE'));
+    await tester.runAsync(() => codeOf(ApiService().get('/friends/list')));
+    await until(tester, () => shown(forced), '修改密码页');
+    await settle(tester);
+    expect(forced, findsOneWidget);
+    expect(find.byType(VerifyDeviceScreen), findsNothing);
+    expect(paths().where((p) => p == '/auth/device-session'), hasLength(1));
+    final asked = requests.length;
+    expect(asked, lessThan(7));
+    await tester.runAsync(ws.connect);
+    await settle(tester);
+    expect(requests, hasLength(asked), reason: '停在这一页时不再请求');
     expect(sockets, 0);
     await close(tester);
   });

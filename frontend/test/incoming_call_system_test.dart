@@ -12,8 +12,6 @@ import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_wake.dart';
 import 'package:bat_talk/services/device_identity.dart';
-import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
-import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -29,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'call_offer_test_helper.dart';
 import 'contact_key_test_helpers.dart';
 
 class _Sink implements WebSocketSink {
@@ -153,16 +152,13 @@ void main() {
           MethodChannel(name), (_) async => null);
     }
   });
+  late TestCaller caller;
   setUp(() async {
-    // 这里只要一通电话在响，用不加密的 offer 最省事；默认拒绝明文来电见 call_encryption_test
-    CallService().sendEncryptedCall = false;
     id = nextId();
     systemRings = true;
     final settings = await openMemoryBox(AppConfig.settingsBox);
     await settings.put('app_language', AppLanguage.zh.code);
-    final keys = await openMemoryBox(AppConfig.keysBox);
-    await keys.put('${prefixOf(2)}local_keypair',
-        await (await Person.create()).storedJson());
+    await openMemoryBox(AppConfig.keysBox);
     await openMemoryBox(AppConfig.sessionsBox);
     final user = await openMemoryBox(AppConfig.userBox);
     await user.putAll({
@@ -173,7 +169,7 @@ void main() {
     });
     AuthService().passwordSetupPending = false;
     WebSocketService().resetForTest();
-    await SignalProtocolService().initialize(userId: 2, deviceId: 'test');
+    caller = await TestCaller.setUp();
     t = AppText(AppLanguageNotifier.currentLanguage());
     shown.clear();
     presentCall = (_, call, {onReady}) async {
@@ -182,7 +178,6 @@ void main() {
     };
   });
   tearDown(() async {
-    CallService().sendEncryptedCall = kSendEncryptedCall;
     presentCall = pushCallScreen;
     debugDefaultTargetPlatformOverride = null;
     await Hive.close();
@@ -191,6 +186,13 @@ void main() {
 
   Future<void> wait(WidgetTester tester) => tester
       .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+
+  /// 最多等 3 秒，等不到也返回，由后面的断言报错。
+  Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 150 && !done(); i++) {
+      await wait(tester);
+    }
+  }
 
   Future<void> frames(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
@@ -269,11 +271,13 @@ void main() {
         }));
         await Future<void>.delayed(const Duration(milliseconds: 30));
       });
-  Future<void> offer(WidgetTester tester, String callId) => deliver(
-      tester,
-      'call_offer',
-      {'call_id': callId},
-      jsonEncode({'sdp': 'x', 'type': 'offer'}));
+  Future<void> offer(WidgetTester tester, String callId) async {
+    final content = await tester.runAsync(() => caller.offer(callId));
+    await deliver(tester, 'call_offer', {'call_id': callId}, content);
+    // 等解密，机器忙时要久一点
+    await waitFor(tester, () => CallService().callId == callId);
+    await wait(tester);
+  }
 
   Future<void> fromNative(WidgetTester tester, String method, Object? args) =>
       tester.runAsync(() async {
@@ -294,6 +298,25 @@ void main() {
   final dialog = find.byIcon(Icons.call_end_rounded);
   List<String> calls(String method) =>
       native.where((l) => l.startsWith('$method ')).toList();
+
+  testWidgets('系统已经在响，来的却是明文 offer：每次都收掉系统界面，应用内不响', (tester) async {
+    await start(tester, TargetPlatform.iOS, state: AppLifecycleState.paused);
+    for (final callId in [id, nextId()]) {
+      native.clear();
+      await fromNative(tester, 'onIncoming', {
+        'callId': callId,
+        'fromUserId': 1,
+        'expMs': DateTime.now().millisecondsSinceEpoch + 40000,
+      });
+      await deliver(tester, 'call_offer', {'call_id': callId},
+          jsonEncode({'sdp': 'x', 'type': 'offer'}));
+      await waitFor(tester, () => native.toString().contains('failed'));
+      expect(native.toString(), contains('failed'));
+      expect(CallService().state, CallState.idle);
+    }
+    expect(rings, isEmpty);
+    await finish(tester);
+  });
 
   testWidgets('iOS 前台来电：只有系统在响，不弹框；接听后推入一次通话页，不开摄像头', (tester) async {
     await start(tester, TargetPlatform.iOS);

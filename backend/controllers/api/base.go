@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"secure-chat/conf"
 	"slices"
@@ -85,6 +86,10 @@ func (c *BaseController) Prepare() {
 		default:
 			logs.Error("[BaseController] Token 解析失败: %v", err)
 		}
+		if isBannedTokenError(err, tokenString) {
+			c.Error(conf.ACCOUNT_BANNED)
+			return
+		}
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
 	}
@@ -94,7 +99,14 @@ func (c *BaseController) Prepare() {
 		c.Error(conf.CLIENT_UPGRADE_REQUIRED)
 		return
 	}
-	if claims.IsPending() && !isPendingAllowed(c.Ctx.Request.Method, path) {
+	if claims.MustChangePassword {
+		// 能调用的几个接口对待授权的设备同样放行，所以下面不再按待授权判断
+		if !mustChangePasswordRoutes[c.Ctx.Request.Method+" "+path] {
+			logs.Warn("[BaseController] 要先修改一次性密码: userID=%d", claims.UserID)
+			c.errorMustChangePassword()
+			return
+		}
+	} else if claims.IsPending() && !isPendingAllowed(c.Ctx.Request.Method, path) {
 		logs.Warn("[BaseController] 待授权设备不能调用该接口: userID=%d", claims.UserID)
 		c.Error(conf.DEVICE_NOT_AUTHORIZED)
 		return
@@ -105,6 +117,19 @@ func (c *BaseController) Prepare() {
 	c.TokenDeviceID = claims.DeviceID
 	c.TokenVersion = claims.TokenVersion
 	logs.Debug("[BaseController] 解析 Token 成功, UserID: %d", c.UserId)
+}
+
+// mustChangePasswordRoutes 用一次性密码登录后、改密码之前能调用的接口，键是「方法 完整路径」，必须整串匹配。
+// 登出、升级检查（/api/health）在 conf.NonLoginPathsBackend 里，不经过这里。
+var mustChangePasswordRoutes = map[string]bool{
+	"POST /api/v1/auth/password": true,
+	"GET /api/v1/auth/profile":   true,
+}
+
+// errorMustChangePassword 约定的响应：HTTP 403，业务码 2711
+func (c *BaseController) errorMustChangePassword() {
+	c.Ctx.Output.SetStatus(http.StatusForbidden)
+	c.Error(conf.MUST_CHANGE_PASSWORD)
 }
 
 // pendingAllowedRoutes 待授权 token 能调用的接口，键是「方法 完整路径」。

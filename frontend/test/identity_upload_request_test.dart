@@ -103,6 +103,7 @@ void main() {
       'token': 'old-access-token-0123456789',
       'refresh_token': 'old-refresh',
       'user_id': 42,
+      'token_device_id': 'a' * 32,
     });
     await Hive.box(AppConfig.keysBox).clear();
     await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
@@ -241,6 +242,7 @@ void main() {
       'token': 'relogin-access-0123456789',
       'refresh_token': 'relogin-refresh',
       'user_id': 42,
+      'token_device_id': 'a' * 32,
     });
     await signal.initialize(userId: 42, deviceId: AppConfig.defaultDeviceId);
     expect(await IdentityKeyGate().afterAuth(isRegistration: false),
@@ -252,6 +254,8 @@ void main() {
   group('真实登出', () {
     late AuthService auth;
     setUp(() async {
+      // 只有升级前的登录要自己停用设备
+      await user.delete('token_device_id');
       respond = (_, __, ___) => {'code': 200, 'data': {'success': true}};
       auth = AuthService()..debugIsMobile = true;
       await signal.generateIdentityKey(

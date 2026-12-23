@@ -9,9 +9,8 @@ import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/device_identity.dart';
-import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
 import 'package:bat_talk/services/key_migration/identity_key_gate.dart';
-import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -22,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'call_offer_test_helper.dart';
 import 'contact_key_test_helpers.dart';
 
 /// 所有连接都改到本机的假后端，不会连线上服务器。
@@ -112,6 +112,7 @@ void main() {
     await backend.close(force: true);
   });
 
+  late TestCaller caller;
   setUp(() async {
     requests.clear();
     replies
@@ -127,8 +128,8 @@ void main() {
       await openMemoryBox(name);
     }
     await Hive.box(AppConfig.userBox)
-        .putAll({'token': _jwt(), 'refresh_token': 'r1', 'user_id': 2, 'has_password': true});
-    await SignalProtocolService().initialize(userId: 2, deviceId: 'test');
+        .putAll({'token': _jwt(), 'refresh_token': 'r1', 'user_id': 2, 'token_device_id': 'a' * 32, 'has_password': true});
+    caller = await TestCaller.setUp();
     channel = _Channel();
     final ws = WebSocketService()
       ..resetForTest()
@@ -136,13 +137,10 @@ void main() {
     AuthService();
     ws.beforeConnect = null;
     await ws.connect();
-    // 这里只要一通电话在响，用不加密的 offer 最省事；默认拒绝明文来电见 call_encryption_test
-    CallService().sendEncryptedCall = false;
     CallService().initialize();
     channel.sent.clear();
   });
   tearDown(() async {
-    CallService().sendEncryptedCall = kSendEncryptedCall;
     DesktopLayout.debugOverride = null;
     CallService().endForDeviceRemoval();
     // 登录服务还有后台请求没回来
@@ -150,18 +148,19 @@ void main() {
     await Hive.close();
   });
 
-  var calls = 0;
   Future<void> receiveCall() async {
+    final callId = newCallId();
     channel.incoming.add(jsonEncode({
       'type': 'call_offer',
       'from_user_id': 1,
       'to_user_id': 2,
-      'ciphertext': jsonEncode({'sdp': 'x', 'type': 'offer'}),
-      // 服务记得处理过的来电，每次要换一个
-      'metadata': {'call_id': 'c${++calls}'},
+      'ciphertext': await caller.offer(callId),
+      'metadata': {'call_id': callId},
       'timestamp': 0,
     }));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    for (var i = 0; i < 100 && CallService().state != CallState.incoming; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(CallService().state, CallState.incoming);
   }
 
@@ -221,7 +220,7 @@ void main() {
     // 先让退出后的上报发出去，再登录
     await until(() => requests.contains('/call/diag 未登录'));
     await Hive.box(AppConfig.userBox)
-        .putAll({'token': '${_jwt()}2', 'user_id': 3});
+        .putAll({'token': '${_jwt()}2', 'user_id': 3, 'token_device_id': 'a' * 32});
     lateReply!.complete();
     await until(() => requests.contains('/call/diag 未登录'));
     expect(requests, contains('/call/diag 未登录'));
@@ -273,6 +272,9 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
     expect(CallService().state, CallState.outgoing);
+    // 归档之后本机没有当前钥
+    await tester.runAsync(() => Hive.box(AppConfig.keysBox)
+        .delete('${prefixOf(2)}local_keypair'));
     IdentityKeyGate.debugResetQueue(); // 要在用例的假时钟里重置
     tester.view.physicalSize = const Size(1200, 3000);
     addTearDown(tester.view.reset);

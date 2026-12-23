@@ -159,7 +159,10 @@ class RefusedCall {
   final int fromUserId;
   final CallNotice notice;
 
-  const RefusedCall(this.fromUserId, this.notice);
+  /// 刚为这个人提示过，不用再提示；系统来电界面照样要收掉。
+  final bool repeated;
+
+  const RefusedCall(this.fromUserId, this.notice, {this.repeated = false});
 }
 
 /// 通话状态变化事件
@@ -247,7 +250,7 @@ class CallService {
     Future<RTCPeerConnection> Function(Map<String, dynamic>)? peerConnection,
     Future<MediaStream> Function(Map<String, dynamic>)? userMedia,
     CallMediaPlatform mediaPlatform = const CallMediaPlatform(),
-    this.sendEncryptedCall = kSendEncryptedCall,
+    bool sendEncryptedCall = kSendEncryptedCall,
     SystemCallAlert? alert,
   })  : _wsService = wsService ?? WebSocketService(),
         _apiService = apiService ?? ApiService(),
@@ -258,7 +261,8 @@ class CallService {
             ((constraints) =>
                 navigator.mediaDevices.getUserMedia(constraints)),
         _mediaPlatform = mediaPlatform,
-        _systemAlert = alert;
+        _systemAlert = alert,
+        _sendEncryptedCall = sendEncryptedCall;
 
   final WebSocketService _wsService;
   final ApiService _apiService;
@@ -269,10 +273,8 @@ class CallService {
   final Future<MediaStream> Function(Map<String, dynamic>) _getUserMedia;
   final CallMediaPlatform _mediaPlatform;
 
-  /// 拨语音用密文，同时拒绝明文信令，默认是编译期常量 [kSendEncryptedCall]，只有测试可以改。
-  /// 拨视频总是密文，不看它。
-  @visibleForTesting
-  bool sendEncryptedCall;
+  /// 拨语音用密文，同时拒绝明文信令。拨视频总是密文，不看它。
+  final bool _sendEncryptedCall;
 
   /// 用到时才取，创建它要注册通道。
   SystemCallAlert? _systemAlert;
@@ -580,8 +582,8 @@ class CallService {
     _signalService.ensureIdentityWritable();
 
     final call = CallSignaling.outgoing(
-      // 视频一律用密文。不能去改 sendEncryptedCall，它还决定收不收明文来电
-      encrypted: video || sendEncryptedCall,
+      // 视频一律用密文。不能去改 _sendEncryptedCall，它还决定收不收明文来电
+      encrypted: video || _sendEncryptedCall,
       localUserId: _signalService.currentUserId ?? 0,
       remoteUserId: recipientUserId,
       // 明文的也用同样的格式：服务器和原生只认这种编号，别的不发来电推送
@@ -1008,7 +1010,7 @@ class CallService {
       unawaited(_openEncryptedOffer(from, callId, content));
       return;
     }
-    if (sendEncryptedCall) {
+    if (_sendEncryptedCall) {
       _refuseOffer(from, callId, CallNotice.peerUpgradeRequired,
           reason: CallRejectReason.upgradeRequired);
       return;
@@ -1161,9 +1163,9 @@ class CallService {
     final now = DateTime.now();
     _refusalNoticedAt.removeWhere(
         (_, at) => now.difference(at) >= _refusalNoticeInterval);
-    if (_refusalNoticedAt.containsKey(_senderKey(from))) return;
-    _refusalNoticedAt[_senderKey(from)] = now;
-    _noticeController.add(RefusedCall(from, notice));
+    final repeated = _refusalNoticedAt.containsKey(_senderKey(from));
+    if (!repeated) _refusalNoticedAt[_senderKey(from)] = now;
+    _noticeController.add(RefusedCall(from, notice, repeated: repeated));
   }
 
   /// 自动回绝，用户手动拒接走 [rejectCall]。[reason] 见 [CallRejectReason]。

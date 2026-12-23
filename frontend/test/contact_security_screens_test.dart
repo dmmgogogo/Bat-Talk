@@ -18,6 +18,7 @@ import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/e2ee/identity_key_record.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -25,11 +26,13 @@ import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/chat/contact_info_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_header.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/empty_state.dart';
-import 'package:bat_talk/ui/widgets/sonar/encryption_hairline.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
@@ -41,8 +44,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
+import 'sync_test_helpers.dart';
 
 class _NoFriends extends FriendService {
   @override
@@ -68,6 +73,75 @@ class _Conversations extends ConversationsNotifier {
       ];
 }
 
+/// 两页历史：缓存里是 id 10 起的，服务器上可以还有更早的。
+class _Pages implements MessageService {
+  List<Message> older = [];
+  bool offline = false;
+  final before = <int?>[];
+
+  @override
+  Stream<int> get contactKeyChanges => const Stream.empty();
+
+  @override
+  Future<Message> redecryptLocally(Message message, int contactUserId) async =>
+      message;
+
+  @override
+  Future<List<Message>> getMessages(
+      {required int conversationId,
+      required int contactUserId,
+      int? beforeMessageId,
+      int? afterMessageId,
+      int limit = 20}) async {
+    before.add(beforeMessageId);
+    if (offline) throw Exception('offline');
+    return [
+      for (final m in older)
+        if (m.id < beforeMessageId!) m
+    ];
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 记下打开着的列表，测试里可以像重建缓存那样整体换掉。
+class _Sync extends SyncCoordinator {
+  _Sync(FakeSyncServer api, int uid)
+      : super.test(
+            api: api,
+            currentAccount: () => (prefix: prefixOf(uid), userId: uid));
+  late LiveMessages<Message> live;
+
+  @override
+  void attachPrivate(
+      int conversationId, int contactUserId, LiveMessages<Message> live) {
+    this.live = live;
+    super.attachPrivate(conversationId, contactUserId, live);
+  }
+}
+
+class _Channel implements WebSocketChannel {
+  final _incoming = StreamController<dynamic>();
+  @override
+  Stream<dynamic> get stream => _incoming.stream;
+  @override
+  Future<void> get ready async {}
+  @override
+  WebSocketSink get sink => _Sink();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Sink implements WebSocketSink {
+  @override
+  void add(dynamic data) {}
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 void main() {
   const bobId = 900, convId = 55;
   final signal = SignalProtocolService();
@@ -85,6 +159,7 @@ void main() {
     await openMemoryBox(AppConfig.sessionsBox);
     await openMemoryBox(AppConfig.userBox);
     await openMemoryBox('chat_local_state');
+    await openMemoryBox('sync_state');
   });
 
   Future<void> prepare(WidgetTester tester) async {
@@ -114,7 +189,7 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester, Widget screen,
-      {ThemeData? theme}) async {
+      {ThemeData? theme, List<Override> overrides = const []}) async {
     mockPlugins();
     tester.view.physicalSize = const Size(400, 1400);
     tester.view.devicePixelRatio = 1;
@@ -124,6 +199,7 @@ void main() {
       overrides: [
         userIdProvider.overrideWithValue(uid),
         friendServiceProvider.overrideWithValue(_NoFriends()),
+        ...overrides,
       ],
       child: MaterialApp(
           theme: theme ?? AppSkin.classicBlueTheme(), home: screen),
@@ -430,8 +506,19 @@ void main() {
         expect(l.t(key).toLowerCase(), contains(word), reason: '$lang $key');
       }
       expect(l.t('safety_recheck'), isNot('safety_recheck'));
-      // 聊天栏对未验证的联系人也显示这句，不能说「只有你们读得到」
-      expect(l.t('sonar_chat_e2ee'), isNot(contains('{name}')));
+      // 对未验证的联系人也显示，不能说「只有你们读得到」；
+      // 通话信令还是明文时不能提通话
+      for (final key in [
+        'chat_e2ee_notice',
+        'chat_e2ee_notice_calls',
+        'group_e2ee_notice',
+      ]) {
+        expect(l.t(key), isNot(key));
+        expect(l.t(key).toLowerCase(),
+            isNot(matches(RegExp('只有|only|だけ|のみ'))), reason: '$lang $key');
+      }
+      expect(l.t('chat_e2ee_notice').toLowerCase(),
+          isNot(matches(RegExp('call|通话|通話'))));
     }
   });
 
@@ -445,6 +532,35 @@ void main() {
     await close(tester);
   });
 
+  // 名字旁的图标：种类、图形、读屏文字
+  void expectSecurity(
+      WidgetTester tester, ChatSecurity kind, IconData icon, String label) {
+    final found = find.byType(ChatSecurityIcon);
+    expect(tester.widget<ChatSecurityIcon>(found).security, kind);
+    expect(find.descendant(of: found, matching: find.byIcon(icon)),
+        findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('(^|\n)${RegExp.escape(label)}(\n|\$)')),
+        findsOneWidget);
+  }
+
+  void expectUnverified(WidgetTester tester) => expectSecurity(
+      tester, ChatSecurity.locked, Icons.lock_rounded, '端到端加密，未验证');
+
+  test('每种公钥状态都有图标，绿盾只给核对过的', () {
+    const expected = {
+      ContactKeyStatus.unknown: (ChatSecurity.locked, '端到端加密，未验证'),
+      ContactKeyStatus.unverified: (ChatSecurity.locked, '端到端加密，未验证'),
+      ContactKeyStatus.verified: (ChatSecurity.verified, '端到端加密，已验证'),
+      ContactKeyStatus.changed: (ChatSecurity.warning, '密钥已变更'),
+      ContactKeyStatus.unreadable: (ChatSecurity.warning, '密钥记录异常'),
+    };
+    expect(expected.keys, unorderedEquals(ContactKeyStatus.values));
+    expected.forEach((status, want) {
+      final icon = ChatSecurityIcon.contact(status, t);
+      expect((icon.security, icon.label), want, reason: '$status');
+    });
+  });
+
   testWidgets('聊天页：未验证只标识；公钥变了换成阻断横幅，发不出去，点横幅去核对',
       (tester) async {
     await prepare(tester);
@@ -452,14 +568,14 @@ void main() {
     await show(tester, chat);
     final banner =
         t.t('contact_key_changed_banner').replaceAll('{name}', 'Bob');
-    expect(find.text(t.t('contact_unverified')), findsOneWidget);
+    expectUnverified(tester);
     expect(find.text(banner), findsNothing);
 
     await changeKey(tester, mallory);
     await settle(tester);
     expect(find.text(banner), findsOneWidget);
-    expect(find.text(t.t('sonar_chat_e2ee').replaceAll('{name}', 'Bob')),
-        findsNothing);
+    expectSecurity(tester, ChatSecurity.warning, Icons.warning_rounded,
+        t.t('contact_key_changed_chip'));
 
     server.currentCalls.clear();
     await tester.enterText(find.byType(TextField), 'secret');
@@ -475,12 +591,206 @@ void main() {
     await close(tester);
   });
 
-  group('桌面聊天页顶栏', () {
-    final e2ee = t.t('sonar_chat_e2ee');
+  testWidgets('聊天页：本机记录损坏也是警告图标加横幅，发不出去', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() async {
+      await contacts.refresh(bobId);
+      final key = keys.keys.firstWhere((k) =>
+          '$k'.startsWith(prefixOf(uid)) && '$k'.endsWith('_$bobId'));
+      await keys.put(key, 'broken');
+    });
+    expect(contacts.stateOf(bobId).status, ContactKeyStatus.unreadable);
+    await show(tester, chat);
+    expectSecurity(tester, ChatSecurity.warning, Icons.warning_rounded,
+        t.t('contact_key_unreadable_chip'));
+    expect(
+        find.text(t
+            .t('contact_key_unreadable_banner')
+            .replaceAll('{name}', 'Bob')),
+        findsOneWidget);
+    server.currentCalls.clear();
+    await tester.enterText(find.byType(TextField), 'secret');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await settle(tester);
+    expect(find.text(t.t('contact_key_unreadable_error')), findsOneWidget);
+    expect(find.text('secret'), findsOneWidget);
+    await close(tester);
+  });
+
+  group('聊天记录顶端的加密说明', () {
+    final notice = find.byType(ChatE2eeNotice);
+    Message msg(int id) => Message(
+          id: id,
+          messageKey: 'k$id',
+          senderUserId: bobId,
+          senderDeviceId: '',
+          encryptedContent: 'x',
+          decryptedContent: 'm$id',
+          messageType: 1,
+          isPreKeyMessage: false,
+          sentAt: 1700000000 + id,
+        );
+
+    Future<_Pages> open(WidgetTester tester,
+        {List<Message> older = const [],
+        bool offline = false,
+        SyncCoordinator Function()? sync,
+        int count = 3}) async {
+      final pages = _Pages()
+        ..older = older
+        ..offline = offline;
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await contacts.refresh(bobId);
+        await MessageCacheService(account: prefixOf(uid)).saveChatMessages(
+            convId, [for (var i = 0; i < count; i++) msg(10 + i).toJson()]);
+      });
+      await show(tester, chat, overrides: [
+        messagesProvider.overrideWith((ref, key) =>
+            MessagesNotifier(pages, key.conversationId, key.contactUserId,
+                sync: sync?.call())),
+      ]);
+      return pages;
+    }
+
+    testWidgets('不满一屏：确认没有更早的才显示，在最早一条上面，点了进安全码页',
+        (tester) async {
+      final pages = await open(tester, older: [msg(4), msg(5)]);
+      expect(pages.before, [10, 4]);
+      expect(find.text('m4'), findsOneWidget);
+      expect(notice, findsOneWidget);
+      expect(tester.getRect(notice).bottom,
+          lessThan(tester.getRect(find.text('m4')).top));
+      await tester.tap(notice);
+      await settle(tester);
+      expect(find.byType(ContactSecurityScreen), findsOneWidget);
+      await close(tester);
+    });
+
+    Future<void> reconnect(WidgetTester tester) async {
+      String seg(Object m) => base64Url.encode(utf8.encode(jsonEncode(m)));
+      await tester.runAsync(() => Hive.box(AppConfig.userBox).put(
+          'token', '${seg({'a': 1})}.${seg({'exp': 9999999999})}.signature'));
+      addTearDown(() => Hive.box(AppConfig.userBox).delete('token'));
+      final ws = WebSocketService()..resetForTest();
+      ws.channelFactory = (_) => _Channel();
+      addTearDown(ws.resetForTest);
+      await tester.runAsync(ws.connect);
+      await settle(tester);
+    }
+
+    testWidgets('断网：只请求一次，键盘弹起也不再请求，隔几秒才能重试', (tester) async {
+      final pages = await open(tester, offline: true);
+      expect(find.text('m10'), findsOneWidget);
+      expect(notice, findsNothing);
+      expect(pages.before, [10]);
+      Future<void> keyboard(double height) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await settle(tester);
+      }
+
+      await keyboard(300);
+      expect(pages.before, [10]);
+      await tester.pump(MessagesNotifier.historyRetryDelay);
+      expect(pages.before, [10]);
+      await keyboard(0);
+      expect(pages.before, [10, 10]);
+      expect(notice, findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('恢复网络：重连后马上补查一次，说明出现；再重连不再查', (tester) async {
+      final pages = await open(tester, offline: true);
+      expect(pages.before, [10]);
+      pages.offline = false;
+      await reconnect(tester);
+      expect(pages.before, [10, 10]);
+      expect(notice, findsOneWidget);
+      await reconnect(tester);
+      expect(pages.before, [10, 10]);
+      WebSocketService().disconnect();
+      await close(tester);
+    });
+
+    testWidgets('第一次同步没结束不补历史，新消息先到', (tester) async {
+      final gate = Completer<void>();
+      final server = FakeSyncServer()
+        ..private[convId] = [for (var i = 10; i < 14; i++) msg(i)]
+        ..onCall = (_) => gate.future;
+      final pages = await open(tester, sync: () => _Sync(server, uid));
+      expect(find.text('m10'), findsOneWidget);
+      expect(server.calls, isNotEmpty);
+      expect(pages.before, isEmpty);
+      expect(notice, findsNothing);
+      gate.complete();
+      await settle(tester);
+      expect(find.text('m13'), findsOneWidget);
+      expect(pages.before, [10]);
+      expect(notice, findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('重建缓存后列表变短：说明消失，重新确认到顶才回来', (tester) async {
+      final server = FakeSyncServer()
+        ..private[convId] = [for (var i = 10; i < 13; i++) msg(i)];
+      late _Sync sync;
+      final pages =
+          await open(tester, sync: () => sync = _Sync(server, uid));
+      expect(notice, findsOneWidget);
+      pages.offline = true;
+      unawaited(sync.live.replace([msg(12)]));
+      await settle(tester);
+      expect(find.text('m10'), findsNothing);
+      expect(find.text('m12'), findsOneWidget);
+      expect(notice, findsNothing);
+
+      pages
+        ..offline = false
+        ..older = [msg(10), msg(11)];
+      await reconnect(tester);
+      expect(find.text('m10'), findsOneWidget);
+      expect(notice, findsOneWidget);
+      WebSocketService().disconnect();
+      await close(tester);
+    });
+
+    testWidgets('满屏：滚到最上面才看得到，随消息滚走', (tester) async {
+      await open(tester, count: 80);
+      expect(notice, findsNothing);
+      for (var i = 0; i < 6; i++) {
+        await tester.drag(find.byType(ListView), const Offset(0, 1200));
+        await settle(tester);
+      }
+      expect(notice, findsOneWidget);
+      expect(tester.getRect(notice).top,
+          greaterThan(tester.getRect(find.byType(ChatHeader)).bottom));
+      await tester.drag(find.byType(ListView), const Offset(0, -1000));
+      await settle(tester);
+      expect(notice.hitTestable(), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('空聊天：在空状态里只有一处', (tester) async {
+      await prepare(tester);
+      for (final screen in [
+        chat,
+        const ChatScreen(contactId: bobId, contactName: 'Bob'),
+      ]) {
+        await show(tester, screen);
+        expect(find.byType(EmptyState), findsOneWidget);
+        expect(notice, findsOneWidget);
+        // 键盘弹起、屏幕很矮时也不溢出
+        tester.view.physicalSize = const Size(375, 330);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        await close(tester);
+      }
+    });
+  });
+
+  group('聊天页顶栏', () {
     final header = find.byType(ChatDesktopHeader);
-    final hairline = find.byType(EncryptionHairline);
-    Finder inHeader(String s) =>
-        find.descendant(of: header, matching: find.textContaining(s));
+    final icon = find.byType(ChatSecurityIcon);
 
     Future<void> showDesktop(WidgetTester tester, Widget screen,
         {double width = 1000}) async {
@@ -500,32 +810,40 @@ void main() {
         .resolve(TextDirection.ltr)
         .top;
 
-    testWidgets('没有整行条，状态在胶囊里，点击进资料页，再进安全码页', (tester) async {
+    testWidgets('桌面：图标在名字右边，有悬停提示，点击进资料页，再进安全码页',
+        (tester) async {
       await prepare(tester);
       await tester.runAsync(() => contacts.refresh(bobId));
       await showDesktop(tester, chat);
-      expect(hairline, findsNothing);
-      expect(inHeader(e2ee), findsOneWidget);
-      expect(inHeader(t.t('contact_unverified')), findsOneWidget);
+      expectUnverified(tester);
+      expect(
+          tester
+              .widget<Tooltip>(
+                  find.descendant(of: icon, matching: find.byType(Tooltip)))
+              .message,
+          '端到端加密，未验证');
+      expect(find.descendant(of: header, matching: find.textContaining('加密')),
+          findsNothing);
       expect(topGap(tester), 52);
 
       unawaited(contacts.markVerified(bobId, verifiedKey: bob.key));
       await settle(tester);
-      expect(inHeader(t.t('contact_unverified')), findsNothing);
-      final verified = inHeader(t.t('contact_verified'));
-      expect(tester.widget<Text>(verified).style!.color,
-          TgChatColors.of(tester.element(header)).glassAccent);
+      expectSecurity(tester, ChatSecurity.verified, Icons.verified_user_rounded,
+          '端到端加密，已验证');
+      expect(tester.widget<Icon>(find.byIcon(Icons.verified_user_rounded)).color,
+          TgChatColors.of(tester.element(header)).glassVerified);
 
-      await tester.tap(verified);
+      await tester.tap(icon);
       await settle(tester);
       expect(find.byType(ContactInfoScreen), findsOneWidget);
+      expect(find.text(t.t('contact_verified')), findsOneWidget);
       await tester.tap(find.text(t.t('safety_title')));
       await settle(tester);
       expect(find.byType(ContactSecurityScreen), findsOneWidget);
       await close(tester);
     });
 
-    testWidgets('公钥变了：阻断横幅还在，限宽居中，列表跟着让位', (tester) async {
+    testWidgets('桌面公钥变了：阻断横幅还在，限宽居中，列表跟着让位', (tester) async {
       await prepare(tester);
       await tester.runAsync(() => contacts.refresh(bobId));
       await showDesktop(tester, chat, width: 1400);
@@ -539,8 +857,8 @@ void main() {
       expect(rect.width, lessThanOrEqualTo(480));
       expect(rect.center.dx, moreOrLessEquals(700, epsilon: 1));
       expect(topGap(tester), greaterThanOrEqualTo(rect.bottom));
-      expect(inHeader(e2ee), findsNothing);
-      expect(inHeader(t.t('contact_key_changed_chip')), findsOneWidget);
+      expectSecurity(tester, ChatSecurity.warning, Icons.warning_rounded,
+          t.t('contact_key_changed_chip'));
 
       await tester.tap(banner);
       await settle(tester);
@@ -548,48 +866,111 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('窄栏、长名字、三种语言：未验证都完整显示', (tester) async {
-      for (final language in AppLanguage.values) {
-        await prepare(tester);
-        await tester.runAsync(() async {
-          await settings.put('app_language', language.name);
-          await contacts.refresh(bobId);
-        });
-        await showDesktop(
-            tester,
-            ChatScreen(
-                conversationId: convId,
-                contactId: bobId,
-                contactName: 'Bartholomew ' * 6),
-            width: 400);
-        final status = inHeader(AppText(language).t('contact_unverified'));
-        expect(status, findsOneWidget, reason: language.name);
-        final paragraph = tester.renderObject<RenderParagraph>(
-            find.descendant(of: status, matching: find.byType(RichText)));
-        expect(paragraph.didExceedMaxLines, isFalse, reason: language.name);
-        expect(tester.getRect(status).right,
-            lessThan(tester.getRect(header).right - 10));
-        expect(tester.takeException(), isNull);
-        await close(tester);
+    testWidgets('窄栏、长名字、三种语言：只省略名字，图标完整、同一行居中',
+        (tester) async {
+      final longName = 'Bartholomew ' * 6;
+      for (final desktop in [true, false]) {
+        for (final language in AppLanguage.values) {
+          await prepare(tester);
+          await tester.runAsync(() async {
+            await settings.put('app_language', language.name);
+            await contacts.refresh(bobId);
+          });
+          final screen = ChatScreen(
+              conversationId: convId, contactId: bobId, contactName: longName);
+          if (desktop) {
+            await showDesktop(tester, screen, width: 400);
+          } else {
+            DesktopLayout.debugOverride = null;
+            await show(tester, screen);
+          }
+          final bar = desktop ? header : find.byType(ChatHeader);
+          final name =
+              find.descendant(of: bar, matching: find.text(longName));
+          final reason = '$desktop ${language.name}';
+          expect(
+              tester
+                  .renderObject<RenderParagraph>(find.descendant(
+                      of: name, matching: find.byType(RichText)))
+                  .didExceedMaxLines,
+              isTrue,
+              reason: reason);
+          final rect = tester.getRect(icon), nameRect = tester.getRect(name);
+          expect(rect.size, const Size(13, 13), reason: reason);
+          expect(rect.left, greaterThanOrEqualTo(nameRect.right));
+          expect(rect.center.dy, moreOrLessEquals(nameRect.center.dy, epsilon: 1));
+          final capsule = tester.getRect(
+              find.ancestor(of: icon, matching: find.byType(InkWell)).first);
+          expect(rect.right, lessThan(capsule.right - 10), reason: reason);
+          expect(tester.takeException(), isNull);
+          await close(tester);
+        }
       }
     });
 
-    testWidgets('手机不变：仍是单独一条', (tester) async {
+    for (final (name, theme) in [
+      ('经典蓝', AppSkin.classicBlueTheme()),
+      ('夜间', AppSkin.classicNightTheme()),
+    ]) {
+      testWidgets('手机$name：灰绿橙三种图标在玻璃底上都看得清', (tester) async {
+        await prepare(tester);
+        await show(tester, chat, theme: theme);
+        final glass = tester
+            .widgetList<DecoratedBox>(find.descendant(
+                of: find
+                    .ancestor(of: icon, matching: find.byType(GlassSurface))
+                    .first,
+                matching: find.byType(DecoratedBox)))
+            .map((b) => b.decoration)
+            .whereType<BoxDecoration>()
+            .firstWhere((d) => d.color != null)
+            .color!;
+        final at = tester.getCenter(icon);
+        final meta = theme.extension<ChatBubbleMeta>()!;
+        final colors = TgChatColors.forTheme(theme);
+        // 顶栏下面可能是背景，也可能滚过两种气泡
+        for (final (where, under) in [
+          (
+            '背景',
+            ChatWallpaperPalette.of(theme)!.colorAt(at.dx / 400, at.dy / 1400)
+          ),
+          ('发出的气泡', meta.sentBgColor),
+          ('收到的气泡', meta.receivedBgColor),
+        ]) {
+          final back = Color.alphaBlend(glass, under).computeLuminance();
+          for (final color in [
+            colors.glassSecondary,
+            colors.glassVerified,
+            colors.glassWarning,
+          ]) {
+            final l = [color.computeLuminance(), back]..sort();
+            expect((l[1] + 0.05) / (l[0] + 0.05), greaterThanOrEqualTo(3),
+                reason: '$where $color');
+          }
+        }
+        await close(tester);
+      });
+    }
+
+    testWidgets('手机：没有整条，点图标进资料页；密钥变了横幅占满宽', (tester) async {
       await prepare(tester);
       await tester.runAsync(() => contacts.refresh(bobId));
       await show(tester, chat);
       expect(header, findsNothing);
-      expect(hairline, findsOneWidget);
-      expect(tester.getSize(hairline).width, 380);
-      expect(topGap(tester), greaterThan(80));
+      expectUnverified(tester);
+      expect(topGap(tester), ChatHeader.height);
+      await tester.tap(icon);
+      await settle(tester);
+      expect(find.byType(ContactInfoScreen), findsOneWidget);
+      expect(find.text(t.t('contact_unverified')), findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await settle(tester);
       await changeKey(tester, mallory);
       final banner = find.text(
           t.t('contact_key_changed_banner').replaceAll('{name}', 'Bob'));
-      expect(
-          tester
-              .getSize(find.ancestor(of: banner, matching: find.byType(InkWell)))
-              .width,
-          380);
+      final box = find.ancestor(of: banner, matching: find.byType(InkWell));
+      expect(tester.getSize(box).width, 380);
+      expect(topGap(tester), greaterThanOrEqualTo(tester.getRect(box).bottom));
       await close(tester);
     });
   });

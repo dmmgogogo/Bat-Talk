@@ -132,6 +132,34 @@ func rateLimitIP(r *http.Request) string {
 	return ipBucket(client)
 }
 
+// ClientAddr 请求的真实来源地址，给按 IP 放行的地方用，比 rateLimitIP 严格：
+// 同机转来的请求必须同时带 X-Real-IP 和 X-Forwarded-For，且后者最后一段与前者相同，否则返回 false，
+// 调用方必须拒绝。不能退回成「来自本机」，那样 nginx 漏设请求头时所有人都成了本机。
+func ClientAddr(r *http.Request) (netip.Addr, bool) {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	peerIP := peer.Addr().Unmap().WithZone("")
+	if !peerIP.IsLoopback() {
+		return peerIP, true
+	}
+	forwarded := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	last, err := netip.ParseAddr(strings.TrimSpace(forwarded[strings.LastIndex(forwarded, ",")+1:]))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	realValues := r.Header.Values("X-Real-IP")
+	if len(realValues) != 1 {
+		return netip.Addr{}, false
+	}
+	real, err := netip.ParseAddr(strings.TrimSpace(realValues[0]))
+	if err != nil || real != last {
+		return netip.Addr{}, false
+	}
+	return last.Unmap().WithZone(""), true
+}
+
 // ipBucket IPv6 按 /64 归并：一个用户通常分到整段 /64，按单个地址限流换地址就能绕过。
 func ipBucket(ip netip.Addr) string {
 	ip = ip.Unmap().WithZone("")

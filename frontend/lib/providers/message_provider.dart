@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../config/app_config.dart';
 import '../models/conversation_model.dart';
 import '../models/message_model.dart';
+import '../services/device_identity.dart';
 import '../services/message_cache_service.dart';
 import '../services/message_id_ledger.dart';
 import '../services/message_service.dart';
@@ -11,6 +13,8 @@ import '../services/signal_protocol_service.dart';
 import '../services/sync/message_rules.dart';
 import '../services/sync/sync_coordinator.dart';
 import '../services/sync/sync_models.dart';
+import '../ui/i18n/app_language_provider.dart';
+import '../ui/i18n/app_text.dart';
 
 /// 消息服务 Provider
 final messageServiceProvider = Provider((ref) => MessageService());
@@ -36,8 +40,29 @@ class ConversationsNotifier
   /// 拉取会话列表。抽成独立方法是给测试替身留的接缝，
   /// 这样测试仍然会走真实的 loadConversations。
   @protected
-  Future<List<Conversation>> fetchConversations() =>
-      _messageService.getConversations();
+  Future<List<Conversation>> fetchConversations() => AuthSession.isPending
+      ? _localConversations()
+      : _messageService.getConversations();
+
+  /// 待授权时（如身份在别处重置过、进来看历史）列出本机有缓存的会话。名字在服务器上，只能显示编号。
+  Future<List<Conversation>> _localConversations() async {
+    final label = AppText(AppLanguageNotifier.currentLanguage())
+        .t('local_history_user');
+    return [
+      for (final c
+          in await MessageCacheService().cachedChats(AuthSession.userId ?? 0))
+        Conversation(
+          id: c.id,
+          contactUserId: c.contactId,
+          contactUsername: '$label ${c.contactId}',
+          contactDisplayName: '$label ${c.contactId}',
+          lastMessage: '',
+          lastMessageType: AppConfig.messageTypeText,
+          lastActiveAt: c.lastAt,
+          unreadCount: 0,
+        ),
+    ];
+  }
 
   /// 为双方删除整段对话（服务端删掉双方的全部消息）。
   /// 和 [fetchConversations] 一样，单独抽出来是给测试替身留的接缝
@@ -231,6 +256,8 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   void dispose() {
     _keyChanges.cancel();
     _sync.detach(_live);
+    historyStart.dispose();
+    _historyRetry?.cancel();
     super.dispose();
   }
 
@@ -314,8 +341,12 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
       if (!mounted) return;
       _sync.attachPrivate(conversationId, contactUserId, _live);
     }
-    await _retryUndecrypted();
-    await loadMessages();
+    try {
+      await _retryUndecrypted();
+      await loadMessages();
+    } finally {
+      _firstSync.complete();
+    }
   }
 
   /// 收到对方的已读回执：把我发出、尚未已读、且服务端 ID 不大于 [maxReadId] 的消息标为已读。
@@ -373,33 +404,71 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
 
   bool _loadingMore = false;
 
+  final _firstSync = Completer<void>();
+
+  /// 打开后的第一次同步结束，不论成败。在这之前不往前翻：翻页和同步排同一个队，
+  /// 先翻页会让新消息晚到。
+  Future<void> get firstSync => _firstSync.future;
+
+  /// 翻页失败后隔这么久才能再试，否则断网时布局每变一次就请求一次。
+  static const historyRetryDelay = Duration(seconds: 5);
+  Timer? _historyRetry;
+
+  /// 服务器确认过没有比它更早的消息的那条 id，没确认过为 null。
+  final historyStart = ValueNotifier<int?>(null);
+
+  static int? _oldestId(List<Message> messages) {
+    int? oldest;
+    for (final m in messages) {
+      final id = serverMessageId(m.id);
+      if (id != null && (oldest == null || id < oldest)) oldest = id;
+    }
+    return oldest;
+  }
+
+  /// [messages] 是否已经到最早处。重建缓存后列表可能变短，所以要和当时的 id 比。
+  bool reachedStart(List<Message> messages) {
+    final start = historyStart.value, oldest = _oldestId(messages);
+    return start != null && oldest != null && oldest <= start;
+  }
+
   /// 翻页和同步排队执行，合并进当时的列表，失败时保留原列表。
-  Future<void> loadMore() async {
-    if (_loadingMore || state is! AsyncData<List<Message>>) return;
+  /// 返回有没有翻到更早的消息。[retryNow] 不等 [historyRetryDelay]。
+  Future<bool> loadMore({bool retryNow = false}) async {
+    if (!_firstSync.isCompleted) return false;
+    if (retryNow) _historyRetry?.cancel();
+    if (_historyRetry?.isActive ?? false) return false;
+    if (_loadingMore || state is! AsyncData<List<Message>>) return false;
+    if (reachedStart(_live.current())) return false;
     _loadingMore = true;
+    var loaded = false;
     try {
       await _sync.runExclusive(privateCursorKey(conversationId), () async {
         if (!mounted) return;
-        final ids = [
-          for (final m in _live.current())
-            if (serverMessageId(m.id) case final id?) id
-        ];
-        if (ids.isEmpty) return;
+        final oldest = _oldestId(_live.current());
+        if (oldest == null) return;
         final older = await _messageService.getMessages(
           conversationId: conversationId,
           contactUserId: contactUserId,
-          beforeMessageId: ids.reduce((a, b) => a < b ? a : b),
+          beforeMessageId: oldest,
         );
-        if (!mounted || older.isEmpty) return;
+        if (!mounted) return;
+        if (older.isEmpty) {
+          historyStart.value = oldest;
+          return;
+        }
         final merged = _rules.merge(_live.current(), older);
         state = AsyncValue.data(merged);
         _persistToCache(merged);
+        loaded = (_oldestId(merged) ?? oldest) < oldest;
       });
     } catch (e) {
       debugPrint('加载更早的私聊消息失败: $e');
+      if (mounted) _historyRetry = Timer(historyRetryDelay, () {});
     } finally {
       _loadingMore = false;
     }
+    return loaded;
   }
 
   void addMessage(Message message) {

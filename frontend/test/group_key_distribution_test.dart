@@ -23,6 +23,7 @@ import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/identity_mismatch_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/voice_recorder_button.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
@@ -61,6 +62,10 @@ class _FakeGroups extends GroupService {
   int ownerId = 1;
   bool infoOffline = false;
   bool uploadFails = false;
+  bool keyOffline = false;
+
+  /// 不为空时，领取群密钥等它完成才返回。
+  Completer<void>? keyGate;
   bool inviteFails = false;
   int extraMembers = 0;
   final Map<int, String> rejected = {};
@@ -140,6 +145,8 @@ class _FakeGroups extends GroupService {
   @override
   Future<Map<String, dynamic>?> fetchGroupKey(int groupId) async {
     fetches++;
+    await keyGate?.future;
+    if (keyOffline) throw Exception('offline');
     return myKey;
   }
 
@@ -1306,6 +1313,118 @@ void main() {
       expect(contacts.hasRecord(_bob), isFalse);
       expect(await signal.getGroupKey(_gid), groupKey);
       expect(find.text(untrusted), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('群聊页：名字旁的图标跟着密钥问题走，和输入栏上方的说明一致', (tester) async {
+      String issueText(String key, int from) =>
+          t.t(key).replaceAll('{name}', 'User$from');
+      final cases = <String, (Future<void> Function(), ChatSecurity, String)>{
+        '有密钥': (
+          () => signal.saveGroupKey(_gid, groupKey, 1),
+          ChatSecurity.locked,
+          t.t('sonar_chat_e2ee')
+        ),
+        '等确认': (() async {}, ChatSecurity.locked, t.t('group_key_waiting')),
+        '领取失败': (
+          () async {
+            groups.keyOffline = true;
+          },
+          ChatSecurity.warning,
+          t.t('group_key_unavailable')
+        ),
+        '解不开': (
+          () async {
+            await contacts.refresh(_bob);
+            groups.myKey = await wrappedBy(mallory);
+          },
+          ChatSecurity.warning,
+          t.t('group_key_wrong_identity')
+        ),
+        '陌生人给的': (
+          () async => groups.myKey = await wrappedBy(mallory, from: _fake),
+          ChatSecurity.warning,
+          issueText('group_key_untrusted', _fake)
+        ),
+        '分发者换了公钥': (
+          () async {
+            await verifyBob();
+            server.current[_bob] = mallory.key.base64;
+            groups.myKey = await wrappedBy(mallory);
+          },
+          ChatSecurity.warning,
+          t.t('group_key_distributor_changed')
+        ),
+        '和别的群相同': (
+          () async {
+            await contacts.refresh(_bob);
+            await contactBob();
+            await signal.saveGroupKey(78, groupKey, 1);
+            groups.myKey = await wrappedBy(bob);
+          },
+          ChatSecurity.warning,
+          t.t('group_key_reused_banner')
+        ),
+      };
+      for (final MapEntry(key: name, value: (arrange, security, label))
+          in cases.entries) {
+        await tester.runAsync(prepare);
+        groups.role = GroupRole.member;
+        await tester.runAsync(arrange);
+        await connect(tester);
+        await show(tester, const GroupChatScreen(groupId: _gid));
+        final icon =
+            tester.widget<ChatSecurityIcon>(find.byType(ChatSecurityIcon));
+        expect(icon.security, security, reason: name);
+        expect(icon.label, startsWith(label.split('{').first), reason: name);
+        expect(find.text(icon.label), name == '有密钥' ? findsNothing : findsOneWidget,
+            reason: name);
+        expect(find.byType(ChatE2eeNotice), findsOneWidget, reason: name);
+        await close(tester);
+      }
+    });
+
+    testWidgets('群聊页：首次领取说正在获取；重新领取期间图标和提示不变，也不能再点',
+        (tester) async {
+      await tester.runAsync(prepare);
+      groups
+        ..role = GroupRole.member
+        ..keyOffline = true
+        ..keyGate = Completer<void>();
+      ChatSecurityIcon icon() =>
+          tester.widget<ChatSecurityIcon>(find.byType(ChatSecurityIcon));
+      final tip = find.text(t.t('group_key_unavailable'));
+      void expectWarning() {
+        expect(icon().security, ChatSecurity.warning);
+        expect(icon().label, t.t('group_key_unavailable'));
+        expect(tip, findsOneWidget);
+      }
+
+      await connect(tester);
+      await show(tester, const GroupChatScreen(groupId: _gid));
+      expect(icon().security, ChatSecurity.locked);
+      expect(icon().label, '正在获取密钥');
+      expect(tip, findsNothing);
+      groups.keyGate!.complete();
+      await settle(tester);
+      expectWarning();
+
+      groups.keyGate = Completer<void>();
+      final before = groups.fetches;
+      await tester.tap(tip);
+      await settle(tester);
+      expect(groups.fetches, before + 1);
+      expectWarning();
+      await tester.tap(tip, warnIfMissed: false);
+      await settle(tester);
+      expect(groups.fetches, before + 1);
+
+      groups.keyOffline = false;
+      groups.keyGate!.complete();
+      await settle(tester);
+      expect(icon().security, ChatSecurity.locked);
+      expect(icon().label, t.t('group_key_waiting'));
+      expect(tip, findsNothing);
       await close(tester);
     });
 

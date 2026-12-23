@@ -10,8 +10,6 @@ import 'package:bat_talk/services/auth_service.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
-import 'package:bat_talk/services/e2ee/e2ee_flags.dart';
-import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -27,6 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'call_offer_test_helper.dart';
 import 'contact_key_test_helpers.dart';
 
 class _Sink implements WebSocketSink {
@@ -131,9 +130,8 @@ void main() {
       });
     }
   });
+  late TestCaller caller;
   setUp(() async {
-    // 这里只要一通电话在响，用不加密的 offer 最省事；默认拒绝明文来电见 call_encryption_test
-    CallService().sendEncryptedCall = false;
     alerts.clear();
     // 测试字体是等宽方块，英文文案会超出弹窗宽度
     final settings = await openMemoryBox(AppConfig.settingsBox);
@@ -143,11 +141,10 @@ void main() {
     final user = await openMemoryBox(AppConfig.userBox);
     await user.put('token', _jwt());
     WebSocketService().resetForTest();
-    await SignalProtocolService().initialize(userId: 2, deviceId: 'test');
+    caller = await TestCaller.setUp();
     t = AppText(AppLanguageNotifier.currentLanguage());
   });
   tearDown(() async {
-    CallService().sendEncryptedCall = kSendEncryptedCall;
     await Hive.close();
   });
   tearDownAll(() => IOOverrides.global = null);
@@ -168,6 +165,18 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       });
 
+  /// [name] 只在用例里好认，实际的通话号是 [callIdOf] 算出来的。
+  Future<void> offer(WidgetTester tester, String name) async {
+    final callId = callIdOf(name);
+    final content = await tester.runAsync(() => caller.offer(callId));
+    await deliver(tester, 'call_offer', {'call_id': callId}, content);
+    // 等解密，机器忙时要久一点
+    for (var i = 0; i < 150 && CallService().callId != callId; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+  }
+
   Future<void> ring(WidgetTester tester, String callId) async {
     await tester.pumpWidget(ProviderScope(
       child: MaterialApp(
@@ -182,8 +191,7 @@ void main() {
       CallService().initialize();
       IncomingCallManager().initialize(navigatorKey);
     });
-    await deliver(tester, 'call_offer', {'call_id': callId},
-        jsonEncode({'sdp': 'x', 'type': 'offer'}));
+    await offer(tester, callId);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byIcon(Icons.call_end_rounded), findsOneWidget);
@@ -201,7 +209,7 @@ void main() {
   testWidgets('iOS 第一次用音频就是来电：结束时不把会话配置成播放类别', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     await ring(tester, 'first');
-    await deliver(tester, 'call_hangup', {'call_id': 'first'});
+    await deliver(tester, 'call_hangup', {'call_id': callIdOf('first')});
     expect(CallService().state, CallState.idle);
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 300));
@@ -221,7 +229,7 @@ void main() {
       await ring(tester, reason);
       channel.sent.clear();
       await deliver(tester, 'call_handled_elsewhere',
-          {'call_id': reason, 'reason': reason});
+          {'call_id': callIdOf(reason), 'reason': reason});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
@@ -238,11 +246,11 @@ void main() {
   for (final (name, end) in <(String, Future<void> Function(WidgetTester))>[
     ('接听', (tester) => tester.tap(find.byIcon(Icons.call_rounded))),
     ('拒接', (tester) => tester.tap(find.byIcon(Icons.call_end_rounded))),
-    ('对方取消', (tester) => deliver(tester, 'call_hangup', {'call_id': '对方取消'})),
+    ('对方取消', (tester) => deliver(tester, 'call_hangup', {'call_id': callIdOf('对方取消')})),
     (
       '其他设备接听',
       (tester) => deliver(tester, 'call_handled_elsewhere',
-          {'call_id': '其他设备接听', 'reason': 'answered'})
+          {'call_id': callIdOf('其他设备接听'), 'reason': 'answered'})
     ),
     (
       '响铃超时',
@@ -290,13 +298,12 @@ void main() {
       };
       addTearDown(() => presentCall = pushCallScreen);
       await ring(tester, first);
-      await deliver(tester, 'call_hangup', {'call_id': first});
-      await deliver(tester, 'call_offer', {'call_id': second},
-          jsonEncode({'sdp': 'x', 'type': 'offer'}));
+      await deliver(tester, 'call_hangup', {'call_id': callIdOf(first)});
+      await offer(tester, second);
       expect(alerts, ['startAlert', 'stopAlert', 'startAlert']);
 
       if (how == '第二通也结束') {
-        await deliver(tester, 'call_hangup', {'call_id': second});
+        await deliver(tester, 'call_hangup', {'call_id': callIdOf(second)});
       }
       await frames();
       if (how == '第二通也结束') {
@@ -326,7 +333,7 @@ void main() {
         });
       }
       expect(channel.sent.single['type'], 'call_reject');
-      expect(channel.sent.single['metadata']['call_id'], second);
+      expect(channel.sent.single['metadata']['call_id'], callIdOf(second));
       await finish(tester);
     });
   }
@@ -470,7 +477,7 @@ void main() {
     await ring(tester, 'race');
     await tester.tap(find.byIcon(Icons.call_rounded));
     await deliver(tester, 'call_handled_elsewhere',
-        {'call_id': 'race', 'reason': 'answered'});
+        {'call_id': callIdOf('race'), 'reason': 'answered'});
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 300));
     }

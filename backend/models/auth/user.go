@@ -51,6 +51,10 @@ type User struct {
 	PasswordHash  string     `orm:"column(password_hash);size(255);null" json:"-"`
 	PasswordSetAt *time.Time `orm:"column(password_set_at);null;type(datetime)" json:"-"`
 	TokenVersion  int        `orm:"column(token_version);default(0)" json:"-"`
+	// BannedAt 封禁时间，nil 表示未封禁。MustChangePassword 表示当前是后台生成的一次性密码。
+	BannedAt              *time.Time `orm:"column(banned_at);null;type(datetime)" json:"-"`
+	MustChangePassword    bool       `orm:"column(must_change_password);default(false)" json:"-"`
+	TempPasswordExpiresAt *time.Time `orm:"column(temp_password_expires_at);null;type(datetime)" json:"-"`
 }
 
 func (u *User) TableName() string {
@@ -363,7 +367,8 @@ func SetUserPassword(userID int64, oldHash, passwordHash, keepDeviceID string) (
 	return newTV, nil
 }
 
-// updatePassword 写入新密码并自增 token_version，返回自增后的值
+// updatePassword 写入用户自己设的新密码并自增 token_version，返回自增后的值。一次性密码的标记一并清除。
+// 封禁的账号不写：改密码的请求通过鉴权之后账号才被封禁时，写入会签发出一个有效的新 token。
 func updatePassword(o orm.TxOrmer, userID int64, oldHash, passwordHash string) (int, error) {
 	now := time.Now()
 
@@ -376,8 +381,9 @@ func updatePassword(o orm.TxOrmer, userID int64, oldHash, passwordHash string) (
 	// 第二条语句不保证落在同一条连接上，可能读到别的连接的值。
 	// 唯一安全的读法是 Exec 返回的 sql.Result.LastInsertId()，它取自这条语句自己的 OK 包。
 	res, err := o.Raw(`UPDATE users
-		SET password_hash = ?, password_set_at = ?, token_version = LAST_INSERT_ID(token_version + 1), updated_at = ?
-		WHERE id = ? AND BINARY COALESCE(password_hash, '') = ?`, passwordHash, now, now, userID, oldHash).Exec()
+		SET password_hash = ?, password_set_at = ?, token_version = LAST_INSERT_ID(token_version + 1), updated_at = ?,
+			must_change_password = 0, temp_password_expires_at = NULL
+		WHERE id = ? AND banned_at IS NULL AND BINARY COALESCE(password_hash, '') = ?`, passwordHash, now, now, userID, oldHash).Exec()
 	if err != nil {
 		return 0, err
 	}
@@ -838,25 +844,17 @@ func UpsertInstallDevice(userID int64, installID, deviceName, deviceType string)
 	return result, nil
 }
 
-// BindInstallDevice 旧版正式 token 换设备号时写设备行，并把 identity_fp 记为 identityFP。
+// BindInstallDevice 旧版正式 token 换设备号时写设备行。不写 identity_fp：那要等设备证明持有私钥。
 // tokenVersion 是调用方 token 里的值，锁内复核，不一致返回 ErrTokenVersionChanged：
-// 否则等锁期间身份被重置，这台没有新私钥的设备会被记成持有新钥。identityFP 要在调用前查好。
-func BindInstallDevice(userID int64, tokenVersion int, installID, deviceName, deviceType, identityFP string) (*Device, error) {
+// 等锁期间改过密码或重置过身份的，不能再建出设备行。
+func BindInstallDevice(userID int64, tokenVersion int, installID, deviceName, deviceType string) (*Device, error) {
 	var result *Device
-	err := withUserRowLock(userID, func(tx orm.TxOrmer, current int) error {
+	err := withUserRowLock(userID, func(tx orm.TxOrmer, current int) (err error) {
 		if current != tokenVersion {
 			return ErrTokenVersionChanged
 		}
-		device, err := upsertInstallDevice(tx, userID, installID, deviceName, deviceType)
-		if err != nil {
-			return err
-		}
-		device.IdentityFP = identityFP
-		if _, err := tx.Update(device, "IdentityFP"); err != nil {
-			return err
-		}
-		result = device
-		return nil
+		result, err = upsertInstallDevice(tx, userID, installID, deviceName, deviceType)
+		return err
 	})
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 	"github.com/beego/beego/v2/server/web"
 	"github.com/gorilla/websocket"
 
+	"secure-chat/conf"
 	"secure-chat/models/auth"
 	ws "secure-chat/services/websocket"
 	"secure-chat/utils"
@@ -41,7 +43,7 @@ var upgrader = websocket.Upgrader{
 // @Success 101 "Switching Protocols"
 // @Failure 400 "Bad Request"
 // @Failure 401 "Unauthorized"
-// @Failure 403 "设备待授权，或客户端版本过低"
+// @Failure 403 "设备待授权、客户端版本过低，或正文带业务码：2711 要先修改密码、2713 账号已被封禁"
 // @router / [get]
 func (c *WebSocketController) Connect() {
 	// 1. 获取 Token
@@ -63,7 +65,17 @@ func (c *WebSocketController) Connect() {
 	claims, err := ValidateTokenFully(token)
 	if err != nil {
 		logs.Warn("[WebSocket] Token 验证失败: error=%v", err)
+		if isBannedTokenError(err, token) {
+			c.writeHTTPError(http.StatusForbidden, accountErrorBody(conf.ACCOUNT_BANNED, "account banned"))
+			return
+		}
 		c.writeHTTPError(http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	if claims.MustChangePassword {
+		logs.Warn("[WebSocket] 要先修改一次性密码: user=%d", claims.UserID)
+		c.writeHTTPError(http.StatusForbidden, accountErrorBody(conf.MUST_CHANGE_PASSWORD, "password change required"))
 		return
 	}
 
@@ -128,6 +140,11 @@ func newSessionCheck(claims *utils.Claims) func() bool {
 		}
 		return valid
 	}
+}
+
+// accountErrorBody 握手被拒时带业务码的正文，与 HTTP 接口的格式一致
+func accountErrorBody(code int64, msg string) string {
+	return fmt.Sprintf(`{"code":%d,"msg":%q,"data":null}`, code, msg)
 }
 
 func (c *WebSocketController) writeHTTPError(status int, body string) {

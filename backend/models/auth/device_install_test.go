@@ -326,20 +326,20 @@ func TestTouchDeviceLastSeen(t *testing.T) {
 
 func TestBindInstallDevice(t *testing.T) {
 	o := setupDeviceTestDB(t)
-	d, err := BindInstallDevice(100, 0, installA, "x", "ios", "0011223344556677")
+	d, err := BindInstallDevice(100, 0, installA, "x", "ios")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readInstall(t, o, 100, installA); got.ID != d.ID || got.IdentityFP != "0011223344556677" {
+	if got := readInstall(t, o, 100, installA); got.ID != d.ID || got.IdentityFP != "" {
 		t.Fatalf("got %+v", got)
 	}
-	// 期间身份被重置（token_version 变了）：不能把新指纹记到这台设备上
+	// 期间改过密码或重置过身份（token_version 变了）：不再写设备行
 	execForTest(t, o, `UPDATE users SET token_version = 1 WHERE id = 100`)
-	if _, err := BindInstallDevice(100, 0, installA, "x", "ios", "ffffffffffffffff"); !errors.Is(err, ErrTokenVersionChanged) {
+	if _, err := BindInstallDevice(100, 0, installA, "新名字", "ios"); !errors.Is(err, ErrTokenVersionChanged) {
 		t.Fatalf("err got %v, want ErrTokenVersionChanged", err)
 	}
-	if got := readInstall(t, o, 100, installA); got.IdentityFP != "0011223344556677" {
-		t.Fatalf("被拒绝时不应写入指纹, got %q", got.IdentityFP)
+	if got := readInstall(t, o, 100, installA); got.DeviceName != "x" {
+		t.Fatalf("被拒绝时不应写设备行, got %q", got.DeviceName)
 	}
 }
 

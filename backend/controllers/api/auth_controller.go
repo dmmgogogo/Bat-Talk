@@ -62,6 +62,9 @@ func maskPhone(phone string) string {
 	}
 }
 
+// MaskPhone 供管理后台的列表使用
+func MaskPhone(phone string) string { return maskPhone(phone) }
+
 // MathChallenge 获取口算题。
 // 登录、注册已不要求口算题。1.9.0 及更早的客户端仍会先取题再提交，取不到题就停在第一步，
 // 所以保留这个接口；它们带来的答案和 math_token 直接忽略。
@@ -253,6 +256,8 @@ func (c *AuthController) VerifySMS() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2105 {object} map[string]interface{} "操作过于频繁"
 // @Failure 2701 {object} map[string]interface{} "账号未设置密码（开关开启时）"
+// @Failure 2712 {object} map[string]interface{} "一次性密码已过期"
+// @Failure 2713 {object} map[string]interface{} "账号已被封禁"
 // @Failure 2702 {object} map[string]interface{} "手机号或密码错误（含未注册、未提供密码、密码错误，三者不可区分）"
 // @Failure 2305 {object} map[string]interface{} "未传 device_id（require_device_id 开启时）"
 // @router /api/v1/auth/login [post]
@@ -329,6 +334,18 @@ func (c *AuthController) Login() {
 		}
 	}
 
+	// ⚠️ 只能放在密码校验之后，否则不知道密码的人也能查出某个手机号被封禁或重置过
+	if user.BannedAt != nil {
+		logs.Warn("[Login] 账号已被封禁: userID=%d ip=%s", user.ID, ip)
+		c.Error(conf.ACCOUNT_BANNED)
+		return
+	}
+	if user.TempPasswordExpired(time.Now()) {
+		logs.Warn("[Login] 一次性密码已过期: userID=%d", user.ID)
+		c.Error(conf.TEMP_PASSWORD_EXPIRED)
+		return
+	}
+
 	// 更新最后登录时间
 	now := time.Now()
 	user.LastLoginAt = &now
@@ -352,6 +369,8 @@ func (c *AuthController) Login() {
 		AuthState:    session.AuthState,
 		ExpiresIn:    utils.AccessTokenExpiresInSeconds(),
 		HasPassword:  user.PasswordHash != "",
+
+		MustChangePassword: user.MustChangePassword,
 	})
 }
 
@@ -363,6 +382,8 @@ func (c *AuthController) Login() {
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 2201 {object} map[string]interface{} "refresh token 无效或过期"
 // @Failure 2206 {object} map[string]interface{} "这台桌面设备已被移除"
+// @Failure 2711 {object} map[string]interface{} "当前是一次性密码，要先修改（HTTP 403）"
+// @Failure 2713 {object} map[string]interface{} "账号已被封禁"
 // @router /api/v1/auth/refresh-token [post]
 func (c *AuthController) RefreshToken() {
 	var req dto.RefreshTokenReq
@@ -382,12 +403,18 @@ func (c *AuthController) RefreshToken() {
 		return
 	}
 
+	// access token 不能续期，否则拿到一个 access token 就能每 30 天换一次，永远有效
+	if !claims.IsRefresh() {
+		logs.Warn("[RefreshToken] 用的不是 refresh token: userID=%d", claims.UserID)
+		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
+		return
+	}
+
 	// 登出黑名单校验。本端点在 conf.NonLoginPathsBackend 白名单里，
 	// BaseController.Prepare() 直接 return，不会走 ValidateTokenFully，所以必须在这里单独查一次。
 	// 漏掉的话登出功能实质失效，有两层后果：
 	//   1. 登出后旧 refresh token（TTL 180 天）仍能换出全新 access token；
-	//   2. 更直接的绕过——被拉黑的 access token 本身也能 POST 到本端点（两者签名/结构一致），
-	//      换出一个全新的、不在黑名单里的 access token。
+	//   2. 被拉黑的 refresh token 能一直换出不在黑名单里的 access token。
 	if utils.IsTokenBlacklisted(req.RefreshToken) {
 		logs.Warn("[RefreshToken] token 已登出（黑名单）: userID=%d", claims.UserID)
 		c.Error(conf.TOKEN_INVALID, "登录已失效，请重新登录")
@@ -398,6 +425,13 @@ func (c *AuthController) RefreshToken() {
 	user, err := auth.GetUserByID(claims.UserID)
 	if err != nil || user == nil {
 		c.Error(conf.USER_NOT_EXIST, "用户不存在")
+		return
+	}
+
+	// 必须在比对 token_version 之前：封禁会让 token_version 加一，放在后面客户端只会收到「登录已失效」
+	if user.BannedAt != nil {
+		logs.Warn("[RefreshToken] 账号已被封禁: userID=%d", claims.UserID)
+		c.Error(conf.ACCOUNT_BANNED)
 		return
 	}
 
@@ -417,6 +451,12 @@ func (c *AuthController) RefreshToken() {
 	if err := validateDeviceSession(claims); err != nil {
 		logs.Warn("[RefreshToken] %v", err)
 		c.rejectRefresh(claims)
+		return
+	}
+
+	// 一次性密码登录后不续期，改完密码会拿到新的一对 token
+	if user.MustChangePassword {
+		c.errorMustChangePassword()
 		return
 	}
 
@@ -572,7 +612,7 @@ type loginSession struct {
 // openLoginSession 登录、注册通过校验后写设备行、判断授权状态并签发 token。
 // info 必须先经 checkDeviceInfo 校验。
 func openLoginSession(user *auth.User, info dto.DeviceInfoReq) (*loginSession, error) {
-	params := utils.TokenParams{UserID: user.ID, DeviceID: utils.DefaultDeviceID, TokenVersion: user.TokenVersion}
+	params := utils.TokenParams{UserID: user.ID, DeviceID: utils.DefaultDeviceID, TokenVersion: user.TokenVersion, MustChangePassword: user.MustChangePassword}
 	authState := dto.AuthStateFull
 
 	if info.DeviceID != "" {
@@ -659,14 +699,7 @@ func (c *AuthController) DeviceSession() {
 		return
 	}
 
-	// 指纹要在 BindInstallDevice 之前查，它会在锁内确认这期间没有重置过身份
-	identityFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
-	if err != nil {
-		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
-		c.Error(conf.SERVER_ERROR)
-		return
-	}
-	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType, identityFP)
+	device, err := auth.BindInstallDevice(claims.UserID, claims.TokenVersion, req.DeviceID, req.DeviceName, req.DeviceType)
 	if errors.Is(err, auth.ErrTokenVersionChanged) {
 		c.Error(conf.TOKEN_INVALID, c.Tr("api.token_invalid"))
 		return
@@ -677,12 +710,26 @@ func (c *AuthController) DeviceSession() {
 		return
 	}
 
-	session, err := issueSession(utils.TokenParams{
+	// 旧 token 证明不了这台设备持有身份私钥，一律待授权，由客户端的登录闸门走挑战转正，
+	// 也不看设备行里已有的 identity_fp。账号从没登记过公钥时没有东西可证明，和登录一样直接给正式的，
+	// 否则首次上传公钥都做不了。查询出错必须失败，不能当成「没有公钥」。
+	serverFP, err := key.GetActiveIdentityKeyFingerprint(claims.UserID, key.DefaultDeviceID)
+	if err != nil {
+		logs.Error("[DeviceSession] 查身份公钥指纹失败: userID=%d error=%v", claims.UserID, err)
+		c.Error(conf.SERVER_ERROR)
+		return
+	}
+	params := utils.TokenParams{
 		UserID:        claims.UserID,
 		DeviceID:      req.DeviceID,
 		TokenVersion:  claims.TokenVersion,
 		DeviceVersion: device.SessionVersion,
-	}, dto.AuthStateFull)
+	}
+	authState := decideAuthState(serverFP, "")
+	if authState == dto.AuthStatePending {
+		params.State = utils.TokenStatePending
+	}
+	session, err := issueSession(params, authState)
 	if err != nil {
 		logs.Error("[DeviceSession] %v: userID=%d", err, claims.UserID)
 		c.Error(conf.SERVER_ERROR)
@@ -710,6 +757,7 @@ func (c *AuthController) DeviceSession() {
 // @Failure 2703 {object} map[string]interface{} "新密码强度不足"
 // @Failure 2704 {object} map[string]interface{} "未提供密码"
 // @Failure 2705 {object} map[string]interface{} "密码刚被别处修改，本次没有写入"
+// @Failure 2712 {object} map[string]interface{} "一次性密码已过期"
 // @Failure 2105 {object} map[string]interface{} "操作过于频繁"
 // @router /api/v1/auth/password [post]
 func (c *AuthController) SetPassword() {
@@ -741,7 +789,8 @@ func (c *AuthController) SetPassword() {
 	}
 
 	// 待授权设备只能给没有密码的账号设密码：重置身份和扫码授权都要密码，不放行的话这类账号重装后无路可走。
-	if claims.IsPending() && user.PasswordHash != "" {
+	// 一次性密码例外：激活和扫码授权都要先改密码，再拦这里就没有出路了；旧密码照样要校验。
+	if claims.IsPending() && user.PasswordHash != "" && !user.MustChangePassword {
 		c.Error(conf.DEVICE_NOT_AUTHORIZED)
 		return
 	}
@@ -766,8 +815,19 @@ func (c *AuthController) SetPassword() {
 		}
 	}
 
+	// 放在旧密码校验之后，原因同登录
+	if user.TempPasswordExpired(time.Now()) {
+		c.Error(conf.TEMP_PASSWORD_EXPIRED)
+		return
+	}
+
 	if req.NewPassword == "" {
 		c.Error(conf.PASSWORD_REQUIRED)
+		return
+	}
+	if user.MustChangePassword && req.NewPassword == req.OldPassword {
+		logs.Warn("[SetPassword] 新密码与一次性密码相同: userID=%d", userID)
+		c.Error(conf.PASSWORD_WEAK)
 		return
 	}
 	// 密码类错误只回错误码不带 msg，由 i18n 按客户端语言出文案
@@ -887,6 +947,7 @@ func (c *AuthController) GetProfile() {
 		SupportLevel:        user.SupportLevel,
 		NotificationPreview: user.NotificationPreview,
 		HasPassword:         user.PasswordHash != "",
+		MustChangePassword:  user.MustChangePassword,
 	})
 }
 

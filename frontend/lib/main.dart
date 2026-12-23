@@ -362,7 +362,11 @@ Future<void> _startApp() async {
     initializeDateFormatting('ja_JP', null),
   ]);
 
-  unawaited(MessageCacheService.removeLegacyBoxes());
+  final upgraded = AuthSession.isLegacyDevice ? AuthSession.userId : null;
+  await MessageCacheService.adoptLegacyBoxes(
+      account: upgraded == null
+          ? null
+          : MessageCacheService.accountPrefix(upgraded));
   await LocalContentCleaner.resume();
 
   DebugLogBuffer.instance.add('🚀 App starting (${AppConfig.appVersion})');

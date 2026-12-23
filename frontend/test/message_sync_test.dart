@@ -707,7 +707,7 @@ void main() {
     });
 
     test('不分账号的旧缓存文件：只删它们，只做一次，出错不抛', () async {
-      await MessageCacheService.removeLegacyBoxes(); // settings 还没打开
+      await MessageCacheService.adoptLegacyBoxes(); // settings 还没打开
       final settings = await Hive.openBox(AppConfig.settingsBox);
       await cache.saveChatMessages(_conv, [msg(1).toJson()]);
       File file(String name) => File('${dir.path}/$name');
@@ -716,13 +716,33 @@ void main() {
       for (final name in [...legacy, ...kept.skip(1)]) {
         file(name).writeAsStringSync('x');
       }
-      await MessageCacheService.removeLegacyBoxes();
+      await MessageCacheService.adoptLegacyBoxes();
       expect([for (final n in legacy) file(n).existsSync()], everyElement(isFalse));
       expect([for (final n in kept) file(n).existsSync()], everyElement(isTrue));
       expect(settings.get('legacy_message_cache_removed'), isTrue);
       file(legacy.first).writeAsStringSync('x');
-      await MessageCacheService.removeLegacyBoxes();
+      await MessageCacheService.adoptLegacyBoxes();
       expect(file(legacy.first).existsSync(), isTrue);
+    });
+
+    test('升级时还登录着：旧缓存改名归到当前账号，内容还在，能列出会话', () async {
+      await Hive.openBox(AppConfig.settingsBox);
+      final old = await Hive.openBox('chat_msg_31');
+      await old.put('messages', [msg(1, sender: _bob).toJson(), msg(2, sender: 42).toJson()]);
+      await old.close();
+      final mine = await Hive.openBox('chat_msg_32'); // 看不出对方是谁
+      await mine.put('messages', [msg(3, sender: 42).toJson()]);
+      await mine.close();
+      final group = await Hive.openBox('group_msg_33');
+      await group.put('messages', [groupMsg(1).toJson()]);
+      await group.close();
+      await MessageCacheService.adoptLegacyBoxes(account: 'dev_u42_');
+      expect(File('${dir.path}/chat_msg_31.hive').existsSync(), isFalse);
+      expect(await cache.getChatMessages(31), hasLength(2));
+      expect(await cache.getChatMessages(32), hasLength(1));
+      final chats = await cache.cachedChats(42);
+      expect([for (final c in chats) (c.id, c.contactId)], [(31, _bob)]);
+      expect(await cache.cachedGroupIds(), {33});
     });
 
     test('两个账号的游标互不影响', () async {

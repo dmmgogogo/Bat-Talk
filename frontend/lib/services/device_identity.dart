@@ -227,6 +227,10 @@ class AuthSession {
   static Future<void> markMustChangePassword() =>
       _box.put(mustChangePasswordKey, true);
 
+  /// 登录着但待授权：从服务器拉不到会话和消息，只能看本机的。
+  static bool get isPending =>
+      Hive.isBoxOpen(AppConfig.userBox) && token.isNotEmpty && !isAuthorized;
+
   /// 保存服务器签发的一对 token。[deviceId]、[authState] 为 null 表示和原来一样
   /// （改密码）；重置身份成功后要传 [stateFull]。
   ///

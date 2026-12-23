@@ -219,6 +219,14 @@ class AppText {
     'chats_groups_failed': "Couldn't load groups. Tap to retry",
     'chats_all_failed': "Couldn't refresh chats. Tap to retry",
     'sonar_chat_e2ee': 'End-to-end encrypted',
+    'chat_e2ee_status':
+        'End-to-end encrypted. {status}',
+    'chat_e2ee_notice':
+        'Messages you send are end-to-end encrypted.\nTap to compare safety numbers.',
+    'chat_e2ee_notice_calls':
+        'Your messages and calls are end-to-end encrypted.\nTap to compare safety numbers.',
+    'group_e2ee_notice':
+        'Messages you send to this group are end-to-end encrypted.\nTap for group info.',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
     'sonar_login_privacy': 'Private keys stay on your devices',
     'sonar_code_verified': 'End-to-end encrypted',
@@ -703,6 +711,7 @@ class AppText {
     'group_key_rerequest': 'Request again',
     'group_key_rerequest_failed': "Couldn't send the request. Please try again.",
     'group_key_waiting': 'Waiting for the owner or an admin to confirm',
+    'group_key_loading': 'Getting the key',
     'group_key_distributor_changed':
         'The encryption key of the member who shared this group key has changed. Tap to check.',
     'group_key_untrusted':
@@ -812,6 +821,9 @@ class AppText {
     'md_verify_title': 'Verifying device',
     'md_verify_body': 'Confirming that this device holds your encryption key.',
     'md_verify_network_failed': 'Network error. The device was not verified.',
+    // 待授权时从本机缓存列出的会话，后面跟编号
+    'local_history_user': 'User',
+    'local_history_group': 'Group',
     'md_verify_retry': 'Retry',
     // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': 'Authorize with a logged-in device',
@@ -1135,6 +1147,14 @@ class AppText {
     'chats_groups_failed': 'グループを読み込めませんでした。タップして再試行',
     'chats_all_failed': 'チャットを更新できませんでした。タップして再試行',
     'sonar_chat_e2ee': 'エンドツーエンド暗号化',
+    'chat_e2ee_status':
+        'エンドツーエンド暗号化、{status}',
+    'chat_e2ee_notice':
+        '送信するメッセージはエンドツーエンドで暗号化されます\nタップして安全コードを照合',
+    'chat_e2ee_notice_calls':
+        'メッセージと通話はエンドツーエンドで暗号化されます\nタップして安全コードを照合',
+    'group_e2ee_notice':
+        'このグループに送信するメッセージはエンドツーエンドで暗号化されます\nタップしてグループ情報を表示',
     'sonar_login_tagline': 'エコーでつながり、静寂に消える',
     'sonar_login_privacy': '秘密鍵はあなたの端末だけにあり、サーバーには渡りません',
     'sonar_code_verified': 'エンドツーエンド暗号化',
@@ -1596,6 +1616,7 @@ class AppText {
     'group_key_rerequest': 'もう一度申請',
     'group_key_rerequest_failed': '申請できませんでした。もう一度お試しください',
     'group_key_waiting': 'オーナーまたは管理者の確認を待っています',
+    'group_key_loading': '鍵を取得しています',
     'group_key_distributor_changed': 'グループ鍵を配ったメンバーの暗号鍵が変更されました。タップして確認',
     'group_key_untrusted': '{name}さんからグループ鍵が届きました。信頼しますか？タップして確認',
     'group_key_trust_title': 'このグループ鍵を信頼しますか？',
@@ -1691,6 +1712,9 @@ class AppText {
     'md_verify_title': '端末を確認しています',
     'md_verify_body': 'この端末があなたの鍵を持っていることを確認しています',
     'md_verify_network_failed': 'ネットワークエラーのため、確認が完了しませんでした',
+    // 待授权时从本机缓存列出的会话，后面跟编号
+    'local_history_user': 'ユーザー',
+    'local_history_group': 'グループ',
     'md_verify_retry': '再試行',
     // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': 'ログイン済みの端末で承認',
@@ -2026,6 +2050,14 @@ class AppText {
     'chats_groups_failed': '群聊没有加载出来，点这里重试',
     'chats_all_failed': '聊天列表没有刷新成功，点这里重试',
     'sonar_chat_e2ee': '端到端加密',
+    'chat_e2ee_status':
+        '端到端加密，{status}',
+    'chat_e2ee_notice':
+        '你发送的消息都经过端到端加密\n点此可核对安全码',
+    'chat_e2ee_notice_calls':
+        '你的消息和通话都经过端到端加密\n点此可核对安全码',
+    'group_e2ee_notice':
+        '你在群里发送的消息都经过端到端加密\n点此查看群资料',
     'sonar_login_tagline': '回声交流，静默消失',
     'sonar_login_privacy': '私钥只在你自己的设备上，服务器拿不到',
     'sonar_code_verified': '端到端加密',
@@ -2472,6 +2504,7 @@ class AppText {
     'group_key_rerequest': '重新申请',
     'group_key_rerequest_failed': '申请失败，请重试',
     'group_key_waiting': '等待群主或管理员确认',
+    'group_key_loading': '正在获取密钥',
     'group_key_distributor_changed': '分发群密钥的成员更换了加密密钥，点此核对',
     'group_key_untrusted': '{name} 给了你群密钥，是否信任？点此处理',
     'group_key_trust_title': '信任这个群密钥吗？',
@@ -2561,6 +2594,9 @@ class AppText {
     'md_verify_title': '正在验证设备',
     'md_verify_body': '正在确认这台设备持有你的密钥',
     'md_verify_network_failed': '网络错误，没有完成验证',
+    // 待授权时从本机缓存列出的会话，后面跟编号
+    'local_history_user': '用户',
+    'local_history_group': '群',
     'md_verify_retry': '重试',
     // 询问页的选项（6.7），重置身份和退出登录沿用原有的键
     'md_prompt_authorize': '用已登录的设备授权',
