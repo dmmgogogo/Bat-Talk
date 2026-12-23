@@ -232,7 +232,8 @@ void main() {
             expect(d.endIndent, desktop ? 0 : side);
             expect(d.indent, greaterThan(side));
           }
-          expect(seen, full);
+          // 电脑上没有置顶区的底色，每条都从文字开始
+          expect(seen, desktop ? isEmpty : full);
         }
 
         // 名字左边第一个是头像；时间按字号认
@@ -250,8 +251,11 @@ void main() {
                     of: find.byType(TgHeader), matching: find.text(s)))
                 .dx,
             moreOrLessEquals(origin + width / 2, epsilon: 1));
-        Finder button(String tip) => find.descendant(
-            of: find.byTooltip(tip), matching: find.byType(Material));
+        Finder button(String tip) => desktop
+            ? find.ancestor(
+                of: find.byTooltip(tip), matching: find.byType(TgButton))
+            : find.descendant(
+                of: find.byTooltip(tip), matching: find.byType(Material));
 
         // 电脑的标签条只有图标
         Finder tab(String s) =>

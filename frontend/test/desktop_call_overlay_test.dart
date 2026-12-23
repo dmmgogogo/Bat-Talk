@@ -317,14 +317,15 @@ void main() {
     await settle(tester);
     expect(tester.getRect(bar), const Rect.fromLTRB(0, 32, 600, 80));
     expect(left.hitTestable(), findsOneWidget);
-    expect(tester.getRect(find.text('标签 chats')).top, 48);
+    expect(tester.getRect(find.text('标签 chats')).top, 80);
     await chat(tester, 1);
-    expect(tester.getRect(find.text('聊天 1')).top, 48);
+    expect(tester.getRect(find.text('聊天 1')).top, 80);
     expect(bar, findsOneWidget);
     resize(tester, 1100);
     await settle(tester);
     expect(tester.getRect(bar).left, 414);
-    expect(tester.getRect(find.text('标签 chats')).top, 0);
+    expect(tester.getRect(find.text('标签 chats')).top, 8,
+        reason: '中栏是悬浮卡片');
     // 展开着变窄，再变宽
     DesktopCallOverlay.current.value!.expand();
     resize(tester, 600);

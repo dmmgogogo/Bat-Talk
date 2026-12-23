@@ -61,7 +61,9 @@ class DesktopTabBar extends StatelessWidget {
   Widget _cell(BuildContext context, int index, DesktopTabItem item) {
     final cs = Theme.of(context).colorScheme;
     final selected = index == currentIndex;
-    return Semantics(
+    // 合成一项，读屏只念一次
+    return MergeSemantics(
+        child: Semantics(
       button: true,
       selected: selected,
       value: item.badge > 0 ? '${item.badge}' : null,
@@ -89,6 +91,6 @@ class DesktopTabBar extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }

@@ -722,7 +722,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ),
         if (!desktop || !DesktopNav.hasRail(context)) Padding(
           padding:
-              const EdgeInsets.fromLTRB(Tg.side, 0, Tg.side, Tg.segmentBottom),
+              EdgeInsets.fromLTRB(
+                  Tg.listSide, 0, Tg.listSide, Tg.segmentBottom),
           child: _filterBar(text),
         ),
           ]),
@@ -946,7 +947,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                   SliverList.builder(
                     itemCount: targets.length,
                     itemBuilder: (_, i) => _row(targets[i], text,
-                        pinnedEnd: i == pinnedCount - 1),
+                        pinnedEnd: pinned && i == pinnedCount - 1),
                   ),
                 if (placeholder == null)
                   SliverToBoxAdapter(

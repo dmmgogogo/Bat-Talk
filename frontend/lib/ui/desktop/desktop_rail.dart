@@ -43,7 +43,7 @@ class DesktopRail extends ConsumerWidget {
             (ChatFilter.all, Icons.forum_rounded, 'sonar_filter_all'),
             (
               ChatFilter.unread,
-              Icons.mark_chat_unread_rounded,
+              Icons.chat_bubble_rounded,
               'sonar_filter_unread'
             ),
             (ChatFilter.groups, Icons.groups_rounded, 'sonar_filter_groups'),
@@ -84,7 +84,9 @@ class _RailItem extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final color =
         selected ? TgChatColors.of(context).glassAccent : cs.onSurface;
-    return Semantics(
+    // 合成一项，读屏只念一次
+    return MergeSemantics(
+        child: Semantics(
       button: true,
       selected: selected,
       child: Material(
@@ -126,6 +128,6 @@ class _RailItem extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
