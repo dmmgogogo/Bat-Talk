@@ -23,7 +23,7 @@ public class RTCAudioSession {
     isAudioEnabled = false
     isActive = false
     activationCount = 0
-    RTCAudioSessionConfiguration.shared.categoryOptions = .allowBluetoothHFP
+    RTCAudioSessionConfiguration.shared = nil
   }
   public func lockForConfiguration() { isLocked = true }
   public func unlockForConfiguration() { isLocked = false }
@@ -46,8 +46,14 @@ public class RTCAudioSession {
   }
 }
 
+/// 上游在第一次用到时照抄当时的会话。
 public class RTCAudioSessionConfiguration {
-  static let shared = RTCAudioSessionConfiguration()
-  public static func webRTC() -> RTCAudioSessionConfiguration { shared }
-  public var categoryOptions: AVAudioSession.CategoryOptions = .allowBluetoothHFP
+  static var shared: RTCAudioSessionConfiguration!
+  public static func webRTC() -> RTCAudioSessionConfiguration {
+    if shared == nil { shared = RTCAudioSessionConfiguration() }
+    return shared
+  }
+  public var category = RTCAudioSession.shared.category
+  public var mode = RTCAudioSession.shared.mode
+  public var categoryOptions = RTCAudioSession.shared.categoryOptions
 }

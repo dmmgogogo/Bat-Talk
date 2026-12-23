@@ -12,17 +12,21 @@ struct CallPush: Equatable {
   let fromUserId: Int64
   /// 发送时还剩多少秒响铃
   let ttl: Int
+  /// 发给哪个用户号。旧的服务器不带
+  let toUserId: String?
 
   init?(_ payload: [AnyHashable: Any]) {
     guard payload["t"] as? String == "call",
           CallPush.integer(payload["v"]) == 1,
           let callId = payload["call_id"] as? String, CallPush.isCallId(callId),
           let from = CallPush.integer(payload["from"]), from > 0,
-          let ttl = CallPush.integer(payload["ttl"]), (1...120).contains(ttl)
+          let ttl = CallPush.integer(payload["ttl"]), (1...120).contains(ttl),
+          payload["to"] == nil || payload["to"] is String
     else { return nil }
     self.callId = callId
     self.fromUserId = from
     self.ttl = Int(ttl)
+    self.toUserId = payload["to"] as? String
   }
 
   /// call_id 的 32 个字符加上连字符就是 CallKit 用的 UUID。
@@ -64,6 +68,8 @@ enum CallPushDecision: Equatable {
     /// 重启后还没解锁过，读不到本机数据
     case locked
     case notReady
+    /// 发给别的账号的：换过账号，或服务器上的 token 还没更新
+    case otherUser
     /// 应用内正有电话，或本机有另一通在响铃、通话中或拨出中
     case busy
     /// 这一通在本机已经结束
@@ -74,6 +80,7 @@ enum CallPushDecision: Equatable {
     payload: [AnyHashable: Any],
     dataReadable: Bool,
     ready: @autoclosure () -> Bool,
+    userId: @autoclosure () -> String?,
     activeCallId: String?,
     appBusy: Bool,
     endedCallIds: [String]
@@ -84,6 +91,10 @@ enum CallPushDecision: Equatable {
     guard push.callId != activeCallId else { return .reportAgain }
     guard dataReadable else { return .endImmediately(.locked) }
     guard ready() else { return .endImmediately(.notReady) }
+    // 旧的 Dart 没有传过当前用户号时没法比较，照常响
+    if let to = push.toUserId, let current = userId(), to != current {
+      return .endImmediately(.otherUser)
+    }
     guard activeCallId == nil, !appBusy else { return .endImmediately(.busy) }
     guard !endedCallIds.contains(push.callId) else { return .endImmediately(.ended) }
     return .ring(push, uuid)
@@ -99,26 +110,42 @@ enum FirstUnlock {
     .urls(for: .libraryDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("first_unlock_probe")
 
-  static func isDataReadable(probe: URL = probeURL) -> Bool {
+  /// 只有真的读到或写成了才算可读。宁可少响一次，也不能让 Dart 去开还没解锁的本机数据。
+  /// 磁盘满等写不了的时候，屏幕没锁也说明解锁过（[isUnlockedNow]）。
+  static func isDataReadable(
+    probe: URL = probeURL,
+    isUnlockedNow: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+  ) -> Bool {
+    if (try? Data(contentsOf: probe)) != nil { return true }
+    // 不带覆盖：文件在却读不到时，不能因为换一个新文件写成了就当作可读
+    let options: Data.WritingOptions = [
+      .completeFileProtectionUntilFirstUserAuthentication, .withoutOverwriting,
+    ]
+    if (try? Data([1]).write(to: probe, options: options)) != nil { return true }
+    return isUnlockedNow()
+  }
+}
+
+/// 上次是不是已登录、能接来电。没有保护级别，首次解锁之前也看得到，里面不放任何内容。
+struct LoginMarker {
+  static let standardURL = FileManager.default
+    .urls(for: .libraryDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("call_alert_logged_in")
+  let url: URL
+
+  var isSet: Bool { FileManager.default.fileExists(atPath: url.path) }
+
+  func set(_ value: Bool) {
+    if value == isSet { return }
     do {
-      _ = try Data(contentsOf: probe)
-      return true
-    } catch CocoaError.fileReadNoSuchFile {
-      do {
-        try Data([1]).write(to: probe, options: .completeFileProtectionUntilFirstUserAuthentication)
-        return true
-      } catch {
-        return !isPermissionError(error)
+      if value {
+        try Data().write(to: url, options: .noFileProtection)
+      } else {
+        try FileManager.default.removeItem(at: url)
       }
     } catch {
-      return !isPermissionError(error)
+      NSLog("[CallKit] 更新登录标记失败: \(error.localizedDescription)")
     }
-  }
-
-  /// 磁盘满之类的错误不算没解锁，否则应用会一直等一个不会来的解锁事件。
-  private static func isPermissionError(_ error: Error) -> Bool {
-    let code = (error as? CocoaError)?.code
-    return code == .fileReadNoPermission || code == .fileWriteNoPermission
   }
 }
 
@@ -185,11 +212,25 @@ final class CallKitBridge: NSObject {
     let userId: Int64
     let uuid: UUID
     var phase: Phase
-    var expiresAt = Date.distantFuture
+    var expiresAt: Date
     /// 用户点的接听 Dart 已经回执（ackPending）
     var isAnswerAcked = false
     /// 系统接受了上报
     var isShown = false
+
+    init(callId: String, userId: Int64, uuid: UUID, phase: Phase, expiresAt: Date = .distantFuture) {
+      self.callId = callId
+      self.userId = userId
+      self.uuid = uuid
+      self.phase = phase
+      self.expiresAt = expiresAt
+    }
+
+    init(_ push: CallPush, uuid: UUID) {
+      self.init(
+        callId: push.callId, userId: push.fromUserId, uuid: uuid, phase: .ringing,
+        expiresAt: Date().addingTimeInterval(TimeInterval(push.ttl)))
+    }
 
     var incomingArguments: [String: Any] {
       [
@@ -202,7 +243,9 @@ final class CallKitBridge: NSObject {
   }
 
   private static let readyKey = "call_alert_ready"
+  private static let userIdKey = "call_alert_user_id"
   private static let friendNamesKey = "call_alert_friend_names"
+  private static let hideNamesKey = "call_alert_hide_names"
   private static let maxEndedCallIds = 8
   private static let maxDeclined = 4
   /// 响铃最多这么久，和推送里 ttl 的上限相同
@@ -211,7 +254,9 @@ final class CallKitBridge: NSObject {
   private let defaults: UserDefaults
   private let audio: CallAudio
   private let texts: CallTexts
-  private let answerWait: TimeInterval
+  private let answerWait: (CXAction) -> TimeInterval
+  private let loginMarker: LoginMarker
+  private let isAppActive: () -> Bool
   private let isDataReadable: () -> Bool
   private let notifyLockedCall: (CallTexts) -> Void
   private var reporter: CallReporter?
@@ -249,7 +294,9 @@ final class CallKitBridge: NSObject {
     defaults: UserDefaults = .standard,
     audio: CallAudio = CallKitAudio(),
     texts: CallTexts = .forLanguages(),
-    answerWait: TimeInterval = 10,
+    answerWait: @escaping (CXAction) -> TimeInterval = CallKitBridge.answerWait,
+    loginMarker: LoginMarker = LoginMarker(url: LoginMarker.standardURL),
+    isAppActive: @escaping () -> Bool = { UIApplication.shared.applicationState == .active },
     isDataReadable: @escaping () -> Bool = { FirstUnlock.isDataReadable() },
     notifyLockedCall: @escaping (CallTexts) -> Void = CallKitBridge.postLockedCallNotification
   ) {
@@ -257,6 +304,8 @@ final class CallKitBridge: NSObject {
     self.audio = audio
     self.texts = texts
     self.answerWait = answerWait
+    self.loginMarker = loginMarker
+    self.isAppActive = isAppActive
     self.isDataReadable = isDataReadable
     self.notifyLockedCall = notifyLockedCall
     super.init()
@@ -295,7 +344,10 @@ final class CallKitBridge: NSObject {
   /// 没设过算假。
   var isReady: Bool {
     get { defaults.bool(forKey: CallKitBridge.readyKey) }
-    set { defaults.set(newValue, forKey: CallKitBridge.readyKey) }
+    set {
+      defaults.set(newValue, forKey: CallKitBridge.readyKey)
+      loginMarker.set(newValue)
+    }
   }
 
   /// 键是用户号的十进制字符串。整份替换。
@@ -303,18 +355,41 @@ final class CallKitBridge: NSObject {
     defaults.set(names, forKey: CallKitBridge.friendNamesKey)
   }
 
+  /// 用户关了通知预览时，和推送一样不显示名字。来电时应用就在眼前的除外：
+  /// iOS 上应用内没有来电框，不显示就不知道是谁。
+  private func displayName(_ userId: Int64, isIncoming: Bool) -> String {
+    if defaults.bool(forKey: CallKitBridge.hideNamesKey), !(isIncoming && isAppActive()) {
+      return texts.unknownCaller
+    }
+    return callerName(userId)
+  }
+
   func callerName(_ userId: Int64) -> String {
     let names = defaults.dictionary(forKey: CallKitBridge.friendNamesKey)
     guard let raw = names?[String(userId)] as? String else { return texts.unknownCaller }
-    let printable = raw.components(separatedBy: .controlCharacters).joined()
+    let scalars = raw.unicodeScalars.filter { !CallKitBridge.isUnsafeInName($0) }
+    let printable = String(String.UnicodeScalarView(scalars))
+    // 按字符截断，不会拆开组合表情
     let name = printable.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64)
     return name.isEmpty ? texts.unknownCaller : String(name)
+  }
+
+  /// 控制字符和改变文字方向的字符。不能用 CharacterSet.controlCharacters：
+  /// 它包括组合表情用的零宽连字符，去掉后一个表情会散成几个。
+  private static func isUnsafeInName(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.value {
+    case 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: return true
+    default: return scalar.properties.generalCategory == .control
+    }
   }
 
   // MARK: - 来电
 
   /// 每条推送都上报一次，completion 在上报完成后调用一次。
-  func handlePush(_ payload: [AnyHashable: Any], completion: @escaping () -> Void) {
+  /// [mustReport] 为假时系统允许不上报（应用在前台、已有通话、推送迟到很久），只有 iOS 26.4 起才会有。
+  func handlePush(
+    _ payload: [AnyHashable: Any], mustReport: Bool = true, completion: @escaping () -> Void
+  ) {
     guard let reporter = reporter else {
       NSLog("[CallKit] 收到推送时还没有 CXProvider")
       completion()
@@ -325,16 +400,24 @@ final class CallKitBridge: NSObject {
       payload: payload,
       dataReadable: isDataReadable(),
       ready: isReady,
+      userId: defaults.string(forKey: CallKitBridge.userIdKey),
       activeCallId: active?.callId,
       appBusy: isAppBusy,
       endedCallIds: endedCallIds
     )
+    if !mustReport {
+      NSLog("[CallKit] 系统说不必上报这条推送")
+      // 告诉 Dart 去确认长连接。收到并验证过之后由它调 show 响铃，不会漏掉
+      if case .ring(let push, let uuid) = decision {
+        send("onIncoming", Call(push, uuid: uuid).incomingArguments)
+      }
+      completion()
+      return
+    }
     switch decision {
     case .ring(let push, let uuid):
       NSLog("[CallKit] 收到来电推送，开始响铃")
-      let call = Call(
-        callId: push.callId, userId: push.fromUserId, uuid: uuid, phase: .ringing,
-        expiresAt: Date().addingTimeInterval(TimeInterval(push.ttl)))
+      let call = Call(push, uuid: uuid)
       ring(call) { [weak self] shown in
         if shown { self?.send("onIncoming", call.incomingArguments) }
         completion()
@@ -342,7 +425,7 @@ final class CallKitBridge: NSObject {
     case .reportAgain:
       NSLog("[CallKit] 同一通来电的推送，不重复响铃")
       let userId = active?.userId ?? 0
-      let update = makeUpdate(userId: userId, name: callerName(userId))
+      let update = makeUpdate(userId: userId, name: displayName(userId, isIncoming: true))
       reporter.reportNewIncomingCall(with: active?.uuid ?? UUID(), update: update) { _ in
         completion()
       }
@@ -357,7 +440,8 @@ final class CallKitBridge: NSObject {
         }
         completion()
       }
-      if reason == .locked { notifyLockedCall(texts) }
+      // 没登录时来的多半是上一个账号的残留推送
+      if reason == .locked, loginMarker.isSet { notifyLockedCall(texts) }
     }
   }
 
@@ -399,7 +483,8 @@ final class CallKitBridge: NSObject {
     schedule(after: call.expiresAt.timeIntervalSinceNow) { [weak self] in
       self?.finish(call, reason: .unanswered)
     }
-    let update = makeUpdate(userId: call.userId, name: callerName(call.userId))
+    let update = makeUpdate(
+      userId: call.userId, name: displayName(call.userId, isIncoming: true))
     reporter.reportNewIncomingCall(with: call.uuid, update: update) { [weak self] error in
       if let error = error {
         // 勿扰、专注模式等：系统不显示，本机不响，也不替用户拒接
@@ -422,12 +507,15 @@ final class CallKitBridge: NSObject {
   // MARK: - 拨出和接通
 
   /// 走不了系统通话的（旧格式的通话号、地区停用、系统拒绝）由 WebRTC 自己管理音频，照常通话。
-  private func startOutgoing(callId: String, userId: Int64) {
-    guard active?.callId != callId else { return }
+  /// 系统答复之后才回答有没有交给系统，为假时 Dart 自己管音频。
+  private func startOutgoing(
+    callId: String, userId: Int64, completion: @escaping (Bool) -> Void
+  ) {
+    guard active?.callId != callId else { return completion(true) }
     if let current = active { finish(current, reason: .failed) }
     guard let request = requestTransaction, let uuid = CallPush.uuid(callId), userId > 0 else {
       audio.useAutomaticMode()
-      return
+      return completion(false)
     }
     active = Call(callId: callId, userId: userId, uuid: uuid, phase: .starting)
     audio.beginSystemCall()
@@ -435,25 +523,28 @@ final class CallKitBridge: NSObject {
     let action = CXStartCallAction(call: uuid, handle: handle)
     action.isVideo = false
     request(CXTransaction(action: action)) { [weak self] error in
-      guard let error = error else { return }
-      NSLog("[CallKit] 系统不接受拨出: \(error.localizedDescription)")
-      self?.leaveSystemCall(uuid)
+      if let error = error {
+        NSLog("[CallKit] 系统不接受拨出: \(error.localizedDescription)")
+        self?.leaveSystemCall(uuid)
+      }
+      completion(error == nil)
     }
   }
 
   /// 电话照常打，只是不再经过系统。
   private func leaveSystemCall(_ uuid: UUID) {
-    guard clear(uuid) != nil else { return }
+    guard active?.uuid == uuid else { return }
     audio.useAutomaticMode()
+    clear(uuid)
   }
 
   private func connected(callId: String) {
     guard var call = active, call.callId == callId, call.phase != .ringing else {
+      audio.useAutomaticMode()
       // 这通电话没有经过系统界面接听。别的来电可以继续响
       if let current = active, current.callId == callId || current.phase != .ringing {
         finish(current, reason: .answeredElsewhere)
       }
-      audio.useAutomaticMode()
       return
     }
     let phase = call.phase
@@ -554,6 +645,19 @@ final class CallKitBridge: NSObject {
     return call
   }
 
+  /// 接听没等到结果。一律告诉 Dart：它可能只是还没来得及回执，不说的话系统界面没了却又接通。
+  private func failAnswer(_ call: Call) {
+    finish(call, reason: .failed)
+    sendDecline(call)
+  }
+
+  /// 比系统的时限早一点自己结束，来得及回复这个动作。
+  static func answerWait(_ action: CXAction) -> TimeInterval {
+    let left = action.timeoutDate.timeIntervalSinceNow - 1
+    // 没给出合理的时限时按 10 秒
+    return left > 0 && left < maxRing ? left : 10
+  }
+
   private func rememberEnded(_ callId: String) {
     endedCallIds.removeAll { $0 == callId }
     endedCallIds.append(callId)
@@ -620,10 +724,17 @@ final class CallKitBridge: NSObject {
     case "capabilities":
       result(["system": reporter != nil, "reason": reporter != nil ? nil : "region"] as [String: Any?])
     case "setReady":
-      isReady = call.arguments as? Bool ?? false
+      // 旧的形式只有一个布尔
+      isReady = arguments?["ready"] as? Bool ?? call.arguments as? Bool ?? false
+      defaults.set(arguments?["userId"] as? String, forKey: CallKitBridge.userIdKey)
       result(nil)
     case "setFriendNames":
       setFriendNames(call.arguments as? [String: String] ?? [:])
+      result(nil)
+    case "setNamePreview":
+      if let preview = call.arguments as? Bool {
+        defaults.set(!preview, forKey: CallKitBridge.hideNamesKey)
+      }
       result(nil)
     case "show":
       show(
@@ -634,8 +745,9 @@ final class CallKitBridge: NSObject {
       end(callId: callId, reason: arguments?["reason"] as? String)
       result(nil)
     case "startOutgoing":
-      startOutgoing(callId: callId, userId: CallPush.integer(arguments?["toUserId"]) ?? 0)
-      result(nil)
+      startOutgoing(callId: callId, userId: CallPush.integer(arguments?["toUserId"]) ?? 0) {
+        result($0)
+      }
     case "connected":
       connected(callId: call.arguments as? String ?? "")
       result(nil)
@@ -742,6 +854,19 @@ extension CallKitBridge: PKPushRegistryDelegate {
     // 只注册了 voIP，不按类型过滤，免得漏报
     handlePush(payload.dictionaryPayload, completion: completion)
   }
+
+  /// iOS 26.4 起文档要求优先用这个，没有写两个都实现时会不会都调用。
+  /// 都调用也没关系：第二次会当作同一通的重复推送。
+  @available(iOS 26.4, *)
+  func pushRegistry(
+    _ registry: PKPushRegistry,
+    didReceiveIncomingVoIPPushWith payload: PKPushPayload,
+    metadata: PKVoIPPushMetadata,
+    withCompletionHandler completion: @escaping () -> Void
+  ) {
+    handlePush(
+      payload.dictionaryPayload, mustReport: metadata.mustReport, completion: completion)
+  }
 }
 
 extension CallKitBridge: CXProviderDelegate {
@@ -749,8 +874,10 @@ extension CallKitBridge: CXProviderDelegate {
     // 重置之后之前的动作都作废，不用再回复
     answerAction = nil
     muteActions = []
-    guard let uuid = active?.uuid, let call = clear(uuid), call.phase != .ringing else { return }
-    sendDecline(call)
+    let call = active.flatMap { clear($0.uuid) }
+    // 重置之后系统不一定再通知停用
+    stopAudio(AVAudioSession.sharedInstance())
+    if let call = call, call.phase != .ringing { sendDecline(call) }
   }
 
   /// 挂起到 Dart 校验通过并接通（connected）为止，在那之前不碰麦克风。
@@ -763,11 +890,11 @@ extension CallKitBridge: CXProviderDelegate {
     active?.phase = .answering
     audio.beginSystemCall()
     // 取代响铃到期的计时。Dart 回执之后由它计时，这里只管它一直没有起来的情况
-    schedule(after: answerWait) { [weak self] in
+    schedule(after: answerWait(action)) { [weak self] in
       guard let call = self?.active, call.uuid == action.callUUID, !call.isAnswerAcked else {
         return
       }
-      self?.finish(call, reason: .failed)
+      self?.failAnswer(call)
     }
     send("onAnswer", call.actionArguments)
   }
@@ -787,7 +914,9 @@ extension CallKitBridge: CXProviderDelegate {
     audio.configure()
     action.fulfill()
     reporter?.reportCall(
-      with: call.uuid, updated: makeUpdate(userId: call.userId, name: callerName(call.userId)))
+      with: call.uuid,
+      updated: makeUpdate(
+        userId: call.userId, name: displayName(call.userId, isIncoming: false)))
     reporter?.reportOutgoingCall(with: call.uuid, startedConnectingAt: nil)
     if call.phase == .connected {
       reporter?.reportOutgoingCall(with: call.uuid, connectedAt: nil)
@@ -817,8 +946,7 @@ extension CallKitBridge: CXProviderDelegate {
   func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
     if let answer = answerAction, answer === action, let call = active {
       answerAction = nil
-      finish(call, reason: .failed)
-      if call.isAnswerAcked { sendDecline(call) }
+      failAnswer(call)
     } else if let mute = muteActions.firstIndex(where: { $0 === action }) {
       muteActions.remove(at: mute)
     } else if let start = action as? CXStartCallAction {
@@ -845,10 +973,14 @@ extension CallKitBridge: CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    stopAudio(audioSession)
+  }
+
+  private func stopAudio(_ session: AVAudioSession) {
     earlyActivation = nil
     guard isAudioActive else { return }
     isAudioActive = false
-    audio.didDeactivate(audioSession)
+    audio.didDeactivate(session)
     channel?.invokeMethod("onAudioActive", arguments: false)
   }
 }

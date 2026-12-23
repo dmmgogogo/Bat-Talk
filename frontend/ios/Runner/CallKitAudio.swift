@@ -4,6 +4,7 @@ import WebRTC
 /// 系统通话期间的音频会话：由 CallKit 激活和停用，WebRTC 等它激活后才开始收发声音。
 protocol CallAudio: AnyObject {
   /// 不走系统通话的电话：WebRTC 自己管理音频会话，和没有 CallKit 时一样。
+  /// 系统通话中途退出来也用它，要在结束系统通话之前调用。
   func useAutomaticMode()
   /// 系统通话开始，激活之前 WebRTC 不碰麦克风和扬声器。
   func beginSystemCall()
@@ -21,8 +22,14 @@ final class CallKitAudio: CallAudio {
     let category: String
     let mode: String
     let options: AVAudioSession.CategoryOptions
-    let webRTCOptions: AVAudioSession.CategoryOptions
+    let webRTC: (category: String, mode: String, options: AVAudioSession.CategoryOptions)
   }
+
+  private static let category = AVAudioSession.Category.playAndRecord.rawValue
+  private static let mode = AVAudioSession.Mode.voiceChat.rawValue
+  private static let options: AVAudioSession.CategoryOptions = [
+    .allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay,
+  ]
 
   private let rtc = RTCAudioSession.sharedInstance()
   /// 通话开始前的设置，还回去之后为 nil
@@ -32,7 +39,11 @@ final class CallKitAudio: CallAudio {
 
   func useAutomaticMode() {
     isInCall = false
-    if !isActivated { restore() }
+    if saved != nil {
+      // 电话还在打：保持通话用的设置，不还原
+      configure()
+      saved = nil
+    }
     rtc.useManualAudio = false
   }
 
@@ -40,19 +51,23 @@ final class CallKitAudio: CallAudio {
     isInCall = true
     rtc.isAudioEnabled = false
     rtc.useManualAudio = true
+    let webRTC = RTCAudioSessionConfiguration.webRTC()
     if saved == nil {
       saved = Saved(
         category: rtc.category, mode: rtc.mode, options: rtc.categoryOptions,
-        webRTCOptions: RTCAudioSessionConfiguration.webRTC().categoryOptions)
+        webRTC: (webRTC.category, webRTC.mode, webRTC.categoryOptions))
     }
+    // 这份全局配置第一次用到时照抄当时的会话，多半是播放类别。flutter_webrtc 只在会话
+    // 不是通话类别时才改它，而这里会先把会话设好，不自己写的话开不了扬声器，也可能没有麦克风
+    webRTC.category = CallKitAudio.category
+    webRTC.mode = CallKitAudio.mode
+    webRTC.categoryOptions = CallKitAudio.options
   }
 
   func configure() {
     // 已经是通话用的类别就不动，免得冲掉 Dart 选好的扬声器
-    let category = AVAudioSession.Category.playAndRecord.rawValue
-    let mode = AVAudioSession.Mode.voiceChat.rawValue
-    guard rtc.category != category || rtc.mode != mode else { return }
-    setCategory(category, mode: mode, options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay])
+    guard rtc.category != CallKitAudio.category || rtc.mode != CallKitAudio.mode else { return }
+    setCategory(CallKitAudio.category, mode: CallKitAudio.mode, options: CallKitAudio.options)
   }
 
   func didActivate(_ session: AVAudioSession) {
@@ -78,14 +93,13 @@ final class CallKitAudio: CallAudio {
     if !isActivated { restore() }
   }
 
-  /// 类别已经被别的功能改掉时不动它。
+  /// WebRTC 的配置整份还原。会话的类别已经被别的功能改掉时不动它。
   private func restore() {
     guard let saved = saved else { return }
     self.saved = nil
-    RTCAudioSessionConfiguration.webRTC().categoryOptions = saved.webRTCOptions
-    guard rtc.category == AVAudioSession.Category.playAndRecord.rawValue,
-          rtc.mode == AVAudioSession.Mode.voiceChat.rawValue
-    else { return }
+    let webRTC = RTCAudioSessionConfiguration.webRTC()
+    (webRTC.category, webRTC.mode, webRTC.categoryOptions) = saved.webRTC
+    guard rtc.category == CallKitAudio.category, rtc.mode == CallKitAudio.mode else { return }
     setCategory(saved.category, mode: saved.mode, options: saved.options)
   }
 
