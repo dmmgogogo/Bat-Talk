@@ -65,6 +65,7 @@ import 'widgets/voice_message_bubble.dart';
 import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import '../../../providers/contact_avatar_seed.dart';
@@ -1976,7 +1977,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 加密状态和验证状态，点击进安全码页。公钥有未确认的变更时换成阻断横幅。
   Widget _buildSecurityBar(ThemeData theme, AppText text) {
-    final colors = theme.colorScheme;
+    final colors = theme.colorScheme, glass = TgChatColors.forTheme(theme);
     final state = ref.watch(contactKeyStateProvider(widget.contactId));
     if (state.blocked) {
       final desktop = DesktopLayout.enabled;
@@ -2030,13 +2031,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           text: text
               .t('sonar_chat_e2ee')
               .replaceAll('{name}', widget.contactName),
+          color: glass.glassAccent,
           divider: false,
           padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
           trailing: Text(
             contactKeyStatusText(state.status, text),
             style: TextStyle(
               fontSize: 11.5,
-              color: verified ? colors.primary : colors.onSurfaceVariant,
+              color: verified ? glass.glassAccent : glass.glassSecondary,
             ),
           ),
         ),
@@ -2094,7 +2096,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     final presence = formatLastSeen(lastSeenAt, text, online: isOnline);
     if (DesktopLayout.enabled) {
-      final colors = theme.colorScheme;
+      final glass = TgChatColors.forTheme(theme);
       final keyState = ref.watch(contactKeyStateProvider(widget.contactId));
       return ChatDesktopHeader(
         backButton:
@@ -2102,7 +2104,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         avatar: avatar,
         title: widget.contactName,
         subtitle: presence,
-        subtitleColor: online ? colors.primary : null,
+        subtitleColor: online ? glass.glassAccent : null,
         detail: keyState.blocked
             ? null
             : text
@@ -2110,9 +2112,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 .replaceAll('{name}', widget.contactName),
         status: contactKeyStatusText(keyState.status, text),
         statusColor: keyState.blocked
-            ? colors.error
+            ? glass.glassError
             : keyState.status == ContactKeyStatus.verified
-                ? colors.primary
+                ? glass.glassAccent
                 : theme.brightness == Brightness.dark
                     ? const Color(0xFFFFB74D)
                     : const Color(0xFF9A5B00),
@@ -2142,7 +2144,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       target: DetailTarget.chat(widget.contactId),
       title: widget.contactName,
       subtitle: presence,
-      subtitleColor: online ? theme.colorScheme.primary : null,
+      subtitleColor:
+          online ? TgChatColors.forTheme(theme).glassAccent : null,
       avatar: avatar,
       onInfo: _openContactInfo,
     );
@@ -2172,8 +2175,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final theme = Theme.of(context);
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
-    final chatBackground =
-        theme.extension<ChatBubbleMeta>()?.chatBackgroundColor;
+    // 电脑上透出整窗的背景
+    final chatBackground = ChatWallpaper.isWindowWide(context)
+        ? Colors.transparent
+        : theme.extension<ChatBubbleMeta>()?.chatBackgroundColor;
 
     // 如果没有传入 conversationId，允许直接发送消息（会自动创建会话）
     if (widget.conversationId == null) {
@@ -2304,13 +2309,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 },
               );
             },
-            loading: () => const Center(child: CircularProgressIndicator()),
+            loading: () => Center(
+                child: CircularProgressIndicator(
+                    color: theme.colorScheme.onSurface)),
             error: (error, stack) => Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.error_outline,
-                      size: 64, color: theme.colorScheme.error),
+                      size: 64, color: theme.colorScheme.onSurface),
                   const SizedBox(height: 16),
                   Text('${text.t('load_failed')}: ${errorText(error)}'),
                   const SizedBox(height: 16),
@@ -2347,7 +2354,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       child: ChatDropRegion(
         recipient: widget.contactName,
         onFiles: sendLocalFiles,
-        child: AppSkin.background(
+        child: ChatWallpaper(
           child: Column(
             children: [
               Expanded(
@@ -2508,12 +2515,9 @@ class _MessageBubbleState extends State<_MessageBubble>
       AttachmentPayload.parse(widget.message.decryptedContent);
 
   /// 气泡下方的标注。
-  Widget _buildNote(String key, Color color) => Padding(
-        padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
-        child: Text(
-          widget.text.t(key),
-          style: TextStyle(fontSize: 11, color: color),
-        ),
+  Widget _buildNote(String key, {bool warning = false}) => Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: ChatServicePill.note(widget.text.t(key), warning: warning),
       );
 
   bool get _isUnencryptedAttachment =>
@@ -2573,11 +2577,9 @@ class _MessageBubbleState extends State<_MessageBubble>
                       ),
                       if (widget.message.unconfirmedKey &&
                           widget.message.decryptedContent != null)
-                        _buildNote('msg_unconfirmed_label',
-                            Theme.of(context).colorScheme.error),
+                        _buildNote('msg_unconfirmed_label', warning: true),
                       if (_isUnencryptedAttachment)
-                        _buildNote('attachment_unencrypted',
-                            Theme.of(context).colorScheme.onSurfaceVariant),
+                        _buildNote('attachment_unencrypted'),
                     ],
                   ),
                 ),

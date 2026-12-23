@@ -18,18 +18,32 @@ import 'call_security_view.dart';
 import 'call_video_view.dart';
 import 'start_call.dart';
 
+/// 正在响的一通来电，和它自己的弹窗。
+class _Ring {
+  final String? callId;
+
+  /// 导航还没有挂载时没有弹窗。
+  Route<void>? dialog;
+  _Ring(this.callId);
+}
+
 /// 来电弹窗管理器
 class IncomingCallManager {
   static final IncomingCallManager _instance = IncomingCallManager._internal();
   factory IncomingCallManager() => _instance;
   IncomingCallManager._internal();
 
-  final CallService _callService = CallService();
+  CallService _callService = CallService();
+  @visibleForTesting
+  set callService(CallService service) => _callService = service;
   final RingtoneService _ringtoneService = RingtoneService();
   final Logger _logger = createLogger();
   StreamSubscription<CallStateEvent>? _sub;
   StreamSubscription<RefusedCall>? _noticeSub;
-  bool _isShowing = false;
+
+  /// 正在响、等用户决定的那一通。离开来电状态时马上清掉，不等弹窗关闭：
+  /// 切到后台时没有下一帧，弹窗关不了，等它的话下一通就既不响也不弹。
+  _Ring? _ring;
 
   /// 点了接听、通话页还没推入。
   bool _openingCallScreen = false;
@@ -98,118 +112,149 @@ class IncomingCallManager {
   }
 
   void _onCallState(CallStateEvent event) {
-    // 来电 → 立即弹窗（不用 addPostFrameCallback，避免延迟丢失来电）
-    if (event.state == CallState.incoming && !_isShowing) {
-      _showIncomingCallDialog(event.remoteUserId ?? 0, event.callId);
+    if (event.state == CallState.incoming) {
+      if (_ring == null) _startRinging(event.remoteUserId ?? 0, event.callId);
+      return;
     }
+    final ring = _ring;
+    _stopRinging();
+    if (ring != null) afterNextFrame(() => _closeDialog(ring));
     // 通话页已经推入时由它提示
     if (event.state == CallState.ended &&
         event.notice == CallNotice.answeredElsewhere &&
-        (_isShowing || _openingCallScreen)) {
+        (ring != null || _openingCallScreen)) {
       _showSnackBar(callNoticeText(CallNotice.answeredElsewhere,
           AppText(AppLanguageNotifier.currentLanguage())));
     }
   }
 
-  /// 按钮只对 [callId] 这一通有效：它结束后马上又有别的来电时，不能接错。
-  void _showIncomingCallDialog(int callerUserId, String? callId) {
+  void _startRinging(int callerUserId, String? callId) {
+    final ring = _ring = _Ring(callId);
+    _ringtoneService.playRingtone();
+    // 立即弹窗（不用 addPostFrameCallback，避免延迟丢失来电）
+    _showIncomingCallDialog(ring, callerUserId);
+  }
+
+  void _stopRinging() {
+    _ring = null;
+    _ringtoneService.stopRingtone();
+  }
+
+  /// 只关这一通自己的弹窗：上面可能已经是下一通的了。
+  void _closeDialog(_Ring ring) {
+    final route = ring.dialog;
+    if (route == null || !route.isActive) return;
+    route.isCurrent
+        ? route.navigator!.pop()
+        : route.navigator!.removeRoute(route);
+  }
+
+  /// 按钮只对 [ring] 这一通有效：它结束后马上又有别的来电时，不能接错。
+  void _showIncomingCallDialog(_Ring ring, int callerUserId) {
     final context = navigatorKey?.currentContext;
     if (context == null) return;
 
-    _isShowing = true;
-    final callerName = getFriendName(callerUserId);
-    // 类型在响铃时已经定下，之后不变
-    final video =
-        _callService.videoState.value.intent == CallMedia.video;
-    final text = AppText(AppLanguageNotifier.currentLanguage());
-
-    _ringtoneService.playRingtone();
-
-    showDialog(
+    // 类型和信令格式在响铃时已经定下，之后不变
+    final video = _callService.videoState.value.intent == CallMedia.video;
+    final route = ring.dialog = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => _IncomingCallDialog(
+      traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+      builder: (_) => _IncomingCallDialog(
         callerId: callerUserId,
-        callerName: callerName,
+        callerName: getFriendName(callerUserId),
         callerAvatar: getFriendAvatar(callerUserId),
         video: video,
-        text: text,
-        onAccept: () {
-          if (!_isShowing) return;
-          // 1. 停铃声
-          _ringtoneService.stopRingtone();
-          _isShowing = false;
-          _openingCallScreen = true;
-
-          // 等一帧，确保 pop 不会在导航锁期间执行
-          afterNextFrame(() {
-            // 先关弹窗
-            if (navigatorKey?.currentState?.canPop() == true) {
-              navigatorKey!.currentState!.pop();
-            }
-
-            // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
-            afterNextFrame(() {
-              _openingCallScreen = false;
-              // 这两帧里来电已经结束（其他设备接听、对方挂断）：
-              // 通话页收不到结束事件，推出来就关不掉
-              if (_callService.state != CallState.incoming ||
-                  (callId != null && callId != _callService.callId)) {
-                return;
-              }
-              final nav = navigatorKey?.currentState;
-              if (nav == null) {
-                _callService.answerIncoming(callId);
-                return;
-              }
-              unawaited(presentCall(
-                nav,
-                CallTarget(
-                  contactId: callerUserId,
-                  contactName: getFriendName(callerUserId),
-                  contactAvatar: getFriendAvatar(callerUserId),
-                  isOutgoing: false,
-                  video: video,
-                ),
-                onReady: () => _callService.answerIncoming(callId),
-              ));
-            });
-          });
-        },
-        onReject: () {
-          if (!_isShowing) return;
-          _ringtoneService.stopRingtone();
-          _isShowing = false;
-
-          afterNextFrame(() {
-            if (navigatorKey?.currentState?.canPop() == true) {
-              navigatorKey!.currentState!.pop();
-            }
-          });
-          _callService.rejectIncoming(callId);
-        },
+        security: _callService.security.value.phase,
+        text: AppText(AppLanguageNotifier.currentLanguage()),
+        onAccept: () => _accept(ring, callerUserId, video: video),
+        onAcceptVideo: () =>
+            _accept(ring, callerUserId, video: video, openCamera: true),
+        onReject: () => _reject(ring),
       ),
-    ).then((_) {
-      _isShowing = false;
-      _ringtoneService.stopRingtone();
+    );
+    navigatorKey!.currentState!.push(route).then((_) {
+      // 弹窗被别的途径关掉（安卓返回键）；这时可能已经在响下一通
+      if (_ring == ring) _stopRinging();
     });
+  }
+
+  /// 接听 [ring] 这一通。[video] 是来电的类型。
+  ///
+  /// 默认不开摄像头，别的接听入口都用默认值。[openCamera] 只给来电框上的
+  /// 「视频接听」用：必须是用户在这台设备上的那次点击，接通后才会打开摄像头。
+  void _accept(_Ring ring, int callerUserId,
+      {required bool video, bool openCamera = false}) {
+    if (_ring != ring) return;
+    _stopRinging();
+    // 点的时候就登记：之后切到后台、来电结束都会作废
+    if (openCamera) _callService.openCameraOnConnect(ring.callId);
+    _openingCallScreen = true;
+
+    // 等一帧，确保关弹窗不会在导航锁期间执行
+    afterNextFrame(() {
+      _closeDialog(ring);
+
+      // 再 push 通话界面（下一帧，避免同帧 pop+push 冲突）
+      afterNextFrame(() {
+        _openingCallScreen = false;
+        // 这两帧里来电已经结束（其他设备接听、对方挂断）：
+        // 通话页收不到结束事件，推出来就关不掉
+        final callId = ring.callId;
+        if (_callService.state != CallState.incoming ||
+            (callId != null && callId != _callService.callId)) {
+          return;
+        }
+        final nav = navigatorKey?.currentState;
+        if (nav == null) {
+          _callService.answerIncoming(callId);
+          return;
+        }
+        unawaited(presentCall(
+          nav,
+          CallTarget(
+            contactId: callerUserId,
+            contactName: getFriendName(callerUserId),
+            contactAvatar: getFriendAvatar(callerUserId),
+            isOutgoing: false,
+            video: video,
+          ),
+          onReady: () => _callService.answerIncoming(callId),
+        ));
+      });
+    });
+  }
+
+  void _reject(_Ring ring) {
+    if (_ring != ring) return;
+    _stopRinging();
+    afterNextFrame(() => _closeDialog(ring));
+    _callService.rejectIncoming(ring.callId);
   }
 
   void dispose() {
     _sub?.cancel();
     _noticeSub?.cancel();
-    _ringtoneService.stopRingtone();
+    _stopRinging();
   }
 }
 
 /// 来电弹窗 Widget
-class _IncomingCallDialog extends StatefulWidget {
+class _IncomingCallDialog extends StatelessWidget {
   final int callerId;
   final String callerName;
   final String? callerAvatar;
   final bool video;
+
+  /// 明文来电要照实标出来。
+  final CallSecurityPhase security;
   final AppText text;
+
+  /// 接听，摄像头保持关闭。
   final VoidCallback onAccept;
+
+  /// 接听并打开摄像头，视频来电才有这个按钮。
+  final VoidCallback onAcceptVideo;
   final VoidCallback onReject;
 
   const _IncomingCallDialog({
@@ -217,57 +262,17 @@ class _IncomingCallDialog extends StatefulWidget {
     required this.callerName,
     this.callerAvatar,
     required this.video,
+    required this.security,
     required this.text,
     required this.onAccept,
+    required this.onAcceptVideo,
     required this.onReject,
   });
-
-  @override
-  State<_IncomingCallDialog> createState() => _IncomingCallDialogState();
-}
-
-class _IncomingCallDialogState extends State<_IncomingCallDialog> {
-  StreamSubscription<CallStateEvent>? _stateSub;
-  bool _dismissed = false;
-
-  /// 格式在响铃时已经定下，之后不变。明文来电要照实标出来。
-  final CallSecurityPhase _security = CallService().security.value.phase;
-
-  @override
-  void initState() {
-    super.initState();
-    // 监听通话状态变化，自动关闭弹窗（如对方取消呼叫）
-    _stateSub = CallService().stateStream.listen((event) {
-      if (event.state != CallState.incoming && mounted && !_dismissed) {
-        _dismissed = true;
-        // 等一帧，确保不在构建期间 pop
-        afterNextFrame(() {
-          if (mounted) {
-            final nav = Navigator.of(context, rootNavigator: true);
-            if (nav.canPop()) nav.pop();
-          }
-        });
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _stateSub?.cancel();
-    super.dispose();
-  }
-
-  void _choose(VoidCallback action) {
-    if (_dismissed) return;
-    _dismissed = true;
-    action();
-  }
 
   /// 和接听后的通话界面同一套颜色、头像和按钮，手机和电脑共用。
   @override
   Widget build(BuildContext context) {
-    final text = widget.text;
-    final name = widget.callerName;
+    final name = callerName;
     final desktop = DesktopLayout.enabled;
     final avatar = desktop ? 104.0 : 124.0;
 
@@ -301,12 +306,12 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog> {
                       size: avatar,
                       pulsing: true,
                       child: SkinAvatar(
-                        seed: contactAvatarSeedOf(context, widget.callerId),
+                        seed: contactAvatarSeedOf(context, callerId),
                         label: name.isEmpty
                             ? '?'
                             : name.characters.first.toUpperCase(),
                         size: avatar,
-                        avatarUrl: widget.callerAvatar,
+                        avatarUrl: callerAvatar,
                       ),
                     ),
                     SizedBox(height: desktop ? 40 : 48),
@@ -324,14 +329,14 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      text.t(widget.video
+                      text.t(video
                           ? 'call_incoming_video'
                           : 'call_incoming_voice'),
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                     ),
                     const SizedBox(height: 8),
                     CallSecurityBadge(
-                      phase: _security,
+                      phase: security,
                       text: text,
                       style: const TextStyle(fontSize: 12),
                       readyKey: 'call_e2e_encrypted',
@@ -346,16 +351,22 @@ class _IncomingCallDialogState extends State<_IncomingCallDialog> {
                           icon: Icons.call_end_rounded,
                           label: text.t('call_reject'),
                           color: callRejectColor,
-                          onTap: () => _choose(widget.onReject),
+                          onTap: onReject,
                         ),
                         CallRoundButton(
-                          icon: widget.video
-                              ? Icons.videocam_rounded
-                              : Icons.call_rounded,
-                          label: text.t('call_answer'),
+                          icon: Icons.call_rounded,
+                          label: text
+                              .t(video ? 'call_answer_voice' : 'call_answer'),
                           color: callAcceptColor,
-                          onTap: () => _choose(widget.onAccept),
+                          onTap: onAccept,
                         ),
+                        if (video)
+                          CallRoundButton(
+                            icon: Icons.videocam_rounded,
+                            label: text.t('call_answer_video'),
+                            color: callAcceptColor,
+                            onTap: onAcceptVideo,
+                          ),
                       ],
                     ),
                   ],

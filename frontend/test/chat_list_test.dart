@@ -17,6 +17,8 @@ import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/theme/tg_metrics.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
@@ -120,8 +122,8 @@ void main() {
   });
 
   Future<ProviderContainer> show(WidgetTester tester,
-      {ThemeData? theme, double width = 390}) async {
-    tester.view.physicalSize = Size(width, 900);
+      {ThemeData? theme, double width = 390, double height = 900}) async {
+    tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -307,6 +309,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(rebuilt, [_alice, _alice]);
     expect(orders, 1);
+
+    // 界面上也只重建这一行
+    final built = <Object>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      final widget = element.widget;
+      if (widget is ConversationsTab) built.add('整页');
+      if (widget is ChatListRow) built.add(widget.target);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    container.read(conversationsProvider.notifier).onNewMessage(
+        fromUserId: 7, lastMessage: '出来吃饭', timestamp: _sec(62));
+    await tester.pumpAndSettle();
+    debugOnRebuildDirtyWidget = null;
+    expect(find.text('出来吃饭'), findsOneWidget);
+    expect(built, [_alice]);
+    await close(tester);
+  });
+
+  testWidgets('换筛选后位置没动，顶栏也按新的置顶区重新算底色', (tester) async {
+    await tester.runAsync(() => local.putAll({
+          'pinned_groups_1': [7],
+          'dev_u1_pinned_conversations': [7],
+        }));
+    await show(tester, height: 250);
+    Color header() => ((tester
+                .widget<Container>(find
+                    .ancestor(
+                        of: find.byType(TgSegments),
+                        matching: find.byWidgetPredicate((w) =>
+                            w is Container && w.foregroundDecoration != null))
+                    .first)
+                .decoration! as BoxDecoration)
+            .color!)
+        .withValues(alpha: 1);
+    final context = tester.element(find.byType(ConversationsTab));
+    final grey = TgColors.of(context).pinned;
+    final position = tester
+        .state<ScrollableState>(find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable)).first)
+        .position;
+    position.jumpTo(180);
+    await tester.pumpAndSettle();
+    expect(header(), grey, reason: '两个置顶的，还没滚过去');
+    await tester.tap(find.text('群聊'));
+    await tester.pumpAndSettle();
+    expect(position.pixels, 180);
+    expect(header(), isNot(grey), reason: '群聊里只有一个置顶的，已经滚过去了');
     await close(tester);
   });
 

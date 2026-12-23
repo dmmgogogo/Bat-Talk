@@ -215,18 +215,24 @@ void main() {
           }
         }
 
-        void dividers() {
-          final all = tester.widgetList<Divider>(find.byType(Divider).hitTestable());
-          expect(all, isNotEmpty);
-          for (final d in all) {
-            // 置顶区和归档行的最后一条从左画到右
+        /// [full] 是允许分隔线从左画到右的行，按名字认。
+        void dividers([Set<String> full = const {}]) {
+          final all = find.byType(Divider).hitTestable();
+          expect(all, findsWidgets);
+          final seen = <String>{};
+          for (final e in all.evaluate()) {
+            final d = e.widget as Divider;
             if (d.indent == 0) {
               expect(d.endIndent, 0);
+              final row = e.findAncestorWidgetOfExactType<ChatRowFrame>();
+              expect(row, isNotNull, reason: '只有聊天列表的行可以');
+              seen.add(row!.name);
               continue;
             }
             expect(d.endIndent, desktop ? 0 : side);
             expect(d.indent, greaterThan(side));
           }
+          expect(seen, full);
         }
 
         // 名字左边第一个是头像；时间按字号认
@@ -269,7 +275,12 @@ void main() {
         same(avatarsIn(find.byType(ChatListRow)), left: start);
         same(find.descendant(of: find.byType(ChatListRow), matching: times),
             to: right);
-        dividers();
+        // 归档行，和置顶区的最后一行
+        final lastPinned = tester
+            .widgetList<ChatRowFrame>(find.byType(ChatRowFrame))
+            .lastWhere((r) => r.pinned)
+            .name;
+        dividers({'已归档的聊天', lastPinned});
 
         await tester.tap(find.text('已归档的聊天'));
         await settleLists(tester);

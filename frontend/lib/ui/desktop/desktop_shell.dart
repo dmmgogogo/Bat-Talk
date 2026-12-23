@@ -12,8 +12,9 @@ import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../screens/call/call_video_view.dart' show CallCompactBar;
 import '../screens/home/chat_list_row.dart';
-import '../theme/app_skin.dart';
 import '../theme/tg_mac_metrics.dart';
+import '../screens/chat/widgets/chat_date_separator.dart' show ChatServicePill;
+import '../widgets/chat_wallpaper.dart';
 import '../widgets/settings/settings_list.dart' show SettingsColors;
 import 'desktop_call_overlay.dart';
 import 'desktop_nav.dart';
@@ -32,8 +33,8 @@ class DesktopShell extends ConsumerStatefulWidget {
     required this.onSelectTab,
   });
 
-  /// 左窄栏的内容，参数是「切到聊天标签」。窗口够宽时才建。
-  final Widget Function(VoidCallback showChats) rail;
+  /// 左窄栏的内容，窗口够宽时才建。参数是「切到聊天标签」、后面是不是聊天背景。
+  final Widget Function(VoidCallback showChats, bool onWallpaper) rail;
 
   /// 中栏内容：现有的首页（四个标签和底栏）。
   final Widget master;
@@ -83,7 +84,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       SingleActivator(key, meta: true, includeRepeats: false): () =>
           _selectTab(DesktopTab.values[i]),
     const SingleActivator(LogicalKeyboardKey.comma,
-        meta: true, includeRepeats: false): () => _selectTab(DesktopTab.settings),
+        meta: true,
+        includeRepeats: false): () => _selectTab(DesktopTab.settings),
     const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true, alt: true):
         () => _openAdjacent(1),
     const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true, alt: true):
@@ -232,8 +234,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   /// 右栏至少留 [_minDetail]。只影响显示，不改用户拖出来的宽度。
-  double _fitLeft(double width, double total) => width.clamp(
-      _minLeft, math.min(_maxLeft, total - _minDetail));
+  double _fitLeft(double width, double total) =>
+      width.clamp(_minLeft, math.min(_maxLeft, total - _minDetail));
 
   @override
   Widget build(BuildContext context) {
@@ -259,126 +261,134 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         const inset = TgMac.titleInset;
         final barTop = wide ? 0.0 : inset;
         final masterTop = wide || bar == 0 ? gap : barTop + bar;
-        final masterInset =
-            rail || (!wide && bar > 0) ? 0.0 : inset - gap;
+        final masterInset = rail || (!wide && bar > 0) ? 0.0 : inset - gap;
         final detailInset = wide || bar > 0 ? 0.0 : inset;
-        return DesktopPaneScope(
-          isWide: wide,
-          hasRail: rail,
-          child: Stack(children: [
-            Positioned.fill(
-              child: ValueListenableBuilder(
-                valueListenable: _covered,
-                builder: (context, deep, _) => ColoredBox(
-                  color: deep || DesktopNav.settingsPage.value != null
-                      ? SettingsColors.background(context)
-                      : chatBackdrop(context),
-                ),
-              ),
+        return Stack(children: [
+          // 整窗只有这一份背景，栏和页面都浮在上面；开着灰底页面时藏起来但不拆
+          Positioned.fill(
+            child: ValueListenableBuilder(
+              valueListenable: _covered,
+              builder: (context, deep, _) {
+                final plain = deep || DesktopNav.settingsPage.value != null;
+                return ColoredBox(
+                  color: SettingsColors.background(context),
+                  child: Offstage(
+                    offstage: plain,
+                    child: const ChatWallpaper(child: SizedBox.expand()),
+                  ),
+                );
+              },
             ),
-            if (rail)
-              Positioned(
-                left: TgMac.gap,
-                top: TgMac.gap,
-                bottom: TgMac.gap,
-                width: TgMac.rail,
-                child: ExcludeFocus(
-                  excluding: covered,
-                  child: widget.rail(() => _selectTab(DesktopTab.chats)),
-                ),
-              ),
-            Positioned(
-              key: const ValueKey('master'),
-              left: masterLeft,
-              top: masterTop,
-              bottom: gap,
-              width: left,
-              child: ClipRRect(
-                borderRadius:
-                    BorderRadius.circular(wide ? TgMac.paneRadius : 0),
-                child: _Pane(
-                  visible: wide || !showDetail,
-                  covered: covered,
-                  top: masterInset,
-                  size: Size(left, height - masterTop - gap),
-                  child: _MasterSlot(
-                    master: widget.master,
-                    child: Navigator(
-                      key: _masterKey,
-                      onGenerateRoute: (settings) => MaterialPageRoute<void>(
-                          settings: settings, builder: _MasterSlot.of),
+          ),
+          Positioned.fill(
+            child: DesktopPaneScope(
+              isWide: wide,
+              hasRail: rail,
+              child: Stack(children: [
+                if (rail)
+                  Positioned(
+                    left: TgMac.gap,
+                    top: TgMac.gap,
+                    bottom: TgMac.gap,
+                    width: TgMac.rail,
+                    child: ExcludeFocus(
+                      excluding: covered,
+                      child: ValueListenableBuilder(
+                        valueListenable: _covered,
+                        builder: (context, deep, _) => widget.rail(
+                            () => _selectTab(DesktopTab.chats),
+                            !deep && DesktopNav.settingsPage.value == null),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  key: const ValueKey('master'),
+                  left: masterLeft,
+                  top: masterTop,
+                  bottom: gap,
+                  width: left,
+                  child: ClipRRect(
+                    borderRadius:
+                        BorderRadius.circular(wide ? TgMac.paneRadius : 0),
+                    child: _Pane(
+                      visible: wide || !showDetail,
+                      covered: covered,
+                      top: masterInset,
+                      size: Size(left, height - masterTop - gap),
+                      child: _MasterSlot(
+                        master: widget.master,
+                        child: Navigator(
+                          key: _masterKey,
+                          onGenerateRoute: (settings) =>
+                              MaterialPageRoute<void>(
+                                  settings: settings, builder: _MasterSlot.of),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              key: const ValueKey('detail'),
-              left: detailLeft,
-              top: barTop * (bar > 0 ? 1 : 0) + bar,
-              bottom: 0,
-              width: total - detailLeft,
-              child: _Pane(
-                visible: showDetail,
-                covered: expanded,
-                top: detailInset,
-                size: Size(total - detailLeft,
-                    height - barTop * (bar > 0 ? 1 : 0) - bar),
-                child: Navigator(
-                  key: _detailKey,
-                  observers: [_detailObserver],
-                  onGenerateRoute: (settings) => MaterialPageRoute<void>(
-                      settings: settings,
-                      builder: (_) => const DesktopEmptyDetail()),
-                ),
-              ),
-            ),
-            if (call != null)
-              Positioned(
-                key: ValueKey(expanded),
-                left: covered ? 0 : detailLeft,
-                top: expanded ? 0 : barTop,
-                right: 0,
-                bottom: expanded ? 0 : null,
-                child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                      padding: EdgeInsets.only(top: covered ? inset : 0)),
-                  child: expanded
-                      ? DesktopCallPanel(session: call, canFullscreen: wide)
-                      : DesktopCallBar(session: call),
-                ),
-              ),
-            if (wide && !covered)
-              Positioned(
-                left: detailLeft - _handleWidth / 2,
-                top: 0,
-                bottom: 0,
-                width: _handleWidth,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.resizeColumn,
-                  child: GestureDetector(
-                    key: const ValueKey('desktop_divider'),
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: (details) => setState(() =>
-                        _leftWidth = _fitLeft(
-                            details.globalPosition.dx - masterLeft,
-                            total - masterLeft)),
-                    onHorizontalDragEnd: (_) => _saveLeftWidth(),
+                Positioned(
+                  key: const ValueKey('detail'),
+                  left: detailLeft,
+                  top: barTop * (bar > 0 ? 1 : 0) + bar,
+                  bottom: 0,
+                  width: total - detailLeft,
+                  child: _Pane(
+                    visible: showDetail,
+                    covered: expanded,
+                    top: detailInset,
+                    size: Size(total - detailLeft,
+                        height - barTop * (bar > 0 ? 1 : 0) - bar),
+                    child: Navigator(
+                      key: _detailKey,
+                      observers: [_detailObserver],
+                      onGenerateRoute: (settings) => MaterialPageRoute<void>(
+                          settings: settings,
+                          builder: (_) => const DesktopEmptyDetail()),
+                    ),
                   ),
                 ),
-              ),
-          ]),
-        );
+                if (call != null)
+                  Positioned(
+                    key: ValueKey(expanded),
+                    left: covered ? 0 : detailLeft,
+                    top: expanded ? 0 : barTop,
+                    right: 0,
+                    bottom: expanded ? 0 : null,
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                          padding: EdgeInsets.only(top: covered ? inset : 0)),
+                      child: expanded
+                          ? DesktopCallPanel(session: call, canFullscreen: wide)
+                          : DesktopCallBar(session: call),
+                    ),
+                  ),
+                if (wide && !covered)
+                  Positioned(
+                    left: detailLeft - _handleWidth / 2,
+                    top: 0,
+                    bottom: 0,
+                    width: _handleWidth,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        key: const ValueKey('desktop_divider'),
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) => setState(() =>
+                            _leftWidth = _fitLeft(
+                                details.globalPosition.dx - masterLeft,
+                                total - masterLeft)),
+                        onHorizontalDragEnd: (_) => _saveLeftWidth(),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ]);
       }),
     );
   }
-}
-
-/// 左窄栏和卡片缝隙后面的底色，和聊天页一致。
-Color chatBackdrop(BuildContext context) {
-  final theme = Theme.of(context);
-  return theme.extension<ChatBubbleMeta>()?.chatBackgroundColor ??
-      theme.scaffoldBackgroundColor;
 }
 
 /// 一栏。隐藏时保持挂载，但不参与点击、焦点和动画。
@@ -471,49 +481,18 @@ class _StackObserver extends NavigatorObserver {
   }
 }
 
-/// 右栏没有打开会话时的空状态。
+/// 右栏没有打开会话时的空状态：聊天背景上居中一个提示胶囊。
 class DesktopEmptyDetail extends ConsumerWidget {
   const DesktopEmptyDetail({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final text = AppText(ref.watch(appLanguageProvider));
-    return Scaffold(
-      backgroundColor: theme.extension<ChatBubbleMeta>()?.chatBackgroundColor,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Opacity(
-              opacity: 0.4,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.asset('assets/icon/app_icon.png',
-                    width: 64, height: 64),
-              ),
-            ),
-            const SizedBox(height: 14),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                child: Text(
-                  text.t('desktop_empty_detail'),
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-          ],
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ChatWallpaper(
+          child: Center(
+            child: ChatServicePill(AppText(ref.watch(appLanguageProvider))
+                .t('desktop_empty_detail')),
+          ),
         ),
-      ),
-    );
-  }
+      );
 }

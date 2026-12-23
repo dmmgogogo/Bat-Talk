@@ -161,7 +161,7 @@ class ChatComposerStyle {
                   hintStyle: TextStyle(
                       fontSize: desktop ? TgMac.message : TgChat.inputTextSize,
                       height: 1.25,
-                      color: theme.colorScheme.onSurfaceVariant),
+                      color: TgChatColors.forTheme(theme).glassSecondary),
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
@@ -438,7 +438,7 @@ class ChatDesktopHeader extends StatelessWidget {
   final String title;
   final String subtitle;
 
-  /// 默认 onSurfaceVariant（在线时传主色）。
+  /// 默认 [TgChatColors.glassSecondary]（在线时传 glassAccent）。
   final Color? subtitleColor;
 
   /// 接在 [subtitle] 后面的说明，放不下时先省略。
@@ -515,7 +515,7 @@ class ChatDesktopHeader extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              _buildSubtitle(cs),
+                              _buildSubtitle(TgChatColors.of(context)),
                             ],
                           ),
                         ),
@@ -547,8 +547,8 @@ class ChatDesktopHeader extends StatelessWidget {
     );
   }
 
-  Widget _buildSubtitle(ColorScheme cs) {
-    final muted = TextStyle(fontSize: 11, height: 1.25, color: cs.onSurfaceVariant);
+  Widget _buildSubtitle(TgChatColors colors) {
+    final muted = TextStyle(fontSize: 11, height: 1.25, color: colors.glassSecondary);
     final line = Text.rich(
       TextSpan(
         text: subtitle,
@@ -561,7 +561,7 @@ class ChatDesktopHeader extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
     );
     if (status == null) return line;
-    final color = statusColor ?? cs.onSurfaceVariant;
+    final color = statusColor ?? colors.glassSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

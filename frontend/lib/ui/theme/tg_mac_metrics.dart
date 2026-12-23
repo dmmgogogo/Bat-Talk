@@ -93,6 +93,7 @@ abstract final class TgMac {
   static const double icon = 24;
   static const double iconRadius = 6;
   static const double iconGap = 10;
+  static const double switchHeight = 21;
 
   /// 左栏里选中胶囊离卡片边。
   static const double settingsSide = 12;

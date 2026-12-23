@@ -104,6 +104,22 @@ func (e *callEnv) expectElsewhere(c *Client, reason string) {
 	e.expect(c, "多余的信令")
 }
 
+// expectRinging 恰好收到一条振铃。offline：服务器代发的、标明对方不在线，否则是设备发来的
+func (e *callEnv) expectRinging(c *Client, offline bool) {
+	e.Helper()
+	select {
+	case m := <-c.send:
+		_, marked := m.Metadata["callee_offline"]
+		if m.Type != MessageTypeCallRinging || marked != offline || (m.FromUserID == 0) != offline ||
+			(offline && m.Metadata["callee_offline"] != 1) {
+			e.Fatalf("%s 收到的不对: %+v", c.deviceID, m)
+		}
+	default:
+		e.Fatalf("%s 没有收到振铃", c.deviceID)
+	}
+	e.expect(c, "多余的信令")
+}
+
 func (e *callEnv) expectRecords(what string, ringing, answered int) {
 	e.Helper()
 	if r, a := callCounts(e.h); r != ringing || a != answered {
@@ -273,14 +289,24 @@ func TestCall_NobodyOnline(t *testing.T) {
 	e := newCallEnv(t)
 	a1 := e.connect(callerID, "a1")
 	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
-	e.expect(a1, "等推送唤醒", MessageTypeCallRinging)
+	e.expectRinging(a1, true)
 	if e.pushes != 1 {
 		t.Fatalf("应推送, got %d", e.pushes)
 	}
 	b1 := e.connect(calleeID, "b1")
 	e.expect(b1, "唤醒后补投", MessageTypeCallOffer)
+	e.send(b1, callerID, MessageTypeCallRinging, "c1", "")
+	e.expectRinging(a1, false)
 	e.send(b1, callerID, MessageTypeCallAnswer, "c1", "")
 	e.expect(a1, "接听", MessageTypeCallAnswer)
+}
+
+// 旧版客户端的 offer 可能没有 call_id
+func TestCall_NobodyOnlineWithoutCallID(t *testing.T) {
+	e := newCallEnv(t)
+	a1 := e.connect(callerID, "a1")
+	e.send(a1, calleeID, MessageTypeCallOffer, "", "")
+	e.expectRinging(a1, true)
 }
 
 func TestCall_IncapableConnectionIgnored(t *testing.T) {

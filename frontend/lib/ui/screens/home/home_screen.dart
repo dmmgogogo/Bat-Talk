@@ -806,25 +806,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 (
                   icon: Icons.account_circle,
                   label: text.t('tab_contacts'),
-                  unread: _friendRequestUnread > 0,
+                  badge: _friendRequestUnread,
                   avatar: null
                 ),
                 (
                   icon: Icons.call,
                   label: text.t('calls_title'),
-                  unread: false,
+                  badge: 0,
                   avatar: null
                 ),
                 (
                   icon: Icons.forum,
                   label: text.t('tab_chats'),
-                  unread: _chatUnread > 0,
+                  badge: _chatUnread,
                   avatar: null
                 ),
                 (
                   icon: Icons.settings,
                   label: meTabLabel,
-                  unread: false,
+                  badge: 0,
                   avatar: switch (profileAsync.valueOrNull) {
                     null => null,
                     final me => SkinAvatar(
@@ -924,7 +924,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
     if (!DesktopLayout.enabled) return home;
     return DesktopShell(
-      rail: (showChats) => DesktopRail(onSelected: showChats),
+      rail: (showChats, onWallpaper) =>
+          DesktopRail(onSelected: showChats, onWallpaper: onWallpaper),
       master: home,
       currentTab: _currentTab,
       onSelectTab: _selectTab,

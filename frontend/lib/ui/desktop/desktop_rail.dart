@@ -4,12 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/chat_list_provider.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import '../theme/tg_chat_metrics.dart';
 import '../theme/tg_mac_metrics.dart';
 import '../theme/tg_metrics.dart';
 
 /// 左窄栏：顶部留给红绿灯，下面是聊天列表的三个筛选。
 class DesktopRail extends ConsumerWidget {
-  const DesktopRail({super.key, required this.onSelected});
+  const DesktopRail(
+      {super.key, required this.onSelected, this.onWallpaper = true});
+
+  /// 后面是聊天背景还是灰底。
+  final bool onWallpaper;
 
   /// 选了筛选之后调用，由外壳切到聊天标签。
   final VoidCallback onSelected;
@@ -21,7 +26,11 @@ class DesktopRail extends ConsumerWidget {
     final current = ref.watch(chatFilterProvider);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: dark ? const Color(0x14FFFFFF) : const Color(0x14000000),
+        color: dark
+            ? const Color(0x14FFFFFF)
+            : onWallpaper
+                ? const Color(0x66FFFFFF)
+                : const Color(0x0F000000),
         borderRadius: BorderRadius.circular(TgMac.paneRadius),
         border: Border.all(
             color: TgColors.of(context).glassBorder, width: Tg.hairline),
@@ -74,7 +83,7 @@ class _RailItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final color =
-        selected ? cs.primary : cs.onSurface.withValues(alpha: 0.8);
+        selected ? TgChatColors.of(context).glassAccent : cs.onSurface;
     return Semantics(
       button: true,
       selected: selected,

@@ -31,6 +31,8 @@ import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/friends/new_chat_screen.dart';
 import 'package:bat_talk/ui/screens/friends/new_contact_screen.dart';
 import 'package:bat_talk/ui/theme/tg_metrics.dart';
+import 'package:bat_talk/ui/widgets/tg/friend_picker.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_sheet.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
@@ -59,6 +61,7 @@ class _FakeGroups extends GroupService {
   bool infoOffline = false;
   bool uploadFails = false;
   bool inviteFails = false;
+  int extraMembers = 0;
   final Map<int, String> rejected = {};
   Object? rerequestError;
   final List<int> rerequests = [];
@@ -113,7 +116,12 @@ class _FakeGroups extends GroupService {
 
   @override
   Future<List<GroupMember>> getGroupMembers(int groupId) async => [
-        for (final id in [1, _bob, _fake])
+        for (final id in [
+          1,
+          _bob,
+          _fake,
+          for (var i = 0; i < extraMembers; i++) 20000 + i,
+        ])
           GroupMember(
             userId: id,
             username: 'u$id',
@@ -1046,22 +1054,185 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('建群后邀请失败：群已经建好，不说创建失败', (tester) async {
-      await tester.runAsync(prepare);
-      groups.inviteFails = true;
-      await show(tester, const CreateGroupScreen());
-      await tester.tap(find.text('Carol'));
-      await tester.pump();
+    /// 首页上点按钮弹出 [page]，它就是卡片的第一页。
+    Future<void> openSheet(WidgetTester tester, Widget page) async {
+      await show(
+          tester,
+          Scaffold(
+            // 与首页一样一直监听群列表，否则它在建群途中就被释放
+            body: Consumer(builder: (context, ref, _) {
+              ref.watch(groupListProvider);
+              return TextButton(
+                  onPressed: () => showTgSheet<void>(context, (_) => page),
+                  child: const Text('open'));
+            }),
+          ));
+      await tester.tap(find.text('open'));
+      await settle(tester);
+    }
+
+    /// 选好 [names]，填上群名，停在点「创建」之前。
+    Future<void> fillGroup(WidgetTester tester, List<String> names) async {
+      await openSheet(tester, const CreateGroupScreen());
+      for (final name in names) {
+        await tester.tap(find.text(name).last);
+        await tester.pump();
+      }
       await tester.tap(find.text(t.t('next_step')));
       await settle(tester);
       await tester.enterText(find.byType(TextField).first, 'G');
+    }
+
+    for (final desktop in [false, true]) {
+      testWidgets('卡片第一页的关闭、返回按钮能用：${desktop ? 'Mac' : '手机'}',
+          (tester) async {
+        await tester.runAsync(prepare);
+        DesktopLayout.debugOverride = desktop;
+        addTearDown(() => DesktopLayout.debugOverride = null);
+        await openSheet(tester, const NewContactScreen());
+        await tester.tap(find.byTooltip(t.t('close')));
+        await settle(tester);
+        expect(find.byType(NewContactScreen), findsNothing);
+        await close(tester);
+
+        final back = find.byTooltip('Back');
+        await openSheet(tester, const CreateGroupScreen());
+        await tester.tap(find.text(t.t('next_step')));
+        await settle(tester);
+        expect(find.byType(FriendPicker), findsNothing);
+        // 第二步先退回选人，返回按钮和 Esc 一样
+        await tester.tap(back);
+        await settle(tester);
+        expect(find.byType(FriendPicker), findsOneWidget);
+        await tester.tap(find.text(t.t('next_step')));
+        await settle(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle(tester);
+        expect(find.byType(FriendPicker), findsOneWidget);
+        await tester.tap(back);
+        await settle(tester);
+        expect(find.byType(CreateGroupScreen), findsNothing);
+        expect(find.text('open'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await close(tester);
+      });
+    }
+
+    testWidgets('建群后邀请失败：说明群已经建好，并给出真实原因', (tester) async {
+      await tester.runAsync(prepare);
+      groups.inviteFails = true;
+      await fillGroup(tester, ['Carol']);
       await tester.tap(pageAction);
       await settle(tester);
       expect(groups.created, ['G']);
       expect(groups.recipients, isEmpty);
       expect(find.text(t.t('group_create_failed')), findsNothing);
-      tester.takeException();
+      expect(find.byType(CreateGroupScreen), findsNothing);
+      expect(find.text(t.t('invite_failed')), findsOneWidget);
+      expect(find.text('${t.t('group_created_no_invite')}\n\noffline'),
+          findsOneWidget);
+      await tester.tap(find.text('确定'));
+      await settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('open'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await close(tester);
+    });
+
+    testWidgets('建群后没能生成群密钥：单独说明，不去邀请', (tester) async {
+      await tester.runAsync(prepare);
+      groups.hold = Completer<void>();
+      await fillGroup(tester, ['Carol']);
+      await tester.tap(pageAction);
+      await tester.pump();
+      // 建群请求途中身份变成只读，群密钥存不下来
+      await keys.put('${prefixOf(uid)}identity_mismatch', true);
+      groups.hold!.complete();
+      await settle(tester);
+      expect(groups.created, ['G']);
+      expect(groups.invites, isEmpty);
+      expect(find.text(t.t('group_no_key_title')), findsOneWidget);
+      expect(find.text(t.t('group_no_key_body')), findsOneWidget);
+      expect(find.byType(CreateGroupScreen), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('建群时部分人没拿到密钥：提示人数', (tester) async {
+      await tester.runAsync(prepare);
+      server.current[901] = mallory.key.base64;
+      groups.rejected[901] = 'x';
+      await fillGroup(tester, ['Bob', 'Carol']);
+      await tester.runAsync(() async {
+        await tester.tap(pageAction);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await settle(tester);
+      expect(groups.invites.single.toSet(), {_bob, 901});
+      expect(groups.recipients, [_bob]);
+      expect(
+          find.text(t.t('group_key_partial').replaceAll('{count}', '1')),
+          findsWidgets);
+      expect(find.byType(CreateGroupScreen), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('满 500 人：建群自己占一个名额，邀请按现有人数算', (tester) async {
+      await tester.runAsync(prepare);
+      _FakeFriends.extra = 500;
+      addTearDown(() => _FakeFriends.extra = 0);
+      final full = t.t('group_full').replaceAll('{max}', '500');
+      void toggle(int id) =>
+          tester.widget<FriendPicker>(find.byType(FriendPicker)).onToggle!(id);
+      await show(tester, const CreateGroupScreen());
+      for (var i = 0; i < 499; i++) {
+        toggle(5000 + i);
+      }
+      await settle(tester);
+      expect(find.text('499/500'), findsOneWidget);
+      expect(find.text(full), findsNothing);
+      toggle(5499);
+      await settle(tester);
+      expect(find.text('499/500'), findsOneWidget);
+      expect(find.text(full), findsOneWidget);
+      await close(tester);
+
+      _FakeFriends.extra = 0;
+      groups.extraMembers = 496; // 加上固定的 3 个共 499 人
+      await show(tester, const InviteFriendsScreen(groupId: 78));
+      expect(find.text('499/500'), findsOneWidget);
+      toggle(901);
+      await settle(tester);
+      expect(find.text('500/500'), findsOneWidget);
+      toggle(902);
+      await settle(tester);
+      expect(find.text('500/500'), findsOneWidget);
+      expect(find.text(full), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('选中之后不再是好友：建群和邀请都自动去掉', (tester) async {
+      await tester.runAsync(prepare);
+      addTearDown(() => _FakeFriends.removed = null);
+      for (final page in const [
+        CreateGroupScreen(),
+        InviteFriendsScreen(groupId: 78),
+      ]) {
+        _FakeFriends.removed = null;
+        await show(tester, page);
+        await tester.tap(find.text('Carol'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('selected_901')), findsOneWidget);
+        _FakeFriends.removed = 901;
+        await ProviderScope.containerOf(tester.element(find.byType(FriendPicker)))
+            .read(friendListProvider.notifier)
+            .refresh();
+        await settle(tester);
+        expect(
+            tester.widget<FriendPicker>(find.byType(FriendPicker)).selected,
+            isEmpty,
+            reason: '${page.runtimeType}');
+        await close(tester);
+      }
     });
 
     testWidgets('建群选人：公钥变了的不能选；选中后才变的自动去掉', (tester) async {
@@ -1698,9 +1869,17 @@ void main() {
 }
 
 class _FakeFriends extends FriendService {
+  static int extra = 0;
+  static int? removed;
+
   @override
   Future<List<Friend>> getFriendList() async => [
-        for (final (id, name) in [(_bob, 'Bob'), (901, 'Carol')])
+        for (final (id, name) in [
+          (_bob, 'Bob'),
+          (901, 'Carol'),
+          for (var i = 0; i < extra; i++) (5000 + i, 'P$i'),
+        ])
+          if (id != removed)
           Friend(
             userId: id,
             username: name,

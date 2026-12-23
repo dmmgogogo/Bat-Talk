@@ -153,6 +153,12 @@ abstract final class Tg {
   static double get cardPadding => _mac ? TgMac.cardPadding : 16;
   static const double cardGap = 24;
 
+  // ===== 开关 =====
+
+  static const Size switchSize = Size(63, 28);
+  static const Size switchKnob = Size(38, 24);
+  static const double switchInset = 2;
+
   // ===== 电脑 =====
   // 按 Mac 版 Telegram 实测，见 tg_mac_metrics.dart。对话框里的按钮、胶囊条仍按比例收紧。
 
@@ -215,6 +221,8 @@ class TgColors {
     required this.card,
     required this.sheet,
     required this.disabled,
+    required this.switchOn,
+    required this.switchOff,
   });
 
   /// 置顶区。
@@ -248,6 +256,10 @@ class TgColors {
   /// 不能点的圆形按钮。
   final Color disabled;
 
+  /// 开关打开、关闭时的底色。
+  final Color switchOn;
+  final Color switchOff;
+
   static const _light = TgColors._(
     pinned: Color(0xFFF7F7F7),
     separator: Color(0xFFC7C7CB),
@@ -262,6 +274,8 @@ class TgColors {
     card: Color(0xFFFFFFFF),
     sheet: Color(0xFFFFFFFF),
     disabled: Color(0xFFC9C9CC),
+    switchOn: Color(0xFF34C759),
+    switchOff: Color(0xFFE4E4E7),
   );
 
   static const _dark = TgColors._(
@@ -278,6 +292,8 @@ class TgColors {
     card: Color(0xFF2C2C2E),
     sheet: Color(0xFF1C1C1D),
     disabled: Color(0xFF3A3A3C),
+    switchOn: Color(0xFF30D158),
+    switchOff: Color(0xFF48484B),
   );
 
   static TgColors of(BuildContext context) =>

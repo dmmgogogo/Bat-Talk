@@ -67,6 +67,15 @@ class _Service implements CallService {
   void toggleSpeaker() => log.add('扬声器');
   @override
   Future<void> ensureInCallAudioReady() async => log.add('音频就绪');
+  /// 用户点过「视频接听」，视频也可用了。
+  bool cameraRequested = false;
+  @override
+  bool takeCameraRequest() {
+    final requested = cameraRequested;
+    cameraRequested = false;
+    return requested;
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -90,6 +99,7 @@ void main() {
   late List<bool> awake;
   Object? recordError;
   Completer<void>? sending;
+  Future<bool> Function()? confirmCamera;
 
   setUp(() {
     log = [];
@@ -99,6 +109,7 @@ void main() {
     awake = [];
     recordError = null;
     sending = null;
+    confirmCamera = null;
   });
 
   CallSessionController create(
@@ -117,6 +128,7 @@ void main() {
         },
         syncChat: (id) => synced.add(id),
         keepAwake: (on) async => awake.add(on),
+        onConfirmCamera: confirmCamera,
         onEnded: (e) => log.add('结束 ${e.endReason?.name}'),
         onClose: () => log.add('收起'),
         onRecordSent: () => log.add('记录已发'),
@@ -188,6 +200,25 @@ void main() {
     });
   });
 
+  test('对方可能不在线时照实显示，真的响铃后改过来；三种语言都有', () {
+    fakeAsync((async) {
+      final c = create()..start();
+      emit(async,
+          CallStateEvent(state: CallState.ringing, peerMayBeOffline: true));
+      expect([
+        for (final l in [AppLanguage.zh, AppLanguage.en, AppLanguage.ja])
+          c.statusText(AppText(l))
+      ], [
+        '正在呼叫，对方可能不在线',
+        'Calling... They may be offline',
+        '発信中... 相手はオフラインの可能性があります',
+      ]);
+      emit(async, CallStateEvent(state: CallState.ringing));
+      expect(c.statusText(const AppText(AppLanguage.zh)), '对方振铃中...');
+      c.dispose();
+    });
+  });
+
   test('被叫不拨打、不放回铃音、不发记录；iOS 主叫不放回铃音', () {
     fakeAsync((async) {
       final callee = create(outgoing: false)..start();
@@ -205,6 +236,66 @@ void main() {
         ..start()
         ..dispose();
       expect(log, ['拨打 9 已监听=true', '停铃']);
+    });
+  });
+
+  test('视频接听：接通且视频可用后只开一次；没点过的、主叫的都不开', () {
+    fakeAsync((async) {
+      Iterable<String> opened() => log.where((l) => l.startsWith('摄像头'));
+      confirmCamera = () async => true;
+      final c = create(outgoing: false)..start();
+      service.cameraRequested = true;
+      service.videoState.value =
+          CallVideoState.start(encrypted: true, isOutgoing: false);
+      async.flushMicrotasks();
+      expect(opened(), isEmpty, reason: '还没接通');
+      emit(async, CallStateEvent(state: CallState.connected));
+      expect(opened(), ['摄像头 true']);
+      service.reconnecting.value = true;
+      service.reconnecting.value = false;
+      async.flushMicrotasks();
+      expect(opened(), hasLength(1));
+      c.dispose();
+
+      log.clear();
+      final voice = create(outgoing: false)..start();
+      emit(async, CallStateEvent(state: CallState.connected));
+      final outgoing = create()..start();
+      service.cameraRequested = true;
+      voice.dispose();
+      emit(async, CallStateEvent(state: CallState.connected));
+      expect(opened(), isEmpty);
+      outgoing.dispose();
+    });
+  });
+
+  test('视频接听：说明没同意、看说明时通话结束或界面没了，都不开；没权限时提示，不挂断', () {
+    fakeAsync((async) {
+      const text = AppText(AppLanguage.zh);
+      for (final how in ['不同意', '结束', '释放', '没权限']) {
+        log.clear();
+        final answer = Completer<bool>();
+        confirmCamera = () => answer.future;
+        service.cameraRequested = true;
+        final c = create(outgoing: false)..start();
+        emit(async, CallStateEvent(state: CallState.connected));
+        if (how == '结束') emit(async, ended(outgoing: false));
+        if (how == '释放') c.dispose();
+        if (how == '没权限') {
+          service.cameraResult = CallCameraResult.permissionDenied;
+        }
+        answer.complete(how != '不同意');
+        async.flushMicrotasks();
+        expect(log.where((l) => l.startsWith('摄像头')),
+            how == '没权限' ? ['摄像头 true'] : isEmpty,
+            reason: how);
+        if (how == '没权限') {
+          expect(c.noticeText(text), text.t('call_camera_denied'));
+          expect(c.state, CallState.connected);
+          expect(log, isNot(contains('挂断')));
+        }
+        if (how != '释放') c.dispose();
+      }
     });
   });
 

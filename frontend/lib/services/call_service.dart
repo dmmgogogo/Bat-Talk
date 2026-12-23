@@ -10,6 +10,7 @@ import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
 import '../config/app_config.dart';
 import 'api_service.dart';
+import 'audio_service.dart';
 import 'call_control.dart';
 import 'call_diagnostics_service.dart';
 import 'call_media.dart';
@@ -181,6 +182,10 @@ class CallStateEvent {
   /// 结束之前对方响过铃。
   final bool peerRang;
 
+  /// 只在 [CallState.ringing] 时有意义：对方没有设备在线，服务器在等推送唤醒，还没有真的响。
+  /// 有设备响铃后会再发一次为 false 的。
+  final bool peerMayBeOffline;
+
   CallStateEvent({
     required this.state,
     this.callId,
@@ -193,6 +198,7 @@ class CallStateEvent {
     this.failure,
     this.isVideoCall = false,
     this.peerRang = false,
+    this.peerMayBeOffline = false,
   });
 
   /// 结束后主叫要不要发通话记录。对方没响过铃就取消或出错的（没有麦克风权限等）不发，
@@ -305,8 +311,14 @@ class CallService {
   /// 有一台响铃的设备声明支持视频。
   bool _peerRangWithVideo = false;
 
+  /// 见 [CallStateEvent.peerMayBeOffline]。
+  bool _peerMayBeOffline = false;
+
   /// 这通电话期间进过后台或关过窗口，不再自动打开预览。
   bool _hiddenDuringCall = false;
+
+  /// 用户点了「视频接听」、还没有打开摄像头的那一通。见 [openCameraOnConnect]。
+  CallSignaling? _cameraOnConnect;
   AppLifecycleListener? _lifecycle;
 
   // 通话状态
@@ -702,6 +714,7 @@ class CallService {
   void _closeMedia() {
     final media = _media;
     _media = null;
+    _cameraOnConnect = null;
     _lifecycle?.dispose();
     _lifecycle = null;
     _devices.value = const CallDevices();
@@ -728,6 +741,7 @@ class CallService {
     _isMuted = false;
     _isSpeakerOn = false;
     _peerRangWithVideo = false;
+    _peerMayBeOffline = false;
     _hiddenDuringCall = false;
     _localCandidateTypeCounts.clear();
     _remoteCandidateTypeCounts.clear();
@@ -835,6 +849,7 @@ class CallService {
       CallSignaling call, CallMediaController media) async {
     final pc = await _createPeerConnection(call, media);
     if (pc == null) return null;
+    await AudioService.interruptRecording();
     await _configureCallAudioSession();
     MediaStream? stream;
     if (_call == call) {
@@ -1191,6 +1206,39 @@ class CallService {
     if (callId == null || callId == _callId) rejectCall();
   }
 
+  /// 用户在这台设备上点了「视频接听」：[callId] 这一通接通、视频可用之后打开摄像头，
+  /// 由通话界面用 [takeCameraRequest] 取走。只能由那次点击调用，不调就一直关着。
+  ///
+  /// 只认正在响的、内容已经解密并标明是视频的来电。
+  void openCameraOnConnect(String? callId) {
+    final call = _call;
+    if (_state != CallState.incoming ||
+        call == null ||
+        !call.encrypted ||
+        callId == null ||
+        callId != _callId ||
+        _videoState.value.intent != CallMedia.video) {
+      return;
+    }
+    _cameraOnConnect = call;
+  }
+
+  /// 现在该不该打开摄像头，为真只返回一次。控制通道在加密连接里，它打开了才算视频可用。
+  /// 等待期间视频变得不可用就作废，之后恢复了也要用户自己点。
+  bool takeCameraRequest() {
+    final call = _cameraOnConnect;
+    if (call == null || _state != CallState.connected) return false;
+    final video = _videoState.value;
+    if (call == _call && video.availability == CallVideoAvailability.unknown) {
+      return false;
+    }
+    _cameraOnConnect = null;
+    return call == _call &&
+        video.intent == CallMedia.video &&
+        video.availability == CallVideoAvailability.available &&
+        video.localCamera == CallCameraState.off;
+  }
+
   /// 接听当前的来电
   Future<void> answerCall() async {
     final call = _call;
@@ -1226,7 +1274,7 @@ class CallService {
           RTCSessionDescription(call.offerSdp, 'offer')));
       await _flushPendingIceCandidates(call);
       if (_call != call) return;
-      // 摄像头保持关闭，只准备好收发器和控制通道
+      // 不碰摄像头，只准备好收发器和控制通道
       await _negotiate(media.prepareAnswer(pc));
       if (_call != call) return;
 
@@ -1322,7 +1370,11 @@ class CallService {
     final media = _media;
     if (media == null || !media.encrypted) return;
     _hiddenDuringCall = true;
-    if (media.state.value.localCamera == CallCameraState.off) return;
+    final waiting = _cameraOnConnect != null;
+    _cameraOnConnect = null;
+    if (!waiting && media.state.value.localCamera == CallCameraState.off) {
+      return;
+    }
     _videoNotice.value = CallVideoNotice.cameraClosedOnHide;
     unawaited(media.setCameraEnabled(false));
   }
@@ -1607,9 +1659,18 @@ class CallService {
   }
 
   void _handleRinging(WsMessage msg) {
+    final fromServer = msg.fromUserId == null;
     if (_state == CallState.outgoing) {
+      _peerMayBeOffline =
+          fromServer && msg.metadata?['callee_offline'] == 1;
       _setState(CallState.ringing);
       _recordDiag(event: 'remote_ringing', stage: 'signaling');
+      _logger.i(_peerMayBeOffline ? '对方可能不在线，等推送唤醒' : '对方振铃中...');
+    } else if (_state == CallState.ringing &&
+        _peerMayBeOffline &&
+        !fromServer) {
+      _peerMayBeOffline = false;
+      _setState(CallState.ringing);
       _logger.i('对方振铃中...');
     }
     _updateVideoSupportHint(msg);
@@ -2154,6 +2215,7 @@ class CallService {
       state: newState,
       callId: _callId,
       remoteUserId: _remoteUserId,
+      peerMayBeOffline: newState == CallState.ringing && _peerMayBeOffline,
     ));
   }
 
@@ -2287,6 +2349,12 @@ class CallService {
 
   Future<void> _deactivateAudioSession() async {
     if (_mediaPlatform.isDesktop) return;
+    // 没启用过就不用停。iOS 上还会有害：audio_session 没配置过时会先切成播放类别，
+    // 响着的铃声不再理会静音开关，正在录的语音也会失效。
+    // 安卓照常停：要归还铃声、回铃音占用的音频焦点
+    if (!_audioSessionActive && defaultTargetPlatform == TargetPlatform.iOS) {
+      return;
+    }
     try {
       final session = await AudioSession.instance;
       await session.setActive(false);

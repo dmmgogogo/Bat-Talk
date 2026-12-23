@@ -5,6 +5,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/theme_skin_provider.dart';
+import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../chat/widgets/chat_bubble.dart';
 
@@ -77,10 +78,7 @@ class _ChatPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final meta = theme.extension<ChatBubbleMeta>();
-    return ColoredBox(
-      color: meta?.chatBackgroundColor ?? theme.scaffoldBackgroundColor,
+    return ChatWallpaper(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
         child: Column(children: [
@@ -201,11 +199,12 @@ class _ThemeCard extends StatelessWidget {
                       ]),
                     ),
                     Expanded(
-                      child: Container(
-                        color: meta.chatBackgroundColor ??
-                            theme.scaffoldBackgroundColor,
-                        padding: const EdgeInsets.all(7),
-                        child: Column(children: [
+                      child: ChatWallpaper(
+                        theme: theme,
+                        patternScale: 0.4,
+                        child: Padding(
+                          padding: const EdgeInsets.all(7),
+                          child: Column(children: [
                           bar(50, meta.receivedBgColor, Alignment.centerLeft,
                               edge(meta.receivedBorderColor)),
                           const SizedBox(height: 5),
@@ -214,7 +213,8 @@ class _ThemeCard extends StatelessWidget {
                           const SizedBox(height: 5),
                           bar(34, meta.receivedBgColor, Alignment.centerLeft,
                               edge(meta.receivedBorderColor)),
-                        ]),
+                          ]),
+                        ),
                       ),
                     ),
                   ]),

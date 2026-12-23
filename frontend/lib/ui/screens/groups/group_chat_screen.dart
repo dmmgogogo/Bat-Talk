@@ -60,6 +60,7 @@ import '../chat/widgets/chat_date_separator.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/widgets/voice_recorder_button.dart';
 import '../chat/widgets/voice_message_bubble.dart';
+import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
 import '../security/contact_security_screen.dart';
 import 'group_info_screen.dart';
@@ -1324,7 +1325,10 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
           );
 
     return Scaffold(
-      backgroundColor: theme.extension<ChatBubbleMeta>()?.chatBackgroundColor,
+      // 电脑上透出整窗的背景
+      backgroundColor: ChatWallpaper.isWindowWide(context)
+          ? Colors.transparent
+          : theme.extension<ChatBubbleMeta>()?.chatBackgroundColor,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         // 没有 AppBar 后由这里决定状态栏文字颜色，避免浅色背景上出现白字。
         value: theme.brightness == Brightness.dark
@@ -1333,7 +1337,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
         child: ChatDropRegion(
           recipient: _recipientName,
           onFiles: sendLocalFiles,
-          child: AppSkin.background(
+          child: ChatWallpaper(
             child: Column(
               children: [
                 Expanded(
@@ -1404,8 +1408,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                 },
                               );
                             },
-                            loading: () =>
-                                const Center(child: CircularProgressIndicator()),
+                            loading: () => Center(
+                                child: CircularProgressIndicator(
+                                    color: theme.colorScheme.onSurface)),
                             error: (error, stack) => Center(
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -1519,9 +1524,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     required VoidCallback onTap,
     bool highlight = false,
   }) {
-    final color = highlight
-        ? theme.colorScheme.primary
-        : theme.colorScheme.onSurfaceVariant;
+    final colors = TgChatColors.forTheme(theme);
+    final color = highlight ? colors.glassAccent : colors.glassSecondary;
     return Container(
       height: height,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -1578,51 +1582,62 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final shown = issue == _GroupKeyIssue.waiting && _isGroupOwner(ref)
         ? _GroupKeyIssue.unavailable
         : issue;
+    final colors = TgChatColors.forTheme(theme);
     final color = shown == _GroupKeyIssue.waiting
-        ? theme.colorScheme.onSurfaceVariant
-        : theme.colorScheme.error;
+        ? colors.glassSecondary
+        : colors.glassError;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: InkWell(
-        onTap: switch (shown) {
-          // 解不开别人发给我的包裹时重试无用，不给点
-          _GroupKeyIssue.wrongIdentity => null,
-          _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
-          _GroupKeyIssue.distributorUntrusted => _askTrustDistributor,
-          _GroupKeyIssue.reused => _resolveKeyConflict,
-          _ => _loadGroupKey,
-        },
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-                shown == _GroupKeyIssue.waiting
-                    ? Icons.hourglass_empty
-                    : Icons.lock_outline,
-                size: 16,
-                color: color),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                text.t(switch (shown) {
-                  _GroupKeyIssue.unavailable => 'group_key_unavailable',
-                  _GroupKeyIssue.waiting => 'group_key_waiting',
-                  _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
-                  _GroupKeyIssue.distributorChanged =>
-                    'group_key_distributor_changed',
-                  _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
-                  _GroupKeyIssue.reused => 'group_key_reused_banner',
-                }).replaceAll('{name}',
-                    _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
-                style: TextStyle(color: color, fontSize: 13),
+      child: GlassSurface(
+        radius: 16,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: switch (shown) {
+              // 解不开别人发给我的包裹时重试无用，不给点
+              _GroupKeyIssue.wrongIdentity => null,
+              _GroupKeyIssue.distributorChanged => _openDistributorSecurity,
+              _GroupKeyIssue.distributorUntrusted => _askTrustDistributor,
+              _GroupKeyIssue.reused => _resolveKeyConflict,
+              _ => _loadGroupKey,
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                      shown == _GroupKeyIssue.waiting
+                          ? Icons.hourglass_empty
+                          : Icons.lock_outline,
+                      size: 16,
+                      color: color),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      text.t(switch (shown) {
+                        _GroupKeyIssue.unavailable => 'group_key_unavailable',
+                        _GroupKeyIssue.waiting => 'group_key_waiting',
+                        _GroupKeyIssue.wrongIdentity => 'group_key_wrong_identity',
+                        _GroupKeyIssue.distributorChanged =>
+                          'group_key_distributor_changed',
+                        _GroupKeyIssue.distributorUntrusted => 'group_key_untrusted',
+                        _GroupKeyIssue.reused => 'group_key_reused_banner',
+                      }).replaceAll('{name}',
+                          _memberName(_groupKeyOffer?.distributorUserId ?? 0)),
+                      style: TextStyle(color: color, fontSize: 13),
+                    ),
+                  ),
+                  if (shown == _GroupKeyIssue.wrongIdentity && !_isGroupOwner(ref))
+                    TextButton(
+                      onPressed: _isRerequestingKey ? null : _rerequestGroupKey,
+                      child: Text(text.t('group_key_rerequest')),
+                    ),
+                ],
               ),
             ),
-            if (shown == _GroupKeyIssue.wrongIdentity && !_isGroupOwner(ref))
-              TextButton(
-                onPressed: _isRerequestingKey ? null : _rerequestGroupKey,
-                child: Text(text.t('group_key_rerequest')),
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -1953,13 +1968,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                         _buildBubbleContent(message, isMe, run, theme)),
                   for (final note in _notesOf(message))
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
-                      child: Text(
-                        text.t(note),
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: theme.colorScheme.onSurfaceVariant),
-                      ),
+                      padding: const EdgeInsets.only(top: 3),
+                      child: ChatServicePill.note(text.t(note)),
                     ),
                 ],
               ),

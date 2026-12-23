@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/api_service.dart' show redactTokens;
+import 'package:bat_talk/services/audio_service.dart';
 import 'package:bat_talk/services/call_control.dart';
 import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
@@ -335,6 +336,32 @@ void main() {
   }
 
   group('A5b 接听与应答', () {
+    test('正在录语音消息：响铃时不动它，接听后先停录音再开麦克风', () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const record = MethodChannel('com.llfbandit.record/messages');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(paths, (_) async => '/tmp');
+      messenger.setMockMethodCallHandler(record, (call) async {
+        if (call.method == 'stop') bob.log.add('停录音');
+        return call.method == 'hasPermission' ? true : null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(record, null);
+        messenger.setMockMethodCallHandler(paths, null);
+      });
+      // 主叫也在这个进程里，拨出时会停录音，所以响铃后才开始录
+      await alice.call.makeCall(bobId);
+      await settle();
+      expect(await AudioService().startRecording(), isTrue);
+      expect(bob.call.state, CallState.incoming);
+      expect(bob.log, isNot(contains('停录音')));
+      await bob.call.answerCall();
+      await settle();
+      expect(bob.log.where((l) => l == '停录音' || l == 'mic'), ['停录音', 'mic']);
+      expect(AudioService.microphoneInUse, isFalse);
+    });
+
     test('拨视频接通：控制通道打开后主叫画面才发出，被叫摄像头一直没碰过', () async {
       await callThrough();
       expect(alice.attached, isEmpty);
@@ -517,6 +544,133 @@ void main() {
       expect(bob.platform.running, 1);
       expect(alice.video.remoteCamera, isTrue);
     });
+
+    /// 被叫点了「视频接听」，接通、控制通道打开。
+    Future<void> videoAnswer() async {
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await bob.call.answerCall();
+      await settle();
+    }
+
+    test('视频接听：接通而且视频可用才放行，只放行一次', () async {
+      await videoAnswer();
+      expect(bob.call.state, CallState.connected);
+      expect(bob.call.takeCameraRequest(), isFalse, reason: '控制通道还没打开');
+      await openControl();
+      expect(bob.platform.constraints, isEmpty, reason: '服务自己不去开');
+      expect(bob.call.takeCameraRequest(), isTrue);
+      expect(bob.call.takeCameraRequest(), isFalse);
+      expect(alice.call.takeCameraRequest(), isFalse);
+      await bob.call.setCameraEnabled(true);
+      expect(alice.video.remoteCamera, isTrue);
+    });
+
+    test('不放行：语音接听、语音来电、明文来电、编号对不上、不在响铃', () async {
+      Future<void> expectClosed(String how) async {
+        await bob.call.answerCall();
+        await settle();
+        expect(bob.call.state, CallState.connected, reason: how);
+        if (how != '明文来电') await openControl();
+        expect(bob.call.takeCameraRequest(), isFalse, reason: how);
+        alice.call.hangup();
+        await settle();
+      }
+
+      bob.call.openCameraOnConnect(null);
+      bob.call.openCameraOnConnect('还没有来电');
+      for (final how in ['语音接听', '编号对不上', '没有编号', '接通后才登记']) {
+        await alice.call.makeCall(bobId, video: true);
+        await settle();
+        if (how == '编号对不上') bob.call.openCameraOnConnect('别的');
+        if (how == '没有编号') bob.call.openCameraOnConnect(null);
+        if (how == '接通后才登记') {
+          await bob.call.answerCall();
+          await settle();
+          bob.call.openCameraOnConnect(bob.call.callId);
+        }
+        await expectClosed(how);
+      }
+      await alice.call.makeCall(bobId);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await expectClosed('明文来电');
+
+      // 密文的语音来电
+      alice = VideoPhone(server, aliceId, alice.signal, enc.sdpA,
+          encrypted: true);
+      await alice.call.makeCall(bobId);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await expectClosed('语音来电');
+    });
+
+    test('视频接听后作废：切到后台、挂断后的下一通、控制通道迟迟不开', () async {
+      await videoAnswer();
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+      lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await openControl();
+      expect(bob.call.takeCameraRequest(), isFalse);
+      expect(bob.call.videoNotice.value, CallVideoNotice.cameraClosedOnHide);
+      alice.call.hangup();
+      await settle();
+
+      await videoAnswer();
+      alice.call.hangup();
+      await settle();
+      await callThrough();
+      await openControl();
+      expect(bob.call.takeCameraRequest(), isFalse, reason: '上一通登记的');
+      alice.call.hangup();
+      await settle();
+
+      await alice.call.makeCall(bobId, video: true);
+      await settle();
+      bob.call.openCameraOnConnect(bob.call.callId);
+      await bob.call.answerCall();
+      await settle();
+      fakeAsync((async) {
+        bob.pc.mediaUp();
+        async.elapse(kCallControlOpenTimeout + const Duration(seconds: 1));
+      });
+      expect(bob.video.availability,
+          CallVideoAvailability.temporarilyUnavailable);
+      expect(bob.call.takeCameraRequest(), isFalse);
+      await openControl();
+      expect(bob.video.availability, CallVideoAvailability.available);
+      expect(bob.call.takeCameraRequest(), isFalse, reason: '恢复后要自己点');
+    });
+
+    for (final how in ['自己挂断', '对方挂断', '切到后台']) {
+      test('视频接听，等摄像头权限时$how：迟到的摄像头当场停掉', () async {
+        await videoAnswer();
+        await openControl();
+        final gate = bob.platform.cameraGate = Completer<void>();
+        expect(bob.call.takeCameraRequest(), isTrue);
+        final opening = bob.call.setCameraEnabled(true);
+        await settle();
+        switch (how) {
+          case '自己挂断':
+            bob.call.hangup();
+          case '对方挂断':
+            alice.call.hangup();
+          default:
+            lifecycle([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+        }
+        await settle();
+        gate.complete();
+        await settle();
+        expect(await opening, CallCameraResult.cancelled);
+        expect(bob.platform.captures, hasLength(1));
+        expect(bob.platform.running, 0);
+        expect(bob.attached, isEmpty);
+        if (how == '切到后台') {
+          expect(bob.call.state, CallState.connected);
+          lifecycle([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+        }
+      });
+    }
 
     test('对方的任何消息都打不开本机摄像头', () async {
       await callThrough();
@@ -1074,13 +1228,14 @@ void main() {
   });
 
   group('A5c 振铃标记与陌生人', () {
-    void ring({int? from = bobId, Object? video}) => server.deliver(WsMessage(
+    void ring({int? from = bobId, Object? video, Object? offline}) => server.deliver(WsMessage(
           type: 'call_ringing',
           fromUserId: from,
           toUserId: aliceId,
           metadata: {
             'call_id': server.sent('call_offer').last.metadata!['call_id'],
             if (video != null) 'video': video,
+            if (offline != null) 'callee_offline': offline,
           },
           timestamp: 0,
         ));
@@ -1101,6 +1256,37 @@ void main() {
       await settle();
       expect(alice.events.where((e) => e.state == CallState.ringing),
           hasLength(1));
+    });
+
+    test('对方没有设备在线：先标明可能不在线，有设备响铃后撤掉，不再出现', () async {
+      server.intercept = (m) => m.type == 'call_ringing' ? [] : [m];
+      await alice.call.makeCall(bobId);
+      await settle();
+      ring(from: null, offline: 1);
+      ring(from: null);
+      ring();
+      ring();
+      ring(from: null, offline: 1);
+      await settle();
+      expect(
+          alice.events
+              .where((e) => e.state == CallState.ringing)
+              .map((e) => e.peerMayBeOffline),
+          [true, false]);
+      alice.call.hangup();
+      await settle();
+
+      // 上一通停在「可能不在线」，不能带到下一通；设备不能自称不在线
+      for (final from in [null, bobId]) {
+        await alice.call.makeCall(bobId);
+        await settle();
+        alice.events.clear();
+        ring(from: from, offline: from);
+        await settle();
+        expect(alice.events.single.peerMayBeOffline, isFalse);
+        alice.call.hangup();
+        await settle();
+      }
     });
 
     test('提示不影响结果：没有标记但 answer 声明支持，照常视频', () async {

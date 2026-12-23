@@ -574,11 +574,10 @@ class SettingsSwitchRow extends StatelessWidget implements SettingsSeparated {
           ExcludeFocus(
               child: DesktopLayout.enabled
                   ? SizedBox(
-                      height: 24,
+                      height: TgMac.switchHeight,
                       child: FittedBox(
-                          child: Switch.adaptive(
-                              value: value, onChanged: onChanged)))
-                  : Switch.adaptive(value: value, onChanged: onChanged)),
+                          child: TgSwitch(value: value, onChanged: onChanged)))
+                  : TgSwitch(value: value, onChanged: onChanged)),
         ]),
       ),
     );

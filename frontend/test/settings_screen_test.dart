@@ -21,6 +21,7 @@ import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/theme/theme_skin_provider.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/sonar/safety_waveform.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:flutter/cupertino.dart';
@@ -93,7 +94,7 @@ void main() {
       overrides: [userProfileProvider.overrideWith((ref) => _Profile())],
       child: _Themed(desktop
           ? DesktopShell(
-        rail: (_) => const SizedBox(),
+        rail: (_, __) => const SizedBox(),
               currentTab: DesktopTab.values.last,
               onSelectTab: (_) {},
               master: const ProfileScreen(),
@@ -150,7 +151,7 @@ void main() {
       for (final gone in ['波形', '心情', '迁移', '预览']) {
         expect(find.textContaining(gone, skipOffstage: false), findsNothing);
       }
-      expect(find.byType(Switch, skipOffstage: false), findsNothing);
+      expect(find.byType(TgSwitch, skipOffstage: false), findsNothing);
       expect(row('退出登录'), findsOneWidget);
       expect(row('删除账号'), findsOneWidget);
       await close(tester);

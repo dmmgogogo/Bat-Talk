@@ -100,7 +100,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
             icon: Icons.close_rounded,
             iconSize: 29,
             tooltip: text.t('close'),
-            onPressed: () => Navigator.maybePop(context),
+            onPressed: () => backInTgSheet(context),
           ),
           trailing: TgButton(
             icon: Icons.check_rounded,

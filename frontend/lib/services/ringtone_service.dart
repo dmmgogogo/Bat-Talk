@@ -1,15 +1,20 @@
 // just_audio 的 StreamAudioSource 自 0.6.6 起一直标 @experimental（0.10.6 仍是），
 // 但签名多年未变，内存合成 WAV 正是其官方用例；刻意保留，依赖版本由 pubspec.lock 锁定。
 // ignore_for_file: experimental_member_use
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../utils/debug_log_buffer.dart';
+import 'audio_service.dart';
 
 /// 铃声服务 - 来电铃声 & 回铃音
 ///
-/// - 来电铃声 (ringtone): 接收方来电时播放
+/// - 来电铃声 (ringtone): 接收方来电时播放，手机上同时循环震动
 /// - 回铃音 (ringback): 发起方等待对方接听时播放
 class RingtoneService {
   static final RingtoneService _instance = RingtoneService._internal();
@@ -18,18 +23,48 @@ class RingtoneService {
 
   final Logger _logger = createLogger();
 
+  /// 手机上的震动和铃声模式，由 IncomingCallAlert.kt、AppDelegate.swift 实现。
+  static const MethodChannel _channel = MethodChannel('secure_chat/ringtone');
+
+  /// 正在响的这一次来电，停铃后为 null。准备途中停了铃，后面的步骤据此作废。
+  Object? _ring;
+
+  /// 来电正在响铃（包括只震动、只弹窗的）。
+  bool get isRinging => _ring != null;
   AudioPlayer? _ringtonePlayer;
   AudioPlayer? _ringbackPlayer;
 
   // ============= 来电铃声（接收方） =============
 
-  Future<void> playRingtone() async {
-    try {
-      // 先停掉旧的
-      await _forceStopPlayer(_ringtonePlayer);
+  static bool get _isIOS =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  static bool get _isPhone =>
+      _isIOS || (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
 
-      final player = AudioPlayer();
+  Future<void> playRingtone() async {
+    final ring = _ring = Object();
+    try {
+      // 在第一个 await 之前发出，之后的停铃才一定排在它后面
+      final audible = _startAlert();
+
+      // 先停掉旧的
+      final old = _ringtonePlayer;
+      _ringtonePlayer = null;
+      await _forceStopPlayer(old);
+      if (!await audible || _ring != ring) return;
+
+      final player = AudioPlayer(
+        // 默认会跟着全局音频会话变回媒体用途
+        androidApplyAudioAttributes: false,
+        // iOS 上会把会话改成不理会静音开关的类别，响铃时由原生设置
+        handleAudioSessionActivation: !_isIOS,
+      );
       _ringtonePlayer = player;
+      // 走铃声音量。要在加载之前设，其他平台上不起作用
+      await player.setAndroidAudioAttributes(const AndroidAudioAttributes(
+        contentType: AndroidAudioContentType.sonification,
+        usage: AndroidAudioUsage.notificationRingtone,
+      ));
 
       final wavBytes = _generateToneWav(
         freq1: 440.0,
@@ -51,10 +86,32 @@ class RingtoneService {
     }
   }
 
+  /// 可以重复调用。
   Future<void> stopRingtone() async {
+    if (_ring == null) return;
+    _ring = null;
     final player = _ringtonePlayer;
     _ringtonePlayer = null;
+    // 震动不等播放器
+    if (_isPhone) unawaited(_invoke('stopAlert'));
     await _forceStopPlayer(player);
+    // 等铃声停了再还原，否则静音时会漏出一小段；这期间又来电的话由那次还原
+    if (_isIOS && _ring == null) await _invoke('releaseAudio');
+  }
+
+  /// 开始震动，返回要不要播放铃声：安卓震动、静音、勿扰时，iOS 正在录语音时不播。
+  /// 问不到就播，不能漏掉来电。
+  Future<bool> _startAlert() async =>
+      !_isPhone ||
+      await _invoke('startAlert', AudioService.microphoneInUse) != false;
+
+  Future<Object?> _invoke(String method, [Object? arguments]) async {
+    try {
+      return await _channel.invokeMethod<Object?>(method, arguments);
+    } catch (e) {
+      _logger.w('来电提醒 $method 失败: $e');
+      return null;
+    }
   }
 
   // ============= 回铃音（发起方） =============
@@ -95,13 +152,7 @@ class RingtoneService {
   // ============= 全部停止 =============
 
   Future<void> stopAll() async {
-    // 取引用后立即置空，避免竞态
-    final rp = _ringtonePlayer;
-    final bp = _ringbackPlayer;
-    _ringtonePlayer = null;
-    _ringbackPlayer = null;
-    await _forceStopPlayer(rp);
-    await _forceStopPlayer(bp);
+    await Future.wait([stopRingtone(), stopRingback()]);
   }
 
   /// 强制停止并释放一个播放器（不依赖任何标志位）

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../models/group_model.dart';
-import '../../../providers/contact_key_provider.dart';
 import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart' show syncCoordinatorProvider;
@@ -13,6 +12,7 @@ import '../../../services/group_key_selfwrap_service.dart';
 import '../../../services/group_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_metrics.dart';
@@ -77,9 +77,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   @override
   Widget build(BuildContext context) {
     ref.watch(appLanguageProvider);
-    // 公钥有未确认的变更时不能给他群密钥，所以先不让选。到了第二步也要检查
-    _selected.removeWhere(
-        (id) => ref.watch(contactKeyStateProvider(id)).blocked);
+    pruneSelection(ref, _selected);
     return PopScope(
       // 第二步按返回是回到选人
       canPop: !_naming,
@@ -98,7 +96,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
               icon: Icons.arrow_back_ios_new_rounded,
               iconSize: 20,
               tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => Navigator.maybePop(context),
+              onPressed: () => backInTgSheet(context),
             ),
             // 不选人也能建，之后再邀请
             trailing: _naming
@@ -246,28 +244,39 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       }
 
       // 群已经建好，下面失败只提示，不能报「创建失败」。没有密钥就不邀请，进来也看不了消息
-      var inviteFailed = false;
+      Object? inviteError;
       var withoutKey = 0;
-      if (invited.isNotEmpty) {
+      if (invited.isNotEmpty && hasKey) {
         try {
-          if (!hasKey) throw StateError('本机没有这个群的密钥');
           withoutKey = await inviteWithGroupKey(groups,
               groupId: groupId, memberIds: invited, onInvited: () {
             if (mounted) sync.requestGroupList();
           });
         } catch (e) {
           debugPrint('建群后邀请好友失败: $e');
-          inviteFailed = true;
+          inviteError = e;
         }
       }
 
       closeLoading();
       if (mounted) {
+        final root = Navigator.of(context, rootNavigator: true);
+        if (!hasKey || inviteError != null) {
+          // 要让用户看清楚，用弹窗。先关掉本页，再在根导航上弹
+          closeTgSheet(context);
+          showErrorDialog(
+            root.context,
+            text.t(hasKey ? 'invite_failed' : 'group_no_key_title'),
+            hasKey
+                ? '${text.t('group_created_no_invite')}\n\n'
+                    '${sendErrorText(inviteError!, text)}'
+                : text.t('group_no_key_body'),
+          );
+          return;
+        }
         showSnackBar(
           context,
-          inviteFailed
-              ? text.t('group_created_no_invite')
-              : withoutKey > 0
+          withoutKey > 0
                   ? text
                       .t('group_key_partial')
                       .replaceAll('{count}', '$withoutKey')

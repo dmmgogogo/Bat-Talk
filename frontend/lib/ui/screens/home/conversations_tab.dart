@@ -810,23 +810,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ),
       };
 
-  /// 列表从哪几行开始是置顶的，用来决定底色。
-  int _pinnedCount(List<DetailTarget> targets) {
-    final groups = ref.watch(groupPinProvider);
-    final chats =
-        ref.watch(chatFlagsProvider.select((f) => f.pinnedConversations));
-    final conversations = ref.watch(loadedConversationsProvider);
-    var count = 0;
-    for (final t in targets) {
-      final pinned = t.isGroup
-          ? groups.contains(t.id)
-          : chats.contains(conversations?[t.id]?.id);
-      if (!pinned) break;
-      count++;
-    }
-    return count;
-  }
-
   /// 搜索框占的高度。手机上它是列表的第一项，一开始收在顶栏后面，往下拉就露出来。
   static const double _searchTop = Tg.headerBottom - Tg.segmentBottom;
   static const double _searchExtent =
@@ -903,7 +886,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       placeholder = _emptyView(text, filter);
     }
 
-    final pinnedCount = _pinnedCount(targets);
+    final pinnedCount = ref.watch(pinnedCountProvider(filter));
     final pinned = pinnedCount > 0 && !DesktopLayout.enabled;
     final rowHeight = ChatListRow.height(context);
     final archivedRows = hasArchived ? 1 : 0;
@@ -911,6 +894,12 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final pinnedEnd = (DesktopLayout.enabled ? 0 : _searchExtent) +
         (pinnedCount + archivedRows) * rowHeight;
 
+    // 换了筛选、置顶变了，位置没动也要重新算
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _onScroll(_scroll.position.pixels, pinnedEnd);
+      }
+    });
     final headerHeight = _headerHeight(context);
     return Stack(children: [
       Positioned.fill(

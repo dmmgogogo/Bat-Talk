@@ -417,6 +417,96 @@ class TgCheck extends StatelessWidget {
   }
 }
 
+/// 开关：绿底、胶囊形滑块。点按、左右拨、空格和回车都能切换，[onChanged] 为空时不可用。
+class TgSwitch extends StatefulWidget {
+  const TgSwitch({super.key, required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  State<TgSwitch> createState() => _TgSwitchState();
+}
+
+class _TgSwitchState extends State<TgSwitch> {
+  bool _focused = false;
+
+  /// 这次拨动的距离。
+  double _drag = 0;
+
+  void _toggle() => widget.onChanged?.call(!widget.value);
+
+  void _endDrag(DragEndDetails details) {
+    final target = _drag > 0;
+    if (_drag.abs() >= 8 && target != widget.value) _toggle();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = TgColors.of(context);
+    final value = widget.value, enabled = widget.onChanged != null;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
+    return Semantics(
+      toggled: value,
+      enabled: enabled,
+      onTap: enabled ? _toggle : null,
+      child: FocusableActionDetector(
+        enabled: enabled,
+        mouseCursor:
+            enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) => _toggle()),
+        },
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? _toggle : null,
+          onHorizontalDragStart: enabled ? (_) => _drag = 0 : null,
+          onHorizontalDragUpdate:
+              enabled ? (details) => _drag += details.delta.dx : null,
+          onHorizontalDragEnd: enabled ? _endDrag : null,
+          child: Opacity(
+            opacity: enabled ? 1 : 0.5,
+            child: AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOut,
+              width: Tg.switchSize.width,
+              height: Tg.switchSize.height,
+              padding: const EdgeInsets.all(Tg.switchInset),
+              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+              decoration: BoxDecoration(
+                color: value ? colors.switchOn : colors.switchOff,
+                borderRadius: BorderRadius.circular(Tg.switchSize.height / 2),
+              ),
+              foregroundDecoration: _focused
+                  ? BoxDecoration(
+                      border: Border.all(
+                          color: Theme.of(context).colorScheme.primary,
+                          width: 2),
+                      borderRadius:
+                          BorderRadius.circular(Tg.switchSize.height / 2),
+                    )
+                  : null,
+              child: Container(
+                width: Tg.switchKnob.width,
+                height: Tg.switchKnob.height,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(Tg.switchKnob.height / 2),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 一个人：头像、名字、一行说明。[checked] 不为空时行首有勾选圆圈。
 class TgPersonRow extends StatelessWidget {
   const TgPersonRow({

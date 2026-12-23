@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import '../theme/tg_mac_metrics.dart';
 import '../theme/tg_metrics.dart';
 
-/// 标签条的一格。[avatar] 不为空时代替图标。
+/// 标签条的一格。[avatar] 不为空时代替图标；[badge] 大于 0 时显示红点，数量给读屏念。
 typedef DesktopTabItem = ({
   IconData icon,
   String label,
-  bool unread,
+  int badge,
   Widget? avatar,
 });
 
@@ -46,8 +46,7 @@ class DesktopTabBar extends StatelessWidget {
             ),
             foregroundDecoration: BoxDecoration(
               borderRadius: radius,
-              border:
-                  Border.all(color: colors.glassBorder, width: Tg.hairline),
+              border: Border.all(color: colors.glassBorder, width: Tg.hairline),
             ),
             child: Row(children: [
               for (final (i, item) in items.indexed)
@@ -65,6 +64,7 @@ class DesktopTabBar extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
+      value: item.badge > 0 ? '${item.badge}' : null,
       child: Tooltip(
         message: item.label,
         child: Material(
@@ -77,7 +77,7 @@ class DesktopTabBar extends StatelessWidget {
             onTap: () => onTap(index),
             child: Center(
               child: Badge(
-                isLabelVisible: item.unread,
+                isLabelVisible: item.badge > 0,
                 smallSize: 8,
                 backgroundColor: const Color(0xFFFF3B30),
                 child: item.avatar ??

@@ -21,6 +21,13 @@ Future<T?> showTgSheet<T>(BuildContext context, WidgetBuilder builder) {
   ));
 }
 
+/// 卡片里页面的返回、关闭按钮：能退一级就退一级，已经是第一页就关掉卡片。
+/// 不在卡片里时和 [Navigator.maybePop] 一样。
+Future<void> backInTgSheet(BuildContext context) async {
+  final sheet = context.findAncestorStateOfType<_SheetBodyState>();
+  sheet == null ? await Navigator.maybePop(context) : await sheet.back();
+}
+
 /// 关掉 [context] 所在的整张卡片；不在卡片里时退出本页。
 void closeTgSheet(BuildContext context) {
   final sheet = context.findAncestorStateOfType<_SheetBodyState>();
@@ -143,13 +150,10 @@ class _SheetBodyState extends State<_SheetBody> {
     }
   }
 
-  void _back() {
-    final nested = _nested.currentState;
-    if (nested != null && nested.canPop()) {
-      nested.maybePop();
-    } else {
-      close();
-    }
+  /// 第一页也先问它自己：建群的第二步要退回选人，不能直接关掉。
+  Future<void> back() async {
+    final handled = await _nested.currentState?.maybePop() ?? false;
+    if (!handled && mounted) close();
   }
 
   void _dragEnd(double velocity, double height) {
@@ -190,7 +194,7 @@ class _SheetBodyState extends State<_SheetBody> {
     return NavigatorPopHandler(
       onPopWithResult: (_) => _nested.currentState?.maybePop(),
       child: CallbackShortcuts(
-        bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): back},
         child: desktop
             ? Center(
                 child: SizedBox(

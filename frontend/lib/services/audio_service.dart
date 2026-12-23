@@ -37,6 +37,13 @@ class AudioService {
 
   // 录音状态
   bool _isRecording = false;
+
+  /// 录音器从启动到停下的整个过程。不创建 [AudioService] 也能看。
+  static bool get microphoneInUse => _microphoneInUse;
+  static bool _microphoneInUse = false;
+
+  /// 录音器启动途中被 [interruptRecording] 打断。
+  bool _startInterrupted = false;
   Timer? _durationTimer;
   int _recordDuration = 0; // 秒
 
@@ -48,6 +55,11 @@ class AudioService {
   final _recordDurationController = StreamController<int>.broadcast();
   final _playStateController =
       StreamController<AudioPlayState>.broadcast();
+
+  final _interruptedController = StreamController<void>.broadcast();
+
+  /// 录音被通话打断，已经丢弃。
+  Stream<void> get interruptedStream => _interruptedController.stream;
 
   /// 录音时长流（秒）
   Stream<int> get recordDurationStream => _recordDurationController.stream;
@@ -99,9 +111,15 @@ class AudioService {
       }
 
       // 开始录音
+      _microphoneInUse = true;
+      _startInterrupted = false;
       await _recorder.start(config, path: path);
 
       _isRecording = true;
+      if (_startInterrupted) {
+        await cancelRecording();
+        return false;
+      }
       _recordDuration = 0;
 
       // 启动计时器
@@ -114,6 +132,7 @@ class AudioService {
       _logger.i('开始录音: $path');
       return true;
     } catch (e) {
+      _microphoneInUse = false;
       _logger.e('开始录音失败', error: e);
       return false;
     }
@@ -128,6 +147,7 @@ class AudioService {
       _isRecording = false;
 
       final path = await _recorder.stop();
+      _microphoneInUse = false;
       if (path == null) return null;
 
       final duration = _recordDuration;
@@ -149,6 +169,7 @@ class AudioService {
     } catch (e) {
       _logger.e('停止录音失败', error: e);
       _isRecording = false;
+      _microphoneInUse = false;
       return null;
     }
   }
@@ -163,6 +184,7 @@ class AudioService {
       _recordDuration = 0;
 
       final path = await _recorder.stop();
+      _microphoneInUse = false;
 
       // 删除录音文件
       if (path != null && !kIsWeb) {
@@ -175,6 +197,23 @@ class AudioService {
     } catch (e) {
       _logger.e('取消录音失败', error: e);
       _isRecording = false;
+      _microphoneInUse = false;
+    }
+  }
+
+  /// 通话要用麦克风了：丢弃正在录的语音，否则后半段是静音，还会一直录下去。
+  /// 只响铃不调用，拒接后可以接着录。
+  static Future<void> interruptRecording() async {
+    if (!_microphoneInUse) return;
+    final service = _instance;
+    if (service._isRecording) {
+      service._interruptedController.add(null);
+      // 录音器卡住时不能拖住通话
+      await service
+          .cancelRecording()
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
+    } else {
+      service._startInterrupted = true;
     }
   }
 
@@ -285,6 +324,7 @@ class AudioService {
     _recorder.dispose();
     _player.dispose();
     _recordDurationController.close();
+    _interruptedController.close();
     _playStateController.close();
   }
 }

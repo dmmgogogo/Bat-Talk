@@ -12,6 +12,7 @@ import '../../services/ringtone_service.dart';
 import '../../utils/after_frame.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import '../screens/call/call_camera.dart';
 import '../screens/call/call_device_menu.dart';
 import '../screens/call/call_session_controller.dart';
 import '../screens/call/call_session_view.dart';
@@ -35,6 +36,7 @@ class DesktopCallSession extends ChangeNotifier {
       video: video,
       callService: service,
       ringtoneService: DesktopCallOverlay.debugRingtone,
+      onConfirmCamera: _confirmCamera,
       onEnded: _onEnded,
       onClose: _close,
       onRecordSent: _onRecordSent,
@@ -90,6 +92,11 @@ class DesktopCallSession extends ChangeNotifier {
     }
     _watching = true;
     unawaited(service.watchDevices());
+  }
+
+  static Future<bool> _confirmCamera() async {
+    final context = navigatorKey.currentContext;
+    return context != null && await confirmCameraIntro(context, _text);
   }
 
   void _onEnded(CallStateEvent event) {

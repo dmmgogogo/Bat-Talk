@@ -130,26 +130,25 @@ class InfoActions extends StatelessWidget {
           width: TgMac.infoActionSpacing,
           // 圆和文字是同一个按钮
           child: Builder(
-            builder: (button) => MergeSemantics(
-              child: Column(children: [
-                Material(
-                  color: cs.onSurface.withValues(alpha: 0.06),
-                  shape: CircleBorder(
-                      side: BorderSide(
-                          color: colors.glassBorder, width: Tg.hairline)),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => action.onTap(button),
-                    child: SizedBox.square(
-                      dimension: TgMac.infoAction,
-                      child: Icon(action.icon, size: 23, color: cs.onSurface),
+            builder: (button) => Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: () => action.onTap(button),
+                borderRadius: BorderRadius.circular(12),
+                child: Column(children: [
+                  Container(
+                    width: TgMac.infoAction,
+                    height: TgMac.infoAction,
+                    decoration: BoxDecoration(
+                      color: cs.onSurface.withValues(alpha: 0.06),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: colors.glassBorder, width: Tg.hairline),
                     ),
+                    child: Icon(action.icon, size: 23, color: cs.onSurface),
                   ),
-                ),
-                const SizedBox(height: 6),
-                GestureDetector(
-                  onTap: () => action.onTap(button),
-                  child: Text(action.label,
+                  const SizedBox(height: 6),
+                  Text(action.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -157,8 +156,8 @@ class InfoActions extends StatelessWidget {
                           height: 16 / 12,
                           fontWeight: FontWeight.w500,
                           color: cs.onSurface)),
-                ),
-              ]),
+                ]),
+              ),
             ),
           ),
         ),
