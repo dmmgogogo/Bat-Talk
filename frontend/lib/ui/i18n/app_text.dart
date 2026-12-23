@@ -669,6 +669,9 @@ class AppText {
     'patch_ready_title': 'Update ready',
     'patch_ready_body': 'A new version has finished downloading. Fully close the app (swipe it away from the app switcher) and open it again to start using it.',
     'patch_ready_ok': 'Got it',
+    'ok': 'OK',
+    'friends_resent': 'Friend request sent again',
+    'voice_mic_denied': 'Can’t record. Check microphone access',
     'msg_unconfirmed_key': 'Encrypted with an unconfirmed key',
     'msg_unconfirmed_label': 'Key not confirmed',
     'msg_unconfirmed_body':
@@ -1653,6 +1656,9 @@ class AppText {
     'patch_ready_title': 'アップデートの準備ができました',
     'patch_ready_body': '新しいバージョンのダウンロードが完了しました。アプリを完全に終了（アプリ切替画面から上にスワイプ）してから開き直すと反映されます。',
     'patch_ready_ok': 'OK',
+    'ok': 'OK',
+    'friends_resent': '友だち申請を再送信しました',
+    'voice_mic_denied': '録音できません。マイクの許可を確認してください',
     'msg_unconfirmed_key': '未確認の鍵で暗号化されています',
     'msg_unconfirmed_label': '鍵は未確認です',
     'msg_unconfirmed_body':
@@ -2607,6 +2613,9 @@ class AppText {
     'patch_ready_title': '更新已就绪',
     'patch_ready_body': '新版本已下载完成。请彻底关闭 App（在多任务界面上滑退出），再重新打开即可生效。',
     'patch_ready_ok': '知道了',
+    'ok': '好',
+    'friends_resent': '已重新发送好友请求',
+    'voice_mic_denied': '无法录音，请检查麦克风权限',
     'msg_unconfirmed_key': '使用未确认的密钥加密',
     'msg_unconfirmed_label': '密钥未经确认',
     'msg_unconfirmed_body':
