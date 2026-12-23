@@ -18,9 +18,11 @@ import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/chat/contact_info_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
+import 'package:bat_talk/ui/screens/chat/widgets/chat_security.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -296,12 +298,12 @@ void main() {
     await show(tester);
     await openAlice(tester);
     void status() {
-      final text = find.descendant(
-          of: find.byType(ChatDesktopHeader), matching: find.text('未验证'));
-      expect(text, findsOneWidget);
-      final paragraph = tester.renderObject<RenderParagraph>(
-          find.descendant(of: text, matching: find.byType(RichText)));
-      expect(paragraph.didExceedMaxLines, isFalse);
+      final icon = find.descendant(
+          of: find.byType(ChatDesktopHeader),
+          matching: find.byType(ChatSecurityIcon));
+      expect(tester.widget<ChatSecurityIcon>(icon).label, '端到端加密，未验证');
+      expect(tester.getSize(icon), const Size(13, 13));
+      expect(icon.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
 
@@ -450,12 +452,26 @@ void main() {
 
       check(find.byType(DesktopRail));
       expect(checked, 3);
-      check(find
+      final capsule = find
           .descendant(
               of: find.byType(ChatDesktopHeader),
               matching: find.byType(GlassSurface))
-          .first);
-      expect(checked, greaterThanOrEqualTo(7), reason: '名字、在线、加密、验证状态');
+          .first;
+      check(capsule);
+      expect(checked, 5, reason: '名字、在线');
+      // 加密状态只剩图标，三种颜色都要看得清（图形的标准是 3）
+      final at = tester.getCenter(find.byType(ChatSecurityIcon));
+      final behind = Color.alphaBlend(
+          fill(capsule), palette.colorAt(at.dx / 1298, at.dy / 779));
+      final colors = TgChatColors.forTheme(theme);
+      for (final color in [
+        colors.glassSecondary,
+        colors.glassVerified,
+        colors.glassWarning,
+      ]) {
+        expect(contrast(color, behind), greaterThanOrEqualTo(3),
+            reason: '$color 在 $behind 上');
+      }
       await close(tester);
     });
   }

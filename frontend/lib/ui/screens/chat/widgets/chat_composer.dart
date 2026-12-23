@@ -423,11 +423,9 @@ class ChatDesktopHeader extends StatelessWidget {
     this.backButton,
     required this.avatar,
     required this.title,
+    required this.security,
     required this.subtitle,
     this.subtitleColor,
-    this.detail,
-    this.status,
-    this.statusColor,
     this.onTap,
     this.actions = const [],
   });
@@ -436,20 +434,17 @@ class ChatDesktopHeader extends StatelessWidget {
   final Widget? backButton;
   final Widget avatar;
   final String title;
+
+  /// 名字右边的加密状态图标，名字太长时只省略名字。
+  final Widget security;
   final String subtitle;
 
   /// 默认 [TgChatColors.glassSecondary]（在线时传 glassAccent）。
   final Color? subtitleColor;
 
-  /// 接在 [subtitle] 后面的说明，放不下时先省略。
-  final String? detail;
-
-  /// 副标题末尾带小锁的状态（单聊放验证状态），始终完整显示，不会被省略。
-  final String? status;
-  final Color? statusColor;
   final VoidCallback? onTap;
 
-  /// 右边胶囊里的按钮，用 [ChatHeaderAction]，最后一个是菜单。窄到放不下验证状态时只留
+  /// 右边胶囊里的按钮，用 [ChatHeaderAction]，最后一个是菜单。窄到放不下名字时只留
   /// 菜单，其余的菜单里也有。
   final List<Widget> actions;
 
@@ -504,18 +499,37 @@ class ChatDesktopHeader extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      title,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        height: 1.2,
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.onSurface,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  security,
+                                ],
+                              ),
                               Text(
-                                title,
+                                subtitle,
                                 style: TextStyle(
-                                  fontSize: 13,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w600,
-                                  color: cs.onSurface,
-                                ),
+                                    fontSize: 11,
+                                    height: 1.25,
+                                    color: subtitleColor ??
+                                        TgChatColors.of(context)
+                                            .glassSecondary),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              _buildSubtitle(TgChatColors.of(context)),
                             ],
                           ),
                         ),
@@ -544,38 +558,6 @@ class ChatDesktopHeader extends StatelessWidget {
         ],
       );
       }),
-    );
-  }
-
-  Widget _buildSubtitle(TgChatColors colors) {
-    final muted = TextStyle(fontSize: 11, height: 1.25, color: colors.glassSecondary);
-    final line = Text.rich(
-      TextSpan(
-        text: subtitle,
-        style: muted.copyWith(color: subtitleColor),
-        children: [
-          if (detail != null) TextSpan(text: ' · $detail', style: muted),
-        ],
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
-    if (status == null) return line;
-    final color = statusColor ?? colors.glassSecondary;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(child: line),
-        Text(' · ', style: muted),
-        Icon(Icons.lock_outline_rounded, size: 12, color: color),
-        const SizedBox(width: 3),
-        Text(
-          status!,
-          style: TextStyle(
-              fontSize: 11, height: 1.25, fontWeight: FontWeight.w500, color: color),
-          maxLines: 1,
-        ),
-      ],
     );
   }
 }

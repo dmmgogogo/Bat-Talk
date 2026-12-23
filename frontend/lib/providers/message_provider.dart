@@ -248,6 +248,7 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
   void dispose() {
     _keyChanges.cancel();
     _sync.detach(_live);
+    historyStart.dispose();
     super.dispose();
   }
 
@@ -390,33 +391,57 @@ class MessagesNotifier extends StateNotifier<AsyncValue<List<Message>>> {
 
   bool _loadingMore = false;
 
+  /// 服务器确认过没有比它更早的消息的那条 id，没确认过为 null。
+  final historyStart = ValueNotifier<int?>(null);
+
+  static int? _oldestId(List<Message> messages) {
+    int? oldest;
+    for (final m in messages) {
+      final id = serverMessageId(m.id);
+      if (id != null && (oldest == null || id < oldest)) oldest = id;
+    }
+    return oldest;
+  }
+
+  /// [messages] 是否已经到最早处。重建缓存后列表可能变短，所以要和当时的 id 比。
+  bool reachedStart(List<Message> messages) {
+    final start = historyStart.value, oldest = _oldestId(messages);
+    return start != null && oldest != null && oldest <= start;
+  }
+
   /// 翻页和同步排队执行，合并进当时的列表，失败时保留原列表。
-  Future<void> loadMore() async {
-    if (_loadingMore || state is! AsyncData<List<Message>>) return;
+  /// 返回有没有翻到更早的消息。
+  Future<bool> loadMore() async {
+    if (_loadingMore || state is! AsyncData<List<Message>>) return false;
+    if (reachedStart(_live.current())) return false;
     _loadingMore = true;
+    var loaded = false;
     try {
       await _sync.runExclusive(privateCursorKey(conversationId), () async {
         if (!mounted) return;
-        final ids = [
-          for (final m in _live.current())
-            if (serverMessageId(m.id) case final id?) id
-        ];
-        if (ids.isEmpty) return;
+        final oldest = _oldestId(_live.current());
+        if (oldest == null) return;
         final older = await _messageService.getMessages(
           conversationId: conversationId,
           contactUserId: contactUserId,
-          beforeMessageId: ids.reduce((a, b) => a < b ? a : b),
+          beforeMessageId: oldest,
         );
-        if (!mounted || older.isEmpty) return;
+        if (!mounted) return;
+        if (older.isEmpty) {
+          historyStart.value = oldest;
+          return;
+        }
         final merged = _rules.merge(_live.current(), older);
         state = AsyncValue.data(merged);
         _persistToCache(merged);
+        loaded = (_oldestId(merged) ?? oldest) < oldest;
       });
     } catch (e) {
       debugPrint('加载更早的私聊消息失败: $e');
     } finally {
       _loadingMore = false;
     }
+    return loaded;
   }
 
   void addMessage(Message message) {

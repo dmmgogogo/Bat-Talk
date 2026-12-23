@@ -58,6 +58,7 @@ import 'widgets/chat_composer.dart';
 import 'widgets/composer_sending.dart';
 import 'widgets/chat_date_separator.dart';
 import 'widgets/chat_header.dart';
+import 'widgets/chat_security.dart';
 import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
@@ -67,13 +68,13 @@ import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/sonar/encryption_hairline.dart';
 import '../../widgets/photo_sending.dart';
 import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/contact_key_provider.dart';
 import '../../../providers/photo_outbox_provider.dart';
 import '../../../services/contact_key_service.dart';
 import '../../../services/attachment_sender.dart';
+import '../../../services/e2ee/e2ee_flags.dart';
 import '../../contact_key_text.dart';
 import '../security/contact_security_screen.dart';
 
@@ -520,6 +521,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             _scrollController.position.maxScrollExtent - 200) {
       // 加载更多历史消息
       ref.read(messagesProvider(_chatKey).notifier).loadMore();
+    }
+  }
+
+  /// 停在最早处时往前翻，直到满屏或确认没有更早的。只读时只看本机历史。
+  Future<void> _fillHistory() async {
+    if (!mounted ||
+        !_scrollController.hasClients ||
+        _scrollController.position.extentAfter > 200 ||
+        _signalService.identityReadOnly) {
+      return;
+    }
+    final loaded =
+        await ref.read(messagesProvider(_chatKey).notifier).loadMore();
+    // 仍不满一屏时布局尺寸不变，不会再有通知，要自己接着查
+    if (loaded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fillHistory());
     }
   }
 
@@ -1877,7 +1894,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   static double get _headerRowHeight =>
       DesktopLayout.enabled ? ChatComposerStyle.headerRow : ChatHeader.height;
 
-  /// 顶部悬浮层（顶栏 + 置顶条 + 加密提示条）的总高度，消息列表据此留出顶部空白。
+  /// 顶部悬浮层（顶栏 + 置顶条 + 密钥横幅）的总高度，消息列表据此留出顶部空白。
   /// 顶部浮层渲染后的实际高度（随置顶条、皮肤、系统字号变化），由 [_measureTopOverlay] 回填。
   final _topOverlayKey = GlobalKey();
   double? _measuredTopOverlay;
@@ -1897,13 +1914,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 首帧尚未测量：按各部分的大致高度估算，下一帧换成实测值。
     var h = MediaQuery.paddingOf(context).top + _headerRowHeight;
     if (_pinnedMessage != null) h += 46;
-    if (_showSecurityBar) h += 40; // 加密提示胶囊
+    if (_keyBlocked) h += 40; // 密钥横幅
     return h;
   }
 
-  /// 桌面把加密和验证状态并进顶栏胶囊，只在公钥有问题时才单独显示阻断横幅。
-  bool get _showSecurityBar =>
-      !DesktopLayout.enabled ||
+  /// 平时加密和验证状态只是名字旁边的小图标，公钥有问题时才另外显示阻断横幅。
+  bool get _keyBlocked =>
       ref.watch(contactKeyStateProvider(widget.contactId)).blocked;
 
   /// 参照 Telegram（iOS 26）：不铺整条顶栏，左侧圆形返回键、中间名字胶囊、右侧头像，
@@ -1925,87 +1941,61 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   TgChat.barSide, TgChat.barGap, TgChat.barSide, 0),
               child: _buildPinnedBar(theme),
             ),
-          // 加密状态行做成 Telegram 置顶条那样的玻璃胶囊（两套皮肤都显示）。
-          if (_showSecurityBar)
+          if (_keyBlocked)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                   TgChat.barSide, TgChat.barGap, TgChat.barSide, 0),
-              child: _buildSecurityBar(theme, text),
+              child: _buildKeyBanner(theme, text),
             ),
         ],
       ),
     );
   }
 
-  /// 加密状态和验证状态，点击进安全码页。公钥有未确认的变更时换成阻断横幅。
-  Widget _buildSecurityBar(ThemeData theme, AppText text) {
-    final colors = theme.colorScheme, glass = TgChatColors.forTheme(theme);
+  /// 公钥有未确认的变更或记录损坏时的阻断横幅，点击进安全码页。
+  Widget _buildKeyBanner(ThemeData theme, AppText text) {
+    final colors = theme.colorScheme;
     final state = ref.watch(contactKeyStateProvider(widget.contactId));
-    if (state.blocked) {
-      final desktop = DesktopLayout.enabled;
-      final banner = Material(
-        color: colors.errorContainer,
+    final desktop = DesktopLayout.enabled;
+    final banner = Material(
+      color: colors.errorContainer,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: _openContactSecurity,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              mainAxisSize: desktop ? MainAxisSize.min : MainAxisSize.max,
-              children: [
-                Icon(Icons.gpp_maybe_outlined,
-                    size: 20, color: colors.onErrorContainer),
-                const SizedBox(width: 10),
-                Flexible(
-                  fit: desktop ? FlexFit.loose : FlexFit.tight,
-                  child: Text(
-                    text
-                        .t(state.unreadable
-                            ? 'contact_key_unreadable_banner'
-                            : 'contact_key_changed_banner')
-                        .replaceAll('{name}', widget.contactName),
-                    style: TextStyle(
-                        fontSize: 13, color: colors.onErrorContainer),
-                  ),
+        onTap: _openContactSecurity,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            mainAxisSize: desktop ? MainAxisSize.min : MainAxisSize.max,
+            children: [
+              Icon(Icons.gpp_maybe_outlined,
+                  size: 20, color: colors.onErrorContainer),
+              const SizedBox(width: 10),
+              Flexible(
+                fit: desktop ? FlexFit.loose : FlexFit.tight,
+                child: Text(
+                  text
+                      .t(state.unreadable
+                          ? 'contact_key_unreadable_banner'
+                          : 'contact_key_changed_banner')
+                      .replaceAll('{name}', widget.contactName),
+                  style: TextStyle(
+                      fontSize: 13, color: colors.onErrorContainer),
                 ),
-              ],
-            ),
-          ),
-        ),
-      );
-      // 桌面右栏很宽，横幅按内容收住并居中
-      return desktop
-          ? Center(
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: banner),
-            )
-          : banner;
-    }
-    final verified = state.status == ContactKeyStatus.verified;
-    return ChatComposerStyle.clickable(GestureDetector(
-      onTap: _openContactSecurity,
-      behavior: HitTestBehavior.opaque,
-      child: GlassSurface(
-        radius: 16,
-        child: EncryptionHairline(
-          text: text
-              .t('sonar_chat_e2ee')
-              .replaceAll('{name}', widget.contactName),
-          color: glass.glassAccent,
-          divider: false,
-          padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
-          trailing: Text(
-            contactKeyStatusText(state.status, text),
-            style: TextStyle(
-              fontSize: 11.5,
-              color: verified ? glass.glassAccent : glass.glassSecondary,
-            ),
+              ),
+            ],
           ),
         ),
       ),
-    ));
+    );
+    // 桌面右栏很宽，横幅按内容收住并居中
+    return desktop
+        ? Center(
+            child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: banner),
+          )
+        : banner;
   }
 
   Future<void> _startCall({required bool video}) async {
@@ -2057,29 +2047,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       onPressed: () => Navigator.pop(context),
     );
     final presence = formatLastSeen(lastSeenAt, text, online: isOnline);
+    final security = ChatSecurityIcon.contact(
+        ref.watch(contactKeyStateProvider(widget.contactId)).status, text);
     if (DesktopLayout.enabled) {
       final glass = TgChatColors.forTheme(theme);
-      final keyState = ref.watch(contactKeyStateProvider(widget.contactId));
       return ChatDesktopHeader(
         backButton:
             DesktopNav.showBackButton(context) ? backButton : null,
         avatar: avatar,
         title: widget.contactName,
+        security: security,
         subtitle: presence,
         subtitleColor: online ? glass.glassAccent : null,
-        detail: keyState.blocked
-            ? null
-            : text
-                .t('sonar_chat_e2ee')
-                .replaceAll('{name}', widget.contactName),
-        status: contactKeyStatusText(keyState.status, text),
-        statusColor: keyState.blocked
-            ? glass.glassError
-            : keyState.status == ContactKeyStatus.verified
-                ? glass.glassAccent
-                : theme.brightness == Brightness.dark
-                    ? const Color(0xFFFFB74D)
-                    : const Color(0xFF9A5B00),
         onTap: _openContactInfo,
         actions: [
           if (DesktopCaps.calls) ...[
@@ -2105,6 +2084,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     return ChatHeader(
       target: DetailTarget.chat(widget.contactId),
       title: widget.contactName,
+      security: security,
       subtitle: presence,
       subtitleColor:
           online ? TgChatColors.forTheme(theme).glassAccent : null,
@@ -2158,6 +2138,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 icon: Icons.chat_bubble_rounded,
                 title: text.t('chat_start_new_conversation'),
                 subtitle: text.t('chat_send_first_message'),
+                footer: _buildE2eeNotice(text),
               ),
             ),
           ),
@@ -2191,11 +2172,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     icon: Icons.chat_bubble_rounded,
                     title: text.t('no_messages'),
                     subtitle: text.t('start_chatting'),
+                    footer: _buildE2eeNotice(text),
                   ),
                 );
               }
 
-              return ListView.builder(
+              final list = ListView.builder(
                 controller: _scrollController,
                 // 触控板滚动也算拖动，桌面滚动消息时焦点要留在输入框
                 keyboardDismissBehavior: DesktopLayout.enabled
@@ -2205,8 +2187,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 // 顶部留出悬浮顶栏的高度，最早的消息滚到底时不会被顶栏挡住。
                 padding:
                     EdgeInsets.only(top: topOverlayHeight + 8),
-                itemCount: messages.length,
+                itemCount: messages.length + 1,
                 itemBuilder: (context, index) {
+                  if (index == messages.length) {
+                    return _buildHistoryStart(allMessages, text);
+                  }
                   final message = messages[index];
                   // 以「发送者是否为当前用户」判断左右（与 AuthService.getCurrentUserId 统一 int 类型，避免 iOS/H5 差异）
                   // currentUserId 未就绪时回退为「发送者 != 联系人」
@@ -2270,6 +2255,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   );
                 },
               );
+              // 不满一屏时没有滚动事件，靠布局变化去查有没有更早的
+              return NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  _fillHistory();
+                  return false;
+                },
+                child: list,
+              );
             },
             loading: () => Center(
                 child: CircularProgressIndicator(
@@ -2295,6 +2288,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildE2eeNotice(AppText text) => ChatE2eeNotice(
+        text.t(kSendEncryptedCall ? 'chat_e2ee_notice_calls' : 'chat_e2ee_notice'),
+        onTap: _openContactInfo,
+      );
+
+  /// 列表最顶端：确认服务器上没有更早的消息之后才显示加密说明。
+  Widget _buildHistoryStart(List<Message> messages, AppText text) {
+    final notifier = ref.read(messagesProvider(_chatKey).notifier);
+    return ValueListenableBuilder<int?>(
+      valueListenable: notifier.historyStart,
+      builder: (context, _, __) => notifier.reachedStart(messages)
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: TgChat.bubbleGap),
+              child: _buildE2eeNotice(text),
+            )
+          : const SizedBox.shrink(),
     );
   }
 
