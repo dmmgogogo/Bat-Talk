@@ -171,8 +171,8 @@ class _ChatPreviewCardState extends ConsumerState<ChatPreviewCard> {
         ));
         if (items.length == _firstBatch) show(List.of(items));
       }
+      show(items); // 不等登记写盘
     });
-    show(items);
   }
 
   Future<void> _readGroup(
@@ -228,8 +228,8 @@ class _ChatPreviewCardState extends ConsumerState<ChatPreviewCard> {
         ));
         if (items.length == _firstBatch) show(visible());
       }
+      show(visible());
     });
-    show(visible());
   }
 
   // ===== 界面 =====
