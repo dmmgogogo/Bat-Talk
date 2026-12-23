@@ -172,6 +172,10 @@ class TgChatColors {
     required this.bubbleEdge,
     required this.admin,
     required this.owner,
+    required this.warningPill,
+    required this.glassSecondary,
+    required this.glassAccent,
+    required this.glassError,
   });
 
   /// 日期胶囊、系统提示，白字。
@@ -184,11 +188,23 @@ class TgChatColors {
   final Color admin;
   final Color owner;
 
+  /// 气泡下面的警告标注，白字。
+  final Color warningPill;
+
+  /// 玻璃底上的次要文字、主色文字、警告。底下透出聊天背景，比白底上的深一档才看得清。
+  final Color glassSecondary;
+  final Color glassAccent;
+  final Color glassError;
+
   static const _light = TgChatColors._(
-    datePill: Color(0xB3627684),
+    datePill: Color(0xD940684D),
     bubbleEdge: Color(0x1F000000),
     admin: Color(0xFF48A354),
     owner: Color(0xFF956AC8),
+    warningPill: Color(0xF0B3261E),
+    glassSecondary: Color(0xFF5F6468),
+    glassAccent: Color(0xFF0062BD),
+    glassError: Color(0xFFB71C1C),
   );
 
   static const _dark = TgChatColors._(
@@ -196,8 +212,14 @@ class TgChatColors {
     bubbleEdge: Color(0x00000000),
     admin: Color(0xFF6CC479),
     owner: Color(0xFFB794E4),
+    warningPill: Color(0xF0B3261E),
+    glassSecondary: Color(0xFF8D8E93),
+    glassAccent: Color(0xFF5E9CF8),
+    glassError: Color(0xFFFF6961),
   );
 
-  static TgChatColors of(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? _dark : _light;
+  static TgChatColors of(BuildContext context) => forTheme(Theme.of(context));
+
+  static TgChatColors forTheme(ThemeData theme) =>
+      theme.brightness == Brightness.dark ? _dark : _light;
 }

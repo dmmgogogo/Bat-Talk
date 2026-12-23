@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../theme/tg_chat_metrics.dart';
+import 'chat_wallpaper.dart';
+
 /// 列表页空状态（参照 Telegram）：不套卡片，浅主色圆底大图标 + 加粗标题 + 灰色说明，
 /// 可选一个主色按钮引导下一步操作。好友、群组、会话列表共用。
 class EmptyState extends StatelessWidget {
@@ -26,8 +29,13 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 40),
+    // 铺在聊天背景上时套一块深色半透明卡片，白字
+    final onWallpaper = ChatWallpaper.isBehind(context);
+    final accent = onWallpaper ? Colors.white : cs.primary;
+    Widget content = Padding(
+      padding: onWallpaper
+          ? const EdgeInsets.all(20)
+          : const EdgeInsets.symmetric(horizontal: 40),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -36,9 +44,9 @@ class EmptyState extends StatelessWidget {
             height: 96,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: cs.primary.withValues(alpha: 0.10),
+              color: accent.withValues(alpha: onWallpaper ? 0.16 : 0.10),
             ),
-            child: Icon(icon, size: 46, color: cs.primary),
+            child: Icon(icon, size: 46, color: accent),
           ),
           const SizedBox(height: 20),
           Text(
@@ -46,7 +54,7 @@ class EmptyState extends StatelessWidget {
             textAlign: TextAlign.center,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w600,
-              color: cs.onSurface,
+              color: onWallpaper ? Colors.white : cs.onSurface,
             ),
           ),
           if (subtitle != null) ...[
@@ -55,7 +63,7 @@ class EmptyState extends StatelessWidget {
               subtitle!,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: cs.onSurfaceVariant,
+                color: onWallpaper ? Colors.white : cs.onSurfaceVariant,
                 height: 1.4,
               ),
             ),
@@ -75,6 +83,18 @@ class EmptyState extends StatelessWidget {
         ],
       ),
     );
+
+    if (onWallpaper) {
+      content = Container(
+        margin: const EdgeInsets.symmetric(horizontal: 40),
+        constraints: const BoxConstraints(minWidth: 200, maxWidth: 320),
+        decoration: BoxDecoration(
+          color: TgChatColors.of(context).datePill,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: content,
+      );
+    }
 
     if (topOffset > 0) {
       return Align(

@@ -176,7 +176,7 @@ class ChatBubbleTimeOverlay extends StatelessWidget {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 7),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.45),
+            color: Colors.black.withValues(alpha: 0.55),
             borderRadius: BorderRadius.circular(TgChat.overlayHeight / 2),
           ),
           child: child,
