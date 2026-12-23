@@ -131,8 +131,8 @@ class AppSkin {
   static const Color _cbText = Color(0xFF000000);
   static const Color _cbMuted = Color(0xFF707579);
   // 强调色也用作文字（在线状态、链接、选中标签），取深一档的蓝以接近 AA。
-  static const Color _cbPrimary = Color(0xFF2481CC);
-  static const Color _cbSecondary = Color(0xFF1F6FB2);
+  static const Color _cbPrimary = Color(0xFF0088FF);
+  static const Color _cbSecondary = Color(0xFF0070D6);
   static const Color _cbError = Color(0xFFE53935);
   static const Color _cbChatBg = Color(0xFFE6EBEE); // 聊天区底色
   static const Color _cbSentBubble = Color(0xFFEEFFDE);
@@ -321,8 +321,6 @@ class AppSkin {
           receivedTextColor: _mbText,
           receivedMetaColor: _mbMuted,
           receivedBorderColor: _mbOutlineVariant,
-          bubbleRadius: 20,
-          tailRadius: 4,
         ),
       ],
     );
@@ -432,8 +430,6 @@ class AppSkin {
           receivedTextColor: _mbDarkText,
           receivedMetaColor: Color(0xFF6B7A99),
           receivedBorderColor: _mbDarkOutlineVariant,
-          bubbleRadius: 20,
-          tailRadius: 4,
         ),
       ],
     );
@@ -543,8 +539,6 @@ class AppSkin {
           receivedTextColor: _crText,
           receivedMetaColor: const Color(0xFF8A8578),
           receivedBorderColor: const Color(0xFFE5E2D8),
-          bubbleRadius: 20,
-          tailRadius: 6,
           sentShadow: [
             BoxShadow(
               color: _crPrimary.withValues(alpha: 0.22),
@@ -675,8 +669,6 @@ class AppSkin {
           receivedTextColor: const Color(0xFFE6E7EE),
           receivedMetaColor: const Color(0xFF8A8D9C),
           receivedBorderColor: const Color(0xFF2E3040),
-          bubbleRadius: 20,
-          tailRadius: 6,
           sentShadow: [
             BoxShadow(
               color: _gpPrimary.withValues(alpha: 0.40),
@@ -804,8 +796,6 @@ class AppSkin {
           receivedTextColor: _snText,
           receivedMetaColor: _snMuted,
           receivedBorderColor: _snOutline,
-          bubbleRadius: 16,
-          tailRadius: 5,
         ),
       ],
     );
@@ -919,8 +909,6 @@ class AppSkin {
           receivedTextColor: _snLightText,
           receivedMetaColor: _snLightMuted,
           receivedBorderColor: _snLightOutline,
-          bubbleRadius: 16,
-          tailRadius: 5,
         ),
       ],
     );
@@ -1006,8 +994,6 @@ class AppSkin {
           receivedBgColor: Color(0xFFFFFFFF),
           receivedTextColor: _cbText,
           receivedMetaColor: _cbMuted,
-          bubbleRadius: 16,
-          tailRadius: 5,
           sentShadow: _cbBubbleShadow,
           receivedShadow: _cbBubbleShadow,
           chatBackgroundColor: _cbChatBg,
@@ -1045,8 +1031,6 @@ class AppSkin {
           receivedBgColor: Color(0xFF262628),
           receivedTextColor: Color(0xFFFFFFFF),
           receivedMetaColor: Color(0xFF8D8E93),
-          bubbleRadius: 16,
-          tailRadius: 5,
           sentShadow: [],
           receivedShadow: [],
           chatBackgroundColor: Color(0xFF0E0E0F),
@@ -1186,8 +1170,6 @@ class AppSkin {
               receivedTextColor: text,
               receivedMetaColor: muted,
               receivedBorderColor: outline,
-              bubbleRadius: 16,
-              tailRadius: 5,
             ),
       ],
     );
@@ -1231,8 +1213,6 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
   final Color receivedTextColor;
   final Color receivedMetaColor;
   final Color? receivedBorderColor;
-  final double bubbleRadius;
-  final double tailRadius;
   final List<BoxShadow>? sentShadow;
   final List<BoxShadow>? receivedShadow;
   // 聊天页底色；null 时沿用 scaffoldBackgroundColor。
@@ -1248,8 +1228,6 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
     required this.receivedTextColor,
     required this.receivedMetaColor,
     this.receivedBorderColor,
-    this.bubbleRadius = 18,
-    this.tailRadius = 6,
     this.sentShadow,
     this.receivedShadow,
     this.chatBackgroundColor,
@@ -1265,8 +1243,6 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
     Color? receivedTextColor,
     Color? receivedMetaColor,
     Color? receivedBorderColor,
-    double? bubbleRadius,
-    double? tailRadius,
     List<BoxShadow>? sentShadow,
     List<BoxShadow>? receivedShadow,
     Color? chatBackgroundColor,
@@ -1280,8 +1256,6 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
       receivedTextColor: receivedTextColor ?? this.receivedTextColor,
       receivedMetaColor: receivedMetaColor ?? this.receivedMetaColor,
       receivedBorderColor: receivedBorderColor ?? this.receivedBorderColor,
-      bubbleRadius: bubbleRadius ?? this.bubbleRadius,
-      tailRadius: tailRadius ?? this.tailRadius,
       sentShadow: sentShadow ?? this.sentShadow,
       receivedShadow: receivedShadow ?? this.receivedShadow,
       chatBackgroundColor: chatBackgroundColor ?? this.chatBackgroundColor,
@@ -1300,8 +1274,6 @@ class ChatBubbleMeta extends ThemeExtension<ChatBubbleMeta> {
       receivedTextColor: Color.lerp(receivedTextColor, other.receivedTextColor, t)!,
       receivedMetaColor: Color.lerp(receivedMetaColor, other.receivedMetaColor, t)!,
       receivedBorderColor: Color.lerp(receivedBorderColor, other.receivedBorderColor, t),
-      bubbleRadius: bubbleRadius + (other.bubbleRadius - bubbleRadius) * t,
-      tailRadius: tailRadius + (other.tailRadius - tailRadius) * t,
       sentShadow: BoxShadow.lerpList(sentShadow, other.sentShadow, t),
       receivedShadow: BoxShadow.lerpList(receivedShadow, other.receivedShadow, t),
       chatBackgroundColor:

@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_metrics.dart';
+import '../tg/tg_widgets.dart';
 
 /// 设置类页面的共用组件（参照 Telegram）：灰底上的圆角白卡片、彩色小图标的行。
 ///
@@ -41,7 +44,7 @@ abstract final class SettingsColors {
   static Color background(BuildContext context) {
     final theme = Theme.of(context);
     return theme.scaffoldBackgroundColor == theme.colorScheme.surface
-        ? const Color(0xFFF0F0F5)
+        ? const Color(0xFFF0EFF5)
         : theme.scaffoldBackgroundColor;
   }
 
@@ -49,7 +52,7 @@ abstract final class SettingsColors {
       Theme.of(context).colorScheme.surface;
 
   static Color separator(BuildContext context) =>
-      Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.10);
+      TgColors.of(context).separator;
 }
 
 /// 电脑双栏的左栏用平铺样式：没有卡片和分隔线，选中行是整条主色。
@@ -99,32 +102,28 @@ class SettingsAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Color? background;
   final List<Widget>? actions;
 
+  /// 按钮上下各留 10。
+  static double get _height =>
+      Tg.headerTop + Tg.buttonSize + Tg.headerBottom;
+
   @override
-  Size get preferredSize => const Size.fromHeight(56);
+  Size get preferredSize => Size.fromHeight(_height);
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final background = this.background ?? SettingsColors.background(context);
     return AppBar(
-      toolbarHeight: 56,
+      toolbarHeight: _height,
       centerTitle: true,
       automaticallyImplyLeading: false,
       backgroundColor: background,
       surfaceTintColor: Colors.transparent,
-      leadingWidth: 60,
+      leadingWidth: Tg.side + Tg.buttonSize,
       leading: (ModalRoute.of(context)?.impliesAppBarDismissal ?? false)
-          ? Center(
-              child: IconButton(
-                onPressed: () => Navigator.maybePop(context),
-                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                style: IconButton.styleFrom(
-                  backgroundColor: SettingsColors.card(context),
-                  foregroundColor: cs.onSurface,
-                  fixedSize: const Size.square(40),
-                ),
-                icon: const Icon(Icons.chevron_left_rounded, size: 28),
-              ),
+          ? const Padding(
+              padding: EdgeInsets.only(left: Tg.side),
+              child: Center(child: SettingsBackButton()),
             )
           : null,
       title: Text(
@@ -132,11 +131,40 @@ class SettingsAppBar extends StatelessWidget implements PreferredSizeWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-            fontSize: 17, fontWeight: FontWeight.w600, color: cs.onSurface),
+            fontSize: DesktopLayout.enabled ? 15 : Tg.titleSize,
+            fontWeight: FontWeight.w600,
+            color: cs.onSurface),
       ),
       actions: actions,
     );
   }
+}
+
+/// 设置页、资料页左上角的圆形返回键。
+class SettingsBackButton extends StatelessWidget {
+  const SettingsBackButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => TgButton(
+        icon: Icons.chevron_left_rounded,
+        iconSize: 34,
+        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: () => Navigator.maybePop(context),
+      );
+}
+
+/// 告诉里面的 [SettingsGroup] 组间距是多少，没有时按子页面的 [TgChat.settingsGap]。
+class SettingsGap extends InheritedWidget {
+  const SettingsGap({super.key, required this.gap, required super.child});
+
+  final double gap;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<SettingsGap>()?.gap ??
+      TgChat.settingsGap;
+
+  @override
+  bool updateShouldNotify(SettingsGap oldWidget) => oldWidget.gap != gap;
 }
 
 /// 分组列表。两侧留白加在 padding 上，滚动条在栏边，鼠标在留白处也能滚动。
@@ -145,17 +173,27 @@ class SettingsListView extends StatelessWidget {
     super.key,
     required this.children,
     this.onRefresh,
-    this.top = 8,
+    this.top,
   });
 
   final List<Widget> children;
   final RefreshCallback? onRefresh;
-  final double top;
+
+  /// 第一张卡片离顶栏的距离，默认 [TgChat.settingsTop]。
+  final double? top;
 
   @override
   Widget build(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
-    final gutter = SettingsSidebar.of(context) ? 8.0 : 16.0;
+    final gutter = SettingsSidebar.of(context) ? 8.0 : Tg.side;
+    final first = children.firstOrNull;
+    // 第一组有标题时标题再往下一点，和卡片直接开头的页面对齐
+    final top = this.top ??
+        TgChat.settingsTop -
+            Tg.headerBottom +
+            (first is SettingsGroup && first.header != null
+                ? TgChat.settingsNoteGap
+                : 0);
     return LayoutBuilder(builder: (context, constraints) {
       final side = math.max(
           gutter, (constraints.maxWidth - kSettingsContentWidth) / 2);
@@ -200,19 +238,25 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final flat = SettingsSidebar.of(context);
     final note = TextStyle(
-      fontSize: 13,
-      height: 1.35,
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontSize: TgChat.settingsNote,
+      height: TgChat.settingsNoteLine / TgChat.settingsNote,
+      color: TgColors.of(context).secondary,
     );
     final header = this.header, footer = this.footer;
     return Padding(
-      padding: EdgeInsets.only(bottom: flat ? 18 : 22),
+      padding: EdgeInsets.only(
+          bottom: flat
+              ? 18
+              : footer != null
+                  ? TgChat.settingsNoteBottom
+                  : SettingsGap.of(context)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (header != null || headerTrailing != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
+              padding: const EdgeInsets.fromLTRB(
+                  Tg.cardPadding, 0, Tg.cardPadding, TgChat.settingsNoteGap),
               child: Row(children: [
                 Expanded(child: Text(header ?? '', style: note)),
                 if (headerTrailing != null) headerTrailing!,
@@ -223,29 +267,40 @@ class SettingsGroup extends StatelessWidget {
           else
             Material(
               color: SettingsColors.card(context),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(Tg.cardRadius),
               clipBehavior: Clip.antiAlias,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final (i, child) in children.indexed) ...[
-                    if (i > 0)
-                      Divider(
-                        height: 0.5,
-                        thickness: 0.5,
-                        indent: child is SettingsSeparated
-                            ? (child as SettingsSeparated).separatorIndent
-                            : 16,
-                        color: SettingsColors.separator(context),
-                      ),
-                    child,
-                  ],
+                  for (final (i, child) in children.indexed)
+                    // 分隔线叠在行的顶边上，不占高度
+                    i == 0
+                        ? child
+                        : Stack(children: [
+                            child,
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: 0,
+                              child: Divider(
+                                height: Tg.hairline,
+                                thickness: Tg.hairline,
+                                indent: child is SettingsSeparated
+                                    ? (child as SettingsSeparated)
+                                        .separatorIndent
+                                    : Tg.cardPadding,
+                                endIndent: Tg.cardPadding,
+                                color: SettingsColors.separator(context),
+                              ),
+                            ),
+                          ]),
                 ],
               ),
             ),
           if (footer != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 7, 16, 0),
+              padding: const EdgeInsets.fromLTRB(
+                  Tg.cardPadding, TgChat.settingsNoteGap, Tg.cardPadding, 0),
               child: Text(footer, style: note),
             ),
         ],
@@ -260,8 +315,15 @@ class _RowShell extends StatelessWidget {
     required this.child,
     this.onTap,
     this.selected = false,
+    this.minHeight = Tg.cardRow,
+    this.vertical = 8,
+    this.chevron = false,
   });
 
+  /// 右端是箭头：图标自带的留白算在右边距里，箭头离卡片边 15。
+  final bool chevron;
+  final double minHeight;
+  final double vertical;
   final Widget child;
   final VoidCallback? onTap;
   final bool selected;
@@ -279,10 +341,12 @@ class _RowShell extends StatelessWidget {
         onTap: onTap,
         borderRadius: radius,
         child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: flat ? 44 : 52),
+          constraints: BoxConstraints(minHeight: flat ? 44 : minHeight),
           child: Padding(
-            padding:
-                EdgeInsets.symmetric(horizontal: flat ? 12 : 16, vertical: 8),
+            padding: flat
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                : EdgeInsets.fromLTRB(Tg.cardPadding, vertical,
+                    chevron ? _chevronRight : Tg.cardPadding, vertical),
             child: child,
           ),
         ),
@@ -291,12 +355,23 @@ class _RowShell extends StatelessWidget {
   }
 }
 
+const double _chevronRight = 7;
+
+/// 行尾的箭头。
+class _Chevron extends StatelessWidget {
+  const _Chevron();
+
+  @override
+  Widget build(BuildContext context) => Icon(Icons.chevron_right_rounded,
+      size: 24, color: TgColors.of(context).placeholder);
+}
+
 /// 行首的圆角彩色小图标。[inverted] 用在选中行：白底、图标用主色。
 class SettingsIcon extends StatelessWidget {
   const SettingsIcon(this.icon,
       {super.key, required this.color, this.inverted = false});
 
-  static const double size = 30;
+  static const double size = TgChat.settingsIcon;
 
   final IconData icon;
   final Color color;
@@ -309,10 +384,10 @@ class SettingsIcon extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: inverted ? Colors.white : color,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(TgChat.settingsIconRadius),
         ),
         child: Icon(icon,
-            size: 19,
+            size: 21,
             color: inverted
                 ? Theme.of(context).colorScheme.primary
                 : Colors.white),
@@ -346,26 +421,28 @@ class SettingsRow extends StatelessWidget implements SettingsSeparated {
   final Color? titleColor;
 
   @override
-  double get separatorIndent => icon == null ? 16 : 16 + SettingsIcon.size + 14;
+  double get separatorIndent => icon == null ? Tg.cardPadding : TgChat.settingsDivider;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final muted = selected
         ? cs.onPrimary.withValues(alpha: 0.85)
-        : cs.onSurfaceVariant;
-    final titleSize = DesktopLayout.enabled ? 15.0 : 16.0;
+        : TgColors.of(context).secondary;
+    final titleSize = TgChat.settingsTitle;
     final value = this.value, subtitle = this.subtitle;
     return Semantics(
       selected: selected ? true : null,
       child: _RowShell(
         onTap: onTap,
         selected: selected,
+        vertical: subtitle == null ? 8 : 13.5,
+        chevron: onTap != null,
         child: LayoutBuilder(
           builder: (context, constraints) => Row(children: [
             if (icon != null) ...[
               SettingsIcon(icon!, color: iconColor, inverted: selected),
-              const SizedBox(width: 14),
+              const SizedBox(width: TgChat.settingsIconGap),
             ],
             Expanded(
               child: Column(
@@ -385,11 +462,12 @@ class SettingsRow extends StatelessWidget implements SettingsSeparated {
                     ),
                   ),
                   if (subtitle != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(subtitle,
-                          style: TextStyle(fontSize: 13, color: muted)),
-                    ),
+                    Text(subtitle,
+                        style: TextStyle(
+                            fontSize:
+                                DesktopLayout.enabled ? 13 : TgChat.settingsSubtitle,
+                            height: 1.4,
+                            color: muted)),
                 ],
               ),
             ),
@@ -403,18 +481,15 @@ class SettingsRow extends StatelessWidget implements SettingsSeparated {
                   value,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: titleSize - 1, color: muted),
+                  style: TextStyle(fontSize: titleSize, color: muted),
                 ),
               ),
             ],
             if (trailing != null) ...[const SizedBox(width: 8), trailing!],
             if (onTap != null) ...[
-              const SizedBox(width: 4),
+              const SizedBox(width: 5),
               // 选中行不画箭头，位置留着，右侧的值不会左右跳
-              selected
-                  ? const SizedBox(width: 20)
-                  : Icon(Icons.chevron_right_rounded,
-                      size: 20, color: muted.withValues(alpha: 0.6)),
+              selected ? const SizedBox(width: 24) : const _Chevron(),
             ],
           ]),
         ),
@@ -443,7 +518,7 @@ class SettingsSwitchRow extends StatelessWidget implements SettingsSeparated {
   final ValueChanged<bool>? onChanged;
 
   @override
-  double get separatorIndent => icon == null ? 16 : 16 + SettingsIcon.size + 14;
+  double get separatorIndent => icon == null ? Tg.cardPadding : TgChat.settingsDivider;
 
   @override
   Widget build(BuildContext context) {
@@ -455,7 +530,7 @@ class SettingsSwitchRow extends StatelessWidget implements SettingsSeparated {
         child: Row(children: [
           if (icon != null) ...[
             SettingsIcon(icon!, color: iconColor),
-            const SizedBox(width: 14),
+            const SizedBox(width: TgChat.settingsIconGap),
           ],
           Expanded(
             child: Column(
@@ -463,12 +538,15 @@ class SettingsSwitchRow extends StatelessWidget implements SettingsSeparated {
               children: [
                 Text(title,
                     style: TextStyle(
-                        fontSize: DesktopLayout.enabled ? 15 : 16,
+                        fontSize: TgChat.settingsTitle,
                         color: cs.onSurface)),
                 if (subtitle != null)
                   Text(subtitle,
                       style:
-                          TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                          TextStyle(
+                              fontSize: TgChat.settingsSubtitle,
+                              height: 1.4,
+                              color: TgColors.of(context).secondary)),
               ],
             ),
           ),
@@ -513,7 +591,7 @@ class SettingsChoiceRow extends StatelessWidget {
               children: [
                 Text(title,
                     style: TextStyle(
-                        fontSize: DesktopLayout.enabled ? 15 : 16,
+                        fontSize: TgChat.settingsTitle,
                         color: cs.onSurface)),
                 if (subtitle != null)
                   Padding(
@@ -554,24 +632,70 @@ class SettingsInfoRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return _RowShell(
       onTap: onTap,
+      minHeight: TgChat.infoRow,
+      vertical: 13,
+      chevron: onTap != null,
       child: Row(children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(label,
-                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
-              const SizedBox(height: 2),
+                  style: TextStyle(
+                      fontSize: TgChat.infoLabelSize,
+                      height: 19 / TgChat.infoLabelSize,
+                      color: cs.onSurface)),
               Text(value,
                   style: TextStyle(
-                      fontSize: DesktopLayout.enabled ? 15 : 16,
-                      color: cs.onSurface)),
+                      fontSize: TgChat.settingsTitle,
+                      height: 1.4,
+                      color: onTap == null
+                          ? TgColors.of(context).secondary
+                          : cs.primary)),
             ],
           ),
         ),
-        if (onTap != null)
-          Icon(Icons.chevron_right_rounded,
-              size: 20, color: cs.onSurfaceVariant.withValues(alpha: 0.6)),
+        if (onTap != null) const _Chevron(),
+      ]),
+    );
+  }
+}
+
+/// 蓝字操作行：图标没有底色，例如「更换头像」。
+class SettingsActionRow extends StatelessWidget implements SettingsSeparated {
+  const SettingsActionRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.minHeight = Tg.cardRow,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onTap;
+  final double minHeight;
+
+  @override
+  double get separatorIndent => TgChat.settingsDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return _RowShell(
+      onTap: onTap,
+      minHeight: minHeight,
+      child: Row(children: [
+        SizedBox(
+          width: TgChat.settingsIcon,
+          child: Icon(icon, size: 27, color: cs.primary),
+        ),
+        const SizedBox(width: TgChat.settingsIconGap),
+        Expanded(
+          child: Text(title,
+              style:
+                  TextStyle(fontSize: TgChat.settingsTitle, color: cs.primary)),
+        ),
       ]),
     );
   }
@@ -593,7 +717,7 @@ class SettingsDangerRow extends StatelessWidget implements SettingsSeparated {
   final VoidCallback? onTap;
 
   @override
-  double get separatorIndent => icon == null ? 16 : 16 + SettingsIcon.size + 14;
+  double get separatorIndent => icon == null ? Tg.cardPadding : TgChat.settingsDivider;
 
   @override
   Widget build(BuildContext context) {
@@ -603,12 +727,12 @@ class SettingsDangerRow extends StatelessWidget implements SettingsSeparated {
       child: Row(children: [
         if (icon != null) ...[
           SettingsIcon(icon!, color: SettingsIconColors.danger),
-          const SizedBox(width: 14),
+          const SizedBox(width: TgChat.settingsIconGap),
         ],
         Expanded(
           child: Text(title,
               style: TextStyle(
-                  fontSize: DesktopLayout.enabled ? 15 : 16,
+                  fontSize: TgChat.settingsTitle,
                   color: onTap == null ? cs.onSurfaceVariant : cs.error)),
         ),
       ]),

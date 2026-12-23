@@ -154,8 +154,14 @@ void main() {
         systemNotice: raw,
       );
 
-  String? shown([int gid = _gid]) =>
-      container.read(groupPreviewProvider)[gid]?.format(AppLanguage.zh);
+  /// 「发送者: 内容」，系统通知只有内容。
+  String? shown([int gid = _gid]) {
+    final last = container.read(groupPreviewProvider)[gid];
+    if (last == null) return null;
+    final sender = last.senderName(AppLanguage.zh);
+    final body = last.body(AppLanguage.zh);
+    return sender == null ? body : '$sender: $body';
+  }
 
   Future<void> settle() =>
       Future<void>.delayed(const Duration(milliseconds: 60));

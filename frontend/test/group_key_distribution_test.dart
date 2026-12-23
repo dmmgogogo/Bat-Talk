@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
@@ -28,6 +27,11 @@ import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
+import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/friends/new_chat_screen.dart';
+import 'package:bat_talk/ui/screens/friends/new_contact_screen.dart';
+import 'package:bat_talk/ui/theme/tg_metrics.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
@@ -35,6 +39,7 @@ import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_form.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -44,11 +49,16 @@ import 'contact_key_test_helpers.dart';
 
 const _gid = 77, _bob = 900, _fake = 666;
 
+/// 建群、邀请页右上角的文字按钮。
+final pageAction =
+    find.byWidgetPredicate((w) => w is TgButton && w.label != null);
+
 class _FakeGroups extends GroupService {
   GroupRole role = GroupRole.owner;
   int ownerId = 1;
   bool infoOffline = false;
   bool uploadFails = false;
+  bool inviteFails = false;
   final Map<int, String> rejected = {};
   Object? rerequestError;
   final List<int> rerequests = [];
@@ -140,6 +150,7 @@ class _FakeGroups extends GroupService {
   Future<void> inviteMember(
       {required int groupId, required List<int> userIds}) async {
     invites.add(userIds);
+    if (inviteFails) throw Exception('offline');
     await hold?.future;
   }
 
@@ -941,34 +952,134 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('聊天页右上角「+」：添加好友、创建群组，靠右对齐：两套皮肤，手机和桌面',
+    testWidgets('聊天页右上角「写」：新建对话里能到新建群组和新联系人；手机和桌面',
         (tester) async {
       await tester.runAsync(prepare);
       addTearDown(() => DesktopLayout.debugOverride = null);
-      for (final theme in [
-        AppSkin.classicBlueTheme(),
-        AppSkin.modernBusinessLightTheme()
-      ]) {
-        for (final desktop in [false, true]) {
-          DesktopLayout.debugOverride = desktop;
-          await show(tester, const ConversationsTab(),
-              theme: theme, width: 320);
+      for (final desktop in [false, true]) {
+        DesktopLayout.debugOverride = desktop;
+        for (final (row, page) in [
+          ('new_group', CreateGroupScreen),
+          ('new_contact_create', NewContactScreen),
+        ]) {
+          await show(tester, const ConversationsTab(), width: 320);
           expect(tester.takeException(), isNull);
-          expect(find.text('G'), findsWidgets);
           final title = tester.getRect(find.text(t.t('tab_chats')));
-          final button = tester.getRect(find.byType(PopupMenuButton<int>));
-          expect(button.right, inInclusiveRange(290, 320));
+          final button = tester.getRect(find.descendant(
+              of: find.byTooltip(t.t('new_chat')),
+              matching: find.byType(Material)));
+          expect(button.right, 320 - Tg.side);
           expect(button.left, greaterThanOrEqualTo(title.right));
           expect((button.center.dy - title.center.dy).abs(), lessThan(2));
-          await tester.tap(find.byIcon(Icons.add));
+          await tester.tap(find.byTooltip(t.t('new_chat')));
           await settle(tester);
-          expect(find.text(t.t('friends_add')), findsOneWidget);
-          await tester.tap(find.text(t.t('groups_create')));
+          expect(find.text('Carol'), findsOneWidget);
+          await tester.tap(find.text(t.t(row)));
           await settle(tester);
-          expect(find.byType(CreateGroupScreen), findsOneWidget);
+          expect(find.byType(page), findsOneWidget);
+          // Esc 先退回新建对话，再关掉
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle(tester);
+          expect(find.byType(page), findsNothing);
+          expect(find.byType(NewChatScreen), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle(tester);
+          expect(find.byType(NewChatScreen), findsNothing);
+          expect(tester.takeException(), isNull);
           await close(tester);
         }
       }
+    });
+
+    testWidgets('新建对话：搜索只剩搜到的人，点一下关掉卡片打开聊天', (tester) async {
+      await tester.runAsync(prepare);
+      await connect(tester);
+      await show(tester, const ConversationsTab());
+      await tester.tap(find.byTooltip(t.t('new_chat')));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), 'car');
+      await settle(tester);
+      expect(find.byType(TgPersonRow), findsOneWidget);
+      expect(find.text(t.t('new_group')), findsNothing);
+      await tester.tap(find.text('Carol'));
+      await settle(tester);
+      expect(find.byType(NewChatScreen), findsNothing);
+      expect(tester.widget<ChatScreen>(find.byType(ChatScreen)).contactId, 901);
+      await close(tester);
+    });
+
+    testWidgets('建群时选了人：先建群、存好密钥，再邀请并只给选的人分发；从弹出页建完整张关掉',
+        (tester) async {
+      await tester.runAsync(prepare);
+      server.current[901] = mallory.key.base64;
+      await show(tester, const ConversationsTab());
+      await tester.tap(find.byTooltip(t.t('new_chat')));
+      await settle(tester);
+      await tester.tap(find.text(t.t('new_group')));
+      await settle(tester);
+      expect(find.text('0/500'), findsOneWidget);
+      await tester.tap(find.text('Carol').last);
+      await tester.pump();
+      expect(find.text('1/500'), findsOneWidget);
+      await tester.tap(find.text(t.t('next_step')));
+      await settle(tester);
+      // 没填群名不能建
+      await tester.tap(pageAction);
+      await settle(tester);
+      expect(find.text(t.t('group_name_required')), findsOneWidget);
+      expect(groups.created, isEmpty);
+      await tester.enterText(find.byType(TextField).first, 'G');
+      await tester.runAsync(() async {
+        await tester.tap(pageAction);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await settle(tester);
+      expect(groups.created, ['G']);
+      expect(groups.invites, [
+        [901]
+      ]);
+      expect(groups.recipients, [901]);
+      expect(contacts.hasContacted(901), isTrue);
+      expect(find.byType(CreateGroupScreen), findsNothing);
+      expect(find.byType(NewChatScreen), findsNothing);
+      expect(find.text(t.t('group_created')), findsWidgets);
+      await close(tester);
+    });
+
+    testWidgets('建群后邀请失败：群已经建好，不说创建失败', (tester) async {
+      await tester.runAsync(prepare);
+      groups.inviteFails = true;
+      await show(tester, const CreateGroupScreen());
+      await tester.tap(find.text('Carol'));
+      await tester.pump();
+      await tester.tap(find.text(t.t('next_step')));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField).first, 'G');
+      await tester.tap(pageAction);
+      await settle(tester);
+      expect(groups.created, ['G']);
+      expect(groups.recipients, isEmpty);
+      expect(find.text(t.t('group_create_failed')), findsNothing);
+      tester.takeException();
+      await close(tester);
+    });
+
+    testWidgets('建群选人：公钥变了的不能选；选中后才变的自动去掉', (tester) async {
+      await tester.runAsync(prepare);
+      server.current[901] = server.current[_bob]!;
+      await tester.runAsync(() => contacts.refresh(901));
+      await show(tester, const CreateGroupScreen());
+      await tester.tap(find.text('Carol'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('selected_901')), findsOneWidget);
+      server.current[901] = mallory.key.base64;
+      await tester.runAsync(() => contacts.refresh(901));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('selected_901')), findsNothing);
+      await tester.tap(find.text('Carol'));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('selected_901')), findsNothing);
+      await close(tester);
     });
 
     testWidgets('首页：推来新成员不自动分发', (tester) async {
@@ -1219,8 +1330,10 @@ void main() {
                       )));
           await tester.tap(find.text('open'));
           await settle(tester);
-          await tester.enterText(find.byType(TextFormField).first, 'G');
-          await tester.tap(find.byType(SettingsPrimaryButton));
+          await tester.tap(find.text(t.t('next_step')));
+          await settle(tester);
+          await tester.enterText(find.byType(TextField).first, 'G');
+          await tester.tap(pageAction);
           await settle(tester);
           expect(groups.created, readOnly ? isEmpty : ['G']);
           // 建群时记下是本机建的，并留下自包待上传的标记（测试里没有登录态，传不出去）
@@ -1241,7 +1354,7 @@ void main() {
         await show(tester, const InviteFriendsScreen(groupId: 78));
         await tester.tap(find.text('Carol'));
         await tester.pump();
-        await tester.tap(find.byType(SettingsPrimaryButton));
+        await tester.tap(pageAction);
         await settle(tester);
         expect(groups.invites, isEmpty);
         expect(find.text(t.t('identity_read_only')), findsOneWidget);
@@ -1411,7 +1524,7 @@ void main() {
       await tester.tap(find.text('Carol'));
       await tester.pump();
       server.current[901] = mallory.key.base64;
-      await tester.tap(find.byType(SettingsPrimaryButton));
+      await tester.tap(pageAction);
       await settle(tester);
       expect(groups.invites, [
         [901]
@@ -1447,12 +1560,14 @@ void main() {
                 : const InviteFriendsScreen(groupId: 78))));
         await settle(tester);
         if (create) {
-          await tester.enterText(find.byType(TextFormField).first, 'G');
+          await tester.tap(find.text(t.t('next_step')));
+          await settle(tester);
+          await tester.enterText(find.byType(TextField).first, 'G');
         } else {
           await tester.tap(find.text('Carol'));
           await tester.pump();
         }
-        await tester.tap(find.byType(SettingsPrimaryButton));
+        await tester.tap(pageAction);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(AlertDialog), findsOneWidget);
@@ -1516,7 +1631,10 @@ void main() {
         ]) {
           DesktopLayout.debugOverride = desktop;
           await show(tester, page, width: width);
-          final rect = tester.getRect(find.byType(ListTile).first);
+          // 邀请页的行一直铺到栏边，内容自己缩进 16
+          final rect = page is InviteFriendsScreen
+              ? tester.getRect(find.byType(TgPersonRow).first).deflate(Tg.side)
+              : tester.getRect(find.byType(ListTile).first);
           final reason = '${page.runtimeType} 桌面=$desktop $width';
           expect(rect.left, moreOrLessEquals(left, epsilon: 2), reason: reason);
           expect(rect.width, moreOrLessEquals(tile, epsilon: 4),
@@ -1534,7 +1652,7 @@ void main() {
       await show(tester, const InviteFriendsScreen(groupId: 78));
       final chip = find.byKey(const ValueKey('selected_901'));
       VoidCallback? submit() => tester
-          .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton))
+          .widget<TgButton>(pageAction)
           .onPressed;
       expect(submit(), isNull);
       await tester.tap(find.text('Carol'));
@@ -1543,7 +1661,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField), 'bob');
       await tester.pumpAndSettle();
-      expect(find.byType(ListTile), findsOneWidget);
+      expect(find.byType(TgPersonRow), findsOneWidget);
       expect(chip, findsOneWidget);
       expect(submit(), isNotNull);
       await tester.tap(chip);
@@ -1569,7 +1687,7 @@ void main() {
       await show(tester, const InviteFriendsScreen(groupId: 78));
       await tester.tap(find.text('Carol'));
       await tester.pump();
-      await tester.tap(find.byType(SettingsPrimaryButton));
+      await tester.tap(pageAction);
       await settle(tester);
       expect(groups.recipients, isEmpty);
       expect(contacts.hasContacted(901), isTrue);

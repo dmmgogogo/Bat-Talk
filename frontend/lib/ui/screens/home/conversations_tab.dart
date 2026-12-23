@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,12 +8,10 @@ import '../../../utils/exceptions.dart';
 import '../../../config/app_config.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../models/conversation_model.dart';
-import '../../../models/friend_model.dart';
 import '../../../models/group_model.dart';
 import '../../../models/message_model.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/chat_list_provider.dart';
-import '../../../providers/friend_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../services/chat_drafts.dart';
@@ -20,8 +19,7 @@ import '../../../services/message_cache_service.dart';
 import '../../../services/message_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/truncate_preview.dart';
-import '../chat/chat_screen.dart';
-import '../friends/add_friend_dialog.dart';
+import '../friends/new_chat_screen.dart';
 import '../groups/create_group_screen.dart';
 import 'archived_conversations_screen.dart';
 import 'chat_list_row.dart';
@@ -32,13 +30,13 @@ import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
-import '../../widgets/sonar/sonar_support.dart';
-import '../../widgets/sonar/encryption_hairline.dart';
+import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/list_metrics.dart';
 import '../../widgets/swipe_action_row.dart';
 import '../../widgets/unread_badge.dart';
 import '../../widgets/sonar/sonar_search_field.dart';
+import '../../widgets/tg/tg_sheet.dart';
+import '../../widgets/tg/tg_widgets.dart';
 
 /// 聊天列表：私聊和群聊混排，见 chat_list_provider.dart。
 class ConversationsTab extends ConsumerStatefulWidget {
@@ -49,8 +47,6 @@ class ConversationsTab extends ConsumerStatefulWidget {
 }
 
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
-  static const double _searchBarHeight = 42;
-
   // 同一时刻只允许一行处于左滑展开状态。
   final ValueNotifier<Object?> _openSwipeRowId = ValueNotifier<Object?>(null);
 
@@ -70,6 +66,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   void dispose() {
     DesktopCommands.search.removeListener(_openSearch);
     _openSwipeRowId.dispose();
+    _scroll.dispose();
+    _headerState.dispose();
     super.dispose();
   }
 
@@ -81,115 +79,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ref.read(groupListProvider.notifier).refresh(),
       ]);
 
-  void _showNewChatSheet(AppText text) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => Consumer(
-        builder: (context, ref, _) {
-          final friendsAsync = ref.watch(friendListProvider);
-          final theme = Theme.of(context);
-
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.of(context).size.height * 0.7,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                    child: Row(
-                      children: [
-                        Text(
-                          text.t('select_friend'),
-                          style: theme.textTheme.titleLarge,
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: friendsAsync.when(
-                      data: (friends) {
-                        final acceptedFriends = friends
-                            .where((f) => f.status == FriendStatus.accepted)
-                            .toList();
-
-                        if (acceptedFriends.isEmpty) {
-                          return Center(
-                            child: Text(
-                              text.t('no_chat_friends'),
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          );
-                        }
-
-                        return ListView.separated(
-                          itemCount: acceptedFriends.length,
-                          separatorBuilder: (_, __) => const Divider(height: 1),
-                          itemBuilder: (context, index) {
-                            final friend = acceptedFriends[index];
-                            final hasAvatar = friend.avatar != null &&
-                                friend.avatar!.trim().isNotEmpty;
-                            final avatarBg = AppSkin.avatarColorFromSeed(
-                              '${friend.userId}-${friend.username}',
-                            );
-                            return ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor: hasAvatar ? null : avatarBg,
-                                backgroundImage: hasAvatar
-                                    ? NetworkImage(
-                                        AppConfig.resolveFileUrl(friend.avatar!))
-                                    : null,
-                                child: !hasAvatar
-                                    ? Text(
-                                        friend.displayName.isNotEmpty
-                                            ? friend.displayName[0]
-                                                .toUpperCase()
-                                            : 'U',
-                                        style: AppSkin.avatarMonogramStyle(),
-                                      )
-                                    : null,
-                              ),
-                              title: Text(friend.displayName),
-                              subtitle: Text('@${friend.username}'),
-                              onTap: () => _openChatWithFriend(friend),
-                            );
-                          },
-                        );
-                      },
-                      loading: () =>
-                          const Center(child: CircularProgressIndicator()),
-                      error: (error, _) => Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text('${text.t('load_friends_failed')}: ${errorText(error)}'),
-                            const SizedBox(height: 12),
-                            ElevatedButton(
-                              onPressed: () => ref
-                                  .read(friendListProvider.notifier)
-                                  .loadFriends(),
-                              child: Text(text.t('retry')),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
+  void _newChat() => showNewChat(context);
 
   /// 长按和桌面右键共用。[anchor] 是右键位置。
   void _showMenu(DetailTarget target, {Offset? anchor}) {
@@ -441,20 +331,6 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     }
   }
 
-  void _openChatWithFriend(Friend friend) {
-    Navigator.pop(context); // 关闭好友选择弹窗
-    openChatRoute(
-      context,
-      target: DetailTarget.chat(friend.userId),
-      builder: (context) => ChatScreen(
-        conversationId: ref.read(loadedConversationsProvider)?[friend.userId]?.id,
-        contactId: friend.userId,
-        contactName: friend.displayName,
-        contactAvatar: friend.avatar,
-      ),
-    );
-  }
-
   Future<void> _openSearch() async {
     final result = await showSearch<ChatSearchHit?>(
       context: context,
@@ -685,7 +561,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     ];
   }
 
-  Widget _row(DetailTarget target, AppText text) => Consumer(
+  Widget _row(DetailTarget target, AppText text, {required bool pinnedEnd}) =>
+      Consumer(
         // 列表会重排，没有 key 的话展开的按钮会留在原来的位置上，对着另一个会话操作
         key: ValueKey(target),
         builder: (context, ref, _) => SwipeActionRow(
@@ -697,6 +574,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             onMenu: (anchor) => _showMenu(target, anchor: anchor),
             child: ChatListRow(
               target: target,
+              fullDivider: pinnedEnd,
               onTap: () => openListedChat(context, ref, target),
               onLongPress: () => _showMenu(target),
             ),
@@ -704,211 +582,118 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ),
       );
 
-  /// 「已归档」入口，有归档会话时挂在列表顶部。
+  /// 「已归档」入口，有归档会话时挂在列表顶部，样式同会话行，第二行是归档了哪些会话。
   /// 未读数一并显示，否则归档会话的未读只反映在底栏徽章上、用户点不进去。
-  Widget _archivedEntryRow(int count, AppText text) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final side = listSide(context);
-    final unread = ref.watch(archivedUnreadProvider);
-    return InkWell(
-      onTap: () => _openArchived(),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: side,
-          vertical: DesktopLayout.enabled ? 10 : 14,
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.archive_outlined, size: 20, color: cs.onSurfaceVariant),
-            // 文字和下面各行的名字对齐
-            SizedBox(width: ChatListRow.textStart(context) - side - 20),
-            Expanded(
-              child: Text(
-                text.t('conv_archived_title'),
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: cs.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
+  Widget _archivedEntryRow(AppText text, {required bool pinned}) => Consumer(
+        builder: (context, ref, _) {
+          final colors = TgColors.of(context);
+          final names = [
+            for (final t in ref.watch(archivedChatsProvider).items.take(8))
+              ref.watch(chatRowProvider(t).select((r) => r?.name ?? ''))
+          ].where((name) => name.isNotEmpty);
+          return ChatRowFrame(
+            pinned: pinned,
+            fullDivider: true,
+            onTap: _openArchived,
+            avatar: Container(
+              width: Tg.chatAvatarSize,
+              height: Tg.chatAvatarSize,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color.lerp(colors.mark, Colors.white, 0.45)!,
+                    colors.mark
+                  ],
                 ),
               ),
+              child: Icon(Icons.archive_rounded,
+                  size: Tg.chatAvatarSize * 0.5, color: Colors.white),
             ),
-            UnreadBadge(count: unread),
-            if (unread > 0) const SizedBox(width: 8),
-            Text(
-              '$count',
-              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-            ),
-            const SizedBox(width: 2),
-            Icon(Icons.chevron_right, size: 18, color: cs.onSurfaceVariant),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 右上角「+」：添加好友、创建群组。
-  Widget _addButton(AppText text, {required Widget icon}) => PopupMenuButton<int>(
-        tooltip: text.t('chats_add'),
-        position: PopupMenuPosition.under,
-        padding: EdgeInsets.zero,
-        onSelected: (choice) => choice == 0
-            ? showAddFriendDialog(context, ref)
-            : _createGroup(),
-        itemBuilder: (_) => [
-          for (final (value, icon, label) in [
-            (0, Icons.person_add, 'friends_add'),
-            (1, Icons.group_add, 'groups_create'),
-          ])
-            PopupMenuItem(
-              value: value,
-              child: Row(children: [
-                Icon(icon, size: 20),
-                const SizedBox(width: 12),
-                Text(text.t(label)),
-              ]),
-            ),
-        ],
-        child: icon,
-      );
-
-  void _createGroup() => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const CreateGroupScreen()),
-      );
-
-  Widget _filterChips(AppText text) => Consumer(
-        builder: (context, ref, _) {
-          final unread =
-              ref.watch(visibleChatsProvider(ChatFilter.unread)).items.length;
-          return Row(children: [
-            for (final (filter, label) in [
-              (ChatFilter.all, text.t('sonar_filter_all')),
-              (ChatFilter.unread, '${text.t('sonar_filter_unread')}  $unread'),
-              (ChatFilter.groups, text.t('sonar_filter_groups')),
-            ]) ...[
-              _filterChip(label, _filter == filter,
-                  () => setState(() => _filter = filter)),
-              const SizedBox(width: 8),
-            ],
-          ]);
+            name: text.t('conv_archived_title'),
+            preview: Text(names.join(', '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: ChatRowFrame.previewStyle(context)),
+            corner: UnreadBadge(
+                count: ref.watch(archivedUnreadProvider), muted: true),
+          );
         },
       );
 
-  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
-    final cs = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? cs.primary : cs.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? cs.onPrimary : cs.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
+  void _createGroup() =>
+      showTgSheet<void>(context, (_) => const CreateGroupScreen());
 
-  /// 声呐皮肤的头部：大标题、「+」、加密提示、搜索框、筛选。
-  Widget _sonarHeader(AppText text) {
-    final cs = Theme.of(context).colorScheme;
-    final desktop = DesktopLayout.enabled;
-    final side = listSide(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-          side, MediaQuery.paddingOf(context).top + 10, side, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  text.t('tab_chats'),
-                  style: TextStyle(
-                    fontSize: desktop ? 22 : 32,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: desktop ? -0.3 : -0.9,
-                    color: cs.onSurface,
-                  ),
-                ),
-              ),
-              _addButton(
-                text,
-                icon: Container(
-                  width: desktop ? 28 : 38,
-                  height: desktop ? 28 : 38,
-                  alignment: Alignment.center,
-                  decoration:
-                      BoxDecoration(color: cs.primary, shape: BoxShape.circle),
-                  child: Icon(Icons.add,
-                      size: desktop ? 18 : 24, color: cs.onPrimary),
-                ),
-              ),
+  Widget _filterBar(AppText text) => Consumer(
+        builder: (context, ref, _) {
+          final unread =
+              ref.watch(visibleChatsProvider(ChatFilter.unread)).items.length;
+          return TgSegments(
+            labels: [
+              text.t('sonar_filter_all'),
+              '${text.t('sonar_filter_unread')}${unread > 0 ? ' $unread' : ''}',
+              text.t('sonar_filter_groups'),
             ],
-          ),
-          const SizedBox(height: 6),
-          EncryptionHairline(text: text.t('sonar_all_e2ee')),
-          const SizedBox(height: 12),
-          SonarSearchField(hintText: text.t('search'), onTap: _openSearch),
-          const SizedBox(height: 12),
-          _filterChips(text),
-          const SizedBox(height: 6),
-        ],
-      ),
-    );
-  }
+            selected: _filter.index,
+            onSelected: (i) => setState(() => _filter = ChatFilter.values[i]),
+          );
+        },
+      );
 
-  /// 其他皮肤的标题栏，搜索框在下面。
-  PreferredSizeWidget _appBar(AppText text) {
-    final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
-    return AppBar(
-      title: Text(text.t('tab_chats')),
-      actions: [
-        _addButton(text,
-            icon: const Padding(
-                padding: EdgeInsets.all(12), child: Icon(Icons.add))),
-        const SizedBox(width: 4),
-      ],
-      bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(60),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: GestureDetector(
-            onTap: _openSearch,
-            child: Container(
-              height: _searchBarHeight,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest
-                    .withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(22),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                children: [
-                  Icon(Icons.search, size: 20, color: muted),
-                  const SizedBox(width: 10),
-                  Text(text.t('search'),
-                      style:
-                          theme.textTheme.bodyMedium?.copyWith(color: muted)),
-                ],
-              ),
-            ),
+  /// 顶栏和筛选条，底色与下面的第一行一致：露着置顶区时是浅灰。
+  Widget _header(AppText text, {required bool pinned, required bool blur}) {
+    final desktop = DesktopLayout.enabled;
+    final color = pinned
+        ? TgColors.of(context).pinned
+        : Theme.of(context).scaffoldBackgroundColor;
+    return ClipRect(
+      child: BackdropFilter(
+        enabled: blur,
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: blur ? 0.85 : 1),
           ),
+          foregroundDecoration: BoxDecoration(
+            border: blur
+                ? Border(
+                    bottom: BorderSide(
+                        color: TgColors.of(context).glassBorder,
+                        width: Tg.hairline))
+                : null,
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+        TgHeader(
+          title: text.t('tab_chats'),
+          trailing: TgButton(
+            icon: Icons.edit_square,
+            iconSize: 22,
+            filled: true,
+            tooltip: text.t('new_chat'),
+            onPressed: _newChat,
+          ),
+        ),
+        if (desktop)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Tg.side, 0, Tg.side, 8),
+            child: _searchField(text),
+          ),
+        Padding(
+          padding:
+              const EdgeInsets.fromLTRB(Tg.side, 0, Tg.side, Tg.segmentBottom),
+          child: _filterBar(text),
+        ),
+        if (desktop) const SizedBox(height: 5),
+          ]),
         ),
       ),
     );
   }
+
+  Widget _searchField(AppText text) =>
+      SonarSearchField(hintText: text.t('search'), onTap: _openSearch);
 
   /// 私聊或群聊没有加载出来：另一边照常显示，点这里只重试失败的。
   Widget _failureStrip(AppText text,
@@ -942,16 +727,20 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     );
   }
 
-  Widget _errorView(AppText text, Object error) => Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.error_outline,
-              size: 48, color: Theme.of(context).colorScheme.error),
-          const SizedBox(height: 16),
-          Text('${text.t('load_failed')}: ${errorText(error)}'),
-          const SizedBox(height: 16),
-          ElevatedButton(onPressed: _refresh, child: Text(text.t('retry'))),
-        ],
+  Widget _errorView(AppText text, Object error) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, Tg.listBottom),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.error_outline,
+                size: 48, color: Theme.of(context).colorScheme.error),
+            const SizedBox(height: 16),
+            Text('${text.t('load_failed')}: ${errorText(error)}',
+                textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            ElevatedButton(onPressed: _refresh, child: Text(text.t('retry'))),
+          ],
+        ),
       );
 
   Widget _emptyView(AppText text) => switch (_filter) {
@@ -960,7 +749,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
             title: text.t('empty_conversations'),
             subtitle: text.t('chats_empty_hint'),
             actionLabel: text.t('new_chat'),
-            onAction: () => _showNewChatSheet(text),
+            onAction: _newChat,
             topOffset: 96,
           ),
         ChatFilter.unread => EmptyState(
@@ -978,43 +767,61 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
           ),
       };
 
-  /// 不够一屏的内容也能下拉刷新。
-  Widget _pullable(Widget child) => LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-                minHeight: constraints.maxHeight,
-                minWidth: constraints.maxWidth),
-            child: child,
-          ),
-        ),
+  /// 列表从哪几行开始是置顶的，用来决定底色。
+  int _pinnedCount(List<DetailTarget> targets) {
+    final groups = ref.watch(groupPinProvider);
+    final chats =
+        ref.watch(chatFlagsProvider.select((f) => f.pinnedConversations));
+    final conversations = ref.watch(loadedConversationsProvider);
+    var count = 0;
+    for (final t in targets) {
+      final pinned = t.isGroup
+          ? groups.contains(t.id)
+          : chats.contains(conversations?[t.id]?.id);
+      if (!pinned) break;
+      count++;
+    }
+    return count;
+  }
+
+  /// 搜索框占的高度。手机上它是列表的第一项，一开始收在顶栏后面，往下拉就露出来。
+  static const double _searchTop = Tg.headerBottom - Tg.segmentBottom;
+  static const double _searchExtent =
+      _searchTop + Tg.field + Tg.searchBottom;
+  final _scroll = ScrollController();
+  bool _searchHidden = false;
+
+  /// 列表第一次出来时把搜索框收到顶栏后面。会话太少、不够滚动时就露着。
+  void _hideSearchOnce() {
+    if (_searchHidden || DesktopLayout.enabled) return;
+    _searchHidden = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      if (position.pixels == 0 && position.maxScrollExtent >= _searchExtent) {
+        _scroll.jumpTo(_searchExtent);
+      }
+    });
+  }
+
+  /// 顶栏的样子：（置顶区还露着, 下面有内容滚过去了）。
+  final _headerState = ValueNotifier((true, false));
+
+  void _onScroll(double pixels, double pinnedEnd) => _headerState.value = (
+        (pixels < pinnedEnd),
+        (pixels > (DesktopLayout.enabled ? 0 : _searchExtent) + 1),
       );
 
-  Widget _list(List<DetailTarget> targets, AppText text) {
-    final theme = Theme.of(context);
-    final sonar = isSonarSkin(context);
-    final side = listSide(context), indent = ChatListRow.textStart(context);
-    return ListView.separated(
-      physics: const AlwaysScrollableScrollPhysics(),
-      itemCount: targets.length,
-      padding: EdgeInsets.fromLTRB(0, sonar ? 4 : 8, 0, sonar ? 120 : 88),
-      separatorBuilder: (_, __) => sonar
-          ? Divider(
-              height: 1,
-              thickness: 0.5,
-              indent: indent,
-              endIndent: side,
-              color: theme.dividerColor,
-            )
-          : Divider(
-              height: 1,
-              indent: indent,
-              endIndent: side,
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
-            ),
-      itemBuilder: (_, index) => _row(targets[index], text),
-    );
+  /// 搜索框露出一半时松手：收回去或者完全露出来。
+  void _snapSearch(ScrollMetrics m) {
+    if (DesktopLayout.enabled || m.maxScrollExtent < _searchExtent) return;
+    if (m.pixels <= 0 || m.pixels >= _searchExtent) return;
+    final to = m.pixels < _searchExtent / 2 ? 0.0 : _searchExtent;
+    Future.microtask(() {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.animateTo(to,
+          duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
+    });
   }
 
   /// 私聊和群聊各自加载，一边失败或还没好时先显示另一边。
@@ -1028,7 +835,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final groupsLoaded =
         ref.watch(loadedGroupsProvider.select((m) => m != null));
     final targets = ref.watch(visibleChatsProvider(_filter)).items;
-    final archived = ref.watch(archivedChatsProvider).items.length;
+    final hasArchived =
+        ref.watch(archivedChatsProvider.select((t) => t.items.isNotEmpty));
     if (DesktopLayout.enabled) {
       DesktopNav.visibleOrder[DesktopTab.chats] = targets;
     }
@@ -1037,60 +845,119 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     final waiting = (!conversationsLoaded && conversationsError == null) ||
         (!groupsLoaded && groupsError == null);
     final nothingLoaded = !conversationsLoaded && !groupsLoaded;
-    final Widget body;
+    // 没有会话时显示的内容
+    final Widget? placeholder;
     if (targets.isNotEmpty) {
-      body = _list(targets, text);
+      placeholder = null;
+      if (!waiting) _hideSearchOnce();
     } else if (waiting) {
-      body = const Center(child: CircularProgressIndicator());
+      placeholder = const Center(child: CircularProgressIndicator());
     } else if (error != null && !(conversationsLoaded && groupsLoaded)) {
       // 有一边没加载出来，不能说「暂无会话」
-      body = _pullable(_errorView(text, error));
+      placeholder = _errorView(text, error);
     } else {
-      body = _pullable(_emptyView(text));
+      placeholder = _emptyView(text);
     }
-    return Column(children: [
-      if (error != null && !nothingLoaded)
-        _failureStrip(text,
-            conversations: conversationsError != null,
-            groups: groupsError != null),
+
+    final pinnedCount = _pinnedCount(targets);
+    final pinned = pinnedCount > 0;
+    final rowHeight = ChatListRow.height(context);
+    final archivedRows = hasArchived ? 1 : 0;
+    // 滚过置顶区之后顶栏换回白底
+    final pinnedEnd = (DesktopLayout.enabled ? 0 : _searchExtent) +
+        (pinnedCount + archivedRows) * rowHeight;
+
+    final headerHeight = _headerHeight(context);
+    return Stack(children: [
+      Positioned.fill(
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n.depth != 0) return false;
+            if (n is ScrollUpdateNotification) {
+              _onScroll(n.metrics.pixels, pinnedEnd);
+            } else if (n is ScrollEndNotification) {
+              _snapSearch(n.metrics);
+            }
+            return false;
+          },
+          child: RefreshIndicator(
+            edgeOffset: headerHeight,
+            onRefresh: _refresh,
+            child: CustomScrollView(
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(child: SizedBox(height: headerHeight)),
+                if (!DesktopLayout.enabled)
+                  SliverToBoxAdapter(
+                    child: Container(
+                      height: _searchExtent,
+                      color: pinned ? TgColors.of(context).pinned : null,
+                      padding: const EdgeInsets.fromLTRB(
+                          Tg.side, _searchTop, Tg.side, Tg.searchBottom),
+                      child: _searchField(text),
+                    ),
+                  ),
+                if (error != null && !nothingLoaded)
+                  SliverToBoxAdapter(
+                    child: _failureStrip(text,
+                        conversations: conversationsError != null,
+                        groups: groupsError != null),
+                  ),
+                if (hasArchived)
+                  SliverToBoxAdapter(
+                      child: _archivedEntryRow(text, pinned: pinned)),
+                if (placeholder != null)
+                  SliverFillRemaining(hasScrollBody: false, child: placeholder)
+                else
+                  SliverList.builder(
+                    itemCount: targets.length,
+                    itemBuilder: (_, i) => _row(targets[i], text,
+                        pinnedEnd: i == pinnedCount - 1),
+                  ),
+                if (placeholder == null)
+                  const SliverToBoxAdapter(
+                      child: SizedBox(height: Tg.listBottom)),
+              ],
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: headerHeight,
+        child: ValueListenableBuilder(
+          valueListenable: _headerState,
+          builder: (_, state, __) =>
+              _header(text, pinned: pinned && state.$1, blur: state.$2),
+        ),
+      ),
       if (waiting && targets.isNotEmpty)
-        const LinearProgressIndicator(minHeight: 2),
-      if (archived > 0) _archivedEntryRow(archived, text),
-      Expanded(child: RefreshIndicator(onRefresh: _refresh, child: body)),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: headerHeight,
+          child: const LinearProgressIndicator(minHeight: 2),
+        ),
     ]);
   }
 
+  static double _headerHeight(BuildContext context) =>
+      Tg.headerTop +
+      Tg.buttonSize +
+      Tg.headerBottom +
+      Tg.segmentSize +
+      Tg.segmentBottom +
+      (DesktopLayout.enabled
+          ? Tg.searchHeight + 8 + 5
+          : MediaQuery.paddingOf(context).top);
+
   @override
-  Widget build(BuildContext context) {
-    final text = AppText(ref.watch(appLanguageProvider));
-    final sonar = isSonarSkin(context);
-    return Scaffold(
-      // 声呐皮肤用内联大标题，去掉标准 AppBar。
-      appBar: sonar ? null : _appBar(text),
-      body: AppSkin.background(
-        child: Column(children: [
-          if (sonar)
-            _sonarHeader(text)
-          else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-              child: _filterChips(text),
-            ),
-          Expanded(child: _content(text)),
-        ]),
-      ),
-      // 声呐皮肤从空状态、联系人页发起聊天，没有悬浮按钮。
-      floatingActionButton: sonar
-          ? null
-          : Padding(
-              padding:
-                  EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 98),
-              child: FloatingActionButton(
-                onPressed: () => _showNewChatSheet(text),
-                tooltip: text.t('new_chat'),
-                child: const Icon(Icons.edit),
-              ),
-            ),
-    );
-  }
+  Widget build(BuildContext context) => Scaffold(
+        body: AppSkin.background(
+          child: _content(AppText(ref.watch(appLanguageProvider))),
+        ),
+      );
 }

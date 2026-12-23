@@ -13,7 +13,7 @@ class VoiceMessageBubble extends StatefulWidget {
   final String? fileKey; // AES 密钥 (base64)，null 表示未加密
   final String? fileIv; // AES IV (base64)
   final String? fileName; // payload 里的原文件名，用来判断音频格式
-  final BoxDecoration? decoration;
+  final Decoration? decoration;
   final Color? foregroundColor;
   final Color? secondaryColor;
   final Widget? footer;
@@ -102,7 +102,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
       onTap: _togglePlay,
       child: Container(
         width: width,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.fromLTRB(10, 9, 10, 5),
         decoration: widget.decoration ??
             BoxDecoration(
               gradient: widget.isMine
@@ -156,7 +156,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
               ],
             ),
             if (widget.footer != null) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 3),
               Align(
                 alignment: Alignment.bottomRight,
                 child: widget.footer!,

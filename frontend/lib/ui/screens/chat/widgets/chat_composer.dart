@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../../../../platform/desktop_caps.dart';
 import '../../../desktop/chat_drop_region.dart';
 import '../../../desktop/desktop_nav.dart';
+import '../../../theme/tg_chat_metrics.dart';
+import '../../../theme/tg_metrics.dart';
 
 /// 参照 Telegram（iOS 26）的玻璃底：背景模糊 + 半透明白 + 细白描边 + 极淡投影。
 /// 聊天页的悬浮顶栏、加密提示条和输入栏控件共用。
@@ -63,7 +65,14 @@ class GlassSurface extends StatelessWidget {
 /// 不铺整条底栏，左侧圆形附件按钮、中间胶囊输入框（表情在框内右侧）、右侧圆形语音/发送按钮，
 /// 都以玻璃底浮在聊天背景上。
 class ChatComposerStyle {
-  static const double buttonSize = 44;
+  static const double buttonSize = TgChat.input;
+
+  /// 桌面顶栏的胶囊和按钮。
+  static const double headerSize = Tg.button;
+
+  /// 输入栏离左右、底边 8；上面 6，再加气泡自己的间距。
+  static const EdgeInsets padding = EdgeInsets.fromLTRB(TgChat.inputSide,
+      TgChat.inputTop - TgChat.bubbleGap, TgChat.inputSide, TgChat.inputSide);
 
   /// 桌面右栏里聊天内容的最大宽度，再宽就两边留白。
   static const double _maxColumnWidth = 860;
@@ -73,10 +82,21 @@ class ChatComposerStyle {
       ? math.max(0, (MediaQuery.sizeOf(context).width - _maxColumnWidth) / 2)
       : 0;
 
-  /// 消息气泡的最大宽度：手机 300，桌面随栏宽到 480。
-  static double bubbleMaxWidth(BuildContext context) => DesktopLayout.enabled
-      ? (MediaQuery.sizeOf(context).width * 0.7).clamp(300, 480)
-      : 300;
+  /// 消息气泡的最大宽度：手机按屏宽留出另一侧，桌面随栏宽到 480。
+  /// [besideAvatar] 是群里别人的消息，左边有头像。
+  static double bubbleMaxWidth(BuildContext context,
+      {bool besideAvatar = false}) {
+    final width = MediaQuery.sizeOf(context).width;
+    if (DesktopLayout.enabled) return (width * 0.7).clamp(300, 480);
+    return besideAvatar
+        ? width - TgChat.groupBubbleLeft - TgChat.groupBubbleOpposite
+        : width - TgChat.bubbleSide - TgChat.bubbleOpposite;
+  }
+
+  /// 聊天里图片的最大尺寸。
+  static BoxConstraints get imageConstraints => DesktopLayout.enabled
+      ? const BoxConstraints(maxWidth: 320, maxHeight: 360)
+      : const BoxConstraints(maxWidth: 260, maxHeight: 320);
 
   /// 表情面板：桌面收成输入栏下方靠右的卡片，不随窗口拉宽。手机原样返回 [child]。
   static Widget panel(BuildContext context, Widget child) {
@@ -137,14 +157,21 @@ class ChatComposerStyle {
               child: TextField(
                 controller: controller,
                 focusNode: focusNode,
+                style: TextStyle(
+                    fontSize: desktop ? 15 : TgChat.inputTextSize, height: 1.25),
                 decoration: InputDecoration(
                   hintText: hintText,
+                  hintStyle: TextStyle(
+                      fontSize: desktop ? 15 : TgChat.inputTextSize,
+                      height: 1.25,
+                      color: theme.colorScheme.onSurfaceVariant),
                   filled: false,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   isDense: true,
-                  contentPadding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+                  contentPadding: EdgeInsets.fromLTRB(
+                      TgChat.inputPadding, desktop ? 10.5 : 9, 4, desktop ? 10.5 : 9),
                 ),
                 minLines: 1,
                 maxLines: desktop ? 8 : 5,
@@ -309,8 +336,13 @@ class ComposerCircleButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final String? tooltip;
 
-  /// 图标颜色，默认 onSurfaceVariant（顶栏返回键传 onSurface）。
+  /// 图标颜色，默认 onSurface。
   final Color? iconColor;
+  final double size;
+  final double iconSize;
+
+  /// 图标顺时针转的角度（弧度）。
+  final double angle;
 
   const ComposerCircleButton({
     super.key,
@@ -318,23 +350,29 @@ class ComposerCircleButton extends StatelessWidget {
     required this.onPressed,
     this.tooltip,
     this.iconColor,
+    this.size = ChatComposerStyle.buttonSize,
+    this.iconSize = 26,
+    this.angle = 0,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SizedBox(
-      width: ChatComposerStyle.buttonSize,
-      height: ChatComposerStyle.buttonSize,
+      width: size,
+      height: size,
       child: GlassSurface(
         circle: true,
         child: IconButton(
           padding: EdgeInsets.zero,
           tooltip: tooltip,
-          icon: Icon(
-            icon,
-            color: iconColor ?? theme.colorScheme.onSurfaceVariant,
-            size: 24,
+          icon: Transform.rotate(
+            angle: angle,
+            child: Icon(
+              icon,
+              color: iconColor ?? theme.colorScheme.onSurface,
+              size: iconSize,
+            ),
           ),
           onPressed: onPressed,
         ),
@@ -419,7 +457,7 @@ class ChatDesktopHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    const radius = ChatComposerStyle.buttonSize / 2;
+    const radius = ChatComposerStyle.headerSize / 2;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Row(
