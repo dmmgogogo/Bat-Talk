@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,6 +42,18 @@ type callEnv struct {
 
 	pushMu sync.Mutex
 	pushed []push.IncomingCall
+	log    []string // 来电和结束推送按发出的顺序：「call c1」「end c1 原因 接听的那台」
+}
+
+// pushLog 等排队的推送都发完，返回并清空记录
+func (e *callEnv) pushLog() []string {
+	e.Helper()
+	e.pushCount()
+	e.pushMu.Lock()
+	defer e.pushMu.Unlock()
+	log := e.log
+	e.log = nil
+	return log
 }
 
 // pushCount 等排队的推送都发完，返回一共发了几次来电推送
@@ -71,8 +84,16 @@ func newCallEnv(t *testing.T) *callEnv {
 		e.pushMu.Lock()
 		defer e.pushMu.Unlock()
 		e.pushed = append(e.pushed, call)
+		e.log = append(e.log, "call "+call.CallID)
+	}
+	origEnded := sendCallEnded
+	sendCallEnded = func(_ *Hub, call push.IncomingCall, except, reason string) {
+		e.pushMu.Lock()
+		defer e.pushMu.Unlock()
+		e.log = append(e.log, strings.TrimSpace("end "+call.CallID+" "+reason+" "+except))
 	}
 	t.Cleanup(func() {
+		defer func() { sendCallEnded = origEnded }()
 		e.h.stopAllCalls()
 		e.pushCount()
 		phoneDeviceIDs, sendCallPush, describeCaller, callPushEnabled = origPhones, origPush, origCaller, origEnabled
@@ -1049,4 +1070,76 @@ func TestCall_LegacyRingTimeout(t *testing.T) {
 		e.expect(a, "拒接", MessageTypeCallReject)
 		e.expectElsewhere(b, callElsewhereRejected)
 	})
+}
+
+// 响铃的每个结束出口恰好发一次「结束」推送，之后的信令不再触发
+func TestCall_EndedPush(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end  func(e *callEnv, a1, b1, b2 *Client)
+		want []string
+	}{
+		"接听":      {func(e *callEnv, _, b1, _ *Client) { e.send(b1, callerID, MessageTypeCallAnswer, "c1", "") }, []string{"end c1 answered b1"}},
+		"手动拒接":    {func(e *callEnv, _, b1, _ *Client) { e.send(b1, callerID, MessageTypeCallReject, "c1", "") }, []string{"end c1 rejected"}},
+		"超时":      {func(e *callEnv, _, _, _ *Client) { e.h.expireRinging(e.h.calls.ringing[calleeID]) }, []string{"end c1 timeout"}},
+		"主叫挂断":    {func(e *callEnv, a1, _, _ *Client) { e.send(a1, calleeID, MessageTypeCallHangup, "c1", "") }, []string{"end c1 cancelled"}},
+		"主叫重拨":    {func(e *callEnv, a1, _, _ *Client) { e.send(a1, calleeID, MessageTypeCallOffer, "c2", "") }, []string{"end c1 cancelled", "call c2"}},
+		"被叫账号删除":  {func(e *callEnv, _, _, _ *Client) { e.h.DisconnectUser(calleeID, "") }, []string{"end c1 cancelled"}},
+		"主叫设备被移除": {func(e *callEnv, _, _, _ *Client) { e.h.DisconnectDevice(callerID, "a1") }, []string{"end c1 cancelled"}},
+		"全部自动回绝": {func(e *callEnv, _, b1, b2 *Client) {
+			e.send(b1, callerID, MessageTypeCallBusy, "c1", "")
+			e.send(b2, callerID, MessageTypeCallBusy, "c1", "")
+		}, []string{"end c1 cancelled"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCallEnv(t)
+			a1, _, b1, b2 := e.ring()
+			if got := e.pushLog(); !slices.Equal(got, []string{"call c1"}) {
+				t.Fatalf("响铃时: %v", got)
+			}
+			tc.end(e, a1, b1, b2)
+			if got := e.pushLog(); !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+			e.send(b2, callerID, MessageTypeCallAnswer, "c1", "")
+			e.send(b1, callerID, MessageTypeCallHangup, "c1", "")
+			if got := e.pushLog(); len(got) != 0 {
+				t.Errorf("结束后又发了 %v", got)
+			}
+		})
+	}
+
+	t.Run("一台回绝、重复 offer、关闭服务都不算结束", func(t *testing.T) {
+		e := newCallEnv(t)
+		a1, _, b1, _ := e.ring()
+		e.send(b1, callerID, MessageTypeCallBusy, "c1", "")
+		e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+		e.h.stopAllCalls()
+		if got := e.pushLog(); !slices.Equal(got, []string{"call c1"}) {
+			t.Errorf("got %v", got)
+		}
+	})
+}
+
+// 来电推送还没发完就结束：「结束」排在它后面；没发出去过的不发「结束」
+func TestCall_EndedPushOrder(t *testing.T) {
+	e := newCallEnv(t)
+	record := sendCallPush
+	entered, release := make(chan struct{}), make(chan struct{})
+	sendCallPush = func(h *Hub, call push.IncomingCall) {
+		if call.CallID == "c1" {
+			close(entered)
+			<-release
+		}
+		record(h, call)
+	}
+	a1 := e.connect(callerID, "a1")
+	e.send(a1, calleeID, MessageTypeCallOffer, "c1", "")
+	<-entered
+	e.send(a1, calleeID, MessageTypeCallOffer, "c2", "") // c2 一直排队，轮到时已经挂断
+	e.send(a1, calleeID, MessageTypeCallHangup, "c2", "")
+	e.send(a1, calleeID, MessageTypeCallOffer, "c3", "")
+	close(release)
+	if got, want := e.pushLog(), []string{"call c1", "end c1 cancelled", "call c3"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }

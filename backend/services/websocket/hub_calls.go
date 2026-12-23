@@ -307,6 +307,26 @@ func (h *Hub) pushIncoming(s *callSession) {
 	})
 }
 
+// sendCallEnded 让来电推送叫响的手机停下来。测试缝，用途同 isBlocked。
+var sendCallEnded = func(h *Hub, call push.IncomingCall, exceptDevice, reason string) {
+	if err := h.pushManager.SendCallEnded(call, exceptDevice, reason); err != nil {
+		logs.Warn("[WebSocket Hub] 来电结束推送失败: from=%d, to=%d, error=%v", call.CallerID, call.CalleeID, err)
+	}
+}
+
+// pushEnded 响铃结束，每个让记录离开响铃表的地方都要调（关闭服务除外）。来电推送没发出去过的不发。
+// exceptDevice 是接听的那台，没有传空串。调用方持有 calls.mu。
+func (h *Hub) pushEnded(s *callSession, exceptDevice, reason string) {
+	if !callPushEnabled(h) {
+		return
+	}
+	h.calls.enqueuePush(s.calleeID, func() {
+		if call := s.pushed.Load(); call != nil {
+			sendCallEnded(h, *call, exceptDevice, reason)
+		}
+	})
+}
+
 // handleCallSignal 处理 WebRTC 通话信令
 func (h *Hub) handleCallSignal(client *Client, msg *WebSocketMessage) {
 	if msg.ToUserID == 0 || msg.ToUserID == client.userID {
@@ -369,6 +389,7 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 			return true
 		}
 		r.remove(old)
+		h.pushEnded(old, "", push.CallEndCancelled)
 		// 主叫没挂断就重拨（应用重启、换了一台设备）：旧记录一删就没人通知这些设备停止响铃了，
 		// 它们还会因为正在响铃而给新的来电回忙线
 		if old.callID != "" && s.callID != "" && old.callID != s.callID {
@@ -440,6 +461,7 @@ func (h *Hub) routeCallSignal(client *Client, msg *WebSocketMessage) (handled bo
 		case MessageTypeCallHangup:
 			h.sendToCallees(s, msg)
 			r.remove(s)
+			h.pushEnded(s, "", push.CallEndCancelled)
 		}
 	default:
 		if h.routeFromRingingCallee(s, client, msg) {
@@ -470,6 +492,7 @@ func (h *Hub) routeFromRingingCallee(s *callSession, client *Client, msg *WebSoc
 		h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 		h.notifyHandledElsewhere(s, client.deviceID, callElsewhereRejected)
 		h.calls.remove(s)
+		h.pushEnded(s, "", push.CallEndRejected)
 	}
 	return false
 }
@@ -485,6 +508,7 @@ func (h *Hub) legacyRingExpired(s *callSession, deviceID string) bool {
 func (h *Hub) answerCall(s *callSession, client *Client, msg *WebSocketMessage) {
 	r := h.calls
 	r.remove(s)
+	h.pushEnded(s, client.deviceID, push.CallEndAnswered)
 	s.answeredBy = client.deviceID
 	// 一台设备同时只能通一个话：这两台之间或其中一台的旧记录是没正常挂断留下的，换掉。
 	// 双方用别的设备进行中的通话不受影响
@@ -554,6 +578,8 @@ func (h *Hub) finishIfAllDeclined(s *callSession) {
 	}
 	h.sendToCallDevice(s.callerID, s.callerDevice, s.lastDecline)
 	r.remove(s)
+	// 回绝的是应用，安卓在后台时系统通知可能还在响
+	h.pushEnded(s, "", push.CallEndCancelled)
 }
 
 // forwardCallSignal 没有通话记录（已过期，或服务重启过）：转给对方全部支持通话的连接，不在线就丢弃
@@ -582,6 +608,7 @@ func (h *Hub) expireRinging(s *callSession) {
 	r.remove(s)
 	h.sendToCallDevice(s.callerID, s.callerDevice, serverCallSignal(MessageTypeCallBusy, s.callerID, s.callID, "offline"))
 	h.notifyHandledElsewhere(s, "", callElsewhereTimeout)
+	h.pushEnded(s, "", push.CallEndTimeout)
 	logs.Info("[WebSocket Hub] 来电超时: from=%d, to=%d", s.callerID, s.calleeID)
 }
 
@@ -659,6 +686,7 @@ func (h *Hub) endRevokedCalls(userID int64, revoked func(deviceID string) bool) 
 		if s.callerID == userID && revoked(s.callerDevice) {
 			h.sendToCallees(s, hangup(s, s.calleeID))
 			r.remove(s)
+			h.pushEnded(s, "", push.CallEndCancelled)
 		}
 	}
 }
@@ -695,6 +723,7 @@ func (h *Hub) endRingingForDeleted(userID int64) {
 	if s := r.ringing[userID]; s != nil {
 		h.sendToCallDevice(s.callerID, s.callerDevice, serverCallSignal(MessageTypeCallBusy, s.callerID, s.callID, "offline"))
 		r.remove(s)
+		h.pushEnded(s, "", push.CallEndCancelled)
 	}
 }
 
