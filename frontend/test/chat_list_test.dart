@@ -18,6 +18,7 @@ import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/theme/tg_metrics.dart';
+import 'package:bat_talk/ui/widgets/draft_preview.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
@@ -420,4 +421,49 @@ void main() {
       }
     }
   }, skip: !File(realFont).existsSync());
+
+  // 几种字体的上下比例不同，混在一行会互相撑高
+  const latinFont = '/System/Library/Fonts/SFNS.ttf';
+  const cjkFont = '/System/Library/Fonts/STHeiti Medium.ttc';
+  const emojiFont = '/System/Library/Fonts/Apple Color Emoji.ttc';
+  testWidgets('中英文混排时预览每行一样高，不超出会话行', (tester) async {
+    await tester.runAsync(() async {
+      for (final (family, path) in [
+        ('latin', latinFont),
+        ('cjk', cjkFont),
+        ('emoji', emojiFont)
+      ]) {
+        final bytes = File(path).readAsBytesSync();
+        await (FontLoader(family)
+              ..addFont(Future.value(ByteData.sublistView(bytes))))
+            .load();
+      }
+    });
+    Future<double> height(String? sender, String preview) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          // 高度不限，量到的就是内容自己的高度
+          body: SingleChildScrollView(
+            child: Builder(
+              builder: (context) => DraftPreview(
+                key: const ValueKey('preview'),
+                target: const DetailTarget.group(1),
+                sender: sender,
+                preview: preview,
+                text: const AppText(AppLanguage.zh),
+                style: ChatRowFrame.previewStyle(context).copyWith(
+                    fontFamily: 'latin', fontFamilyFallback: ['cjk', 'emoji']),
+              ),
+            ),
+          ),
+        ),
+      ));
+      return tester.getSize(find.byKey(const ValueKey('preview'))).height;
+    }
+
+    final two = Tg.chatLineHeight * 2;
+    expect(await height('jiatest01', '[文件]'), two);
+    expect(await height('小林 Lin', 'ok 😀 好'), two);
+    expect(await height(null, '第一行 abc 😀 ' * 20), two);
+  }, skip: [latinFont, cjkFont, emojiFont].any((f) => !File(f).existsSync()));
 }
