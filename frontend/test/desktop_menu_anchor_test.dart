@@ -1,6 +1,5 @@
 // 电脑上列表的菜单从点的地方弹出，不跑到窗口中间。
 import 'package:bat_talk/platform/desktop_caps.dart';
-import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -21,7 +20,7 @@ void main() {
   setUp(openListBoxes);
   tearDown(closeListBoxes);
 
-  testWidgets('「…」、右键、按住：聊天、联系人、通话的菜单都贴着点的位置', (tester) async {
+  testWidgets('右键、按住：聊天、联系人、通话的菜单都贴着点的位置', (tester) async {
     DesktopLayout.debugOverride = true;
     tester.view.physicalSize = const Size(1100, 800);
     tester.view.devicePixelRatio = 1;
@@ -74,24 +73,7 @@ void main() {
 
     await open('联系人');
     await rowMenus(find.text('小红').hitTestable().first, '删除好友', '联系人');
-    final more = find.byIcon(Icons.more_horiz).first;
-    final box = tester.getRect(
-        find.ancestor(of: more, matching: find.byType(IconButton)).first);
-    await tester.tap(more);
-    await expectMenuAt(
-        box.bottomRight + const Offset(0, 6), '删除好友', '联系人「…」');
-
-    // 选中的行是蓝底，「…」跟着变白
-    final alice = find.ancestor(
-        of: find.text('Alice').hitTestable(), matching: find.byType(InkWell));
-    final icon = find.descendant(
-        of: alice.first, matching: find.byIcon(Icons.more_horiz));
-    Color? color() => IconTheme.of(tester.element(icon)).color;
-    expect(color(), isNot(Colors.white));
-    DesktopNav.current.value = const DetailTarget.chat(100);
-    // 颜色带过渡动画，要多走几帧
-    await settleLists(tester);
-    expect(color(), Colors.white);
+    expect(find.byIcon(Icons.more_horiz), findsNothing, reason: '电脑上用右键，不放「…」');
 
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
