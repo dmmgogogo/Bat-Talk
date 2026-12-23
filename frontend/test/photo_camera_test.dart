@@ -10,6 +10,8 @@ import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/providers/photo_outbox_provider.dart';
+import 'package:bat_talk/services/e2ee/e2ee_exceptions.dart';
+import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/chat_local_state.dart';
 import 'package:bat_talk/services/file_crypto_service.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
@@ -38,7 +40,6 @@ import 'package:bat_talk/ui/widgets/photo_sending.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/utils/photo_metadata.dart';
-import 'package:encrypt/encrypt.dart' as enc;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -420,13 +421,16 @@ void main() {
     Future<String> open(Sent m) =>
         people[m.to]!.openFrom(me.key, m.content);
 
-    /// 独立实现的群消息解密，不经过应用的代码。
-    String openGroup(Sent m, Uint8List key) {
-      final json = jsonDecode(utf8.decode(base64Decode(m.content))) as Map;
-      return enc.Encrypter(enc.AES(enc.Key(key), mode: enc.AESMode.gcm))
-          .decrypt(enc.Encrypted.fromBase64(json['ciphertext'] as String),
-              iv: enc.IV.fromBase64(json['iv'] as String));
-    }
+    /// 只用给定的群密钥解开，绑定群、发送者和消息类型。
+    Future<String> openGroup(Sent m, Uint8List key) async => (await decryptGroupV3(
+          envelope: parseGroupV3(m.content),
+          groupKey: key,
+          groupKeyVersion: 1,
+          expectedGroupId: hikers,
+          expectedSenderId: uid,
+          expectedMessageType: m.type,
+        ))
+            .plaintext;
 
     Completer<void>? stuck;
 
@@ -666,9 +670,9 @@ void main() {
       final toGroup = [for (final m in messages.sent) if (m.group) m];
       expect([for (final m in toGroup) m.type],
           [AppConfig.messageTypeImage, AppConfig.messageTypeText]);
-      checkPhoto(openGroup(toGroup[0], groupKey));
-      expect(openGroup(toGroup[1], groupKey), '山顶');
-      expect(() => openGroup(toGroup[0], Uint8List(32)), throwsA(anything),
+      checkPhoto(await openGroup(toGroup[0], groupKey));
+      expect(await openGroup(toGroup[1], groupKey), '山顶');
+      await expectLater(openGroup(toGroup[0], Uint8List(32)), throwsA(isA<E2eeAuthenticationException>()),
           reason: '别的密钥解不开');
       expect(fileKeys, hasLength(3), reason: '每个会话的附件密钥都不同');
       expect(files(), isEmpty, reason: '都发完才删照片');

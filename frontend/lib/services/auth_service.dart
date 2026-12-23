@@ -865,6 +865,8 @@ class AuthService {
 
   /// 检查是否已登录
   bool isLoggedIn() {
+    // 延迟执行的上报可能赶在关闭本机数据之后才到
+    if (!Hive.isBoxOpen(AppConfig.userBox)) return false;
     final box = Hive.box(AppConfig.userBox);
     final token = box.get('token');
     return token != null && token.isNotEmpty;
