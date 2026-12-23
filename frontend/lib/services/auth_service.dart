@@ -18,6 +18,7 @@ import '../config/app_config.dart';
 import '../models/user_model.dart';
 import 'api_service.dart';
 import 'call_service.dart';
+import 'call_wake.dart';
 import 'device_identity.dart';
 import 'device_service.dart';
 import 'key_migration/identity_key_gate.dart';
@@ -33,7 +34,9 @@ import '../ui/i18n/app_text.dart';
 import '../ui/screens/auth/identity_mismatch_screen.dart';
 import '../ui/screens/auth/key_gate_screen.dart';
 import '../ui/screens/auth/set_password_screen.dart';
-import '../ui/screens/call/incoming_call_overlay.dart';
+
+/// 上报给服务器的来电推送能力。[voipToken] 只有 iOS 有，其他为 null。
+typedef _CallAbility = ({String? voipToken, int callPush});
 
 class AuthService {
   final ApiService _apiService = ApiService();
@@ -53,6 +56,9 @@ class AuthService {
     ws.onConnected.listen((_) async {
       await _recheckIdentityKey();
       await recheckPassword();
+      // 之前断网没报上去的，连上了再报
+      _pushReportRetry = 0;
+      await _syncCallAlert();
     });
     ws.messageStream.listen((msg) {
       if (msg.type == WsMessageType.deviceRemoved) _onDeviceRemoved();
@@ -62,6 +68,8 @@ class AuthService {
     ws.onUnauthorized = _onSocketUnauthorized;
     ApiService.onDeviceNotAuthorized = _returnToKeyGate;
     ApiService.onDeviceRemoved = _onDeviceRemoved;
+    _signalService.identityMismatchNotifier.addListener(_syncCallAlert);
+    _pushTokenService.voipTokenChanges.listen((_) => _syncCallAlert());
   }
 
   /// WebSocket 连接被拒：发一个普通请求，由 ApiService 续期，续不了就退出登录。
@@ -219,6 +227,8 @@ class AuthService {
     // 换证前在途的上报不算数
     _pushSession++;
     _registeredPushToken = null;
+    // 设备号还是 default-device 时服务器不认来电推送的能力，换了号要重报
+    _reportedCall = null;
     _pushReportRetry = 0;
     unawaited(_apiService
         .revokeTokens(token: oldToken, refreshToken: replacing)
@@ -266,6 +276,15 @@ class AuthService {
   /// 上报循环是否在跑：同一时刻只允许一个 registerDevice 在途
   bool _reportingPushToken = false;
 
+  /// 没有推送 token 也要注册一次，建设备行。
+  String? _rowProvider;
+
+  /// 服务器上记着的来电推送能力，null 是还不知道。
+  _CallAbility? _reportedCall;
+
+  /// userBox 里记着给哪个账号报过能力：重启后身份钥变成不可用时，要知道该不该去清空。
+  static const String _callReportedKey = 'call_ability_reported';
+
   /// 登录会话序号，登出时自增，用于作废跨会话的在途结果
   int _pushSession = 0;
 
@@ -279,6 +298,7 @@ class AuthService {
   /// 把 deactivate 的效果抵消掉。按 _pushSession 判断挡不住事件驱动的那条路径
   /// （它拿不到登出前的 session），所以用一个显式标志。
   bool _loggingOut = false;
+  bool get loggingOut => _loggingOut;
 
   /// 测试缝：测试机不是手机，停用设备的分支平时走不到。
   @visibleForTesting
@@ -329,18 +349,65 @@ class AuthService {
     // devices 行永远建不出来，本次进程内它一条推送都收不到。
     if (force) {
       _registeredPushToken = null;
+      _reportedCall = null;
       _pushReportRetry = 0;
     }
+    await _runReports();
+  }
+
+  /// 这台设备能不能用推送响铃（docs/background-call-ringing-plan.md 4.2）。
+  /// 没登录、身份钥没就绪、只读、要先设密码时都是空值。
+  Future<_CallAbility> _callAbility() async {
+    final ready = await CallWake().syncReady();
+    final voip = DeviceIdentity.deviceType != 'ios'
+        ? null
+        : ready
+            ? await _pushTokenService.voipToken()
+            : '';
+    return (voipToken: voip, callPush: ready ? 1 : 0);
+  }
+
+  /// 只为来电推送的能力，要不要专门报一次。
+  bool _callAbilityDue(_CallAbility ability) {
+    // 升级前的 token：服务器不认这两项，而且按设备类型定位，可能落到别的手机那一行
+    if (AuthSession.isLegacyDevice || ability == _reportedCall) return false;
+    if (ability.callPush > 0) return true;
+    // 要清空的，只在以前报过时才去报：停在询问页的手机不能注册设备
+    final before = _reportedCall;
+    return before != null
+        ? before.callPush > 0
+        : Hive.box(AppConfig.userBox).get(_callReportedKey) ==
+            getCurrentUserId();
+  }
+
+  /// 能不能接来电变了：告诉原生，再告诉服务器。失败会自己重试，不抛异常。
+  Future<void> _syncCallAlert() async {
+    if (!Hive.isBoxOpen(AppConfig.userBox) || !_canReportDevice) return;
+    await _runReports();
+  }
+
+  bool _reportAgain = false;
+
+  Future<void> _runReports() async {
+    // 正在跑的那一轮可能已经读过旧值，让它再看一遍
+    _reportAgain = true;
     if (_reportingPushToken) return;
 
     _reportingPushToken = true;
     try {
-      while (_canReportDevice) {
+      while (_reportAgain && _canReportDevice) {
+        _reportAgain = false;
         final session = _pushSession;
-        final next = _pendingPushToken;
-        final nextProvider = _pendingPushProvider;
-        if (next == null || nextProvider == null || next == _registeredPushToken) {
-          break;
+        final call = await _callAbility();
+        if (session != _pushSession || !_canReportDevice) {
+          _reportAgain = true;
+          continue;
+        }
+        final next =
+            _pendingPushToken == _registeredPushToken ? null : _pendingPushToken;
+        final nextProvider = _pendingPushProvider ?? _rowProvider;
+        if (next == null && _rowProvider == null && !_callAbilityDue(call)) {
+          continue;
         }
 
         await _deviceService.registerDevice(
@@ -349,15 +416,30 @@ class AuthService {
           deviceName: DeviceIdentity.deviceName,
           pushProvider: nextProvider,
           pushToken: next,
+          voipToken: call.voipToken,
+          callPush: call.callPush,
         );
 
+        // 不管成没成，都再看一遍有没有新的
+        _reportAgain = true;
         // 请求期间登出或换了账号：本次结果不记账，回到循环交给新会话重新上报
         if (session != _pushSession) continue;
 
-        _registeredPushToken = next;
+        _rowProvider = null;
+        if (!AuthSession.isLegacyDevice) {
+          _reportedCall = call;
+          final box = Hive.box(AppConfig.userBox);
+          await (call.callPush > 0
+              ? box.put(_callReportedKey, getCurrentUserId())
+              : box.delete(_callReportedKey));
+        }
         _pushReportRetry = 0;
-        if (_pendingPushToken == next) _pendingPushToken = null;
-        _logger.i('[Push] push token 已上报后端: provider=$nextProvider');
+        if (next != null) {
+          _registeredPushToken = next;
+          if (_pendingPushToken == next) _pendingPushToken = null;
+        }
+        _logger.i('[Push] 设备已上报后端: provider=$nextProvider, '
+            'push=${next != null}, call=${call.callPush}');
       }
     } catch (e) {
       // 失败不记 _registeredPushToken，_pendingPushToken 留着交给退避重投
@@ -379,13 +461,8 @@ class AuthService {
     final session = _pushSession;
     Future<void>.delayed(Duration(seconds: 10 * attempt), () async {
       if (!_canReportDevice || session != _pushSession) return;
-      final token = _pendingPushToken;
-      final provider = _pendingPushProvider;
-      if (token == null || provider == null || token == _registeredPushToken) {
-        return;
-      }
-      _logger.i('[Push] push token 第 $attempt 次重投');
-      await _reportPushToken(token, provider);
+      _logger.i('[Push] 第 $attempt 次重投');
+      await _runReports();
     });
   }
 
@@ -507,16 +584,8 @@ class AuthService {
 
   /// 网络服务初始化（WebSocket + 通话 + 设备注册）
   Future<void> _initializeNetworkServices() async {
-    try {
-      final wsService = WebSocketService();
-      await wsService.connect();
-      if (DesktopCaps.calls) {
-        CallService().initialize();
-        IncomingCallManager().initialize(navigatorKey);
-      }
-      _logger.i('WebSocket + 通话服务已初始化');
-    } catch (e) {
-      _logger.w('WebSocket 连接失败: $e');
+    if (!await CallWake().ensureStarted(passwordChecked: true)) {
+      _logger.w('WebSocket 和通话服务没有启动');
     }
 
     await _registerCurrentDevice();
@@ -553,6 +622,8 @@ class AuthService {
     bool wipeKeys = false,
   }) async {
     _loggingOut = true;
+    // 不等网络，从现在起来电推送不再响，好友名也不留给下一个账号
+    CallWake().sessionEnded();
     // 下面的请求可能触发 token 失效处理，把 user_id 清掉，要先取出来
     final userId = getCurrentUserId();
     final account =
@@ -571,6 +642,8 @@ class AuthService {
       _registeredPushToken = null;
       _pendingPushToken = null;
       _pendingPushProvider = null;
+      _rowProvider = null;
+      _reportedCall = null;
       _pushReportRetry = 0;
       // 在下面可能清掉登录态的请求之前记下，中途退出也能补做
       if (wipeAccount) await LocalContentCleaner.markAccountWipe(account);
@@ -794,6 +867,7 @@ class AuthService {
         return;
       }
       passwordSetupPending = true;
+      unawaited(_syncCallAlert());
       // 设好之后由那一页重新连接
       WebSocketService().disconnect();
       unawaited(navigator.pushAndRemoveUntil(
@@ -909,14 +983,10 @@ class AuthService {
       // （iOS 冷启动 APNs token 晚到就会踩到）。
       // 等授权弹窗期间可能已登出或变成待授权
       if (!_canReportDevice) return;
-      await _deviceService.registerDevice(
-        deviceId: AuthSession.deviceId,
-        deviceType: deviceType,
-        deviceName: DeviceIdentity.deviceName,
-        pushProvider: registration.provider,
-      );
-      _logger.i(
-          '[Push] 设备注册成功（暂无 push token）: type=$deviceType, provider=${registration.provider}');
+      _rowProvider = registration.provider;
+      _reportedCall = null;
+      _pushReportRetry = 0;
+      await _runReports();
 
       // iOS 首次授权时 token 可能稍后才可用，补一次延迟刷新。
       _refreshPushTokenLater(deviceType: deviceType);

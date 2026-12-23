@@ -52,12 +52,17 @@ class DeviceService {
   DeviceService._internal();
 
   /// 注册设备。服务器按 token 里的设备号定位；升级前的 token 按 [deviceType] 定位。
+  ///
+  /// [voipToken]、[callPush] 是接来电推送的能力（docs/background-call-ringing-plan.md 4.2）：
+  /// null 时服务器保留原来的，空串和 0 是清空。
   Future<Map<String, dynamic>> registerDevice({
     required String deviceId,
     required String deviceType,
     String? deviceName,
     String? pushProvider,
     String? pushToken,
+    String? voipToken,
+    int? callPush,
   }) async {
     try {
       final payload = <String, dynamic>{
@@ -70,6 +75,8 @@ class DeviceService {
       if (pushToken != null && pushToken.isNotEmpty) {
         payload['push_token'] = pushToken;
       }
+      if (voipToken != null) payload['voip_token'] = voipToken;
+      if (callPush != null) payload['call_push'] = callPush;
 
       final response = await _apiService.post(
         '/devices/register',

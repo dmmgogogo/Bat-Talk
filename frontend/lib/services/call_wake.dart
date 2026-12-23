@@ -16,6 +16,7 @@ import 'call_alert_coordinator.dart';
 import 'call_service.dart';
 import 'key_migration/identity_key_gate.dart';
 import 'local_content_cleaner.dart';
+import 'push_token_service.dart';
 import 'signal_protocol_service.dart';
 import 'system_call_alert.dart';
 import 'websocket_service.dart';
@@ -99,6 +100,7 @@ class CallWake {
 
   StreamSubscription<SystemCallEvent>? _eventSub;
   AppLifecycleListener? _lifecycle;
+  StreamSubscription<BoxEvent>? _sessionSub;
   CallAlertCoordinator? _coordinator;
 
   /// 已经为哪个账号初始化过。
@@ -168,6 +170,8 @@ class CallWake {
           return false;
         }
         if (_startedFor != userId) {
+          // 换了账号：好友名不留给下一个账号
+          if (started) unawaited(_alert.setFriendNames(const {}));
           _stop();
           final system = (await _alert.capabilities()).system;
           if (await _allowedUser() != userId) {
@@ -176,7 +180,7 @@ class CallWake {
           }
           _start(userId, system);
         }
-        unawaited(_alert.setReady(true));
+        _publishReady();
         // 不等连上：断网时会等很久，后面的接听、挂断还要处理
         unawaited(_ws.ensureAlive().catchError((Object e) {
           _logger.w('WebSocket 连接失败: $e');
@@ -192,6 +196,37 @@ class CallWake {
         }
         return true;
       });
+
+  /// 登录态、身份钥、密码或通知权限变了之后调用：把能不能接来电告诉原生，并返回结果。
+  /// 不能接时正在响的系统来电以失败结束。不负责启动。
+  Future<bool> syncReady() => _serialized(() async {
+        if (!Hive.isBoxOpen(AppConfig.userBox) ||
+            !Hive.isBoxOpen(AppConfig.keysBox) ||
+            !Hive.isBoxOpen(AppConfig.sessionsBox)) {
+          return false;
+        }
+        if (await _allowedUser() == null) {
+          await _close();
+          return false;
+        }
+        return _publishReady();
+      });
+
+  bool _publishReady() {
+    final ready = !PushTokenService().callAlertsBlocked;
+    unawaited(_alert.setReady(ready));
+    return ready;
+  }
+
+  /// 登出、登录失效时调用。不等网络，立刻生效：这之后的来电推送不再响。
+  void sessionEnded() {
+    unawaited(_alert.setReady(false));
+    unawaited(_alert.setFriendNames(const {}));
+    _coordinator?.failAll();
+    _stop();
+    _passwordChecked = false;
+    _held.clear();
+  }
 
   /// 界面联网核对后发现不能进首页：停掉已经启动的，正在响的来电以失败结束。
   Future<void> gateClosed() => _serialized(() async {
@@ -239,6 +274,8 @@ class CallWake {
       return null;
     }
     final auth = AuthService();
+    // 登出要先请求服务器，这期间 token 还在
+    if (auth.loggingOut) return null;
     if (auth.passwordSetupPending) return null;
     if (!_passwordChecked && auth.hasPassword() != true) return null;
     return userId;
@@ -247,6 +284,11 @@ class CallWake {
   /// 中间没有 await：先订阅再连接，连上后补投的 offer 才不会漏。
   void _start(int userId, bool systemCalls) {
     _startedFor = userId;
+    // 登录失效时不经过登出，直接清掉 token
+    _sessionSub =
+        Hive.box(AppConfig.userBox).watch(key: 'token').listen((event) {
+      if (event.deleted || event.value == null) sessionEnded();
+    });
     if (!DesktopCaps.calls) return;
     if (!DesktopCaps.isDesktop) {
       final coordinator = _coordinator = CallAlertCoordinator(
@@ -304,6 +346,8 @@ class CallWake {
     _coordinator = null;
     _lifecycle?.dispose();
     _lifecycle = null;
+    _sessionSub?.cancel();
+    _sessionSub = null;
   }
 
   /// 模拟重新启动。
