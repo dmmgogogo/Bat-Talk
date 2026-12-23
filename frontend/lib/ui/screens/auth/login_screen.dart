@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../services/auth_service.dart';
+import 'dial_codes.dart';
 import 'key_gate_screen.dart';
 import 'set_password_screen.dart';
 import '../../../models/user_model.dart';
@@ -29,74 +30,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _passwordConfirmController = TextEditingController();
-  static const List<_DialCodeOption> _dialCodeOptions = [
-    _DialCodeOption('+1', 'United States / Canada'),
-    _DialCodeOption('+7', 'Russia / Kazakhstan'),
-    _DialCodeOption('+20', 'Egypt'),
-    _DialCodeOption('+27', 'South Africa'),
-    _DialCodeOption('+30', 'Greece'),
-    _DialCodeOption('+31', 'Netherlands'),
-    _DialCodeOption('+32', 'Belgium'),
-    _DialCodeOption('+33', 'France'),
-    _DialCodeOption('+34', 'Spain'),
-    _DialCodeOption('+36', 'Hungary'),
-    _DialCodeOption('+39', 'Italy'),
-    _DialCodeOption('+40', 'Romania'),
-    _DialCodeOption('+41', 'Switzerland'),
-    _DialCodeOption('+43', 'Austria'),
-    _DialCodeOption('+44', 'United Kingdom'),
-    _DialCodeOption('+45', 'Denmark'),
-    _DialCodeOption('+46', 'Sweden'),
-    _DialCodeOption('+47', 'Norway'),
-    _DialCodeOption('+48', 'Poland'),
-    _DialCodeOption('+49', 'Germany'),
-    _DialCodeOption('+51', 'Peru'),
-    _DialCodeOption('+52', 'Mexico'),
-    _DialCodeOption('+53', 'Cuba'),
-    _DialCodeOption('+54', 'Argentina'),
-    _DialCodeOption('+55', 'Brazil'),
-    _DialCodeOption('+56', 'Chile'),
-    _DialCodeOption('+57', 'Colombia'),
-    _DialCodeOption('+58', 'Venezuela'),
-    _DialCodeOption('+60', 'Malaysia'),
-    _DialCodeOption('+61', 'Australia'),
-    _DialCodeOption('+62', 'Indonesia'),
-    _DialCodeOption('+63', 'Philippines'),
-    _DialCodeOption('+64', 'New Zealand'),
-    _DialCodeOption('+65', 'Singapore'),
-    _DialCodeOption('+66', 'Thailand'),
-    _DialCodeOption('+81', 'Japan'),
-    _DialCodeOption('+82', 'South Korea'),
-    _DialCodeOption('+84', 'Vietnam'),
-    _DialCodeOption('+86', 'China'),
-    _DialCodeOption('+90', 'Turkey'),
-    _DialCodeOption('+91', 'India'),
-    _DialCodeOption('+92', 'Pakistan'),
-    _DialCodeOption('+93', 'Afghanistan'),
-    _DialCodeOption('+94', 'Sri Lanka'),
-    _DialCodeOption('+95', 'Myanmar'),
-    _DialCodeOption('+98', 'Iran'),
-    _DialCodeOption('+212', 'Morocco'),
-    _DialCodeOption('+213', 'Algeria'),
-    _DialCodeOption('+216', 'Tunisia'),
-    _DialCodeOption('+218', 'Libya'),
-    _DialCodeOption('+351', 'Portugal'),
-    _DialCodeOption('+352', 'Luxembourg'),
-    _DialCodeOption('+353', 'Ireland'),
-    _DialCodeOption('+354', 'Iceland'),
-    _DialCodeOption('+355', 'Albania'),
-    _DialCodeOption('+358', 'Finland'),
-    _DialCodeOption('+359', 'Bulgaria'),
-    _DialCodeOption('+370', 'Lithuania'),
-    _DialCodeOption('+371', 'Latvia'),
-    _DialCodeOption('+372', 'Estonia'),
-    _DialCodeOption('+380', 'Ukraine'),
-    _DialCodeOption('+420', 'Czech Republic'),
-    _DialCodeOption('+852', 'Hong Kong'),
-    _DialCodeOption('+853', 'Macau'),
-    _DialCodeOption('+855', 'Cambodia'),
-    _DialCodeOption('+886', 'Taiwan'),
-  ];
   String _selectedDialCode = '+1';
 
   bool _isLoading = false;
@@ -328,7 +261,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         SizedBox(
                           width: 104,
                           child: InkWell(
-                            onTap: () => _showDialCodePicker(text),
+                            onTap: () => _showDialCodePicker(),
                             borderRadius: BorderRadius.circular(12),
                             child: InputDecorator(
                               decoration: InputDecoration(
@@ -538,7 +471,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           InkWell(
-                            onTap: () => _showDialCodePicker(text),
+                            onTap: () => _showDialCodePicker(),
                             borderRadius: BorderRadius.circular(13),
                             child: Container(
                               width: 88,
@@ -953,16 +886,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
-  Future<void> _showDialCodePicker(AppText text) async {
-    final selected = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _DialCodePickerSheet(
-        text: text,
-        options: _dialCodeOptions,
-      ),
-    );
+  Future<void> _showDialCodePicker() async {
+    final selected = await pickDialCode(context, ref.read(appLanguageProvider),
+        selected: _selectedDialCode);
 
     if (selected == null || !mounted || selected == _selectedDialCode) return;
     setState(() => _selectedDialCode = selected);
@@ -1052,91 +978,6 @@ class _SonarEchoLogoState extends State<_SonarEchoLogo>
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _DialCodeOption {
-  final String code;
-  final String country;
-
-  const _DialCodeOption(this.code, this.country);
-}
-
-class _DialCodePickerSheet extends StatefulWidget {
-  final AppText text;
-  final List<_DialCodeOption> options;
-
-  const _DialCodePickerSheet({
-    required this.text,
-    required this.options,
-  });
-
-  @override
-  State<_DialCodePickerSheet> createState() => _DialCodePickerSheetState();
-}
-
-class _DialCodePickerSheetState extends State<_DialCodePickerSheet> {
-  String _keyword = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final filtered = widget.options.where((option) {
-      if (_keyword.isEmpty) return true;
-      return option.code.toLowerCase().contains(_keyword) ||
-          option.country.toLowerCase().contains(_keyword);
-    }).toList();
-
-    return SafeArea(
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.72,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: TextField(
-                onChanged: (value) =>
-                    setState(() => _keyword = value.trim().toLowerCase()),
-                decoration: InputDecoration(
-                  hintText: widget.text.t('login_country_code_search_hint'),
-                  prefixIcon: const Icon(Icons.search),
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  widget.text.t('login_country_code_select'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: filtered.isEmpty
-                  ? Center(
-                      child: Text(
-                        widget.text.t('login_country_code_no_results'),
-                      ),
-                    )
-                  : ListView.separated(
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (context, index) {
-                        final item = filtered[index];
-                        return ListTile(
-                          title: Text('${item.code}  ${item.country}'),
-                          onTap: () => Navigator.of(context).pop(item.code),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
       ),
     );
   }
