@@ -1,3 +1,5 @@
+import AVFoundation
+import AudioToolbox
 import Flutter
 import UIKit
 import UserNotifications
@@ -5,6 +7,7 @@ import UserNotifications
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let pushChannelName = "secure_chat/push"
+  private let incomingCallAlert = IncomingCallAlert()
   private var apnsTokenHex: String?
   private var pushChannel: FlutterMethodChannel?
   private var pendingNotificationTap: [String: Any]?
@@ -84,6 +87,26 @@ import UserNotifications
         result(nil)
       case "setActiveGroup":
         AppDelegate.activeGroupId = call.arguments as? Int
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    let alert = incomingCallAlert
+    FlutterMethodChannel(
+      name: "secure_chat/ringtone",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    ).setMethodCallHandler { call, result in
+      switch call.method {
+      case "startAlert":
+        alert.start()
+        result(true)
+      case "stopAlert":
+        alert.stop()
+        result(nil)
+      case "releaseAudio":
+        alert.releaseAudio()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -307,6 +330,52 @@ import UserNotifications
         UIApplication.shared.registerForRemoteNotifications()
         result(true)
       }
+    }
+  }
+}
+
+/// 来电响铃时的循环震动和音频会话。铃声由 ringtone_service.dart 播放。
+/// 只在主线程使用（MethodChannel handler 和 Timer 都在主线程）。
+private final class IncomingCallAlert {
+  private var timer: Timer?
+  /// 响铃前的音频类别，还回去之后为 nil
+  private var previous: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+
+  func start() {
+    let session = AVAudioSession.sharedInstance()
+    if previous == nil {
+      previous = (session.category, session.mode, session.categoryOptions)
+    }
+    // soloAmbient 跟随静音开关；播放、通话用的类别都不理会它
+    do {
+      try session.setCategory(.soloAmbient, mode: .default, options: [])
+      try session.setActive(true)
+    } catch {
+      NSLog("[Ringtone] 切换响铃音频会话失败: \(error.localizedDescription)")
+    }
+    stop()
+    // 静音时震不震由系统设置决定
+    AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+    timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+      AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+    }
+  }
+
+  func stop() {
+    timer?.invalidate()
+    timer = nil
+  }
+
+  /// 铃声停下之后调用。类别已被通话改掉时不动它，否则接通后会没有声音。
+  func releaseAudio() {
+    guard let (category, mode, options) = previous else { return }
+    previous = nil
+    let session = AVAudioSession.sharedInstance()
+    guard session.category == .soloAmbient, category != .soloAmbient else { return }
+    do {
+      try session.setCategory(category, mode: mode, options: options)
+    } catch {
+      NSLog("[Ringtone] 恢复音频会话失败: \(error.localizedDescription)")
     }
   }
 }

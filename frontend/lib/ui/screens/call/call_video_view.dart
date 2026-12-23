@@ -477,6 +477,7 @@ class _CallVideoViewState extends State<CallVideoView> {
         const SizedBox(height: 6),
         Text(
           s.statusText,
+          textAlign: TextAlign.center,
           style: const TextStyle(
               color: Colors.white, fontSize: 17, fontFeatures: _tabular),
         ),
@@ -1000,6 +1001,13 @@ class CallCompactBar extends StatelessWidget {
           ),
         );
 
+    final status = Text(
+      s.statusText,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+          color: Colors.white, fontSize: 13, fontFeatures: _tabular),
+    );
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.2,
       child: Material(
@@ -1036,13 +1044,8 @@ class CallCompactBar extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Text(
-                        s.statusText,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontFeatures: _tabular),
-                      ),
+                      // 等待时的文字可能很长；时长很短，不和名字分宽度
+                      if (s._waiting) Flexible(child: status) else status,
                       if (s.reconnecting) ...[
                         const SizedBox(width: 10),
                         Flexible(

@@ -70,6 +70,7 @@ void main() {
   final navigatorKey = GlobalKey<NavigatorState>();
   late _Channel channel;
   late AppText t;
+  final alerts = <String>[];
 
   setUpAll(() {
     final messenger =
@@ -81,6 +82,11 @@ void main() {
         (call) async => call.method == 'init'
             ? await Completer<Object?>().future
             : <String, dynamic>{});
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('secure_chat/ringtone'), (call) async {
+      alerts.add(call.method);
+      return true;
+    });
     for (final name in [
       'com.ryanheise.audio_session',
       'com.ryanheise.av_audio_session',
@@ -90,6 +96,7 @@ void main() {
     }
   });
   setUp(() async {
+    alerts.clear();
     // 测试字体是等宽方块，英文文案会超出弹窗宽度
     final settings = await openMemoryBox(AppConfig.settingsBox);
     await settings.put('app_language', AppLanguage.zh.code);
@@ -167,6 +174,41 @@ void main() {
       expect(find.text(t.t('md_call_answered_elsewhere')),
           shown ? findsOneWidget : findsNothing);
       expect(channel.sent, isEmpty);
+      await finish(tester);
+    });
+  }
+
+  // 响铃途中切到后台就不再画帧，弹窗关不掉，所以都不 pump
+  for (final (name, end) in <(String, Future<void> Function(WidgetTester))>[
+    ('接听', (tester) => tester.tap(find.byIcon(Icons.call_rounded))),
+    ('拒接', (tester) => tester.tap(find.byIcon(Icons.call_end_rounded))),
+    ('对方取消', (tester) => deliver(tester, 'call_hangup', {'call_id': '对方取消'})),
+    (
+      '其他设备接听',
+      (tester) => deliver(tester, 'call_handled_elsewhere',
+          {'call_id': '其他设备接听', 'reason': 'answered'})
+    ),
+    (
+      '响铃超时',
+      (tester) async => CallService().debugEmit(CallStateEvent(
+          state: CallState.ended, endReason: CallEndReason.timeout))
+    ),
+    // 登出、被踢下线、切换账号都调用它
+    ('登出', (tester) async => CallService().endForDeviceRemoval()),
+  ]) {
+    testWidgets('$name：不等下一帧就停铃、停震动', (tester) async {
+      presentCall = (_, __, {onReady}) async {};
+      addTearDown(() => presentCall = pushCallScreen);
+      await ring(tester, name);
+      expect(alerts, ['startAlert']);
+      await end(tester);
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      expect(alerts, ['startAlert', 'stopAlert']);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(alerts, ['startAlert', 'stopAlert'], reason: '不会又响起来');
       await finish(tester);
     });
   }

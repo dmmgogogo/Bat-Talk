@@ -188,6 +188,25 @@ void main() {
     });
   });
 
+  test('对方可能不在线时照实显示，真的响铃后改过来；三种语言都有', () {
+    fakeAsync((async) {
+      final c = create()..start();
+      emit(async,
+          CallStateEvent(state: CallState.ringing, peerMayBeOffline: true));
+      expect([
+        for (final l in [AppLanguage.zh, AppLanguage.en, AppLanguage.ja])
+          c.statusText(AppText(l))
+      ], [
+        '正在呼叫，对方可能不在线',
+        'Calling... They may be offline',
+        '発信中... 相手はオフラインの可能性があります',
+      ]);
+      emit(async, CallStateEvent(state: CallState.ringing));
+      expect(c.statusText(const AppText(AppLanguage.zh)), '对方振铃中...');
+      c.dispose();
+    });
+  });
+
   test('被叫不拨打、不放回铃音、不发记录；iOS 主叫不放回铃音', () {
     fakeAsync((async) {
       final callee = create(outgoing: false)..start();

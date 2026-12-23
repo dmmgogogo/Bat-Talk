@@ -98,6 +98,8 @@ class IncomingCallManager {
   }
 
   void _onCallState(CallStateEvent event) {
+    // 不能等弹窗关掉：切到后台时没有下一帧，弹窗关不了，会一直响
+    if (event.state != CallState.incoming) _ringtoneService.stopRingtone();
     // 来电 → 立即弹窗（不用 addPostFrameCallback，避免延迟丢失来电）
     if (event.state == CallState.incoming && !_isShowing) {
       _showIncomingCallDialog(event.remoteUserId ?? 0, event.callId);

@@ -46,6 +46,10 @@ const (
 // 客户端不看它，只用来区分来源
 const callHangupRevoked = "offline"
 
+// callCalleeOffline 被叫没有设备在线时，服务器代发的 call_ringing 里值为 1 的 metadata 键。
+// 之后有设备真的响铃，转发的那条没有这一项
+const callCalleeOffline = "callee_offline"
+
 // callSession 一通电话。answeredBy 为空时在 ringing 表里，否则在 answered 表里。
 type callSession struct {
 	callerID, calleeID int64
@@ -298,9 +302,15 @@ func (h *Hub) startRinging(client *Client, msg *WebSocketMessage) bool {
 	}
 	s.timer = callTimer("Hub.expireRinging", r.ringTimeout, func() { h.expireRinging(s) })
 
-	// 没有设备在线：告诉发起方正在响铃，等推送把手机唤醒
+	// 没有设备在线：告诉发起方正在响铃，等推送把手机唤醒。
+	// 带上标记，客户端才不会显示成对方已经在响；旧版客户端不认识，照旧显示
 	if len(s.delivered) == 0 {
-		client.Send(serverCallSignal(MessageTypeCallRinging, s.callerID, s.callID, ""))
+		ringing := serverCallSignal(MessageTypeCallRinging, s.callerID, s.callID, "")
+		if ringing.Metadata == nil {
+			ringing.Metadata = map[string]interface{}{}
+		}
+		ringing.Metadata[callCalleeOffline] = 1
+		client.Send(ringing)
 	}
 	logs.Info("[WebSocket Hub] 来电响铃: from=%d, to=%d, delivered=%d", s.callerID, s.calleeID, len(s.delivered))
 	return true

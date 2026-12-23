@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val PUSH_CHANNEL = "secure_chat/push"
         private const val UPDATE_CHANNEL = "secure_chat/update"
+        private const val RINGTONE_CHANNEL = "secure_chat/ringtone"
         private const val REQUEST_POST_NOTIFICATIONS = 1001
         /** Flutter 设置的当前正在查看的聊天对方 user_id / group_id，供 FCM Service 判断是否展示通知 */
         @Volatile @JvmStatic var activeContactId: Int? = null
@@ -26,6 +27,7 @@ class MainActivity : FlutterActivity() {
 
     private var pushChannel: MethodChannel? = null
     private var pendingNotificationTap: Map<String, Any?>? = null
+    private var incomingCallAlert: IncomingCallAlert? = null
 
     private val tokenRefreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -57,6 +59,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         registerUpdateChannel(flutterEngine)
+        registerRingtoneChannel(flutterEngine)
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PUSH_CHANNEL)
         pushChannel = channel
@@ -127,6 +130,28 @@ class MainActivity : FlutterActivity() {
                     runOnUiThread { result.success(matches) }
                 }.start()
             }
+    }
+
+    private fun registerRingtoneChannel(flutterEngine: FlutterEngine) {
+        val alert = IncomingCallAlert(applicationContext)
+        incomingCallAlert = alert
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, RINGTONE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startAlert" -> result.success(alert.start())
+                    "stopAlert" -> {
+                        alert.stop()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** 界面销毁后 Flutter 不会再来停，进程却可能还在 */
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        incomingCallAlert?.stop()
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onNewIntent(intent: Intent) {

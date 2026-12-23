@@ -487,4 +487,30 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('收起条放不下「对方可能不在线」时省略，不溢出', (tester) async {
+    const text = AppText(AppLanguage.ja);
+    final status = text.t('call_ringing_offline');
+    await tester.pumpWidget(MaterialApp(
+      home: Center(
+        child: SizedBox(
+          width: 360,
+          child: CallCompactBar(
+            state: CallViewState(
+              contactId: 9,
+              contactName: '名字很长很长很长很长的联系人',
+              callState: CallState.ringing,
+              statusText: status,
+            ),
+            text: text,
+            onExpand: () {},
+            onToggleMute: () {},
+            onHangup: () {},
+          ),
+        ),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    expect(find.text(status), findsOneWidget);
+  });
 }
