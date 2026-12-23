@@ -47,6 +47,7 @@ import '../../desktop/chat_drop_region.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../route_stack.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_chat_metrics.dart';
 import 'image_viewer_screen.dart';
@@ -1432,7 +1433,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(text.t('user_blocked'))),
           );
-          Navigator.pop(context); // 返回上一页
+          closeChatPage(context, covered: _reads.covered);
         }
       } catch (e) {
         if (mounted) {
@@ -2694,7 +2695,11 @@ class _MessageBubbleState extends State<_MessageBubble>
             ),
           ),
           const SizedBox(width: TgChat.timeGap),
-          _buildTime(context),
+          // 大字号时给左边的文字留地方
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: _buildTime(context),
+          ),
         ],
       ),
     );
