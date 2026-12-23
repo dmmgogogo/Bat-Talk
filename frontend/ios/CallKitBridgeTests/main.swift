@@ -244,7 +244,7 @@ do {
   let x = pend()
   ck(
     x?.inc.count == 1 && x?.act[0]["type"] as? String == "decline" && x?.act[0]["callId"] as? String == id
-      && pend()?.act.count == 1 && sent() == [], "挂断在回执前每次都返回，带上来电")
+      && x?.act[0]["answered"] as? Bool == false && pend()?.act.count == 1 && sent() == [], "挂断在回执前每次都返回，带上来电")
   call("ackPending", id2)
   ck(pend() != nil, "别的通话号的回执不算")
   call("ackPending", id)
@@ -309,7 +309,8 @@ do {
   _ = push(b, p())
   let a = answer(b, uuid(f))
   wait(0.7)
-  ck(a.done == "fail" && f.log == ["new", "end1"] && pend()?.act.first?["type"] as? String == "decline", "接听等待超时，告诉 Dart")
+  ck(a.done == "fail" && f.log == ["new", "end1"] && pend()?.act.first?["type"] as? String == "decline"
+    && pend()?.act.first?["answered"] as? Bool == true, "接听等待超时，告诉 Dart，标明点过接听")
 }
 do {
   let (b, f) = make(listening: true, wait: 0.3)

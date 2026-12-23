@@ -59,6 +59,9 @@ const alertChannel = MethodChannel('secure_chat/call_alert');
 const pushChannel = MethodChannel('secure_chat/push');
 const deviceId = '0123456789abcdef0123456789abcdef';
 
+/// 真实 PushKit token 是 64 位十六进制。
+String voip(String seed) => seed * 16;
+
 void main() {
   final messenger = TestWidgetsFlutterBinding.ensureInitialized()
       .defaultBinaryMessenger;
@@ -208,7 +211,7 @@ void main() {
   setUp(() async {
     register = () => true;
     pushToken = 'push-1';
-    voipToken = 'aa11';
+    voipToken = voip('aa11');
     granted = true;
     permission = 1;
     ws.resetForTest();
@@ -254,7 +257,7 @@ void main() {
     await enter();
     expect(registered(), hasLength(1));
     expect(registered().single['push_token'], 'push-1');
-    expect(lastCall(), ('aa11', 1));
+    expect(lastCall(), (voip('aa11'), 1));
     expect(native.last, 'setReady true');
   });
 
@@ -264,7 +267,7 @@ void main() {
     await enter();
     expect(registered(), hasLength(1));
     expect(registered().single.containsKey('push_token'), isFalse);
-    expect(lastCall(), ('aa11', 1));
+    expect(lastCall(), (voip('aa11'), 1));
     expect(native.last, 'setReady true');
   });
 
@@ -323,16 +326,16 @@ void main() {
     await enter();
     expect(registered().last['voip_token'], isNot(''));
     requests.clear();
-    voipToken = 'bb22';
+    voipToken = voip('bb22');
     await Future<void>.delayed(const Duration(milliseconds: 10500));
-    expect(lastCall(), ('bb22', 1));
+    expect(lastCall(), (voip('bb22'), 1));
   });
 
   test('voip_token 晚到、刷新、失效：各补报一次；没变不报；格式不对当作没有', () async {
     voipToken = '';
     await enter();
     expect(lastCall(), ('', 1));
-    for (final (token, sent) in [('bb22', 'bb22'), ('cc33', 'cc33'), ('', '')]) {
+    for (final (token, sent) in [(voip('bb22'), voip('bb22')), (voip('cc33'), voip('cc33')), ('', '')]) {
       requests.clear();
       voipToken = token;
       await tokenEvent();
@@ -341,8 +344,10 @@ void main() {
     }
     requests.clear();
     await tokenEvent();
-    voipToken = 'not hex!';
-    await tokenEvent();
+    // 服务器只收 64 位以上的十六进制
+    for (voipToken in ['not hex!', 'ab' * 31]) {
+      await tokenEvent();
+    }
     expect(registered(), isEmpty);
   });
 
@@ -352,13 +357,13 @@ void main() {
     unawaited(auth.startPostLoginNetworkServices());
     await until(() => registered().isNotEmpty, '第一次上报');
     expect(ws.isConnected, isTrue, reason: '上报不挡住连接');
-    voipToken = 'dd44';
+    voipToken = voip('dd44');
     await tokenEvent();
     expect(registered(), hasLength(1));
     register = () => true;
     hold.complete(true);
     await until(() => registered().length == 2, '补报');
-    expect(lastCall(), ('dd44', 1));
+    expect(lastCall(), (voip('dd44'), 1));
   });
 
   test('上报失败：登录不受影响，连接恢复后再报', () async {
@@ -373,7 +378,7 @@ void main() {
     await until(() => registered().isNotEmpty, '重报');
     await settle();
     expect(registered(), hasLength(1));
-    expect(lastCall(), ('aa11', 1));
+    expect(lastCall(), (voip('aa11'), 1));
   });
 
   test('上报失败：不断线也会自己重试', () async {
@@ -383,7 +388,7 @@ void main() {
     register = () => true;
     await Future<void>.delayed(const Duration(milliseconds: 10500));
     expect(registered().length, greaterThan(failed));
-    expect(lastCall(), ('aa11', 1));
+    expect(lastCall(), (voip('aa11'), 1));
   });
 
   test('身份钥变成只读：立刻不响，并清空服务器上的', () async {
@@ -407,7 +412,7 @@ void main() {
     expect(native.last, 'setReady false');
     auth.passwordSetupPending = false;
     await enter();
-    expect(lastCall(), ('aa11', 1));
+    expect(lastCall(), (voip('aa11'), 1));
     expect(native.last, 'setReady true');
   });
 
@@ -425,7 +430,7 @@ void main() {
     await until(
         () => registered().any((b) =>
             b['device_id'] == deviceId &&
-            b['voip_token'] == 'aa11' &&
+            b['voip_token'] == voip('aa11') &&
             b['call_push'] == 1),
         '新设备号的注册带上能力');
   });
@@ -438,7 +443,7 @@ void main() {
     final out = auth.logout();
     await pumpEventQueue(times: 1);
     expect(native, ['setReady false', 'setFriendNames {}']);
-    voipToken = 'ee55';
+    voipToken = voip('ee55');
     // 这时来了电话，token 还在，也不能又启动
     expect(await CallWake().ensureStarted(), isFalse);
     await tokenEvent();
@@ -451,7 +456,7 @@ void main() {
     await enter();
     expect(readyUser, '43', reason: '原生靠它不理发给上一个账号的来电');
     expect(registered(), hasLength(1));
-    expect(lastCall(), ('ee55', 1));
+    expect(lastCall(), (voip('ee55'), 1));
   });
 
   test('登录失效、没有经过登出：同样停响、清好友名', () async {

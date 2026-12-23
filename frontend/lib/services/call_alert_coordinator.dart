@@ -140,8 +140,8 @@ class CallAlertCoordinator {
           closed.wish = _Wish.answer;
           onAnswerFailed(callId, fromUserId);
         }
-      case SystemCallDecline(:final callId):
-        _decline(callId);
+      case SystemCallDecline(:final callId, :final answered):
+        _decline(callId, answered);
     }
   }
 
@@ -319,7 +319,7 @@ class CallAlertCoordinator {
     }));
   }
 
-  void _decline(String callId) {
+  void _decline(String callId, bool answered) {
     final entry = _entries[callId];
     final current = (entry == null ||
             (!entry.closed && _calls.remoteUserId == entry.fromUserId)) &&
@@ -330,7 +330,10 @@ class CallAlertCoordinator {
     }
     if (entry != null && entry.closed) return;
     // 点过接听：是接听超时，或没接通就结束，不能当成用户拒接
-    final abandoned = entry?.wish == _Wish.answer;
+    // 同一次结束会交来两遍（事件和 takePending），第二遍时已经是 abandon
+    final abandoned = answered ||
+        entry?.wish == _Wish.answer ||
+        entry?.wish == _Wish.abandon;
     if (current && _calls.state == CallState.incoming) {
       abandoned ? _calls.failIncoming(callId) : _calls.rejectIncoming(callId);
     } else if (current && _calls.state != CallState.idle) {

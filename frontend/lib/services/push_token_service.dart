@@ -53,7 +53,7 @@ class PushTokenService {
   Stream<void> get voipTokenChanges =>
       SystemCallAlert().events.where((e) => e is SystemCallVoipToken);
 
-  static final RegExp _voipTokenPattern = RegExp(r'^[0-9a-fA-F]{1,200}$');
+  static final RegExp _voipTokenPattern = RegExp(r'^[0-9a-fA-F]{64,200}$');
 
   /// 当前的 PushKit token。没有时为空串；没问到时为 null，不能当成没有去清空。格式不对也当作没有：服务器会拒绝整个请求，
   /// 连带普通推送的 token 都报不上去。

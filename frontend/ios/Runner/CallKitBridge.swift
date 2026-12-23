@@ -786,7 +786,9 @@ final class CallKitBridge: NSObject {
       if call.phase == .ringing || (call.phase == .answering && !call.isAnswerAcked) {
         incoming.append(call.incomingArguments)
       }
-      actions.append(call.actionArguments.merging(["type": "decline"]) { $1 })
+      // 点过接听、没等到结果的不算用户拒接
+      actions.append(
+        call.actionArguments.merging(["type": "decline", "answered": call.phase == .answering]) { $1 })
     }
     if let call = active {
       if call.phase == .ringing {

@@ -117,7 +117,9 @@ class SystemCallAnswer extends SystemCallSignal {
 }
 
 class SystemCallDecline extends SystemCallSignal {
-  const SystemCallDecline(super.callId);
+  /// 用户点过接听、没等到结果就结束了，不算用户拒接。只有 takePending 会带。
+  final bool answered;
+  const SystemCallDecline(super.callId, {this.answered = false});
 }
 
 class SystemCallAudioActive extends SystemCallEvent {
@@ -336,7 +338,7 @@ class ChannelSystemCallAlert implements SystemCallAlert {
       case 'onAnswer':
         return from > 0 ? SystemCallAnswer(callId!, from) : null;
       case 'onDecline':
-        return SystemCallDecline(callId!);
+        return SystemCallDecline(callId!, answered: map['answered'] == true);
     }
     return null;
   }

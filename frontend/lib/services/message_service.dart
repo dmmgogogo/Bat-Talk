@@ -179,19 +179,20 @@ class MessageService {
   /// 对于文本消息，解密后截取前 30 字符
   /// 对于图片/文件消息，显示 [图片] / [文件] 等占位符
   static String messagePreview(String decryptedContent, int messageType) {
+    final text = AppText(AppLanguageNotifier.currentLanguage());
     switch (messageType) {
       case AppConfig.messageTypeImage:
-        return '[图片]';
+        return text.t('preview_image');
       case AppConfig.messageTypeVideo:
-        return '[视频]';
+        return text.t('preview_video');
       case AppConfig.messageTypeFile:
-        return '[文件]';
+        return text.t('preview_file');
       case AppConfig.messageTypeAudio:
-        return '[语音]';
+        return text.t('preview_audio');
       case AppConfig.messageTypeCall:
-        return '[通话]';
+        return text.t('preview_call');
       case AppConfig.messageTypeSticker:
-        return '[贴纸]';
+        return text.t('preview_sticker');
       default:
         return truncatePreview(decryptedContent, 30);
     }

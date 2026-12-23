@@ -291,6 +291,26 @@ void main() {
           expect(alert.log.last, 'end $id failed');
         }));
 
+    for (final (name, before, decline, times) in [
+      ('交来两遍', true, const SystemCallDecline(id), 2),
+      ('没来得及回执', false, const SystemCallDecline(id, answered: true), 1),
+    ]) {
+      test('offer 还没到，点过接听就被系统结束了（$name）：offer 到了按本机失败',
+          () => run((async) {
+                c.handle(push());
+                if (before) c.handle(const SystemCallAnswer(id, 7));
+                pass(async);
+                for (var i = 0; i < times; i++) {
+                  c.handle(decline);
+                }
+                pass(async);
+                calls.enter(CallState.incoming);
+                pass(async);
+                expect(calls.log, ['fail $id']);
+                expect(answered, isEmpty);
+              }));
+    }
+
     test('通话中在系统界面上挂断', () => run((async) {
           c.handle(push());
           calls.enter(CallState.incoming);

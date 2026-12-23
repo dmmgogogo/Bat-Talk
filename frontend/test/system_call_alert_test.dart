@@ -125,7 +125,7 @@ void main() {
       ],
       'actions': [
         {'type': 'answer', 'callId': id, 'fromUserId': 7},
-        {'type': 'decline', 'callId': id},
+        {'type': 'decline', 'callId': id, 'answered': true},
         {'type': 'other', 'callId': id},
       ],
     };
@@ -133,6 +133,7 @@ void main() {
     expect(pending.incoming.single.expMs, 5);
     expect(pending.actions.map((e) => e.runtimeType),
         [SystemCallAnswer, SystemCallDecline]);
+    expect((pending.actions.last as SystemCallDecline).answered, isTrue);
     reply = null;
     expect((await alert.takePending()).isEmpty, isTrue);
   });

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/sticker.dart';
 import 'package:bat_talk/services/message_service.dart';
@@ -91,12 +92,24 @@ void main() {
     });
   });
 
-  test('会话列表预览：贴纸显示「[贴纸]」，不露出明文', () {
-    expect(
-      MessageService.messagePreview(
-          '[贴纸] bat/hi', AppConfig.messageTypeSticker),
-      '[贴纸]',
-    );
+  test('会话列表预览：占位文字跟随语言，不露出明文', () async {
+    final dir = await Directory.systemTemp.createTemp('preview');
+    Hive.init(dir.path);
+    final box = await Hive.openBox(AppConfig.settingsBox);
+    addTearDown(() async {
+      await Hive.close();
+      await dir.delete(recursive: true);
+    });
+    String preview(int type) =>
+        MessageService.messagePreview('[贴纸] bat/hi', type);
+    for (final (language, sticker, call) in [
+      ('zh', '[贴纸]', '[通话]'),
+      ('en', '[Sticker]', '[Call]'),
+    ]) {
+      await box.put('app_language', language);
+      expect(preview(AppConfig.messageTypeSticker), sticker);
+      expect(preview(AppConfig.messageTypeCall), call);
+    }
     expect(MessageService.messagePreview('你好', AppConfig.messageTypeText), '你好');
   });
 }
