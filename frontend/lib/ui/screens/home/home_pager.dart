@@ -27,6 +27,10 @@ class HomePager extends ChangeNotifier {
   /// 上次告诉外面的页，[jumpTo] 时外面自己知道。
   int _reported;
   int _from = 0;
+
+  /// 正滑向的页，和这次按下时的位置：翻页途中只点了一下、没有拖动的，接着滑完。
+  int? _target;
+  double _pressedAt = 0;
   bool _dragging = false;
 
   double get page => _c.value;
@@ -37,12 +41,14 @@ class HomePager extends ChangeNotifier {
   /// 点底栏、推送跳转：页面直接换（照 Telegram），选中块由底栏自己滑过去。
   void jumpTo(int index) {
     _dragging = false;
+    _target = null;
     _reported = index;
     _c.value = index.toDouble(); // 会停掉正在跑的动画
     notifyListeners();
   }
 
   void dragStart() {
+    _pressedAt = _c.value;
     _from = _c.value.round();
     _dragging = true;
     _c.stop();
@@ -61,7 +67,8 @@ class HomePager extends ChangeNotifier {
     if (!_dragging) return;
     _dragging = false;
     final page = _c.value;
-    final to = (velocity.abs() < _flingVelocity
+    final interrupted = page == _pressedAt ? _target : null;
+    final to = interrupted ?? (velocity.abs() < _flingVelocity
             ? page.round()
             : velocity < 0
                 ? page.floor() + 1
@@ -69,12 +76,14 @@ class HomePager extends ChangeNotifier {
         .clamp(_from - 1, _from + 1)
         .clamp(0, count - 1)
         .toInt();
+    _target = to;
     _c
         .animateTo(to.toDouble(),
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutCubic)
         // 半路被打断（又拖了一下、点了底栏）时不会走到这里
         .then((_) {
+      _target = null;
       if (to != _reported) {
         _reported = to;
         onSelected(to);

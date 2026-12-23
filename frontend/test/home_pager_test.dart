@@ -171,6 +171,18 @@ void main() {
     expect(seen, [0]);
   });
 
+  testWidgets('翻页途中点一下屏幕：接着翻完，不弹回去', (tester) async {
+    await show(tester);
+    await tester.flingFrom(const Offset(150, 500), const Offset(130, 0), 900);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.tapAt(const Offset(200, 600));
+    await settle(tester);
+    expect(nav(tester).currentIndex, 1);
+    expect(left(tester, CallsTab), 0);
+    await close(tester);
+  });
+
   testWidgets('点底栏直接切换；滚动位置留着', (tester) async {
     data.chats = [
       for (var i = 0; i < 4; i++) ...HomeData().chats.map((c) => c.copyWith(
