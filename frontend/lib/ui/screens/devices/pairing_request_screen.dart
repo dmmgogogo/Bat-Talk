@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../services/key_migration/identity_key_gate.dart';
 import '../../../services/key_migration/migration_flow.dart';
 import '../../../services/pairing/pairing_codec.dart';
 import '../../../services/pairing/pairing_receiver.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
@@ -171,7 +173,7 @@ class _PairingRequestScreenState extends ConsumerState<PairingRequestScreen>
           text.t('md_pair_qr_hint'),
           textAlign: TextAlign.center,
           style: TextStyle(
-              fontSize: 15,
+              fontSize: DesktopLayout.enabled ? TgMac.text : 15,
               height: 1.5,
               color: Theme.of(context).colorScheme.onSurface),
         ),

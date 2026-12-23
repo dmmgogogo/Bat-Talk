@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../platform/desktop_caps.dart';
+import 'tg_mac_metrics.dart';
+
 enum SkinKind {
   modernBusiness,
   cream,
@@ -1091,7 +1094,7 @@ class AppSkin {
     );
     final isLight = brightness == Brightness.light;
 
-    return ThemeData(
+    final theme = ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: colorScheme,
@@ -1172,6 +1175,63 @@ class AppSkin {
               receivedBorderColor: outline,
             ),
       ],
+    );
+    return DesktopLayout.enabled ? _macTheme(theme) : theme;
+  }
+
+  /// 电脑上的字号、行高和滚动条，尺寸见 [TgMac]。手机不经过这里。
+  static ThemeData _macTheme(ThemeData theme) {
+    final text = theme.textTheme;
+    final cs = theme.colorScheme;
+    TextStyle? size(TextStyle? style, double size, [double height = 1.4]) =>
+        style?.copyWith(fontSize: size, height: height, letterSpacing: 0);
+    return theme.copyWith(
+      // 对话框标题、输入框、列表行、按钮、提示条的文字都取自这里。
+      // 按钮字号不要写进 ButtonStyle，那样会整个换掉字体
+      textTheme: text.copyWith(
+        headlineSmall: size(text.headlineSmall, TgMac.dialogTitle, 1.3)
+            ?.copyWith(fontWeight: FontWeight.w600),
+        titleLarge: size(text.titleLarge, TgMac.dialogTitle, 1.3)
+            ?.copyWith(fontWeight: FontWeight.w600),
+        titleMedium: size(text.titleMedium, TgMac.titleSize),
+        titleSmall: size(text.titleSmall, TgMac.text),
+        bodyLarge: size(text.bodyLarge, TgMac.text),
+        bodyMedium: size(text.bodyMedium, TgMac.text),
+        bodySmall: size(text.bodySmall, TgMac.note),
+        labelLarge: size(text.labelLarge, TgMac.text),
+        labelMedium: size(text.labelMedium, TgMac.note),
+      ),
+      dialogTheme: theme.dialogTheme.copyWith(
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(TgMac.cardRadius)),
+        // 不限宽的话长文案会把对话框撑满整个窗口
+        constraints: const BoxConstraints(minWidth: 280, maxWidth: 420),
+      ),
+      snackBarTheme: theme.snackBarTheme.copyWith(
+        contentTextStyle: theme.snackBarTheme.contentTextStyle
+            ?.copyWith(fontSize: TgMac.text, height: 1.4),
+      ),
+      inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      ),
+      // 不设 dense：它会把行首头像压到 40 高
+      listTileTheme: const ListTileThemeData(
+        minTileHeight: TgMac.formRow,
+        minVerticalPadding: 4,
+      ),
+      // 细、浅，平时不显示，滚动时才出来
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(6),
+        radius: const Radius.circular(3),
+        crossAxisMargin: 2,
+        mainAxisMargin: 2,
+        thumbVisibility: const WidgetStatePropertyAll(false),
+        trackVisibility: const WidgetStatePropertyAll(false),
+        thumbColor:
+            WidgetStatePropertyAll(cs.onSurface.withValues(alpha: 0.28)),
+      ),
     );
   }
 

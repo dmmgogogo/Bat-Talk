@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../route_stack.dart';
 import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_mac_metrics.dart';
 import 'settings_list.dart';
 
 /// 确认框：手机是 iOS 样式，电脑是居中的小对话框。确认返回 true。
@@ -33,7 +34,7 @@ Future<bool?> showSettingsConfirm(
               child: Text(
                 note,
                 style: TextStyle(
-                    fontSize: 12,
+                    fontSize: DesktopLayout.enabled ? TgMac.note : 12,
                     height: 1.4,
                     color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
@@ -164,7 +165,9 @@ class _SettingsDialog extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final shape =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
-    const padding = EdgeInsets.symmetric(horizontal: 18, vertical: 12);
+    const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
+    // 两侧留白加在里面，滚动条贴着对话框边
+    const side = EdgeInsets.symmetric(horizontal: 22);
     return Dialog(
       backgroundColor: SettingsColors.card(context),
       surfaceTintColor: Colors.transparent,
@@ -173,51 +176,59 @@ class _SettingsDialog extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+          padding: const EdgeInsets.fromLTRB(0, 20, 0, 18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(title,
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSurface)),
+              Padding(
+                padding: side,
+                child: Text(title,
+                    style: TextStyle(
+                        fontSize: TgMac.dialogTitle,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurface)),
+              ),
               const SizedBox(height: 10),
               Flexible(
                 child: SingleChildScrollView(
+                  padding: side,
                   child: DefaultTextStyle.merge(
                     style: TextStyle(
-                        fontSize: 14, height: 1.45, color: cs.onSurface),
+                        fontSize: TgMac.text, height: 1.45, color: cs.onSurface),
                     child: content,
                   ),
                 ),
               ),
               const SizedBox(height: 20),
               // 窄窗口、长文案时按钮自动换成上下排列
-              OverflowBar(
-                alignment: MainAxisAlignment.end,
-                overflowAlignment: OverflowBarAlignment.end,
-                spacing: 8,
-                overflowSpacing: 8,
-                children: [
-                  TextButton(
-                    autofocus: focusCancel,
-                    onPressed: () => Navigator.pop(context),
-                    style: TextButton.styleFrom(shape: shape, padding: padding),
-                    child: Text(cancelText),
-                  ),
-                  FilledButton(
-                    onPressed: onConfirm,
-                    style: FilledButton.styleFrom(
-                      shape: shape,
-                      padding: padding,
-                      backgroundColor: destructive ? cs.error : null,
-                      foregroundColor: destructive ? cs.onError : null,
+              Padding(
+                padding: side,
+                child: OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  overflowSpacing: 8,
+                  children: [
+                    TextButton(
+                      autofocus: focusCancel,
+                      onPressed: () => Navigator.pop(context),
+                      style:
+                          TextButton.styleFrom(shape: shape, padding: padding),
+                      child: Text(cancelText),
                     ),
-                    child: Text(confirmText),
-                  ),
-                ],
+                    FilledButton(
+                      onPressed: onConfirm,
+                      style: FilledButton.styleFrom(
+                        shape: shape,
+                        padding: padding,
+                        backgroundColor: destructive ? cs.error : null,
+                        foregroundColor: destructive ? cs.onError : null,
+                      ),
+                      child: Text(confirmText),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -276,6 +287,7 @@ class _InputDialogState extends State<_InputDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final message = widget.message;
+    final mac = DesktopLayout.enabled;
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, field) => _SettingsDialog(
@@ -303,12 +315,13 @@ class _InputDialogState extends State<_InputDialog> {
         autofocus: true,
         placeholder: widget.placeholder,
         maxLength: widget.maxLength,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        style: TextStyle(fontSize: 16, color: cs.onSurface),
+        padding:
+            EdgeInsets.symmetric(horizontal: 10, vertical: mac ? 7 : 10),
+        style: TextStyle(fontSize: mac ? TgMac.text : 16, color: cs.onSurface),
         cursorColor: cs.primary,
         decoration: BoxDecoration(
           color: cs.onSurface.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(mac ? 8 : 10),
         ),
         onSubmitted: (_) => _submit(),
       ),

@@ -82,6 +82,13 @@ abstract final class TgMac {
   static const double cardPadding = 14;
   static const double row = 41;
   static const double text = 13;
+
+  /// 对话框标题，正文和按钮文字用 [text]。
+  static const double dialogTitle = 15;
+
+  /// 整宽按钮、表单输入框的高度；对话框里的按钮用 [control]。
+  static const double formRow = 36;
+  static const double control = 32;
   static const double note = 11.5;
   static const double icon = 24;
   static const double iconRadius = 6;

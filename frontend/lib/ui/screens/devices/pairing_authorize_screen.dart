@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../../services/pairing/pairing_sender.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../auth/key_gate_screen.dart';
@@ -104,7 +106,7 @@ class _PairingAuthorizeScreenState
           const SizedBox(height: 16),
           _hint(text.t('md_auth_waiting')),
         ],
-      PairingSenderStage.showingCode => _buildCode(text),
+      PairingSenderStage.showingCode => _buildCode(text, mac: DesktopLayout.enabled),
       PairingSenderStage.done => [
           SettingsHero(
             icon: Icons.check_rounded,
@@ -204,11 +206,12 @@ class _PairingAuthorizeScreenState
     ];
   }
 
-  List<Widget> _buildCode(AppText text) => [
+  List<Widget> _buildCode(AppText text, {required bool mac}) => [
         _hint(text.t('md_auth_code_hint')),
         const SizedBox(height: 18),
         SettingsCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 26),
+          padding:
+              EdgeInsets.symmetric(horizontal: 16, vertical: mac ? 16 : 26),
           // 不能选中复制：只该由用户看着输到另一台设备上
           child: SelectionContainer.disabled(
             child: FittedBox(
@@ -216,9 +219,9 @@ class _PairingAuthorizeScreenState
               child: Text(
                 _sender.shortCode ?? '',
                 style: TextStyle(
-                  fontSize: 44,
+                  fontSize: mac ? 32 : 44,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 10,
+                  letterSpacing: mac ? 8 : 10,
                   color: Theme.of(context).colorScheme.onSurface,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -239,7 +242,7 @@ class _PairingAuthorizeScreenState
         message,
         textAlign: TextAlign.center,
         style: TextStyle(
-            fontSize: 16,
+            fontSize: DesktopLayout.enabled ? TgMac.text : 16,
             height: 1.45,
             color: Theme.of(context).colorScheme.onSurface),
       );

@@ -19,6 +19,7 @@ import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../route_stack.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
 import 'call_video_view.dart';
@@ -417,7 +418,7 @@ class _IncomingCallDialog extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: desktop ? 22 : 26,
+                        fontSize: desktop ? 20 : 26,
                         fontWeight: FontWeight.w600,
                         height: 1.2,
                       ),
@@ -427,7 +428,9 @@ class _IncomingCallDialog extends StatelessWidget {
                       text.t(video
                           ? 'call_incoming_video'
                           : 'call_incoming_voice'),
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: desktop ? TgMac.text : 16),
                     ),
                     const SizedBox(height: 8),
                     CallSecurityBadge(

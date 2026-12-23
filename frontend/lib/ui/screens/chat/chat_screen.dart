@@ -64,6 +64,7 @@ import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
+import '../../widgets/centered_scroll.dart';
 import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -1750,7 +1751,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(text.t('report_user')),
+          contentPadding: dialogContentPadding,
           content: SingleChildScrollView(
+            padding: dialogScrollPadding,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,

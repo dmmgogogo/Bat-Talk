@@ -8,6 +8,7 @@ import '../../../services/pairing/pairing_codec.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_dialogs.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
@@ -240,7 +241,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                   child: Text(
                     text.t('md_list_no_others'),
                     style: TextStyle(
-                        fontSize: 15,
+                        fontSize: DesktopLayout.enabled ? TgMac.text : 15,
                         color: Theme.of(context).colorScheme.onSurfaceVariant),
                   ),
                 ),

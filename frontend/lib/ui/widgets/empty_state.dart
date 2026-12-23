@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../platform/desktop_caps.dart';
 
 /// 列表页空状态（参照 Telegram）：不套卡片，浅主色圆底大图标 + 加粗标题 + 灰色说明，
 /// 可选一个主色按钮引导下一步操作。好友、群组、会话列表共用。
@@ -27,21 +28,22 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final mac = DesktopLayout.enabled;
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 40),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 96,
-            height: 96,
+            width: mac ? 72 : 96,
+            height: mac ? 72 : 96,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: cs.primary.withValues(alpha: 0.10),
             ),
-            child: Icon(icon, size: 46, color: cs.primary),
+            child: Icon(icon, size: mac ? 34 : 46, color: cs.primary),
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: mac ? 14 : 20),
           Text(
             title,
             textAlign: TextAlign.center,
