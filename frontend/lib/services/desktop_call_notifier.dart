@@ -111,9 +111,10 @@ class DesktopCallNotifier {
 
   /// 通话继续，摄像头关掉：看不到自己的画面时不能还开着。
   void _onWindowHidden() {
-    if (!_inCall(_state) || _state == CallState.incoming) return;
+    if (!_inCall(_state)) return;
+    // 点了「视频接听」、还没接通时也要：接通后不能在看不见的窗口里打开
     _service.closeCameraOnHide();
-    if (_activeId != null) return;
+    if (_state == CallState.incoming || _activeId != null) return;
     _activeId = 'call-active-$_serial';
     _show(_activeId!, 'call_still_active');
   }

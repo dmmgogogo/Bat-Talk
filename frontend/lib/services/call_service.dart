@@ -319,6 +319,9 @@ class CallService {
 
   /// 用户点了「视频接听」、还没有打开摄像头的那一通。见 [openCameraOnConnect]。
   CallSignaling? _cameraOnConnect;
+
+  /// 已经放行、界面正在给用户看说明的那一通。见 [confirmCameraRequest]。
+  CallSignaling? _cameraConfirming;
   AppLifecycleListener? _lifecycle;
 
   // 通话状态
@@ -714,7 +717,7 @@ class CallService {
   void _closeMedia() {
     final media = _media;
     _media = null;
-    _cameraOnConnect = null;
+    _cameraOnConnect = _cameraConfirming = null;
     _lifecycle?.dispose();
     _lifecycle = null;
     _devices.value = const CallDevices();
@@ -1233,10 +1236,24 @@ class CallService {
       return false;
     }
     _cameraOnConnect = null;
-    return call == _call &&
-        video.intent == CallMedia.video &&
-        video.availability == CallVideoAvailability.available &&
-        video.localCamera == CallCameraState.off;
+    if (call != _call ||
+        video.intent != CallMedia.video ||
+        video.availability != CallVideoAvailability.available ||
+        video.localCamera != CallCameraState.off) {
+      return false;
+    }
+    _cameraConfirming = call;
+    return true;
+  }
+
+  /// [takeCameraRequest] 放行、用户看完说明之后再问一次，为真才去打开。
+  /// 期间切过后台（Mac 是关过窗口）、换了一通或自己开过摄像头，都不再打开。
+  bool confirmCameraRequest() {
+    final call = _cameraConfirming;
+    _cameraConfirming = null;
+    return call != null &&
+        call == _call &&
+        _videoState.value.localCamera == CallCameraState.off;
   }
 
   /// 接听当前的来电
@@ -1277,6 +1294,12 @@ class CallService {
       // 不碰摄像头，只准备好收发器和控制通道
       await _negotiate(media.prepareAnswer(pc));
       if (_call != call) return;
+      if (_cameraOnConnect == call &&
+          _videoState.value.availability == CallVideoAvailability.unavailable) {
+        // 点了「视频接听」，但对方的 offer 里没有视频段
+        _cameraOnConnect = null;
+        _videoNotice.value = CallVideoNotice.peerUnsupported;
+      }
 
       // 3. 创建 Answer。先加密再 setLocalDescription，用的是同一份 SDP
       final answer = await _negotiate(pc.createAnswer(media.sdpOptions));
@@ -1370,8 +1393,8 @@ class CallService {
     final media = _media;
     if (media == null || !media.encrypted) return;
     _hiddenDuringCall = true;
-    final waiting = _cameraOnConnect != null;
-    _cameraOnConnect = null;
+    final waiting = _cameraOnConnect != null || _cameraConfirming != null;
+    _cameraOnConnect = _cameraConfirming = null;
     if (!waiting && media.state.value.localCamera == CallCameraState.off) {
       return;
     }
