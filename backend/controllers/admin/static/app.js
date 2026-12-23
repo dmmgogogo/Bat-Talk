@@ -169,11 +169,14 @@ function showTempPassword(username, result) {
 
 // ---------- 页面 ----------
 
+// 这几列内容短，不换行
+const nowrapColumns = new Set(['编号', '手机号', '注册时间', '最近登录', '时间', '操作']);
+
 function table(headers, rows) {
   return el('div', { className: 'card table' }, el('table', {},
     el('thead', {}, el('tr', {}, ...headers.map((h) => el('th', { scope: 'col', text: h })))),
     el('tbody', {}, ...rows.map((cells) => el('tr', {}, ...cells.map((c, i) => {
-      const td = el('td', { 'data-label': headers[i] });
+      const td = el('td', { 'data-label': headers[i], className: nowrapColumns.has(headers[i]) ? 'nowrap' : '' });
       td.append(c instanceof Node ? c : el('span', { text: String(c) }));
       return td;
     }))))));
@@ -404,5 +407,5 @@ async function route() {
   $('app').hidden = false;
 }
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { scrollTo(0, 0); route(); });
 route();

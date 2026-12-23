@@ -59,6 +59,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 11px 14px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 thead th { border-top: 0; color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
 td.nowrap { white-space: nowrap; }
+td[data-label="来源 IP"] { min-width: 150px; }
 td a { color: var(--accent); font-weight: 600; text-decoration: none; }
 td a:hover { text-decoration: underline; }
 .tag { display: inline-block; padding: 1px 8px; margin: 0 6px 2px 0; border-radius: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -93,6 +94,7 @@ dialog .actions { justify-content: flex-end; }
   tbody tr:first-child { border-top: 0; }
   tbody td, tbody td.nowrap { display: grid; grid-template-columns: 76px 1fr; gap: 10px; padding: 3px 0; border: 0; white-space: normal; }
   tbody td::before { content: attr(data-label); color: var(--muted); font-size: 14px; }
+  tbody td[data-label="来源 IP"] { min-width: 0; }
   .facts { gap: 10px 16px; }
 }
 @media (prefers-reduced-motion: no-preference) { button { transition: opacity .15s; } }
