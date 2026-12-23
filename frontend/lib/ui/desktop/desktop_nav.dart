@@ -47,7 +47,7 @@ class DesktopCommands {
   /// 再次点了已经打开的会话：右栏的聊天页把焦点给输入框。
   static final focusComposer = DesktopCommand();
 
-  /// 再次点了右栏已经打开的设置子页面：外壳收起盖在上面的通话浮层。
+  /// 用户点开了设置子页面（已经打开的也算）：外壳收起盖在上面的通话浮层。
   static final revealDetail = DesktopCommand();
 }
 
@@ -187,10 +187,13 @@ Future<T?> openChatRoute<T>(
 ///
 /// 切到别的标签时子页面留在右栏（授权新设备、改密码不会被打断），点开任一会话就换成聊天。
 /// 窗口变窄时右栏的子页面先隐藏，变宽后还在；单栏里再打开子页面时才关掉它。
+///
+/// [automatic] 是切到设置标签时自动打开的，不是用户点的：不收起展开着的通话画面。
 Future<T?> openSettingsRoute<T>(
   BuildContext context, {
   required String page,
   required WidgetBuilder builder,
+  bool automatic = false,
 }) {
   // 在点击回调里读，不能建立依赖
   final wide =
@@ -210,6 +213,8 @@ Future<T?> openSettingsRoute<T>(
   }
   detail.popUntil((route) => route.isFirst);
   DesktopNav.settingsPage.value = page;
-  return detail.push<T>(
+  final closed = detail.push<T>(
       _DetailRoute<T>(builder: builder, settings: RouteSettings(name: name)));
+  if (!automatic) DesktopCommands.revealDetail.fire();
+  return closed;
 }

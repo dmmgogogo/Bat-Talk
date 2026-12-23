@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -24,6 +26,7 @@ import '../debug/debug_log_screen.dart';
 import '../devices/device_list_screen.dart';
 import '../help/help_feedback_screen.dart';
 import 'appearance_screen.dart';
+import 'general_screen.dart';
 import 'language_screen.dart';
 import 'my_profile_screen.dart';
 import 'profile_actions.dart';
@@ -48,6 +51,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   final _listFocus = FocusNode(debugLabel: '设置列表', skipTraversal: true);
   bool _wasVisible = false;
 
+  /// 上次是不是显示在双栏的左栏里。
+  bool _wasSidebar = false;
+
+  /// 设置列表里最后打开的一行，再切回来时右栏接着显示它。
+  (String, Widget) _last = _general;
+  static const _general = ('general', GeneralScreen());
+
   @override
   void initState() {
     super.initState();
@@ -61,12 +71,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     super.dispose();
   }
 
+  /// 离开设置标签时收起「通用」，聊天标签的右边不该留着它；上面没有填到一半的内容，
+  /// 回来会再打开。别的子页面照旧留着。
+  void _closeGeneral() {
+    if (!mounted || _wasVisible) return;
+    if (DesktopNav.settingsPage.value == _general.$1) DesktopNav.closeDetail();
+  }
+
   /// 没有密码的老账号进首页前会被要求先设，断网查不到时才会放进来；
   /// 这时密码行显示「未设置」。缓存未知（null）时按已设置处理。
   bool get _accountHasPassword => _authService.hasPassword() != false;
 
-  Future<void> _open(String page, Widget screen) =>
-      openSettingsRoute<void>(context, page: page, builder: (_) => screen);
+  Future<void> _open(String page, Widget screen) {
+    if (page != 'debug') _last = (page, screen);
+    return openSettingsRoute<void>(context,
+        page: page, builder: (_) => screen);
+  }
+
+  /// 右栏空着时显示上次看的子页面，第一次是「通用」。正开着聊天时不动它。返回是否打开了。
+  bool _openLast() {
+    final detail = DesktopNav.detailKey.currentState;
+    if (detail == null || detail.canPop()) return false;
+    // 左栏里正盖着单栏时打开的子页面
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    final (page, screen) = _last;
+    unawaited(openSettingsRoute<void>(context,
+            page: page, builder: (_) => screen, automatic: true)
+        .then((_) {
+      // 可能是修改密码，见 [_openPassword]
+      if (mounted) setState(() {});
+    }));
+    return true;
+  }
 
   void _openMyProfile() => _open('profile', const MyProfileScreen());
 
@@ -81,12 +117,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     final sidebar = DesktopNav.isWide(context);
     // 首页的四个标签同时挂载，不在当前标签时不可见
     final visible = Visibility.of(context);
-    if (sidebar && visible && !_wasVisible) {
+    if (sidebar && visible && !(_wasVisible && _wasSidebar)) {
+      final switched = !_wasVisible;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _listFocus.requestFocus();
+        if (!mounted) return;
+        final opened = _openLast();
+        if (!switched) return;
+        _listFocus.requestFocus();
+        if (!opened) return;
+        // 刚打开的页面下一帧建好时会拿走焦点
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _listFocus.requestFocus();
+        });
       });
     }
+    if (_wasVisible && !visible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _closeGeneral());
+    }
     _wasVisible = visible;
+    _wasSidebar = sidebar;
     final list = ValueListenableBuilder<String?>(
       valueListenable: DesktopNav.settingsPage,
       builder: (context, page, _) => _buildList(sidebar ? page : null),
@@ -177,6 +226,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               screen: const DeviceListScreen()),
         ]),
         SettingsGroup(children: [
+          if (DesktopCaps.isDesktop)
+            row('general', Icons.settings, SettingsIconColors.grey,
+                'general_settings',
+                screen: _general.$2),
           row('appearance', Icons.brush, SettingsIconColors.cyan,
               'appearance_settings',
               value: skinLabel(skin, text), screen: const AppearanceScreen()),

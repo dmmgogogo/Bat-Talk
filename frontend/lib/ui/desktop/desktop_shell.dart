@@ -153,7 +153,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   void _onSettingsPage() {
     if (mounted) setState(() {});
-    if (DesktopNav.settingsPage.value != null) _revealDetail();
   }
 
   /// 右栏打开了别的内容：通话收成通话条。
