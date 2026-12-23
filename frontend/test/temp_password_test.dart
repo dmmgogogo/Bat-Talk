@@ -79,6 +79,9 @@ void main() {
   String? serverFingerprint;
   Map? loginReply;
   Map? passwordReply;
+
+  /// 响应已经定了，等它完成才发回去。
+  Completer<void>? holdReply;
   final requests = <({String path, Map body, String? token})>[];
   Iterable<Map> to(String path) =>
       requests.where((r) => r.path == path).map((r) => r.body);
@@ -159,6 +162,7 @@ void main() {
       } else {
         reply = {'code': 200, 'data': {}};
       }
+      await holdReply?.future;
       req.response.statusCode = status;
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode(reply));
@@ -200,6 +204,7 @@ void main() {
     mustChange = banned = requireDevice = false;
     authState = AuthSession.stateFull;
     loginReply = passwordReply = null;
+    holdReply = null;
     sockets = 0;
     ws.channelFactory = (_) {
       sockets++;
@@ -312,6 +317,7 @@ void main() {
   test('改密码之前发出的请求，改完才收到 2711：用新 token 重试，不再要求改', () async {
     await signedIn();
     mustChange = true;
+    final hold = holdReply = Completer<void>();
     final late = ApiService().get('/friends/list');
     // 请求已带着旧 token 发出，这时换成新的
     while (requests.isEmpty) {
@@ -319,6 +325,8 @@ void main() {
     }
     await signedIn(label: 'changed');
     mustChange = false;
+    holdReply = null;
+    hold.complete();
     expect((await late).data['code'], 200);
     expect(requests.map((r) => r.token), [_jwt('full'), _jwt('changed')]);
     expect(auth.mustChangePassword, isFalse);
@@ -404,6 +412,9 @@ void main() {
     ]) {
       test('$where 已登录时账号被封禁（$name）：退出登录，聊天记录和密钥都在', () async {
         DesktopLayout.debugOverride = desktop;
+        // 清理时按设置所在的目录找消息缓存，放在内存里就什么都清不到，测不出来
+        await Hive.box(AppConfig.settingsBox).close();
+        await Hive.openBox(AppConfig.settingsBox);
         await signedIn();
         final account = MessageCacheService.accountPrefix(42);
         await MessageCacheService(account: account).saveChatMessages(5, [
@@ -603,6 +614,11 @@ void main() {
     expect(find.text('BASE'), findsNothing);
     expect(navigatorKey.currentState!.canPop(), isFalse);
     expect(fields, findsNWidgets(3), reason: '不是刚登录的，要填当前密码');
+    // 填到一半又收到一次，不能换掉这一页
+    await tester.enterText(fields.first, _temp);
+    await tester.runAsync(() => codeOf(ApiService().get('/z')));
+    await settle(tester);
+    expect(tester.widget<TextField>(fields.first).controller!.text, _temp);
     await tester.runAsync(ws.connect);
     expect(sockets, 0);
     await close(tester);
