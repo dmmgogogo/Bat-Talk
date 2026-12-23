@@ -137,7 +137,7 @@ class _NavCell extends StatelessWidget {
               label: Text(item.badge > 99 ? '99+' : '${item.badge}',
                   textScaler: TextScaler.noScaling,
                   style: const TextStyle(
-                      fontSize: 13, height: 1.2, fontWeight: FontWeight.w400)),
+                      fontSize: 13, height: 1.2, letterSpacing: 0, fontWeight: FontWeight.w400)),
               child: Icon(item.icon, size: Tg.navIcon, color: color),
             ),
             const SizedBox(height: 2),
@@ -148,7 +148,7 @@ class _NavCell extends StatelessWidget {
               textScaler: TextScaler.noScaling,
               style: TextStyle(
                 fontSize: Tg.navLabelSize,
-                height: 1.2,
+                height: 1.2, letterSpacing: 0,
                 fontWeight: FontWeight.w600,
                 color: color,
               ),

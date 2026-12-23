@@ -152,7 +152,7 @@ class ChatRowFrame extends StatelessWidget {
 
   static TextStyle previewStyle(BuildContext context) => TextStyle(
       fontSize: Tg.chatPreview,
-      height: Tg.chatLineHeight / Tg.chatPreview,
+      height: Tg.chatLineHeight / Tg.chatPreview, letterSpacing: 0,
       color: TgColors.of(context).secondary);
 
   @override
@@ -192,7 +192,7 @@ class ChatRowFrame extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                       fontSize: Tg.chatName,
-                                      height: 1.2,
+                                      height: 1.2, letterSpacing: 0,
                                       fontWeight: FontWeight.w600,
                                       color: cs.onSurface)),
                             ),
@@ -204,7 +204,7 @@ class ChatRowFrame extends StatelessWidget {
                           Text(time,
                               style: TextStyle(
                                   fontSize: Tg.chatTime,
-                                  height: 1.2,
+                                  height: 1.2, letterSpacing: 0,
                                   color: colors.secondary)),
                         ],
                       ]),

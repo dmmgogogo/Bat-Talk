@@ -357,7 +357,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: Tg.personName,
-                        height: 1.2,
+                        height: 1.2, letterSpacing: 0,
                         fontWeight: FontWeight.w500,
                         color: first.missed ? cs.error : cs.onSurface,
                       ),
@@ -384,7 +384,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: Tg.personSubtitleSize,
-                                height: 1.2,
+                                height: 1.2, letterSpacing: 0,
                                 color: colors.secondary),
                           ),
                         ),
@@ -399,7 +399,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                     JsonUtils.dateFromSeconds(first.sentAt), language),
                 style: TextStyle(
                     fontSize: Tg.chatTime,
-                    height: 1.2,
+                    height: 1.2, letterSpacing: 0,
                     color: colors.secondary),
               ),
               IconButton(

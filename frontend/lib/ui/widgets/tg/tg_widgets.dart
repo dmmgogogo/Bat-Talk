@@ -60,7 +60,7 @@ class TgButton extends StatelessWidget {
                     maxLines: 1,
                     style: TextStyle(
                         fontSize: DesktopLayout.enabled ? 14 : Tg.titleSize,
-                        height: 1.2,
+                        height: 1.2, letterSpacing: 0,
                         fontWeight: FontWeight.w500,
                         color: foreground)),
               )
@@ -110,6 +110,7 @@ class TgHeader extends StatelessWidget {
     this.leading,
     this.trailing,
     this.middle,
+    this.sheetTop = Tg.sheetHeaderTop,
   });
 
   final String title;
@@ -120,6 +121,9 @@ class TgHeader extends StatelessWidget {
   /// 代替标题显示，例如通话页的「全部 / 未接」。
   final Widget? middle;
 
+  /// 在弹出的卡片里时，按钮离卡片顶边的距离。
+  final double sheetTop;
+
   @override
   Widget build(BuildContext context) {
     final desktop = DesktopLayout.enabled;
@@ -127,7 +131,7 @@ class TgHeader extends StatelessWidget {
     final top = desktop
         ? Tg.headerTop
         : TgSheetScope.of(context)
-            ? Tg.sheetHeaderTop
+            ? sheetTop
             : safeTop + Tg.headerTop;
     final subtitle = this.subtitle;
     return Padding(
@@ -149,7 +153,7 @@ class TgHeader extends StatelessWidget {
                         .clamp(maxScaleFactor: 1.3),
                     style: TextStyle(
                         fontSize: desktop ? 15 : Tg.titleSize,
-                        height: 1.2,
+                        height: 1.2, letterSpacing: 0,
                         fontWeight: FontWeight.w600,
                         color: Theme.of(context).colorScheme.onSurface)),
                 if (subtitle != null)
@@ -158,7 +162,7 @@ class TgHeader extends StatelessWidget {
                       textScaler: TextScaler.noScaling,
                       style: TextStyle(
                           fontSize: desktop ? 11 : Tg.headerSubtitleSize,
-                          height: 1.2,
+                          height: 1.2, letterSpacing: 0,
                           color: TgColors.of(context).secondary)),
               ],
             ),
@@ -205,7 +209,7 @@ class TgSegments extends StatefulWidget {
 
 class _TgSegmentsState extends State<TgSegments> {
   TextStyle get _style => TextStyle(
-      fontSize: Tg.segmentText, height: 1.2, fontWeight: FontWeight.w500);
+      fontSize: Tg.segmentText, height: 1.2, letterSpacing: 0, fontWeight: FontWeight.w500);
 
   double _width(BuildContext context, String label) {
     final painter = TextPainter(
@@ -453,7 +457,7 @@ class TgPersonRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: Tg.personName,
-                            height: 1.2,
+                            height: 1.2, letterSpacing: 0,
                             fontWeight: FontWeight.w500,
                             color: enabled
                                 ? nameColor ?? cs.onSurface
@@ -464,7 +468,7 @@ class TgPersonRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: Tg.personSubtitleSize,
-                            height: 1.2,
+                            height: 1.2, letterSpacing: 0,
                             color: subtitleColor ??
                                 TgColors.of(context).secondary)),
                   ],
@@ -513,7 +517,7 @@ class TgActionRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: Tg.personName, height: 1.2, color: color)),
+                      fontSize: Tg.personName, height: 1.2, letterSpacing: 0, color: color)),
             ),
             if (trailing case final trailing?) trailing,
             const SizedBox(width: Tg.side),
@@ -586,7 +590,7 @@ class TgFieldRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final next = nextFocus;
     final style =
-        TextStyle(fontSize: Tg.personName, height: 1.25, color: cs.onSurface);
+        TextStyle(fontSize: Tg.personName, height: 1.25, letterSpacing: 0, color: cs.onSurface);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: Tg.cardRow),
       child: Center(

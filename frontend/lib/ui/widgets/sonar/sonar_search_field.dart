@@ -60,7 +60,7 @@ class _SonarSearchFieldState extends State<SonarSearchField> {
     final colors = TgColors.of(context);
     final controller = widget.controller;
     final style = TextStyle(
-        fontSize: Tg.searchText, height: 1.2, color: colors.secondary);
+        fontSize: Tg.searchText, height: 1.2, letterSpacing: 0, color: colors.secondary);
     final icon =
         Icon(Icons.search, size: Tg.searchText + 5, color: colors.secondary);
     final idle =

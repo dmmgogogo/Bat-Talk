@@ -95,6 +95,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
       body: Column(children: [
         TgHeader(
           title: text.t('new_contact'),
+          sheetTop: Tg.sheetFormHeaderTop,
           leading: TgButton(
             icon: Icons.close_rounded,
             iconSize: 29,
@@ -112,7 +113,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(Tg.side, 20, Tg.side, 24),
+            padding: const EdgeInsets.fromLTRB(Tg.side, 22.5, Tg.side, 24),
             child: Column(children: [
               TgCard(children: [
                 TgFieldRow(

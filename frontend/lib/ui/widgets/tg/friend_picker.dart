@@ -183,7 +183,7 @@ class _FriendPickerState extends ConsumerState<FriendPicker> {
           child: Text(letter,
               style: TextStyle(
                   fontSize: Tg.sectionTextSize,
-                  height: 1.2,
+                  height: 1.2, letterSpacing: 0,
                   color: Theme.of(context)
                       .colorScheme
                       .onSurface
@@ -233,7 +233,7 @@ class _FriendPickerState extends ConsumerState<FriendPicker> {
         if (byId[id] case final f?) f
     ];
     final style =
-        TextStyle(fontSize: Tg.tokenTextSize, height: 1.2, color: cs.onSurface);
+        TextStyle(fontSize: Tg.tokenTextSize, height: 1.2, letterSpacing: 0, color: cs.onSurface);
     return Container(
       constraints: const BoxConstraints(minHeight: Tg.field),
       decoration: BoxDecoration(
@@ -382,7 +382,7 @@ class _IndexBarState extends State<_IndexBar> {
                                 textScaler: TextScaler.noScaling,
                                 style: TextStyle(
                                     fontSize: Tg.indexTextSize,
-                                    height: 1.2,
+                                    height: 1.2, letterSpacing: 0,
                                     fontWeight: FontWeight.w600,
                                     color: Theme.of(context)
                                         .colorScheme

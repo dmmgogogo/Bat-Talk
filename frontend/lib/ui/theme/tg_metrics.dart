@@ -95,6 +95,9 @@ abstract final class Tg {
   /// 卡片里按钮离卡片顶边的距离。
   static const double sheetHeaderTop = 18;
 
+  /// 灰底的表单卡片（新联系人）高一点。
+  static const double sheetFormHeaderTop = 15.5;
+
   /// 卡片后面那一页左右各缩进多少。
   static const double sheetBehindInset = 16;
 
