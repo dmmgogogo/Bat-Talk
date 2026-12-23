@@ -44,6 +44,7 @@ import '../../i18n/app_text.dart';
 import '../../i18n/group_notice.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
 import '../../../services/attachment_service.dart';
@@ -1258,7 +1259,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     // 参照 Telegram（iOS 26）：不铺整条顶栏，圆形返回键、群名胶囊、群头像都以玻璃底浮在消息上；
     // 点群名或群头像进群资料页。消息可以滚到顶栏下面，所以列表顶部要留出顶栏高度。
-    final headerRowHeight = DesktopLayout.enabled ? 52.0 : ChatHeader.height;
+    final headerRowHeight = DesktopLayout.enabled
+        ? ChatComposerStyle.headerRow
+        : ChatHeader.height;
     const noticeRowHeight = 32.0;
     // 只提示群主和管理员；其他成员从群菜单的「待确认成员」进
     final showWaiting = _waitingMembers.isNotEmpty && _canEditGroup(ref);
@@ -1353,8 +1356,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                                     : ScrollViewKeyboardDismissBehavior.onDrag,
                                 reverse: true,
                                 padding:
-                                    EdgeInsets.only(top: topInset + 8) +
-                                        _sideInset,
+                                    EdgeInsets.only(top: topInset + 8),
                                 itemCount: messages.length,
                                 itemBuilder: (context, index) {
                                   final message = messages[index];
@@ -1422,7 +1424,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                         right: 0,
                         child: Column(
                           children: [
-                            Padding(padding: _sideInset, child: header),
+                            header,
                             if (showWaiting)
                               _buildNotice(
                                 theme,
@@ -1467,14 +1469,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     final group = groupAsync.valueOrNull;
     final name =
         group?.groupName ?? text.t(groupAsync.hasError ? 'tab_groups' : 'loading');
-    return ChatDesktopHeader(
+    final header = ChatDesktopHeader(
       backButton: backButton,
       // 与群组列表同一 seed，颜色一致
       avatar: SkinAvatar(
         seed: 'group-${widget.groupId}-$name',
         label: group != null && name.isNotEmpty ? name[0].toUpperCase() : '#',
-        size: ChatComposerStyle.headerSize,
-        fontSize: 17,
+        size: TgMac.headerAvatar,
+        fontSize: 14,
         avatarUrl: group?.avatar,
       ),
       title: name,
@@ -1485,27 +1487,18 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               .replaceAll('{count}', '${group.memberCount}'),
       onTap: group == null ? null : _openGroupInfo,
       actions: [
-        Builder(
-          builder: (button) => ComposerCircleButton(
-            icon: Icons.more_horiz_rounded,
-            iconColor: theme.colorScheme.onSurface,
-            size: ChatComposerStyle.headerSize,
-            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-            onPressed: () {
-              final box = button.findRenderObject()! as RenderBox;
-              _showGroupMenu(context,
-                  anchor: box.localToGlobal(
-                      box.size.bottomRight(const Offset(0, 6))));
-            },
-          ),
+        ChatHeaderAction(
+          icon: Icons.more_horiz_rounded,
+          tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          onPressed: (anchor) => _showGroupMenu(context, anchor: anchor),
         ),
       ],
     );
+    return Padding(
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+      child: header,
+    );
   }
-
-  /// 桌面右栏很宽时，消息、顶栏、输入栏收在中间一列。手机为 0。
-  EdgeInsets get _sideInset => EdgeInsets.symmetric(
-      horizontal: ChatComposerStyle.sideInset(context));
 
   /// 群名下面的一行小提示，高度固定，消息列表据此留白。
   Widget _buildNotice(
@@ -1763,7 +1756,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
 
     // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
     return Padding(
-      padding: ChatComposerStyle.padding + _sideInset,
+      padding: ChatComposerStyle.padding,
       child: SafeArea(
         top: false,
         // 表情面板打开时，底部安全区由面板自己留
@@ -1791,7 +1784,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   angle: math.pi / 4,
                   onPressed: _isUploading ? null : _showAttachmentMenu,
                 ),
-                const SizedBox(width: TgChat.inputGap),
+                SizedBox(width: TgChat.inputGap),
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1805,7 +1798,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     onFiles: sendLocalFiles,
                   ),
                 ),
-                const SizedBox(width: TgChat.inputGap),
+                SizedBox(width: TgChat.inputGap),
                 // 语音（最右侧），有文字时换成发送
                 _buildSendOrVoiceButton(),
               ],
@@ -1899,7 +1892,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                 : null,
           );
     // 只显示别人的头像，在一串的最后一条旁边，其余留同宽空白对齐
-    const avatarGap = TgChat.groupBubbleLeft -
+    final avatarGap = TgChat.groupBubbleLeft -
         TgChat.groupAvatarLeft -
         TgChat.groupAvatar;
 
@@ -1925,7 +1918,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
               )
             else
               const SizedBox(width: TgChat.groupAvatar),
-            const SizedBox(width: avatarGap),
+            SizedBox(width: avatarGap),
           ],
           Flexible(
             child: ConstrainedBox(
@@ -1939,7 +1932,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                   // 文字消息的名字在气泡里，其他类型的在气泡上面
                   if (sender != null && !isInlineText)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
+                      padding: EdgeInsets.fromLTRB(
                           TgChat.bubblePaddingX, 0, 0, 2),
                       child: IntrinsicWidth(child: sender),
                     ),

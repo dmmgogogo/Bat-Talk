@@ -161,11 +161,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         return RefreshIndicator(
           onRefresh: () => ref.read(friendListProvider.notifier).refresh(),
           child: ListView(
-            padding: const EdgeInsets.only(bottom: Tg.listBottom),
+            padding: EdgeInsets.only(bottom: Tg.listBottom),
             children: [
               if (_searchQuery.isEmpty) _requestsRow(text),
               for (final friend in acceptedFriends)
                 desktopRow(
+                  target: DetailTarget.chat(friend.userId),
                   onMenu: (anchor) =>
                       _showFriendMenu(friend, text, anchor: anchor),
                   child: _friendRow(friend, text),
@@ -404,7 +405,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
       return Padding(
         padding: const EdgeInsets.fromLTRB(Tg.side, 0, Tg.side, 12),
         child: TgCard(children: [
-          Padding(padding: const EdgeInsets.all(Tg.cardPadding), child: content),
+          Padding(padding: EdgeInsets.all(Tg.cardPadding), child: content),
         ]),
       );
     }
@@ -439,8 +440,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               ),
             ),
             Padding(
-              padding: EdgeInsets.fromLTRB(Tg.side, 0, Tg.side,
-                  DesktopLayout.enabled ? 8 : Tg.searchBottom),
+              padding: EdgeInsets.fromLTRB(Tg.listSide, 0, Tg.listSide,
+                  DesktopLayout.enabled ? Tg.headerBottom : Tg.searchBottom),
               child: SonarSearchField(
                 hintText: text.t('search'),
                 controller: _searchController,
@@ -679,12 +680,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
   Future<void> _handleFriendAction(String action, Friend friend) async {
     final text = AppText(ref.read(appLanguageProvider));
     if (action == 'security') {
-      Navigator.of(context).push(MaterialPageRoute(
+      openSettingsRoute<void>(
+        context,
+        page: 'security/${friend.userId}',
         builder: (_) => ContactSecurityScreen(
           contactId: friend.userId,
           contactName: friend.displayName,
         ),
-      ));
+      );
     } else if (action == 'delete') {
       final confirmed = await showDialog<bool>(
         context: context,

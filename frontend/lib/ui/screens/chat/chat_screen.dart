@@ -49,6 +49,7 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_mac_metrics.dart';
 import 'image_viewer_screen.dart';
 import 'contact_info_screen.dart';
 import 'widgets/chat_bubble.dart';
@@ -1156,7 +1157,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  /// 资料页：通话、安全码、屏蔽、举报。手机点名字或头像，桌面从「…」菜单进。
+  /// 资料页：通话、安全码、屏蔽、举报。点名字或头像进，桌面的「…」菜单里也有。
   void _openContactInfo() {
     _dismissInputUi();
     Navigator.of(context).push(MaterialPageRoute<void>(
@@ -1836,7 +1837,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
     return Padding(
-      padding: ChatComposerStyle.padding + _sideInset,
+      padding: ChatComposerStyle.padding,
       child: SafeArea(
         top: false,
         // 表情面板打开时，底部安全区由面板自己留
@@ -1861,7 +1862,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   angle: math.pi / 4,
                   onPressed: _showMoreMenu,
                 ),
-                const SizedBox(width: TgChat.inputGap),
+                SizedBox(width: TgChat.inputGap),
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1875,7 +1876,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onFiles: sendLocalFiles,
                   ),
                 ),
-                const SizedBox(width: TgChat.inputGap),
+                SizedBox(width: TgChat.inputGap),
                 // 语音（最右侧），有文字时换成发送
                 _buildSendOrVoiceButton(),
               ],
@@ -1908,13 +1909,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  /// 桌面右栏很宽时，消息、顶栏、输入栏收在中间一列。手机为 0。
-  EdgeInsets get _sideInset => EdgeInsets.symmetric(
-      horizontal: ChatComposerStyle.sideInset(context));
-
   /// 悬浮顶栏一行的高度（不含状态栏）。
   static double get _headerRowHeight =>
-      DesktopLayout.enabled ? 52 : ChatHeader.height;
+      DesktopLayout.enabled ? ChatComposerStyle.headerRow : ChatHeader.height;
 
   /// 顶部悬浮层（顶栏 + 置顶条 + 加密提示条）的总高度，消息列表据此留出顶部空白。
   /// 顶部浮层渲染后的实际高度（随置顶条、皮肤、系统字号变化），由 [_measureTopOverlay] 回填。
@@ -1949,8 +1946,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 都以玻璃底浮在聊天内容上；消息可以滚到它们下面。
   Widget _buildTopOverlay(ThemeData theme, AppText text) {
     return Padding(
-      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top) +
-          _sideInset,
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2083,9 +2079,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       seed: contactAvatarSeedOf(context, widget.contactId),
       label: widget.contactName[0].toUpperCase(),
       size: DesktopLayout.enabled
-          ? ChatComposerStyle.headerSize
+          ? TgMac.headerAvatar
           : TgChat.headerAvatar,
-      fontSize: 17,
+      fontSize: DesktopLayout.enabled ? 14 : 17,
       avatarUrl: widget.contactAvatar,
     );
     final backButton = ComposerCircleButton(
@@ -2119,21 +2115,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 : theme.brightness == Brightness.dark
                     ? const Color(0xFFFFB74D)
                     : const Color(0xFF9A5B00),
-        onTap: _openContactSecurity,
+        onTap: _openContactInfo,
         actions: [
-          Builder(
-            builder: (button) => ComposerCircleButton(
-              icon: Icons.more_horiz_rounded,
-              iconColor: colors.onSurface,
-              size: ChatComposerStyle.headerSize,
-              tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-              onPressed: () {
-                final box = button.findRenderObject()! as RenderBox;
-                _showContactMenu(
-                    anchor: box.localToGlobal(
-                        box.size.bottomRight(const Offset(0, 6))));
-              },
+          if (DesktopCaps.calls) ...[
+            ChatHeaderAction(
+              icon: Icons.call_outlined,
+              tooltip: text.t('voice_call'),
+              onPressed: (_) => _startCall(video: false),
             ),
+            ChatHeaderAction(
+              icon: Icons.videocam_outlined,
+              tooltip: text.t('call_video'),
+              onPressed: (_) => _startCall(video: true),
+            ),
+          ],
+          ChatHeaderAction(
+            icon: Icons.more_horiz_rounded,
+            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+            onPressed: (anchor) => _showContactMenu(anchor: anchor),
           ),
         ],
       );
@@ -2237,8 +2236,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 reverse: true,
                 // 顶部留出悬浮顶栏的高度，最早的消息滚到底时不会被顶栏挡住。
                 padding:
-                    EdgeInsets.only(top: topOverlayHeight + 8) +
-                        _sideInset,
+                    EdgeInsets.only(top: topOverlayHeight + 8),
                 itemCount: messages.length,
                 itemBuilder: (context, index) {
                   final message = messages[index];
@@ -2670,7 +2668,7 @@ class _MessageBubbleState extends State<_MessageBubble>
     }
 
     final bubble = Container(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
           TgChat.bubblePaddingX, TgChat.bubblePaddingY, 8, TgChat.bubblePaddingY),
       decoration: _decoration(context),
       child: Row(

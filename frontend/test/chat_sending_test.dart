@@ -1655,7 +1655,7 @@ void main() {
     expect(composerFocused(tester), isTrue);
     expect(back, findsNothing);
     expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx,
-        closeTo(341, 1));
+        closeTo(414, 1));
 
     // 点消息区、滚动之后仍可以接着打字
     await tester.tapAt(const Offset(700, 500));
@@ -1666,10 +1666,10 @@ void main() {
     await tester.tap(find.descendant(
         of: find.byType(ChatDesktopHeader), matching: find.text('U$_bob')));
     await settle(tester);
-    expect(find.byType(ContactSecurityScreen), findsOneWidget);
+    expect(find.byType(ContactInfoScreen), findsOneWidget);
     await tester.tap(inList('U$_bob'));
     await settle(tester);
-    expect(find.byType(ContactSecurityScreen), findsNothing);
+    expect(find.byType(ContactInfoScreen), findsNothing);
     expect(composerFocused(tester), isTrue);
 
     tester.view.physicalSize = const Size(460, 900);
@@ -2512,7 +2512,7 @@ void main() {
     expect(ws.activeGroupId, _gid);
     expect(groupFocused(tester), isTrue);
     expect(back, findsNothing);
-    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(341, 1));
+    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(414, 1));
     expect(find.descendant(of: groupPage, matching: find.text('2 人')),
         findsOneWidget);
 

@@ -145,7 +145,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       padding: const EdgeInsets.fromLTRB(Tg.side, 20, Tg.side, 24),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: kSettingsContentWidth),
+          constraints: BoxConstraints(maxWidth: kSettingsContentWidth),
           child: Column(children: [
             Semantics(
               button: true,

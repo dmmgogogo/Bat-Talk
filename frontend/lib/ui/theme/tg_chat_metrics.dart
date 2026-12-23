@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../platform/desktop_caps.dart';
+import 'tg_mac_metrics.dart';
 
 /// 聊天页、资料页、设置页照 Telegram iOS 版（iPhone SE 3，375×667 点）实拍图逐像素量出的
 /// 尺寸，单位是点。按钮、卡片、成员行等通用的在 tg_metrics.dart。
 abstract final class TgChat {
+  static bool get _mac => DesktopLayout.enabled;
+
   // ===== 悬浮顶栏 =====
 
   /// 返回胶囊：箭头中心离左边 [backArrowCenter]，后面跟未读圆标。没有未读时是正圆。
@@ -28,34 +31,34 @@ abstract final class TgChat {
 
   // ===== 气泡 =====
 
-  static const double bubbleRadius = 17;
+  static double get bubbleRadius => _mac ? TgMac.bubbleRadius : 17;
 
   /// 同一个人连发时，挨着的两个气泡在头像那一侧的圆角。
-  static const double bubbleJoinedRadius = 8;
+  static double get bubbleJoinedRadius => _mac ? TgMac.bubbleRadius : 8;
 
   /// 尾巴伸出气泡的宽度。
   static const double tail = 5;
 
   /// 气泡离屏幕边的距离；群里别人的气泡让开头像。
-  static const double bubbleSide = 10;
-  static const double groupBubbleLeft = 48;
+  static double get bubbleSide => _mac ? TgMac.bubbleSide : 10;
+  static double get groupBubbleLeft => _mac ? TgMac.groupBubbleLeft : 48;
   static const double groupAvatar = 34;
-  static const double groupAvatarLeft = 7;
+  static double get groupAvatarLeft => _mac ? TgMac.groupAvatarLeft : 7;
 
   /// 气泡到另一侧屏幕边至少留多少：私聊、自己发的 80，群里别人的 61。
   static const double bubbleOpposite = 80;
   static const double groupBubbleOpposite = 61;
 
   /// 连发的气泡之间、换人之后的间距。
-  static const double bubbleJoinedGap = 2;
+  static double get bubbleJoinedGap => _mac ? TgMac.bubbleJoinedGap : 2;
   static const double bubbleGap = 8;
 
-  static const double bubblePaddingX = 10;
-  static const double bubblePaddingY = 5.5;
+  static double get bubblePaddingX => _mac ? TgMac.bubblePaddingX : 10;
+  static double get bubblePaddingY => _mac ? TgMac.bubblePaddingY : 5.5;
   static const double messageSize = 17;
 
   /// 17 号字的行高 22.67。
-  static const double messageHeight = 4 / 3;
+  static double get messageHeight => _mac ? TgMac.messageLine / TgMac.message : 4 / 3;
   static const double senderSize = 14;
   static const double senderLine = 18.5;
   static const double timeSize = 11;
@@ -88,7 +91,7 @@ abstract final class TgChat {
   static const double inputSide = 8;
 
   /// 按钮和输入框之间。
-  static const double inputGap = 6;
+  static double get inputGap => _mac ? TgMac.chatGap : 6;
 
   /// 最后一条消息到输入栏。
   static const double inputTop = 14;
@@ -97,21 +100,21 @@ abstract final class TgChat {
 
   // ===== 资料页 =====
 
-  static const double infoAvatar = 100;
+  static double get infoAvatar => _mac ? TgMac.infoAvatar : 100;
 
   /// 头像顶边离状态栏底边，和顶栏按钮部分重叠。
-  static const double infoAvatarTop = 22;
-  static const double infoNameSize = 28;
+  static double get infoAvatarTop => _mac ? TgMac.infoAvatarTop : 22;
+  static double get infoNameSize => _mac ? TgMac.infoName : 28;
 
   /// 名字、副标题的行高，合起来是头像底边到 [infoHeaderBottom] 之前的那一段。
-  static const double infoNameTop = 8;
-  static const double infoNameLine = 34;
-  static const double infoSubtitleSize = 17;
-  static const double infoSubtitleLine = 22;
+  static double get infoNameTop => _mac ? 18 : 8;
+  static double get infoNameLine => _mac ? 24 : 34;
+  static double get infoSubtitleSize => _mac ? TgMac.infoSubtitle : 17;
+  static double get infoSubtitleLine => _mac ? 26 : 22;
 
   /// 副标题底边到操作按钮、到第一张卡片（没有按钮时）。
-  static const double infoActionsTop = 34;
-  static const double infoCardTop = 45;
+  static double get infoActionsTop => _mac ? 13 : 34;
+  static double get infoCardTop => _mac ? 22 : 45;
 
   /// 一排操作按钮。宽度平分，间距 [actionGap]。
   static const double actionHeight = 58;
@@ -121,11 +124,11 @@ abstract final class TgChat {
   static const double actionLabelSize = 11;
 
   /// 操作按钮到下面的卡片。
-  static const double actionsBottom = 32;
+  static double get actionsBottom => _mac ? 22 : 32;
 
   /// 资料行：上面标签、下面内容，分隔线左右都缩进 16。
-  static const double infoRow = 69;
-  static const double infoLabelSize = 14;
+  static double get infoRow => _mac ? 57 : 69;
+  static double get infoLabelSize => _mac ? 12 : 14;
 
   /// 群成员卡片第一行的邀请。
   static const double inviteRow = 44;
@@ -137,31 +140,31 @@ abstract final class TgChat {
 
   // ===== 设置页 =====
 
-  static const double settingsIcon = 30;
-  static const double settingsIconRadius = 8;
-  static const double settingsIconGap = 15;
+  static double get settingsIcon => _mac ? TgMac.icon : 30;
+  static double get settingsIconRadius => _mac ? TgMac.iconRadius : 8;
+  static double get settingsIconGap => _mac ? TgMac.iconGap : 15;
 
   /// 带图标的行分隔线起点，右边也缩进 16。
-  static const double settingsDivider = 60;
+  static double get settingsDivider => _mac ? TgMac.cardPadding + TgMac.icon + TgMac.iconGap : 60;
   static const double settingsText = 17;
-  static const double settingsSubtitle = 15;
-  static const double settingsNote = 13;
+  static double get settingsSubtitle => _mac ? 12 : 15;
+  static double get settingsNote => _mac ? TgMac.note : 13;
 
   /// 组标题、说明的行高，和卡片的距离。
-  static const double settingsNoteLine = 16;
-  static const double settingsNoteGap = 6.5;
+  static double get settingsNoteLine => _mac ? 15 : 16;
+  static double get settingsNoteGap => _mac ? 4.5 : 6.5;
 
   /// 子页面的组间距；上一组有说明时加大。主页用 [Tg.cardGap]。
-  static const double settingsGap = 35;
-  static const double settingsNoteBottom = 42;
+  static double get settingsGap => _mac ? 20 : 35;
+  static double get settingsNoteBottom => _mac ? 20 : 42;
 
   /// 顶栏按钮底边到子页面第一张卡片。
-  static const double settingsTop = 30;
+  static double get settingsTop => _mac ? 26 : 30;
 
   // ===== 电脑 =====
 
-  static double get message => DesktopLayout.enabled ? 14 : messageSize;
-  static double get settingsTitle => DesktopLayout.enabled ? 15 : settingsText;
+  static double get message => _mac ? TgMac.message : messageSize;
+  static double get settingsTitle => _mac ? TgMac.text : settingsText;
 }
 
 /// 从同一组图量出的颜色，夜间没有实拍，按 Telegram 夜间模式推。

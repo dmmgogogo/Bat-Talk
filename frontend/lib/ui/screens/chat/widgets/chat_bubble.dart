@@ -18,13 +18,15 @@ class ChatBubbleBorder extends ShapeBorder {
   const ChatBubbleBorder({
     required this.isMine,
     this.run = kSingleBubble,
-    this.radius = TgChat.bubbleRadius,
+    this.radius,
     this.side = BorderSide.none,
   });
 
   final bool isMine;
   final BubbleRun run;
-  final double radius;
+
+  /// 默认 [TgChat.bubbleRadius]。
+  final double? radius;
   final BorderSide side;
 
   @override
@@ -33,7 +35,7 @@ class ChatBubbleBorder extends ShapeBorder {
   /// 按尾巴在左边画，自己发的左右翻转。
   Path _path(Rect rect) {
     final w = rect.width, h = rect.height;
-    final r = math.min(radius, math.min(w, h) / 2);
+    final r = math.min(radius ?? TgChat.bubbleRadius, math.min(w, h) / 2);
     final joined = math.min(TgChat.bubbleJoinedRadius, r);
     final top = run.first ? r : joined;
     final bottom = run.last ? 0.0 : joined;
@@ -76,7 +78,8 @@ class ChatBubbleBorder extends ShapeBorder {
 
   @override
   ShapeBorder scale(double t) => ChatBubbleBorder(
-      isMine: isMine, run: run, radius: radius * t, side: side.scale(t));
+      isMine: isMine, run: run, 
+      radius: (radius ?? TgChat.bubbleRadius) * t, side: side.scale(t));
 
   @override
   bool operator ==(Object other) =>
@@ -404,7 +407,7 @@ class _RenderBubble extends RenderBox
 
   @override
   void performLayout() {
-    const x = TgChat.bubblePaddingX, y = TgChat.bubblePaddingY;
+    final x = TgChat.bubblePaddingX, y = TgChat.bubblePaddingY;
     final max = constraints.maxWidth;
     final loose = BoxConstraints(maxWidth: math.max(0, max - x * 2));
     _body.layout(loose, parentUsesSize: true);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../platform/desktop_caps.dart';
+import 'tg_mac_metrics.dart';
 
 /// 照 Telegram iOS 版（iPhone SE 3，375×667 点）实拍图逐像素量出的尺寸，单位是点。
 /// 界面里要用这些数的地方都从这里取，不再各写各的。
@@ -147,30 +148,44 @@ abstract final class Tg {
 
   // ===== 分组卡片 =====
 
-  static const double cardRadius = 26;
-  static const double cardRow = 52;
-  static const double cardPadding = 16;
+  static double get cardRadius => _mac ? TgMac.cardRadius : 26;
+  static double get cardRow => _mac ? TgMac.row : 52;
+  static double get cardPadding => _mac ? TgMac.cardPadding : 16;
   static const double cardGap = 24;
 
   // ===== 电脑 =====
-  // 左栏窄、用鼠标点，按 Telegram 的 Mac 版收紧，比例不变。
+  // 按 Mac 版 Telegram 实测，见 tg_mac_metrics.dart。对话框里的按钮、胶囊条仍按比例收紧。
 
   static bool get _mac => DesktopLayout.enabled;
   static double get buttonSize => _mac ? 32 : button;
   static double get segmentSize => _mac ? 32 : segmentHeight;
   static double get segmentText => _mac ? 13 : segmentTextSize;
-  static double get searchHeight => _mac ? 32 : field;
-  static double get searchText => _mac ? 14 : fieldTextSize;
-  static double get chatRowHeight => _mac ? 66 : chatRow;
-  static double get chatLineHeight => _mac ? 17 : chatLine;
-  static double get chatAvatarSize => _mac ? 50 : chatAvatar;
+  static double get searchHeight => _mac ? TgMac.search : field;
+  static double get searchText => _mac ? TgMac.searchText : fieldTextSize;
+  static double get chatRowHeight => _mac ? TgMac.chatRow : chatRow;
+  static double get chatLineHeight => _mac ? TgMac.chatLine : chatLine;
+  static double get chatAvatarSize => _mac ? TgMac.chatAvatar : chatAvatar;
   static double get chatName => _mac ? 14 : chatNameSize;
   static double get chatPreview => _mac ? 13 : chatPreviewSize;
   static double get chatTime => _mac ? 12 : chatTimeSize;
-  static double get personName => _mac ? 15 : personNameSize;
+  static double get personName => _mac ? TgMac.personName : personNameSize;
+  static double get personSubtitle =>
+      _mac ? TgMac.personSubtitle : personSubtitleSize;
+  static double get personRowHeight => _mac ? TgMac.personRow : personRow;
+  static double get personAvatarSize =>
+      _mac ? TgMac.personAvatar : personAvatar;
+
+  /// 列表行的左右边距，联系人行的左边距。
+  static double get listSide => _mac ? TgMac.side : side;
+  static double get personLeft => _mac ? TgMac.side : personSide;
+  static double get personTextStart =>
+      personLeft + personAvatarSize + avatarGap;
+  static double get checkedTextStart =>
+      checkedAvatar + personAvatarSize + avatarGap;
 
   /// 列表底部给悬浮的底栏留的空白。
-  static const double listBottom = navHeight + navBottom + 24;
+  static double get listBottom =>
+      _mac ? TgMac.listBottom : navHeight + navBottom + 24;
 
   /// 居中对话框的尺寸，窗口小时跟着缩。
   static const Size dialog = Size(420, 620);

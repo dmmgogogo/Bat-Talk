@@ -30,6 +30,7 @@ import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/swipe_action_row.dart';
@@ -49,8 +50,6 @@ class ConversationsTab extends ConsumerStatefulWidget {
 class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   // 同一时刻只允许一行处于左滑展开状态。
   final ValueNotifier<Object?> _openSwipeRowId = ValueNotifier<Object?>(null);
-
-  ChatFilter _filter = ChatFilter.all;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
@@ -587,6 +586,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   Widget _archivedEntryRow(AppText text, {required bool pinned}) => Consumer(
         builder: (context, ref, _) {
           final colors = TgColors.of(context);
+          if (DesktopLayout.enabled) return _archivedStrip(text, ref);
           final names = [
             for (final t in ref.watch(archivedChatsProvider).items.take(8))
               ref.watch(chatRowProvider(t).select((r) => r?.name ?? ''))
@@ -623,21 +623,60 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         },
       );
 
+  /// 电脑上的归档条：居中的图标和文字，外面一圈细框。
+  Widget _archivedStrip(AppText text, WidgetRef ref) {
+    final colors = TgColors.of(context);
+    final radius = BorderRadius.circular(10);
+    return Container(
+      height: TgMac.archive,
+      padding: const EdgeInsets.fromLTRB(
+          TgMac.archiveInset, TgMac.archiveInset, TgMac.archiveInset, 0),
+      child: Material(
+        type: MaterialType.transparency,
+        shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(color: colors.glassBorder)),
+        child: InkWell(
+          borderRadius: radius,
+          onTap: _openArchived,
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.archive_outlined, size: 18, color: colors.secondary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(text.t('conv_archived_title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textScaler: MediaQuery.textScalerOf(context)
+                      .clamp(maxScaleFactor: 1.3),
+                  style: TextStyle(
+                      fontSize: TgMac.personName, color: colors.secondary)),
+            ),
+            Icon(Icons.chevron_right_rounded,
+                size: 16, color: colors.secondary),
+            UnreadBadge(
+                count: ref.watch(archivedUnreadProvider), muted: true, gap: 4),
+          ]),
+        ),
+      ),
+    );
+  }
+
   void _createGroup() =>
       showTgSheet<void>(context, (_) => const CreateGroupScreen());
 
   Widget _filterBar(AppText text) => Consumer(
         builder: (context, ref, _) {
           final unread =
-              ref.watch(visibleChatsProvider(ChatFilter.unread)).items.length;
+              ref.watch(filterUnreadProvider(ChatFilter.unread));
           return TgSegments(
             labels: [
               text.t('sonar_filter_all'),
               '${text.t('sonar_filter_unread')}${unread > 0 ? ' $unread' : ''}',
               text.t('sonar_filter_groups'),
             ],
-            selected: _filter.index,
-            onSelected: (i) => setState(() => _filter = ChatFilter.values[i]),
+            selected: ref.watch(chatFilterProvider).index,
+            onSelected: (i) => ref.read(chatFilterProvider.notifier).state =
+                ChatFilter.values[i],
           );
         },
       );
@@ -677,15 +716,15 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ),
         if (desktop)
           Padding(
-            padding: const EdgeInsets.fromLTRB(Tg.side, 0, Tg.side, 8),
+            padding: const EdgeInsets.fromLTRB(
+                TgMac.side, 0, TgMac.side, TgMac.headerPadding),
             child: _searchField(text),
           ),
-        Padding(
+        if (!desktop || !DesktopNav.hasRail(context)) Padding(
           padding:
               const EdgeInsets.fromLTRB(Tg.side, 0, Tg.side, Tg.segmentBottom),
           child: _filterBar(text),
         ),
-        if (desktop) const SizedBox(height: 5),
           ]),
         ),
       ),
@@ -693,7 +732,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   }
 
   Widget _searchField(AppText text) =>
-      SonarSearchField(hintText: text.t('search'), onTap: _openSearch);
+      SonarSearchField(
+          hintText: DesktopLayout.enabled
+              ? '${text.t('search')} (⌘K)'
+              : text.t('search'),
+          onTap: _openSearch);
 
   /// 私聊或群聊没有加载出来：另一边照常显示，点这里只重试失败的。
   Widget _failureStrip(AppText text,
@@ -728,7 +771,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
   }
 
   Widget _errorView(AppText text, Object error) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, Tg.listBottom),
+        padding: EdgeInsets.fromLTRB(24, 0, 24, Tg.listBottom),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -743,7 +786,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ),
       );
 
-  Widget _emptyView(AppText text) => switch (_filter) {
+  Widget _emptyView(AppText text, ChatFilter filter) => switch (filter) {
         ChatFilter.all => EmptyState(
             icon: Icons.chat_bubble_rounded,
             title: text.t('empty_conversations'),
@@ -834,7 +877,8 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
         ref.watch(loadedConversationsProvider.select((m) => m != null));
     final groupsLoaded =
         ref.watch(loadedGroupsProvider.select((m) => m != null));
-    final targets = ref.watch(visibleChatsProvider(_filter)).items;
+    final filter = ref.watch(chatFilterProvider);
+    final targets = ref.watch(visibleChatsProvider(filter)).items;
     final hasArchived =
         ref.watch(archivedChatsProvider.select((t) => t.items.isNotEmpty));
     if (DesktopLayout.enabled) {
@@ -856,11 +900,11 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
       // 有一边没加载出来，不能说「暂无会话」
       placeholder = _errorView(text, error);
     } else {
-      placeholder = _emptyView(text);
+      placeholder = _emptyView(text, filter);
     }
 
     final pinnedCount = _pinnedCount(targets);
-    final pinned = pinnedCount > 0;
+    final pinned = pinnedCount > 0 && !DesktopLayout.enabled;
     final rowHeight = ChatListRow.height(context);
     final archivedRows = hasArchived ? 1 : 0;
     // 滚过置顶区之后顶栏换回白底
@@ -916,7 +960,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
                         pinnedEnd: i == pinnedCount - 1),
                   ),
                 if (placeholder == null)
-                  const SliverToBoxAdapter(
+                  SliverToBoxAdapter(
                       child: SizedBox(height: Tg.listBottom)),
               ],
             ),
@@ -944,15 +988,18 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab> {
     ]);
   }
 
-  static double _headerHeight(BuildContext context) =>
-      Tg.headerTop +
-      Tg.buttonSize +
-      Tg.headerBottom +
-      Tg.segmentSize +
-      Tg.segmentBottom +
-      (DesktopLayout.enabled
-          ? Tg.searchHeight + 8 + 5
-          : MediaQuery.paddingOf(context).top);
+  static double _headerHeight(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top + Tg.headerTop;
+    final segments = Tg.segmentSize + Tg.segmentBottom;
+    return DesktopLayout.enabled
+        ? top +
+            TgMac.header +
+            Tg.headerBottom +
+            TgMac.search +
+            TgMac.headerPadding +
+            (DesktopNav.hasRail(context) ? 0 : segments)
+        : top + Tg.buttonSize + Tg.headerBottom + segments;
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(

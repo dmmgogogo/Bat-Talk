@@ -254,6 +254,18 @@ final _unreadProvider = Provider.autoDispose<Map<DetailTarget, int>>((ref) => {
 
 enum ChatFilter { all, unread, groups }
 
+/// 聊天列表当前的筛选。手机在筛选条里选，电脑在左窄栏里选。
+final chatFilterProvider =
+    StateProvider.autoDispose<ChatFilter>((ref) => ChatFilter.all);
+
+/// 某个筛选里有未读的会话数。
+final filterUnreadProvider =
+    Provider.autoDispose.family<int, ChatFilter>((ref, filter) => ref
+        .watch(visibleChatsProvider(ChatFilter.unread))
+        .items
+        .where((t) => filter != ChatFilter.groups || t.isGroup)
+        .length);
+
 /// 主列表（不含已归档）按 [ChatFilter] 筛选后的结果。
 final visibleChatsProvider =
     Provider.autoDispose.family<ChatTargets, ChatFilter>((ref, filter) {

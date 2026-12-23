@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../desktop/desktop_row.dart';
 import '../theme/tg_metrics.dart';
 
 /// 列表里的未读数（参照 Telegram）：实底白字，一位数是正圆，多位数变胶囊，超过 99 显示 99+。
@@ -22,9 +23,10 @@ class UnreadBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     if (count <= 0) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final color = !muted
+    final onSelected = desktopRowForeground(context);
+    final color = onSelected ?? (!muted
         ? theme.colorScheme.primary
-        : TgColors.of(context).mark;
+        : TgColors.of(context).mark);
     return Padding(
       padding: EdgeInsetsDirectional.only(start: gap),
       child: Container(
@@ -42,8 +44,10 @@ class UnreadBadge extends StatelessWidget {
             count > 99 ? '99+' : '$count',
             maxLines: 1,
             textScaler: TextScaler.noScaling,
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: onSelected == null
+                  ? Colors.white
+                  : theme.colorScheme.primary,
               fontSize: Tg.badgeTextSize,
               height: 1.1,
               fontWeight: FontWeight.w500,

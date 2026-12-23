@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../../platform/desktop_caps.dart';
+import '../theme/tg_mac_metrics.dart';
 import 'desktop_nav.dart';
 
-/// 列表行在桌面上的附加行为：右栏正开着 [target] 时加底色（仅双栏），右键弹菜单。
+/// 列表行在桌面上的附加行为：右栏正开着 [target] 时是蓝底圆角白字（仅双栏），右键弹菜单。
 /// 手机原样返回 [child]，组件树不变。
 ///
 /// [onMenu] 与长按共用一个处理函数，参数是右键位置（全局坐标）。
@@ -26,23 +27,67 @@ class _DesktopRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wide = DesktopNav.isWide(context);
-    final selectedColor =
-        Theme.of(context).colorScheme.primary.withValues(alpha: 0.12);
+    final primary = Theme.of(context).colorScheme.primary;
     return GestureDetector(
       onSecondaryTapUp: onMenu == null
           ? null
           : (details) => onMenu!(details.globalPosition),
       child: ValueListenableBuilder<DetailTarget?>(
         valueListenable: DesktopNav.current,
-        // 用 Material 上底色，行里的悬停和按下效果才画在底色上面
-        builder: (context, current, child) => Material(
-          color: wide && target != null && current == target
-              ? selectedColor
-              : Colors.transparent,
-          child: child,
-        ),
+        builder: (context, current, child) {
+          final selected = wide && target != null && current == target;
+          return Semantics(
+            selected: selected ? true : null,
+            child: CustomPaint(
+              painter: _SelectedPainter(selected ? primary : null),
+              // 行里的悬停和按下效果画在底色上面
+              child: Material(
+                type: MaterialType.transparency,
+                child: _RowSelection(selected: selected, child: child!),
+              ),
+            ),
+          );
+        },
         child: child,
       ),
     );
   }
+}
+
+class _RowSelection extends InheritedWidget {
+  const _RowSelection({required this.selected, required super.child});
+
+  final bool selected;
+
+  @override
+  bool updateShouldNotify(_RowSelection oldWidget) =>
+      oldWidget.selected != selected;
+}
+
+/// 所在的行是蓝底选中行时文字和图标用的白色，否则为空。
+Color? desktopRowForeground(BuildContext context) =>
+    context.dependOnInheritedWidgetOfExactType<_RowSelection>()?.selected ??
+            false
+        ? Colors.white
+        : null;
+
+class _SelectedPainter extends CustomPainter {
+  _SelectedPainter(this.color);
+
+  final Color? color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final color = this.color;
+    if (color == null) return;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            (Offset.zero & size).deflate(TgMac.selectedInset),
+            const Radius.circular(TgMac.selectedRadius)),
+        Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_SelectedPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

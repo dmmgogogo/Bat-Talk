@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 
 import '../../../platform/desktop_caps.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import 'settings_list.dart';
 
 /// 资料页的内容宽度上限，与右栏其他页面一致。
-const double kInfoContentWidth = 560;
+double get kInfoContentWidth =>
+    DesktopLayout.enabled ? TgMac.infoWidth : 560;
 
 /// 资料页的大头像、名字、副标题。设置主页和各资料页共用。
 class InfoHeader extends StatelessWidget {
@@ -31,7 +33,7 @@ class InfoHeader extends StatelessWidget {
     final subtitle = this.subtitle;
     return Column(children: [
       avatar,
-      const SizedBox(height: TgChat.infoNameTop),
+      SizedBox(height: TgChat.infoNameTop),
       Text(
         name,
         maxLines: 1,
@@ -65,7 +67,7 @@ typedef InfoAction = ({
   void Function(BuildContext button) onTap,
 });
 
-/// 头像下面的一排操作按钮，平分宽度。
+/// 头像下面的一排操作按钮。手机平分宽度，电脑是居中的圆形按钮，文字在下面。
 class InfoActions extends StatelessWidget {
   const InfoActions(this.actions, {super.key});
 
@@ -73,6 +75,7 @@ class InfoActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (DesktopLayout.enabled) return _circles(context);
     final cs = Theme.of(context).colorScheme;
     return Row(children: [
       for (final (i, action) in actions.indexed) ...[
@@ -115,6 +118,50 @@ class InfoActions extends StatelessWidget {
           ),
         ),
       ],
+    ]);
+  }
+
+  Widget _circles(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final colors = TgColors.of(context);
+    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      for (final action in actions)
+        SizedBox(
+          width: TgMac.infoActionSpacing,
+          // 圆和文字是同一个按钮
+          child: Builder(
+            builder: (button) => MergeSemantics(
+              child: Column(children: [
+                Material(
+                  color: cs.onSurface.withValues(alpha: 0.06),
+                  shape: CircleBorder(
+                      side: BorderSide(
+                          color: colors.glassBorder, width: Tg.hairline)),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => action.onTap(button),
+                    child: SizedBox.square(
+                      dimension: TgMac.infoAction,
+                      child: Icon(action.icon, size: 23, color: cs.onSurface),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                GestureDetector(
+                  onTap: () => action.onTap(button),
+                  child: Text(action.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12,
+                          height: 16 / 12,
+                          fontWeight: FontWeight.w500,
+                          color: cs.onSurface)),
+                ),
+              ]),
+            ),
+          ),
+        ),
     ]);
   }
 }
@@ -164,7 +211,11 @@ class _InfoPageState extends State<InfoPage> {
     final background = SettingsColors.background(context);
     final safe = MediaQuery.paddingOf(context);
     final canPop = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
-    final barHeight = safe.top + Tg.headerTop + Tg.buttonSize;
+    final desktop = DesktopLayout.enabled;
+    final backTop =
+        safe.top + (desktop ? TgMac.chatInset : Tg.headerTop);
+    final barHeight =
+        backTop + (desktop ? TgMac.chatButton : Tg.buttonSize);
     return Scaffold(
       backgroundColor: background,
       body: LayoutBuilder(builder: (context, constraints) {
@@ -183,7 +234,7 @@ class _InfoPageState extends State<InfoPage> {
             ),
             SliverToBoxAdapter(
               child: widget.actions.isEmpty
-                  ? const SizedBox(height: TgChat.infoCardTop)
+                  ? SizedBox(height: TgChat.infoCardTop)
                   : Padding(
                       padding: EdgeInsets.fromLTRB(side, TgChat.infoActionsTop,
                           side, TgChat.actionsBottom),
@@ -240,7 +291,7 @@ class _InfoPageState extends State<InfoPage> {
                   ),
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
-                        72, safe.top + Tg.headerTop, 72, 10),
+                        72, backTop, 72, 10),
                     child: Center(
                       child: _CollapsedTitle(widget.title),
                     ),
@@ -250,8 +301,8 @@ class _InfoPageState extends State<InfoPage> {
             ),
             if (canPop)
               Positioned(
-                top: safe.top + Tg.headerTop,
-                left: Tg.side,
+                top: backTop,
+                left: desktop ? TgMac.chatInset : Tg.side,
                 child: const SettingsBackButton(),
               ),
           ]),
@@ -272,7 +323,8 @@ class _CollapsedTitle extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-            fontSize: DesktopLayout.enabled ? 15 : Tg.titleSize,
+            fontSize:
+                DesktopLayout.enabled ? TgMac.titleSize : Tg.titleSize,
             height: 1.2,
             fontWeight: FontWeight.w600,
             color: Theme.of(context).colorScheme.onSurface),
