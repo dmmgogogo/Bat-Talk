@@ -204,6 +204,14 @@ class AppText {
     'chats_groups_failed': "Couldn't load groups. Tap to retry",
     'chats_all_failed': "Couldn't refresh chats. Tap to retry",
     'sonar_chat_e2ee': 'End-to-end encrypted',
+    'chat_e2ee_status':
+        'End-to-end encrypted. {status}',
+    'chat_e2ee_notice':
+        'Messages you send are end-to-end encrypted.\nTap to compare safety numbers.',
+    'chat_e2ee_notice_calls':
+        'Your messages and calls are end-to-end encrypted.\nTap to compare safety numbers.',
+    'group_e2ee_notice':
+        'Messages you send to this group are end-to-end encrypted.\nTap for group info.',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
     'sonar_login_privacy': 'Private keys stay on your devices',
     'sonar_code_verified': 'End-to-end encrypted',
@@ -1108,6 +1116,14 @@ class AppText {
     'chats_groups_failed': 'グループを読み込めませんでした。タップして再試行',
     'chats_all_failed': 'チャットを更新できませんでした。タップして再試行',
     'sonar_chat_e2ee': 'エンドツーエンド暗号化',
+    'chat_e2ee_status':
+        'エンドツーエンド暗号化、{status}',
+    'chat_e2ee_notice':
+        '送信するメッセージはエンドツーエンドで暗号化されます\nタップして安全コードを照合',
+    'chat_e2ee_notice_calls':
+        'メッセージと通話はエンドツーエンドで暗号化されます\nタップして安全コードを照合',
+    'group_e2ee_notice':
+        'このグループに送信するメッセージはエンドツーエンドで暗号化されます\nタップしてグループ情報を表示',
     'sonar_login_tagline': 'エコーでつながり、静寂に消える',
     'sonar_login_privacy': '秘密鍵はあなたの端末だけにあり、サーバーには渡りません',
     'sonar_code_verified': 'エンドツーエンド暗号化',
@@ -1987,6 +2003,14 @@ class AppText {
     'chats_groups_failed': '群聊没有加载出来，点这里重试',
     'chats_all_failed': '聊天列表没有刷新成功，点这里重试',
     'sonar_chat_e2ee': '端到端加密',
+    'chat_e2ee_status':
+        '端到端加密，{status}',
+    'chat_e2ee_notice':
+        '你发送的消息都经过端到端加密\n点此可核对安全码',
+    'chat_e2ee_notice_calls':
+        '你的消息和通话都经过端到端加密\n点此可核对安全码',
+    'group_e2ee_notice':
+        '你在群里发送的消息都经过端到端加密\n点此查看群资料',
     'sonar_login_tagline': '回声交流，静默消失',
     'sonar_login_privacy': '私钥只在你自己的设备上，服务器拿不到',
     'sonar_code_verified': '端到端加密',

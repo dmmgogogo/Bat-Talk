@@ -25,7 +25,7 @@ abstract final class TgChat {
   /// 右侧头像直径，外面留一圈玻璃底凑成按钮大小。
   static const double headerAvatar = 38;
 
-  /// 顶栏下面的置顶条、加密条、提示条离顶栏、左右边的距离。
+  /// 顶栏下面的置顶条、密钥横幅离顶栏、左右边的距离。
   static const double barGap = 6;
   static const double barSide = 10;
 
@@ -179,6 +179,8 @@ class TgChatColors {
     required this.glassSecondary,
     required this.glassAccent,
     required this.glassError,
+    required this.glassVerified,
+    required this.glassWarning,
   });
 
   /// 日期胶囊、系统提示，白字。
@@ -199,6 +201,10 @@ class TgChatColors {
   final Color glassAccent;
   final Color glassError;
 
+  /// 名字旁的加密状态：已验证、有风险。
+  final Color glassVerified;
+  final Color glassWarning;
+
   static const _light = TgChatColors._(
     datePill: Color(0xD940684D),
     bubbleEdge: Color(0x1F000000),
@@ -208,6 +214,8 @@ class TgChatColors {
     glassSecondary: Color(0xFF5F6468),
     glassAccent: Color(0xFF0062BD),
     glassError: Color(0xFFB71C1C),
+    glassVerified: Color(0xFF1E8E3E),
+    glassWarning: Color(0xFFC75B00),
   );
 
   static const _dark = TgChatColors._(
@@ -219,6 +227,8 @@ class TgChatColors {
     glassSecondary: Color(0xFF8D8E93),
     glassAccent: Color(0xFF5E9CF8),
     glassError: Color(0xFFFF6961),
+    glassVerified: Color(0xFF6CC479),
+    glassWarning: Color(0xFFFFB74D),
   );
 
   static TgChatColors of(BuildContext context) => forTheme(Theme.of(context));

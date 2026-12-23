@@ -15,6 +15,9 @@ class EmptyState extends StatelessWidget {
   /// 距顶部的偏移；为 0 时在可用空间内垂直居中。
   final double topOffset;
 
+  /// 放在说明（卡片）下面的附加内容。
+  final Widget? footer;
+
   const EmptyState({
     super.key,
     required this.icon,
@@ -23,6 +26,7 @@ class EmptyState extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.topOffset = 0,
+    this.footer,
   });
 
   @override
@@ -93,6 +97,16 @@ class EmptyState extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
         ),
         child: content,
+      );
+    }
+
+    if (footer != null) {
+      // 键盘弹起时可能放不下，要能滚动
+      content = SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [content, const SizedBox(height: 12), footer!],
+        ),
       );
     }
 
