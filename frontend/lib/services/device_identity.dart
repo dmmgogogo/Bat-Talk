@@ -183,6 +183,9 @@ class AuthSession {
   static const String _authStateKey = 'auth_state';
   static const String _deviceIdKey = 'token_device_id';
 
+  /// 管理员生成了临时密码，改掉之前服务器只放行改密码、登出、读自己资料。
+  static const String mustChangePasswordKey = 'must_change_password';
+
   static const String stateFull = 'full';
   static const String statePending = 'pending';
 
@@ -215,6 +218,14 @@ class AuthSession {
     final state = _box.get(_authStateKey);
     return state == null || state == stateFull;
   }
+
+  /// 登录着、但要先改密码。连 WebSocket、上报设备、过登录闸门之前都用它判断。
+  static bool get mustChangePassword =>
+      token.isNotEmpty && _box.get(mustChangePasswordKey) == true;
+
+  /// 服务器说当前账号要先改密码。只有登录和改密码的响应能取消。
+  static Future<void> markMustChangePassword() =>
+      _box.put(mustChangePasswordKey, true);
 
   /// 保存服务器签发的一对 token。[deviceId]、[authState] 为 null 表示和原来一样
   /// （改密码）；重置身份成功后要传 [stateFull]。
@@ -267,5 +278,6 @@ class AuthSession {
         'user_id',
         _authStateKey,
         _deviceIdKey,
+        mustChangePasswordKey,
       ]);
 }

@@ -22,6 +22,7 @@ import 'call_wake.dart';
 import 'device_identity.dart';
 import 'device_service.dart';
 import 'key_migration/identity_key_gate.dart';
+import 'key_service.dart';
 import 'local_content_cleaner.dart';
 import 'message_cache_service.dart';
 import 'push_token_service.dart';
@@ -72,14 +73,46 @@ class AuthService {
     ApiService.onDeviceRemoved = _onDeviceRemoved;
     _signalService.identityMismatchNotifier.addListener(_syncCallAlert);
     _pushTokenService.voipTokenChanges.listen((_) => _syncCallAlert());
+    ApiService.onMustChangePassword = _onMustChangePassword;
+    ApiService.onAccountBanned = _onAccountBanned;
   }
 
-  /// WebSocket 连接被拒：发一个普通请求，由 ApiService 续期，续不了就退出登录。
+  /// 服务器要求先改密码（管理员刚生成了临时密码）：换到强制修改密码页，只弹一次。
+  /// 改完由那一页重新过闸门、连 WebSocket。
+  void _onMustChangePassword() {
+    if (!isLoggedIn() || _loggingOut) return;
+    unawaited(AuthSession.markMustChangePassword());
+    if (_passwordPageOpen || enteringApp) return;
+    final navigator = navigatorKey.currentState;
+    // 被来电推送拉起、还没有界面：界面启动时会看到上面的标记
+    if (navigator == null) return;
+    _logger.w('要先修改密码');
+    _passwordPageOpen = true;
+    // 服务器已不放行别的请求，通话不能留着；断开之前挂断，否则发不出去
+    CallService().endForDeviceRemoval();
+    WebSocketService().disconnect();
+    unawaited(CallWake().syncReady());
+    unawaited(navigator.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const SetPasswordScreen(isForced: true)),
+      (route) => false,
+    ));
+  }
+
+  /// 账号被封禁：退出登录。解封后还要用，本机的聊天记录和密钥都保留。
+  Future<void> _onAccountBanned() async {
+    if (!isLoggedIn() || _loggingOut) return;
+    _logger.w('账号已被封禁，退出登录');
+    await logout(notifyServer: false, keepContent: true);
+    _openLogin('account_banned_notice');
+  }
+
+  /// WebSocket 连接被拒：读一次资料，由 ApiService 续期，续不了、被封禁就退出登录；
+  /// 要先改密码的从资料里得知。
   Future<void> _onSocketUnauthorized(String token) async {
     await _tokenChange; // 本机正在改密码时，等新 token 换上
     if (!isLoggedIn() || _loggingOut || AuthSession.token != token) return;
     try {
-      await _apiService.get('/auth/profile');
+      await refreshHasPassword();
     } catch (e) {
       _logger.w('核对登录态失败，下次重连再试: $e');
     }
@@ -92,6 +125,11 @@ class AuthService {
     // 通话页会随路由一起关掉，不挂断的话麦克风还开着
     CallService().endForDeviceRemoval();
     await logout(notifyServer: false, wipeKeys: true);
+    _openLogin('md_removed_notice');
+  }
+
+  /// 回到登录页，并提示为什么退出了。
+  void _openLogin(String notice) {
     final navigator = navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) return;
     navigator.pushNamedAndRemoveUntil('/login', (route) => false);
@@ -100,7 +138,7 @@ class AuthService {
       if (!navigator.mounted) return;
       final text = AppText(AppLanguageNotifier.currentLanguage());
       ScaffoldMessenger.of(navigator.context).showSnackBar(SnackBar(
-        content: Text(text.t('md_removed_notice')),
+        content: Text(text.t(notice)),
         duration: const Duration(seconds: 6),
       ));
     });
@@ -143,7 +181,11 @@ class AuthService {
   static const Duration _deviceSessionTimeout = Duration(seconds: 10);
 
   @visibleForTesting
-  void debugResetDeviceSession() => _deviceSession = null;
+  void debugResetDeviceSession() {
+    _deviceSession = null;
+    // 界面测试每条用例一个假时钟，上一条留下的队尾不会再执行
+    _tokenChange = Future.value();
+  }
 
   /// 给升级前登录的 token（设备号是 default-device）换成带本机设备号的（规格 1.4）。
   /// 不需要换时立即返回；失败不抛异常，继续用旧 token。
@@ -166,6 +208,7 @@ class AuthService {
   bool get _needsDeviceSession =>
       isLoggedIn() &&
       !_loggingOut &&
+      !mustChangePassword &&
       AuthSession.isLegacyDevice &&
       AuthSession.isAuthorized &&
       DeviceIdentity.deviceType != null &&
@@ -238,10 +281,13 @@ class AuthService {
     return true;
   }
 
-  /// 能不能上报设备和推送：待授权的设备不上报，桌面没有远程推送也不上报。
+  /// 能不能上报设备和推送：待授权的设备、要先改密码时不上报，桌面没有远程推送也不上报。
   bool get _canReportDevice =>
       DesktopCaps.remotePush &&
-      isLoggedIn() && !_loggingOut && AuthSession.isAuthorized;
+      isLoggedIn() &&
+      !_loggingOut &&
+      AuthSession.isAuthorized &&
+      !mustChangePassword;
 
   /// WebSocket 连上后比对身份钥指纹，发现在其他设备上重置过就打开说明页。
   Future<void> _recheckIdentityKey() async {
@@ -542,6 +588,9 @@ class AuthService {
       if (response.data['code'] == 200) {
         final data = response.data['data'];
         await _saveLogin(data);
+        _temporaryPassword = mustChangePassword
+            ? (session: AuthSession.refreshToken, password: password)
+            : null;
 
         return User(
           id: data['user_id'],
@@ -549,7 +598,7 @@ class AuthService {
           username: '',
         );
       } else {
-        throw Exception(response.data['msg'] ?? '登录失败');
+        throw Exception(_messageOf(response.data) ?? '登录失败');
       }
     } on DioException catch (e) {
       _logger.e('登录失败', error: e);
@@ -578,6 +627,8 @@ class AuthService {
         extra: {
           'user_id': data['user_id'],
           'has_password': data['has_password'] as bool? ?? true,
+          AuthSession.mustChangePasswordKey:
+              data['must_change_password'] == true,
         },
       );
 
@@ -643,12 +694,16 @@ class AuthService {
   /// [deactivateDevice] 为 false 时不停用设备：迁移询问页上登出用。这台手机还没
   /// 注册过设备，后端按 (user_id, device_type) 定位，停用的会是旧手机那一行。
   /// 身份钥只读时（账号已在另一台设备上使用）同理，不管传什么都不停用。
+  ///
+  /// [keepContent]：聊天记录也留在本机，账号被封禁时用。
   Future<void> logout({
     bool notifyServer = true,
     bool deactivateDevice = true,
     bool wipeKeys = false,
+    bool keepContent = false,
   }) async {
     _loggingOut = true;
+    forgetTemporaryPassword();
     // 不等网络，从现在起来电推送不再响，好友名也不留给下一个账号
     CallWake().sessionEnded();
     // 下面的请求可能触发 token 失效处理，把 user_id 清掉，要先取出来
@@ -744,6 +799,8 @@ class AuthService {
       if (wipeAccount) {
         await LocalContentCleaner.wipeAccount(account)
             .timeout(_cleanTimeout, onTimeout: () {});
+      } else if (account != null && keepContent) {
+        LocalContentCleaner.leaveKeepingContent(account);
       } else if (account != null) {
         await LocalContentCleaner.wipe(account)
             .timeout(_cleanTimeout, onTimeout: () {});
@@ -816,6 +873,7 @@ class AuthService {
   /// 同一份资料里的通知预览设置顺带告诉系统来电界面。
   Future<bool> refreshHasPassword() async {
     final userId = getCurrentUserId();
+    final session = AuthSession.refreshToken;
     try {
       final response = await _apiService.get('/auth/profile');
       if (response.data['code'] != 200) {
@@ -828,6 +886,11 @@ class AuthService {
       }
       final has = profile['has_password'] as bool? ?? true;
       await Hive.box(AppConfig.userBox).put('has_password', has);
+      // 期间改过密码、换过账号的，这份资料已经过时
+      if (profile['must_change_password'] == true &&
+          session == AuthSession.refreshToken) {
+        _onMustChangePassword();
+      }
       return has;
     } on DioException catch (e) {
       _logger.e('获取用户信息失败', error: e);
@@ -835,9 +898,37 @@ class AuthService {
     }
   }
 
-  /// 要先设置密码才能进首页（正在查，或正停在强制设置密码页）。
+  /// 要先设置或修改密码才能进首页（正在查，或正停在强制设置密码页）。
   /// 期间不连 WS，点通知也不进聊天页。
-  bool passwordSetupPending = false;
+  bool get passwordSetupPending => _passwordPageOpen || mustChangePassword;
+  set passwordSetupPending(bool value) => _passwordPageOpen = value;
+  bool _passwordPageOpen = false;
+
+  /// 用的是管理员生成的临时密码，改掉之前服务器不放行其他接口。
+  bool get mustChangePassword =>
+      Hive.isBoxOpen(AppConfig.userBox) && AuthSession.mustChangePassword;
+
+  /// 启动页或登录页正在决定去哪一页：这期间得知要先改密码只记下，由它们自己打开。
+  bool enteringApp = false;
+
+  /// 刚才登录用的临时密码，改密码时不用再填一遍。只在内存里，换了登录态就不算数。
+  ({String session, String password})? _temporaryPassword;
+
+  String? get temporaryPassword {
+    final saved = _temporaryPassword;
+    return saved != null &&
+            mustChangePassword &&
+            saved.session == AuthSession.refreshToken
+        ? saved.password
+        : null;
+  }
+
+  void forgetTemporaryPassword() => _temporaryPassword = null;
+
+  @visibleForTesting
+  set debugTemporaryPassword(String? value) => _temporaryPassword = value == null
+      ? null
+      : (session: AuthSession.refreshToken, password: value);
 
   static const Duration _hasPasswordTimeout = Duration(seconds: 3);
 
@@ -847,19 +938,20 @@ class AuthService {
   /// 查不到（断网、超时）就放行，不能把人拦在一个断网时提交不了的页面上，
   /// 连上 WebSocket 后由 [recheckPassword] 补查。
   Future<bool> mustSetPassword() async {
+    if (mustChangePassword) return _passwordPageOpen = true;
     if (hasPassword() == true) {
       unawaited(refreshHasPassword().catchError((Object _) => true));
       return false;
     }
-    passwordSetupPending = true;
+    _passwordPageOpen = true;
     try {
-      passwordSetupPending =
-          !await refreshHasPassword().timeout(_hasPasswordTimeout);
+      final has = await refreshHasPassword().timeout(_hasPasswordTimeout);
+      _passwordPageOpen = !has || mustChangePassword;
     } catch (e) {
       _logger.w('查不到是否已设密码，先放行: $e');
-      passwordSetupPending = false;
+      _passwordPageOpen = mustChangePassword;
     }
-    return passwordSetupPending;
+    return _passwordPageOpen;
   }
 
   bool _recheckingPassword = false;
@@ -937,7 +1029,8 @@ class AuthService {
       );
 
       if (response.data['code'] != 200) {
-        throw Exception(response.data['msg'] ?? '设置密码失败');
+        _dropRejectedPassword(response.data);
+        throw Exception(_messageOf(response.data) ?? '设置密码失败');
       }
 
       final data = response.data['data'];
@@ -946,12 +1039,28 @@ class AuthService {
         token: data['token'] as String,
         refreshToken: data['refresh_token'] as String,
         expiresIn: data['expires_in'],
-        extra: {'has_password': true},
+        extra: {
+          'has_password': true,
+          AuthSession.mustChangePasswordKey: false,
+        },
       );
+      forgetTemporaryPassword();
       _logger.i('密码设置成功，本地 token 已更新');
     } on DioException catch (e) {
       _logger.e('设置密码失败', error: e);
+      _dropRejectedPassword(e.response?.data);
       throw Exception(_handleError(e));
+    }
+  }
+
+  /// 记着的临时密码不对或过期了（管理员又生成了一个）：丢掉，让用户自己填。
+  void _dropRejectedPassword(Object? body) {
+    if (body is Map &&
+        const [
+          IdentityKeyUploadException.codePasswordIncorrect,
+          ApiService.codeTempPasswordExpired,
+        ].contains(body['code'])) {
+      forgetTemporaryPassword();
     }
   }
 
@@ -977,13 +1086,25 @@ class AuthService {
     return null;
   }
 
+  /// 响应里的错误说明，没有时为 null。
+  String? _messageOf(Object? body) {
+    if (body is! Map) return null;
+    final key = switch (body['code']) {
+      ApiService.codeTempPasswordExpired => 'login_temp_password_expired',
+      ApiService.codeAccountBanned => 'login_account_banned',
+      _ => null,
+    };
+    if (key != null) {
+      return AppText(AppLanguageNotifier.currentLanguage()).t(key);
+    }
+    return body['msg'] as String?;
+  }
+
   /// 错误处理
   String _handleError(DioException e) {
     if (e.response != null) {
-      final data = e.response?.data;
-      if (data is Map && data.containsKey('msg')) {
-        return data['msg'];
-      }
+      final message = _messageOf(e.response?.data);
+      if (message != null) return message;
       return '请求失败: ${e.response?.statusCode}';
     } else if (e.type == DioExceptionType.connectionTimeout) {
       return '连接超时，请检查网络';

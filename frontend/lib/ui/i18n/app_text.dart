@@ -22,6 +22,20 @@ class AppText {
 
   static const Map<String, String> _en = {
     // 设置子页面：密码、设备、帮助、加好友
+    'temp_password_heading':
+        'Change your temporary password first',
+    'temp_password_desc':
+        'You signed in with a temporary password from the administrator. Set a new password to continue.',
+    'temp_password_desc_ask':
+        'The administrator created a temporary password for your account. Enter it as the current password, then set a new one.',
+    'temp_password_logout_warning':
+        'You have not changed the temporary password yet. After signing out you need it to sign in again, and once it expires you will have to contact the administrator.',
+    'login_temp_password_expired':
+        'The temporary password has expired. Please contact the administrator.',
+    'login_account_banned':
+        'This account has been banned',
+    'account_banned_notice':
+        'This account has been banned. You have been signed out.',
     'set_password_forced_heading': 'Set a password first',
     'set_password_rules':
         "8-64 characters. Not all digits, and it can't contain your phone number.",
@@ -961,6 +975,20 @@ class AppText {
 
   static const Map<String, String> _ja = {
     // 设置子页面：密码、设备、帮助、加好友
+    'temp_password_heading':
+        '仮パスワードの変更が必要です',
+    'temp_password_desc':
+        '管理者が発行した仮パスワードでログインしています。新しいパスワードを設定すると続けられます。',
+    'temp_password_desc_ask':
+        '管理者がこのアカウントの仮パスワードを発行しました。「現在のパスワード」に入力し、新しいパスワードを設定してください。',
+    'temp_password_logout_warning':
+        '仮パスワードをまだ変更していません。ログアウトすると、再度ログインするには仮パスワードが必要です。期限が切れた場合は管理者にご連絡ください。',
+    'login_temp_password_expired':
+        '仮パスワードの有効期限が切れています。管理者にご連絡ください',
+    'login_account_banned':
+        'このアカウントは停止されています',
+    'account_banned_notice':
+        'このアカウントは停止されたため、ログアウトしました',
     'set_password_forced_heading': '先にパスワードを設定してください',
     'set_password_rules':
         '8〜64文字。数字のみ、または電話番号を含むものは使えません。',
@@ -1803,6 +1831,20 @@ class AppText {
 
   static const Map<String, String> _zh = {
     // 设置子页面：密码、设备、帮助、加好友
+    'temp_password_heading':
+        '先修改临时密码',
+    'temp_password_desc':
+        '你是用管理员生成的临时密码登录的，设置新密码后才能继续使用。',
+    'temp_password_desc_ask':
+        '管理员为你的账号生成了临时密码。请在「当前密码」中填写它，再设置新密码。',
+    'temp_password_logout_warning':
+        '你还没有修改临时密码。退出后要用它重新登录，过期后需要联系管理员。',
+    'login_temp_password_expired':
+        '临时密码已过期，请联系管理员',
+    'login_account_banned':
+        '账号已被封禁',
+    'account_banned_notice':
+        '账号已被封禁，已退出登录',
     'set_password_forced_heading': '先设置登录密码',
     'set_password_rules': '8-64 位，不能是纯数字，也不能包含手机号。',
     'set_password_save': '保存密码',

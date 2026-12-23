@@ -172,7 +172,8 @@ class WebSocketService {
   /// 每次连接前先等它完成，由 AuthService 设置（给升级前的 token 换设备号）。
   Future<void> Function()? beforeConnect;
 
-  /// 握手时服务器不认这个 token（HTTP 401）时调用，由 AuthService 设置。改密码、被移除之后
+  /// 握手时服务器不认这个 token（HTTP 401）或不让连（403，如要先改密码、账号被封禁）时
+  /// 调用，由 AuthService 设置。改密码、被移除之后
   /// 一直重连不上，又不一定有别的请求，不处理的话界面会停在已登录的样子。
   void Function(String token)? onUnauthorized;
 
@@ -258,6 +259,10 @@ class WebSocketService {
         _logger.i('WebSocket: 设备待授权，跳过连接');
         return;
       }
+      if (AuthSession.mustChangePassword) {
+        _logger.i('WebSocket: 要先修改密码，跳过连接');
+        return;
+      }
 
       // WebSocket 不经过 ApiService 拦截器，连接前主动续期一次，避免过期 token 重连死循环。
       await _refreshAccessTokenIfNeeded(token);
@@ -300,7 +305,8 @@ class WebSocketService {
         _scheduleReconnect();
         if (gen == _connectGen &&
             e is WebSocketException &&
-            e.httpStatusCode == HttpStatus.unauthorized) {
+            const {HttpStatus.unauthorized, HttpStatus.forbidden}
+                .contains(e.httpStatusCode)) {
           onUnauthorized?.call(token);
         }
         return;
@@ -651,7 +657,9 @@ class WebSocketService {
       if (resp.data is! Map || resp.data['code'] != 200) {
         _logger.w('WebSocket: access token 续期失败');
         // 离线期间被移除。退出登录会同步作废本次连接
-        if (resp.data is Map) {
+        if (resp.data is Map &&
+            !ApiService.handleAccountBanned(
+                resp.data, refreshToken.toString())) {
           ApiService.handleDeviceRemoved(
               resp.data['code'], refreshToken.toString());
         }
@@ -674,6 +682,10 @@ class WebSocketService {
           : 'WebSocket: 续期期间登录态已更换，丢弃续期结果');
     } catch (e) {
       _logger.w('WebSocket: access token 续期异常: $e');
+      if (e is DioException) {
+        ApiService.handleAccountBanned(
+            e.response?.data, refreshToken.toString());
+      }
     }
   }
 

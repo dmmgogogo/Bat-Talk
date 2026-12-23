@@ -3,19 +3,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/auth_service.dart';
+import '../../../services/key_migration/identity_key_gate.dart';
 import '../../../utils/dialogs.dart';
 import '../../desktop/desktop_logout_dialog.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
+import 'key_gate_screen.dart';
 
 /// 出错提示放在哪一行下面；[general] 放在按钮上方。
 enum _ErrorAt { old, fresh, confirm, general }
 
 /// 设置 / 修改登录密码
 ///
-/// isForced=true：没有密码的老账号进首页之前强制设置，不显示旧密码框，不可返回（唯一出口是登出）
+/// isForced=true：进首页之前强制设置，不可返回（唯一出口是登出）
+///   - 没有密码的老账号：不显示旧密码框
+///   - 用管理员生成的临时密码登录的：刚登录时直接用它，应用重启过就要填
 /// isForced=false：主动修改密码，显示旧密码框，可返回
 ///   （账号本身没有密码时——如管理员重置过——同样不显示旧密码框）
 class SetPasswordScreen extends ConsumerStatefulWidget {
@@ -44,15 +48,24 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
   /// 未知时按「有密码」处理，保持原有的旧密码校验。
   bool _accountHasPassword = true;
 
-  /// 只有「主动修改」且账号确实有密码时才需要填当前密码。
+  /// 要改掉的是管理员生成的临时密码。
+  late final bool _isTemporary;
+
+  /// 密码已经改好，只差进入下一页。
+  bool _saved = false;
+
+  /// 「主动修改」且账号确实有密码，或临时密码不在内存里时，才需要填当前密码。
   /// 管理员置空 password_hash 后账号无密码可填，后端也允许 old_password 为空。
-  bool get _needOldPassword => !widget.isForced && _accountHasPassword;
+  bool get _needOldPassword => _isTemporary
+      ? !_saved && _authService.temporaryPassword == null
+      : !widget.isForced && _accountHasPassword;
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
   @override
   void initState() {
     super.initState();
+    _isTemporary = widget.isForced && _authService.mustChangePassword;
     if (widget.isForced) _authService.passwordSetupPending = true;
     final cached = _authService.hasPassword();
     _accountHasPassword = cached ?? true;
@@ -67,7 +80,11 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
   @override
   void dispose() {
-    if (widget.isForced) _authService.passwordSetupPending = false;
+    // 改好之后又被要求改的，标记属于新打开的那一页
+    if (widget.isForced && !_saved) {
+      _authService.passwordSetupPending = false;
+      _authService.forgetTemporaryPassword();
+    }
     _oldPasswordController.dispose();
     _newPasswordController.dispose();
     _confirmController.dispose();
@@ -90,6 +107,7 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
   Future<void> _submit() async {
     if (_isLoading) return;
+    if (_saved) return _run(_enterApp);
     final newPassword = _newPasswordController.text;
 
     if (_needOldPassword && _oldPasswordController.text.isEmpty) {
@@ -111,21 +129,22 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
+    await _run(() async {
       await _authService.setPassword(
-        oldPassword: _needOldPassword ? _oldPasswordController.text : null,
+        oldPassword: _needOldPassword
+            ? _oldPasswordController.text
+            : (_isTemporary ? _authService.temporaryPassword : null),
         newPassword: newPassword,
       );
 
       if (!mounted) return;
       showSnackBar(context, _text.t('set_password_success'));
 
-      if (widget.isForced) {
+      if (_isTemporary) {
+        _saved = true;
+        _authService.passwordSetupPending = false;
+        await _enterApp();
+      } else if (widget.isForced) {
         // 设密码前一直没连 WS，拿到新 token 之后再启动
         _authService.passwordSetupPending = false;
         _authService.startPostLoginNetworkServices();
@@ -134,6 +153,33 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       } else {
         Navigator.of(context).pop();
       }
+    });
+  }
+
+  /// 改掉临时密码之后：登录时跳过的闸门现在过，再进首页或对应页面。
+  Future<void> _enterApp() async {
+    final userId = _authService.getCurrentUserId();
+    if (userId == null) return; // 登录态已失效，拦截器已打开登录页
+    KeyGateResult gate;
+    try {
+      gate = await _authService.prepareIdentityKeyAfterAuth(userId,
+          isRegistration: false);
+    } catch (_) {
+      if (!_authService.isLoggedIn()) return;
+      gate = IdentityKeyGate().localResult();
+    }
+    if (!mounted || !_authService.isLoggedIn()) return;
+    await leaveKeyGate(context, gate);
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await action();
     } catch (e) {
       if (!mounted) return; // 登录态失效时拦截器已打开登录页
       _fail(_ErrorAt.general, e.toString().replaceAll('Exception: ', ''));
@@ -144,29 +190,30 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
 
   Future<void> _logout() async {
     final text = _text;
+    final warning = text.t(_isTemporary
+        ? 'temp_password_logout_warning'
+        : 'set_password_logout_warning_body');
     // 强制模式下用户还没有密码：开关 reject_login_without_password 打开时
     // 登出即再也登不回来（登录被 2701 拒，设置密码端点又要 token），必须警告
     final confirmed = await (DesktopCaps.isDesktop
         ? showDesktopLogoutDialog(
             context,
             text,
-            warning: widget.isForced
-                ? text.t('set_password_logout_warning_body')
-                : null,
+            warning: widget.isForced ? warning : null,
           )
         : showConfirmDialog(
             context,
             widget.isForced
                 ? text.t('set_password_logout_warning_title')
                 : text.t('logout_title'),
-            widget.isForced
-                ? text.t('set_password_logout_warning_body')
-                : text.t('logout_confirm'),
+            widget.isForced ? warning : text.t('logout_confirm'),
           ));
 
     if (confirmed != true || !mounted) return;
 
-    await _authService.logout(wipeKeys: true);
+    // 要先改密码的还没有注册过设备
+    await _authService.logout(
+        deactivateDevice: !_isTemporary, wipeKeys: true);
     if (!mounted) return;
     ref.read(currentUserProvider.notifier).state = null;
     Navigator.of(context, rootNavigator: true)
@@ -186,7 +233,9 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
         backgroundColor: SettingsColors.background(context),
         appBar: (forced
             ? SettingsGateAppBar(
-                title: text.t('set_password_title'),
+                title: text.t(_isTemporary
+                    ? 'change_password_title'
+                    : 'set_password_title'),
                 actionLabel: text.t('logout'),
                 onAction: _isLoading ? null : _logout,
               )
@@ -199,11 +248,20 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
             SettingsHero(
               icon: Icons.lock_rounded,
               color: SettingsIconColors.blue,
-              title: forced ? text.t('set_password_forced_heading') : null,
-              subtitle: text.t(
-                  forced ? 'set_password_desc' : 'set_password_other_devices'),
+              title: forced
+                  ? text.t(_isTemporary
+                      ? 'temp_password_heading'
+                      : 'set_password_forced_heading')
+                  : null,
+              subtitle: text.t(!forced
+                  ? 'set_password_other_devices'
+                  : !_isTemporary
+                      ? 'set_password_desc'
+                      : _needOldPassword
+                          ? 'temp_password_desc_ask'
+                          : 'temp_password_desc'),
             ),
-            // 当前密码（仅主动修改且账号已有密码时需要）
+            // 当前密码
             if (_needOldPassword)
               SettingsGroup(children: [
                 SettingsFieldRow(

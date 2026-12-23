@@ -101,6 +101,9 @@ class LocalContentCleaner {
     return _running = _running.then((_) => _wipe(account, () => run != _run));
   }
 
+  /// 账号被封禁而退出时调用：内容留在本机，只收起界面和通知里的。
+  static void leaveKeepingContent(String account) => _leave(account);
+
   /// 退出时马上要做的：旧页面不能再写缓存，界面、通知里不留内容。
   static void _leave(String? account) {
     _epoch++;

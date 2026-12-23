@@ -198,6 +198,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _isLoading = true;
       _errorMessage = null;
     });
+    _authService.enteringApp = true;
 
     try {
       final phone = _buildFullPhoneNumber();
@@ -213,13 +214,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       ref.read(currentUserProvider.notifier).state = user;
 
+      // 用临时密码登录的先改密码：改掉之前服务器不放行闸门要用的接口，改完由那一页过闸门
+      if (_openChangePassword()) return;
+
       // 登录闸门（ADR 0002）：登录且本机无钥时先问要不要迁移，问完才生成；
       // 注册时等钥生成并落盘再进首页，避免首页和 WS 在钥就绪前就开始解密
       final gate = await _authService.prepareIdentityKeyAfterAuth(
         user.id,
         isRegistration: _isRegister,
       );
-      if (!mounted) return;
+      if (!mounted || _openChangePassword()) return;
       final gateScreen = keyGateScreen(gate);
       if (gateScreen != null) {
         Navigator.of(context, rootNavigator: true).pushReplacement(
@@ -247,8 +251,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       setState(
           () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
     } finally {
+      _authService.enteringApp = false;
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// 要先改密码就打开那一页，返回是否打开了。
+  bool _openChangePassword() {
+    if (!_authService.mustChangePassword || !mounted) return false;
+    Navigator.of(context, rootNavigator: true).pushReplacement(
+      MaterialPageRoute(builder: (_) => const SetPasswordScreen(isForced: true)),
+    );
+    return true;
   }
 
   @override

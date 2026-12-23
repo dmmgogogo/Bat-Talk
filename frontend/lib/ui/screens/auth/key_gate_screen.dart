@@ -29,7 +29,11 @@ Widget? keyGateScreen(KeyGateResult result) => switch (result) {
 ///
 /// 先过闸门再设密码：设密码会让这个账号的其他设备全部下线，放在前面会把正要用来
 /// 授权的旧手机踢下线；重置和扫码授权需要密码时，那两页自己会引导去设。
+///
+/// 例外是管理员生成了临时密码：改掉之前闸门的接口都不放行，只能先改，改完再到这里。
 Future<void> leaveKeyGate(BuildContext context, KeyGateResult result) async {
+  // 处理的途中得知要先改密码，那一页已经打开
+  if (AuthService().mustChangePassword) return;
   final next = keyGateScreen(result);
   if (next != null) {
     Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(

@@ -565,6 +565,9 @@ class _AuthCheckState extends State<AuthCheck> {
     AuthService();
     _pushTapRouter.deliverRefreshedToken();
 
+    // 从这里到显示下一页，得知要先改密码都由本页打开，见 [AuthService.enteringApp]
+    AuthService().enteringApp = true;
+
     // ── 阶段1：仅初始化加密服务（关键路径，必须在显示 UI 前完成） ──
     if (isLoggedIn) {
       // 初始化加密服务（轻量，仅设置 userId/deviceId）。
@@ -577,14 +580,16 @@ class _AuthCheckState extends State<AuthCheck> {
 
       // 登录闸门（ADR 0002）：本机有钥时与服务器比对指纹（限时，查不到就放行，
       // 连上 WS 后再查）；本机无钥（换机、重装、上次停在询问页时被杀）回询问页，
-      // 不在这里生成新钥
+      // 不在这里生成新钥。要先改密码时服务器不放行，改完由那一页再过闸门
       try {
-        _keyGate = await IdentityKeyGate().onColdStart(
-          onBackgroundError: (e) {
-            serverUnreachable = true;
-            logger.w('核对或上传身份公钥失败: $e');
-          },
-        );
+        if (!AuthService().mustChangePassword) {
+          _keyGate = await IdentityKeyGate().onColdStart(
+            onBackgroundError: (e) {
+              serverUnreachable = true;
+              logger.w('核对或上传身份公钥失败: $e');
+            },
+          );
+        }
       } catch (e) {
         // 不能卡在启动页。比对时发现 token 已失效（如重置成功但响应丢失）也走到这里：
         // 拦截器已清掉登录态并打开登录页
@@ -598,12 +603,14 @@ class _AuthCheckState extends State<AuthCheck> {
     if (isLoggedIn &&
         !serverUnreachable &&
         _keyGate == KeyGateResult.ready &&
+        !AuthService().mustChangePassword &&
         AuthService().isLoggedIn()) {
       _mustSetPassword = await AuthService().mustSetPassword();
     }
-    final bool canEnterHome = isLoggedIn &&
+    var canEnterHome = isLoggedIn &&
         _keyGate == KeyGateResult.ready &&
         !_mustSetPassword &&
+        !AuthService().mustChangePassword &&
         AuthService().isLoggedIn();
     // 来电可能先于上面的核对启动了长连接
     if (!canEnterHome) await CallWake().gateClosed();
@@ -613,6 +620,14 @@ class _AuthCheckState extends State<AuthCheck> {
     const minSplash = Duration(milliseconds: 800);
     if (elapsed < minSplash && !CallWake().hasPendingAnswer) {
       await Future.delayed(minSplash - elapsed);
+    }
+
+    AuthService().enteringApp = false;
+    // 可能是上面核对或等启动页时才得知的
+    if (AuthService().mustChangePassword) {
+      _mustSetPassword = true;
+      _keyGate = KeyGateResult.ready;
+      canEnterHome = false;
     }
 
     // 比对指纹时 token 失效会直接跳到登录页，本页已不在

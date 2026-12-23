@@ -185,7 +185,7 @@ void main() {
     ws.disconnect(); // 取消真实重连定时器
   });
 
-  test('握手返回 401 时交出被拒的 token，其他失败不交', () async {
+  test('握手返回 401、403 时交出被拒的 token，其他失败不交', () async {
     final ws = WebSocketService();
     final rejected = <String>[];
     ws.onUnauthorized = rejected.add;
@@ -200,11 +200,14 @@ void main() {
       expect(rejected, isEmpty, reason: '$error');
     }
 
-    ws.channelFactory = (_) =>
-        FakeWebSocketChannel(readyError: const WebSocketException('x', 401));
-    await ws.connect();
-    expect(rejected, [Hive.box(AppConfig.userBox).get('token')]);
-    expect(ws.isConnected, isFalse);
+    for (final status in [401, 403]) {
+      rejected.clear();
+      ws.channelFactory = (_) =>
+          FakeWebSocketChannel(readyError: WebSocketException('x', status));
+      await ws.connect();
+      expect(rejected, [Hive.box(AppConfig.userBox).get('token')]);
+      expect(ws.isConnected, isFalse);
+    }
   });
 
   test('T2: ready 持续失败时无限重连、退避封顶 60s、超过 12 次不停止', () {

@@ -59,6 +59,30 @@ enum _RefreshResult {
 class ApiService {
   static const int _codeDeviceNotAuthorized = 2204;
 
+  /// 要先修改密码（管理员生成了临时密码）。HTTP 状态码是 403。
+  static const int _codeMustChangePassword = 2711;
+
+  /// 登录用的临时密码已过期。
+  static const int codeTempPasswordExpired = 2712;
+
+  /// 账号已被封禁。
+  static const int codeAccountBanned = 2713;
+
+  /// 当前登录态收到 2711 时调用，由 AuthService 设置，用来打开修改密码页。
+  static void Function()? onMustChangePassword;
+
+  /// 当前登录态收到 2713 时调用，由 AuthService 设置，用来退出登录。
+  static void Function()? onAccountBanned;
+
+  static Object? _codeOf(Object? data) => data is Map ? data['code'] : null;
+
+  /// 续期被拒是不是因为账号被封禁，是就退出登录并返回 true。续期途中换过登录态的不算。
+  static bool handleAccountBanned(Object? body, String usedRefreshToken) {
+    if (_codeOf(body) != codeAccountBanned) return false;
+    if (usedRefreshToken == AuthSession.refreshToken) onAccountBanned?.call();
+    return true;
+  }
+
   /// 本机以为 token 是正式的、服务器却说待授权时调用，由 AuthService 设置，用来回登录闸门。
   static void Function()? onDeviceNotAuthorized;
 
@@ -145,6 +169,15 @@ class ApiService {
         if (response.data is Map) {
           final data = response.data as Map;
           final code = data['code'];
+          if (code == _codeMustChangePassword || code == codeAccountBanned) {
+            _handleAccountBlocked(response.requestOptions, code).then(
+              (retryResp) => retryResp != null
+                  ? handler.resolve(retryResp)
+                  : handler.next(response),
+              onError: (Object _) => handler.next(response),
+            );
+            return;
+          }
           if (code == _codeDeviceNotAuthorized) {
             _handleDeviceNotAuthorized(response.requestOptions).then(
               (retryResp) => retryResp != null
@@ -181,6 +214,17 @@ class ApiService {
         _logger.e(
             '❌ 错误: ${error.response?.statusCode} ${loggableUri(error.requestOptions.uri)}');
         _logger.e('   信息: ${redactTokens(error.response?.data)}');
+
+        final code = _codeOf(error.response?.data);
+        if (code == _codeMustChangePassword || code == codeAccountBanned) {
+          _handleAccountBlocked(error.requestOptions, code).then(
+            (retryResp) => retryResp != null
+                ? handler.resolve(retryResp)
+                : handler.next(error),
+            onError: (Object _) => handler.next(error),
+          );
+          return;
+        }
 
         final statusCode = error.response?.statusCode;
         final shouldHandleByRefresh = statusCode == 401 ||
@@ -332,6 +376,30 @@ class ApiService {
     return null;
   }
 
+  /// 要先改密码（2711）或账号被封禁（2713）。请求发出后 token 已换过（刚改完密码、
+  /// 重新登录过）时说的是旧登录态：用新 token 重试一次，不处理。
+  Future<Response<dynamic>?> _handleAccountBlocked(
+      RequestOptions requestOptions, Object? code) async {
+    // 登录请求自己被拒由登录页提示，和本机现有的登录态无关
+    if (const {'/auth/login', '/auth/verify-sms'}
+        .contains(requestOptions.path)) {
+      return null;
+    }
+    if (requestOptions.extra['authRetry'] != true) {
+      final rotated = await _retryWithRotatedToken(requestOptions);
+      if (rotated != null) return rotated;
+    }
+    if (AuthSession.token.isEmpty ||
+        requestOptions.headers['Authorization'] !=
+            'Bearer ${AuthSession.token}') {
+      return null;
+    }
+    _logger.w('账号受限: code=$code');
+    (code == codeAccountBanned ? onAccountBanned : onMustChangePassword)
+        ?.call();
+    return null;
+  }
+
   Future<Response<dynamic>> _requestWithToken(
       RequestOptions requestOptions, String token) {
     final headers = Map<String, dynamic>.from(requestOptions.headers);
@@ -376,9 +444,9 @@ class ApiService {
   }
 
   Future<_RefreshResult> _doRefreshAccessToken() async {
+    final box = Hive.box(AppConfig.userBox);
+    final refreshToken = box.get('refresh_token');
     try {
-      final box = Hive.box(AppConfig.userBox);
-      final refreshToken = box.get('refresh_token');
       if (refreshToken == null || refreshToken.toString().isEmpty) {
         // 再试多少次都不会成功，只能重新登录
         _logger.w('refresh_token 不存在，无法续期');
@@ -398,6 +466,10 @@ class ApiService {
 
       if (resp.data is! Map || resp.data['code'] != 200) {
         _logger.w('续期失败: ${redactTokens(resp.data)}');
+        // 退出登录已经在那边做了，不能再按 token 失效处理：那样会清掉聊天记录
+        if (handleAccountBanned(resp.data, refreshToken.toString())) {
+          return _RefreshResult.unavailable;
+        }
         if (resp.data is Map && resp.data['code'] == _codeDeviceRemoved) {
           _removedRefreshToken = refreshToken.toString();
           return _RefreshResult.rejected;
@@ -428,6 +500,9 @@ class ApiService {
       return _RefreshResult.renewed;
     } on DioException catch (e) {
       _logger.w('access token 续期异常: ${e.type.name} ${e.response?.statusCode}');
+      if (handleAccountBanned(e.response?.data, refreshToken.toString())) {
+        return _RefreshResult.unavailable;
+      }
       return e.response?.statusCode == 401
           ? _RefreshResult.rejected
           : _RefreshResult.unavailable;
