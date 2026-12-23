@@ -34,9 +34,9 @@ import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_shell.dart';
+import '../../route_stack.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
-import '../../widgets/sonar/skin_avatar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -237,6 +237,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     // persist 默认为 true，到期不会自动消失（见 conversations_tab.dart 同处注释）。
     await showDialog<void>(
       context: context,
+      routeSettings: const IndependentRoute(),
       barrierDismissible: true,
       builder: (dialogContext) => AlertDialog(
         title: Text(text.t('patch_ready_title')),
@@ -800,7 +801,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               currentIndex: _currentTab.index,
               onTap: (index) => _selectTab(DesktopTab.values[index]),
               items: [
-                // 图标参照 Telegram：圆形人像 / 电话 / 双气泡；「设置」用自己的头像
+                // 图标参照 Telegram：圆形人像 / 电话 / 双气泡 / 齿轮
                 SonarNavItem(
                     icon: Icons.account_circle,
                     label: text.t('tab_contacts'),
@@ -810,20 +811,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     icon: Icons.forum,
                     label: text.t('tab_chats'),
                     badge: _chatUnread),
-                SonarNavItem(
-                  icon: Icons.settings,
-                  label: meTabLabel,
-                  // 与个人页同一 seed（用户名），颜色一致
-                  avatar: profileAsync.valueOrNull == null
-                      ? null
-                      : SkinAvatar(
-                          seed: profileAsync.value!.username,
-                          label: meMonogram,
-                          size: 26,
-                          fontSize: 12,
-                          avatarUrl: meAvatarUrl,
-                        ),
-                ),
+                SonarNavItem(icon: Icons.settings, label: meTabLabel),
               ],
             )
           : SafeArea(

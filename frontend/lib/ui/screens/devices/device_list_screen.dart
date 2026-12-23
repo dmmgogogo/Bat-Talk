@@ -7,6 +7,7 @@ import '../../../services/device_service.dart';
 import '../../../services/pairing/pairing_codec.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_chat_metrics.dart';
 import '../../widgets/settings/settings_dialogs.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
@@ -204,7 +205,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
             icon: Icons.refresh_rounded,
             onPressed: _load,
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: TgChat.settingsGap),
         ] else if (devices == null)
           const SettingsCard(
             padding: EdgeInsets.all(28),
@@ -279,10 +280,9 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
   final bool showRemove;
   final VoidCallback? onRemove;
 
-  static const double _iconSize = 40;
 
   @override
-  double get separatorIndent => 16 + _iconSize + 14;
+  double get separatorIndent => TgChat.settingsDivider;
 
   static (IconData, Color) _look(String type) => switch (type) {
         'ios' => (Icons.phone_iphone_rounded, SettingsIconColors.blue),
@@ -297,7 +297,10 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
     final cs = Theme.of(context).colorScheme;
     final (icon, color) = _look(device.type);
     final muted =
-        TextStyle(fontSize: 13, height: 1.35, color: cs.onSurfaceVariant);
+        TextStyle(
+        fontSize: DesktopLayout.enabled ? 13 : TgChat.settingsSubtitle,
+        height: 1.4,
+        color: cs.onSurfaceVariant);
     final lastSeen = device.lastSeenAt;
     final (name, system) = title;
     final status = Text(
@@ -308,14 +311,12 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
-          Container(
-            width: _iconSize,
-            height: _iconSize,
-            decoration: BoxDecoration(
-                color: color, borderRadius: BorderRadius.circular(10)),
-            child: Icon(icon, size: 24, color: Colors.white),
+          Align(
+            alignment: Alignment.topCenter,
+            heightFactor: 1,
+            child: SettingsIcon(icon, color: color),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: TgChat.settingsIconGap),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -324,9 +325,9 @@ class _DeviceRow extends StatelessWidget implements SettingsSeparated {
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: DesktopLayout.enabled ? 15 : 16,
+                        fontSize: TgChat.settingsTitle,
                         height: 1.3,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                         color: cs.onSurface)),
                 Wrap(spacing: 8, children: [
                   // 名字就是系统名时不重复写

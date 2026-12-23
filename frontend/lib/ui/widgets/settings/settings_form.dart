@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_metrics.dart';
 import 'settings_list.dart';
 
 /// 表单、说明页用的组件，和 settings_list.dart 的卡片、行配套：
@@ -57,7 +58,7 @@ class SettingsFieldRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final next = nextFocus;
-    final size = DesktopLayout.enabled ? 15.0 : 16.0;
+    final size = TgChat.settingsTitle;
     final field = TextField(
       controller: controller,
       focusNode: focusNode,
@@ -332,7 +333,7 @@ class SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: SettingsColors.card(context),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(Tg.cardRadius),
         clipBehavior: Clip.antiAlias,
         child: Padding(padding: padding, child: child),
       );

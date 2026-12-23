@@ -31,6 +31,7 @@ import '../main.dart' show navigatorKey;
 import '../platform/desktop_caps.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
+import '../ui/route_stack.dart';
 import '../ui/screens/auth/identity_mismatch_screen.dart';
 import '../ui/screens/auth/key_gate_screen.dart';
 import '../ui/screens/auth/set_password_screen.dart';
@@ -255,7 +256,9 @@ class AuthService {
       // 通话中不盖住通话页；首页的提示条仍会显示
       if (CallService().state != CallState.idle) return;
       navigatorKey.currentState?.push(
-        MaterialPageRoute(builder: (_) => const IdentityMismatchScreen()),
+        MaterialPageRoute(
+            settings: const IndependentRoute(),
+            builder: (_) => const IdentityMismatchScreen()),
       );
     } catch (e) {
       _logger.w('核对身份公钥中止: $e');

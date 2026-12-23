@@ -17,6 +17,8 @@ import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/theme/tg_metrics.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
@@ -120,8 +122,8 @@ void main() {
   });
 
   Future<ProviderContainer> show(WidgetTester tester,
-      {ThemeData? theme, double width = 390}) async {
-    tester.view.physicalSize = Size(width, 900);
+      {ThemeData? theme, double width = 390, double height = 900}) async {
+    tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -171,7 +173,6 @@ void main() {
     testWidgets('混排：按时间倒序，没有消息的群按建群时间；置顶在上：$name', (tester) async {
       final container = await show(tester, theme: theme);
       expect(shown(tester), [_fresh, _bob, _hike, _alice]);
-      expect(find.byIcon(Icons.group), findsNWidgets(2), reason: '群名前有群图标');
 
       // 群里来了新消息，不用重新拉列表就排到上面
       container
@@ -193,7 +194,7 @@ void main() {
 
   testWidgets('筛选：未读带数量、群聊；读过之后从未读里消失', (tester) async {
     final container = await show(tester);
-    await tester.tap(find.text('未读  2'));
+    await tester.tap(find.text('未读 2'));
     await tester.pumpAndSettle();
     expect(shown(tester), [_hike, _alice]);
     container.read(groupListProvider.notifier).clearUnreadCount(7);
@@ -221,14 +222,18 @@ void main() {
     expect(local.get('dev_u1_archived_conversations'), [8]);
 
     // 入口的未读合计包括群；免打扰的群不计，与底栏角标一致
-    int entry() => tester.widgetList<UnreadBadge>(find.byType(UnreadBadge)).first.count;
+    int entry() => tester
+        .widget<UnreadBadge>(find.descendant(
+            of: find.widgetWithText(ChatRowFrame, '已归档的聊天'),
+            matching: find.byType(UnreadBadge)))
+        .count;
     expect(entry(), 5);
     await tester.runAsync(
         () => container.read(groupMuteProvider.notifier).toggle(7));
     await tester.pumpAndSettle();
     expect(entry(), 0);
 
-    await tester.tap(find.text('已归档'));
+    await tester.tap(find.text('已归档的聊天'));
     await tester.pumpAndSettle();
     expect(shown(tester), [_bob, _hike]);
     await tapReal(tester, find.byIcon(Icons.unarchive_outlined).last);
@@ -304,6 +309,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(rebuilt, [_alice, _alice]);
     expect(orders, 1);
+
+    // 界面上也只重建这一行
+    final built = <Object>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      final widget = element.widget;
+      if (widget is ConversationsTab) built.add('整页');
+      if (widget is ChatListRow) built.add(widget.target);
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    container.read(conversationsProvider.notifier).onNewMessage(
+        fromUserId: 7, lastMessage: '出来吃饭', timestamp: _sec(62));
+    await tester.pumpAndSettle();
+    debugOnRebuildDirtyWidget = null;
+    expect(find.text('出来吃饭'), findsOneWidget);
+    expect(built, [_alice]);
+    await close(tester);
+  });
+
+  testWidgets('换筛选后位置没动，顶栏也按新的置顶区重新算底色', (tester) async {
+    await tester.runAsync(() => local.putAll({
+          'pinned_groups_1': [7],
+          'dev_u1_pinned_conversations': [7],
+        }));
+    await show(tester, height: 250);
+    Color header() => ((tester
+                .widget<Container>(find
+                    .ancestor(
+                        of: find.byType(TgSegments),
+                        matching: find.byWidgetPredicate((w) =>
+                            w is Container && w.foregroundDecoration != null))
+                    .first)
+                .decoration! as BoxDecoration)
+            .color!)
+        .withValues(alpha: 1);
+    final context = tester.element(find.byType(ConversationsTab));
+    final grey = TgColors.of(context).pinned;
+    final position = tester
+        .state<ScrollableState>(find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable)).first)
+        .position;
+    position.jumpTo(180);
+    await tester.pumpAndSettle();
+    expect(header(), grey, reason: '两个置顶的，还没滚过去');
+    await tester.tap(find.text('群聊'));
+    await tester.pumpAndSettle();
+    expect(position.pixels, 180);
+    expect(header(), isNot(grey), reason: '群聊里只有一个置顶的，已经滚过去了');
     await close(tester);
   });
 

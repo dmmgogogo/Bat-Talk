@@ -17,6 +17,7 @@ import '../../../services/friend_service.dart';
 import '../../../services/ringtone_service.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../route_stack.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import 'call_security_view.dart';
 import 'call_video_view.dart';
@@ -210,6 +211,7 @@ class IncomingCallManager {
     final video = _callService.videoState.value.intent == CallMedia.video;
     final route = ring.dialog = DialogRoute<void>(
       context: context,
+      settings: const IndependentRoute(),
       barrierDismissible: false,
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
       builder: (_) => _IncomingCallDialog(

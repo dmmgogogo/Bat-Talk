@@ -345,7 +345,7 @@ void main() {
     Set<Color?> around(String text) => {
           for (final c in tester.widgetList<Container>(find.ancestor(
               of: find.text(text), matching: find.byType(Container))))
-            if (c.decoration case BoxDecoration(:final color)) color
+            if (c.decoration case ShapeDecoration(:final color)) color
         };
     expect(around('mine.zip'), contains(meta.sentBgColor));
     expect(around('plan.pdf'), contains(meta.receivedBgColor));
@@ -751,7 +751,8 @@ void main() {
       'metadata': {'group_id': _gid, 'message_id': 2, 'from_username': 'bob'},
     }));
     await settle(tester);
-    expect(row('bob: 新消息'), findsOneWidget);
+    expect(row('bob'), findsOneWidget);
+    expect(row('新消息'), findsOneWidget);
     expect((groups.readReports, groups.keyRequests.length), (0, keyRequests));
 
     // 自己被移出：不再拉这个群

@@ -6,6 +6,7 @@ import '../../../platform/desktop_caps.dart';
 import '../../../services/call_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../route_stack.dart';
 import '../../i18n/app_text.dart';
 import 'call_camera.dart';
 import 'call_screen.dart';
@@ -104,6 +105,7 @@ bool _refused(BuildContext context, AppText text) {
 Future<void> pushCallScreen(NavigatorState navigator, CallTarget call,
     {VoidCallback? onReady}) {
   final route = MaterialPageRoute<void>(
+    settings: const IndependentRoute(),
     builder: (_) => CallScreen(
       contactId: call.contactId,
       contactName: call.contactName,

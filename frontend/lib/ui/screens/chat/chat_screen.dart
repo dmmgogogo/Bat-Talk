@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io' show File, FileSystemException;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,11 +47,16 @@ import '../../desktop/chat_drop_region.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../route_stack.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_chat_metrics.dart';
 import 'image_viewer_screen.dart';
+import 'contact_info_screen.dart';
+import 'widgets/chat_bubble.dart';
 import 'widgets/chat_composer.dart';
 import 'widgets/composer_sending.dart';
 import 'widgets/chat_date_separator.dart';
+import 'widgets/chat_header.dart';
 import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
@@ -58,6 +64,7 @@ import 'widgets/voice_message_bubble.dart';
 import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
+import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/sonar/encryption_hairline.dart';
 import '../../../providers/contact_avatar_seed.dart';
@@ -93,6 +100,7 @@ void openChatImage(BuildContext context,
     return;
   }
   Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
+    settings: OwnedRoute.of(context),
     transitionDuration: const Duration(milliseconds: 150),
     reverseTransitionDuration: const Duration(milliseconds: 150),
     pageBuilder: (context, _, __) => CallbackShortcuts(
@@ -521,6 +529,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   void _openContactSecurity() {
     Navigator.of(context).push(MaterialPageRoute(
+      settings: OwnedRoute.of(context),
       builder: (_) => ContactSecurityScreen(
         contactId: widget.contactId,
         contactName: widget.contactName,
@@ -533,6 +542,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final text = _text;
     final view = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(text.t('msg_unconfirmed_key')),
         content: Text(text
@@ -1008,7 +1018,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 手机的通话页盖在本页上面：popUntil 会把它关掉，通话却还在进行，用户就没有界面可以
     // 挂断了。等通话页自己关了再换。
     // 桌面的弹窗在根导航上，popUntil 关不到：等它关了再换，否则确认了也没有效果
-    if ((!DesktopLayout.enabled && _reads.covered) ||
+    // 来电框、从通知打开的另一个聊天页也一样
+    if ((!DesktopLayout.enabled &&
+            (_reads.covered || hasIndependentAbove(context))) ||
         (DesktopLayout.enabled &&
             !(ModalRoute.of(navigator.context)?.isCurrent ?? true))) {
       Timer(const Duration(milliseconds: 300), _openNewConversation);
@@ -1027,11 +1039,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       // 桌面直接换，不要转场
       DesktopLayout.enabled
           ? PageRouteBuilder(
+              settings: const IndependentRoute(),
               pageBuilder: (_, __, ___) => page,
               transitionDuration: Duration.zero,
               reverseTransitionDuration: Duration.zero,
             )
-          : MaterialPageRoute(builder: (_) => page),
+          : MaterialPageRoute(
+              settings: const IndependentRoute(), builder: (_) => page),
     );
   }
 
@@ -1151,7 +1165,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  /// 联系人菜单：手机点头像，桌面点顶栏右侧的「…」。
+  /// 资料页：通话、安全码、屏蔽、举报。手机点名字或头像，桌面从「…」菜单进。
+  void _openContactInfo() {
+    _dismissInputUi();
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      settings: OwnedRoute.of(context),
+      builder: (_) => ContactInfoScreen(
+        contactId: widget.contactId,
+        contactName: widget.contactName,
+        contactAvatar: widget.contactAvatar,
+        onCall: (video) {
+          if (mounted) _startCall(video: video);
+        },
+        onSecurity: _openContactSecurity,
+        onToggleBlock: _toggleBlock,
+        onReport: _reportContact,
+      ),
+    ));
+  }
+
+  void _toggleBlock(bool blocked) {
+    if (!mounted) return;
+    blocked ? _handleUnblockUser(_text) : _handleBlockUser(_text);
+  }
+
+  void _reportContact() {
+    if (!mounted) return;
+    _showReportDialog(
+      context: context,
+      reportedUserId: widget.contactId,
+      text: _text,
+      theme: Theme.of(context),
+    );
+  }
+
+  /// 桌面顶栏右侧「…」的菜单。
   void _showContactMenu({Offset? anchor}) {
     _dismissInputUi();
     final text = _text;
@@ -1164,6 +1212,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       builder: (sheet) => ListView(
         shrinkWrap: true,
         children: [
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: Text(text.t('contact_info')),
+            onTap: () {
+              Navigator.pop(sheet);
+              _openContactInfo();
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.shield_outlined),
             title: Text(text.t('safety_title')),
@@ -1182,11 +1238,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 Text(text.t(isBlocked ? 'friends_unblock' : 'block_user')),
             onTap: () {
               Navigator.pop(sheet);
-              if (isBlocked) {
-                _handleUnblockUser(text);
-              } else {
-                _handleBlockUser(text);
-              }
+              _toggleBlock(isBlocked);
             },
           ),
           ListTile(
@@ -1195,12 +1247,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 style: const TextStyle(color: Colors.red)),
             onTap: () {
               Navigator.pop(sheet);
-              _showReportDialog(
-                context: context,
-                reportedUserId: widget.contactId,
-                text: text,
-                theme: Theme.of(context),
-              );
+              _reportContact();
             },
           ),
         ],
@@ -1367,6 +1414,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Future<void> _handleBlockUser(AppText text) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (context) => AlertDialog(
         title: Text(text.t('block_user')),
         content: Text(
@@ -1395,7 +1443,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(text.t('user_blocked'))),
           );
-          Navigator.pop(context); // 返回上一页
+          closeChatPage(context);
         }
       } catch (e) {
         if (mounted) {
@@ -1571,6 +1619,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     var alsoForOther = false;
     showDialog(
       context: ctx,
+      routeSettings: OwnedRoute.of(ctx),
       builder: (dialogCtx) => StatefulBuilder(
         builder: (dialogCtx, setDialogState) => AlertDialog(
           title: Text(text.t('msg_delete')),
@@ -1702,6 +1751,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     final result = await showDialog<bool>(
       context: context,
+      routeSettings: OwnedRoute.of(context),
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(text.t('report_user')),
@@ -1799,7 +1849,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // 不铺整条底栏：按钮和输入框各自浮在聊天背景上（参照 Telegram）。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8) + _sideInset,
+      padding: ChatComposerStyle.padding + _sideInset,
       child: SafeArea(
         top: false,
         // 表情面板打开时，底部安全区由面板自己留
@@ -1821,9 +1871,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 // 附件（最左侧）
                 ComposerCircleButton(
                   icon: Icons.attach_file_rounded,
+                  angle: math.pi / 4,
                   onPressed: _showMoreMenu,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: TgChat.inputGap),
                 Expanded(
                   child: ChatComposerStyle.inputPill(
                     theme: theme,
@@ -1837,7 +1888,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onFiles: sendLocalFiles,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: TgChat.inputGap),
                 // 语音（最右侧），有文字时换成发送
                 _buildSendOrVoiceButton(),
               ],
@@ -1874,8 +1925,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   EdgeInsets get _sideInset => EdgeInsets.symmetric(
       horizontal: ChatComposerStyle.sideInset(context));
 
-  /// 悬浮顶栏一行的高度（不含状态栏）：44 的玻璃控件 + 上下留白。
-  static const double _headerRowHeight = 52;
+  /// 悬浮顶栏一行的高度（不含状态栏）。
+  static double get _headerRowHeight =>
+      DesktopLayout.enabled ? 52 : ChatHeader.height;
 
   /// 顶部悬浮层（顶栏 + 置顶条 + 加密提示条）的总高度，消息列表据此留出顶部空白。
   /// 顶部浮层渲染后的实际高度（随置顶条、皮肤、系统字号变化），由 [_measureTopOverlay] 回填。
@@ -1922,13 +1974,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ),
           if (_pinnedMessage != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 0),
+              padding: const EdgeInsets.fromLTRB(
+                  TgChat.barSide, TgChat.barGap, TgChat.barSide, 0),
               child: _buildPinnedBar(theme),
             ),
           // 加密状态行做成 Telegram 置顶条那样的玻璃胶囊（两套皮肤都显示）。
           if (_showSecurityBar)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+              padding: const EdgeInsets.fromLTRB(
+                  TgChat.barSide, TgChat.barGap, TgChat.barSide, 0),
               child: _buildSecurityBar(theme, text),
             ),
         ],
@@ -1938,7 +1992,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// 加密状态和验证状态，点击进安全码页。公钥有未确认的变更时换成阻断横幅。
   Widget _buildSecurityBar(ThemeData theme, AppText text) {
-    final colors = theme.colorScheme;
+    final colors = theme.colorScheme, glass = TgChatColors.forTheme(theme);
     final state = ref.watch(contactKeyStateProvider(widget.contactId));
     if (state.blocked) {
       final desktop = DesktopLayout.enabled;
@@ -1992,13 +2046,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           text: text
               .t('sonar_chat_e2ee')
               .replaceAll('{name}', widget.contactName),
+          color: glass.glassAccent,
           divider: false,
           padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
           trailing: Text(
             contactKeyStatusText(state.status, text),
             style: TextStyle(
               fontSize: 11.5,
-              color: verified ? colors.primary : colors.onSurfaceVariant,
+              color: verified ? glass.glassAccent : glass.glassSecondary,
             ),
           ),
         ),
@@ -2026,7 +2081,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Widget _buildAppBar(ThemeData theme, AppText text) {
     // 参照 Telegram：名字 + 在线状态放在居中的玻璃胶囊里，头像放右侧；
-    // 安全码、通话、拉黑、举报都在联系人菜单里（_showContactMenu）。
+    // 点它们进资料页，安全码、通话、拉黑、举报都在里面（_openContactInfo）。
     // 只订阅当前联系人的在线状态：好友列表会随任何一个好友的上下线事件更新，
     // 整个 watch 的话每条事件都会让整个聊天页（含消息列表）重建
     final (isOnline, lastSeenAt) = ref.watch(
@@ -2041,13 +2096,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final avatar = SkinAvatar(
       seed: contactAvatarSeedOf(context, widget.contactId),
       label: widget.contactName[0].toUpperCase(),
-      size: ChatComposerStyle.buttonSize,
+      size: DesktopLayout.enabled
+          ? ChatComposerStyle.headerSize
+          : TgChat.headerAvatar,
       fontSize: 17,
       avatarUrl: widget.contactAvatar,
     );
     final backButton = ComposerCircleButton(
       icon: Icons.arrow_back_ios_new_rounded,
       iconColor: theme.colorScheme.onSurface,
+      size: ChatComposerStyle.headerSize,
       tooltip: MaterialLocalizations.of(context).backButtonTooltip,
       onPressed: () => Navigator.pop(context),
     );
@@ -2081,6 +2139,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             builder: (button) => ComposerCircleButton(
               icon: Icons.more_horiz_rounded,
               iconColor: colors.onSurface,
+              size: ChatComposerStyle.headerSize,
               tooltip: MaterialLocalizations.of(context).showMenuTooltip,
               onPressed: () {
                 final box = button.findRenderObject()! as RenderBox;
@@ -2093,68 +2152,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ],
       );
     }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      child: Row(
-        children: [
-          backButton,
-          const SizedBox(width: 10),
-          Expanded(
-            child: Center(
-              child: GlassSurface(
-                radius: ChatComposerStyle.buttonSize / 2,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: 150,
-                    minHeight: ChatComposerStyle.buttonSize,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 22),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          widget.contactName,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: theme.colorScheme.onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          presence,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: online
-                                ? theme.colorScheme.primary
-                                : theme.colorScheme.onSurfaceVariant,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: _showContactMenu,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                boxShadow: ChatComposerStyle.shadow(theme),
-              ),
-              child: avatar,
-            ),
-          ),
-        ],
-      ),
+    return ChatHeader(
+      target: DetailTarget.chat(widget.contactId),
+      title: widget.contactName,
+      subtitle: presence,
+      subtitleColor:
+          online ? TgChatColors.forTheme(theme).glassAccent : null,
+      avatar: avatar,
+      onInfo: _openContactInfo,
     );
   }
 
@@ -2247,7 +2252,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 reverse: true,
                 // 顶部留出悬浮顶栏的高度，最早的消息滚到底时不会被顶栏挡住。
                 padding:
-                    EdgeInsets.fromLTRB(16, topOverlayHeight + 8, 16, 16) +
+                    EdgeInsets.only(top: topOverlayHeight + 8) +
                         _sideInset,
                 itemCount: messages.length,
                 itemBuilder: (context, index) {
@@ -2261,13 +2266,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
                   // reverse 列表：index + 1 是更早的一条；跨天时在这条上方插日期条
                   final sentDate = JsonUtils.dateFromSeconds(message.sentAt);
-                  final olderDate = index + 1 < messages.length
-                      ? JsonUtils.dateFromSeconds(messages[index + 1].sentAt)
-                      : null;
+                  final older =
+                      index + 1 < messages.length ? messages[index + 1] : null;
+                  final newer = index > 0 ? messages[index - 1] : null;
+                  final olderDate = older == null
+                      ? null
+                      : JsonUtils.dateFromSeconds(older.sentAt);
                   final bubble = _MessageBubble(
                     key: ValueKey('${message.messageKey}_${message.id}'),
                     message: message,
                     isMine: isMine,
+                    run: (
+                      first: !_isSameRun(message, older),
+                      last: !_isSameRun(message, newer),
+                    ),
                     formatTime: _formatTime,
                     onDownloadFile: _downloadAndOpenFile,
                     isDownloading: _isDownloading,
@@ -2308,13 +2320,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 },
               );
             },
-            loading: () => const Center(child: CircularProgressIndicator()),
+            loading: () => Center(
+                child: CircularProgressIndicator(
+                    color: theme.colorScheme.onSurface)),
             error: (error, stack) => Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.error_outline,
-                      size: 64, color: theme.colorScheme.error),
+                      size: 64, color: theme.colorScheme.onSurface),
                   const SizedBox(height: 16),
                   Text('${text.t('load_failed')}: ${errorText(error)}'),
                   const SizedBox(height: 16),
@@ -2333,6 +2347,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  /// 同一个人同一天连着发的归为一串，挨得更近，只有最后一条带尾巴（参照 Telegram）。
+  static bool _isSameRun(Message a, Message? b) =>
+      b != null &&
+      a.senderUserId == b.senderUserId &&
+      DateUtils.isSameDay(JsonUtils.dateFromSeconds(a.sentAt),
+          JsonUtils.dateFromSeconds(b.sentAt));
+
   /// 会话页主体：消息区铺满（可滚到悬浮顶栏下面），顶栏浮在上层，下面接输入栏和表情面板。
   Widget _buildChatBody(ThemeData theme, AppText text, Widget content) {
     _measureTopOverlay();
@@ -2344,7 +2365,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       child: ChatDropRegion(
         recipient: widget.contactName,
         onFiles: sendLocalFiles,
-        child: AppSkin.background(
+        child: ChatWallpaper(
           child: Column(
             children: [
               Expanded(
@@ -2431,6 +2452,7 @@ class _AttachmentOption extends StatelessWidget {
 class _MessageBubble extends StatefulWidget {
   final Message message;
   final bool isMine;
+  final BubbleRun run;
   final String Function(int) formatTime;
   final Future<void> Function(AttachmentPayload payload) onDownloadFile;
   final bool isDownloading;
@@ -2448,6 +2470,7 @@ class _MessageBubble extends StatefulWidget {
     super.key,
     required this.message,
     required this.isMine,
+    required this.run,
     required this.formatTime,
     required this.onDownloadFile,
     this.isDownloading = false,
@@ -2503,12 +2526,9 @@ class _MessageBubbleState extends State<_MessageBubble>
       AttachmentPayload.parse(widget.message.decryptedContent);
 
   /// 气泡下方的标注。
-  Widget _buildNote(String key, Color color) => Padding(
-        padding: const EdgeInsets.fromLTRB(6, 3, 6, 0),
-        child: Text(
-          widget.text.t(key),
-          style: TextStyle(fontSize: 11, color: color),
-        ),
+  Widget _buildNote(String key, {bool warning = false}) => Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: ChatServicePill.note(widget.text.t(key), warning: warning),
       );
 
   bool get _isUnencryptedAttachment =>
@@ -2526,103 +2546,8 @@ class _MessageBubbleState extends State<_MessageBubble>
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  BorderRadius _bubbleBorderRadius([ChatBubbleMeta? meta]) {
-    final r = meta?.bubbleRadius ?? 18.0;
-    final t = meta?.tailRadius ?? 6.0;
-    return BorderRadius.only(
-      topLeft: Radius.circular(r),
-      topRight: Radius.circular(r),
-      bottomLeft: Radius.circular(widget.isMine ? r : t),
-      bottomRight: Radius.circular(widget.isMine ? t : r),
-    );
-  }
-
-  _BubbleTheme _bubbleTheme(ThemeData theme) {
-    final meta = theme.extension<ChatBubbleMeta>();
-    if (meta != null) {
-      if (widget.isMine) {
-        return _BubbleTheme(
-          decoration: BoxDecoration(
-            color: meta.sentBgColor,
-            border: meta.sentBorderColor != null
-                ? Border.all(
-                    color: meta.sentBorderColor!,
-                    width: 0.8,
-                  )
-                : null,
-            borderRadius: _bubbleBorderRadius(meta),
-            boxShadow: meta.sentShadow,
-          ),
-          textColor: meta.sentTextColor,
-          secondaryTextColor: meta.sentMetaColor,
-          metaColor: meta.sentMetaColor,
-          // 已读勾与时间同色，靠单勾/双勾区分（参照 Telegram）
-          statusActiveColor: meta.sentMetaColor,
-          iconTint: meta.sentTextColor,
-        );
-      }
-      return _BubbleTheme(
-        decoration: BoxDecoration(
-          color: meta.receivedBgColor,
-          border: meta.receivedBorderColor != null
-              ? Border.all(
-                  color: meta.receivedBorderColor!,
-                  width: 0.8,
-                )
-              : null,
-          borderRadius: _bubbleBorderRadius(meta),
-          boxShadow: meta.receivedShadow,
-        ),
-        textColor: meta.receivedTextColor,
-        secondaryTextColor: meta.receivedMetaColor,
-        metaColor: meta.receivedMetaColor,
-        statusActiveColor: meta.receivedTextColor.withValues(alpha: 0.9),
-        iconTint: meta.receivedTextColor,
-      );
-    }
-
-    if (widget.isMine) {
-      return _BubbleTheme(
-        decoration: BoxDecoration(
-          color: const Color(0xFF9FE870),
-          border: Border.all(color: const Color(0xFF86CF5A)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.10),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-          borderRadius: _bubbleBorderRadius(),
-        ),
-        textColor: Colors.black,
-        secondaryTextColor: Colors.black.withValues(alpha: 0.62),
-        metaColor: Colors.black.withValues(alpha: 0.62),
-        statusActiveColor: Colors.black.withValues(alpha: 0.82),
-        iconTint: Colors.black,
-      );
-    }
-
-    return _BubbleTheme(
-      decoration: BoxDecoration(
-        color: const Color(0xFFF7F7F7),
-        border: Border.all(color: const Color(0xFFD9D9D9)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
-        borderRadius: _bubbleBorderRadius(),
-      ),
-      textColor: Colors.black,
-      secondaryTextColor: Colors.black.withValues(alpha: 0.62),
-      metaColor: Colors.black.withValues(alpha: 0.62),
-      statusActiveColor: Colors.black.withValues(alpha: 0.82),
-      iconTint: Colors.black,
-    );
-  }
+  Decoration _decoration(BuildContext context) =>
+      chatBubbleDecoration(context, isMine: widget.isMine, run: widget.run);
 
   @override
   Widget build(BuildContext context) {
@@ -2632,7 +2557,11 @@ class _MessageBubbleState extends State<_MessageBubble>
       child: SlideTransition(
         position: _slide,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 8),
+          padding: EdgeInsets.fromLTRB(
+              TgChat.bubbleSide,
+              0,
+              TgChat.bubbleSide,
+              widget.run.last ? TgChat.bubbleGap : TgChat.bubbleJoinedGap),
           child: Row(
             mainAxisAlignment:
                 widget.isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
@@ -2659,11 +2588,9 @@ class _MessageBubbleState extends State<_MessageBubble>
                       ),
                       if (widget.message.unconfirmedKey &&
                           widget.message.decryptedContent != null)
-                        _buildNote('msg_unconfirmed_label',
-                            Theme.of(context).colorScheme.error),
+                        _buildNote('msg_unconfirmed_label', warning: true),
                       if (_isUnencryptedAttachment)
-                        _buildNote('attachment_unencrypted',
-                            Theme.of(context).colorScheme.onSurfaceVariant),
+                        _buildNote('attachment_unencrypted'),
                     ],
                   ),
                 ),
@@ -2675,34 +2602,14 @@ class _MessageBubbleState extends State<_MessageBubble>
     );
   }
 
-  Widget _buildMeta(ThemeData theme, _BubbleTheme bubbleTheme,
-      {bool overlay = false}) {
-    final textStyle = theme.textTheme.bodySmall?.copyWith(
-      color: overlay ? Colors.white : bubbleTheme.metaColor,
-      fontSize: 10,
-      fontWeight: FontWeight.w500,
-    );
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(widget.formatTime(widget.message.sentAt), style: textStyle),
-        if (widget.isMine) ...[
-          const SizedBox(width: 4),
-          // 参照 Telegram：单勾 = 已发送，双勾 = 对方已读
-          Icon(
-            widget.message.isRead ? Icons.done_all : Icons.done,
-            size: 13,
-            color: overlay
-                ? Colors.white
-                : widget.message.isRead
-                    ? bubbleTheme.statusActiveColor
-                    : bubbleTheme.metaColor,
-          ),
-        ],
-      ],
-    );
-  }
+  Widget _buildTime(BuildContext context, {bool overlay = false}) =>
+      ChatBubbleTime(
+        time: widget.formatTime(widget.message.sentAt),
+        color: overlay
+            ? Colors.white
+            : chatBubbleColors(context, isMine: widget.isMine).meta,
+        read: widget.isMine ? widget.message.isRead : null,
+      );
 
   Widget _buildContent(BuildContext context, ThemeData theme) {
     if (widget.message.unconfirmedKey &&
@@ -2730,7 +2637,7 @@ class _MessageBubbleState extends State<_MessageBubble>
   }
 
   Widget _buildCallContent(BuildContext context, ThemeData theme) {
-    final bubbleTheme = _bubbleTheme(theme);
+    final colors = chatBubbleColors(context, isMine: widget.isMine);
     final callData = tryDecodeJsonObject(widget.message.decryptedContent);
 
     final connected = callData?['connected'] == true;
@@ -2775,38 +2682,34 @@ class _MessageBubbleState extends State<_MessageBubble>
     }
 
     final bubble = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: bubbleTheme.decoration,
-      child: Stack(
-        clipBehavior: Clip.none,
+      padding: const EdgeInsets.fromLTRB(
+          TgChat.bubblePaddingX, TgChat.bubblePaddingY, 8, TgChat.bubblePaddingY),
+      decoration: _decoration(context),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Padding(
-            padding: EdgeInsets.only(
-              right: widget.isMine ? 58 : 46,
-              bottom: 2,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 20, color: iconColor),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    '${widget.text.t(video ? 'call_video' : 'call_voice')}'
-                    ' · $statusText',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: bubbleTheme.textColor,
-                      height: 1.1,
-                    ),
-                  ),
-                ),
-              ],
+            padding: const EdgeInsets.only(bottom: 1),
+            child: Icon(icon, size: 20, color: iconColor),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              '${widget.text.t(video ? 'call_video' : 'call_voice')}'
+              ' · $statusText',
+              style: TextStyle(
+                fontSize: DesktopLayout.enabled ? 14 : 16,
+                height: 1.4,
+                color: colors.text,
+              ),
             ),
           ),
-          Positioned(
-            right: 2,
-            bottom: -1,
-            child: _buildMeta(theme, bubbleTheme),
+          const SizedBox(width: TgChat.timeGap),
+          // 大字号时给左边的文字留地方
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: _buildTime(context),
           ),
         ],
       ),
@@ -2853,7 +2756,7 @@ class _MessageBubbleState extends State<_MessageBubble>
       child: Stack(
         children: [
           StickerImage(sticker: sticker, size: _stickerSize),
-          _buildImageMetaOverlay(theme, _bubbleTheme(theme)),
+          ChatBubbleTimeOverlay(child: _buildTime(context, overlay: true)),
         ],
       ),
     );
@@ -2865,49 +2768,11 @@ class _MessageBubbleState extends State<_MessageBubble>
     final content = placeholder ??
         widget.message.decryptedContent ??
         widget.text.t('preview_encrypted_message');
-    final bubbleTheme = _bubbleTheme(theme);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: bubbleTheme.decoration,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Padding(
-            padding: EdgeInsets.only(
-              right: widget.isMine ? 56 : 44,
-              bottom: 2,
-            ),
-            child: Text(
-              content,
-              style: TextStyle(
-                color: bubbleTheme.textColor,
-                fontSize: 16,
-                height: 1.15,
-              ),
-            ),
-          ),
-          Positioned(
-            right: 2,
-            bottom: -1,
-            child: _buildMeta(theme, bubbleTheme),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildImageMetaOverlay(ThemeData theme, _BubbleTheme bubbleTheme) {
-    return Positioned(
-      right: 8,
-      bottom: 8,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: _buildMeta(theme, bubbleTheme, overlay: true),
-      ),
+    return ChatTextBubble(
+      text: content,
+      isMine: widget.isMine,
+      run: widget.run,
+      time: _buildTime(context),
     );
   }
 
@@ -2931,10 +2796,10 @@ class _MessageBubbleState extends State<_MessageBubble>
       fileKey: payload.fileKey,
       fileIv: payload.fileIv,
       fileName: payload.name,
-      decoration: _bubbleTheme(theme).decoration,
-      foregroundColor: _bubbleTheme(theme).iconTint,
-      secondaryColor: _bubbleTheme(theme).secondaryTextColor,
-      footer: _buildMeta(theme, _bubbleTheme(theme)),
+      decoration: _decoration(context),
+      foregroundColor: chatBubbleColors(context, isMine: widget.isMine).text,
+      secondaryColor: chatBubbleColors(context, isMine: widget.isMine).meta,
+      footer: _buildTime(context),
     ));
   }
 
@@ -2949,18 +2814,14 @@ class _MessageBubbleState extends State<_MessageBubble>
     return ChatComposerStyle.clickable(GestureDetector(
       onTap: () => openChatImage(context,
           payload: payload, heroTag: 'img_${widget.message.id}'),
-      child: Container(
-        constraints: DesktopLayout.enabled
-            ? const BoxConstraints(maxWidth: 320, maxHeight: 360)
-            : const BoxConstraints(maxWidth: 220, maxHeight: 300),
-        decoration: BoxDecoration(
-          borderRadius: _bubbleBorderRadius(
-              Theme.of(context).extension<ChatBubbleMeta>()),
-        ),
-        clipBehavior: Clip.antiAlias,
+      child: ChatImageBubble(
+        isMine: widget.isMine,
+        run: widget.run,
         child: Stack(
           children: [
-            Hero(
+            ConstrainedBox(
+              constraints: ChatComposerStyle.imageConstraints,
+              child: Hero(
               tag: 'img_${widget.message.id}',
               child: EncryptedImage(
                 imageUrl: payload.url,
@@ -2993,8 +2854,9 @@ class _MessageBubbleState extends State<_MessageBubble>
                   ),
                 ),
               ),
+              ),
             ),
-            _buildImageMetaOverlay(theme, _bubbleTheme(theme)),
+            ChatBubbleTimeOverlay(child: _buildTime(context, overlay: true)),
           ],
         ),
       ),
@@ -3008,7 +2870,7 @@ class _MessageBubbleState extends State<_MessageBubble>
       return _buildTextContent(context, theme); // fallback
     }
     if (!payload.isTrusted) return _buildUntrusted(context, theme);
-    final bubbleTheme = _bubbleTheme(theme);
+    final colors = chatBubbleColors(context, isMine: widget.isMine);
     final name = displayFileName(payload.name,
         fallback: widget.text.t('unknown_file'));
 
@@ -3017,9 +2879,9 @@ class _MessageBubbleState extends State<_MessageBubble>
         if (!widget.isDownloading) widget.onDownloadFile(payload);
       },
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
         constraints: const BoxConstraints(maxWidth: 260),
-        decoration: bubbleTheme.decoration,
+        decoration: _decoration(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3031,12 +2893,12 @@ class _MessageBubbleState extends State<_MessageBubble>
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: bubbleTheme.iconTint.withValues(alpha: 0.10),
+                    color: colors.text.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(
                     _getFileIcon(name),
-                    color: bubbleTheme.iconTint,
+                    color: colors.text,
                     size: 24,
                   ),
                 ),
@@ -3048,7 +2910,7 @@ class _MessageBubbleState extends State<_MessageBubble>
                       Text(
                         name,
                         style: TextStyle(
-                          color: bubbleTheme.textColor,
+                          color: colors.text,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
@@ -3058,7 +2920,7 @@ class _MessageBubbleState extends State<_MessageBubble>
                       Text(
                         _formatFileSize(payload.size),
                         style: TextStyle(
-                          color: bubbleTheme.secondaryTextColor,
+                          color: colors.meta,
                           fontSize: 12,
                         ),
                       ),
@@ -3072,20 +2934,20 @@ class _MessageBubbleState extends State<_MessageBubble>
                         height: 20,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: bubbleTheme.iconTint.withValues(alpha: 0.75),
+                          color: colors.text.withValues(alpha: 0.75),
                         ),
                       )
                     : Icon(
                         Icons.download_rounded,
-                        color: bubbleTheme.iconTint.withValues(alpha: 0.75),
+                        color: colors.text.withValues(alpha: 0.75),
                         size: 20,
                       ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 3),
             Align(
               alignment: Alignment.bottomRight,
-              child: _buildMeta(theme, bubbleTheme),
+              child: _buildTime(context),
             ),
           ],
         ),
@@ -3126,22 +2988,4 @@ class _MessageBubbleState extends State<_MessageBubble>
         return Icons.insert_drive_file;
     }
   }
-}
-
-class _BubbleTheme {
-  final BoxDecoration decoration;
-  final Color textColor;
-  final Color secondaryTextColor;
-  final Color metaColor;
-  final Color statusActiveColor;
-  final Color iconTint;
-
-  const _BubbleTheme({
-    required this.decoration,
-    required this.textColor,
-    required this.secondaryTextColor,
-    required this.metaColor,
-    required this.statusActiveColor,
-    required this.iconTint,
-  });
 }

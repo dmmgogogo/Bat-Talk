@@ -44,13 +44,20 @@ class GroupPreview {
   /// 系统通知的原文，非 null 时上面几项都不用。
   final String? notice;
 
-  /// 列表第二行的文字。
-  String format(AppLanguage language) {
+  /// 发送者，单独一行显示。系统通知没有。
+  String? senderName(AppLanguage language) => notice != null
+      ? null
+      : isMine
+          ? AppText(language).t('preview_me')
+          : sender;
+
+  /// 消息内容。
+  String body(AppLanguage language) {
     if (notice case final notice?) {
       return _oneLine(formatGroupNotice(notice, language));
     }
     final t = AppText(language).t;
-    final body = unencrypted
+    return unencrypted
         ? t('msg_unencrypted')
         : text == null
             ? t('preview_encrypted_message')
@@ -63,7 +70,6 @@ class GroupPreview {
                 AppConfig.messageTypeCall => t('preview_call'),
                 _ => text!,
               };
-    return '${isMine ? t('preview_me') : sender}: $body';
   }
 
   @override

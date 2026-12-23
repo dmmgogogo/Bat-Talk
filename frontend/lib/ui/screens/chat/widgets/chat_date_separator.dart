@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../../i18n/app_language_provider.dart';
 import '../../../i18n/app_text.dart';
+import '../../../theme/tg_chat_metrics.dart';
 
 /// 消息跨天时插在中间的日期小胶囊（今天 / 昨天 / 10月12日），单聊群聊共用。
 class ChatDateSeparator extends StatelessWidget {
@@ -35,26 +36,50 @@ class ChatDateSeparator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    // 上面那条气泡已经带了间距
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            color: cs.surface.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            label(date, language, text),
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
+      padding: const EdgeInsets.only(
+          top: TgChat.dateGap - TgChat.bubbleGap, bottom: TgChat.dateGap),
+      child: Center(child: ChatServicePill(label(date, language, text))),
     );
   }
+}
+
+/// 日期、系统提示共用的深色半透明胶囊，白字。长的提示会换行。
+class ChatServicePill extends StatelessWidget {
+  const ChatServicePill(this.text, {super.key})
+      : small = false,
+        warning = false;
+
+  /// 气泡下面的小字标注，[warning] 是红底。
+  const ChatServicePill.note(this.text, {super.key, this.warning = false})
+      : small = true;
+
+  final String text;
+  final bool small;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        constraints:
+            BoxConstraints(minHeight: small ? 0 : TgChat.dateHeight),
+        padding: EdgeInsets.symmetric(
+            horizontal: TgChat.datePadding, vertical: small ? 2 : 3),
+        decoration: BoxDecoration(
+          color: warning
+              ? TgChatColors.of(context).warningPill
+              : TgChatColors.of(context).datePill,
+          borderRadius: BorderRadius.circular(TgChat.dateHeight / 2),
+        ),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: small ? TgChat.timeSize : TgChat.dateTextSize,
+            height: 16 / TgChat.dateTextSize,
+            fontWeight: FontWeight.w500,
+            color: Colors.white,
+          ),
+        ),
+      );
 }

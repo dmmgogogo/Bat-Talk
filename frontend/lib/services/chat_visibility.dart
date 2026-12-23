@@ -55,6 +55,10 @@ class ChatVisibility {
     _changes.notify();
   }
 
+  /// [route] 是不是正开着的通话页。
+  static bool isCallRoute(Route<dynamic> route) => _callPages.any((page) =>
+      page is State && page.mounted && ModalRoute.of(page.context) == route);
+
   /// 整页的通话页打开、关闭。
   static void callPageOpened(Object page) {
     if (_callPages.add(page)) _changes.notify();

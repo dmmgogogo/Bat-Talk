@@ -57,10 +57,10 @@ void main() {
                 tester.getRect(find.byWidget(e.widget)).right
             };
         expect(rightsOf(arrows), hasLength(1));
-        // 右侧的值都贴着箭头左边
+        // 右侧的值离箭头图标 5
         final language = {'zh': '简体中文', 'en': 'English', 'ja': '日本語'}[lang]!;
         final value = tester.getRect(find.text(language)).right;
-        expect(value, moreOrLessEquals(rightsOf(arrows).single - 24));
+        expect(value, moreOrLessEquals(rightsOf(arrows).single - 29));
         expect(
             tester
                 .getRect(find.text(AppConfig.appVersion.split('+').first))
