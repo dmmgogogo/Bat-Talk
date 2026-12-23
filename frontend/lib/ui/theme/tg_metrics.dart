@@ -19,6 +19,9 @@ abstract final class Tg {
   /// 圆形按钮直径，也是文字胶囊按钮的高度。
   static const double button = 44;
 
+  /// 右上角两个圆形按钮之间的距离。
+  static const double headerButtonGap = 12;
+
   /// 按钮离状态栏底边的距离。
   static const double headerTop = 10;
 

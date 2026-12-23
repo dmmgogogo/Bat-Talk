@@ -5,6 +5,7 @@ import '../utils/exceptions.dart';
 import '../utils/debug_log_buffer.dart';
 import '../models/group_model.dart';
 import 'api_service.dart';
+import 'outgoing_image.dart';
 
 /// 重新申请群密钥失败。
 class GroupKeyRerequestException implements Exception {
@@ -115,12 +116,12 @@ class GroupService {
   /// 上传群组头像，返回服务端返回的 avatar URL
   Future<String> uploadGroupAvatar(int groupId, XFile file) async {
     try {
-      final bytes = await file.readAsBytes();
+      final image = await cleanImage(await file.readAsBytes(), maxSide: 1024);
       final formData = FormData.fromMap({
         'group_id': groupId,
         'avatar': MultipartFile.fromBytes(
-          bytes,
-          filename: file.name,
+          image.bytes,
+          filename: 'avatar${image.extension}', // 服务器只看后缀
         ),
       });
 

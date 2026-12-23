@@ -2211,7 +2211,11 @@ void main() {
       return f;
     }
 
-    final photo = make('照片.PNG', 10), notes = make('a.txt', 2048);
+    // 图片发之前要读内容，得是真的
+    final photo = File('${dir.path}/照片.PNG')
+      ..writeAsBytesSync(base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+    final notes = make('a.txt', 2048 - photo.lengthSync());
     final big = make('big.zip', AppConfig.maxFileSize + 1);
     final folder = Directory('${dir.path}/文件夹')..createSync();
     await showDesktop(tester);

@@ -346,8 +346,13 @@ class LocalContentCleaner {
   /// 系统下载中的临时文件和隐藏文件。
   static final RegExp _systemFile = RegExp(r'^(\.|CFNetworkDownload_)');
   static final RegExp _pickedDir = RegExp('^$_uuid\$');
+  /// 从聊天列表拍的照片，见 photo_capture.dart。
+  static const photoDir = 'camera_photos';
+
+  /// 正在上传的图片副本，见 outgoing_image.dart。
+  static const imageDir = 'outgoing_images';
   static const _contentDirs = {
-    'encrypted_images', 'attachments', 'share_plus', 'file_picker', //
+    photoDir, imageDir, 'encrypted_images', 'attachments', 'share_plus', 'file_picker', //
   };
 
   @visibleForTesting

@@ -50,6 +50,7 @@ import '../chat/chat_screen.dart' show openChatImage, revealAttachment;
 import '../../../services/audio_service.dart';
 import '../../../services/attachment_service.dart';
 import '../../../services/message_id_ledger.dart';
+import '../../../services/attachment_sender.dart';
 import '../chat/widgets/encrypted_image.dart';
 import '../chat/widgets/chat_bubble.dart';
 import '../chat/widgets/chat_composer.dart';
@@ -63,6 +64,7 @@ import '../chat/widgets/voice_recorder_button.dart';
 import '../chat/widgets/voice_message_bubble.dart';
 import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/photo_sending.dart';
 import '../security/contact_security_screen.dart';
 import 'group_info_screen.dart';
 import 'invite_friends_screen.dart';
@@ -114,6 +116,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   // dispose 里不能再用 ref，先取出来
   late final GroupService _groupService;
   late final MessageService _messageService;
+  late final AttachmentSender _attachments = AttachmentSender(_messageService);
   late final SyncCoordinator _sync;
   late final GroupListNotifier _groupList;
   late final ProviderContainer _container;
@@ -750,20 +753,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
     }
     try {
-      final uploadResult = await _messageService.uploadEncryptedFile(
+      final payload = await _attachments.upload(
         imageFile,
+        messageType: AppConfig.messageTypeImage,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);
         },
       );
-      final payload = jsonEncode({
-        'url': uploadResult['url'],
-        'name': uploadResult['name'],
-        'size': uploadResult['size'],
-        'file_key': uploadResult['file_key'],
-        'file_iv': uploadResult['file_iv'],
-      });
       checkAccount();
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeImage);
@@ -832,20 +829,14 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
       });
     }
     try {
-      final uploadResult = await _messageService.uploadEncryptedFile(
+      final payload = await _attachments.upload(
         file,
+        messageType: AppConfig.messageTypeFile,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);
         },
       );
-      final payload = jsonEncode({
-        'url': uploadResult['url'],
-        'name': uploadResult['name'],
-        'size': uploadResult['size'],
-        'file_key': uploadResult['file_key'],
-        'file_iv': uploadResult['file_iv'],
-      });
       checkAccount();
       final encoded = await _encryptPayload(
           payload, AppConfig.messageTypeFile);
@@ -1469,6 +1460,8 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                     ],
                   ),
                 ),
+
+                PendingPhotos(target: DetailTarget.group(widget.groupId)),
 
                 // 输入框
                 _buildInputArea(theme, text),

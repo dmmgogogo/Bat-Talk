@@ -21,6 +21,8 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     companion object {
+        /** image_picker 拍照用的请求码（ImagePickerDelegate.REQUEST_CODE_TAKE_IMAGE_WITH_CAMERA）。 */
+        private const val IMAGE_PICKER_CAMERA_REQUEST = 2343
         private const val PUSH_CHANNEL = "secure_chat/push"
         private const val UPDATE_CHANNEL = "secure_chat/update"
         private const val RINGTONE_CHANNEL = "secure_chat/ringtone"
@@ -130,6 +132,11 @@ class MainActivity : FlutterActivity() {
                     "getInitialNotificationTap" -> {
                         result.success(pendingNotificationTap)
                         pendingNotificationTap = null
+                    }
+                    "dismissCamera" -> {
+                        // 结束 image_picker 打开的相机，它会收到「已取消」
+                        finishActivity(IMAGE_PICKER_CAMERA_REQUEST)
+                        result.success(null)
                     }
                     "setActiveConversation" -> {
                         activeContactId = toNullableInt(call.arguments)

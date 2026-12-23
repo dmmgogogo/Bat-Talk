@@ -68,9 +68,12 @@ import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/chat_wallpaper.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/photo_sending.dart';
 import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/contact_key_provider.dart';
+import '../../../providers/photo_outbox_provider.dart';
 import '../../../services/contact_key_service.dart';
+import '../../../services/attachment_sender.dart';
 import '../../../services/e2ee/e2ee_flags.dart';
 import '../../contact_key_text.dart';
 import '../security/contact_security_screen.dart';
@@ -178,6 +181,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   // 离开页面后还要用（发送中的消息），那时不能再用 ref，先取出来
   late final MessageService _messageService;
+  late final AttachmentSender _attachments = AttachmentSender(_messageService);
   late final ProviderContainer _container;
   final SignalProtocolService _signalService = SignalProtocolService();
   final WebSocketService _wsService = WebSocketService();
@@ -289,6 +293,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _connectedSubscription =
           _wsService.onConnected.listen((_) => _openConversationFromServer());
       Future.microtask(_openConversationFromServer);
+    }
+
+    // 从聊天列表拍照发来的第一条消息：发出去之后才有会话
+    if (widget.conversationId == null) {
+      final target = DetailTarget.chat(widget.contactId);
+      Iterable<int> unsent(List<PhotoSend>? sends) => [
+            for (final s in sends ?? const <PhotoSend>[])
+              if (s.target == target && !s.imageSent) s.id
+          ];
+      ref.listenManual(photoOutboxProvider, (before, now) {
+        final left = unsent(now).toSet();
+        if (unsent(before).any((id) => !left.contains(id))) {
+          unawaited(_openConversationFromServer());
+        }
+      });
     }
 
     // 监听焦点变化：键盘弹出时关闭表情面板。桌面没有软键盘，两者同时在
@@ -733,52 +752,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
     try {
       // 1. 加密并上传文件
-      final uploadResult = await _messageService.uploadEncryptedFile(
+      final payload = await _attachments.upload(
         imageFile,
+        messageType: AppConfig.messageTypeImage,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);
         },
       );
 
-      // 2. 构建 JSON payload（包含 file_key / file_iv 用于接收方解密）
-      final payload = jsonEncode({
-        'url': uploadResult['url'],
-        'name': uploadResult['name'],
-        'size': uploadResult['size'],
-        'file_key': uploadResult['file_key'],
-        'file_iv': uploadResult['file_iv'],
-      });
-
-      // 3. 加密
-      checkAccount();
-      final encryptedContent = await _signalService.encryptMessage(
+      // 2. 加密并发送
+      final (message, result) = await _attachments.sendPrivate(
+        contactId: widget.contactId,
         plaintext: payload,
-        recipientUserId: widget.contactId,
         messageType: AppConfig.messageTypeImage,
+        checkAccount: checkAccount,
       );
 
-      // 4. 发送消息
-      checkAccount();
-      final result = await _messageService.sendMessage(
-        recipientUserId: widget.contactId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeImage,
-      );
-
-      // 5. 本地添加消息
-      final message = Message(
-        id: result['message_id'],
-        messageKey: result['message_key'],
-        senderUserId: _signalService.currentUserId!,
-        senderDeviceId: AppConfig.defaultDeviceId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeImage,
-        isPreKeyMessage: false,
-        sentAt: result['sent_at'],
-        decryptedContent: payload,
-      );
-
+      // 3. 本地添加消息
       _handleSentMessage(message, result);
       if (mounted) _scrollToBottom();
       return true;
@@ -847,52 +838,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
     try {
       // 1. 加密并上传文件
-      final uploadResult = await _messageService.uploadEncryptedFile(
+      final payload = await _attachments.upload(
         file,
+        messageType: AppConfig.messageTypeFile,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);
         },
       );
 
-      // 2. 构建 JSON payload（包含 file_key / file_iv 用于接收方解密）
-      final payload = jsonEncode({
-        'url': uploadResult['url'],
-        'name': uploadResult['name'],
-        'size': uploadResult['size'],
-        'file_key': uploadResult['file_key'],
-        'file_iv': uploadResult['file_iv'],
-      });
-
-      // 3. 加密
-      checkAccount();
-      final encryptedContent = await _signalService.encryptMessage(
+      // 2. 加密并发送
+      final (message, result) = await _attachments.sendPrivate(
+        contactId: widget.contactId,
         plaintext: payload,
-        recipientUserId: widget.contactId,
         messageType: AppConfig.messageTypeFile,
+        checkAccount: checkAccount,
       );
 
-      // 4. 发送消息
-      checkAccount();
-      final result = await _messageService.sendMessage(
-        recipientUserId: widget.contactId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeFile,
-      );
-
-      // 5. 本地添加消息
-      final message = Message(
-        id: result['message_id'],
-        messageKey: result['message_key'],
-        senderUserId: _signalService.currentUserId!,
-        senderDeviceId: AppConfig.defaultDeviceId,
-        encryptedContent: encryptedContent,
-        messageType: AppConfig.messageTypeFile,
-        isPreKeyMessage: false,
-        sentAt: result['sent_at'],
-        decryptedContent: payload,
-      );
-
+      // 3. 本地添加消息
       _handleSentMessage(message, result);
       if (mounted) _scrollToBottom();
       return true;
@@ -1011,21 +974,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// 处理发送成功后的消息（共用逻辑）。这时页面可能已经关了，不能用 ref。
   void _handleSentMessage(Message message, Map<String, dynamic> result) {
     if (_signalService.currentUserId != message.senderUserId) return;
-    if (_container.exists(conversationsProvider)) {
-      _container
-          .read(conversationsProvider.notifier)
-          .onMessageSent(message, contactUserId: widget.contactId);
-    }
     final int? conversationId =
         widget.conversationId ?? result['conversation_id'];
+    showSentPrivateMessage(_container, message,
+        contactUserId: widget.contactId, conversationId: conversationId);
     if (conversationId == null) return;
-    final messages =
-        messagesProvider(ChatKey(conversationId, widget.contactId));
-    if (_container.exists(messages)) {
-      final notifier = _container.read(messages.notifier);
-      notifier.addMessage(message);
-      unawaited(notifier.confirmSent(message));
-    }
     if (widget.conversationId == null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2419,6 +2372,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   ],
                 ),
               ),
+              PendingPhotos(target: DetailTarget.chat(widget.contactId)),
               // 输入框
               _buildInputArea(theme, text),
               // 表情 / 贴纸面板

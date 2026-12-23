@@ -197,6 +197,23 @@ class ConversationsNotifier
   }
 }
 
+/// 自己发出的私聊消息，服务器已经收下：更新会话预览，打开着的聊天页加上这一条。
+/// 发送的页面可能已经关了，所以从 [container] 里取。
+void showSentPrivateMessage(ProviderContainer container, Message message,
+    {required int contactUserId, required int? conversationId}) {
+  if (container.exists(conversationsProvider)) {
+    container
+        .read(conversationsProvider.notifier)
+        .onMessageSent(message, contactUserId: contactUserId);
+  }
+  if (conversationId == null) return;
+  final messages = messagesProvider(ChatKey(conversationId, contactUserId));
+  if (!container.exists(messages)) return;
+  final notifier = container.read(messages.notifier);
+  notifier.addMessage(message);
+  unawaited(notifier.confirmSent(message));
+}
+
 /// 消息列表 Provider 参数
 class ChatKey {
   final int conversationId;
