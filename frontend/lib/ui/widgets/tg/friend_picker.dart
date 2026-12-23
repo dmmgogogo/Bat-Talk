@@ -283,6 +283,8 @@ class _FriendPickerState extends ConsumerState<FriendPicker> {
               hintText: text.t('picker_hint'),
               hintStyle: style.copyWith(color: colors.placeholder),
               isDense: true,
+              // 电脑默认的紧凑密度会让文字偏上
+              visualDensity: VisualDensity.standard,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,

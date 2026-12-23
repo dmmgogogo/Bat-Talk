@@ -1216,8 +1216,8 @@ class AppSkin {
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       ),
+      // 不设 dense：它会把行首头像压到 40 高
       listTileTheme: const ListTileThemeData(
-        dense: true,
         minTileHeight: TgMac.formRow,
         minVerticalPadding: 4,
       ),

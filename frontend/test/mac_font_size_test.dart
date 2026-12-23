@@ -4,10 +4,13 @@ import 'dart:async';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/ui/screens/auth/login_screen.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
+import 'package:bat_talk/ui/screens/groups/create_group_screen.dart';
+import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/screens/local_store_error_screen.dart';
 import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/screens/unfinished_logout_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/theme/tg_mac_metrics.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_dialogs.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_form.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -292,6 +295,28 @@ void main() {
       await settle(tester);
       await check(name);
     }
+  });
+
+  run('电脑：搜索结果的头像是正圆，选人框的文字上下居中', true, (tester) async {
+    await show(tester, const HomeScreen());
+    await tester.tap(find.textContaining('搜索').first);
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), '群');
+    await settle(tester);
+    final avatars = find.descendant(
+        of: find.byType(ListTile), matching: find.byType(SkinAvatar));
+    expect(avatars, findsWidgets);
+    for (final e in avatars.evaluate()) {
+      expect(e.size, const Size.square(TgMac.chatAvatar));
+    }
+
+    await show(tester, const CreateGroupScreen());
+    final field = find.byType(TextField);
+    final hint = find.descendant(of: field, matching: find.byType(Text)).first;
+    // 外框 32，里面的输入区矮太多时文字就贴着上边
+    expect(tester.getSize(field).height, greaterThan(TgMac.control - 5));
+    expect(tester.getCenter(hint).dy,
+        moreOrLessEquals(tester.getCenter(field).dy, epsilon: 1));
   });
 
   run('电脑对话框内容太长时，滚动条贴着对话框边', true, (tester) async {

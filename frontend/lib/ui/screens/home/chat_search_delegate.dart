@@ -177,6 +177,8 @@ class ChatSearchDelegate
                 final row = ref.watch(chatRowProvider(result.target));
                 if (row == null) return const SizedBox.shrink();
                 return ListTile(
+                  // 电脑默认的紧凑密度会把头像压扁
+                  visualDensity: VisualDensity.standard,
                   contentPadding: const EdgeInsets.symmetric(
                       horizontal: Tg.side, vertical: 6),
                   horizontalTitleGap: Tg.avatarGap,
