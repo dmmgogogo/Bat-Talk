@@ -921,6 +921,7 @@ class AppText {
     'general_badge': 'Show Unread Count in Dock',
     'general_notify_note':
         'Incoming calls still alert you when notifications are off.',
+    'general_notify_allow': 'Allow Notifications',
     'general_notify_denied': 'Notifications are off in macOS',
     'general_open_system': 'Open System Settings',
     'general_send': 'Send Messages',
@@ -1904,6 +1905,7 @@ class AppText {
     'general_sound': '通知音',
     'general_badge': 'Dock に未読数を表示',
     'general_notify_note': '通知をオフにしても着信はお知らせします。',
+    'general_notify_allow': '通知を許可',
     'general_notify_denied': 'macOS で通知が許可されていません',
     'general_open_system': 'システム設定を開く',
     'general_send': 'メッセージの送信',
@@ -2874,6 +2876,7 @@ class AppText {
     'general_sound': '提示音',
     'general_badge': '程序坞图标显示未读数',
     'general_notify_note': '关闭通知后，来电仍会提醒。',
+    'general_notify_allow': '允许通知',
     'general_notify_denied': '系统未允许通知',
     'general_open_system': '打开系统设置',
     'general_send': '发送消息',

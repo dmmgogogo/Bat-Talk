@@ -185,6 +185,19 @@ final class NativeBridgeTests: XCTestCase {
     XCTAssertEqual((call("openSystemSettings", NSNull()) as? FlutterError)?.code, "BAD_ARGS")
   }
 
+  /// 只有明确申请时才弹授权框，查询状态不弹。
+  func testRequestNotifications() {
+    var asked = 0
+    bridge.askNotifications = { done in
+      asked += 1
+      DispatchQueue.global().async { done() }
+    }
+    XCTAssertNotNil(call("permissions"))
+    XCTAssertEqual(asked, 0)
+    XCTAssertNil(call("requestNotifications"))
+    XCTAssertEqual(asked, 1)
+  }
+
   /// 全部用假的登记，不动本机的登录项。
   func testLoginItem() {
     var state: LoginItem.State? = .disabled
@@ -212,6 +225,10 @@ final class NativeBridgeTests: XCTestCase {
     XCTAssertEqual(call("setLoginItem", false) as? String, "disabled", "已经取消时系统报错")
     after = .requiresApproval
     XCTAssertEqual(call("setLoginItem", true) as? String, "requiresApproval", "等用户批准时系统报错")
+    after = .disabled
+    fails = false
+    XCTAssertEqual(call("setLoginItem", false) as? String, "disabled", "等批准时撤销")
+    fails = true
     after = .enabled
     XCTAssertEqual(call("setLoginItem", true) as? String, "enabled", "已经登记时系统报错")
     XCTAssertEqual((call("setLoginItem", false) as? FlutterError)?.code, "LOGIN_ITEM_FAILED")

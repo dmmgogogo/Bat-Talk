@@ -153,6 +153,13 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
 
   var loginItem = LoginItem.system
 
+  /// 申请通知权限，用户选完后在任意线程回调。测试换成假的，不弹授权框
+  var askNotifications: (@escaping @Sendable () -> Void) -> Void = { done in
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge]) {
+      @Sendable _, _ in done()
+    }
+  }
+
   /// 挂断之后，下载好还没装的更新也要先放弃再退
   private let quitGate = CallQuitGate(reply: {
     MainActor.assumeIsolated {
@@ -228,6 +235,10 @@ final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {
       result(NSWorkspace.shared.open(Self.microphoneSettingsURL))
     case "permissions":
       permissions(result: result)
+    case "requestNotifications":
+      // 允许没允许由 Dart 再查一次 permissions，这里只告诉它用户选完了
+      let reply = Reply(send: result)
+      askNotifications { DispatchQueue.main.async { reply.send(nil) } }
     case "openSystemSettings":
       guard let kind = call.arguments as? String, let url = Self.settingsURL(kind) else {
         result(Self.badArguments(call.method))

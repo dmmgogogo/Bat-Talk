@@ -1,4 +1,5 @@
 // Mac 的「设置 → 通用」：什么时候自动打开、每一项的实际效果、权限和登录项的各种状态、清理缓存。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
@@ -9,6 +10,7 @@ import 'package:bat_talk/services/desktop_bridge.dart';
 import 'package:bat_talk/services/desktop_prefs.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
+import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/screens/profile/general_screen.dart';
@@ -16,6 +18,7 @@ import 'package:bat_talk/ui/screens/profile/language_screen.dart';
 import 'package:bat_talk/ui/screens/profile/profile_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
+import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -184,6 +187,67 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('子页自己关掉后回到通用；改密码不自动恢复', (tester) async {
+      await show(tester, const HomeScreen());
+      await tab(tester, '设置');
+      Future<void> switchBack(Type expected, String why) async {
+        await tab(tester, '聊天');
+        await tab(tester, '设置');
+        expect(find.byType(expected), findsOneWidget, reason: why);
+      }
+
+      await tap(tester, row('语言'));
+      await tap(tester, find.byTooltip('Back').hitTestable());
+      expect(find.byType(LanguageScreen), findsNothing);
+      await switchBack(GeneralScreen, '点了返回');
+
+      // 改成功后页面自己 pop
+      await tap(tester, row('语言'));
+      final password = row('修改密码').evaluate().isEmpty ? '设置密码' : '修改密码';
+      await tap(tester, row(password));
+      Navigator.of(tester.element(find.byType(SetPasswordScreen))).pop();
+      await lists.settleLists(tester);
+      await switchBack(GeneralScreen, '改完密码');
+      expect(find.byType(SetPasswordScreen), findsNothing);
+
+      // 填到一半被聊天换掉，也不再弹出空表单
+      await tap(tester, row(password));
+      await tab(tester, '聊天');
+      expect(find.byType(SetPasswordScreen), findsOneWidget, reason: '切标签不打断');
+      await tap(tester, find.text('Alice').first);
+      DesktopNav.closeDetail();
+      await lists.settleLists(tester);
+      await tab(tester, '设置');
+      expect(find.byType(GeneralScreen), findsOneWidget);
+      expect(find.byType(SetPasswordScreen), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('停在设置标签时关掉右边的聊天，马上补上；换聊天和窄窗口不补', (tester) async {
+      await show(tester, const HomeScreen());
+      void open(int id) => unawaited(openChatRoute<void>(null,
+          target: DetailTarget.chat(id),
+          builder: (_) => Scaffold(body: Text('聊天页$id'))));
+      open(1);
+      await tab(tester, '设置');
+      expect(find.byType(GeneralScreen), findsNothing);
+      open(2);
+      await lists.settleLists(tester);
+      expect(find.text('聊天页2'), findsOneWidget);
+      DesktopNav.closeDetail();
+      await lists.settleLists(tester);
+      expect(find.byType(GeneralScreen), findsOneWidget);
+      expect(selected(tester, '通用'), isTrue);
+
+      await resize(tester, _narrow);
+      open(3);
+      await lists.settleLists(tester);
+      DesktopNav.closeDetail();
+      await lists.settleLists(tester);
+      expect(find.byType(GeneralScreen, skipOffstage: false), findsNothing);
+      await close(tester);
+    });
+
     testWidgets('手机没有「通用」', (tester) async {
       DesktopLayout.debugOverride = false;
       await show(tester, const ProfileScreen(), size: const Size(390, 1200));
@@ -297,6 +361,35 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('通知还没询问：点了才申请；允许后这一行消失，拒绝后变成未允许', (tester) async {
+      for (final (answer, denied) in [('granted', false), ('denied', true)]) {
+        calls.clear();
+        native['permissions'] = {'notifications': 'undetermined'};
+        await show(tester, const GeneralScreen(), size: const Size(700, 1200));
+        expect(find.text('允许通知'), findsOneWidget);
+        expect(find.text('系统未允许通知'), findsNothing);
+        expect(count('requestNotifications'), 0, reason: '打开页面不申请');
+        native['permissions'] = {'notifications': answer};
+        await tap(tester, find.text('允许通知'));
+        expect(count('requestNotifications'), 1);
+        expect(find.text('允许通知'), findsNothing);
+        expect(find.text('系统未允许通知'), denied ? findsOneWidget : findsNothing);
+        await close(tester);
+      }
+    });
+
+    testWidgets('登录项等待批准时能取消登记，红字消失', (tester) async {
+      native['loginItem'] = 'requiresApproval';
+      await show(tester, const GeneralScreen(), size: const Size(700, 1200));
+      expect(find.text('需要在系统设置里允许'), findsOneWidget);
+      native['setLoginItem'] = 'disabled';
+      await tap(tester, find.text('取消'));
+      expect(calls.lastWhere((c) => c.method == 'setLoginItem').arguments, false);
+      expect(find.text('需要在系统设置里允许'), findsNothing);
+      expect(isOn(tester, '登录 Mac 时自动打开'), isFalse);
+      await close(tester);
+    });
+
     testWidgets('登录项：默认关，跟着系统的结果走；没改成时提示', (tester) async {
       const title = '登录 Mac 时自动打开';
       await show(tester, const GeneralScreen(), size: const Size(700, 1200));
@@ -376,6 +469,27 @@ void main() {
       expect(Directory('${temp.path}/encrypted_images').existsSync(), isTrue);
       expect(await AttachmentCache.size(), 0);
       expect(await AttachmentCache.clear(), isTrue);
+    });
+
+    test('失败的日志只有异常类型和错误码，没有路径', () async {
+      final images = '${temp.path}/encrypted_images';
+      Future<void> chmod(String mode) => Process.run('chmod', [mode, images]);
+      addTearDown(() => chmod('755'));
+      DebugLogBuffer.instance.clear();
+      await chmod('555'); // 能列出，不能删
+      expect(await AttachmentCache.clear(), isFalse);
+      expect(exists(cached.last), isFalse, reason: '其余的照删');
+      await chmod('000'); // 不能列出
+      expect(await AttachmentCache.size(), isNull);
+      expect(await AttachmentCache.clear(), isFalse);
+      final log = [
+        for (final entry in DebugLogBuffer.instance.entries) entry.message
+      ];
+      for (final what in ['删除失败', '统计失败', '清理失败']) {
+        expect(log, contains(matches('$what: PathAccessException 13')));
+      }
+      expect(log.join(), isNot(contains('/')));
+      expect(log.join(), isNot(contains('.dec')));
     });
 
     testWidgets('显示大小，确认后才清理', (tester) async {

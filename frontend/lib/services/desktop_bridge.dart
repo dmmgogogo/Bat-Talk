@@ -158,6 +158,11 @@ class DesktopBridge {
     };
   }
 
+  /// 向系统申请通知权限，还没问过时会弹授权框，只在用户点了之后调用。用户选完才返回。
+  static Future<void> requestNotifications() async {
+    await _invoke('requestNotifications');
+  }
+
   /// 打开系统设置里 [kind] 对应的页面。
   static Future<void> openSystemSettings(SystemPermission kind) async {
     await _invoke('openSystemSettings', kind.name);

@@ -61,12 +61,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   @override
   void initState() {
     super.initState();
+    DesktopNav.current.addListener(_onChatChanged);
     Future.microtask(
         () => ref.read(userProfileProvider.notifier).loadProfile());
   }
 
   @override
   void dispose() {
+    DesktopNav.current.removeListener(_onChatChanged);
     _listFocus.dispose();
     super.dispose();
   }
@@ -83,9 +85,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   bool get _accountHasPassword => _authService.hasPassword() != false;
 
   Future<void> _open(String page, Widget screen) {
-    if (page != 'debug') _last = (page, screen);
-    return openSettingsRoute<void>(context,
-        page: page, builder: (_) => screen);
+    // 改密码填到一半或已经改完，都不该再自动弹出来
+    final restorable = page != 'password' && page != 'debug';
+    _last = restorable ? (page, screen) : _general;
+    return _show(page, screen);
+  }
+
+  Future<void> _show(String page, Widget screen, {bool automatic = false}) async {
+    await openSettingsRoute<void>(context,
+        page: page, builder: (_) => screen, automatic: automatic);
+    // 右边没有换成别的，说明是它自己关的（改完了或点了返回），下次从「通用」开始
+    if (_last.$1 == page &&
+        DesktopNav.settingsPage.value == null &&
+        DesktopNav.current.value == null) {
+      _last = _general;
+    }
   }
 
   /// 右栏空着时显示上次看的子页面，第一次是「通用」。正开着聊天时不动它。返回是否打开了。
@@ -95,13 +109,34 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     // 左栏里正盖着单栏时打开的子页面
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     final (page, screen) = _last;
-    unawaited(openSettingsRoute<void>(context,
-            page: page, builder: (_) => screen, automatic: true)
-        .then((_) {
-      // 可能是修改密码，见 [_openPassword]
-      if (mounted) setState(() {});
-    }));
+    unawaited(_show(page, screen, automatic: true));
     return true;
+  }
+
+  /// 补上右栏，再把焦点放到列表上。
+  void _fillDetail({bool focus = true}) {
+    if (!mounted) return;
+    final opened = _openLast();
+    if (!focus) return;
+    _listFocus.requestFocus();
+    if (!opened) return;
+    // 刚打开的页面下一帧建好时会拿走焦点
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _listFocus.requestFocus();
+    });
+  }
+
+  /// 停在设置标签时右边的聊天关掉了，马上补上。
+  void _onChatChanged() {
+    if (DesktopNav.current.value != null || !_wasVisible || !_wasSidebar) {
+      return;
+    }
+    // 换成别的聊天或设置子页时中间也会空一下，等一帧再看
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_wasVisible || !_wasSidebar) return;
+      if (DesktopNav.detailKey.currentState?.canPop() ?? true) return;
+      _fillDetail();
+    });
   }
 
   void _openMyProfile() => _open('profile', const MyProfileScreen());
@@ -120,15 +155,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     if (sidebar && visible && !(_wasVisible && _wasSidebar)) {
       final switched = !_wasVisible;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final opened = _openLast();
-        if (!switched) return;
-        _listFocus.requestFocus();
-        if (!opened) return;
-        // 刚打开的页面下一帧建好时会拿走焦点
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _listFocus.requestFocus();
-        });
+        _fillDetail(focus: switched);
       });
     }
     if (_wasVisible && !visible) {

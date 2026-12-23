@@ -11,6 +11,13 @@ import '../utils/debug_log_buffer.dart';
 class AttachmentCache {
   AttachmentCache._();
 
+  /// 路径里有本机用户名和附件标识，日志只记异常类型和系统错误码。
+  static void _log(String what, Object e) {
+    final code = e is FileSystemException ? e.osError?.errorCode : null;
+    DebugLogBuffer.instance.add(
+        '[AttachmentCache] $what: ${e.runtimeType}${code == null ? '' : ' $code'}');
+  }
+
   static Stream<File> _files() async* {
     final temp = await getTemporaryDirectory();
     final images = Directory('${temp.path}/encrypted_images');
@@ -37,7 +44,7 @@ class AttachmentCache {
       }
       return total;
     } catch (e) {
-      DebugLogBuffer.instance.add('[AttachmentCache] 统计失败: $e');
+      _log('统计失败', e);
       return null;
     }
   }
@@ -53,11 +60,11 @@ class AttachmentCache {
           // 已经没有了
         } catch (e) {
           done = false;
-          DebugLogBuffer.instance.add('[AttachmentCache] 删除失败: $e');
+          _log('删除失败', e);
         }
       }
     } catch (e) {
-      DebugLogBuffer.instance.add('[AttachmentCache] 清理失败: $e');
+      _log('清理失败', e);
       return false;
     }
     return done;

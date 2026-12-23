@@ -64,6 +64,11 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
 
   AppText get _text => AppText(ref.read(appLanguageProvider));
 
+  Future<void> _allowNotifications() async {
+    await DesktopBridge.requestNotifications();
+    if (mounted) _refresh();
+  }
+
   Future<void> _setLoginItem(bool on) async {
     if (_changingLoginItem) return;
     _changingLoginItem = true;
@@ -120,20 +125,28 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
           selected: prefs[DesktopPref.commandReturn] == command,
           onTap: () => set(DesktopPref.commandReturn, command),
         );
-    // 系统那边没有允许：说明加一个打开系统设置的按钮
-    Widget blocked(String title, VoidCallback open) => SettingsRow(
+    Widget button(String label, VoidCallback onPressed) => TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: Size.zero,
+            // 文字右边和下面的开关对齐
+            padding: const EdgeInsets.fromLTRB(8, 4, 0, 4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: onPressed,
+          child: Text(text.t(label)),
+        );
+    // 系统那边没有允许：说明加一个打开系统设置的按钮，[cancel] 不为空时再加「取消」
+    Widget blocked(String title, VoidCallback open, {VoidCallback? cancel}) =>
+        SettingsRow(
           title: text.t(title),
           titleColor: Theme.of(context).colorScheme.error,
-          trailing: TextButton(
-            style: TextButton.styleFrom(
-              minimumSize: Size.zero,
-              // 文字右边和下面的开关对齐
-              padding: const EdgeInsets.fromLTRB(8, 4, 0, 4),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: open,
-            child: Text(text.t('general_open_system')),
-          ),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (cancel != null) ...[
+              button('cancel', cancel),
+              const SizedBox(width: 8),
+            ],
+            button('general_open_system', open),
+          ]),
         );
     Widget permission(SystemPermission kind, String title) {
       final state = _permissions[kind];
@@ -163,6 +176,13 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
                 'general_notify_denied',
                 () => unawaited(DesktopBridge.openSystemSettings(
                     SystemPermission.notifications))),
+          if (_permissions[SystemPermission.notifications] ==
+              PermissionState.undetermined)
+            SettingsRow(
+              title: text.t('general_notify_allow'),
+              titleColor: Theme.of(context).colorScheme.primary,
+              onTap: () => unawaited(_allowNotifications()),
+            ),
           toggle(DesktopPref.notifications, 'general_notify'),
           toggle(DesktopPref.sound, 'general_sound'),
           toggle(DesktopPref.dockBadge, 'general_badge'),
@@ -182,7 +202,8 @@ class _GeneralScreenState extends ConsumerState<GeneralScreen> {
           ),
           if (loginItem == LoginItemState.requiresApproval)
             blocked('general_login_approval',
-                () => unawaited(DesktopBridge.openLoginItemSettings())),
+                () => unawaited(DesktopBridge.openLoginItemSettings()),
+                cancel: () => unawaited(_setLoginItem(false))),
         ]),
       if (_permissions.isNotEmpty)
         SettingsGroup(header: text.t('general_call_permissions'), children: [
