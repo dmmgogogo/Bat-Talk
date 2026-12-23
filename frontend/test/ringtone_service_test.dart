@@ -131,6 +131,7 @@ void main() {
   test('震动、静音、勿扰时不建播放器，照样停得掉；问不到就播', () async {
     audible = false;
     unawaited(ringtone.playRingtone());
+    await until('startAlert');
     await settle();
     await ringtone.stopRingtone();
     expect(log, ['startAlert', 'stopAlert']);
@@ -143,7 +144,7 @@ void main() {
   test('还在准备就停铃：之后不会再响', () async {
     starting = Completer();
     unawaited(ringtone.playRingtone());
-    await settle();
+    await until('startAlert');
     await ringtone.stopRingtone();
     starting!.complete();
     await settle();
@@ -185,6 +186,7 @@ void main() {
     audible = false; // 只震动也算响铃
     unawaited(ringtone.playRingtone());
     MessageSoundService().playReceiveSound();
+    await until('startAlert');
     await settle();
     expect(log, ['startAlert']);
     await ringtone.stopRingtone();
@@ -195,7 +197,8 @@ void main() {
     await until('加载');
     unawaited(ringtone.playRingtone());
     loading!.complete();
-    await settle();
+    // 提示音的播放器释放了，说明它已经走完，不会再播
+    await until('释放');
     expect(log, isNot(contains('播放')));
     await ringtone.stopRingtone();
 
@@ -203,6 +206,8 @@ void main() {
     loading = null;
     MessageSoundService().playReceiveSound();
     await until('播放');
+    // 播放最多等 3 秒就放弃，等它释放，不把计时器留给下一条用例
+    await until('释放');
   });
 
   test('连着两次来电：先停掉前一个播放器，最后全部停下', () async {
@@ -211,6 +216,7 @@ void main() {
     unawaited(ringtone.playRingtone());
     await until('播放', times: 2);
     await ringtone.stopRingtone();
+    await until('释放', times: 2);
     expect(log.where((l) => l == '播放'), hasLength(2));
     expect(log.where((l) => l == '释放'), hasLength(2));
     expect(log.lastIndexOf('stopAlert'), greaterThan(log.lastIndexOf('startAlert')));
