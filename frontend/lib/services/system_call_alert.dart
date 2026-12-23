@@ -17,9 +17,10 @@ import '../utils/debug_log_buffer.dart';
 /// - `setFriendNames` 的键是用户号的十进制字符串，值是名字。
 /// - `expMs` 是本机时钟的 Unix 毫秒。
 /// - `capabilities` 返回 `{system: bool, reason: String?}`。
-/// - `takePending` 取走后原生就清空，返回
-///   `{incoming: [{callId, fromUserId, expMs}], actions: [{type, callId, fromUserId}]}`，
-///   `type` 是 `answer` 或 `decline`，`actions` 按操作的先后排列；没有时返回 null 或空列表。
+/// - `takePending` 没有时返回 null。两端的格式不同，都认：
+///   iOS 是一通来电 `{callId, fromUserId, expMs, action?}`；
+///   安卓是 `{incoming: [{callId, fromUserId, expMs}], actions: [{type, callId, fromUserId}]}`。
+///   `action`、`type` 是 `answer` 或 `decline`。还在响的每次都会返回，收的一方要能重复处理。
 abstract class SystemCallAlert {
   static final SystemCallAlert _instance = _supported
       ? ChannelSystemCallAlert()
@@ -205,13 +206,20 @@ class ChannelSystemCallAlert implements SystemCallAlert {
   Future<PendingSystemCalls> takePending() async {
     final data = await _invoke('takePending');
     if (data is! Map) return const PendingSystemCalls();
+    final single = data.containsKey('callId');
+    final incoming = single ? [data] : _list(data['incoming']);
+    final actions = single
+        ? [
+            {...data, 'type': data['action']}
+          ]
+        : _list(data['actions']);
     return PendingSystemCalls(
       incoming: [
-        for (final item in _list(data['incoming']))
+        for (final item in incoming)
           if (_parseEvent('onIncoming', item) case final SystemCallIncoming e) e,
       ],
       actions: [
-        for (final item in _list(data['actions']))
+        for (final item in actions)
           if (item is Map)
             if (_parseEvent(
                 switch (item['type']) {

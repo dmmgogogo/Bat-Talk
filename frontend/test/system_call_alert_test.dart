@@ -123,6 +123,24 @@ void main() {
     expect((await alert.takePending()).isEmpty, isTrue);
   });
 
+  test('takePending：iOS 的单通格式', () async {
+    for (final (action, type) in [
+      (null, null),
+      ('answer', SystemCallAnswer),
+      ('decline', SystemCallDecline),
+    ]) {
+      reply = {
+        'callId': id,
+        'fromUserId': 7,
+        'expMs': 5,
+        if (action != null) 'action': action,
+      };
+      final pending = await alert.takePending();
+      expect(pending.incoming.single.fromUserId, 7);
+      expect(pending.actions.map((e) => e.runtimeType), [if (type != null) type]);
+    }
+  });
+
   test('能力和 token', () async {
     reply = {'system': true};
     expect((await alert.capabilities()).system, isTrue);
