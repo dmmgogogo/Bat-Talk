@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 
-/// 声呐皮肤统一搜索框：消息 / 好友 / 群组三处共用，保证高度与样式完全一致。
+import '../../theme/tg_metrics.dart';
+
+/// 各处共用的搜索框，照 Telegram：胶囊形，没有内容时图标和「搜索」居中。
 ///
 /// 两种模式：
 /// - **只读跳转**：只传 [onTap]（不传 [controller]），点击进入独立搜索页（消息列表用）。
-/// - **就地输入**：传 [controller] + [onChanged]，实时过滤当前列表（好友 / 群组用）。
-class SonarSearchField extends StatelessWidget {
-  /// 统一高度，三处共用，勿在调用处覆盖。
-  static const double height = 38;
+/// - **就地输入**：传 [controller] + [onChanged]，实时过滤当前列表（好友、新建对话用）。
+class SonarSearchField extends StatefulWidget {
+  static double get height => Tg.searchHeight;
 
   final String hintText;
 
@@ -33,55 +34,108 @@ class SonarSearchField extends StatelessWidget {
   });
 
   @override
+  State<SonarSearchField> createState() => _SonarSearchFieldState();
+}
+
+class _SonarSearchFieldState extends State<SonarSearchField> {
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _changed() => setState(() {});
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final isInput = controller != null;
-
-    final content = Row(
-      children: [
-        Icon(Icons.search, size: 19, color: cs.onSurfaceVariant),
-        const SizedBox(width: 8),
-        Expanded(
-          child: isInput
-              ? TextField(
-                  controller: controller,
-                  onChanged: onChanged,
-                  style: TextStyle(fontSize: 14, color: cs.onSurface),
-                  decoration: InputDecoration(
-                    hintText: hintText,
-                    hintStyle:
-                        TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
-                    isDense: true,
-                    filled: false,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                )
-              : Text(
-                  hintText,
-                  style: TextStyle(fontSize: 14, color: cs.onSurfaceVariant),
-                ),
-        ),
-        if (isInput && query.isNotEmpty)
-          GestureDetector(
-            onTap: onClear,
-            child: Icon(Icons.close, size: 18, color: cs.onSurfaceVariant),
-          ),
-      ],
-    );
+    final colors = TgColors.of(context);
+    final controller = widget.controller;
+    final style = TextStyle(
+        fontSize: Tg.searchText, height: 1.2, color: colors.secondary);
+    final icon =
+        Icon(Icons.search, size: Tg.searchText + 5, color: colors.secondary);
+    final idle =
+        controller == null || (!_focus.hasFocus && controller.text.isEmpty);
 
     final box = Container(
-      height: height,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: content,
+      height: SonarSearchField.height,
+      decoration: ShapeDecoration(
+          color: colors.field, shape: const StadiumBorder()),
+      child: Stack(children: [
+        if (idle)
+          Center(
+            child: ExcludeSemantics(
+              excluding: controller != null,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                icon,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(widget.hintText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style),
+                ),
+              ]),
+            ),
+          ),
+        if (controller != null)
+          Positioned.fill(
+            child: Row(children: [
+              const SizedBox(width: 12),
+              if (!idle) ...[icon, const SizedBox(width: 6)],
+              Expanded(
+                child: Semantics(
+                  label: widget.hintText,
+                  child: TextField(
+                    controller: controller,
+                    focusNode: _focus,
+                    onChanged: widget.onChanged,
+                    autocorrect: false,
+                    textInputAction: TextInputAction.search,
+                    style: style.copyWith(color: cs.onSurface),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      // 占满整个高度，点哪里都能输入
+                      contentPadding: EdgeInsets.symmetric(
+                          vertical: (SonarSearchField.height -
+                                  Tg.searchText * 1.2) /
+                              2),
+                    ),
+                  ),
+                ),
+              ),
+              if (widget.query.isNotEmpty)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onClear,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Icon(Icons.cancel, size: 18, color: colors.secondary),
+                  ),
+                )
+              else
+                const SizedBox(width: 12),
+            ]),
+          ),
+      ]),
     );
-
-    return isInput ? box : GestureDetector(onTap: onTap, child: box);
+    return controller != null
+        ? box
+        : Semantics(
+            button: true,
+            child: GestureDetector(onTap: widget.onTap, child: box));
   }
 }

@@ -23,10 +23,10 @@ import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
-import 'package:bat_talk/ui/widgets/settings/settings_form.dart';
+import 'package:bat_talk/ui/theme/tg_metrics.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_search_field.dart';
-import 'package:bat_talk/ui/widgets/sonar/sonar_support.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -184,7 +184,7 @@ void main() {
     ('夜间', AppSkin.classicNightTheme()),
   ]) {
     for (final (desktop, width, side) in [
-      (false, 390.0, 24.0),
+      (false, 390.0, 16.0),
       (true, 340.0, 16.0),
     ]) {
       testWidgets('$name 桌面=$desktop：三个列表页对齐同一条边线', (tester) async {
@@ -217,65 +217,84 @@ void main() {
           final all = tester.widgetList<Divider>(find.byType(Divider).hitTestable());
           expect(all, isNotEmpty);
           for (final d in all) {
+            // 置顶区和归档行的最后一条从左画到右
+            if (d.indent == 0) {
+              expect(d.endIndent, 0);
+              continue;
+            }
             expect(d.endIndent, side);
             expect(d.indent, greaterThan(side));
           }
         }
 
-        // 名字左边第一个是头像；时间是行里唯一的等宽字
-        final times = find.byWidgetPredicate(
-            (w) => w is Text && w.style?.fontFamily == kSonarMono);
+        // 名字左边第一个是头像；时间按字号认
+        final times = find.byWidgetPredicate((w) =>
+            w is Text &&
+            w.style?.fontSize == Tg.chatTime &&
+            w.style?.height == 1.2 &&
+            RegExp(r'\d|天|周').hasMatch(w.data ?? ''));
         Finder avatarsIn(Finder rows) =>
             find.descendant(of: rows, matching: find.byType(SkinAvatar));
-        Finder title(String s) => find.byWidgetPredicate((w) =>
-            w is Text && w.data == s && (w.style?.fontSize ?? 0) >= 22);
+        // 标题居中
+        void title(String s) => expect(
+            tester
+                .getCenter(find.descendant(
+                    of: find.byType(TgHeader), matching: find.text(s)))
+                .dx,
+            moreOrLessEquals(width / 2, epsilon: 1));
+        Finder button(String tip) => find.descendant(
+            of: find.byTooltip(tip), matching: find.byType(Material));
 
-        same(title('聊天'), left: side);
-        same(find.byType(PopupMenuButton<int>), to: right);
+        title('聊天');
+        same(button('新建对话'), to: right);
+        same(find.byType(TgSegments), left: side, to: right);
         same(find.byType(SonarSearchField), left: side, to: right);
-        same(find.byIcon(Icons.archive_outlined), left: side);
+        same(
+            find.ancestor(
+                of: find.byIcon(Icons.archive_rounded),
+                matching: find.byType(Container)).first,
+            left: side);
         same(avatarsIn(find.byType(ChatListRow)), left: side);
         same(find.descendant(of: find.byType(ChatListRow), matching: times),
             to: right);
         dividers();
 
-        await tester.tap(find.text('已归档'));
+        await tester.tap(find.text('已归档的聊天'));
         await settleLists(tester);
         final archived = tester.getRect(find.byType(ChatListRow).last);
         same(find.byIcon(Icons.unarchive_outlined), to: archived.right - side);
-        await tester.pageBack();
+        await tester.tap(find.byTooltip('Back'));
         await settleLists(tester);
 
         await tester.tap(find.text('通话').last);
         await settleLists(tester);
-        same(title('通话'), left: side);
-        same(find.byTooltip('新通话'), to: right);
+        same(button('新通话'), to: right);
         final calls = find.byIcon(Icons.info_outline);
         same(calls, to: right);
         same(
             avatarsIn(find.ancestor(
                 of: calls.first, matching: find.byType(InkWell)).last),
-            left: side);
+            left: Tg.personSide);
         dividers();
 
         await tester.tap(find.text('联系人').last);
         await settleLists(tester);
-        same(title('联系人'), left: side);
+        title('联系人');
         same(find.byType(SonarSearchField), left: side, to: right);
-        same(find.byTooltip('添加好友'), to: right);
+        same(button('添加好友'), to: right);
         same(find.byIcon(Icons.more_horiz), to: right);
         same(
             avatarsIn(find.ancestor(
                 of: find.text('小红'), matching: find.byType(InkWell)).first),
-            left: side);
+            left: Tg.personSide);
         dividers();
-        await tester.tap(find.textContaining('新的好友'));
+        await tester.tap(find.text('新的好友'));
         await settleLists(tester);
         if (desktop) {
           same(find.ancestor(of: find.text('陈'), matching: find.byType(SkinAvatar)),
               left: side);
         } else {
-          same(find.byType(SettingsCard), left: side, to: right);
+          same(find.byType(TgCard), left: side, to: right);
         }
 
         expect(tester.takeException(), isNull);

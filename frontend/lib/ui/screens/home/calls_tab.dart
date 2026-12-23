@@ -17,10 +17,11 @@ import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_metrics.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/list_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
-import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/tg/tg_widgets.dart';
 import '../call/start_call.dart';
 import '../chat/chat_screen.dart';
 
@@ -303,95 +304,27 @@ class _CallsTabState extends ConsumerState<CallsTab> {
     return detail == null ? kind : '$kind · $detail';
   }
 
-  Widget _header(AppText text) {
-    final cs = Theme.of(context).colorScheme;
-    final desktop = DesktopLayout.enabled;
-    final side = listSide(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-          side, MediaQuery.paddingOf(context).top + 10, side, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            height: desktop ? 30 : 44,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    text.t('calls_title'),
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: desktop ? 22 : 32,
-                      height: 1.2,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: desktop ? -0.3 : -0.9,
-                      color: cs.onSurface,
-                    ),
-                  ),
-                ),
-                if (DesktopCaps.calls)
-                  IconButton.filled(
-                    tooltip: text.t('calls_new'),
-                    onPressed: _pickFriend,
-                    constraints: BoxConstraints.tightFor(
-                        width: desktop ? 28 : 38, height: desktop ? 28 : 38),
-                    padding: EdgeInsets.zero,
-                    style: IconButton.styleFrom(
-                      backgroundColor: cs.primary,
-                      foregroundColor: cs.onPrimary,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: Icon(Icons.add_call, size: desktop ? 16 : 20),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _filterChip(text.t('sonar_filter_all'), false),
-              const SizedBox(width: 8),
-              _filterChip(text.t('calls_missed'), true),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _filterChip(String label, bool missedOnly) {
-    final cs = Theme.of(context).colorScheme;
-    final selected = _missedOnly == missedOnly;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: GestureDetector(
-        onTap: () => setState(() => _missedOnly = missedOnly),
-        child: Container(
-          height: 30,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? cs.primary : cs.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(15),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? cs.onPrimary : cs.onSurfaceVariant,
-            ),
-          ),
+  Widget _header(AppText text) => TgHeader(
+        title: text.t('calls_title'),
+        middle: TgSegments(
+          compact: true,
+          labels: [text.t('sonar_filter_all'), text.t('calls_missed')],
+          selected: _missedOnly ? 1 : 0,
+          onSelected: (i) => setState(() => _missedOnly = i == 1),
         ),
-      ),
-    );
-  }
+        trailing: DesktopCaps.calls
+            ? TgButton(
+                icon: Icons.add_ic_call_outlined,
+                iconSize: 23,
+                tooltip: text.t('calls_new'),
+                onPressed: _pickFriend,
+              )
+            : null,
+      );
 
   Widget _row(_CallGroup group, AppText text, AppLanguage language) {
     final cs = Theme.of(context).colorScheme;
-    final desktop = DesktopLayout.enabled;
+    final colors = TgColors.of(context);
     final first = group.first;
     final contact = _contactOf(first.contactId);
     return desktopRow(
@@ -403,15 +336,19 @@ class _CallsTabState extends ConsumerState<CallsTab> {
             ? _call(contact, video: first.media == CallMedia.video)
             : _openChat(contact),
         onLongPress: () => _showMenu(contact),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(listSide(context), desktop ? 8 : 10,
-              listSide(context) - rowIconInset, desktop ? 8 : 10),
+        child: TgDivided(
+          show: true,
+          indent: Tg.personText,
+          child: SizedBox(
+          height: TgPersonRow.height(context),
           child: Row(
             children: [
-              _avatar(contact, desktop ? 42 : 48),
-              const SizedBox(width: 12),
+              const SizedBox(width: Tg.personSide),
+              _avatar(contact, Tg.personAvatar),
+              const SizedBox(width: Tg.avatarGap),
               Expanded(
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
@@ -419,13 +356,13 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15.5,
+                        fontSize: Tg.personName,
+                        height: 1.2,
                         fontWeight: FontWeight.w500,
-                        letterSpacing: -0.1,
                         color: first.missed ? cs.error : cs.onSurface,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 1),
                     Row(
                       children: [
                         Icon(
@@ -437,7 +374,7 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                                       ? Icons.call_received
                                       : Icons.call_made,
                           size: 14,
-                          color: first.missed ? cs.error : cs.onSurfaceVariant,
+                          color: first.missed ? cs.error : colors.secondary,
                         ),
                         const SizedBox(width: 4),
                         Expanded(
@@ -446,7 +383,9 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 13, color: cs.onSurfaceVariant),
+                                fontSize: Tg.personSubtitleSize,
+                                height: 1.2,
+                                color: colors.secondary),
                           ),
                         ),
                       ],
@@ -458,8 +397,10 @@ class _CallsTabState extends ConsumerState<CallsTab> {
               Text(
                 formatListTime(
                     JsonUtils.dateFromSeconds(first.sentAt), language),
-                style: sonarMono(context,
-                    fontSize: 11, color: cs.onSurfaceVariant),
+                style: TextStyle(
+                    fontSize: Tg.chatTime,
+                    height: 1.2,
+                    color: colors.secondary),
               ),
               IconButton(
                 tooltip: text.t('calls_open_chat'),
@@ -468,7 +409,9 @@ class _CallsTabState extends ConsumerState<CallsTab> {
                 icon: Icon(Icons.info_outline,
                     size: rowIconSize, color: cs.primary),
               ),
+              SizedBox(width: Tg.side - rowIconInset),
             ],
+          ),
           ),
         ),
       ),
@@ -507,17 +450,10 @@ class _CallsTabState extends ConsumerState<CallsTab> {
     }
     return RefreshIndicator(
       onRefresh: _refresh,
-      child: ListView.separated(
+      child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(0, 4, 0, desktop ? 16 : 120),
+        padding: EdgeInsets.only(bottom: desktop ? 16 : Tg.listBottom),
         itemCount: groups.length,
-        separatorBuilder: (context, _) => Divider(
-          height: 1,
-          thickness: 0.5,
-          indent: listSide(context) + (desktop ? 42 : 48) + 12,
-          endIndent: listSide(context),
-          color: Theme.of(context).dividerColor,
-        ),
         itemBuilder: (_, i) => _row(groups[i], text, language),
       ),
     );

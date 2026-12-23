@@ -14,12 +14,14 @@ class DraftPreview extends StatelessWidget {
     required this.preview,
     required this.text,
     this.style,
+    this.maxLines = 1,
   });
 
   final DetailTarget target;
   final String preview;
   final AppText text;
   final TextStyle? style;
+  final int maxLines;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -32,7 +34,9 @@ class DraftPreview extends StatelessWidget {
                   .trim();
           if (draft.isEmpty) {
             return Text(preview,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+                maxLines: maxLines,
+                overflow: TextOverflow.ellipsis,
+                style: style);
           }
           return Text.rich(
             TextSpan(children: [
@@ -41,7 +45,7 @@ class DraftPreview extends StatelessWidget {
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
               TextSpan(text: draft.replaceAll(RegExp(r'\s+'), ' ')),
             ]),
-            maxLines: 1,
+            maxLines: maxLines,
             overflow: TextOverflow.ellipsis,
             style: style,
           );

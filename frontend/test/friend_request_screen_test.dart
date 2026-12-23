@@ -10,6 +10,8 @@ import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/friends/friends_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
+import 'package:bat_talk/ui/screens/friends/new_contact_screen.dart';
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -121,9 +123,9 @@ void main() {
           expect(find.text(t('friends_accept')), findsOneWidget);
           expect(find.text(t('friends_waiting')), findsOneWidget);
           expect(find.text(t('friends_resend')), findsOneWidget);
-          await tester.tap(find.byIcon(Icons.person_add));
+          await tester.tap(find.byIcon(Icons.add_rounded));
           await tester.pumpAndSettle();
-          expect(find.text(t('friends_add_title')), findsWidgets);
+          expect(find.text(t('new_contact')), findsWidgets);
           expect(tester.takeException(), isNull, reason: '$desktop $lang');
         }
       }
@@ -135,15 +137,20 @@ void main() {
   testWidgets('加好友：空用户名、对方不存在都在输入框下提示，回车提交', (tester) async {
     final service =
         await show(tester, AppLanguage.zh, AppSkin.classicBlueTheme());
-    await tester.tap(find.byIcon(Icons.person_add));
+    await tester.tap(find.byIcon(Icons.add_rounded));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('发送'));
+    TgButton send() => tester.widget<TgButton>(find.widgetWithIcon(TgButton, Icons.check_rounded));
+    expect(send().onPressed, isNull, reason: '没填用户名时不能发');
+    // 直接在验证消息里回车，仍然会提示
+    await tester.showKeyboard(find.descendant(
+        of: find.byType(NewContactScreen), matching: find.byType(TextField)).last);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(find.text('请输入用户名'), findsOneWidget);
     expect(service.calls, isEmpty);
 
     final fields =
-        find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+        find.descendant(of: find.byType(NewContactScreen), matching: find.byType(TextField));
     await tester.enterText(fields.first, 'nobody');
     await tester.pump();
     expect(find.text('请输入用户名'), findsNothing);
@@ -154,6 +161,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.calls, ['add nobody 你好']);
     expect(find.text('用户不存在'), findsOneWidget);
+    expect(send().onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 70));
   });

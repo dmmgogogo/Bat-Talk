@@ -1,26 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../platform/desktop_caps.dart';
 import '../../../providers/chat_list_provider.dart';
 import '../../../providers/group_provider.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
-import '../../theme/app_skin.dart';
+import '../../theme/tg_metrics.dart';
 import '../../widgets/draft_preview.dart';
 import '../../widgets/list_metrics.dart';
 import '../../widgets/sonar/skin_avatar.dart';
-import '../../widgets/sonar/sonar_support.dart';
+import '../../widgets/tg/tg_widgets.dart';
 import '../../widgets/unread_badge.dart';
 import '../chat/chat_screen.dart';
 import '../groups/group_chat_screen.dart';
 
 /// 聊天列表的一行，私聊和群聊、主列表和归档页共用。
 ///
-/// 只监听自己这个会话的数据，别的会话更新时不重建。群聊在名字前有一个群图标
-/// （参照 Telegram），第二行保持「发送者: 内容」。
+/// 只监听自己这个会话的数据，别的会话更新时不重建。照 Telegram 排三行：
+/// 群聊是名字、发送者、内容；私聊的内容占两行。右下角是未读数，没有未读时是图钉。
 class ChatListRow extends ConsumerWidget {
   const ChatListRow({
     super.key,
@@ -28,6 +27,8 @@ class ChatListRow extends ConsumerWidget {
     required this.onTap,
     this.onLongPress,
     this.trailing,
+    this.divider = true,
+    this.fullDivider = false,
   });
 
   final DetailTarget target;
@@ -35,12 +36,16 @@ class ChatListRow extends ConsumerWidget {
   final VoidCallback? onLongPress;
   /// 行尾的图标按钮，尺寸用 [rowIconSize]、[rowIconDensity]。
   final Widget? trailing;
+  final bool divider;
 
-  static double get avatarSize => DesktopLayout.enabled ? 46 : 54;
+  /// 分隔线从屏幕左边画到右边，置顶区的最后一行用。
+  final bool fullDivider;
 
   /// 名字的起点，分隔线从这里开始。
-  static double textStart(BuildContext context) =>
-      listSide(context) + avatarSize + 12;
+  static double get textStart => Tg.side + Tg.chatAvatarSize + Tg.avatarGap;
+
+  static double height(BuildContext context) =>
+      Tg.scaled(context, Tg.chatRowHeight);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -48,110 +53,190 @@ class ChatListRow extends ConsumerWidget {
     if (row == null) return const SizedBox.shrink();
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final sonar = isSonarSkin(context);
-    final desktop = DesktopLayout.enabled;
-    final side = listSide(context);
-
-    final nameStyle = sonar
-        ? TextStyle(
-            fontSize: 15.5,
-            fontWeight: FontWeight.w500,
-            letterSpacing: -0.1,
-            color: cs.onSurface,
-          )
-        : theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700);
-    final previewStyle = sonar
-        ? TextStyle(fontSize: 13, height: 1.5, color: cs.onSurfaceVariant)
-        : theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant);
-    final timeStyle = sonar
-        ? sonarMono(context, fontSize: 11, color: cs.onSurfaceVariant)
-        : theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant);
+    final cs = Theme.of(context).colorScheme;
+    final colors = TgColors.of(context);
+    final sender = row.sender;
 
     Widget mark(IconData icon, {Color? color, String? tooltip}) {
-      final child = Icon(icon, size: 14, color: color ?? cs.onSurfaceVariant);
+      final child = Icon(icon, size: 14, color: color ?? colors.mark);
       return Padding(
-        padding: const EdgeInsetsDirectional.only(start: 4),
+        padding: const EdgeInsetsDirectional.only(start: 5),
         child: tooltip == null ? child : Tooltip(message: tooltip, child: child),
       );
     }
 
-    return InkWell(
+    return ChatRowFrame(
+      pinned: row.pinned,
+      divider: divider,
+      fullDivider: fullDivider,
       onTap: onTap,
       onLongPress: onLongPress,
-      child: Container(
-        color: row.pinned ? cs.primaryContainer.withValues(alpha: 0.15) : null,
-        padding: EdgeInsets.fromLTRB(side, desktop ? 8 : 12,
-            trailing == null ? side : side - rowIconInset, desktop ? 8 : 12),
-        child: Row(
-          children: [
-            ChatAvatar(row: row),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (target.isGroup)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 4),
-                          child: Icon(Icons.group,
-                              size: 16,
-                              color: cs.onSurfaceVariant,
-                              semanticLabel: text.t('sonar_filter_groups')),
-                        ),
-                      Expanded(
-                        child: Row(
-                          children: [
+      avatar: ChatAvatar(row: row),
+      name: row.name,
+      marks: [
+        if (row.isPrivate) mark(Icons.lock),
+        if (row.keyNeedsTrust)
+          mark(Icons.key_off,
+              color: cs.error, tooltip: text.t('group_key_needs_trust')),
+        if (row.keyConflict)
+          mark(Icons.gpp_maybe_outlined,
+              color: cs.error, tooltip: text.t('group_key_reused')),
+        if (row.muted) mark(Icons.volume_off),
+      ],
+      time: switch (row.time) {
+        final time? => formatListTime(time, language),
+        null => null,
+      },
+      sender: sender,
+      preview: DraftPreview(
+        target: target,
+        preview: row.preview,
+        text: text,
+        maxLines: sender == null ? 2 : 1,
+        style: ChatRowFrame.previewStyle(context),
+      ),
+      corner: row.unread > 0
+          ? UnreadBadge(count: row.unread, muted: row.muted)
+          : row.pinned
+              ? Padding(
+                  padding: const EdgeInsetsDirectional.only(
+                      start: 8, end: Tg.pinInset),
+                  child: Transform.rotate(
+                    angle: 0.7,
+                    child: Icon(Icons.push_pin,
+                        size: Tg.pin,
+                        color: colors.mark,
+                        semanticLabel: text.t('conv_pin')),
+                  ),
+                )
+              : null,
+      trailing: trailing,
+    );
+  }
+}
+
+/// 聊天列表一行的版式，会话行和「已归档」入口共用。
+class ChatRowFrame extends StatelessWidget {
+  const ChatRowFrame({
+    super.key,
+    this.pinned = false,
+    this.divider = true,
+    this.fullDivider = false,
+    required this.onTap,
+    this.onLongPress,
+    required this.avatar,
+    required this.name,
+    this.marks = const [],
+    this.time,
+    this.sender,
+    required this.preview,
+    this.corner,
+    this.trailing,
+  });
+
+  final bool pinned;
+  final bool divider;
+  final bool fullDivider;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final Widget avatar;
+  final String name;
+  final List<Widget> marks;
+  final String? time;
+  final String? sender;
+  final Widget preview;
+
+  /// 右下角的圆标或图钉。
+  final Widget? corner;
+  final Widget? trailing;
+
+  static TextStyle previewStyle(BuildContext context) => TextStyle(
+      fontSize: Tg.chatPreview,
+      height: Tg.chatLineHeight / Tg.chatPreview,
+      color: TgColors.of(context).secondary);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final colors = TgColors.of(context);
+    final line = Tg.scaled(context, Tg.chatLineHeight);
+    final sender = this.sender;
+    return Ink(
+      color: pinned ? colors.pinned : null,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: TgDivided(
+          show: divider,
+          indent: fullDivider ? 0 : ChatListRow.textStart,
+          endIndent: fullDivider ? 0 : Tg.side,
+          child: SizedBox(
+            height: ChatListRow.height(context),
+            child: Row(children: [
+              const SizedBox(width: Tg.side),
+              avatar,
+              const SizedBox(width: Tg.avatarGap),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      height: line,
+                      child: Row(children: [
+                        Expanded(
+                          child: Row(children: [
                             Flexible(
-                              child: Text(row.name,
+                              child: Text(name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: nameStyle),
+                                  style: TextStyle(
+                                      fontSize: Tg.chatName,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurface)),
                             ),
-                            if (row.isPrivate) mark(Icons.lock),
-                            if (row.keyNeedsTrust)
-                              mark(Icons.key_off,
-                                  color: cs.error,
-                                  tooltip: text.t('group_key_needs_trust')),
-                            if (row.keyConflict)
-                              mark(Icons.gpp_maybe_outlined,
-                                  color: cs.error,
-                                  tooltip: text.t('group_key_reused')),
-                            if (row.muted) mark(Icons.volume_off),
-                            if (row.pinned)
-                              mark(Icons.push_pin, color: cs.primary),
-                          ],
+                            ...marks,
+                          ]),
                         ),
-                      ),
-                      if (row.time case final time?) ...[
-                        const SizedBox(width: 8),
-                        Text(formatListTime(time, language),
-                            style: timeStyle),
-                      ],
-                    ],
-                  ),
-                  SizedBox(height: desktop ? 3 : (sonar ? 7 : 4)),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DraftPreview(
-                          target: target,
-                          preview: row.preview,
-                          text: text,
-                          style: previewStyle,
+                        if (time case final time?) ...[
+                          const SizedBox(width: 8),
+                          Text(time,
+                              style: TextStyle(
+                                  fontSize: Tg.chatTime,
+                                  height: 1.2,
+                                  color: colors.secondary)),
+                        ],
+                      ]),
+                    ),
+                    SizedBox(
+                      height: line * 2,
+                      child: Row(children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (sender != null)
+                                Text(sender,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: previewStyle(context)
+                                        .copyWith(color: cs.onSurface)),
+                              preview,
+                            ],
+                          ),
                         ),
-                      ),
-                      UnreadBadge(count: row.unread, muted: row.muted),
-                    ],
-                  ),
-                ],
+                        if (corner case final corner?) corner,
+                      ]),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            if (trailing case final trailing?) trailing,
-          ],
+              if (trailing case final trailing?) trailing,
+              SizedBox(
+                  width: trailing == null ? Tg.side : Tg.side - rowIconInset),
+            ]),
+          ),
         ),
       ),
     );
@@ -169,25 +254,11 @@ class ChatAvatar extends StatelessWidget {
     final label = row.name.isNotEmpty
         ? row.name.characters.first.toUpperCase()
         : '#';
-    final size = ChatListRow.avatarSize;
-    // 声呐皮肤用渐变头像，色板和 CircleAvatar 的不同
-    if (isSonarSkin(context)) {
-      return SkinAvatar(
-          seed: row.avatarSeed,
-          label: label,
-          size: size,
-          avatarUrl: row.avatarUrl);
-    }
-    final url = row.avatarUrl;
-    return CircleAvatar(
-      radius: size / 2,
-      backgroundColor:
-          url == null ? AppSkin.avatarColorFromSeed(row.avatarSeed) : null,
-      backgroundImage: url == null ? null : NetworkImage(url),
-      child: url == null
-          ? Text(label, style: AppSkin.avatarMonogramStyle())
-          : null,
-    );
+    return SkinAvatar(
+        seed: row.avatarSeed,
+        label: label,
+        size: Tg.chatAvatarSize,
+        avatarUrl: row.avatarUrl);
   }
 }
 

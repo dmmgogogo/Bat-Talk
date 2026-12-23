@@ -171,7 +171,6 @@ void main() {
     testWidgets('混排：按时间倒序，没有消息的群按建群时间；置顶在上：$name', (tester) async {
       final container = await show(tester, theme: theme);
       expect(shown(tester), [_fresh, _bob, _hike, _alice]);
-      expect(find.byIcon(Icons.group), findsNWidgets(2), reason: '群名前有群图标');
 
       // 群里来了新消息，不用重新拉列表就排到上面
       container
@@ -193,7 +192,7 @@ void main() {
 
   testWidgets('筛选：未读带数量、群聊；读过之后从未读里消失', (tester) async {
     final container = await show(tester);
-    await tester.tap(find.text('未读  2'));
+    await tester.tap(find.text('未读 2'));
     await tester.pumpAndSettle();
     expect(shown(tester), [_hike, _alice]);
     container.read(groupListProvider.notifier).clearUnreadCount(7);
@@ -221,14 +220,18 @@ void main() {
     expect(local.get('dev_u1_archived_conversations'), [8]);
 
     // 入口的未读合计包括群；免打扰的群不计，与底栏角标一致
-    int entry() => tester.widgetList<UnreadBadge>(find.byType(UnreadBadge)).first.count;
+    int entry() => tester
+        .widget<UnreadBadge>(find.descendant(
+            of: find.widgetWithText(ChatRowFrame, '已归档的聊天'),
+            matching: find.byType(UnreadBadge)))
+        .count;
     expect(entry(), 5);
     await tester.runAsync(
         () => container.read(groupMuteProvider.notifier).toggle(7));
     await tester.pumpAndSettle();
     expect(entry(), 0);
 
-    await tester.tap(find.text('已归档'));
+    await tester.tap(find.text('已归档的聊天'));
     await tester.pumpAndSettle();
     expect(shown(tester), [_bob, _hike]);
     await tapReal(tester, find.byIcon(Icons.unarchive_outlined).last);

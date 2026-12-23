@@ -59,6 +59,7 @@ import 'package:bat_talk/utils/attachment_payload.dart';
 import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -2605,7 +2606,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text(t.t('group_invite')));
     await settle(tester);
-    await tester.tap(find.byType(Checkbox));
+    await tester.tap(find.byType(TgCheck));
     await settle(tester);
     groups.slow = Completer();
     await tester.tap(find.text('${t.t('invite_confirm')} (1)'));
