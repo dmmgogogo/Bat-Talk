@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../services/auth_service.dart';
 import 'dial_codes.dart';
 import 'key_gate_screen.dart';
@@ -12,6 +13,7 @@ import '../../../providers/auth_provider.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/tg/tg_widgets.dart';
@@ -729,6 +731,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final colors = TgColors.of(context);
     final cs = Theme.of(context).colorScheme;
     final current = ref.watch(appLanguageProvider);
+    final mac = DesktopLayout.enabled;
     return PopupMenuButton<AppLanguage>(
       tooltip: text.t('language'),
       position: PopupMenuPosition.under,
@@ -742,7 +745,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         side: BorderSide(color: colors.glassBorder, width: Tg.hairline),
       ),
       clipBehavior: Clip.antiAlias,
-      constraints: const BoxConstraints(minWidth: 200),
+      constraints: BoxConstraints(minWidth: mac ? 150 : 200),
       menuPadding: const EdgeInsets.symmetric(vertical: 6),
       onSelected: (lang) =>
           ref.read(appLanguageProvider.notifier).setLanguage(lang),
@@ -751,25 +754,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         for (final language in AppLanguage.values)
           PopupMenuItem(
             value: language,
-            height: 46,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
+            height: mac ? 32 : 46,
+            padding: EdgeInsets.symmetric(horizontal: mac ? 12 : 18),
             child: Semantics(
               selected: language == current,
               child: Row(children: [
                 SizedBox(
-                  width: 32,
+                  width: mac ? 24 : 32,
                   child: language == current
                       ? Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: Icon(Icons.check_rounded,
-                              size: 22, color: cs.primary),
+                              size: mac ? 16 : 22, color: cs.primary),
                         )
                       : null,
                 ),
                 Flexible(
                   child: Text(languageNativeName(language),
                       style: TextStyle(
-                          fontSize: 17,
+                          fontSize: mac ? TgMac.text : 17,
                           letterSpacing: 0,
                           fontWeight: FontWeight.w400,
                           color: cs.onSurface)),
