@@ -32,6 +32,7 @@ import 'package:bat_talk/ui/widgets/sonar/encryption_hairline.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -655,6 +656,9 @@ void main() {
         await settle(tester);
       }
       expect(find.byType(CallScreen), findsNothing);
+      // 拨号在资料页里，回到聊天页
+      await tester.tap(find.byType(SettingsBackButton));
+      await settle(tester);
       expect(picker.calls, 0);
       await tester.tap(find.byType(VoiceRecorderButton));
       await tester.pump();

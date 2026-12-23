@@ -15,7 +15,8 @@ class VoiceRecorderButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ComposerCircleButton(icon: Icons.mic_none_rounded, onPressed: onTap);
+    return ComposerCircleButton(
+        icon: Icons.mic_none_rounded, iconSize: 30, onPressed: onTap);
   }
 }
 

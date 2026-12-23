@@ -383,10 +383,6 @@ class _RenderBubble extends RenderBox
   RenderBox get _body => childForSlot(_Slot.body)!;
   RenderBox get _time => childForSlot(_Slot.time)!;
 
-  @override
-  Iterable<RenderBox> get children =>
-      [if (_sender != null) _sender!, _body, _time];
-
   /// 最后一行文字的右端；算不出来时按占满一行处理。
   double _lastLineEnd() {
     RenderObject? node = _body;

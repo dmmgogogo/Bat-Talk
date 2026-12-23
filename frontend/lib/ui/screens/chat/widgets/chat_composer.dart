@@ -339,6 +339,7 @@ class ComposerCircleButton extends StatelessWidget {
   /// 图标颜色，默认 onSurface。
   final Color? iconColor;
   final double size;
+  final double iconSize;
 
   /// 图标顺时针转的角度（弧度）。
   final double angle;
@@ -350,6 +351,7 @@ class ComposerCircleButton extends StatelessWidget {
     this.tooltip,
     this.iconColor,
     this.size = ChatComposerStyle.buttonSize,
+    this.iconSize = 26,
     this.angle = 0,
   });
 
@@ -369,7 +371,7 @@ class ComposerCircleButton extends StatelessWidget {
             child: Icon(
               icon,
               color: iconColor ?? theme.colorScheme.onSurface,
-              size: 26,
+              size: iconSize,
             ),
           ),
           onPressed: onPressed,

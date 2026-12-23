@@ -230,10 +230,10 @@ class _InfoPageState extends State<InfoPage> {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      stops: const [0, 0.75, 1],
+                      stops: const [0, 0.85, 1],
                       colors: [
                         background,
-                        background.withValues(alpha: 0.9),
+                        background,
                         background.withValues(alpha: 0),
                       ],
                     ),

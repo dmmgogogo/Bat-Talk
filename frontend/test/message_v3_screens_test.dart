@@ -345,7 +345,7 @@ void main() {
     Set<Color?> around(String text) => {
           for (final c in tester.widgetList<Container>(find.ancestor(
               of: find.text(text), matching: find.byType(Container))))
-            if (c.decoration case BoxDecoration(:final color)) color
+            if (c.decoration case ShapeDecoration(:final color)) color
         };
     expect(around('mine.zip'), contains(meta.sentBgColor));
     expect(around('plan.pdf'), contains(meta.receivedBgColor));

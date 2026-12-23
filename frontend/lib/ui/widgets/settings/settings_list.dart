@@ -668,11 +668,13 @@ class SettingsActionRow extends StatelessWidget implements SettingsSeparated {
     required this.icon,
     required this.title,
     required this.onTap,
+    this.minHeight = Tg.cardRow,
   });
 
   final IconData icon;
   final String title;
   final VoidCallback onTap;
+  final double minHeight;
 
   @override
   double get separatorIndent => TgChat.settingsDivider;
@@ -682,6 +684,7 @@ class SettingsActionRow extends StatelessWidget implements SettingsSeparated {
     final cs = Theme.of(context).colorScheme;
     return _RowShell(
       onTap: onTap,
+      minHeight: minHeight,
       child: Row(children: [
         SizedBox(
           width: TgChat.settingsIcon,

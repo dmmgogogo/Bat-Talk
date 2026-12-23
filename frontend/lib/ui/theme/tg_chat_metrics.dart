@@ -127,6 +127,9 @@ abstract final class TgChat {
   static const double infoRow = 69;
   static const double infoLabelSize = 14;
 
+  /// 群成员卡片第一行的邀请。
+  static const double inviteRow = 44;
+
   /// 身份标签。
   static const double tagHeight = 20;
   static const double tagPadding = 6;

@@ -154,6 +154,7 @@ class GroupInfoScreen extends ConsumerWidget {
                   icon: Icons.person_add_alt_1_outlined,
                   title: text.t('group_invite'),
                   onTap: onInvite,
+                  minHeight: TgChat.inviteRow,
                 )
               : _memberRow(context, ref, text, members[i - 1], canEdit, me),
         ),
@@ -193,7 +194,7 @@ class GroupInfoScreen extends ConsumerWidget {
         )
       else
         // 有按钮的行右边距由按钮自己的留白补足
-        const SizedBox(width: 10),
+        const SizedBox(width: 4),
     ];
     return SettingsPersonRow(
       seed: '${member.userId}-${member.displayName}',

@@ -107,7 +107,8 @@ class SettingsPersonRow extends StatelessWidget {
       contentPadding: EdgeInsets.fromLTRB(
           check == null ? Tg.personSide : 8, 0, trailing == null ? 16 : 6, 0),
       horizontalTitleGap: Tg.avatarGap,
-      minVerticalPadding: 6,
+      // 名字 21.25 加说明 16.25，凑成一行的高度
+      minVerticalPadding: (Tg.personRow - 37.5) / 2,
       minTileHeight: Tg.personRow,
       onTap: onTap,
       leading: Opacity(
