@@ -144,7 +144,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
 
         if (acceptedFriends.isEmpty && blockedFriends.isEmpty) {
           return Column(children: [
-            if (_searchQuery.isEmpty) _requestsRow(text),
+            _requestsRow(text),
             Expanded(
               child: _searchQuery.isEmpty
                   ? _buildEmptyState(
@@ -163,7 +163,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           child: ListView(
             padding: const EdgeInsets.only(bottom: Tg.listBottom),
             children: [
-              if (_searchQuery.isEmpty) _requestsRow(text),
+              _requestsRow(text),
               for (final friend in acceptedFriends)
                 desktopRow(
                   onMenu: (anchor) =>
@@ -186,9 +186,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
           ),
         );
       },
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, stack) => Center(
-        child: Column(
+      // 好友没加载出来，也要能进好友请求
+      loading: () => Column(children: [
+        _requestsRow(text),
+        const Expanded(child: Center(child: CircularProgressIndicator())),
+      ]),
+      error: (error, stack) => Column(children: [
+        _requestsRow(text),
+        Expanded(child: Center(child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(Icons.error_outline,
@@ -201,8 +206,8 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
               child: Text(text.t('retry')),
             ),
           ],
-        ),
-      ),
+        ))),
+      ]),
     );
   }
 
@@ -462,8 +467,14 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
         icon: Icons.person_add_alt,
         label: text.t('friends_tab_new'),
         trailing: UnreadBadge(
-            count:
-                ref.watch(pendingRequestsProvider).valueOrNull?.length ?? 0),
+            // 只数等我处理的，我发出去的和已拒绝的不算
+            count: ref
+                    .watch(pendingRequestsProvider)
+                    .valueOrNull
+                    ?.where((r) =>
+                        !r.isInitiator && r.status == FriendStatus.pending)
+                    .length ??
+                0),
         onTap: () => _tabController.animateTo(1),
       );
 

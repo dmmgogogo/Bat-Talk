@@ -273,6 +273,22 @@ final visibleChatsProvider =
   ]);
 });
 
+/// 主列表最前面有几个是置顶的。单独算成一个数，会话内容变化时列表不用重建。
+final pinnedCountProvider =
+    Provider.autoDispose.family<int, ChatFilter>((ref, filter) {
+  final groups = ref.watch(groupPinProvider);
+  final chats =
+      ref.watch(chatFlagsProvider.select((f) => f.pinnedConversations));
+  final conversations = ref.watch(loadedConversationsProvider);
+  return ref
+      .watch(visibleChatsProvider(filter))
+      .items
+      .takeWhile((t) => t.isGroup
+          ? groups.contains(t.id)
+          : chats.contains(conversations?[t.id]?.id))
+      .length;
+});
+
 /// 已归档的，顺序同主列表。
 final archivedChatsProvider = Provider.autoDispose<ChatTargets>((ref) {
   final archived = ref.watch(_archivedTargetsProvider);

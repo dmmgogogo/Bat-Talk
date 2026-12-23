@@ -55,7 +55,6 @@ class ChatListRow extends ConsumerWidget {
     final text = AppText(language);
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
-    final sender = row.sender;
 
     Widget mark(IconData icon, {Color? color, String? tooltip}) {
       final child = Icon(icon, size: 14, color: color ?? colors.mark);
@@ -87,12 +86,11 @@ class ChatListRow extends ConsumerWidget {
         final time? => formatListTime(time, language),
         null => null,
       },
-      sender: sender,
       preview: DraftPreview(
         target: target,
         preview: row.preview,
         text: text,
-        maxLines: sender == null ? 2 : 1,
+        sender: row.sender,
         style: ChatRowFrame.previewStyle(context),
       ),
       corner: row.unread > 0
@@ -128,7 +126,6 @@ class ChatRowFrame extends StatelessWidget {
     required this.name,
     this.marks = const [],
     this.time,
-    this.sender,
     required this.preview,
     this.corner,
     this.trailing,
@@ -143,7 +140,8 @@ class ChatRowFrame extends StatelessWidget {
   final String name;
   final List<Widget> marks;
   final String? time;
-  final String? sender;
+
+  /// 名字下面的内容，占两行。
   final Widget preview;
 
   /// 右下角的圆标或图钉。
@@ -160,7 +158,6 @@ class ChatRowFrame extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
     final line = Tg.scaled(context, Tg.chatLineHeight);
-    final sender = this.sender;
     return Ink(
       color: pinned ? colors.pinned : null,
       child: InkWell(
@@ -213,17 +210,9 @@ class ChatRowFrame extends StatelessWidget {
                       height: line * 2,
                       child: Row(children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (sender != null)
-                                Text(sender,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: previewStyle(context)
-                                        .copyWith(color: cs.onSurface)),
-                              preview,
-                            ],
+                          child: Align(
+                            alignment: AlignmentDirectional.topStart,
+                            child: preview,
                           ),
                         ),
                         if (corner case final corner?) corner,
