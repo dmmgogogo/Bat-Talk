@@ -333,6 +333,8 @@ class _SyncApi extends GroupServiceSyncApi {
 class _Call implements CallService {
   final states = StreamController<CallStateEvent>.broadcast(sync: true);
   @override
+  int? remoteUserId;
+  @override
   CallState state = CallState.connected;
   @override
   int callDuration = 5;

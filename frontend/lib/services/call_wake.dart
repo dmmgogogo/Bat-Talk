@@ -79,12 +79,15 @@ class CallWake {
     CallService? callService,
     WebSocketService? wsService,
     void Function()? startCalls,
-  })  : _alert = alert ?? SystemCallAlert(),
+  })  : _injectedAlert = alert,
         _callService = callService,
         _ws = wsService ?? WebSocketService(),
         _startCalls = startCalls ?? _initializeCalls;
 
-  final SystemCallAlert _alert;
+  final SystemCallAlert? _injectedAlert;
+
+  /// 用到时才取，创建它要注册通道。
+  late final SystemCallAlert _alert = _injectedAlert ?? SystemCallAlert();
   final CallService? _callService;
   final WebSocketService _ws;
   final void Function() _startCalls;
