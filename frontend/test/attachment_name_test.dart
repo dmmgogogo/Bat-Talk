@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bat_talk/config/app_config.dart';
+import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_service.dart';
+import 'package:bat_talk/services/user_service.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/utils/attachment_name.dart';
@@ -11,6 +13,9 @@ import 'package:bat_talk/utils/exceptions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:image_picker/image_picker.dart';
+
+import 'image_metadata_fixtures.dart';
+import 'photo_test_helpers.dart' show exifJpeg;
 
 const _dir = '/data/user/0/app/cache';
 
@@ -221,7 +226,12 @@ void main() {
         request.response.headers.contentType = ContentType.json;
         request.response.write(jsonEncode({
           'code': 200,
-          'data': {'url': '/uploads/messages/1.bin', 'name': 'server.bin'},
+          'data': {
+            'url': '/uploads/messages/1.bin',
+            'name': 'server.bin',
+            'avatar': '/uploads/a.jpg',
+            'avatar_url': '/uploads/a.jpg',
+          },
         }));
         await request.response.close();
       });
@@ -269,6 +279,34 @@ void main() {
           '.m4a');
       expectHidden(await service.uploadEncryptedFile(XFile(file.path)),
           'secret-plan.m4a', '.bin');
+    });
+
+    test('头像、群头像：不带定位、机型和原文件名，方向还在；处理不了的不上传', () async {
+      const turned = '\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06';
+      for (final upload in <Future<String> Function(XFile)>[
+        UserService().uploadAvatar,
+        (file) => GroupService().uploadGroupAvatar(7, file),
+      ]) {
+        for (final (name, bytes, sent) in [
+          ('a.jpg', exifJpeg, 'avatar.jpg'),
+          ('b.png', gpsPng, 'avatar.png'),
+          ('c.webp', gpsWebp, 'avatar.webp'),
+          ('d.heic', gpsHeic, 'avatar.png'),
+        ]) {
+          final file = File('${temp.path}/secret-$name')
+            ..writeAsBytesSync(bytes);
+          expect(await upload(XFile(file.path)), '/uploads/a.jpg');
+          expect(body, contains('filename="$sent"'));
+          expect(body.toLowerCase(), isNot(contains('secret')), reason: name);
+          expect(body, isNot(contains('2026:01:02')), reason: name);
+          if (name != 'd.heic') expect(body, contains(turned), reason: name);
+        }
+        final before = requests;
+        final broken = File('${temp.path}/x.jpg')..writeAsStringSync('不是图片');
+        await expectLater(
+            upload(XFile(broken.path)), throwsA(isA<AppException>()));
+        expect(requests, before);
+      }
     });
 
     test('不允许的附件在上传前报当前语言的提示', () async {

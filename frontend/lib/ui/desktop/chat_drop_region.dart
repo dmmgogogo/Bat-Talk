@@ -18,9 +18,14 @@ import '../i18n/app_text.dart';
 /// 发送确认过的文件。返回的 Future 要等全部发完（或失败）才完成：完成后副本就删了。
 typedef SendLocalFiles = Future<void> Function(List<String> paths);
 
-/// 按图片消息发送的文件，其余按文件消息发。与 attachment_name.dart 的图片后缀一致。
-bool isImageFileName(String name) => const {'jpg', 'jpeg', 'png', 'gif', 'webp'}
-    .contains(name.split('.').last.toLowerCase());
+/// 按图片消息发送的文件，其余按文件消息发。HEIC 发送时转成 PNG。
+bool isImageFileName(String name) =>
+    const {'jpg', 'jpeg', 'png', 'gif', 'webp'}
+        .contains(name.split('.').last.toLowerCase()) ||
+    _isHeic(name);
+
+bool _isHeic(String name) =>
+    const {'heic', 'heif'}.contains(name.split('.').last.toLowerCase());
 
 /// 聊天页的文件拖放区（方案 1.7），包在 _buildChatBody 外面。
 ///
@@ -311,7 +316,9 @@ class _LocalFile {
       final stat = await FileStat.stat(path);
       final reason = switch (stat.type) {
         FileSystemEntityType.file =>
-          attachmentRejectReason(path.split('/').last, stat.size),
+          // 转成 PNG 才发，按转之后的后缀判断
+          attachmentRejectReason(
+              _isHeic(path) ? '.png' : path.split('/').last, stat.size),
         FileSystemEntityType.notFound => 'send_file_failed',
         _ => 'attachment_type_unsupported', // 文件夹
       };

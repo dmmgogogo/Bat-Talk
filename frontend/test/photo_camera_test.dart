@@ -11,6 +11,7 @@ import 'package:bat_talk/providers/photo_outbox_provider.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
+import 'package:bat_talk/services/outgoing_image.dart';
 import 'package:bat_talk/services/photo_capture.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/unsent_messages.dart';
@@ -22,12 +23,15 @@ import 'package:bat_talk/ui/screens/camera/photo_flow.dart';
 import 'package:bat_talk/ui/screens/camera/photo_preview_screen.dart';
 import 'package:bat_talk/ui/screens/camera/photo_recipients_screen.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/groups/group_chat_screen.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/theme/tg_metrics.dart';
 import 'package:bat_talk/ui/widgets/photo_sending.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
+import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/utils/photo_metadata.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +42,7 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'contact_key_test_helpers.dart';
+import 'image_metadata_fixtures.dart';
 import 'photo_test_helpers.dart';
 
 void main() {
@@ -170,6 +175,98 @@ void main() {
         Uint8List.sublistView(exifJpeg, 0, 30),
       ]) {
         expect(() => stripPhotoMetadata(bad), throwsFormatException);
+      }
+    });
+  });
+
+  group('各种格式', () {
+    Future<({int w, int h, int frames})> look(Uint8List bytes) async {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final image = (await codec.getNextFrame()).image;
+      return (w: image.width, h: image.height, frames: codec.frameCount);
+    }
+
+    void expectNoSecret(Uint8List bytes, {String? reason}) {
+      final raw = latin1.decode(bytes);
+      expect(raw, isNot(contains('Secret')), reason: reason);
+      expect(raw, isNot(contains('2026:01:02')), reason: reason);
+    }
+
+    for (final (name, source, extension) in [
+      ('JPEG', exifJpeg, '.jpg'),
+      ('PNG', gpsPng, '.png'),
+      ('WebP', gpsWebp, '.webp'),
+      ('动图 WebP', gpsAnimatedWebp, '.webp'),
+      ('动图 GIF', taggedGif, '.gif'),
+    ]) {
+      test('$name：信息去掉，尺寸、方向、帧数不变', () async {
+        expect(latin1.decode(source), contains('Secret'));
+        final clean = stripImageMetadata(source)!;
+        expect(clean.extension, extension);
+        expectNoSecret(clean.bytes);
+        // 动图 WebP 的样本把 EXIF 写成带前缀的，解码器认不出方向；重新写过之后认得出
+        expect(
+            await look(clean.bytes),
+            name == '动图 WebP'
+                ? (w: 8, h: 16, frames: 3)
+                : await look(source));
+        expect((await look(clean.bytes)).frames, name.startsWith('动图') ? 3 : 1);
+        expect(stripImageMetadata(clean.bytes)!.bytes, clean.bytes,
+            reason: '再处理一遍不变');
+        for (final cut in [source.length ~/ 2, source.length - 3]) {
+          expect(
+              () => stripImageMetadata(Uint8List.sublistView(source, 0, cut)),
+              throwsFormatException);
+        }
+      });
+    }
+
+    test('PNG 和 WebP 的方向标记留着', () {
+      const turned = '\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06';
+      for (final source in [gpsPng, gpsWebp, gpsAnimatedWebp]) {
+        expect(latin1.decode(stripImageMetadata(source)!.bytes),
+            contains(turned));
+      }
+    });
+
+    test('HEIC 转成 PNG：竖着的还是竖着', () async {
+      expect(latin1.decode(gpsHeic), contains('SecretMaker'));
+      expect(stripImageMetadata(gpsHeic), isNull);
+      final clean = await cleanImage(gpsHeic);
+      expect(clean.extension, '.png');
+      expectNoSecret(clean.bytes);
+      expect(await look(clean.bytes), (w: 32, h: 64, frames: 1));
+      expect(await look((await cleanImage(gpsHeic, maxSide: 16)).bytes),
+          (w: 8, h: 16, frames: 1));
+    });
+
+    test('读不懂的不发，也不留副本', () async {
+      final file = File('${temp.path}/a.jpg')..writeAsStringSync('不是图片');
+      var sent = 0;
+      await expectLater(
+          withCleanImage(XFile(file.path), (_) async => sent++),
+          throwsA(isA<AppException>().having(
+              (e) => e.message, 'message', t.t('image_unreadable'))));
+      expect(sent, 0);
+      expect(files(), [file.path]);
+    });
+
+    test('安卓选动图：换回没缩放过的原图；静态图用缩放过的', () async {
+      const uuid = '01234567-89ab-cdef-0123-456789abcdef';
+      Directory('${temp.path}/$uuid').createSync();
+      for (final (name, original, animated) in [
+        ('a.gif', taggedGif, true),
+        ('b.webp', gpsAnimatedWebp, true),
+        ('c.webp', gpsWebp, false),
+      ]) {
+        File('${temp.path}/$uuid/$name').writeAsBytesSync(original);
+        final scaled = File('${temp.path}/scaled_$name')
+          ..writeAsBytesSync(exifJpeg);
+        final frames = await withCleanImage(XFile(scaled.path), (clean) async {
+          expectNoSecret(await clean.readAsBytes(), reason: name);
+          return (await look(await clean.readAsBytes())).frames;
+        });
+        expect(frames, animated ? 3 : 1, reason: name);
       }
     });
   });
@@ -497,6 +594,97 @@ void main() {
         of: find.descendant(
             of: find.byType(PhotoRecipientsScreen), matching: find.text(name)),
         matching: find.byType(TgPersonRow));
+
+    for (final group in [false, true]) {
+      testWidgets('${group ? '群聊' : '私聊'}页：拍照、选图、几张一起发都不带定位，选文件发原文件',
+          (tester) async {
+        await show(tester);
+        openChatRoute<void>(navigatorKey.currentContext,
+            target: group
+                ? const DetailTarget.group(hikers)
+                : const DetailTarget.chat(bob),
+            builder: (_) => group
+                ? const GroupChatScreen(groupId: hikers)
+                : const ChatScreen(
+                    conversationId: bob, contactId: bob, contactName: '小林'));
+        await settle(tester, 20);
+        Future<void> attach(String label) async {
+          final count = messages.sent.length;
+          await tap(tester, find.byIcon(Icons.attach_file_rounded));
+          await tap(tester, find.text(t.t(label)));
+          for (var i = 0; i < 20 && messages.sent.length == count; i++) {
+            await settle(tester, 4);
+          }
+          await settle(tester);
+          expect(messages.sent, hasLength(count + 1), reason: label);
+        }
+
+        String put(String name, Uint8List bytes) =>
+            (File('${temp.path}/$name')..writeAsBytesSync(bytes)).path;
+        camera.shots.add(exifJpeg);
+        await attach('take_photo');
+        for (final (name, bytes) in [
+          ('b.png', gpsPng),
+          ('c.heic', gpsHeic),
+          ('d.gif', taggedGif),
+        ]) {
+          camera.picked = put(name, bytes);
+          await attach('pick_from_gallery');
+        }
+        expect(camera.sources, [
+          ImageSource.camera,
+          for (var i = 0; i < 3; i++) ImageSource.gallery
+        ]);
+        // Mac 的拖放、粘贴确认之后都交给它
+        final page = tester.state(
+            find.byType(group ? GroupChatScreen : ChatScreen)) as dynamic;
+        var done = false;
+        (page.sendLocalFiles([
+          put('e.JPG', exifJpeg),
+          put('f.webp', gpsWebp),
+          put('g.HEIC', gpsHeic),
+        ]) as Future<void>)
+            .then((_) => done = true);
+        for (var i = 0; i < 30 && !done; i++) {
+          await settle(tester, 4);
+        }
+        expect(done, isTrue);
+        expect({for (final m in messages.sent) m.type},
+            {AppConfig.messageTypeImage});
+        expect([for (final u in messages.uploaded.skip(1)) u.name],
+            ['b.png', 'c.png', 'd.gif', 'e.JPG', 'f.webp', 'g.png']);
+        for (final u in messages.uploaded) {
+          expect(latin1.decode(u.bytes), isNot(contains('Secret')),
+              reason: u.name);
+          if (u.name.endsWith('.gif')) continue;
+          final image = await tester.runAsync(() async =>
+              (await (await ui.instantiateImageCodec(u.bytes)).getNextFrame())
+                  .image);
+          // PNG 的方向标记由显示的一方决定认不认，与原图一致即可
+          if (u.name != 'b.png') {
+            expect(image!.height, greaterThan(image.width), reason: u.name);
+          }
+        }
+        expect(Directory('${temp.path}/${LocalContentCleaner.imageDir}')
+            .listSync(), isEmpty, reason: '副本用完就删');
+
+        // 作为文件发送：原样
+        FilePicker.platform = FakeFilePicker(put('h.jpg', exifJpeg));
+        await attach('attach_file');
+        expect(messages.sent.last.type, AppConfig.messageTypeFile);
+        expect(messages.uploaded.last.bytes, exifJpeg);
+
+        // 读不懂的：提示，不发
+        final count = messages.uploads.length;
+        camera.picked = put('i.png', Uint8List.fromList([1, 2, 3]));
+        await tap(tester, find.byIcon(Icons.attach_file_rounded));
+        await tap(tester, find.text(t.t('pick_from_gallery')));
+        await settle(tester, 20);
+        expect(find.textContaining(t.t('image_unreadable')), findsOneWidget);
+        expect(messages.uploads, hasLength(count));
+        await close(tester);
+      });
+    }
 
     testWidgets('相机按钮在写按钮左边、一样大、间距 12，标题居中；电脑没有', (tester) async {
       for (final (size, scale) in [

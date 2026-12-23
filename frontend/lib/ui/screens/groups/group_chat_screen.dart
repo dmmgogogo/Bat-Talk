@@ -755,6 +755,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     try {
       final payload = await _attachments.upload(
         imageFile,
+        messageType: AppConfig.messageTypeImage,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);
@@ -830,6 +831,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
     try {
       final payload = await _attachments.upload(
         file,
+        messageType: AppConfig.messageTypeFile,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);

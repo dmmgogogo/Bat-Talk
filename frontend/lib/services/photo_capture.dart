@@ -61,8 +61,11 @@ class PhotoCapture {
   /// 上次运行留下的照片：发送任务只在内存里，已经没有人用了。
   static Future<void> _sweep() async {
     try {
-      final dir = Directory('${(await getTemporaryDirectory()).path}/$folder');
-      if (await dir.exists()) await dir.delete(recursive: true);
+      final temp = (await getTemporaryDirectory()).path;
+      for (final name in [folder, LocalContentCleaner.imageDir]) {
+        final dir = Directory('$temp/$name');
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
     } catch (e) {
       debugPrint('清理上次的照片失败: $e');
     }

@@ -734,6 +734,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       // 1. 加密并上传文件
       final payload = await _attachments.upload(
         imageFile,
+        messageType: AppConfig.messageTypeImage,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);
@@ -819,6 +820,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       // 1. 加密并上传文件
       final payload = await _attachments.upload(
         file,
+        messageType: AppConfig.messageTypeFile,
         onSendProgress: (sent, total) {
           if (mounted && total > 0)
             setState(() => _uploadProgress = sent / total);

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:image_picker/image_picker.dart';
 import 'api_service.dart';
+import 'outgoing_image.dart';
 
 class UserService {
   final ApiService _apiService = ApiService();
@@ -30,11 +31,11 @@ class UserService {
 
   /// 上传头像文件
   Future<String> uploadAvatar(XFile file) async {
-    final bytes = await file.readAsBytes();
+    final image = await cleanImage(await file.readAsBytes(), maxSide: 1024);
     final formData = FormData.fromMap({
       'avatar': MultipartFile.fromBytes(
-        bytes,
-        filename: file.name,
+        image.bytes,
+        filename: 'avatar${image.extension}', // 服务器只看后缀
       ),
     });
 

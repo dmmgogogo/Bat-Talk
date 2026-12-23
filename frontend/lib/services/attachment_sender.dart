@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart' show XFile;
 import '../config/app_config.dart';
 import '../models/message_model.dart';
 import 'message_service.dart';
+import 'outgoing_image.dart';
 import 'signal_protocol_service.dart';
 
 /// 发送附件的共用步骤：聊天页和拍照转发都走这里。
@@ -17,10 +18,16 @@ class AttachmentSender {
 
   /// 加密并上传，返回要端到端加密的消息正文。每次调用用新的附件密钥，
   /// 发给几个会话就调几次，不能共用。
+  ///
+  /// 按图片发的先去掉定位、机型、时间等；按文件发的是用户要的原文件，不改。
   Future<String> upload(XFile file,
-      {void Function(int sent, int total)? onSendProgress}) async {
-    final result = await _messages.uploadEncryptedFile(file,
-        onSendProgress: onSendProgress);
+      {required int messageType,
+      void Function(int sent, int total)? onSendProgress}) async {
+    Future<Map<String, dynamic>> send(XFile file) => _messages
+        .uploadEncryptedFile(file, onSendProgress: onSendProgress);
+    final result = messageType == AppConfig.messageTypeImage
+        ? await withCleanImage(file, send)
+        : await send(file);
     return jsonEncode({
       'url': result['url'],
       'name': result['name'],

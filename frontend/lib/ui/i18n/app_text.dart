@@ -991,6 +991,8 @@ class AppText {
     'photo_row_sending': 'Sending photo… {percent}%',
     'photo_row_failed': 'Photo not sent',
     'photo_discard': 'Discard',
+    'image_unreadable':
+        'This image can\'t be processed, so it was not sent. Try another one or convert it to JPG or PNG.',
   };
 
   static const Map<String, String> _ja = {
@@ -1865,6 +1867,7 @@ class AppText {
     'photo_row_sending': '写真を送信中… {percent}%',
     'photo_row_failed': '写真を送信できませんでした',
     'photo_discard': '破棄',
+    'image_unreadable': 'この画像は処理できないため送信しませんでした。別の画像を選ぶか、JPG・PNG に変換してください',
   };
 
   static const Map<String, String> _zh = {
@@ -2748,5 +2751,6 @@ class AppText {
     'photo_row_sending': '正在发送照片… {percent}%',
     'photo_row_failed': '照片没有发出去',
     'photo_discard': '放弃',
+    'image_unreadable': '这张图片无法处理，没有发送。请换一张，或转成 JPG、PNG 再试',
   };
 }

@@ -236,6 +236,7 @@ class PhotoOutbox extends StateNotifier<List<PhotoSend>> {
     var shown = 0;
     return AttachmentSender(_container.read(messageServiceProvider)).upload(
       XFile(job.photo.photo.path),
+      messageType: AppConfig.messageTypeImage,
       onSendProgress: (sent, total) {
         if (total <= 0) return;
         job.progress = sent / total;

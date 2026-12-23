@@ -40,6 +40,9 @@ class FakeMessages implements MessageService {
   /// 每次上传的本机文件路径。
   final uploads = <String>[];
 
+  /// 实际上传的名字和内容（加密之前）。
+  final uploaded = <({String name, Uint8List bytes})>[];
+
   /// 设置后，每次上传、发送先等它；抛异常就是失败。
   Future<void> Function(int count)? onUpload;
   Future<void> Function(Sent message)? onSend;
@@ -50,6 +53,7 @@ class FakeMessages implements MessageService {
       {bool isVoice = false,
       void Function(int sent, int total)? onSendProgress}) async {
     uploads.add(file.path);
+    uploaded.add((name: file.name, bytes: File(file.path).readAsBytesSync()));
     final n = uploads.length;
     progress = onSendProgress;
     await onUpload?.call(n);
@@ -193,6 +197,10 @@ Conversation chatWith(int id, String name, String last, int minutes) =>
 class FakeCamera extends ImagePickerPlatform {
   /// 依次拍出的照片，null 是取消。
   final shots = <Uint8List?>[];
+  final sources = <ImageSource>[];
+
+  /// 相册选中的文件，设置后不用 [shots]。
+  String? picked;
   Exception? error;
   late Directory dir;
   int opened = 0, lostQueries = 0;
@@ -213,10 +221,11 @@ class FakeCamera extends ImagePickerPlatform {
     required ImageSource source,
     ImagePickerOptions options = const ImagePickerOptions(),
   }) async {
-    assert(source == ImageSource.camera);
+    sources.add(source);
     opened++;
     this.options = options;
     if (error case final e?) throw e;
+    if (picked case final path?) return XFile(path);
     final shot = shots.removeAt(0);
     final file = shot == null ? null : _write(shot);
     await whileOpen?.call();
