@@ -315,15 +315,18 @@ void main() {
 
   testWidgets('滑走的动画中点「编辑」不算；在别的页上底栏一直在', (tester) async {
     final container = await show(tester);
-    final at = tester.getCenter(pill('编辑'));
-    await tester.flingFrom(const Offset(195, 500), const Offset(-200, 0), 900);
+    // 往右滑去通话页，「编辑」跟着页面往右走，还在屏幕里
+    await tester.flingFrom(const Offset(150, 500), const Offset(130, 0), 900);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 40));
-    await tester.tapAt(at - const Offset(20, 0));
+    await tester.pump(const Duration(milliseconds: 20));
+    final at = tester.getCenter(pill('编辑'));
+    expect(at.dx, inExclusiveRange(50, 390));
+    await tester.tapAt(at);
     await tester.pump(const Duration(milliseconds: 10));
     expect(container.read(chatSelectionProvider(false)), isNull);
     await settle(tester);
     expect(find.byType(SonarBottomNav), findsOneWidget);
+    expect(find.byType(ConversationsTab), findsNothing);
     // 就算状态被别处打开，别的页上也不收底栏
     container.read(chatSelectionProvider(false).notifier).state = {kBob};
     await settle(tester);

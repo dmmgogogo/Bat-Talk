@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -523,8 +525,9 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         if (!flags.mounted) return;
         container.invalidate(messagesProvider(
             ChatKey(conversation.id, conversation.contactUserId)));
+        unawaited(flags.setUnreadMark(target, false).catchError(
+            (Object e) => debugPrint('清除手动未读失败: $e')));
         await flags.forgetConversation(conversation.id);
-        await flags.setUnreadMark(target, false);
       } catch (e) {
         debugPrint('删除对话后清理本机状态失败: $e');
       }
