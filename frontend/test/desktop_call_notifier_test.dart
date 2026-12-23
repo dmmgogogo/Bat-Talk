@@ -135,6 +135,8 @@ void main() {
   }
 
   test('关掉新消息通知、提示音和未读数：来电照样通知、Dock 照样跳', () async {
+    addTearDown(() => Hive.box(AppConfig.settingsBox)
+        .deleteAll([for (final pref in DesktopPref.values) pref.key]));
     for (final pref in [
       DesktopPref.notifications,
       DesktopPref.sound,
