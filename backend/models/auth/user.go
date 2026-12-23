@@ -61,7 +61,7 @@ func (u *User) TableName() string {
 // 新版客户端每台设备一行，按 (user_id, install_id) 定位；旧版每种类型一行，按 (user_id, device_type) 定位。
 // 「旧版行」就是 install_id IS NULL 的行。旧版行之间没有唯一键兜底（迁移 021 删掉了），
 // 注册时靠锁 users 行防重。
-// 末尾三个字段不出现在接口响应里：/devices/list 目前直接返回本结构体，旧版响应要保持不变。
+// 末尾带 json:"-" 的字段不出现在接口响应里：/devices/list 目前直接返回本结构体，旧版响应要保持不变。
 type Device struct {
 	ID           int64      `orm:"pk;auto;column(id)" json:"id"`
 	UserID       int64      `orm:"column(user_id);index" json:"user_id"`
@@ -81,6 +81,10 @@ type Device struct {
 	SessionVersion int `orm:"column(session_version);default(0)" json:"-"`
 	// IdentityFP 这台设备最近一次证明持有的身份公钥指纹，空串表示没有
 	IdentityFP string `orm:"column(identity_fp);size(16)" json:"-"`
+	// VoIPToken iOS 的 PushKit token，非空表示这台设备用 VoIP 推送接来电
+	VoIPToken string `orm:"column(voip_token);size(200)" json:"-"`
+	// CallPush 来电推送协议版本，0 表示没有上报（旧版客户端）
+	CallPush int `orm:"column(call_push);default(0)" json:"-"`
 }
 
 func (d *Device) TableName() string {
@@ -937,6 +941,43 @@ func UpdateInstallPushToken(userID int64, session InstallSession, deviceType, pu
 	})
 }
 
+// CallPushUpdate 设备上报的来电推送能力，nil 表示没有上报、保留已有值
+type CallPushUpdate struct {
+	VoIPToken *string
+	CallPush  *int
+}
+
+// UpdateInstallCallPush 新版客户端更新来电推送能力（按 user_id + install_id 定位）。
+// 空 token 和 0 是有效值，表示这台设备不再接来电推送。
+// 不接推送的类型忽略，voip_token 只存 iOS 的，类型以设备行为准。
+// token 的会话已失效返回 ErrTokenVersionChanged。
+func UpdateInstallCallPush(userID int64, session InstallSession, update CallPushUpdate) error {
+	if update.VoIPToken == nil && update.CallPush == nil {
+		return nil
+	}
+	return withUserRowLock(userID, func(tx orm.TxOrmer, tokenVersion int) error {
+		device, err := getSessionDevice(tx, userID, tokenVersion, session)
+		if err != nil {
+			return err
+		}
+		if !supportsPush(device.DeviceType) {
+			return nil
+		}
+		cols := []string{"UpdatedAt"}
+		device.UpdatedAt = time.Now()
+		if update.VoIPToken != nil && device.DeviceType == "ios" {
+			device.VoIPToken = strings.TrimSpace(*update.VoIPToken)
+			cols = append(cols, "VoIPToken")
+		}
+		if update.CallPush != nil {
+			device.CallPush = *update.CallPush
+			cols = append(cols, "CallPush")
+		}
+		_, err = tx.Update(device, cols...)
+		return err
+	})
+}
+
 func updatePushToken(userID int64, deviceType, pushProvider, pushToken string, find func(tx orm.TxOrmer, tokenVersion int) (*Device, error)) error {
 	// 空 token 一律拒绝：这个接口的唯一用途就是写入有效 token，
 	// 允许空值只会把库里已有的 token 抹掉。
@@ -1027,6 +1068,8 @@ func deactivateDeviceParams(now time.Time) orm.Params {
 	return orm.Params{
 		"is_active":  false,
 		"push_token": "",
+		"voip_token": "",
+		"call_push":  0,
 		"updated_at": now,
 	}
 }

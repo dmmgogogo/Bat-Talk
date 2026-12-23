@@ -10,7 +10,7 @@ import (
 
 // clearPushTokenParams 只停止推送、不停用设备要写的字段
 func clearPushTokenParams(now time.Time) orm.Params {
-	return orm.Params{"push_token": "", "updated_at": now}
+	return orm.Params{"push_token": "", "voip_token": "", "call_push": 0, "updated_at": now}
 }
 
 // ClearInstallPushToken 新版设备自己调停用接口时用：停止推送，但设备仍在登录设备列表里。
