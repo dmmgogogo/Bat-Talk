@@ -64,7 +64,7 @@ enum CallPushDecision: Equatable {
     /// 重启后还没解锁过，读不到本机数据
     case locked
     case notReady
-    /// 本机有另一通在响铃、通话中或拨出中
+    /// 应用内正有电话，或本机有另一通在响铃、通话中或拨出中
     case busy
     /// 这一通在本机已经结束
     case ended
@@ -75,6 +75,7 @@ enum CallPushDecision: Equatable {
     dataReadable: Bool,
     ready: @autoclosure () -> Bool,
     activeCallId: String?,
+    appBusy: Bool,
     endedCallIds: [String]
   ) -> CallPushDecision {
     guard let push = CallPush(payload), let uuid = CallPush.uuid(push.callId) else {
@@ -83,7 +84,7 @@ enum CallPushDecision: Equatable {
     guard push.callId != activeCallId else { return .reportAgain }
     guard dataReadable else { return .endImmediately(.locked) }
     guard ready() else { return .endImmediately(.notReady) }
-    guard activeCallId == nil else { return .endImmediately(.busy) }
+    guard activeCallId == nil, !appBusy else { return .endImmediately(.busy) }
     guard !endedCallIds.contains(push.callId) else { return .endImmediately(.ended) }
     return .ring(push, uuid)
   }
@@ -185,8 +186,10 @@ final class CallKitBridge: NSObject {
     let uuid: UUID
     var phase: Phase
     var expiresAt = Date.distantFuture
-    /// 用户点的接听 Dart 已经知道
-    var isAnswerDelivered = false
+    /// 用户点的接听 Dart 已经回执（ackPending）
+    var isAnswerAcked = false
+    /// 系统接受了上报
+    var isShown = false
 
     var incomingArguments: [String: Any] {
       [
@@ -201,6 +204,7 @@ final class CallKitBridge: NSObject {
   private static let readyKey = "call_alert_ready"
   private static let friendNamesKey = "call_alert_friend_names"
   private static let maxEndedCallIds = 8
+  private static let maxDeclined = 4
   /// 响铃最多这么久，和推送里 ttl 的上限相同
   private static let maxRing: TimeInterval = 120
 
@@ -222,10 +226,21 @@ final class CallKitBridge: NSObject {
   private var active: Call?
   private var answerAction: CXAnswerCallAction?
   private var timer: DispatchWorkItem?
-  /// 用户已在系统界面点了挂断，Dart 还不知道
-  private var declined: Call?
+  /// 用户已在系统界面点了挂断，Dart 还没有回执
+  private var declined: [Call] = []
+  /// 正在响的那一通还在等系统答复时，又来问有没有显示出来的
+  private var shownWaiters: [(Bool) -> Void] = []
+  /// Dart 报告应用内正有电话，包括没有经过系统界面的
+  private var isAppBusy = false
   /// 最近结束的几通，迟到或重放的推送不再响
   private var endedCallIds: [String] = []
+  /// 应用内和系统界面各自的静音状态。应用内的以 Dart 最近一次 setMuted 为准
+  private var isAppMuted = false
+  private var isSystemMuted = false
+  /// 系统界面上按的静音，等 Dart 用 setMuted 确认，先按的在前
+  private var muteActions: [CXSetMutedCallAction] = []
+  /// 为了和应用内一致而请求的静音，不再通知 Dart，否则会来回触发
+  private var ownMuteRequests: Set<UUID> = []
   private var isAudioActive = false
   /// 接通之前系统就激活了音频会话，留到接通时再用
   private var earlyActivation: AVAudioSession?
@@ -311,6 +326,7 @@ final class CallKitBridge: NSObject {
       dataReadable: isDataReadable(),
       ready: isReady,
       activeCallId: active?.callId,
+      appBusy: isAppBusy,
       endedCallIds: endedCallIds
     )
     switch decision {
@@ -345,24 +361,35 @@ final class CallKitBridge: NSObject {
     }
   }
 
-  /// 来电先从长连接到达，由 Dart 要求响铃。推送先到的话已经在响，什么都不做。
-  private func show(callId: String, userId: Int64, expMs: Int64) {
+  /// 来电先从长连接到达，由 Dart 要求响铃。推送先到的话已经在响，不重复上报。
+  /// 回答系统界面有没有显示出来，不行的话由 Dart 决定怎么提醒。
+  private func show(
+    callId: String, userId: Int64, expMs: Int64, completion: @escaping (Bool) -> Void
+  ) {
+    if let current = active, current.callId == callId {
+      if current.phase == .ringing, !current.isShown {
+        shownWaiters.append(completion)
+      } else {
+        completion(true)
+      }
+      return
+    }
     let expiresAt = min(
       Date(timeIntervalSince1970: TimeInterval(expMs) / 1000),
       Date().addingTimeInterval(CallKitBridge.maxRing))
-    guard let standardUUID = CallPush.uuid(callId), userId > 0, expiresAt > Date(),
-          active?.callId != callId, declined?.callId != callId
-    else { return }
+    guard reporter != nil, let standardUUID = CallPush.uuid(callId), userId > 0,
+          expiresAt > Date(), !declined.contains(where: { $0.callId == callId })
+    else { return completion(false) }
     if let current = active {
       // 正在响的只是推送说的，没有验证过；Dart 要求响的这一通已经验证过
-      guard current.phase == .ringing else { return }
+      guard current.phase == .ringing else { return completion(false) }
       finish(current, reason: .failed)
     }
     // 结束过又要重新响的换一个 UUID，系统可能不接受用过的
     let uuid = endedCallIds.contains(callId) ? UUID() : standardUUID
-    ring(Call(callId: callId, userId: userId, uuid: uuid, phase: .ringing, expiresAt: expiresAt)) {
-      _ in
-    }
+    ring(
+      Call(callId: callId, userId: userId, uuid: uuid, phase: .ringing, expiresAt: expiresAt),
+      completion: completion)
   }
 
   private func ring(_ call: Call, completion: @escaping (_ shown: Bool) -> Void) {
@@ -378,9 +405,18 @@ final class CallKitBridge: NSObject {
         // 勿扰、专注模式等：系统不显示，本机不响，也不替用户拒接
         NSLog("[CallKit] 系统没有显示来电: \(error.localizedDescription)")
         self?.clear(call.uuid)
+      } else if self?.active?.uuid == call.uuid {
+        self?.active?.isShown = true
       }
       completion(error == nil)
+      self?.answerShownWaiters(error == nil)
     }
+  }
+
+  private func answerShownWaiters(_ shown: Bool) {
+    let waiters = shownWaiters
+    shownWaiters = []
+    waiters.forEach { $0(shown) }
   }
 
   // MARK: - 拨出和接通
@@ -435,13 +471,47 @@ final class CallKitBridge: NSObject {
     case .ringing, .starting, .connected:
       break
     }
+    syncMuted()
+  }
+
+  /// Dart 报告应用内现在是否静音：确认系统界面上按的，或让系统界面跟上。
+  private func setMuted(_ muted: Bool) {
+    guard active != nil else { return }
+    isAppMuted = muted
+    if !muteActions.isEmpty {
+      let action = muteActions.removeFirst()
+      if action.isMuted == muted {
+        isSystemMuted = muted
+        action.fulfill()
+      } else {
+        action.fail()
+      }
+    }
+    syncMuted()
+  }
+
+  private func syncMuted() {
+    guard let call = active, call.phase == .dialing || call.phase == .connected,
+          muteActions.isEmpty, isAppMuted != isSystemMuted
+    else { return }
+    let muted = isAppMuted
+    let action = CXSetMutedCallAction(call: call.uuid, muted: muted)
+    ownMuteRequests.insert(action.uuid)
+    isSystemMuted = muted
+    requestTransaction?(CXTransaction(action: action)) { [weak self] error in
+      guard let error = error, let self = self,
+            self.ownMuteRequests.remove(action.uuid) != nil
+      else { return }
+      NSLog("[CallKit] 系统界面没有跟上静音: \(error.localizedDescription)")
+      self.isSystemMuted = !muted
+    }
   }
 
   // MARK: - 结束
 
   private func end(callId: String, reason: String?) {
     guard CallPush.isCallId(callId) else { return }
-    if declined?.callId == callId { declined = nil }
+    declined.removeAll { $0.callId == callId }
     guard let call = active, call.callId == callId else {
       // 推送可能还在路上
       rememberEnded(callId)
@@ -472,9 +542,15 @@ final class CallKitBridge: NSObject {
     timer = nil
     answerAction?.fail()
     answerAction = nil
+    muteActions.forEach { $0.fail() }
+    muteActions = []
+    ownMuteRequests = []
+    isAppMuted = false
+    isSystemMuted = false
     earlyActivation = nil
     if call.phase != .ringing { audio.endSystemCall() }
     rememberEnded(call.callId)
+    answerShownWaiters(false)
     return call
   }
 
@@ -537,7 +613,7 @@ final class CallKitBridge: NSObject {
     }
   }
 
-  private func handle(_ call: FlutterMethodCall, result: FlutterResult) {
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let arguments = call.arguments as? [String: Any]
     let callId = arguments?["callId"] as? String ?? ""
     switch call.method {
@@ -552,8 +628,8 @@ final class CallKitBridge: NSObject {
     case "show":
       show(
         callId: callId, userId: CallPush.integer(arguments?["fromUserId"]) ?? 0,
-        expMs: CallPush.integer(arguments?["expMs"]) ?? 0)
-      result(nil)
+        expMs: CallPush.integer(arguments?["expMs"]) ?? 0
+      ) { result($0) }
     case "end":
       end(callId: callId, reason: arguments?["reason"] as? String)
       result(nil)
@@ -562,6 +638,15 @@ final class CallKitBridge: NSObject {
       result(nil)
     case "connected":
       connected(callId: call.arguments as? String ?? "")
+      result(nil)
+    case "setMuted":
+      if let muted = call.arguments as? Bool { setMuted(muted) }
+      result(nil)
+    case "setBusy":
+      isAppBusy = call.arguments as? Bool ?? false
+      result(nil)
+    case "ackPending":
+      ackPending(callId: call.arguments as? String ?? "")
       result(nil)
     case "takePending":
       result(takePending())
@@ -577,45 +662,51 @@ final class CallKitBridge: NSObject {
     token ?? pushRegistry?.pushToken(for: .voIP).map(CallKitBridge.hex) ?? ""
   }
 
-  /// 正在响的来电每次都返回；用户点的接听、挂断送到 Dart 之后不再返回。都没有时为 nil。
+  /// 正在响的来电，和用户点了、Dart 还没有回执的接听和挂断，到期前每次都返回。都没有时为 nil。
+  /// 不能取一次就清掉：Dart 那边等结果会超时，超时的话用户的操作就丢了。
   private func takePending() -> [String: Any]? {
     isListening = true
     var incoming: [[String: Any]] = []
     var actions: [[String: Any]] = []
-    if let call = declined {
-      declined = nil
-      let isKnown = call.phase != .ringing && (call.phase != .answering || call.isAnswerDelivered)
-      if isKnown || call.expiresAt > Date() {
-        // Dart 还不知道有这一通，只说挂断它对不上号
-        if !isKnown { incoming.append(call.incomingArguments) }
-        actions.append(call.actionArguments.merging(["type": "decline"]) { $1 })
+    declined.removeAll { $0.expiresAt <= Date() }
+    for call in declined {
+      // Dart 可能还不知道有这一通，只说挂断它对不上号
+      if call.phase == .ringing || (call.phase == .answering && !call.isAnswerAcked) {
+        incoming.append(call.incomingArguments)
       }
+      actions.append(call.actionArguments.merging(["type": "decline"]) { $1 })
     }
     if let call = active {
       if call.phase == .ringing {
         incoming.append(call.incomingArguments)
-      } else if call.phase == .answering, !call.isAnswerDelivered {
-        active?.isAnswerDelivered = true
+      } else if call.phase == .answering, !call.isAnswerAcked {
         actions.append(call.actionArguments.merging(["type": "answer"]) { $1 })
       }
     }
     return incoming.isEmpty && actions.isEmpty ? nil : ["incoming": incoming, "actions": actions]
   }
 
-  /// 来电事件。没送到的留给下一次 takePending。
-  private func send(_ method: String, _ arguments: Any, onDelivered: @escaping () -> Void = {}) {
+  /// Dart 已经处理了这一通的接听或挂断。
+  private func ackPending(callId: String) {
+    declined.removeAll { $0.callId == callId }
+    if active?.callId == callId, active?.phase == .answering { active?.isAnswerAcked = true }
+  }
+
+  /// 来电事件。有没有送达都以 ackPending 为准，在那之前 takePending 一直返回。
+  private func send(_ method: String, _ arguments: Any) {
     guard isListening else { return }
-    channel?.invokeMethod(method, arguments: arguments) { result in
-      if result is FlutterError || (result as? NSObject) === FlutterMethodNotImplemented { return }
-      onDelivered()
-    }
+    channel?.invokeMethod(method, arguments: arguments)
   }
 
   private func sendDecline(_ call: Call) {
-    declined = call
-    send("onDecline", call.callId) { [weak self] in
-      if self?.declined?.uuid == call.uuid { self?.declined = nil }
+    var call = call
+    // 已经接听或拨出的，响铃的到期时间不再适用
+    if call.phase != .ringing {
+      call.expiresAt = Date().addingTimeInterval(CallKitBridge.maxRing)
     }
+    declined.append(call)
+    if declined.count > CallKitBridge.maxDeclined { declined.removeFirst() }
+    send("onDecline", call.callId)
   }
 
   private func updateToken(_ value: String) {
@@ -657,6 +748,7 @@ extension CallKitBridge: CXProviderDelegate {
   func providerDidReset(_ provider: CXProvider) {
     // 重置之后之前的动作都作废，不用再回复
     answerAction = nil
+    muteActions = []
     guard let uuid = active?.uuid, let call = clear(uuid), call.phase != .ringing else { return }
     sendDecline(call)
   }
@@ -670,16 +762,14 @@ extension CallKitBridge: CXProviderDelegate {
     answerAction = action
     active?.phase = .answering
     audio.beginSystemCall()
-    // 取代响铃到期的计时。Dart 知道之后由它计时，这里只管它一直没有起来的情况
+    // 取代响铃到期的计时。Dart 回执之后由它计时，这里只管它一直没有起来的情况
     schedule(after: answerWait) { [weak self] in
-      guard let call = self?.active, call.uuid == action.callUUID, !call.isAnswerDelivered else {
+      guard let call = self?.active, call.uuid == action.callUUID, !call.isAnswerAcked else {
         return
       }
       self?.finish(call, reason: .failed)
     }
-    send("onAnswer", call.actionArguments) { [weak self] in
-      if self?.active?.uuid == call.uuid { self?.active?.isAnswerDelivered = true }
-    }
+    send("onAnswer", call.actionArguments)
   }
 
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
@@ -704,11 +794,23 @@ extension CallKitBridge: CXProviderDelegate {
     } else {
       active?.phase = .dialing
     }
+    syncMuted()
   }
 
-  /// 通道里没有静音，让系统界面上的按钮弹回去，不能显示已静音却还在收音。
+  /// 挂起到 Dart 用 setMuted 报告实际状态为止。不能只看事件有没有送达：
+  /// Dart 没处理的话，系统界面会显示已静音却还在收音。
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-    action.fail()
+    if ownMuteRequests.remove(action.uuid) != nil {
+      action.fulfill()
+      return
+    }
+    guard let call = active, call.uuid == action.callUUID, call.phase != .ringing, isListening
+    else {
+      action.fail()
+      return
+    }
+    muteActions.append(action)
+    channel?.invokeMethod("onSetMuted", arguments: action.isMuted)
   }
 
   /// 超时的动作不能再 fulfill 或 fail。
@@ -716,7 +818,9 @@ extension CallKitBridge: CXProviderDelegate {
     if let answer = answerAction, answer === action, let call = active {
       answerAction = nil
       finish(call, reason: .failed)
-      if call.isAnswerDelivered { sendDecline(call) }
+      if call.isAnswerAcked { sendDecline(call) }
+    } else if let mute = muteActions.firstIndex(where: { $0 === action }) {
+      muteActions.remove(at: mute)
     } else if let start = action as? CXStartCallAction {
       leaveSystemCall(start.callUUID)
     }

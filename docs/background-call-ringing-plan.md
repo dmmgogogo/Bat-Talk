@@ -241,21 +241,26 @@ FCM 结束
 | Dart → 原生 | `capabilities()` | 返回 `{system: bool, reason}`。iOS：CallKit 是否启用。安卓：恒为真 |
 | | `setReady(bool)` | 4.2 的四个条件是否都满足。原生存下来，为假时安卓忽略来电推送，iOS 上报后立刻结束 |
 | | `setFriendNames({用户号: 名字})` | 好友名镜像，原生存在自己的偏好存储里。好友列表变化时全量覆盖，退出登录时清空 |
-| | `show(callId, fromUserId, expMs)` | 让系统界面为这通来电响铃，按 `callId` 幂等。应用在后台但进程活着、来电经长连接到达时用。iOS 上正在响的若是另一通只有推送说过、没验证的来电，让位给这一通 |
+| | `show(callId, fromUserId, expMs)` | 让系统界面为这通来电响铃，按 `callId` 幂等。返回布尔：系统来电是否真的显示出来（勿扰、停用、参数不合规、另一通正在接听或通话中、用户刚挂断过这一通都是假）。应用在后台但进程活着、来电经长连接到达时用。iOS 上正在响的若是另一通只有推送说过、没验证的来电，让位给这一通 |
 | | `end(callId, reason)` | 结束系统来电界面。`reason`：`answered_elsewhere`、`remote_ended`、`failed`、`unanswered`、`declined` |
 | | `connected(callId)` / `startOutgoing(callId, toUserId)` | iOS 专用，见 I3。安卓空实现。iOS 上**每一通**电话接通时都要调 `connected`，包括应用内接听的和旧格式通话号的：原生据此决定音频由系统还是由 WebRTC 激活，漏调会没有声音 |
-| | `takePending()` | 取走 Dart 还不知道的事：原生正在响的来电（`callId`、`fromUserId`、`expMs`）和用户已经在系统界面上点的操作。**通道注册后、每次 `ensureStarted` 都调一次**：冷启动时原生上报在前、Dart 注册通道在后，那时发的事件会丢 |
+| | `setMuted(bool)` | iOS 专用，报告应用内**现在**是否静音，让系统界面跟上。两种时候要调：应用内改了静音；处理完 `onSetMuted`（**即使状态没变也要调**，原生靠它完成系统界面上的动作）。值和系统界面相同时什么都不做，由它引起的系统动作也不会再发 `onSetMuted`，不会成环。安卓空实现 |
+| | `takePending()` | 取得 Dart 还没处理的事：原生正在响的来电（`callId`、`fromUserId`、`expMs`）和用户已经在系统界面上点的操作。**通道注册后、每次 `ensureStarted` 都调一次**：冷启动时原生上报在前、Dart 注册通道在后，那时发的事件会丢 |
+| | `ackPending(callId)` | Dart 处理了这一通的接听或挂断后回执，原生才清掉。接听在交给协调器后就回执，**不要等接通**：iOS 上 10 秒内没有回执会当作 Dart 没起来，以失败结束。收到 `onAnswer`、`onDecline` 事件处理完也要回执 |
+| | `setBusy(bool)` | 应用内正有电话。iOS 用来补强占线判断（没有经过系统界面的通话原生不知道）：为真时别的来电推送上报后立刻结束；不影响 `show` |
 | | `voipToken()` | iOS 专用，取当前的 PushKit token，没有返回空串。首个 token 可能早于 Dart 注册通道，注册后要主动取一次 |
 | 原生 → Dart | `onIncoming(callId, fromUserId, expMs)` | 原生因推送开始响铃。系统没有显示（勿扰等）时不发，由 `show` 引起的不发 |
 | | `onAnswer(callId, fromUserId)` / `onDecline(callId)` | 用户在系统界面上的操作。通话中、拨出中从系统界面挂断也是 `onDecline` |
 | | `onAudioActive(bool)` | iOS 专用，系统激活或收回音频会话 |
+| | `onSetMuted(bool)` | iOS 专用，用户在系统界面上按了静音。Dart 把麦克风设成这个状态后调 `setMuted(实际状态)`；一直不调，系统界面上的动作会超时 |
 | | `onVoipToken(token)` | iOS 专用，PushKit token 更新或失效（空串）。走这条新通道，不经 `main.dart` 里 `secure_chat/push` 的统一处理器 |
 
 参数格式以 `system_call_alert.dart` 的注释为准：单个参数直接传值，多个参数传以参数名为键的 Map。`takePending` 返回 `{incoming: [{callId, fromUserId, expMs}], actions: [{type, callId, fromUserId}]}`，`type` 是 `answer` 或 `decline`，没有时返回空：
 
 - Dart 第一次调 `takePending` 之后，原生才发 `onIncoming`、`onAnswer`、`onDecline`；之前的都留给 `takePending`。
-- 正在响的来电每次都返回；接听、挂断送到 Dart（取走，或事件得到回复）后不再返回。
-- iOS 上挂断了一通 Dart 还不知道的来电时，`incoming` 和 `actions` 里都有它，过了 `expMs` 就不再返回。
+- 正在响的来电、没有回执的接听和挂断，到期前每次都返回，同一件事 Dart 会收到多次。不能取一次就清掉：Dart 等结果会超时，用户的操作就丢了。
+- iOS 的到期：接听等到 10 秒上限为止；已接听或拨出的通话从系统界面挂断的，保留 120 秒；其余到 `expMs`。
+- iOS 上挂断了一通 Dart 还不知道的来电时，`incoming` 和 `actions` 里都有它。
 
 `call_id` 是 16 字节的十六进制 `[规格 1.5]`，iOS 把这 32 个字符加上连字符当作 CallKit 的 UUID，不需要映射表。例外：上报后立刻结束的、结束后又重新响的，用新的随机 UUID。
 
