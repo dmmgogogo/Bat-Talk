@@ -19,10 +19,12 @@ import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
+import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'contact_key_test_helpers.dart';
+import 'sync_test_helpers.dart';
 
 const kMe = 1;
 const kAlice = DetailTarget.chat(7), kBob = DetailTarget.chat(8);
@@ -75,6 +77,9 @@ class HomeData {
   /// 列表接口的调用次数。
   int chatFetches = 0, groupFetches = 0, friendFetches = 0;
   final calls = <String>[];
+
+  /// 消息同步的服务器，请求记在 [FakeSyncServer.calls]。
+  final sync = FakeSyncServer();
 
   /// 这些会话的删除会失败。
   final failing = <int>{};
@@ -218,6 +223,10 @@ List<Override> homeOverrides(HomeData data) => [
       groupPinProvider.overrideWith((ref) => LocalSet('pinned_groups')),
       groupMuteProvider.overrideWith((ref) => LocalSet('muted_groups')),
       userIdProvider.overrideWithValue(kMe),
+      syncCoordinatorProvider.overrideWithValue(SyncCoordinator.test(
+          api: data.sync,
+          openState: (_) async => MemorySyncState(),
+          currentAccount: () => (prefix: prefixOf(kMe), userId: kMe))),
       groupMessagesProvider.overrideWith((ref, id) => GroupMessagesNotifier(
           ref.watch(groupServiceProvider), id,
           currentUserId: () => kMe)),

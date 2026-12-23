@@ -150,6 +150,7 @@ void main() {
         isGroup: false, id: 7)
       ..edit('没写完的');
     net.requests.clear();
+    data.sync.calls.clear();
     final fetches = (data.chatFetches, data.groupFetches, data.friendFetches);
     for (final target in [kAlice, kHike, kBob]) {
       final unread = container.read(chatRowProvider(target))!.unread;
@@ -166,6 +167,7 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump();
       expect(net.requests, isEmpty, reason: '$target');
+      expect(data.sync.calls, isEmpty, reason: '没有同步消息');
       expect((data.chatFetches, data.groupFetches, data.friendFetches), fetches);
       expect(container.read(chatRowProvider(target))!.unread, unread);
       expect('${box.get('messages')}', cached);
@@ -187,6 +189,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pump(const Duration(seconds: 1));
     expect(net.requests, isNotEmpty);
+    expect(data.sync.calls, isNotEmpty);
     expect(container.read(chatRowProvider(kAlice))!.unread, 0);
     await close(tester);
   });
