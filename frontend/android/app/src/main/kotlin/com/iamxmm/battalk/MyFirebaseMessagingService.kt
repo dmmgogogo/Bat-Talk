@@ -19,6 +19,9 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
+        // 只带数据的来电推送由来电提醒处理；旧式来电推送带通知内容，仍走下面
+        if (remoteMessage.notification == null && CallAlertManager.handlePush(this, remoteMessage.data)) return
+
         val title = remoteMessage.notification?.title
             ?: remoteMessage.data["title"]
             ?: "Bat Talk"
