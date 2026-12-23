@@ -19,6 +19,7 @@ import 'package:bat_talk/ui/widgets/sonar/sonar_search_field.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/ui/widgets/update_banner.dart';
 import 'package:bat_talk/ui/widgets/upgrade_dialog.dart';
+import 'package:bat_talk/ui/widgets/bat_icons.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -192,7 +193,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.call));
     await settle(tester);
     expect(banner, findsNothing);
-    await tester.tap(find.byIcon(Icons.forum));
+    await tester.tap(find.byIcon(BatIcons.chats));
     await settle(tester);
     await tester.tap(find.text('更新'));
     await settle(tester);

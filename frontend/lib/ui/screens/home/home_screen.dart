@@ -40,6 +40,7 @@ import '../../desktop/desktop_shell.dart';
 import '../../desktop/desktop_tab_bar.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
+import '../../widgets/bat_icons.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/update_banner.dart';
 import '../../route_stack.dart';
@@ -895,7 +896,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   avatar: null
                 ),
                 (
-                  icon: Icons.forum,
+                  icon: BatIcons.chats,
                   label: text.t('tab_chats'),
                   badge: _chatUnread,
                   avatar: null
@@ -933,7 +934,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     badge: _friendRequestUnread),
                 SonarNavItem(icon: Icons.call, label: text.t('calls_title')),
                 SonarNavItem(
-                    icon: Icons.forum,
+                    icon: BatIcons.chats,
                     label: text.t('tab_chats'),
                     badge: _chatUnread),
                 SonarNavItem(

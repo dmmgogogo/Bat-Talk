@@ -105,6 +105,10 @@ flutter:
   # 只用于时间/时长/人数/安全码等纯数字/拉丁；正文与 CJK/emoji 走系统默认字体，
   # 避免自定义正文字体导致日文假名/emoji 缺字。
   fonts:
+    # 自己画的图标（聊天气泡），由 tool/make_icons.py 生成
+    - family: BatIcons
+      fonts:
+        - asset: assets/fonts/BatIcons.ttf
     - family: IBM Plex Mono
       fonts:
         - asset: assets/fonts/IBMPlexMono-Regular.ttf

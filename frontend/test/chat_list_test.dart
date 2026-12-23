@@ -25,6 +25,7 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_bottom_nav.dart';
 import 'package:bat_talk/ui/widgets/unread_badge.dart';
+import 'package:bat_talk/ui/widgets/bat_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -446,7 +447,7 @@ void main() {
             currentIndex: index,
             onTap: (_) {},
             items: [
-              const SonarNavItem(icon: Icons.forum, label: '聊天'),
+              const SonarNavItem(icon: BatIcons.chats, label: '聊天'),
               SonarNavItem(icon: Icons.settings, label: '设置', avatar: avatar),
             ],
           ),

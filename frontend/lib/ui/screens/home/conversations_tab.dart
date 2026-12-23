@@ -28,6 +28,7 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
+import '../../widgets/bat_icons.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/photo_sending.dart';
 import '../../widgets/unread_badge.dart';
@@ -388,7 +389,7 @@ class _ConversationsTabState extends ConsumerState<ConversationsTab>
       );
 
   Widget _emptyView(AppText text) => EmptyState(
-        icon: Icons.chat_bubble_rounded,
+        icon: BatIcons.chat,
         title: text.t('empty_conversations'),
         subtitle: text.t('chats_empty_hint'),
         actionLabel: text.t('new_chat'),
