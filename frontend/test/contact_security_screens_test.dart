@@ -514,6 +514,9 @@ void main() {
         'group_e2ee_notice',
       ]) {
         expect(l.t(key), isNot(key));
+        expect(l.t(key).split('\n'), hasLength(2), reason: '$lang $key');
+        expect(l.t(key).toLowerCase(),
+            isNot(matches(RegExp('已验证|verified|確認済み'))), reason: '$lang $key');
         expect(l.t(key).toLowerCase(),
             isNot(matches(RegExp('只有|only|だけ|のみ'))), reason: '$lang $key');
       }
@@ -653,6 +656,39 @@ void main() {
       return pages;
     }
 
+    for (final id in [convId, null]) {
+      testWidgets('空聊天（${id == null ? '还没有会话' : '没有消息'}）：只有一张小卡片，点了进安全码页',
+          (tester) async {
+        await prepare(tester);
+        await tester.runAsync(() => contacts.refresh(bobId));
+        await show(
+            tester,
+            ChatScreen(
+                contactId: bobId, contactName: 'Bob', conversationId: id),
+            overrides: [
+              messagesProvider.overrideWith((ref, key) => MessagesNotifier(
+                  _Pages(), key.conversationId, key.contactUserId)),
+            ]);
+        expect(notice, findsOneWidget);
+        expect(find.byType(EmptyState), findsNothing);
+        expect(find.textContaining(t.t('no_messages')), findsNothing);
+        final words = tester
+            .widget<RichText>(
+                find.descendant(of: notice, matching: find.byType(RichText)).first)
+            .text
+            .toPlainText(includePlaceholders: false);
+        expect(words, t.t('chat_e2ee_notice_calls'));
+        // 键盘弹起、屏幕很矮时也不溢出
+        tester.view.physicalSize = const Size(375, 330);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        await tester.tap(notice);
+        await settle(tester);
+        expect(find.byType(ContactSecurityScreen), findsOneWidget);
+        await close(tester);
+      });
+    }
+
     testWidgets('不满一屏：确认没有更早的才显示，在最早一条上面，点了进安全码页',
         (tester) async {
       final pages = await open(tester, older: [msg(4), msg(5)]);
@@ -769,23 +805,6 @@ void main() {
       expect(notice.hitTestable(), findsNothing);
       await close(tester);
     });
-
-    testWidgets('空聊天：在空状态里只有一处', (tester) async {
-      await prepare(tester);
-      for (final screen in [
-        chat,
-        const ChatScreen(contactId: bobId, contactName: 'Bob'),
-      ]) {
-        await show(tester, screen);
-        expect(find.byType(EmptyState), findsOneWidget);
-        expect(notice, findsOneWidget);
-        // 键盘弹起、屏幕很矮时也不溢出
-        tester.view.physicalSize = const Size(375, 330);
-        await settle(tester);
-        expect(tester.takeException(), isNull);
-        await close(tester);
-      }
-    });
   });
 
   group('聊天页顶栏', () {
@@ -804,7 +823,7 @@ void main() {
     // 消息列表给顶部浮层留的空白
     double topGap(WidgetTester tester) => tester
         .widget<Padding>(find
-            .ancestor(of: find.byType(EmptyState), matching: find.byType(Padding))
+            .ancestor(of: find.byType(ChatE2eeNotice), matching: find.byType(Padding))
             .first)
         .padding
         .resolve(TextDirection.ltr)

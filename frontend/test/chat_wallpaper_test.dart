@@ -8,7 +8,6 @@ import 'package:bat_talk/ui/theme/app_skin.dart';
 import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:bat_talk/ui/theme/tg_metrics.dart';
 import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
-import 'package:bat_talk/ui/widgets/empty_state.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:flutter/material.dart';
@@ -201,19 +200,6 @@ void main() {
       }
     });
   }
-
-  testWidgets('空状态在聊天背景上用深底白字，别处不变', (tester) async {
-    const empty = EmptyState(icon: Icons.chat, title: '标题', subtitle: '说明');
-    Color? color(String text) => tester.widget<Text>(find.text(text)).style?.color;
-    final theme = skins.values.first;
-    await tester.pumpWidget(page(theme, body: empty));
-    expect([color('标题'), color('说明')], [Colors.white, Colors.white]);
-    await tester
-        .pumpWidget(MaterialApp(theme: theme, home: const Scaffold(body: empty)));
-    await tester.pumpAndSettle();
-    expect([color('标题'), color('说明')],
-        [theme.colorScheme.onSurface, theme.colorScheme.onSurfaceVariant]);
-  });
 
   group('开关', () {
     late bool value;

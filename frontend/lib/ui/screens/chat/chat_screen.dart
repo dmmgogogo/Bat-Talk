@@ -68,7 +68,6 @@ import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
 import '../../widgets/chat_wallpaper.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/photo_sending.dart';
 import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/contact_key_provider.dart';
@@ -2161,12 +2160,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             behavior: HitTestBehavior.opaque,
             child: Padding(
               padding: EdgeInsets.only(top: _topOverlayHeight(context)),
-              child: EmptyState(
-                icon: Icons.chat_bubble_rounded,
-                title: text.t('chat_start_new_conversation'),
-                subtitle: text.t('chat_send_first_message'),
-                footer: _buildE2eeNotice(text),
-              ),
+              child: _buildE2eeNotice(text),
             ),
           ),
         ),
@@ -2195,12 +2189,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               if (messages.isEmpty) {
                 return Padding(
                   padding: EdgeInsets.only(top: topOverlayHeight),
-                  child: EmptyState(
-                    icon: Icons.chat_bubble_rounded,
-                    title: text.t('no_messages'),
-                    subtitle: text.t('start_chatting'),
-                    footer: _buildE2eeNotice(text),
-                  ),
+                  child: _buildE2eeNotice(text),
                 );
               }
 

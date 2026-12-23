@@ -66,7 +66,7 @@ class ChatSecurityIcon extends StatelessWidget {
   }
 }
 
-/// 聊天记录最顶端、空聊天里的加密说明，样式同日期胶囊。
+/// 聊天记录最顶端、空聊天里的加密说明，样式同日期胶囊。第一行是主文字，第二行是小字。
 class ChatE2eeNotice extends StatelessWidget {
   const ChatE2eeNotice(this.text, {super.key, required this.onTap});
 
@@ -81,6 +81,7 @@ class ChatE2eeNotice extends StatelessWidget {
       fontWeight: FontWeight.w500,
       color: Colors.white,
     );
+    final [title, hint] = text.split('\n');
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -105,7 +106,12 @@ class ChatE2eeNotice extends StatelessWidget {
                           size: 12, color: Colors.white),
                     ),
                   ),
-                  TextSpan(text: text),
+                  TextSpan(text: '$title\n'),
+                  TextSpan(
+                      text: hint,
+                      style: const TextStyle(
+                          fontSize: TgChat.dateTextSize - 1.5,
+                          fontWeight: FontWeight.w400)),
                 ]),
                 textAlign: TextAlign.center,
                 style: style,

@@ -156,7 +156,6 @@ class AppText {
     'logout_confirm_title': 'Confirm Sign Out',
     'logout_confirm_content': 'Are you sure you want to sign out?',
     'empty_conversations': 'No conversations yet',
-    'start_chatting': 'Start chatting now',
     'chats_empty_hint': 'Pick a friend and send your first message',
     'new_chat': 'New Chat',
     'new_group': 'New Group',
@@ -223,11 +222,11 @@ class AppText {
     'chat_e2ee_status':
         'End-to-end encrypted. {status}',
     'chat_e2ee_notice':
-        'Messages you send are end-to-end encrypted.\nTap to compare safety numbers.',
+        'Messages you send are end-to-end encrypted\nTap to compare safety numbers',
     'chat_e2ee_notice_calls':
-        'Your messages and calls are end-to-end encrypted.\nTap to compare safety numbers.',
+        'Messages and calls are end-to-end encrypted\nTap to compare safety numbers',
     'group_e2ee_notice':
-        'Messages you send to this group are end-to-end encrypted.\nTap for group info.',
+        'Messages you send here are end-to-end encrypted\nTap for group info',
     'sonar_login_tagline': 'Echo to connect, vanish in silence',
     'sonar_login_privacy': 'End-to-end encrypted. Only you and your contact can read it',
     'sonar_code_verified': 'End-to-end encrypted',
@@ -275,8 +274,6 @@ class AppText {
     'upload_failed': 'Upload failed',
     'attach_file': 'File',
     'input_message_hint': 'Type a message...',
-    'chat_start_new_conversation': 'Start a new conversation',
-    'chat_send_first_message': 'Send your first message to start chatting',
     'send_failed': 'Send failed',
     'group_key_unavailable': 'Group key not ready, tap to retry',
     'send_image_failed': 'Failed to send image',
@@ -1137,7 +1134,6 @@ class AppText {
     'logout_confirm_title': 'ログアウト確認',
     'logout_confirm_content': 'ログアウトしてもよろしいですか？',
     'empty_conversations': '会話がありません',
-    'start_chatting': 'チャットを始めましょう',
     'chats_empty_hint': '友だちを選んで最初のメッセージを送りましょう',
     'friends_empty': '友だちがいません',
     'friends_empty_hint': '友だちを追加するとチャットを始められます',
@@ -1212,11 +1208,11 @@ class AppText {
     'chat_e2ee_status':
         'エンドツーエンド暗号化、{status}',
     'chat_e2ee_notice':
-        '送信するメッセージはエンドツーエンドで暗号化されます\nタップして安全コードを照合',
+        '送信内容はエンドツーエンドで暗号化\nタップして安全コードを照合',
     'chat_e2ee_notice_calls':
-        'メッセージと通話はエンドツーエンドで暗号化されます\nタップして安全コードを照合',
+        'メッセージと通話はエンドツーエンドで暗号化\nタップして安全コードを照合',
     'group_e2ee_notice':
-        'このグループに送信するメッセージはエンドツーエンドで暗号化されます\nタップしてグループ情報を表示',
+        'グループへの送信内容はエンドツーエンドで暗号化\nタップしてグループ情報を表示',
     'sonar_login_tagline': 'エコーでつながり、静寂に消える',
     'sonar_login_privacy': '端末で暗号化。あなたと相手以外は誰も読めません',
     'sonar_code_verified': 'エンドツーエンド暗号化',
@@ -1263,8 +1259,6 @@ class AppText {
     'upload_failed': 'アップロードに失敗しました',
     'attach_file': 'ファイル',
     'input_message_hint': 'メッセージを入力...',
-    'chat_start_new_conversation': '新しい会話を開始',
-    'chat_send_first_message': '最初のメッセージを送って会話を始めましょう',
     'send_failed': '送信に失敗しました',
     'group_key_unavailable': 'グループ鍵が未取得です。タップして再試行',
     'send_image_failed': '画像の送信に失敗しました',
@@ -2104,7 +2098,6 @@ class AppText {
     'logout_confirm_title': '确认退出',
     'logout_confirm_content': '确定要退出登录吗？',
     'empty_conversations': '暂无会话',
-    'start_chatting': '开始聊天吧！',
     'chats_empty_hint': '选一位好友，发出第一条消息',
     'new_chat': '新建对话',
     'new_group': '新建群组',
@@ -2171,11 +2164,11 @@ class AppText {
     'chat_e2ee_status':
         '端到端加密，{status}',
     'chat_e2ee_notice':
-        '你发送的消息都经过端到端加密\n点此可核对安全码',
+        '你发送的消息已端到端加密\n点此核对安全码',
     'chat_e2ee_notice_calls':
-        '你的消息和通话都经过端到端加密\n点此可核对安全码',
+        '消息和通话已端到端加密\n点此核对安全码',
     'group_e2ee_notice':
-        '你在群里发送的消息都经过端到端加密\n点此查看群资料',
+        '你发送的群消息已端到端加密\n点此查看群资料',
     'sonar_login_tagline': '回声交流，静默消失',
     'sonar_login_privacy': '端到端加密，除了你和对方，谁也看不到',
     'sonar_code_verified': '端到端加密',
@@ -2222,8 +2215,6 @@ class AppText {
     'upload_failed': '上传失败',
     'attach_file': '文件',
     'input_message_hint': '输入消息...',
-    'chat_start_new_conversation': '开始新的对话',
-    'chat_send_first_message': '发送第一条消息开始聊天',
     'send_failed': '发送失败',
     'group_key_unavailable': '群密钥未就绪，点击重试',
     'send_image_failed': '发送图片失败',

@@ -33,6 +33,7 @@ import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/friends/new_chat_screen.dart';
 import 'package:bat_talk/ui/screens/friends/new_contact_screen.dart';
 import 'package:bat_talk/ui/theme/tg_metrics.dart';
+import 'package:bat_talk/ui/widgets/empty_state.dart';
 import 'package:bat_talk/ui/widgets/tg/friend_picker.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_sheet.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
@@ -1380,6 +1381,7 @@ void main() {
         expect(find.text(icon.label), name == '有密钥' ? findsNothing : findsOneWidget,
             reason: name);
         expect(find.byType(ChatE2eeNotice), findsOneWidget, reason: name);
+        expect(find.byType(EmptyState), findsNothing, reason: name);
         await close(tester);
       }
     });

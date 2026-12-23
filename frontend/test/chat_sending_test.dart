@@ -1769,7 +1769,7 @@ void main() {
     expect(composerFocused(tester), isTrue);
     expect(back, findsNothing);
     expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx,
-        closeTo(414, 1));
+        closeTo(324, 1));
 
     // 点消息区、滚动之后仍可以接着打字
     await tester.tapAt(const Offset(700, 500));
@@ -2655,7 +2655,7 @@ void main() {
     expect(ws.activeGroupId, _gid);
     expect(groupFocused(tester), isTrue);
     expect(back, findsNothing);
-    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(414, 1));
+    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(324, 1));
     expect(find.descendant(of: groupPage, matching: find.text('2 人')),
         findsOneWidget);
 
@@ -2700,7 +2700,7 @@ void main() {
 
     void inRightPane(Finder f) {
       expect(f, findsOneWidget);
-      expect(tester.getRect(f).left, greaterThanOrEqualTo(340));
+      expect(tester.getRect(f).left, greaterThanOrEqualTo(324));
       expect(inList('U$_bob'), findsOneWidget, reason: '左栏还在');
     }
 

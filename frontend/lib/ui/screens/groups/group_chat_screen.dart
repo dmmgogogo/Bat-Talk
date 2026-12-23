@@ -64,7 +64,6 @@ import '../../widgets/sonar/skin_avatar.dart';
 import '../chat/widgets/voice_recorder_button.dart';
 import '../chat/widgets/voice_message_bubble.dart';
 import '../../widgets/chat_wallpaper.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/photo_sending.dart';
 import '../security/contact_security_screen.dart';
 import 'group_info_screen.dart';
@@ -1355,12 +1354,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
                               if (messages.isEmpty) {
                                 return Padding(
                                   padding: EdgeInsets.only(top: topInset),
-                                  child: EmptyState(
-                                    icon: Icons.forum_rounded,
-                                    title: text.t('no_messages'),
-                                    subtitle: text.t('start_chatting'),
-                                    footer: _buildE2eeNotice(text),
-                                  ),
+                                  child: _buildE2eeNotice(text),
                                 );
                               }
 

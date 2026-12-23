@@ -109,10 +109,6 @@ class ChatWallpaper extends StatefulWidget {
   static bool isWindowWide(BuildContext context) =>
       context.getInheritedWidgetOfExactType<DesktopPaneScope>() != null;
 
-  /// [context] 是不是直接铺在聊天背景上，公共部件据此换成看得清的颜色。
-  static bool isBehind(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_WallpaperScope>() != null;
-
   @override
   State<ChatWallpaper> createState() => _ChatWallpaperState();
 }
@@ -138,9 +134,7 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
     if (palette == null ||
         (widget.theme == null && ChatWallpaper.isWindowWide(context))) {
       _useTile(null);
-      return palette == null
-          ? widget.child
-          : _WallpaperScope(child: widget.child);
+      return widget.child;
     }
     final ratio = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
     _useTile(PatternTile.acquire(palette, ratio));
@@ -168,17 +162,10 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
             ),
           ),
         ),
-        _WallpaperScope(child: widget.child),
+        widget.child,
       ],
     );
   }
-}
-
-class _WallpaperScope extends InheritedWidget {
-  const _WallpaperScope({required super.child});
-
-  @override
-  bool updateShouldNotify(_WallpaperScope oldWidget) => false;
 }
 
 @visibleForTesting
