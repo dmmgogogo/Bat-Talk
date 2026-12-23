@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/chat_list_provider.dart';
 import '../../../providers/group_provider.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_row.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../i18n/list_time.dart';
@@ -42,7 +46,7 @@ class ChatListRow extends ConsumerWidget {
   final bool fullDivider;
 
   /// 名字的起点，分隔线从这里开始。
-  static double get textStart => Tg.side + Tg.chatAvatarSize + Tg.avatarGap;
+  static double get textStart => Tg.listSide + Tg.chatAvatarSize + Tg.avatarGap;
 
   static double height(BuildContext context) =>
       Tg.scaled(context, Tg.chatRowHeight);
@@ -55,9 +59,11 @@ class ChatListRow extends ConsumerWidget {
     final text = AppText(language);
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
+    final onSelected = desktopRowForeground(context);
 
     Widget mark(IconData icon, {Color? color, String? tooltip}) {
-      final child = Icon(icon, size: 14, color: color ?? colors.mark);
+      final child = Icon(icon, 
+          size: 14, color: onSelected ?? color ?? colors.mark);
       return Padding(
         padding: const EdgeInsetsDirectional.only(start: 5),
         child: tooltip == null ? child : Tooltip(message: tooltip, child: child),
@@ -102,8 +108,8 @@ class ChatListRow extends ConsumerWidget {
                   child: Transform.rotate(
                     angle: 0.7,
                     child: Icon(Icons.push_pin,
-                        size: Tg.pin,
-                        color: colors.mark,
+                        size: DesktopLayout.enabled ? 14 : Tg.pin,
+                        color: onSelected ?? colors.mark,
                         semanticLabel: text.t('conv_pin')),
                   ),
                 )
@@ -151,26 +157,28 @@ class ChatRowFrame extends StatelessWidget {
   static TextStyle previewStyle(BuildContext context) => TextStyle(
       fontSize: Tg.chatPreview,
       height: Tg.chatLineHeight / Tg.chatPreview, letterSpacing: 0,
-      color: TgColors.of(context).secondary);
+      color: desktopRowForeground(context) ?? TgColors.of(context).secondary);
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
     final line = Tg.scaled(context, Tg.chatLineHeight);
+    final onSelected = desktopRowForeground(context);
     return Ink(
-      color: pinned ? colors.pinned : null,
+      // 电脑上置顶的和其他行同色
+      color: pinned && !DesktopLayout.enabled ? colors.pinned : null,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         child: TgDivided(
           show: divider,
           indent: fullDivider ? 0 : ChatListRow.textStart,
-          endIndent: fullDivider ? 0 : Tg.side,
+          endIndent: fullDivider ? 0 : null,
           child: SizedBox(
             height: ChatListRow.height(context),
             child: Row(children: [
-              const SizedBox(width: Tg.side),
+              SizedBox(width: Tg.listSide),
               avatar,
               const SizedBox(width: Tg.avatarGap),
               Expanded(
@@ -191,7 +199,7 @@ class ChatRowFrame extends StatelessWidget {
                                       fontSize: Tg.chatName,
                                       height: 1.2, letterSpacing: 0,
                                       fontWeight: FontWeight.w600,
-                                      color: cs.onSurface)),
+                                      color: onSelected ?? cs.onSurface)),
                             ),
                             ...marks,
                           ]),
@@ -202,7 +210,7 @@ class ChatRowFrame extends StatelessWidget {
                               style: TextStyle(
                                   fontSize: Tg.chatTime,
                                   height: 1.2, letterSpacing: 0,
-                                  color: colors.secondary)),
+                                  color: onSelected ?? colors.secondary)),
                         ],
                       ]),
                     ),
@@ -223,7 +231,9 @@ class ChatRowFrame extends StatelessWidget {
               ),
               if (trailing case final trailing?) trailing,
               SizedBox(
-                  width: trailing == null ? Tg.side : Tg.side - rowIconInset),
+                  width: trailing == null
+                      ? Tg.listSide
+                      : math.max(0, Tg.listSide - rowIconInset)),
             ]),
           ),
         ),

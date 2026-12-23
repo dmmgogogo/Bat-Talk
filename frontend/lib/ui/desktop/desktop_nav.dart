@@ -82,6 +82,11 @@ class DesktopNav {
       context.dependOnInheritedWidgetOfExactType<DesktopPaneScope>()?.isWide ??
       false;
 
+  /// 左窄栏是否显示。不显示时聊天列表自己放筛选条。在 build 里调用。
+  static bool hasRail(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DesktopPaneScope>()?.hasRail ??
+      false;
+
   /// 聊天页是否显示返回按钮：手机 true，桌面仅单栏时 true。在 build 里调用。
   static bool showBackButton(BuildContext context) => !isWide(context);
 
@@ -119,13 +124,17 @@ class DesktopNav {
 /// 外壳告诉两栏里的页面现在是不是双栏，用 [DesktopNav.isWide] 读。
 class DesktopPaneScope extends InheritedWidget {
   const DesktopPaneScope(
-      {super.key, required this.isWide, required super.child});
+      {super.key,
+      required this.isWide,
+      required this.hasRail,
+      required super.child});
 
   final bool isWide;
+  final bool hasRail;
 
   @override
   bool updateShouldNotify(DesktopPaneScope oldWidget) =>
-      oldWidget.isWide != isWide;
+      oldWidget.isWide != isWide || oldWidget.hasRail != hasRail;
 }
 
 /// 右栏的聊天页和设置子页面：直接切换，没有动画，也没有边缘滑动返回。

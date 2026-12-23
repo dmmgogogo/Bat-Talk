@@ -33,7 +33,11 @@ import '../../../utils/dialogs.dart';
 import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../desktop/desktop_nav.dart';
+import '../../desktop/desktop_rail.dart';
 import '../../desktop/desktop_shell.dart';
+import '../../desktop/desktop_tab_bar.dart';
+import '../../theme/tg_mac_metrics.dart';
+import '../../widgets/sonar/skin_avatar.dart';
 import '../../route_stack.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/sonar/sonar_bottom_nav.dart';
@@ -796,7 +800,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
       ),
       // 声呐底栏自己处理底部安全区（贴近 Home 指示条，参照 Telegram），不再套 SafeArea。
-      bottomNavigationBar: sonar
+      bottomNavigationBar: DesktopLayout.enabled
+          ? DesktopTabBar(
+              currentIndex: _currentTab.index,
+              onTap: (index) => _selectTab(DesktopTab.values[index]),
+              items: [
+                (
+                  icon: Icons.account_circle,
+                  label: text.t('tab_contacts'),
+                  badge: _friendRequestUnread,
+                  avatar: null
+                ),
+                (
+                  icon: Icons.call,
+                  label: text.t('calls_title'),
+                  badge: 0,
+                  avatar: null
+                ),
+                (
+                  icon: Icons.forum,
+                  label: text.t('tab_chats'),
+                  badge: _chatUnread,
+                  avatar: null
+                ),
+                (
+                  icon: Icons.settings,
+                  label: meTabLabel,
+                  badge: 0,
+                  avatar: switch (profileAsync.valueOrNull) {
+                    null => null,
+                    final me => SkinAvatar(
+                        seed: me.username,
+                        label: meMonogram,
+                        size: TgMac.tabAvatar,
+                        avatarUrl: me.avatarUrl),
+                  }
+                ),
+              ],
+            )
+          : sonar
           ? SonarBottomNav(
               currentIndex: _currentTab.index,
               onTap: (index) => _selectTab(DesktopTab.values[index]),
@@ -884,6 +926,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
     if (!DesktopLayout.enabled) return home;
     return DesktopShell(
+      rail: (showChats, onWallpaper) =>
+          DesktopRail(onSelected: showChats, onWallpaper: onWallpaper),
       master: home,
       currentTab: _currentTab,
       onSelectTab: _selectTab,

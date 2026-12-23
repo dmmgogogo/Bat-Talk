@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -8,7 +7,7 @@ import '../../../../platform/desktop_caps.dart';
 import '../../../desktop/chat_drop_region.dart';
 import '../../../desktop/desktop_nav.dart';
 import '../../../theme/tg_chat_metrics.dart';
-import '../../../theme/tg_metrics.dart';
+import '../../../theme/tg_mac_metrics.dart';
 
 /// 参照 Telegram（iOS 26）的玻璃底：背景模糊 + 半透明白 + 细白描边 + 极淡投影。
 /// 聊天页的悬浮顶栏、加密提示条和输入栏控件共用。
@@ -68,19 +67,17 @@ class ChatComposerStyle {
   static const double buttonSize = TgChat.input;
 
   /// 桌面顶栏的胶囊和按钮。
-  static const double headerSize = Tg.button;
+  static const double headerSize = TgMac.chatButton;
 
-  /// 输入栏离左右、底边 8；上面 6，再加气泡自己的间距。
-  static const EdgeInsets padding = EdgeInsets.fromLTRB(TgChat.inputSide,
-      TgChat.inputTop - TgChat.bubbleGap, TgChat.inputSide, TgChat.inputSide);
+  /// 桌面顶栏一行占的高度。
+  static const double headerRow = TgMac.chatInset + headerSize;
 
-  /// 桌面右栏里聊天内容的最大宽度，再宽就两边留白。
-  static const double _maxColumnWidth = 860;
-
-  /// 聊天内容（消息、顶栏、输入栏）两侧的留白，按所在一栏的宽度算。手机为 0。
-  static double sideInset(BuildContext context) => DesktopLayout.enabled
-      ? math.max(0, (MediaQuery.sizeOf(context).width - _maxColumnWidth) / 2)
-      : 0;
+  /// 手机：离左右、底边 8；上面 6，再加气泡自己的间距。
+  static EdgeInsets get padding => DesktopLayout.enabled
+      ? const EdgeInsets.fromLTRB(
+          TgMac.chatInset, 2, TgMac.chatInset, TgMac.chatInset)
+      : const EdgeInsets.fromLTRB(TgChat.inputSide,
+          TgChat.inputTop - TgChat.bubbleGap, TgChat.inputSide, TgChat.inputSide);
 
   /// 消息气泡的最大宽度：手机按屏宽留出另一侧，桌面随栏宽到 480。
   /// [besideAvatar] 是群里别人的消息，左边有头像。
@@ -101,11 +98,11 @@ class ChatComposerStyle {
   /// 表情面板：桌面收成输入栏下方靠右的卡片，不随窗口拉宽。手机原样返回 [child]。
   static Widget panel(BuildContext context, Widget child) {
     if (!DesktopLayout.enabled) return child;
-    final inset = sideInset(context) + 8;
     return Align(
       alignment: Alignment.centerRight,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+        padding: const EdgeInsets.fromLTRB(
+            TgMac.chatInset, 0, TgMac.chatInset, 8),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: ClipRRect(
@@ -158,11 +155,11 @@ class ChatComposerStyle {
                 controller: controller,
                 focusNode: focusNode,
                 style: TextStyle(
-                    fontSize: desktop ? 15 : TgChat.inputTextSize, height: 1.25),
+                    fontSize: desktop ? TgMac.message : TgChat.inputTextSize, height: 1.25),
                 decoration: InputDecoration(
                   hintText: hintText,
                   hintStyle: TextStyle(
-                      fontSize: desktop ? 15 : TgChat.inputTextSize,
+                      fontSize: desktop ? TgMac.message : TgChat.inputTextSize,
                       height: 1.25,
                       color: TgChatColors.forTheme(theme).glassSecondary),
                   filled: false,
@@ -171,7 +168,7 @@ class ChatComposerStyle {
                   focusedBorder: InputBorder.none,
                   isDense: true,
                   contentPadding: EdgeInsets.fromLTRB(
-                      TgChat.inputPadding, desktop ? 10.5 : 9, 4, desktop ? 10.5 : 9),
+                      TgChat.inputPadding, desktop ? 11.875 : 9, 4, desktop ? 11.875 : 9),
                 ),
                 minLines: 1,
                 maxLines: desktop ? 8 : 5,
@@ -417,7 +414,8 @@ class ComposerSendButton extends StatelessWidget {
   }
 }
 
-/// 桌面聊天页的顶栏：头像、名字和状态放在一个靠左的玻璃胶囊里，点击看资料。
+/// 桌面聊天页的顶栏：头像、名字和状态放在一个靠左的玻璃胶囊里，点击看资料；
+/// 右边一个胶囊放操作按钮。
 /// 单栏时左边多一个返回键。单聊、群聊共用。
 class ChatDesktopHeader extends StatelessWidget {
   const ChatDesktopHeader({
@@ -440,7 +438,7 @@ class ChatDesktopHeader extends StatelessWidget {
   final String title;
   final String subtitle;
 
-  /// 默认 onSurfaceVariant（在线时传主色）。
+  /// 默认 [TgChatColors.glassSecondary]（在线时传 glassAccent）。
   final Color? subtitleColor;
 
   /// 接在 [subtitle] 后面的说明，放不下时先省略。
@@ -451,7 +449,8 @@ class ChatDesktopHeader extends StatelessWidget {
   final Color? statusColor;
   final VoidCallback? onTap;
 
-  /// 靠右的按钮。
+  /// 右边胶囊里的按钮，用 [ChatHeaderAction]，最后一个是菜单。窄到放不下验证状态时只留
+  /// 菜单，其余的菜单里也有。
   final List<Widget> actions;
 
   @override
@@ -459,10 +458,22 @@ class ChatDesktopHeader extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     const radius = ChatComposerStyle.headerSize / 2;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(
+          TgMac.chatInset, TgMac.chatInset, TgMac.chatInset, 0),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final room = constraints.maxWidth -
+            (backButton == null
+                ? 0
+                : ChatComposerStyle.headerSize + TgMac.chatGap) -
+            (this.actions.length * ChatComposerStyle.headerSize +
+                8 +
+                TgMac.chatGap);
+        final actions = room < TgMac.headerPill && this.actions.isNotEmpty
+            ? [this.actions.last]
+            : this.actions;
+        return Row(
         children: [
-          if (backButton != null) ...[backButton!, const SizedBox(width: 10)],
+          if (backButton != null) ...[backButton!, const SizedBox(width: TgMac.chatGap)],
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
@@ -474,46 +485,70 @@ class ChatDesktopHeader extends StatelessWidget {
                     borderRadius: BorderRadius.circular(radius),
                     canRequestFocus: false,
                     onTap: onTap,
-                    child: Row(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                          minWidth: TgMac.headerPill,
+                          minHeight: ChatComposerStyle.headerSize,
+                          maxHeight: ChatComposerStyle.headerSize),
+                      child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        const SizedBox(
+                            width: (ChatComposerStyle.headerSize -
+                                    TgMac.headerAvatar) /
+                                2),
                         avatar,
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Flexible(
                           child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 title,
                                 style: TextStyle(
-                                  fontSize: 15,
+                                  fontSize: 13,
+                                  height: 1.2,
                                   fontWeight: FontWeight.w600,
                                   color: cs.onSurface,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              _buildSubtitle(cs),
+                              _buildSubtitle(TgChatColors.of(context)),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 20),
+                        const SizedBox(width: 16),
                       ],
+                    ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          for (final action in actions) ...[const SizedBox(width: 8), action],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(width: TgMac.chatGap),
+            GlassSurface(
+              radius: radius,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+                ),
+              ),
+            ),
+          ],
         ],
-      ),
+      );
+      }),
     );
   }
 
-  Widget _buildSubtitle(ColorScheme cs) {
-    final muted = TextStyle(fontSize: 12, color: cs.onSurfaceVariant);
+  Widget _buildSubtitle(TgChatColors colors) {
+    final muted = TextStyle(fontSize: 11, height: 1.25, color: colors.glassSecondary);
     final line = Text.rich(
       TextSpan(
         text: subtitle,
@@ -526,7 +561,7 @@ class ChatDesktopHeader extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
     );
     if (status == null) return line;
-    final color = statusColor ?? cs.onSurfaceVariant;
+    final color = statusColor ?? colors.glassSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -537,10 +572,40 @@ class ChatDesktopHeader extends StatelessWidget {
         Text(
           status!,
           style: TextStyle(
-              fontSize: 12, fontWeight: FontWeight.w500, color: color),
+              fontSize: 11, height: 1.25, fontWeight: FontWeight.w500, color: color),
           maxLines: 1,
         ),
       ],
     );
   }
+}
+
+/// 顶栏右边胶囊里的一个按钮。[onPressed] 收到按钮右下角的位置，菜单贴着它弹出。
+class ChatHeaderAction extends StatelessWidget {
+  const ChatHeaderAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final void Function(Offset anchor) onPressed;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: ChatComposerStyle.headerSize,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          tooltip: tooltip,
+          icon: Icon(icon,
+              size: 23, color: Theme.of(context).colorScheme.onSurface),
+          onPressed: () {
+            final box = context.findRenderObject()! as RenderBox;
+            onPressed(
+                box.localToGlobal(box.size.bottomRight(const Offset(0, 6))));
+          },
+        ),
+      );
 }

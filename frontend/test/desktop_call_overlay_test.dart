@@ -155,6 +155,7 @@ class _HostState extends State<_Host> {
   var tab = DesktopTab.chats;
   @override
   Widget build(BuildContext context) => DesktopShell(
+        rail: (_, __) => const SizedBox(),
         currentTab: tab,
         onSelectTab: (t) => setState(() => tab = t),
         master: Scaffold(
@@ -260,7 +261,7 @@ void main() {
     unawaited(call(video: true)!.then((_) => closed = true));
     await settle(tester);
     expect(service.log, ['拨打 9 视频']);
-    expect(tester.getRect(panel), const Rect.fromLTRB(341, 0, 1100, 720));
+    expect(tester.getRect(panel), const Rect.fromLTRB(414, 0, 1100, 720));
     final controller = DesktopCallOverlay.current.value!.controller;
     service.go(CallState.connected);
     await settle(tester);
@@ -268,7 +269,7 @@ void main() {
     await tester.tap(button('收起'));
     await settle(tester);
     expect(panel, findsNothing);
-    expect(tester.getRect(bar), const Rect.fromLTRB(341, 0, 1100, 48));
+    expect(tester.getRect(bar), const Rect.fromLTRB(414, 0, 1100, 48));
     expect(tester.getRect(find.text('聊天 1')).top, 48);
     await tester.enterText(composer(1), '边打电话边聊');
     expect(find.text('边打电话边聊'), findsOneWidget);
@@ -319,16 +320,17 @@ void main() {
     expect(button('全屏'), findsNothing);
     await tester.tap(button('收起'));
     await settle(tester);
-    expect(tester.getRect(bar), const Rect.fromLTRB(0, 0, 600, 48));
+    expect(tester.getRect(bar), const Rect.fromLTRB(0, 32, 600, 80));
     expect(left.hitTestable(), findsOneWidget);
-    expect(tester.getRect(find.text('标签 chats')).top, 48);
+    expect(tester.getRect(find.text('标签 chats')).top, 80);
     await chat(tester, 1);
-    expect(tester.getRect(find.text('聊天 1')).top, 48);
+    expect(tester.getRect(find.text('聊天 1')).top, 80);
     expect(bar, findsOneWidget);
     resize(tester, 1100);
     await settle(tester);
-    expect(tester.getRect(bar).left, 341);
-    expect(tester.getRect(find.text('标签 chats')).top, 0);
+    expect(tester.getRect(bar).left, 414);
+    expect(tester.getRect(find.text('标签 chats')).top, 8,
+        reason: '中栏是悬浮卡片');
     // 展开着变窄，再变宽
     DesktopCallOverlay.current.value!.expand();
     resize(tester, 600);
@@ -336,7 +338,7 @@ void main() {
     expect(tester.getSize(panel).width, 600);
     resize(tester, 1100);
     await settle(tester);
-    expect(tester.getRect(panel).left, 341);
+    expect(tester.getRect(panel).left, 414);
     await finish(tester);
   });
 
@@ -345,12 +347,12 @@ void main() {
     call();
     await settle(tester);
     await press(tester, [LogicalKeyboardKey.escape]);
-    expect(tester.getRect(panel).left, 341, reason: '没全屏时不管 Esc');
+    expect(tester.getRect(panel).left, 414, reason: '没全屏时不管 Esc');
     await tester.tap(button('全屏'));
     await settle(tester);
     expect(tester.getRect(panel), const Rect.fromLTRB(0, 0, 1100, 720));
     await press(tester, [LogicalKeyboardKey.escape]);
-    expect(tester.getRect(panel).left, 341);
+    expect(tester.getRect(panel).left, 414);
 
     await tester.tap(button('全屏'));
     await settle(tester);

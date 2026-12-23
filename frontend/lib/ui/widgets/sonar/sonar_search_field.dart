@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../theme/tg_metrics.dart';
 
 /// 各处共用的搜索框，照 Telegram：胶囊形，没有内容时图标和「搜索」居中。
@@ -69,7 +70,11 @@ class _SonarSearchFieldState extends State<SonarSearchField> {
     final box = Container(
       height: SonarSearchField.height,
       decoration: ShapeDecoration(
-          color: colors.field, shape: const StadiumBorder()),
+          color: DesktopLayout.enabled ? null : colors.field,
+          shape: StadiumBorder(
+              side: DesktopLayout.enabled
+                  ? BorderSide(color: colors.glassBorder)
+                  : BorderSide.none)),
       child: Stack(children: [
         if (idle)
           Center(

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../platform/desktop_caps.dart';
+import '../../desktop/desktop_row.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../sonar/skin_avatar.dart';
 
@@ -16,6 +18,8 @@ List<BoxShadow> _shadow(BuildContext context) => [
     ];
 
 /// 圆形按钮。[filled] 是蓝底白图标；[onPressed] 为空时灰底。[label] 不为空时是文字胶囊。
+/// 电脑中栏顶栏里的图标按钮没有底，只有蓝色图标；给了 [size] 的（右栏返回键）和对话框里的
+/// 仍是圆形。
 class TgButton extends StatelessWidget {
   const TgButton({
     super.key,
@@ -26,6 +30,7 @@ class TgButton extends StatelessWidget {
     this.filled = false,
     this.loading = false,
     this.iconSize = 24,
+    this.size,
   }) : assert(icon != null || label != null);
 
   final IconData? icon;
@@ -36,11 +41,19 @@ class TgButton extends StatelessWidget {
   final bool loading;
   final double iconSize;
 
+  /// 直径，默认 [Tg.buttonSize]。
+  final double? size;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
-    final size = Tg.buttonSize;
+    final flat = DesktopLayout.enabled &&
+        this.size == null &&
+        this.label == null &&
+        !TgSheetScope.of(context);
+    if (flat) return _flat(context);
+    final size = this.size ?? Tg.buttonSize;
     final enabled = onPressed != null;
     final label = this.label;
     final foreground = filled
@@ -99,6 +112,23 @@ class TgButton extends StatelessWidget {
       child: tooltip == null ? button : Tooltip(message: tooltip, child: button),
     );
   }
+
+  Widget _flat(BuildContext context) => SizedBox.square(
+        dimension: TgMac.header,
+        child: IconButton(
+          tooltip: tooltip,
+          onPressed: loading ? null : onPressed,
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(TgMac.header),
+            fixedSize: const Size.square(TgMac.header),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: Icon(icon,
+              size: iconSize * 0.9,
+              color: Theme.of(context).colorScheme.primary),
+        ),
+      );
 }
 
 /// 居中标题的顶栏，左右各一个按钮。[inSheet] 是弹出卡片里的，否则让开状态栏。
@@ -128,16 +158,16 @@ class TgHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final desktop = DesktopLayout.enabled;
     final safeTop = MediaQuery.paddingOf(context).top;
-    final top = desktop
-        ? Tg.headerTop
-        : TgSheetScope.of(context)
-            ? sheetTop
-            : safeTop + Tg.headerTop;
+    final inSheet = TgSheetScope.of(context);
+    // 电脑上中栏的顶栏，对话框里的仍按对话框的尺寸
+    final pane = desktop && !inSheet;
+    final top = inSheet && !desktop ? sheetTop : safeTop + Tg.headerTop;
     final subtitle = this.subtitle;
     return Padding(
-      padding: EdgeInsets.fromLTRB(Tg.side, top, Tg.side, Tg.headerBottom),
+      padding: EdgeInsets.fromLTRB(pane ? TgMac.headerSide : Tg.side, top,
+          pane ? TgMac.headerSide : Tg.side, Tg.headerBottom),
       child: SizedBox(
-        height: Tg.buttonSize,
+        height: pane ? TgMac.header : Tg.buttonSize,
         child: NavigationToolbar(
           middleSpacing: 8,
           leading: leading == null ? null : Center(widthFactor: 1, child: leading),
@@ -152,7 +182,11 @@ class TgHeader extends StatelessWidget {
                     textScaler: MediaQuery.textScalerOf(context)
                         .clamp(maxScaleFactor: 1.3),
                     style: TextStyle(
-                        fontSize: desktop ? 15 : Tg.titleSize,
+                        fontSize: pane
+                            ? TgMac.titleSize
+                            : desktop
+                                ? 15
+                                : Tg.titleSize,
                         height: 1.2, letterSpacing: 0,
                         fontWeight: FontWeight.w600,
                         color: Theme.of(context).colorScheme.onSurface)),
@@ -228,7 +262,11 @@ class _TgSegmentsState extends State<TgSegments> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
-    final height = widget.compact ? Tg.buttonSize : Tg.segmentSize;
+    final height = !widget.compact
+        ? Tg.segmentSize
+        : DesktopLayout.enabled
+            ? 28.0
+            : Tg.buttonSize;
     final widths = [for (final l in widget.labels) _width(context, l)];
     final starts = <double>[];
     var total = 0.0;
@@ -301,17 +339,19 @@ class _TgSegmentsState extends State<TgSegments> {
 
 /// 列表分隔线，画在行的底边上，不占高度。
 class TgDivider extends StatelessWidget {
-  const TgDivider({super.key, required this.indent, this.endIndent = Tg.side});
+  const TgDivider({super.key, required this.indent, this.endIndent});
 
   final double indent;
-  final double endIndent;
+
+  /// 默认手机 [Tg.side]，电脑画到卡片边。
+  final double? endIndent;
 
   @override
   Widget build(BuildContext context) => Divider(
         height: Tg.hairline,
         thickness: Tg.hairline,
         indent: indent,
-        endIndent: endIndent,
+        endIndent: endIndent ?? (DesktopLayout.enabled ? 0 : Tg.side),
         color: TgColors.of(context).separator,
       );
 }
@@ -322,12 +362,12 @@ class TgDivided extends StatelessWidget {
       {super.key,
       required this.show,
       required this.indent,
-      this.endIndent = Tg.side,
+      this.endIndent,
       required this.child});
 
   final bool show;
   final double indent;
-  final double endIndent;
+  final double? endIndent;
   final Widget child;
 
   @override
@@ -499,12 +539,13 @@ class TgPersonRow extends StatelessWidget {
   final VoidCallback? onLongPress;
 
   static double height(BuildContext context) =>
-      Tg.scaled(context, Tg.personRow);
+      Tg.scaled(context, Tg.personRowHeight);
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final checked = this.checked;
+    final onSelected = desktopRowForeground(context);
     return Semantics(
       checked: checked,
       enabled: enabled,
@@ -513,12 +554,12 @@ class TgPersonRow extends StatelessWidget {
         onLongPress: onLongPress,
         child: TgDivided(
           show: divider,
-          indent: checked == null ? Tg.personText : Tg.checkedText,
+          indent: checked == null ? Tg.personTextStart : Tg.checkedTextStart,
           child: SizedBox(
             height: height(context),
             child: Row(children: [
               if (checked == null)
-                const SizedBox(width: Tg.personSide)
+                SizedBox(width: Tg.personLeft)
               else ...[
                 const SizedBox(width: Tg.checkSide),
                 TgCheck(value: checked, enabled: enabled),
@@ -532,7 +573,7 @@ class TgPersonRow extends StatelessWidget {
                   label: name.isEmpty
                       ? '?'
                       : name.characters.first.toUpperCase(),
-                  size: Tg.personAvatar,
+                  size: Tg.personAvatarSize,
                   avatarUrl: avatarUrl,
                 ),
               ),
@@ -549,23 +590,25 @@ class TgPersonRow extends StatelessWidget {
                             fontSize: Tg.personName,
                             height: 1.2, letterSpacing: 0,
                             fontWeight: FontWeight.w500,
-                            color: enabled
-                                ? nameColor ?? cs.onSurface
-                                : TgColors.of(context).secondary)),
+                            color: onSelected ??
+                                (enabled
+                                    ? nameColor ?? cs.onSurface
+                                    : TgColors.of(context).secondary))),
                     const SizedBox(height: 1),
                     Text(subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: Tg.personSubtitleSize,
+                            fontSize: Tg.personSubtitle,
                             height: 1.2, letterSpacing: 0,
-                            color: subtitleColor ??
+                            color: onSelected ??
+                                subtitleColor ??
                                 TgColors.of(context).secondary)),
                   ],
                 ),
               ),
               if (trailing case final trailing?) trailing,
-              const SizedBox(width: Tg.side),
+              SizedBox(width: Tg.listSide),
             ]),
           ),
         ),
@@ -591,17 +634,23 @@ class TgActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.primary;
+    final desktop = DesktopLayout.enabled;
+    final iconSize = desktop ? 22.0 : 28.0;
+    final iconCenter = desktop
+        ? Tg.personLeft + Tg.personAvatarSize / 2
+        : Tg.actionIconCenter;
     return InkWell(
       onTap: onTap,
       child: TgDivided(
         show: true,
-        indent: Tg.personText,
+        indent: Tg.personTextStart,
         child: SizedBox(
-          height: Tg.scaled(context, Tg.actionRow),
+          height: Tg.scaled(
+              context, DesktopLayout.enabled ? TgMac.row : Tg.actionRow),
           child: Row(children: [
-            const SizedBox(width: Tg.actionIconCenter - 14),
-            Icon(icon, size: 28, color: color),
-            const SizedBox(width: Tg.personText - Tg.actionIconCenter - 14),
+            SizedBox(width: iconCenter - iconSize / 2),
+            Icon(icon, size: iconSize, color: color),
+            SizedBox(width: Tg.personTextStart - iconCenter - iconSize / 2),
             Expanded(
               child: Text(label,
                   maxLines: 1,
@@ -635,7 +684,7 @@ class TgCard extends StatelessWidget {
           children: [
             for (final (i, child) in children.indexed) ...[
               if (i > 0)
-                const TgDivider(
+                TgDivider(
                     indent: Tg.cardPadding, endIndent: Tg.cardPadding),
               child,
             ],
@@ -682,7 +731,7 @@ class TgFieldRow extends StatelessWidget {
     final style =
         TextStyle(fontSize: Tg.personName, height: 1.25, letterSpacing: 0, color: cs.onSurface);
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Tg.cardRow),
+      constraints: BoxConstraints(minHeight: Tg.cardRow),
       child: Center(
         heightFactor: 1,
         child: TextField(
@@ -716,7 +765,7 @@ class TgFieldRow extends StatelessWidget {
             disabledBorder: InputBorder.none,
             errorBorder: InputBorder.none,
             focusedErrorBorder: InputBorder.none,
-            contentPadding: const EdgeInsets.symmetric(
+            contentPadding: EdgeInsets.symmetric(
                 horizontal: Tg.cardPadding, vertical: 13),
           ),
         ),

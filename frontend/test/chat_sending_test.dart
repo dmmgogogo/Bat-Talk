@@ -57,6 +57,7 @@ import 'package:bat_talk/ui/screens/groups/invite_friends_screen.dart';
 import 'package:bat_talk/ui/screens/groups/pending_members_screen.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
+import 'package:bat_talk/ui/desktop/desktop_tab_bar.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/screens/profile/appearance_screen.dart';
 import 'package:bat_talk/ui/screens/security/contact_security_screen.dart';
@@ -995,12 +996,8 @@ void main() {
           of: find.byKey(DesktopNav.masterKey), matching: find.text(s))
       .last;
   bool selected(WidgetTester tester, String name) {
-    final color = tester
-        .widget<Material>(find
-            .ancestor(of: inList(name), matching: find.byType(Material))
-            .first)
-        .color;
-    return color != null && color.a > 0 && color.a < 0.5;
+    // 选中行是蓝底白字
+    return tester.widget<Text>(inList(name)).style!.color == Colors.white;
   }
 
   Future<void> rightClick(WidgetTester tester, Finder row) async {
@@ -1668,7 +1665,7 @@ void main() {
     expect(composerFocused(tester), isTrue);
     expect(back, findsNothing);
     expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx,
-        closeTo(341, 1));
+        closeTo(414, 1));
 
     // 点消息区、滚动之后仍可以接着打字
     await tester.tapAt(const Offset(700, 500));
@@ -1679,10 +1676,10 @@ void main() {
     await tester.tap(find.descendant(
         of: find.byType(ChatDesktopHeader), matching: find.text('U$_bob')));
     await settle(tester);
-    expect(find.byType(ContactSecurityScreen), findsOneWidget);
+    expect(find.byType(ContactInfoScreen), findsOneWidget);
     await tester.tap(inList('U$_bob'));
     await settle(tester);
-    expect(find.byType(ContactSecurityScreen), findsNothing);
+    expect(find.byType(ContactInfoScreen), findsNothing);
     expect(composerFocused(tester), isTrue);
 
     tester.view.physicalSize = const Size(460, 900);
@@ -1898,6 +1895,8 @@ void main() {
         heroTag: 'x');
     await settle(tester);
     expect(tester.getSize(find.byType(ImageViewerScreen)).width, 1080);
+    expect(tester.getRect(find.byIcon(Icons.close)).left, greaterThan(80),
+        reason: '让开红绿灯');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
     expect(find.byType(ImageViewerScreen), findsNothing);
@@ -2241,15 +2240,28 @@ void main() {
       addTearDown(() => DesktopLayout.debugOverride = null);
       await show(tester, const HomeScreen());
       await settle(tester);
-      final nav = tester.widget<SonarBottomNav>(find.byType(SonarBottomNav));
-      expect([for (final i in nav.items) i.label], ['联系人', '通话', '聊天', '设置']);
-      expect(nav.currentIndex, 2);
-      List<int> badges() => [
-            for (final i in tester
-                .widget<SonarBottomNav>(find.byType(SonarBottomNav))
-                .items)
-              i.badge
-          ];
+      final (labels, index) = desktop
+          ? switch (tester.widget<DesktopTabBar>(find.byType(DesktopTabBar))) {
+              final nav => ([for (final i in nav.items) i.label], nav.currentIndex)
+            }
+          : switch (tester.widget<SonarBottomNav>(find.byType(SonarBottomNav))) {
+              final nav => ([for (final i in nav.items) i.label], nav.currentIndex)
+            };
+      expect(labels, ['联系人', '通话', '聊天', '设置']);
+      expect(index, 2);
+      List<int> badges() => desktop
+          ? [
+              for (final i in tester
+                  .widget<DesktopTabBar>(find.byType(DesktopTabBar))
+                  .items)
+                i.badge
+            ]
+          : [
+              for (final i in tester
+                  .widget<SonarBottomNav>(find.byType(SonarBottomNav))
+                  .items)
+                i.badge
+            ];
       expect(badges(), [0, 0, 0, 0]);
       final c = container(tester);
       c.read(conversationsProvider.notifier).onNewMessage(
@@ -2288,7 +2300,7 @@ void main() {
         ..listFails = false
         ..unread = 0;
 
-      await tester.tap(find.text('联系人').last);
+      await tester.tap(desktop ? find.byTooltip('联系人') : find.text('联系人').last);
       await settle(tester);
       expect(badges().first, 0);
       await close(tester);
@@ -2525,7 +2537,7 @@ void main() {
     expect(ws.activeGroupId, _gid);
     expect(groupFocused(tester), isTrue);
     expect(back, findsNothing);
-    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(341, 1));
+    expect(tester.getTopLeft(find.byType(ChatDesktopHeader)).dx, closeTo(414, 1));
     expect(find.descendant(of: groupPage, matching: find.text('2 人')),
         findsOneWidget);
 
@@ -2584,7 +2596,7 @@ void main() {
         tester
             .getSize(find.widgetWithText(SettingsRow, t.t('group_edit_info')))
             .width,
-        lessThanOrEqualTo(560),
+        lessThanOrEqualTo(674),
         reason: '右栏很宽时不拉满');
     tester.view.physicalSize = const Size(1080, 900);
     await settle(tester);

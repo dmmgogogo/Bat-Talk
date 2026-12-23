@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../platform/desktop_caps.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import 'widgets/encrypted_image.dart';
@@ -31,9 +34,18 @@ class ImageViewerScreen extends ConsumerWidget {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.close),
-          onPressed: () => Navigator.pop(context),
+        leadingWidth: DesktopLayout.enabled
+            ? TgMac.trafficLights + kToolbarHeight
+            : null,
+        leading: Align(
+          alignment: Alignment.centerRight,
+          child: SizedBox(
+            width: kToolbarHeight,
+            child: IconButton(
+              icon: const Icon(Icons.close),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ),
         ),
       ),
       body: Center(

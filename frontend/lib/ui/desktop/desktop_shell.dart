@@ -12,23 +12,32 @@ import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../screens/call/call_video_view.dart' show CallCompactBar;
 import '../screens/home/chat_list_row.dart';
-import '../theme/app_skin.dart';
+import '../theme/tg_mac_metrics.dart';
+import '../screens/chat/widgets/chat_date_separator.dart' show ChatServicePill;
+import '../widgets/chat_wallpaper.dart';
+import '../widgets/settings/settings_list.dart' show SettingsColors;
 import 'desktop_call_overlay.dart';
 import 'desktop_nav.dart';
+import 'window_hit.dart';
 
-/// 桌面的双栏外壳（方案 1.1、1.2、1.7）。HomeScreen 只在 DesktopLayout.enabled
+/// 桌面的外壳（方案 1.1、1.2、1.7）：左窄栏放红绿灯和筛选，中栏是悬浮卡片，右栏铺满到
+/// 窗口边。HomeScreen 只在 DesktopLayout.enabled
 /// 时用它包住现有的 Scaffold，手机的组件树里没有它。
 ///
-/// 两栏始终挂载、在组件树里的位置不变，宽窄切换只改位置和是否显示，页面状态不丢。
+/// 窗口从宽到窄：三栏；收起左窄栏；只剩一栏。中栏和右栏始终挂载、在组件树里的位置不变，宽窄切换只改位置和是否显示，页面状态不丢。
 class DesktopShell extends ConsumerStatefulWidget {
   const DesktopShell({
     super.key,
+    required this.rail,
     required this.master,
     required this.currentTab,
     required this.onSelectTab,
   });
 
-  /// 左栏内容：现有的首页（四个标签和底栏）。
+  /// 左窄栏的内容，窗口够宽时才建。参数是「切到聊天标签」、后面是不是聊天背景。
+  final Widget Function(VoidCallback showChats, bool onWallpaper) rail;
+
+  /// 中栏内容：现有的首页（四个标签和底栏）。
   final Widget master;
 
   /// 当前标签，决定上一个 / 下一个会话取哪个列表的顺序。
@@ -43,18 +52,21 @@ class DesktopShell extends ConsumerStatefulWidget {
 
 class _DesktopShellState extends ConsumerState<DesktopShell> {
   static const double _wideBreakpoint = 760;
-  static const double _defaultLeft = 340;
+  static const double _railBreakpoint = 860;
+  static const double _defaultLeft = TgMac.master;
   static const double _minLeft = 280;
   static const double _maxLeft = 460;
   static const double _minDetail = 420;
-  static const double _dividerWidth = 1;
   static const double _handleWidth = 9;
   static const String _leftWidthKey = 'desktop_left_width';
 
   late final GlobalKey<NavigatorState> _masterKey;
   late final GlobalKey<NavigatorState> _detailKey;
   late final _detailObserver =
-      _StackObserver(() => DesktopNav.syncCurrent(this));
+      _StackObserver(_onStackPop, (deep) => _covered.value = deep);
+
+  /// 右栏的聊天上面压着资料页等灰底页面。
+  final _covered = ValueNotifier(false);
   late final StreamSubscription<String> _menuCommands;
   late double _leftWidth = _savedLeftWidth();
   ModalRoute<dynamic>? _route;
@@ -73,7 +85,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       SingleActivator(key, meta: true, includeRepeats: false): () =>
           _selectTab(DesktopTab.values[i]),
     const SingleActivator(LogicalKeyboardKey.comma,
-        meta: true, includeRepeats: false): () => _selectTab(DesktopTab.settings),
+        meta: true,
+        includeRepeats: false): () => _selectTab(DesktopTab.settings),
     const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true, alt: true):
         () => _openAdjacent(1),
     const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true, alt: true):
@@ -113,6 +126,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
+    answerWindowHits(View.of(context).viewId);
   }
 
   @override
@@ -128,6 +142,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     // 换成新的首页时通话接着显示；没有首页了才结束
     if (DesktopNav.detailKey == _detailKey) DesktopCallOverlay.shutdown();
     DesktopNav.detachShell(this);
+    _covered.dispose();
     super.dispose();
   }
 
@@ -136,7 +151,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     if (mounted) setState(() {});
   }
 
+  void _onStackPop() => DesktopNav.syncCurrent(this);
+
   void _onSettingsPage() {
+    if (mounted) setState(() {});
     if (DesktopNav.settingsPage.value != null) _revealDetail();
   }
 
@@ -218,8 +236,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   }
 
   /// 右栏至少留 [_minDetail]。只影响显示，不改用户拖出来的宽度。
-  double _fitLeft(double width, double total) => width.clamp(
-      _minLeft, math.min(_maxLeft, total - _dividerWidth - _minDetail));
+  double _fitLeft(double width, double total) =>
+      width.clamp(_minLeft, math.min(_maxLeft, total - _minDetail));
 
   @override
   Widget build(BuildContext context) {
@@ -229,95 +247,147 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       body: LayoutBuilder(builder: (context, constraints) {
         final total = constraints.maxWidth, height = constraints.maxHeight;
         final wide = _wide = total >= _wideBreakpoint;
-        final left = wide ? _fitLeft(_leftWidth, total) : total;
-        final detailLeft = wide ? left + _dividerWidth : 0.0;
+        final rail = total >= _railBreakpoint;
+        // 中栏左边、上下的空隙
+        final gap = wide ? TgMac.gap : 0.0;
+        final masterLeft = rail ? TgMac.gap * 2 + TgMac.rail : gap;
+        final left = wide ? _fitLeft(_leftWidth, total - masterLeft) : total;
+        final detailLeft = wide ? masterLeft + left : 0.0;
         final showDetail = wide || DesktopNav.current.value != null;
         final call = _call;
         final expanded = call != null && call.expanded;
         // 单栏时浮层和通话条都占整个窗口宽
         final covered = expanded && (!wide || call.fullscreen);
         final bar = call != null && !expanded ? CallCompactBar.height : 0.0;
-        final masterTop = wide ? 0.0 : bar;
-        return DesktopPaneScope(
-          isWide: wide,
-          child: Stack(children: [
-            Positioned(
-              left: 0,
-              top: masterTop,
-              bottom: 0,
-              width: left,
-              child: _Pane(
-                visible: wide || !showDetail,
-                covered: covered,
-                size: Size(left, height - masterTop),
-                child: _MasterSlot(
-                  master: widget.master,
-                  child: Navigator(
-                    key: _masterKey,
-                    onGenerateRoute: (settings) => MaterialPageRoute<void>(
-                        settings: settings, builder: _MasterSlot.of),
+        // 没有左窄栏时红绿灯在最左边一栏上面，内容往下让；通话条自己让开之后下面的不用再让
+        const inset = TgMac.titleInset;
+        final barTop = wide ? 0.0 : inset;
+        final masterTop = wide || bar == 0 ? gap : barTop + bar;
+        final masterInset = rail || (!wide && bar > 0) ? 0.0 : inset - gap;
+        final detailInset = wide || bar > 0 ? 0.0 : inset;
+        return Stack(children: [
+          // 整窗只有这一份背景，栏和页面都浮在上面；开着灰底页面时藏起来但不拆
+          Positioned.fill(
+            child: ValueListenableBuilder(
+              valueListenable: _covered,
+              builder: (context, deep, _) {
+                final plain = deep || DesktopNav.settingsPage.value != null;
+                return ColoredBox(
+                  color: SettingsColors.background(context),
+                  child: Offstage(
+                    offstage: plain,
+                    child: const ChatWallpaper(child: SizedBox.expand()),
+                  ),
+                );
+              },
+            ),
+          ),
+          Positioned.fill(
+            child: DesktopPaneScope(
+              isWide: wide,
+              hasRail: rail,
+              child: Stack(children: [
+                if (rail)
+                  Positioned(
+                    left: TgMac.gap,
+                    top: TgMac.gap,
+                    bottom: TgMac.gap,
+                    width: TgMac.rail,
+                    child: ExcludeFocus(
+                      excluding: covered,
+                      child: ValueListenableBuilder(
+                        valueListenable: _covered,
+                        builder: (context, deep, _) => widget.rail(
+                            () => _selectTab(DesktopTab.chats),
+                            !deep && DesktopNav.settingsPage.value == null),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  key: const ValueKey('master'),
+                  left: masterLeft,
+                  top: masterTop,
+                  bottom: gap,
+                  width: left,
+                  child: ClipRRect(
+                    borderRadius:
+                        BorderRadius.circular(wide ? TgMac.paneRadius : 0),
+                    child: _Pane(
+                      visible: wide || !showDetail,
+                      covered: covered,
+                      top: masterInset,
+                      size: Size(left, height - masterTop - gap),
+                      child: _MasterSlot(
+                        master: widget.master,
+                        child: Navigator(
+                          key: _masterKey,
+                          onGenerateRoute: (settings) =>
+                              MaterialPageRoute<void>(
+                                  settings: settings, builder: _MasterSlot.of),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              left: detailLeft,
-              top: bar,
-              bottom: 0,
-              width: total - detailLeft,
-              child: _Pane(
-                visible: showDetail,
-                covered: expanded,
-                size: Size(total - detailLeft, height - bar),
-                child: Navigator(
-                  key: _detailKey,
-                  observers: [_detailObserver],
-                  onGenerateRoute: (settings) => MaterialPageRoute<void>(
-                      settings: settings,
-                      builder: (_) => const DesktopEmptyDetail()),
-                ),
-              ),
-            ),
-            if (call != null)
-              Positioned(
-                key: ValueKey(expanded),
-                left: covered ? 0 : detailLeft,
-                top: 0,
-                right: 0,
-                bottom: expanded ? 0 : null,
-                child: expanded
-                    ? DesktopCallPanel(session: call, canFullscreen: wide)
-                    : DesktopCallBar(session: call),
-              ),
-            if (wide && !covered) ...[
-              Positioned(
-                left: left,
-                top: 0,
-                bottom: 0,
-                width: _dividerWidth,
-                child: ColoredBox(
-                    color: Theme.of(context).colorScheme.outlineVariant),
-              ),
-              Positioned(
-                left: left - (_handleWidth - _dividerWidth) / 2,
-                top: 0,
-                bottom: 0,
-                width: _handleWidth,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.resizeColumn,
-                  child: GestureDetector(
-                    key: const ValueKey('desktop_divider'),
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: (details) => setState(() =>
-                        _leftWidth =
-                            _fitLeft(details.globalPosition.dx, total)),
-                    onHorizontalDragEnd: (_) => _saveLeftWidth(),
+                Positioned(
+                  key: const ValueKey('detail'),
+                  left: detailLeft,
+                  top: barTop * (bar > 0 ? 1 : 0) + bar,
+                  bottom: 0,
+                  width: total - detailLeft,
+                  child: _Pane(
+                    visible: showDetail,
+                    covered: expanded,
+                    top: detailInset,
+                    size: Size(total - detailLeft,
+                        height - barTop * (bar > 0 ? 1 : 0) - bar),
+                    child: Navigator(
+                      key: _detailKey,
+                      observers: [_detailObserver],
+                      onGenerateRoute: (settings) => MaterialPageRoute<void>(
+                          settings: settings,
+                          builder: (_) => const DesktopEmptyDetail()),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ]),
-        );
+                if (call != null)
+                  Positioned(
+                    key: ValueKey(expanded),
+                    left: covered ? 0 : detailLeft,
+                    top: expanded ? 0 : barTop,
+                    right: 0,
+                    bottom: expanded ? 0 : null,
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                          padding: EdgeInsets.only(top: covered ? inset : 0)),
+                      child: expanded
+                          ? DesktopCallPanel(session: call, canFullscreen: wide)
+                          : DesktopCallBar(session: call),
+                    ),
+                  ),
+                if (wide && !covered)
+                  Positioned(
+                    left: detailLeft - _handleWidth / 2,
+                    top: 0,
+                    bottom: 0,
+                    width: _handleWidth,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        key: const ValueKey('desktop_divider'),
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) => setState(() =>
+                            _leftWidth = _fitLeft(
+                                details.globalPosition.dx - masterLeft,
+                                total - masterLeft)),
+                        onHorizontalDragEnd: (_) => _saveLeftWidth(),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        ]);
       }),
     );
   }
@@ -329,6 +399,7 @@ class _Pane extends StatelessWidget {
     required this.visible,
     required this.covered,
     required this.size,
+    required this.top,
     required this.child,
   });
 
@@ -337,21 +408,33 @@ class _Pane extends StatelessWidget {
   /// 被通话浮层整个盖住：按键不能落到看不见的输入框里。
   final bool covered;
   final Size size;
+
+  /// 给红绿灯让出的高度，页面当作状态栏处理。
+  final double top;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Offstage(
-        offstage: !visible,
-        child: TickerMode(
-          enabled: visible,
-          child: ExcludeFocus(
-            excluding: !visible || covered,
-            child: ExcludeSemantics(
-              excluding: covered,
-              // 页面按屏宽算的布局拿到的是栏宽
-              child: MediaQuery(
-                data: MediaQuery.of(context).copyWith(size: size),
-                child: ScaffoldMessenger(child: child),
+  Widget build(BuildContext context) => Semantics(
+        // 每栏单独一个容器：栏里导航的遮罩会挡掉同一容器里先画的内容，不隔开的话
+        // 读屏读不到左边两栏
+        container: true,
+        explicitChildNodes: true,
+        child: Offstage(
+          offstage: !visible,
+          child: TickerMode(
+            enabled: visible,
+            child: ExcludeFocus(
+              excluding: !visible || covered,
+              child: ExcludeSemantics(
+                excluding: covered,
+                // 页面按屏宽算的布局拿到的是栏宽
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                      size: size,
+                      padding: EdgeInsets.only(top: top),
+                      viewPadding: EdgeInsets.only(top: top)),
+                  child: ScaffoldMessenger(child: child),
+                ),
               ),
             ),
           ),
@@ -373,62 +456,51 @@ class _MasterSlot extends InheritedWidget {
 }
 
 class _StackObserver extends NavigatorObserver {
-  _StackObserver(this.onChanged);
+  _StackObserver(this.onChanged, this.onCovered);
 
   final VoidCallback onChanged;
 
-  @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      onChanged();
+  /// 会话页上面有没有压着别的整页，变化时调用。
+  final ValueChanged<bool> onCovered;
+  int _pages = 0;
+
+  void _count(Route<dynamic>? route, int step) {
+    if (route is! PageRoute) return;
+    final was = _pages > 2;
+    _pages += step;
+    // 第一页是空状态，第二页是会话；挂载时只有第一页，不会在 build 里通知
+    if (was != _pages > 2) onCovered(_pages > 2);
+  }
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      onChanged();
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _count(route, 1);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _count(route, -1);
+    onChanged();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _count(route, -1);
+    onChanged();
+  }
 }
 
-/// 右栏没有打开会话时的空状态。
+/// 右栏没有打开会话时的空状态：聊天背景上居中一个提示胶囊。
 class DesktopEmptyDetail extends ConsumerWidget {
   const DesktopEmptyDetail({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final text = AppText(ref.watch(appLanguageProvider));
-    return Scaffold(
-      backgroundColor: theme.extension<ChatBubbleMeta>()?.chatBackgroundColor,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Opacity(
-              opacity: 0.4,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Image.asset('assets/icon/app_icon.png',
-                    width: 64, height: 64),
-              ),
-            ),
-            const SizedBox(height: 14),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                child: Text(
-                  text.t('desktop_empty_detail'),
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-          ],
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ChatWallpaper(
+          child: Center(
+            child: ChatServicePill(AppText(ref.watch(appLanguageProvider))
+                .t('desktop_empty_detail')),
+          ),
         ),
-      ),
-    );
-  }
+      );
 }
