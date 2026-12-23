@@ -150,7 +150,7 @@ TokenVersion   int        `orm:"column(token_version);default(0)" json:"-"`
    ├─ password_hash 为空（老用户）
    │    ├─ 开关 reject_login_without_password = false → 放行（过渡期），
    │    │    并且【忽略请求里带的 password】——账号没有 hash，无从比对
-   │    └─ 开关 = true → 2701「请在原设备上打开 App 设置登录密码」
+   │    └─ 开关 = true → 2701，提示仍登录着的手机打开新版设置，已退出的联系管理员获取临时密码
    └─ password_hash 有值 → bcrypt 比对
         ├─ 请求未带 password → 2704 PASSWORD_REQUIRED（客户端过旧）
         ├─ 不匹配            → 2702「手机号或密码错误」
