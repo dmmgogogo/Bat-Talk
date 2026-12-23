@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -110,6 +111,13 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getPushProvider" -> result.success("fcm")
+                    // 手机现在连的网络在哪个国家，没有就看 SIM 卡。不需要权限，没有电话功能时为空
+                    "deviceRegion" -> {
+                        val phone = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                        result.success(
+                            phone?.networkCountryIso?.takeIf { it.isNotEmpty() } ?: phone?.simCountryIso ?: "",
+                        )
+                    }
                     "requestPushPermission" -> {
                         permissionResults.add(result)
                         maybeRequestNotificationPermission()

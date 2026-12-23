@@ -30,7 +30,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _passwordConfirmController = TextEditingController();
-  String _selectedDialCode = '+1';
+  String _selectedDialCode = localeDialCode();
+
+  /// 自己选过的不再被自动改掉。
+  bool _dialCodePicked = false;
 
   bool _isLoading = false;
   bool _isRegister = false;
@@ -40,6 +43,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   final AuthService _authService = AuthService();
   AppText get _text => AppText(ref.read(appLanguageProvider));
+
+  @override
+  void initState() {
+    super.initState();
+    networkDialCode().then((code) {
+      if (code == null || !mounted || _dialCodePicked) return;
+      setState(() => _selectedDialCode = code);
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -890,7 +902,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final selected = await pickDialCode(context, ref.read(appLanguageProvider),
         selected: _selectedDialCode);
 
-    if (selected == null || !mounted || selected == _selectedDialCode) return;
+    if (selected == null || !mounted) return;
+    _dialCodePicked = true;
     setState(() => _selectedDialCode = selected);
   }
 
