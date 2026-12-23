@@ -180,6 +180,7 @@ class TgDialog extends StatelessWidget {
     super.key,
     required this.title,
     this.icon,
+    this.leading,
     this.content,
     this.actions = const [],
     this.width,
@@ -189,6 +190,9 @@ class TgDialog extends StatelessWidget {
 
   /// 标题上面居中的图标。
   final IconData? icon;
+
+  /// 代替 [icon] 放在标题上面，例如应用图标。
+  final Widget? leading;
   final Widget? content;
   final List<Widget> actions;
 
@@ -217,12 +221,18 @@ class TgDialog extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 10),
             child: Icon(icon, size: _mac ? 32 : 40, color: cs.primary),
           ),
+        if (leading != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Center(child: leading),
+          ),
         Padding(
           padding: side,
           child: Semantics(
             header: true,
             child: Text(title,
-                textAlign: icon == null ? null : TextAlign.center,
+                textAlign:
+                    icon == null && leading == null ? null : TextAlign.center,
                 style: TextStyle(
                     fontSize: _mac ? TgMac.dialogTitle : 17,
                     height: 1.25,
@@ -368,11 +378,15 @@ class TgDialogButton extends StatelessWidget {
     super.key,
     required this.onPressed,
     this.destructive = false,
+    this.primary = false,
     this.autofocus = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
+
+  /// 主要操作，蓝底白字。
+  final bool primary;
 
   /// 不能撤销的操作，用红字。
   final bool destructive;
@@ -389,7 +403,11 @@ class TgDialogButton extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final red = dark ? const Color(0xFFFF5A52) : const Color(0xFFEB4034);
-    final color = destructive ? red : cs.onSurface;
+    final color = destructive
+        ? red
+        : primary
+            ? cs.onPrimary
+            : cs.onSurface;
     final onPressed = this.onPressed;
     return Padding(
       padding: EdgeInsets.only(top: _gap),
@@ -397,8 +415,10 @@ class TgDialogButton extends StatelessWidget {
         button: true,
         enabled: onPressed != null,
         child: Material(
-          color: (dark ? Colors.white : Colors.black)
-              .withValues(alpha: dark ? 0.12 : 0.10),
+          color: primary
+              ? cs.primary.withValues(alpha: onPressed == null ? 0.5 : 1)
+              : (dark ? Colors.white : Colors.black)
+                  .withValues(alpha: dark ? 0.12 : 0.10),
           shape: const StadiumBorder(),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

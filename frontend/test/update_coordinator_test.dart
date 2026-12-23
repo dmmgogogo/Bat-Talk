@@ -130,8 +130,8 @@ void main() {
   testWidgets('点提醒打开的弹窗显示版本和说明，重复点不叠第二个', (tester) async {
     await start(tester);
     await open(tester, _newer());
-    expect(find.text('Version 1.10.0'), findsOneWidget);
-    expect(find.text('• Faster startup'), findsOneWidget);
+    expect(find.text('Bat Talk 1.10.0'), findsOneWidget);
+    expect(find.text('Faster startup'), findsOneWidget);
     await open(tester, _newer(22));
     expect(dialog, findsOneWidget);
     await tester.tap(find.text('Later'));
@@ -276,7 +276,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(installer.cancelToken, isNotNull);
-    expect(find.text('Version 1.10.0'), findsOneWidget);
+    expect(find.text('Bat Talk 1.10.0'), findsOneWidget);
     installer.result.complete(ApkInstallResult.cancelled);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Later'));
@@ -411,7 +411,7 @@ void main() {
     await tester.pump();
     installer.onProgress!(0.426);
     await tester.pump();
-    expect(find.text('Downloading 42%'), findsOneWidget);
+    expect(find.text('42%'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pump(const Duration(seconds: 1));
     expect(dialog, findsOneWidget);
@@ -455,13 +455,13 @@ void main() {
     await frames();
     expect(tester.state(dialog), isNot(same(shown)));
     expect(dialog.hitTestable(), findsOneWidget);
-    expect(find.text('Downloading 30%'), findsOneWidget);
+    expect(find.text('30%'), findsOneWidget);
     unawaited(navigatorKey.currentState!
         .pushNamedAndRemoveUntil('/login', (_) => false));
     await frames();
     installer.onProgress!(0.5);
     await tester.pump();
-    expect(find.text('Downloading 50%'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
     expect(find.text('Update Now'), findsNothing);
     expect(installer.cancelToken!.isCancelled, isFalse);
     expect(installer.starts, 1);
@@ -564,7 +564,7 @@ void main() {
       await tester.pump();
       expect(bridge, ['startUpdate false']);
       await phase(tester, 'downloading', 42);
-      expect(find.text('Downloading 42%'), findsOneWidget);
+      expect(find.text('42%'), findsOneWidget);
       await tester.tapAt(const Offset(5, 5)); // 下载中点外面关不掉
       await tester.pump(const Duration(milliseconds: 300));
       expect(dialog, findsOneWidget);
@@ -636,7 +636,7 @@ void main() {
       }
 
       await replace();
-      expect(find.text('Downloading 42%'), findsOneWidget);
+      expect(find.text('42%'), findsOneWidget);
       await phase(tester, 'ready');
       await replace();
       expect(find.text('Later'), findsNothing);

@@ -9,6 +9,8 @@ import '../../services/update/release_manifest.dart';
 import '../../services/update_service.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import '../../platform/desktop_caps.dart';
+import '../theme/tg_metrics.dart';
 import 'tg/tg_confirm.dart';
 
 /// 升级弹窗，只由 UpdateCoordinator 打开。跟着 [status] 重建，强制升级时关不掉。
@@ -155,11 +157,31 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
         builder: (context, _) => _buildDialog(context),
       );
 
+  /// 更新说明：浅色圆角框，一条一行，折行对齐文字。
+  Widget _notes(List<String> notes, ColorScheme cs) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: cs.onSurface.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+          child: Column(children: [
+            for (final note in notes)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('•  '),
+                  Expanded(child: Text(note)),
+                ]),
+              ),
+          ]),
+        ),
+      );
+
   Widget _buildDialog(BuildContext context) {
     final language = AppLanguageNotifier.currentLanguage();
     final t = AppText(language);
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final cs = Theme.of(context).colorScheme;
     final force = _status.force && !(widget.inCall?.value ?? false);
     final latest = _status.latest;
     final downloading =
@@ -169,73 +191,104 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
     final ready = _phase == DesktopUpdatePhase.ready;
     final notes = _status.notesFor(language.code);
     final android = UpdateService.platform == ReleasePlatform.android;
-    final (title, body) = latest != null
-        ? force
-            ? ('upgrade_force_title', 'upgrade_force_message')
-            : ('upgrade_title', 'upgrade_message')
-        : (
-            'update_check',
-            _pending ? 'upgrade_recheck_failed' : 'update_latest'
-          );
+    final secondary = TgColors.of(context).secondary;
+    final mac = DesktopLayout.enabled;
+    final iconSize = mac ? 52.0 : 60.0;
+    // 有新版时标题就是版本号；没有核对过的新版时说明查到了什么
+    final message = _checking
+        ? 'update_checking'
+        : latest == null
+            ? (_pending ? 'upgrade_recheck_failed' : 'update_latest')
+            : force
+                ? 'upgrade_force_message'
+                : null;
+    final size = latest?.size;
 
     return PopScope(
       canPop: !force && !busy,
       child: TgDialog(
-        icon: Icons.system_update_alt,
-        title: t.t(title),
-        width: 340,
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(iconSize * 0.225),
+          child: Image.asset('assets/icon/app_icon.png',
+              width: iconSize, height: iconSize, cacheWidth: 180),
+        ),
+        title: latest == null
+            ? t.t('update_check')
+            : '${AppConfig.appName} ${latest.version.split('+').first}',
+        width: mac ? 300 : 320,
         content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (latest != null) ...[
-                  Text(
-                    t.t('upgrade_version').replaceAll(
-                        '{version}', latest.version.split('+').first),
-                    style: theme.textTheme.titleSmall,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (latest != null)
+              Text(
+                [
+                  if (size != null) '${(size / 1e6).toStringAsFixed(1)} MB',
+                  t.t('upgrade_current').replaceAll(
+                      '{version}', AppConfig.appVersion.split('+').first),
+                ].join(' · '),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: mac ? 12 : 13.5, color: secondary),
+              ),
+            if (message != null) ...[
+              if (latest != null) const SizedBox(height: 10),
+              Text(t.t(message), textAlign: TextAlign.center),
+            ],
+            if (notes.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              _notes(notes, cs),
+            ],
+            if (android && _pending) ...[
+              const SizedBox(height: 10),
+              Text(t.t('upgrade_keep_app'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: secondary)),
+            ],
+            if (busy) ...[
+              const SizedBox(height: 16),
+              LinearProgressIndicator(
+                value: downloading ? percent / 100 : null,
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(3),
+                color: cs.primary,
+                backgroundColor: cs.onSurface.withValues(alpha: 0.10),
+              ),
+              const SizedBox(height: 7),
+              DefaultTextStyle.merge(
+                style: TextStyle(
+                    fontSize: mac ? 12 : 13.5,
+                    color: secondary,
+                    fontFeatures: const [FontFeature.tabularFigures()]),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(t.t(downloading
+                        ? 'upgrade_downloading'
+                        : switch (_phase) {
+                            DesktopUpdatePhase.extracting =>
+                              'upgrade_verifying',
+                            DesktopUpdatePhase.installing =>
+                              'upgrade_installing',
+                            _ => 'update_checking',
+                          })),
                   ),
-                  const SizedBox(height: 8),
-                ],
-                Text(t.t(_checking ? 'update_checking' : body)),
-                if (android && _pending) ...[
-                  const SizedBox(height: 8),
-                  Text(t.t('upgrade_keep_app')),
-                ],
-                if (notes.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Text(t.t('upgrade_notes_title'),
-                      style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 4),
-                  for (final note in notes) Text('• $note'),
-                ],
-                if (busy) ...[
-                  const SizedBox(height: 16),
-                  LinearProgressIndicator(
-                      value: downloading ? percent / 100 : null),
-                  const SizedBox(height: 6),
-                  Text(t
-                      .t(downloading
-                          ? 'upgrade_downloading'
-                          : switch (_phase) {
-                              DesktopUpdatePhase.extracting =>
-                                'upgrade_verifying',
-                              DesktopUpdatePhase.installing =>
-                                'upgrade_installing',
-                              _ => 'update_checking',
-                            })
-                      .replaceAll('{percent}', '$percent')),
-                ],
-                if (ready) ...[
-                  const SizedBox(height: 16),
-                  Text(t.t(
-                      _status.force ? 'upgrade_ready_force' : 'upgrade_ready')),
-                ],
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  SelectableText(_error!, style: TextStyle(color: cs.error)),
-                ],
-              ],
-            ),
+                  if (downloading) Text('$percent%'),
+                ]),
+              ),
+            ],
+            if (ready) ...[
+              const SizedBox(height: 14),
+              Text(
+                  t.t(_status.force ? 'upgrade_ready_force' : 'upgrade_ready'),
+                  textAlign: TextAlign.center),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 14),
+              SelectableText(_error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cs.error)),
+            ],
+          ],
+        ),
         actions: busy
             ? [
                 if (_apk.active || _phase.cancellable)
@@ -246,6 +299,7 @@ class _UpgradeDialogState extends State<UpgradeDialog> {
                 if (_pending)
                   TgDialogButton(
                     t.t(ready ? 'upgrade_install_relaunch' : 'upgrade_now'),
+                    primary: true,
                     onPressed: _checking
                         ? null
                         : ready
