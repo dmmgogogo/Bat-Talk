@@ -238,8 +238,6 @@ do {
   ck(
     rtc.useManualAudio && !rtc.isAudioEnabled && rtc.category == AVAudioSession.Category.soloAmbient.rawValue,
     "接通前不碰音频")
-  b.provider(prov, didActivate: av)
-  ck(!rtc.isAudioEnabled && !sent().contains("onAudioActive"), "接通前激活也不收音")
   call("connected", id)
   ck(
     a.done == "ok" && rtc.category == AVAudioSession.Category.playAndRecord.rawValue && !rtc.isAudioEnabled,
@@ -257,6 +255,16 @@ do {
     rtc.activationCount == 0 && rtc.category == AVAudioSession.Category.soloAmbient.rawValue
       && ch.sent.last?.arguments as? Bool == false, "停用后还原类别")
   ck(!f.video, "不标成视频")
+}
+// 接通前系统已经激活：接通时补上
+do {
+  let (b, f) = make()
+  _ = push(b, p())
+  let a = answer(b, uuid(f))
+  b.provider(prov, didActivate: av)
+  ck(!rtc.isAudioEnabled && !sent().contains("onAudioActive"), "接通前激活也不收音")
+  call("connected", id)
+  ck(a.done == "ok" && rtc.isAudioEnabled && sent().last == "onAudioActive", "接通时补上激活")
 }
 // 接听后响铃到期的计时要取消；Dart 没起来时按等待上限结束，起来了就由它计时
 do {

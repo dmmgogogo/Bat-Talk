@@ -54,6 +54,7 @@ enum CallPushDecision: Equatable {
   case ring(CallPush, UUID)
   /// 这一通已经在本机响铃或通话中，用同一个 UUID 再报一次：
   /// 系统回「已存在」，不会再弹一个界面，也就不会闪一下。
+  /// 文档只说要调用上报方法、没说报错时算不算，要在真机上确认；不算的话改成 endImmediately(.busy)。
   case reportAgain
   case endImmediately(Reason)
 
@@ -226,6 +227,8 @@ final class CallKitBridge: NSObject {
   /// 最近结束的几通，迟到或重放的推送不再响
   private var endedCallIds: [String] = []
   private var isAudioActive = false
+  /// 接通之前系统就激活了音频会话，留到接通时再用
+  private var earlyActivation: AVAudioSession?
 
   init(
     defaults: UserDefaults = .standard,
@@ -426,6 +429,7 @@ final class CallKitBridge: NSObject {
       audio.configure()
       answerAction?.fulfill()
       answerAction = nil
+      if let session = earlyActivation { activateAudio(session) }
     case .dialing:
       reporter?.reportOutgoingCall(with: call.uuid, connectedAt: nil)
     case .ringing, .starting, .connected:
@@ -468,6 +472,7 @@ final class CallKitBridge: NSObject {
     timer = nil
     answerAction?.fail()
     answerAction = nil
+    earlyActivation = nil
     if call.phase != .ringing { audio.endSystemCall() }
     rememberEnded(call.callId)
     return call
@@ -720,15 +725,23 @@ extension CallKitBridge: CXProviderDelegate {
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
     switch active?.phase {
     case .starting, .dialing, .connected:
-      isAudioActive = true
-      audio.didActivate(audioSession)
-      channel?.invokeMethod("onAudioActive", arguments: true)
-    case .ringing, .answering, nil:
+      activateAudio(audioSession)
+    case .answering:
+      earlyActivation = audioSession
+    case .ringing, nil:
       break
     }
   }
 
+  private func activateAudio(_ session: AVAudioSession) {
+    earlyActivation = nil
+    isAudioActive = true
+    audio.didActivate(session)
+    channel?.invokeMethod("onAudioActive", arguments: true)
+  }
+
   func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    earlyActivation = nil
     guard isAudioActive else { return }
     isAudioActive = false
     audio.didDeactivate(audioSession)
