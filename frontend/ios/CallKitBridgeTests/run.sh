@@ -17,4 +17,10 @@ for module in Flutter WebRTC; do
 done
 xcrun swiftc "${flags[@]}" -I . -L . -lFlutter -lWebRTC \
   "$source_dir/CallKitBridge.swift" "$source_dir/CallKitAudio.swift" "$here/main.swift" -o tests
-./tests "$out"
+./tests "$out" &
+pid=$!
+code=0
+wait "$pid" || code=$?
+# 系统偏好存储清空后仍会留一个空文件
+rm -f "$HOME/Library/Preferences/callkit.bridge.test.$pid.plist"
+exit "$code"
