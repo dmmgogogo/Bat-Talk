@@ -14,6 +14,8 @@ import '../../utils/attachment_name.dart';
 import '../../utils/debug_log_buffer.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
+import '../theme/tg_mac_metrics.dart';
+import '../widgets/centered_scroll.dart';
 
 /// 发送确认过的文件。返回的 Future 要等全部发完（或失败）才完成：完成后副本就删了。
 typedef SendLocalFiles = Future<void> Function(List<String> paths);
@@ -158,12 +160,12 @@ class _DropAreaState extends ConsumerState<_DropArea> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(Icons.file_upload_outlined,
-                            size: 40, color: theme.colorScheme.primary),
+                            size: 30, color: theme.colorScheme.primary),
                         const SizedBox(height: 10),
                         Text(
                           text.t('desktop_drop_hint'),
                           style: TextStyle(
-                            fontSize: 16,
+                            fontSize: TgMac.titleSize,
                             fontWeight: FontWeight.w600,
                             color: theme.colorScheme.primary,
                           ),
@@ -365,15 +367,16 @@ class _SendFilesDialog extends StatelessWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
+      contentPadding: dialogContentPadding,
       content: SizedBox(
-        width: 360,
+        width: 384,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (single && files.single.isImage)
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(right: 24, bottom: 12),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
@@ -393,6 +396,7 @@ class _SendFilesDialog extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 260),
                 child: ListView.builder(
+                  padding: dialogScrollPadding,
                   shrinkWrap: true,
                   itemCount: files.length,
                   itemBuilder: (context, i) => _buildFile(files[i], cs),

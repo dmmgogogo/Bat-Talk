@@ -200,7 +200,7 @@ class _VoiceRecordingPanelState extends State<VoiceRecordingPanel>
                         _formatDuration(_duration),
                         style: TextStyle(
                           color: theme.colorScheme.onSurface,
-                          fontSize: 18,
+                          fontSize: DesktopLayout.enabled ? 14 : 18,
                           fontWeight: FontWeight.w600,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),

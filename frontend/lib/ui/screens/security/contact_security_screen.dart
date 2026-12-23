@@ -13,6 +13,7 @@ import '../../../utils/dialogs.dart';
 import '../../contact_key_text.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../widgets/settings/settings_form.dart';
 import '../../widgets/settings/settings_list.dart';
 import '../../widgets/sonar/sonar_support.dart';
@@ -341,7 +342,10 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
         ),
     };
     final hint =
-        TextStyle(fontSize: 15, height: 1.5, color: colors.onSurface);
+        TextStyle(
+            fontSize: DesktopLayout.enabled ? TgMac.text : 15,
+            height: 1.5,
+            color: colors.onSurface);
     final key = shown.key;
     final digits = shown.digits;
 
@@ -509,6 +513,9 @@ class _SafetyDigits extends StatelessWidget {
   Widget build(BuildContext context) {
     final groups = formatSafetyNumber(digits).split(' ');
     final style = Theme.of(context).textTheme.titleLarge?.copyWith(
+      // 要逐组念给对方对照，比正文大
+      fontSize: DesktopLayout.enabled ? 18 : null,
+      fontWeight: DesktopLayout.enabled ? FontWeight.w400 : null,
       fontFamily: isSonarSkin(context) ? kSonarMono : null,
       letterSpacing: 1.5,
       fontFeatures: const [FontFeature.tabularFigures()],

@@ -8,6 +8,7 @@ import '../../../providers/friend_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../utils/dialogs.dart';
 import '../../../utils/last_seen.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../security/contact_security_screen.dart';
 import '../chat/chat_screen.dart';
 import 'new_contact_screen.dart';
@@ -308,26 +309,31 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
     final isRejected = request.status == FriendStatus.rejected;
     final desktop = DesktopLayout.enabled;
     final message = request.message ?? '';
-    final muted = TextStyle(fontSize: 13, color: cs.onSurfaceVariant);
+    final muted = TextStyle(
+        fontSize: desktop ? TgMac.personSubtitle : 13, color: cs.onSurfaceVariant);
 
     Widget action(String label, VoidCallback onPressed,
             {bool primary = false, Color? color}) =>
         TextButton(
           onPressed: onPressed,
           style: TextButton.styleFrom(
-            minimumSize: const Size.fromHeight(40),
+            visualDensity: desktop ? VisualDensity.standard : null,
+            minimumSize: Size.fromHeight(desktop ? 30 : 40),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             backgroundColor:
                 primary ? cs.primary : (color ?? cs.primary).withValues(alpha: 0.10),
             foregroundColor: primary ? cs.onPrimary : color ?? cs.primary,
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(desktop ? 8 : 12)),
           ),
           child: Text(label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style:
-                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  TextStyle(
+                      fontSize: desktop ? TgMac.text : 15,
+                      fontWeight: FontWeight.w600)),
         );
 
     final content = Column(
@@ -339,7 +345,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             label: request.displayName.isNotEmpty
                 ? request.displayName[0].toUpperCase()
                 : 'U',
-            size: 44,
+            size: desktop ? TgMac.personAvatar : 44,
             avatarUrl: request.avatar,
           ),
           const SizedBox(width: 12),
@@ -352,7 +358,7 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                      fontSize: 16,
+                      fontSize: desktop ? TgMac.personName : 16,
                       fontWeight: FontWeight.w500,
                       color: cs.onSurface),
                 ),
@@ -379,7 +385,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen>
             ),
             child: Text(message,
                 style:
-                    TextStyle(fontSize: 14, height: 1.4, color: cs.onSurface)),
+                    TextStyle(
+                        fontSize: desktop ? TgMac.text : 14,
+                        height: 1.4,
+                        color: cs.onSurface)),
           ),
         const SizedBox(height: 12),
         if (isRejected)

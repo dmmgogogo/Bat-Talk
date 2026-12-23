@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../platform/desktop_caps.dart';
 import '../../theme/tg_chat_metrics.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import 'settings_list.dart';
 
@@ -59,6 +61,7 @@ class SettingsFieldRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final next = nextFocus;
     final size = TgChat.settingsTitle;
+    final mac = DesktopLayout.enabled;
     final field = TextField(
       controller: controller,
       focusNode: focusNode,
@@ -81,7 +84,7 @@ class SettingsFieldRow extends StatelessWidget {
         labelText: label,
         labelStyle: TextStyle(fontSize: size, color: cs.onSurfaceVariant),
         errorText: error,
-        errorStyle: TextStyle(fontSize: 13, color: cs.error),
+        errorStyle: TextStyle(fontSize: mac ? 12 : 13, color: cs.error),
         errorMaxLines: 4,
         counterText: '',
         filled: false,
@@ -94,7 +97,7 @@ class SettingsFieldRow extends StatelessWidget {
         contentPadding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
         prefixIcon: prefixIcon == null
             ? null
-            : Icon(prefixIcon, size: 20, color: cs.onSurfaceVariant),
+            : Icon(prefixIcon, size: mac ? 17 : 20, color: cs.onSurfaceVariant),
         suffixIcon: onToggleObscure == null
             ? null
             : IconButton(
@@ -104,7 +107,7 @@ class SettingsFieldRow extends StatelessWidget {
                   obscure
                       ? Icons.visibility_off_outlined
                       : Icons.visibility_outlined,
-                  size: 22,
+                  size: mac ? 17 : 22,
                   color: cs.onSurfaceVariant,
                 ),
               ),
@@ -142,11 +145,13 @@ class SettingsCodeField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final mac = DesktopLayout.enabled;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding:
+              EdgeInsets.symmetric(horizontal: 16, vertical: mac ? 4 : 14),
           child: Semantics(
             label: label,
             child: TextField(
@@ -158,9 +163,9 @@ class SettingsCodeField extends StatelessWidget {
               maxLength: length,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               style: TextStyle(
-                fontSize: 30,
+                fontSize: mac ? 22 : 30,
                 fontWeight: FontWeight.w600,
-                letterSpacing: 10,
+                letterSpacing: mac ? 8 : 10,
                 color: cs.onSurface,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
@@ -184,7 +189,7 @@ class SettingsCodeField extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(error!,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: cs.error)),
+                style: TextStyle(fontSize: mac ? 12 : 13, color: cs.error)),
           ),
       ],
     );
@@ -211,12 +216,15 @@ class SettingsPrimaryButton extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final background = destructive ? cs.error : cs.primary;
     final foreground = destructive ? cs.onError : cs.onPrimary;
+    final mac = DesktopLayout.enabled;
     return ElevatedButton(
       onPressed: loading ? null : onPressed,
       style: ElevatedButton.styleFrom(
         elevation: 0,
-        minimumSize: const Size.fromHeight(50),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        // 电脑上默认会把按钮再压矮 8
+        visualDensity: mac ? VisualDensity.standard : null,
+        minimumSize: Size.fromHeight(mac ? TgMac.formRow : 50),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: mac ? 7 : 12),
         backgroundColor: background,
         foregroundColor: foreground,
         // 转圈时保持原来的颜色，只是不能点
@@ -224,19 +232,21 @@ class SettingsPrimaryButton extends StatelessWidget {
             loading ? background : cs.onSurface.withValues(alpha: 0.12),
         disabledForegroundColor:
             loading ? foreground : cs.onSurface.withValues(alpha: 0.4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(mac ? 10 : 14)),
       ),
       child: loading
           ? SizedBox.square(
-              dimension: 20,
+              dimension: mac ? 16 : 20,
               child: CircularProgressIndicator(
                   strokeWidth: 2, color: foreground),
             )
           // 样式写在 Text 上：放进 ButtonStyle 会整个换掉主题的字体
           : Text(label,
               textAlign: TextAlign.center,
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              style: TextStyle(
+                  fontSize: mac ? TgMac.text : 16,
+                  fontWeight: FontWeight.w600)),
     );
   }
 }
@@ -257,27 +267,31 @@ class SettingsSecondaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final mac = DesktopLayout.enabled;
     return TextButton(
       onPressed: onPressed,
       style: TextButton.styleFrom(
-        minimumSize: const Size.fromHeight(50),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        // 电脑上默认会把按钮再压矮 8
+        visualDensity: mac ? VisualDensity.standard : null,
+        minimumSize: Size.fromHeight(mac ? TgMac.formRow : 50),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: mac ? 7 : 12),
         backgroundColor: SettingsColors.card(context),
         foregroundColor: cs.primary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(mac ? 10 : 14)),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 20),
+            Icon(icon, size: mac ? 16 : 20),
             const SizedBox(width: 8),
           ],
           Flexible(
             child: Text(label,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                    fontSize: 16, fontWeight: FontWeight.w500)),
+                style: TextStyle(
+                    fontSize: mac ? TgMac.text : 16, fontWeight: FontWeight.w500)),
           ),
         ],
       ),
@@ -294,10 +308,13 @@ class SettingsErrorNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final mac = DesktopLayout.enabled;
     return Semantics(
       liveRegion: true,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+        padding: mac
+            ? const EdgeInsets.fromLTRB(12, 9, 12, 9)
+            : const EdgeInsets.fromLTRB(12, 12, 14, 12),
         decoration: BoxDecoration(
           color: cs.errorContainer,
           borderRadius: BorderRadius.circular(14),
@@ -305,12 +322,14 @@ class SettingsErrorNotice extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.error_rounded, size: 20, color: cs.error),
+            Icon(Icons.error_rounded, size: mac ? 17 : 20, color: cs.error),
             const SizedBox(width: 10),
             Expanded(
               child: Text(message,
                   style: TextStyle(
-                      fontSize: 14, height: 1.4, color: cs.onErrorContainer)),
+                      fontSize: mac ? TgMac.text : 14,
+                      height: 1.4,
+                      color: cs.onErrorContainer)),
             ),
           ],
         ),
@@ -351,7 +370,10 @@ class SettingsTextCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final style = TextStyle(fontSize: 15, height: 1.5, color: cs.onSurface);
+    final style = TextStyle(
+        fontSize: DesktopLayout.enabled ? TgMac.text : 15,
+        height: 1.5,
+        color: cs.onSurface);
     return SettingsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -387,31 +409,32 @@ class SettingsHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final mac = DesktopLayout.enabled;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 20),
+      padding: EdgeInsets.fromLTRB(8, 4, 8, mac ? 16 : 20),
       child: Column(children: [
         Container(
-          width: 76,
-          height: 76,
+          width: mac ? 56 : 76,
+          height: mac ? 56 : 76,
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          child: Icon(icon, size: 40, color: Colors.white),
+          child: Icon(icon, size: mac ? 30 : 40, color: Colors.white),
         ),
         if (title != null) ...[
-          const SizedBox(height: 16),
+          SizedBox(height: mac ? 12 : 16),
           Text(title!,
               textAlign: TextAlign.center,
               style: TextStyle(
-                  fontSize: 20,
+                  fontSize: mac ? TgMac.dialogTitle : 20,
                   height: 1.3,
                   fontWeight: FontWeight.w600,
                   color: cs.onSurface)),
         ],
         if (subtitle != null) ...[
-          SizedBox(height: title == null ? 16 : 8),
+          SizedBox(height: title == null ? (mac ? 12 : 16) : (mac ? 5 : 8)),
           Text(subtitle!,
               textAlign: TextAlign.center,
               style: TextStyle(
-                  fontSize: 15,
+                  fontSize: mac ? TgMac.text : 15,
                   height: 1.45,
                   color: subtitleColor ?? cs.onSurfaceVariant)),
         ],
@@ -429,6 +452,7 @@ class SettingsNotes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    final mac = DesktopLayout.enabled;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
       child: Column(children: [
@@ -438,12 +462,15 @@ class SettingsNotes extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, size: 17, color: color),
+                Icon(icon, size: mac ? 15 : 17, color: color),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(text,
                       style:
-                          TextStyle(fontSize: 13, height: 1.35, color: color)),
+                          TextStyle(
+                              fontSize: mac ? 12 : 13,
+                              height: 1.35,
+                              color: color)),
                 ),
               ],
             ),
@@ -506,6 +533,7 @@ class SettingsGateAppBar extends StatelessWidget
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final mac = DesktopLayout.enabled;
     return AppBar(
       toolbarHeight: 56,
       centerTitle: true,
@@ -521,9 +549,9 @@ class SettingsGateAppBar extends StatelessWidget
                 style: IconButton.styleFrom(
                   backgroundColor: SettingsColors.card(context),
                   foregroundColor: cs.onSurface,
-                  fixedSize: const Size.square(40),
+                  fixedSize: Size.square(mac ? TgMac.control : 40),
                 ),
-                icon: const Icon(Icons.chevron_left_rounded, size: 28),
+                icon: Icon(Icons.chevron_left_rounded, size: mac ? 22 : 28),
               ),
             )
           : null,
@@ -531,14 +559,17 @@ class SettingsGateAppBar extends StatelessWidget
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-              fontSize: 17, fontWeight: FontWeight.w600, color: cs.onSurface)),
+              fontSize: mac ? TgMac.titleSize : 17,
+              fontWeight: FontWeight.w600,
+              color: cs.onSurface)),
       actions: [
         if (actionLabel != null)
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: TextButton(
               onPressed: onAction,
-              child: Text(actionLabel!, style: const TextStyle(fontSize: 15)),
+              child: Text(actionLabel!, 
+                  style: TextStyle(fontSize: mac ? TgMac.text : 15)),
             ),
           ),
       ],

@@ -15,6 +15,7 @@ import '../../i18n/app_text.dart';
 import '../../theme/app_skin.dart';
 import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
+import '../../widgets/centered_scroll.dart';
 import '../../widgets/sonar/sonar_support.dart';
 import '../../widgets/tg/tg_widgets.dart';
 import '../profile/language_screen.dart' show languageNativeName;
@@ -436,6 +437,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Widget _buildSonarLogin(BuildContext context, ThemeData theme, AppText text) {
     final cs = theme.colorScheme;
+    final mac = DesktopLayout.enabled;
+    final fieldHeight = mac ? TgMac.formRow : 52.0;
+    final radius = mac ? 10.0 : 13.0;
     final primaryLabel =
         _isRegister ? text.t('login_register') : text.t('login_login');
 
@@ -445,23 +449,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       child: SafeArea(
         child: Stack(
           children: [
-            Center(
-              child: SingleChildScrollView(
-                // 顶部留出语言按钮的高度，内容静止时不会压在按钮下面
-                padding: const EdgeInsets.fromLTRB(32, 56, 32, 24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Column(
+            CenteredScroll(
+              // 顶部留出语言按钮的高度，内容静止时不会压在按钮下面
+              padding: mac
+                  ? const EdgeInsets.fromLTRB(32, 44, 32, 20)
+                  : const EdgeInsets.fromLTRB(32, 56, 32, 24),
+              maxWidth: mac ? 360 : 460,
+              child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const Center(child: _SonarEchoLogo(logo: _batLogo)),
-                      const SizedBox(height: 20),
+                      SizedBox(height: mac ? 8 : 20),
                       Text(
                         'BAT TALK',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 23,
+                          fontSize: mac ? 18 : 23,
                           fontWeight: FontWeight.w500,
                           letterSpacing: 3,
                           color: cs.onSurface,
@@ -472,12 +476,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         text.t('sonar_login_tagline'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 14.5,
+                          fontSize: mac ? TgMac.text : 14.5,
                           letterSpacing: 0.6,
                           color: cs.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(height: 36),
+                      SizedBox(height: mac ? 22 : 36),
 
                       // 区号 + 手机号一行
                       // （复用 _selectedDialCode / _phoneController）
@@ -486,15 +490,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         children: [
                           InkWell(
                             onTap: () => _showDialCodePicker(),
-                            borderRadius: BorderRadius.circular(13),
+                            borderRadius: BorderRadius.circular(radius),
                             child: Container(
                               width: 88,
-                              height: 52,
+                              height: fieldHeight,
                               padding:
                                   const EdgeInsets.symmetric(horizontal: 10),
                               decoration: BoxDecoration(
                                 color: cs.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(13),
+                                borderRadius: BorderRadius.circular(radius),
                                 border: Border.all(color: cs.outline),
                               ),
                               // 区号在整个框里居中，箭头靠右，不挤占文字的位置
@@ -514,7 +518,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     alignment: Alignment.centerRight,
                                     child: Icon(
                                       Icons.expand_more,
-                                      size: 18,
+                                      size: mac ? 16 : 18,
                                       color: cs.onSurfaceVariant,
                                     ),
                                   ),
@@ -525,7 +529,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: SizedBox(
-                              height: 52,
+                              height: fieldHeight,
                               child: TextField(
                                 controller: _phoneController,
                                 textInputAction: TextInputAction.next,
@@ -543,9 +547,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                       // 用户名（仅注册，复用 _usernameController）
                       if (_isRegister) ...[
-                        const SizedBox(height: 12),
+                        SizedBox(height: mac ? 10 : 12),
                         SizedBox(
-                          height: 52,
+                          height: fieldHeight,
                           child: TextField(
                             controller: _usernameController,
                             textInputAction: TextInputAction.next,
@@ -559,9 +563,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ],
 
                       // 密码（复用 _passwordController / _obscurePassword）
-                      const SizedBox(height: 12),
+                      SizedBox(height: mac ? 10 : 12),
                       SizedBox(
-                        height: 52,
+                        height: fieldHeight,
                         child: TextField(
                           controller: _passwordController,
                           textInputAction: _isRegister
@@ -575,16 +579,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             hint: _isRegister
                                 ? text.t('login_password_hint')
                                 : text.t('login_password_label'),
-                            suffixIcon: _buildObscureToggle(size: 20),
+                            suffixIcon: _buildObscureToggle(size: mac ? 16 : 20),
                           ),
                         ),
                       ),
 
                       // 确认密码（仅注册，复用 _passwordConfirmController）
                       if (_isRegister) ...[
-                        const SizedBox(height: 12),
+                        SizedBox(height: mac ? 10 : 12),
                         SizedBox(
-                          height: 52,
+                          height: fieldHeight,
                           child: TextField(
                             controller: _passwordConfirmController,
                             textInputAction: TextInputAction.done,
@@ -601,7 +605,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                       // EULA 同意（仅注册，复用现有 _buildEulaCheckbox）
                       if (_isRegister) ...[
-                        const SizedBox(height: 12),
+                        SizedBox(height: mac ? 10 : 12),
                         _buildEulaCheckbox(text, theme),
                       ],
 
@@ -612,7 +616,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: cs.errorContainer,
-                            borderRadius: BorderRadius.circular(13),
+                            borderRadius: BorderRadius.circular(radius),
                           ),
                           child: Text(
                             _errorMessage!,
@@ -624,19 +628,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ],
 
-                      const SizedBox(height: 20),
+                      SizedBox(height: mac ? 14 : 20),
 
                       // 主按钮（复用 _submit）
                       SizedBox(
-                        height: 52,
+                        height: fieldHeight,
                         child: ElevatedButton(
                           onPressed: _isLoading ? null : _submit,
                           style: ElevatedButton.styleFrom(
+                            // 电脑上默认会比 fieldHeight 再矮 8
+                            visualDensity:
+                                mac ? VisualDensity.standard : null,
                             backgroundColor: cs.primary,
                             foregroundColor: cs.onPrimary,
                             elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(13),
+                              borderRadius: BorderRadius.circular(radius),
                             ),
                           ),
                           child: _isLoading
@@ -650,8 +657,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 )
                               : Text(
                                   primaryLabel,
-                                  style: const TextStyle(
-                                    fontSize: 15,
+                                  style: TextStyle(
+                                    fontSize: mac ? TgMac.text : 15,
                                     fontWeight: FontWeight.w600,
                                     letterSpacing: 2,
                                   ),
@@ -686,7 +693,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ],
                       ),
 
-                      const SizedBox(height: 20),
+                      SizedBox(height: mac ? 14 : 20),
 
                       // 底部隐私说明
                       Row(
@@ -703,7 +710,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               text.t('sonar_login_privacy'),
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: mac ? 12 : 12.5,
                                 color: cs.onSurfaceVariant,
                               ),
                             ),
@@ -711,8 +718,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ],
                       ),
                     ],
-                  ),
-                ),
               ),
             ),
             Positioned(
@@ -798,6 +803,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     Widget? suffixIcon,
   }) {
     final cs = Theme.of(context).colorScheme;
+    final mac = DesktopLayout.enabled;
+    final radius = BorderRadius.circular(mac ? 10 : 13);
+    final iconBox = mac
+        ? const BoxConstraints(
+            minWidth: TgMac.formRow, minHeight: TgMac.formRow)
+        : null;
     return InputDecoration(
       isDense: true,
       filled: true,
@@ -805,19 +816,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       hintText: hint,
       hintStyle:
           TextStyle(color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
-      prefixIcon: Icon(icon, size: 20, color: cs.onSurfaceVariant),
+      prefixIcon: Icon(icon, size: mac ? 16 : 20, color: cs.onSurfaceVariant),
+      prefixIconConstraints: iconBox,
       suffixIcon: suffixIcon,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      suffixIconConstraints: iconBox,
+      contentPadding:
+          EdgeInsets.symmetric(horizontal: 14, vertical: mac ? 9 : 14),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: radius,
         borderSide: BorderSide(color: cs.outline),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: radius,
         borderSide: BorderSide(color: cs.outline),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: radius,
         borderSide: BorderSide(color: cs.primary, width: 1.5),
       ),
     );
@@ -945,10 +959,11 @@ class _SonarEchoLogoState extends State<_SonarEchoLogo>
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    const double logoSize = 88;
+    final mac = DesktopLayout.enabled;
+    final double logoSize = mac ? 60 : 88;
     return SizedBox(
-      width: 140,
-      height: 140,
+      width: mac ? 96 : 140,
+      height: mac ? 96 : 140,
       child: Stack(
         alignment: Alignment.center,
         children: [
@@ -969,7 +984,7 @@ class _SonarEchoLogoState extends State<_SonarEchoLogo>
               width: logoSize,
               height: logoSize,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(26),
+                borderRadius: BorderRadius.circular(mac ? 18 : 26),
                 border: Border.all(
                   color: primary.withValues(alpha: 0.26),
                   width: 1,
@@ -984,12 +999,12 @@ class _SonarEchoLogoState extends State<_SonarEchoLogo>
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: const Color(0xFF000000),
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(mac ? 17 : 24),
             ),
             child: Image(
               image: widget.logo,
-              width: 68,
-              height: 52,
+              width: mac ? 46 : 68,
+              height: mac ? 35 : 52,
               fit: BoxFit.contain,
             ),
           ),

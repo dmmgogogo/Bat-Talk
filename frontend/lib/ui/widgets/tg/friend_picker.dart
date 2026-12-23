@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/friend_model.dart';
+import '../../../platform/desktop_caps.dart';
 import '../../../providers/contact_avatar_seed.dart';
 import '../../../providers/contact_key_provider.dart';
 import '../../../providers/friend_provider.dart';
@@ -12,6 +13,7 @@ import '../../../utils/last_seen.dart';
 import '../../../utils/name_index.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
+import '../../theme/tg_mac_metrics.dart';
 import '../../theme/tg_metrics.dart';
 import '../empty_state.dart';
 import '../settings/settings_list.dart' show kSettingsContentWidth;
@@ -228,18 +230,19 @@ class _FriendPickerState extends ConsumerState<FriendPicker> {
   Widget _tokenField(BuildContext context, AppText text) {
     final cs = Theme.of(context).colorScheme;
     final colors = TgColors.of(context);
+    final field = DesktopLayout.enabled ? TgMac.control : Tg.field;
     final byId = {for (final f in widget.friends) f.userId: f};
     final chosen = [
       for (final id in widget.selected)
         if (byId[id] case final f?) f
     ];
     final style =
-        TextStyle(fontSize: Tg.tokenTextSize, height: 1.2, letterSpacing: 0, color: cs.onSurface);
+        TextStyle(fontSize: DesktopLayout.enabled ? TgMac.text : Tg.tokenTextSize, height: 1.2, letterSpacing: 0, color: cs.onSurface);
     return Container(
-      constraints: const BoxConstraints(minHeight: Tg.field),
+      constraints: BoxConstraints(minHeight: field),
       decoration: BoxDecoration(
         color: colors.glass,
-        borderRadius: BorderRadius.circular(Tg.field / 2),
+        borderRadius: BorderRadius.circular(field / 2),
         border: Border.all(color: colors.glassBorder, width: Tg.hairline),
       ),
       clipBehavior: Clip.antiAlias,
@@ -280,12 +283,14 @@ class _FriendPickerState extends ConsumerState<FriendPicker> {
               hintText: text.t('picker_hint'),
               hintStyle: style.copyWith(color: colors.placeholder),
               isDense: true,
+              // 电脑默认的紧凑密度会让文字偏上
+              visualDensity: VisualDensity.standard,
               filled: false,
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: (Tg.field - 1 - 18) / 2),
+              contentPadding: EdgeInsets.symmetric(
+                  horizontal: 16, vertical: (field - 1 - 18) / 2),
             ),
           ),
         ],
