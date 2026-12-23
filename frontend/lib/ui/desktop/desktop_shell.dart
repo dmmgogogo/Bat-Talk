@@ -265,12 +265,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         final masterInset = !wide && bar > 0 ? 0.0 : inset - gap;
         final detailInset = wide || bar > 0 ? 0.0 : inset;
         final palette = ChatWallpaperPalette.of(Theme.of(context));
-        // 没选会话时只留渐变
-        final pattern = !wide || palette == null
-            ? 1.0
-            : DesktopNav.current.value == null
-                ? 0.0
-                : palette.windowOpacity;
+        // 选没选会话都一样，点开聊天时背景不变
+        final pattern = !wide || palette == null ? 1.0 : palette.windowOpacity;
         return Stack(children: [
           // 整窗只有这一份背景，栏和页面都浮在上面；开着灰底页面时藏起来但不拆
           Positioned.fill(

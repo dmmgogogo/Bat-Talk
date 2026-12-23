@@ -27,6 +27,7 @@ import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/ui/widgets/sonar/sonar_search_field.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -601,12 +602,13 @@ void main() {
     ('经典蓝', AppSkin.classicBlueTheme()),
     ('夜间', AppSkin.classicNightTheme()),
   ]) {
-    testWidgets('$name：没选会话时只有渐变，选了才有淡图案', (tester) async {
+    testWidgets('$name：选没选会话背景都一样，图案淡淡的', (tester) async {
       await show(tester, theme: theme);
       final palette = ChatWallpaperPalette.of(theme)!;
       /// 右栏空白处和纯渐变相差最多的一点，三个色道取最大。
-      Future<double> pattern() async {
+      Future<(double, List<int>)> pattern() async {
         var most = 0.0;
+        final pixels = <int>[];
         await tester.runAsync(() async {
           final image = await (_shot.currentContext!.findRenderObject()!
                   as RenderRepaintBoundary)
@@ -615,6 +617,7 @@ void main() {
           for (var y = 100; y < 300; y++) {
             for (var x = 700; x < 1280; x++) {
               final i = (y * image.width + x) * 4;
+              pixels.add(bytes.getUint32(i));
               final plain = palette.colorAt(x / 1298, y / 779);
               for (final (c, v) in [plain.r, plain.g, plain.b].indexed) {
                 final d = (bytes.getUint8(i + c) - v * 255).abs();
@@ -624,13 +627,14 @@ void main() {
           }
           image.dispose();
         });
-        return most;
+        return (most, pixels);
       }
 
-      // 渐变本身有一点取整误差
-      expect(await pattern(), lessThan(3));
+      final (_, before) = await pattern();
       await openAlice(tester);
-      final faint = await pattern();
+      final (faint, after) = await pattern();
+      expect(listEquals(before, after), isTrue, reason: '点开聊天时背景不变');
+      // 渐变本身有不到 3 的取整误差
       expect(faint, greaterThan(4));
       expect(faint, lessThan(16), reason: '不抢眼');
       await close(tester);
