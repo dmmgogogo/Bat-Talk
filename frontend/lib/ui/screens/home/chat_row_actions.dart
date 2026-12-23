@@ -12,6 +12,7 @@ import '../../../services/chat_drafts.dart';
 import '../../../services/message_cache_service.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
+import '../../../utils/exceptions.dart';
 import '../../desktop/adaptive_sheet.dart';
 import '../../desktop/desktop_nav.dart';
 import '../../desktop/desktop_row.dart';
@@ -242,11 +243,19 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
   /// 不挂 SnackBarAction：带 action 的 SnackBar 到期不会自动消失。
   void _showToast(String message) {
     if (!mounted) return;
+    // 还在编辑时抬高，不挡住底部的胶囊
+    final raised = !DesktopLayout.enabled &&
+        ref.read(chatSelectionProvider(archivedPage)) != null;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           content: Text(message),
+          behavior: raised ? SnackBarBehavior.floating : null,
+          margin: raised
+              ? const EdgeInsets.fromLTRB(
+                  Tg.side, 0, Tg.side, Tg.navBottom + Tg.button + 12)
+              : null,
           duration: const Duration(seconds: 2),
         ),
       );
@@ -448,6 +457,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
   /// 两种情况服务端都不再返回这个会话，刷新后这一行自然消失。
   Future<void> _deleteConversation(Conversation conversation, AppText text,
       {required bool forBoth}) async {
+    final cleanUp = _cleanUpAfterDelete(conversation);
     try {
       await _deleteOnServer(conversation, forBoth: forBoth);
     } catch (e) {
@@ -460,8 +470,8 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       _showToast(text.t(
           forBoth ? 'conv_deleted_both_toast' : 'conv_deleted_local_toast'));
     }
-    await _cleanUpDeleted(conversation);
-    if (mounted) await ref.read(conversationsProvider.notifier).refresh();
+    await cleanUp();
+    await _refreshChats();
   }
 
   Future<void> _deleteOnServer(Conversation conversation,
@@ -472,35 +482,53 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         : notifier.clearConversationForMe(conversation.id);
   }
 
-  /// 服务端删掉对话之后，清掉本机的缓存、草稿、置顶和标记。失败只记日志。
-  Future<void> _cleanUpDeleted(Conversation conversation) async {
-    if (!mounted) return;
-    final sync = ref.read(syncCoordinatorProvider);
-    // 桌面右栏可能正开着这个会话
-    final target = DetailTarget.chat(conversation.contactUserId);
-    if (DesktopNav.current.value == target) DesktopNav.closeDetail();
-    ChatDrafts.of(SignalProtocolService().currentUserId,
-            isGroup: false, id: conversation.contactUserId)
-        .edit('');
-    _setUnreadMark(target, false);
+  /// 删掉之后要刷新的是首页的列表，这一页（归档页）关了也要刷。
+  late final ProviderContainer _container =
+      ProviderScope.containerOf(context, listen: false);
+
+  Future<void> _refreshChats() async {
     try {
-      // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
-      // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。
-      try {
-        await MessageCacheService().clearChatMessages(conversation.id);
-      } finally {
-        // 正在进行的同步可能还带着删除前的消息，按事件再删一次
-        sync.requestEvents();
+      if (_container.exists(conversationsProvider)) {
+        await _container.read(conversationsProvider.notifier).refresh();
       }
-      if (!mounted) return;
-      ref.invalidate(
-          messagesProvider(ChatKey(conversation.id, conversation.contactUserId)));
-      await ref
-          .read(chatFlagsProvider.notifier)
-          .forgetConversation(conversation.id);
     } catch (e) {
-      debugPrint('删除对话后清理本机状态失败: $e');
+      debugPrint('删除对话后刷新列表失败: $e'); // 已经退出登录
     }
+  }
+
+  /// 服务端删掉对话之后，清掉本机的缓存、草稿、置顶和标记。失败只记日志。
+  ///
+  /// 发请求之前先调它，把要用的都取好：请求途中页面可能关了，清理仍要做完。
+  Future<void> Function() _cleanUpAfterDelete(Conversation conversation) {
+    final container = _container;
+    final sync = ref.read(syncCoordinatorProvider);
+    final flags = ref.read(chatFlagsProvider.notifier);
+    final cache = MessageCacheService();
+    final userId = SignalProtocolService().currentUserId;
+    final target = DetailTarget.chat(conversation.contactUserId);
+    return () async {
+      // 桌面右栏可能正开着这个会话
+      if (DesktopNav.current.value == target) DesktopNav.closeDetail();
+      ChatDrafts.of(userId, isGroup: false, id: target.id).edit('');
+      try {
+        // 服务器删完还要清本地缓存：聊天页是先读缓存再增量同步，
+        // 不清的话进去照样能看到刚删掉的消息，用户会以为「删不掉」。
+        try {
+          await cache.clearChatMessages(conversation.id);
+        } finally {
+          // 正在进行的同步可能还带着删除前的消息，按事件再删一次
+          sync.requestEvents();
+        }
+        // 退出登录后列表已经不在，标记也不用管了
+        if (!flags.mounted) return;
+        container.invalidate(messagesProvider(
+            ChatKey(conversation.id, conversation.contactUserId)));
+        await flags.forgetConversation(conversation.id);
+        await flags.setUnreadMark(target, false);
+      } catch (e) {
+        debugPrint('删除对话后清理本机状态失败: $e');
+      }
+    };
   }
 
   /// 删除 = 清空本机这个群的聊天记录（只清自己这边，不退群），同时清掉未读
@@ -564,8 +592,10 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
     }
   }
 
-  Future<void> _leaveGroup(int groupId) async {
-    await ref.read(groupListProvider.notifier).leaveGroup(groupId);
+  Future<void> _leaveGroup(int groupId, {bool refresh = true}) async {
+    await ref
+        .read(groupListProvider.notifier)
+        .leaveGroup(groupId, refresh: refresh);
     if (mounted) _setUnreadMark(DetailTarget.group(groupId), false);
     // 桌面右栏可能正开着这个群
     if (DesktopNav.current.value == DetailTarget.group(groupId)) {
@@ -597,7 +627,8 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
           final unread = ref.watch(unreadTargetsProvider);
           // 勾上之后在别处删掉的不算
           final chosen = targets.where(selection.contains).toList();
-          final toRead = (chosen.isEmpty ? targets : chosen)
+          // 勾过但都不在了时什么都不做，不能变成全部已读
+          final toRead = (selection.isEmpty ? targets : chosen)
               .where(unread.contains)
               .toList();
           Widget button(Alignment alignment, String label, VoidCallback? onTap,
@@ -619,7 +650,7 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
             child: SizedBox(height: Tg.button, child: Row(children: [
               button(
                   Alignment.centerLeft,
-                  t(chosen.isEmpty ? 'chats_read_all' : 'chats_read'),
+                  t(selection.isEmpty ? 'chats_read_all' : 'chats_read'),
                   toRead.isEmpty ? null : () => _readAll(toRead)),
               button(
                   Alignment.center,
@@ -636,12 +667,11 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
       );
 
   void _readAll(List<DetailTarget> targets) {
-    var done = true;
-    for (final target in targets) {
-      if (!_clearUnread(target)) done = false;
-    }
-    setSelection(null);
-    _showToast(_text.t(done ? 'conv_marked_read' : 'operation_failed'));
+    final failed = {
+      for (final target in targets)
+        if (!_clearUnread(target)) target
+    };
+    _finishBatch(failed, 'conv_marked_read');
   }
 
   /// 正在处理一批，按钮再点无效。
@@ -656,15 +686,23 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         if (!await _setArchived(target, !archivedPage)) failed.add(target);
         if (!mounted) return;
       }
-      setSelection(failed.isEmpty ? null : failed);
-      _showToast(_text.t(failed.isNotEmpty
-          ? 'operation_failed'
-          : archivedPage
-              ? 'conv_unarchived_toast'
-              : 'conv_archived_toast'));
+      _finishBatch(
+          failed, archivedPage ? 'conv_unarchived_toast' : 'conv_archived_toast');
     } finally {
       _batchRunning = false;
     }
+  }
+
+  void _finishBatch(Set<DetailTarget> failed, String doneKey) {
+    _keepSelected(failed);
+    _showToast(_text.t(failed.isEmpty ? doneKey : 'operation_failed'));
+  }
+
+  /// 一批做完：没做成的留着勾选，都做成了就退出编辑。途中已经退出编辑（比如点通知去了
+  /// 别的页）的不再打开。
+  void _keepSelected(Set<DetailTarget> left) {
+    if (ref.read(chatSelectionProvider(archivedPage)) == null) return;
+    setSelection(left.isEmpty ? null : left);
   }
 
   Future<void> _deleteAll(List<DetailTarget> targets) async {
@@ -730,40 +768,46 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
         target: ref.read(chatRowProvider(target))?.name ?? ''
     };
     final failed = <DetailTarget>{};
-    final closeLoading =
-        showLoadingDialog(context, message: text.t('chats_deleting'));
+    var done = 0, stopped = false;
+    final progress = ValueNotifier('0/${targets.length}');
+    final closeProgress = showTgProgress(
+      context,
+      title: text.t('chats_deleting'),
+      progress: progress,
+      stopLabel: text.t('chats_stop'),
+      // 已经发出去的这一个要等结果，后面的不再做
+      onStop: () {
+        stopped = true;
+        progress.value = text.t('chats_stopping');
+      },
+    );
     try {
       for (final target in targets) {
-        if (!mounted) return;
+        if (!mounted || stopped) break;
+        progress.value = '${done + 1}/${targets.length}';
         try {
-          if (!target.isGroup) {
-            final conversation = _conversation(target);
-            if (conversation == null) continue; // 已经在别处删掉
-            await _deleteOnServer(conversation,
-                forBoth: how == _BatchDelete.both);
-            await _cleanUpDeleted(conversation);
-          } else if (how == _BatchDelete.leave && !_isOwner(target.id)) {
-            await _leaveGroup(target.id);
-          } else {
-            await _clearGroupHistory(target.id);
-          }
+          await _deleteOne(target, how);
+          done++;
         } catch (e) {
           debugPrint('批量删除失败: $target, $e');
           failed.add(target);
+          // 连不上服务器时后面的也做不成，不让用户一个个干等
+          if (e is NetworkException) break;
         }
       }
-      if (mounted && targets.any((target) => !target.isGroup)) {
-        await ref.read(conversationsProvider.notifier).refresh();
+      if (mounted && targets.any((target) => target.isGroup)) {
+        await ref.read(groupListProvider.notifier).refresh();
       }
+      if (targets.any((target) => !target.isGroup)) await _refreshChats();
     } finally {
-      closeLoading();
+      closeProgress();
     }
     if (!mounted) return;
-    setSelection(failed.isEmpty ? null : failed);
+    final untouched = targets.skip(done + failed.length);
+    if (!stopped) failed.addAll(untouched);
+    _keepSelected({...failed, ...untouched});
     if (failed.isEmpty) {
-      _showToast(text
-          .t('chats_deleted_toast')
-          .replaceAll('{n}', '${targets.length}'));
+      _showToast(text.t('chats_deleted_toast').replaceAll('{n}', '$done'));
       return;
     }
     await showTgConfirm<void>(
@@ -773,9 +817,22 @@ mixin ChatRowActions<W extends ConsumerStatefulWidget> on ConsumerState<W> {
           .replaceAll('{n}', '${failed.length}'),
       message: [
         failed.map((target) => names[target]).join('、'),
-        if (failed.length < targets.length) text.t('chats_delete_failed_rest'),
+        if (done > 0) text.t('chats_delete_failed_rest'),
       ].join('\n'),
       actions: [TgConfirmAction(text.t('chats_ok'), null)],
     );
+  }
+
+  Future<void> _deleteOne(DetailTarget target, _BatchDelete how) async {
+    if (target.isGroup) {
+      return how == _BatchDelete.leave && !_isOwner(target.id)
+          ? _leaveGroup(target.id, refresh: false)
+          : _clearGroupHistory(target.id);
+    }
+    final conversation = _conversation(target);
+    if (conversation == null) return; // 已经在别处删掉
+    final cleanUp = _cleanUpAfterDelete(conversation);
+    await _deleteOnServer(conversation, forBoth: how == _BatchDelete.both);
+    await cleanUp();
   }
 }

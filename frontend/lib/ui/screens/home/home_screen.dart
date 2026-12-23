@@ -657,10 +657,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   /// [jump] 为 false 时页面正由滑动带过去，不用再跳。
   void _selectTab(DesktopTab tab,
       {bool clearFriendBadge = true, bool jump = true}) {
-    if (jump) {
-      _pager.jumpTo(tab.index);
-      ref.read(chatSelectionProvider(false).notifier).state = null;
-    }
+    if (jump) _pager.jumpTo(tab.index);
+    ref.read(chatSelectionProvider(false).notifier).state = null;
     setState(() {
       _currentTab = tab;
       // 切换到联系人标签时清除好友请求未读数
@@ -781,8 +779,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     ref.listen(unreadMarkCountProvider, (prev, next) => _updateDockBadge());
 
     // 手机上多选编辑聊天时，底栏让给那三个胶囊，也不能滑动切页
-    final editingChats = !DesktopLayout.enabled &&
+    final editing = !DesktopLayout.enabled &&
         ref.watch(chatSelectionProvider(false).select((s) => s != null));
+    // 别的页上绝不能没有底栏，否则出不来
+    final editingChats = editing && _currentTab == DesktopTab.chats;
 
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);

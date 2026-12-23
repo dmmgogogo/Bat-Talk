@@ -1,4 +1,5 @@
 // 手机聊天列表、归档页的多选编辑：进出、勾选、批量已读/归档/删除、部分失败。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bat_talk/models/group_model.dart';
@@ -6,9 +7,13 @@ import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/chat_list_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/providers/friend_provider.dart';
+import 'package:bat_talk/services/chat_drafts.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
+import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
+import 'package:bat_talk/ui/screens/home/archived_conversations_screen.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/conversations_tab.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
@@ -283,6 +288,155 @@ void main() {
     await tap(tester, find.text('好'));
     expect(row(kLong), findsNothing);
     expect(container.read(chatSelectionProvider(false)), {kBob, kHike});
+    await close(tester);
+  });
+
+  testWidgets('删除途中点通知去了别的页，又有失败的：不重新打开编辑，底栏还在', (tester) async {
+    data
+      ..hold = Completer<void>()
+      ..failing.add(8);
+    final container = await show(tester);
+    await edit(tester, [kBob, kLong]);
+    await tap(tester, pill('删除'));
+    await tap(tester, find.text('为我删除'));
+    container.read(friendsTabIntentProvider.notifier).state =
+        FriendsTabIntent(FriendsTab.list);
+    await settle(tester);
+    expect(container.read(chatSelectionProvider(false)), isNull);
+    data.hold!.complete();
+    await settle(tester, 30);
+    await tap(tester, find.text('好'));
+    expect(container.read(chatSelectionProvider(false)), isNull);
+    expect(find.byType(SonarBottomNav), findsOneWidget);
+    await tap(tester, find.text('聊天'));
+    expect(pill('编辑'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('滑走的动画中点「编辑」不算；在别的页上底栏一直在', (tester) async {
+    final container = await show(tester);
+    final at = tester.getCenter(pill('编辑'));
+    await tester.flingFrom(const Offset(195, 500), const Offset(-200, 0), 900);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    await tester.tapAt(at - const Offset(20, 0));
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(container.read(chatSelectionProvider(false)), isNull);
+    await settle(tester);
+    expect(find.byType(SonarBottomNav), findsOneWidget);
+    // 就算状态被别处打开，别的页上也不收底栏
+    container.read(chatSelectionProvider(false).notifier).state = {kBob};
+    await settle(tester);
+    expect(find.byType(SonarBottomNav), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('勾上的会话都没了：「已读」禁用，不变成全部已读', (tester) async {
+    final container = await show(tester);
+    await edit(tester, [kAlice]);
+    expect(enabled(tester, '已读'), isTrue);
+    data.chats.removeWhere((c) => c.id == 7);
+    await container.read(conversationsProvider.notifier).refreshQuietly();
+    await settle(tester);
+    expect(pill('全部已读'), findsNothing);
+    expect(enabled(tester, '已读'), isFalse);
+    expect(enabled(tester, '删除'), isFalse);
+    expect(container.read(chatRowProvider(kHike))!.unread, 5);
+    await close(tester);
+  });
+
+  testWidgets('请求没回来时重复点无效；显示进度，停止后剩下的留着勾选', (tester) async {
+    data.hold = Completer<void>();
+    final container = await show(tester);
+    await edit(tester, [kBob, kLong, kNew]);
+    final at = tester.getCenter(pill('删除'));
+    await tap(tester, pill('删除'));
+    await tap(tester, find.text('为我删除'));
+    expect(find.text('1/3'), findsOneWidget);
+    await tester.tapAt(at);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('1/3'), findsOneWidget, reason: '点外面、返回键都关不掉');
+    expect(data.calls, ['me 8']);
+    await tap(tester, find.text('停止'));
+    expect(find.text('正在停止…'), findsOneWidget);
+    data.hold!.complete();
+    await settle(tester, 30);
+    expect(data.calls, ['me 8'], reason: '停止后不再发');
+    expect(container.read(chatSelectionProvider(false)), {kLong, kNew});
+    expect(find.text('已处理 1 个聊天'), findsOneWidget);
+    // 提示条在胶囊上面
+    expect(tester.getRect(find.text('已处理 1 个聊天')).bottom,
+        lessThan(tester.getRect(pill('删除')).top));
+    await close(tester);
+  });
+
+  testWidgets('断网：第一个连接错误就停，剩下的算失败留着勾选；群列表只刷新一次', (tester) async {
+    data.offlineFrom = 1;
+    final container = await show(tester);
+    await edit(tester, [kBob, kLong, kHike, kNew]);
+    await tap(tester, pill('删除'));
+    final fetches = data.groupFetches;
+    await tap(tester, find.text('删除并退出群组'), 40);
+    expect(data.calls, hasLength(2));
+    expect(find.text('3 个聊天没有删除成功'), findsOneWidget);
+    expect(container.read(chatSelectionProvider(false)), hasLength(3));
+    expect(data.groupFetches, fetches + 1);
+    await close(tester);
+  });
+
+  testWidgets('批量途中登出：不再往下删，不报错', (tester) async {
+    data.hold = Completer<void>();
+    await show(tester);
+    await edit(tester, [kBob, kLong]);
+    await tap(tester, pill('删除'));
+    await tap(tester, find.text('为我删除'));
+    await tester.pumpWidget(const SizedBox());
+    MessageCacheService.debugAccount = null;
+    data.hold!.complete();
+    await settle(tester, 20);
+    expect(data.calls, ['me 8']);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('归档页里删除途中退出这一页：草稿、缓存、归档标记照样清', (tester) async {
+    await tester.runAsync(
+        () => local.put('${prefixOf(kMe)}archived_conversations', [8]));
+    data.hold = Completer<void>();
+    final container = await show(tester);
+    final draft = ChatDrafts.of(SignalProtocolService().currentUserId,
+        isGroup: false, id: 8)
+      ..edit('写了一半');
+    await tap(tester, find.text('已归档的聊天'));
+    await tester.longPress(row(kBob));
+    await settle(tester);
+    await tap(tester, find.text('删除'));
+    await tap(tester, find.text('仅为我删除'));
+    await tester.pageBack();
+    await settle(tester, 20);
+    expect(find.byType(ArchivedConversationsScreen), findsNothing);
+    data.hold!.complete();
+    await settle(tester, 30);
+    expect(draft.text, isEmpty);
+    expect(container.read(chatFlagsProvider).archivedConversations, isEmpty);
+    expect(await tester.runAsync(() => MessageCacheService().getChatMessages(8)),
+        isEmpty);
+    await close(tester);
+  });
+
+  testWidgets('读屏能听到勾没勾上', (tester) async {
+    final handle = tester.ensureSemantics();
+    await show(tester);
+    await edit(tester, [kBob]);
+    for (final (target, checked) in [(kBob, true), (kAlice, false)]) {
+      expect(
+          tester.getSemantics(row(target)),
+          isSemantics(
+              hasCheckedState: true, isChecked: checked, hasTapAction: true),
+          reason: '$target');
+    }
+    handle.dispose();
     await close(tester);
   });
 

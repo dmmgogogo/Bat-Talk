@@ -191,7 +191,9 @@ class ConversationsNotifier
 
     // 通知后端标记该会话所有消息为已读
     if (conversationId != null && !SignalProtocolService().identityReadOnly) {
-      _marking = _messageService.markConversationRead(conversationId!);
+      // 接连清几个会话时要等全部上报完，刷新拿到的才是新的
+      _marking = Future.wait(
+          [_marking, _messageService.markConversationRead(conversationId!)]);
     }
     return conversationId != null;
   }

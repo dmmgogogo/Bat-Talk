@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 /// 给用户看的错误原因，去掉 `Exception(...)` 自带的前缀。
 String errorText(Object error) =>
     error.toString().replaceFirst(RegExp(r'^Exception: '), '');
@@ -19,6 +21,10 @@ class MessageRecalledException extends AppException {
 
 class NetworkException extends AppException {
   NetworkException(super.message);
+
+  /// 没有连上服务器或没等到回复的包成本类，其他的还是普通的 [Exception]。
+  static Exception wrap(DioException e, String message) =>
+      e.response == null ? NetworkException(message) : Exception(message);
 }
 
 class AuthException extends AppException {

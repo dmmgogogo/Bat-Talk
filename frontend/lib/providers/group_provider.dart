@@ -11,6 +11,7 @@ import '../services/signal_protocol_service.dart';
 import '../services/sync/message_rules.dart';
 import '../services/sync/sync_coordinator.dart';
 import '../services/sync/sync_models.dart';
+import '../utils/exceptions.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import 'message_provider.dart' show syncCoordinatorProvider;
@@ -298,11 +299,11 @@ class GroupListNotifier extends StateNotifier<AsyncValue<List<Group>>> {
     }
   }
 
-  /// 退出群组
-  Future<void> leaveGroup(int groupId) async {
+  /// 退出群组。接连退几个时 [refresh] 传 false，最后自己刷新一次。
+  Future<void> leaveGroup(int groupId, {bool refresh = true}) async {
     try {
       await _groupService.leaveGroup(groupId);
-      await loadGroups();
+      if (refresh) await loadGroups();
     } catch (e) {
       rethrow;
     }
@@ -443,7 +444,7 @@ class GroupMessagesNotifier extends StateNotifier<AsyncValue<List<GroupMessage>>
     }
     if (anchor == 0) {
       if (serverChecked) return; // 服务端确认群里没有消息，没有可清的
-      throw Exception('无法获取群消息，清除失败');
+      throw NetworkException('无法获取群消息，清除失败');
     }
     final box = await LocalStore.openBox(_localStateBox);
     // 只升不降：别的实例刚写入的更大锚点不能被覆盖回去

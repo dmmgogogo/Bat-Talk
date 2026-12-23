@@ -39,6 +39,7 @@ class HomePager extends ChangeNotifier {
     _dragging = false;
     _reported = index;
     _c.value = index.toDouble(); // 会停掉正在跑的动画
+    notifyListeners();
   }
 
   void dragStart() {
@@ -132,6 +133,8 @@ class HomePages extends StatelessWidget {
               return false;
             },
             child: GestureDetector(
+              // 翻页途中页面不接点击，还要能接着拖
+              behavior: HitTestBehavior.opaque,
               excludeFromSemantics: true,
               onHorizontalDragStart:
                   swipeable ? (_) => pager.dragStart() : null,
@@ -144,12 +147,16 @@ class HomePages extends StatelessWidget {
               child: ClipRect(
                 child: AnimatedBuilder(
                   animation: pager,
-                  builder: (context, _) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      for (var i = 0; i < children.length; i++)
-                        _page(i, (i - pager.page), children[i]),
-                    ],
+                  // 翻页途中点到的按钮属于正在离开的那一页，一律不算
+                  builder: (context, _) => IgnorePointer(
+                    ignoring: pager.following,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        for (var i = 0; i < children.length; i++)
+                          _page(i, (i - pager.page), children[i]),
+                      ],
+                    ),
                   ),
                 ),
               ),

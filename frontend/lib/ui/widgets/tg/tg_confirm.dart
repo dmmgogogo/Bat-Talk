@@ -44,9 +44,49 @@ Future<T?> showTgConfirm<T>(
   );
 }
 
+/// 进行中的提示：[progress] 是会变的文字（如「3/20」），[stopLabel] 按钮点了调 [onStop]。
+/// 点框外、按返回键都关不掉，只能由返回的函数关，页面已经不在时也能调。
+VoidCallback showTgProgress(
+  BuildContext context, {
+  required String title,
+  required ValueNotifier<String> progress,
+  required String stopLabel,
+  required VoidCallback onStop,
+}) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = RawDialogRoute<void>(
+    settings: OwnedRoute.of(context),
+    barrierDismissible: false,
+    barrierColor: const Color(0x59000000),
+    pageBuilder: (context, _, __) => PopScope(
+      canPop: false,
+      child: ValueListenableBuilder(
+        valueListenable: progress,
+        builder: (context, text, _) => _TgConfirm<void>(
+          title: title,
+          message: text,
+          actions: [TgConfirmAction(stopLabel, null)],
+          onTap: onStop,
+        ),
+      ),
+    ),
+  );
+  navigator.push(route);
+  return () {
+    if (!route.isActive) return;
+    route.isCurrent ? navigator.pop() : navigator.removeRoute(route);
+  };
+}
+
 class _TgConfirm<T> extends StatelessWidget {
   const _TgConfirm(
-      {required this.title, required this.message, required this.actions});
+      {required this.title,
+      required this.message,
+      required this.actions,
+      this.onTap});
+
+  /// 不为空时点按钮只调它，不关框。
+  final VoidCallback? onTap;
 
   static const double _width = 306;
   static const double _radius = 34;
@@ -77,7 +117,7 @@ class _TgConfirm<T> extends StatelessWidget {
               shape: const StadiumBorder(),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: () {
+                onTap: onTap ?? () {
                   // 正在关了，连点的第二下不算
                   if (ModalRoute.of(context)?.isCurrent ?? false) {
                     Navigator.pop(context, action.value);

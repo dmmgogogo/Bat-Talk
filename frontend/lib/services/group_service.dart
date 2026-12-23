@@ -204,7 +204,7 @@ class GroupService {
       }
     } on DioException catch (e) {
       _logger.e('退出群组失败', error: e);
-      throw Exception(_handleError(e));
+      throw NetworkException.wrap(e, _handleError(e));
     }
   }
 

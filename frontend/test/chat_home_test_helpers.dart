@@ -1,5 +1,6 @@
 // 聊天列表长按、编辑和切页用例共用的资料：真实的消息、群、密钥服务，只有列表数据是假的，
 // 发出去的网络请求全部记下来并当场失败。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -21,6 +22,7 @@ import 'package:bat_talk/services/message_service.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/sync/sync_coordinator.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
+import 'package:bat_talk/utils/exceptions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'contact_key_test_helpers.dart';
@@ -78,6 +80,21 @@ class HomeData {
   int chatFetches = 0, groupFetches = 0, friendFetches = 0;
   final calls = <String>[];
 
+  /// 设了就等它完成才返回删除、退群的结果。
+  Completer<void>? hold;
+
+  /// 从第几次删除起断网，null 表示不断。
+  int? offlineFrom;
+  int _deletes = 0;
+
+  Future<void> _request() async {
+    final n = _deletes++;
+    await hold?.future;
+    if (offlineFrom != null && n >= offlineFrom!) {
+      throw NetworkException('网络错误');
+    }
+  }
+
   /// 消息同步的服务器，请求记在 [FakeSyncServer.calls]。
   final sync = FakeSyncServer();
 
@@ -125,6 +142,7 @@ class _Chats extends ConversationsNotifier {
 
   Future<void> _delete(String how, int id) async {
     data.calls.add('$how $id');
+    await data._request();
     if (data.failing.contains(id)) throw Exception('断网');
     data.chats.removeWhere((c) => c.id == id);
   }
@@ -172,6 +190,7 @@ class _Groups extends GroupService {
   @override
   Future<void> leaveGroup(int groupId) async {
     data.calls.add('leave $groupId');
+    await data._request();
     if (data.failingGroups.contains(groupId)) throw Exception('断网');
     data.groups.removeWhere((g) => g.id == groupId);
   }

@@ -558,7 +558,7 @@ class MessageService {
       }
     } on DioException catch (e) {
       _logger.e('删除整段对话失败', error: e);
-      throw Exception(_handleError(e));
+      throw NetworkException.wrap(e, _handleError(e));
     }
   }
 
@@ -578,7 +578,7 @@ class MessageService {
       }
     } on DioException catch (e) {
       _logger.e('只为我删除对话失败', error: e);
-      throw Exception(_handleError(e));
+      throw NetworkException.wrap(e, _handleError(e));
     }
   }
 
