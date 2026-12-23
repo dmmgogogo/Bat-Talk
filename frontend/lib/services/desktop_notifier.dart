@@ -12,6 +12,7 @@ import '../providers/friend_provider.dart';
 import '../providers/group_provider.dart';
 import '../providers/message_provider.dart';
 import '../ui/desktop/desktop_nav.dart';
+import '../ui/desktop/window_hit.dart';
 import '../ui/i18n/app_language_provider.dart';
 import '../ui/i18n/app_text.dart';
 import '../utils/debug_log_buffer.dart';
@@ -42,6 +43,7 @@ class DesktopNotifier {
   /// [container] 用来读群静音、好友备注和群名。
   void start({required ProviderContainer container}) {
     if (!DesktopCaps.isDesktop || _subscription != null) return;
+    answerWindowHits(); // 同样是启动时一次、与登录无关
     _subscription = WebSocketService()
         .messageStream
         .listen((message) => handleMessage(container, message));

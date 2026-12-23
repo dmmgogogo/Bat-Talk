@@ -3,6 +3,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/providers/message_provider.dart';
@@ -12,6 +13,7 @@ import 'package:bat_talk/ui/desktop/desktop_rail.dart';
 import 'package:bat_talk/ui/desktop/desktop_row.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/desktop/desktop_tab_bar.dart';
+import 'package:bat_talk/ui/desktop/window_hit.dart';
 import 'package:bat_talk/ui/screens/chat/chat_screen.dart';
 import 'package:bat_talk/ui/screens/chat/contact_info_screen.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
@@ -19,7 +21,6 @@ import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';
 import 'package:bat_talk/ui/screens/home/chat_list_row.dart';
 import 'package:bat_talk/ui/screens/home/home_screen.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';
-import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:bat_talk/ui/widgets/chat_wallpaper.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
 import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
@@ -30,6 +31,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive/hive.dart';
 
 import 'list_edges_test.dart' as lists;
 
@@ -40,16 +42,24 @@ class _Messages extends MessagesNotifier {
     super.state = AsyncValue.data(_list);
   }
 
-  static final _list = [
-    for (final (i, (mine, text)) in const [
-      (true, '好，我带水和吃的'),
-      (false, '记得穿防滑的鞋'),
-      (false, '早上八点，地铁口见'),
-      (true, '可以啊，几点出发'),
-      (false, '周末去爬山吗？'),
+  static const _recent = [
+    (true, '好，我带水和吃的'),
+    (false, '记得穿防滑的鞋'),
+    (false, '早上八点，地铁口见'),
+    (true, '可以啊，几点出发'),
+    (false, '周末去爬山吗？'),
+  ];
+
+  /// 上面再加多少条旧消息，用来滚动。
+  static int extra = 0;
+
+  static List<Message> get _list => [
+    for (final (i, (mine, text)) in [
+      ..._recent,
+      for (var i = 0; i < extra; i++) (i.isEven, '旧消息 $i'),
     ].indexed)
       Message(
-          id: 10 - i,
+          id: 1000 - i,
           messageKey: 'm$i',
           senderUserId: mine ? 1 : 100,
           senderDeviceId: 'd',
@@ -65,11 +75,24 @@ class _Messages extends MessagesNotifier {
       super.state = AsyncValue.data(_list);
 }
 
+/// 模拟窗口那边发来的询问。
+Future<Object?> window(WidgetTester tester, String method,
+    [Object? arguments]) async {
+  Object? answer;
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'bat_talk/window',
+      const StandardMethodCodec()
+          .encodeMethodCall(MethodCall(method, arguments)),
+      (data) => answer = const StandardMethodCodec().decodeEnvelope(data!));
+  return answer;
+}
+
 void main() {
   setUpAll(lists.prepareLists);
   setUp(() async {
     await lists.openListBoxes();
     DesktopLayout.debugOverride = true;
+    answerWindowHits();
   });
   tearDown(lists.closeListBoxes);
 
@@ -230,6 +253,27 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('进资料页：转场放完才换成灰底，返回时马上露出背景', (tester) async {
+    await show(tester);
+    await openAlice(tester);
+    final wallpaper = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is ChatWallpaperPainter);
+    await tester.tap(find.descendant(
+        of: find.byType(ChatDesktopHeader), matching: find.text('Alice')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(ContactInfoScreen), findsOneWidget);
+    expect(wallpaper, findsOneWidget, reason: '转场途中');
+    await lists.settleLists(tester);
+    expect(wallpaper, findsNothing);
+    await tester.tap(find.byType(SettingsBackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(wallpaper, findsOneWidget);
+    await lists.settleLists(tester);
+    await close(tester);
+  });
+
   testWidgets('大窗口：顶栏和输入栏贴着右栏两边，不收成中间一列', (tester) async {
     await show(tester, size: const Size(2200, 1200));
     await openAlice(tester);
@@ -359,33 +403,60 @@ void main() {
     });
 
     testWidgets('$name：窄栏文字、顶栏副标题在背景上的对比度不低于 4.5', (tester) async {
+      await show(tester, theme: theme);
+      await openAlice(tester);
       final palette = ChatWallpaperPalette.of(theme)!;
-      final dark = theme.brightness == Brightness.dark;
-      final colors = TgChatColors.forTheme(theme);
       double contrast(Color a, Color b) {
         final l = [a.computeLuminance(), b.computeLuminance()]..sort();
         return (l[1] + 0.05) / (l[0] + 0.05);
       }
 
-      final rail = dark ? const Color(0x14FFFFFF) : const Color(0x66FFFFFF);
-      for (final y in [0.05, 0.15, 0.3]) {
-        final bg = Color.alphaBlend(rail, palette.colorAt(0.04, y));
-        for (final c in [colors.glassAccent, theme.colorScheme.onSurface]) {
-          expect(contrast(c, bg), greaterThanOrEqualTo(4.5), reason: '$y $c');
+      // 界面上实际用的底色和文字颜色，不抄常量
+      Color fill(Finder surface) => tester
+          .widgetList<DecoratedBox>(find.descendant(
+              of: surface, matching: find.byType(DecoratedBox)))
+          .map((b) => b.decoration)
+          .whereType<BoxDecoration>()
+          .firstWhere((d) => d.color != null)
+          .color!;
+      var checked = 0;
+      void check(Finder surface) {
+        final back = fill(surface);
+        final texts =
+            find.descendant(of: surface, matching: find.byType(RichText));
+        for (final e in texts.evaluate()) {
+          final at = tester.getCenter(find.byWidget(e.widget));
+          final behind = Color.alphaBlend(
+              back, palette.colorAt(at.dx / 1298, at.dy / 779));
+          (e.widget as RichText).text.visitChildren((span) {
+            final color = span.style?.color;
+            final content = (span as TextSpan).text ?? '';
+            // 图标、角标和头像里的字不算
+            if (color == null ||
+                content.isEmpty ||
+                content.runes.first >= 0xE000 && content.runes.first < 0xF900 ||
+                e.findAncestorWidgetOfExactType<Badge>()?.label != null &&
+                    int.tryParse(content) != null ||
+                e.findAncestorWidgetOfExactType<SkinAvatar>() != null) {
+              return true;
+            }
+            checked++;
+            expect(contrast(color, behind), greaterThanOrEqualTo(4.5),
+                reason: '「$content」$color 在 $behind 上');
+            return true;
+          });
         }
       }
-      final glass = theme.colorScheme.surface.withValues(alpha: dark ? .72 : .80);
-      for (final x in [0.33, 0.6, 0.95]) {
-        final bg = Color.alphaBlend(glass, palette.colorAt(x, 0.04));
-        for (final c in [
-          colors.glassSecondary,
-          colors.glassAccent,
-          colors.glassError,
-          dark ? const Color(0xFFFFB74D) : const Color(0xFF9A5B00),
-        ]) {
-          expect(contrast(c, bg), greaterThanOrEqualTo(4.5), reason: '$x $c');
-        }
-      }
+
+      check(find.byType(DesktopRail));
+      expect(checked, 3);
+      check(find
+          .descendant(
+              of: find.byType(ChatDesktopHeader),
+              matching: find.byType(GlassSurface))
+          .first);
+      expect(checked, greaterThanOrEqualTo(7), reason: '名字、在线、加密、验证状态');
+      await close(tester);
     });
   }
 
@@ -405,19 +476,82 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('顶部条里拖分隔线：归它自己；被作废时宽度不变，也不写存储', (tester) async {
+    await show(tester);
+    final divider = find.byKey(const ValueKey('desktop_divider'));
+    final start = Offset(tester.getCenter(divider).dx, 30);
+    double width() => tester.getSize(find.byKey(DesktopNav.masterKey)).width;
+    expect(await window(tester, 'target', [start.dx, start.dy]), 'drag');
+    final box = Hive.box(AppConfig.settingsBox);
+    final gesture =
+        await tester.startGesture(start, kind: ui.PointerDeviceKind.mouse);
+    await window(tester, 'cancel');
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(width(), 316);
+    expect(box.containsKey('desktop_left_width'), isFalse);
+    // 真的拖才变
+    await tester.dragFrom(start, const Offset(60, 0),
+        kind: ui.PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(width(), greaterThan(340));
+    expect(box.containsKey('desktop_left_width'), isTrue);
+    await close(tester);
+  });
+
+  testWidgets('顶部条里的滚动条：归它自己，作废后聊天不跳', (tester) async {
+    _Messages.extra = 80;
+    addTearDown(() => _Messages.extra = 0);
+    await show(tester);
+    await openAlice(tester);
+    final list = find.descendant(
+        of: find.byType(ChatScreen), matching: find.byType(ListView));
+    final position = tester
+        .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)).first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    position.jumpTo(position.maxScrollExtent);
+    final at = Offset(tester.getRect(list).right - 4, 30);
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: at);
+    await lists.settleLists(tester);
+    final before = position.pixels;
+    expect(before, greaterThan(500));
+    expect(await window(tester, 'target', [at.dx, at.dy]), 'drag');
+    await mouse.down(at);
+    await window(tester, 'cancel');
+    await mouse.up();
+    await lists.settleLists(tester);
+    expect(position.pixels, before);
+    await mouse.removePointer();
+    await close(tester);
+  },
+      // 滚动条只在电脑平台上有
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('按住按钮改成拖窗口：作废后松开不算点击', (tester) async {
+    await show(tester);
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.byTooltip('新建对话')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await window(tester, 'cancel');
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('新建对话'), findsNothing);
+    await tester.tap(find.byTooltip('新建对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('新建对话'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await close(tester);
+  });
+
   testWidgets('顶部条：按钮、输入框、空白分得清', (tester) async {
     await show(tester);
     await openAlice(tester);
-    Future<String?> at(Offset p) async {
-      String? answer;
-      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          'bat_talk/window',
-          const StandardMethodCodec()
-              .encodeMethodCall(MethodCall('target', [p.dx, p.dy])),
-          (data) => answer =
-              const StandardMethodCodec().decodeEnvelope(data!) as String);
-      return answer;
-    }
+    Future<Object?> at(Offset p) => window(tester, 'target', [p.dx, p.dy]);
 
     // 窄栏顶部、中栏标题旁、两个胶囊之间的聊天区、窗口上边的缝隙
     for (final p in const [
@@ -438,6 +572,8 @@ void main() {
   });
 
   testWidgets('整窗只有一份背景，切会话、滚动都不重画', (tester) async {
+    _Messages.extra = 80;
+    addTearDown(() => _Messages.extra = 0);
     await show(tester);
     await openAlice(tester);
     final wallpaper = find.byWidgetPredicate((w) =>
@@ -445,8 +581,31 @@ void main() {
     expect(wallpaper, findsOneWidget);
     expect(tester.getSize(wallpaper), const Size(1298, 779));
     expect(find.byType(DesktopShell), findsOneWidget);
-    await tester.tap(row('Bob'));
+    final background = tester.renderObject(wallpaper);
+    var paints = 0;
+    debugOnProfilePaint = (object) {
+      if (identical(object, background)) paints++;
+    };
+    final list = find.descendant(
+        of: find.byType(ChatScreen), matching: find.byType(ListView));
+    final position = tester
+        .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)).first)
+        .position;
+    await tester.drag(list, const Offset(0, 120));
+    await tester.pump();
+    expect(position.pixels, greaterThan(50));
+    await tester.drag(
+        find.byType(CustomScrollView).first, const Offset(0, -200));
     await lists.settleLists(tester);
+    await tester.tap(find.byType(ChatListRow).hitTestable().last);
+    await lists.settleLists(tester);
+    final unchanged = paints;
+    background.markNeedsPaint();
+    await tester.pump();
+    debugOnProfilePaint = null;
+    expect(unchanged, 0);
+    expect(paints, greaterThan(0), reason: '计数方法本身有效');
     expect(wallpaper, findsOneWidget);
     expect(PatternTile.liveCount, 1);
     await close(tester);

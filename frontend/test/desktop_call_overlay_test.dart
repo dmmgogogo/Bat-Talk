@@ -17,6 +17,7 @@ import 'package:bat_talk/services/ringtone_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_call_overlay.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/desktop/desktop_shell.dart';
+import 'package:bat_talk/ui/desktop/window_hit.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/screens/call/call_screen.dart';
 import 'package:bat_talk/ui/screens/call/call_video_view.dart';
@@ -512,6 +513,44 @@ void main() {
     await tester.tap(find.text('打开系统设置'));
     await settle(tester);
     expect(opened, contains('openMicrophoneSettings'));
+    await finish(tester);
+  });
+
+  testWidgets('通话小窗：拖动归它自己，不拖主窗口；这次按下作废时不跳', (tester) async {
+    answerWindowHits();
+    Future<Object?> ask(String method, [Object? arguments]) async {
+      Object? answer;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'bat_talk/window',
+          const StandardMethodCodec()
+              .encodeMethodCall(MethodCall(method, arguments)),
+          (data) =>
+              answer = const StandardMethodCodec().decodeEnvelope(data!));
+      return answer;
+    }
+
+    final window = find.byKey(const ValueKey('call_small_window'));
+    await show(tester);
+    call(outgoing: false, video: true);
+    service.videoState.value = CallVideoState.start(
+            encrypted: true, isOutgoing: false, intent: CallMedia.video)
+        .channelOpened();
+    service.go(CallState.connected);
+    await settle(tester);
+    // 停到最上面
+    await tester.timedDrag(
+        window, const Offset(0, -600), const Duration(seconds: 1));
+    await settle(tester);
+    final rect = tester.getRect(window);
+    final at = rect.topCenter + const Offset(0, 4);
+    expect(await ask('target', [at.dx, at.dy]), 'drag');
+
+    final gesture = await tester.startGesture(at);
+    await tester.pump(const Duration(milliseconds: 50));
+    await ask('cancel');
+    await gesture.up();
+    await settle(tester);
+    expect(tester.getRect(window), rect);
     await finish(tester);
   });
 

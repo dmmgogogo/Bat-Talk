@@ -246,7 +246,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
     // 标记当前正在查看的联系人
     _activeOwner = this;
-    _reads = ReadReporter(_markCurrentConversationRead);
+    _reads = ReadReporter(_markCurrentConversationRead, context);
     _wsService.activeContactId = widget.contactId;
     _wsService.activeConversationId = widget.conversationId;
     WebSocketService().activeGroupId = null;
@@ -1021,7 +1021,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // 桌面的弹窗在根导航上，popUntil 关不到：等它关了再换，否则确认了也没有效果
     // 来电框、从通知打开的另一个聊天页也一样
     if ((!DesktopLayout.enabled &&
-            (_reads.covered || hasIndependentAbove(context))) ||
+            (_reads.coveredByCall || hasIndependentAbove(context))) ||
         (DesktopLayout.enabled &&
             !(ModalRoute.of(navigator.context)?.isCurrent ?? true))) {
       Timer(const Duration(milliseconds: 300), _openNewConversation);
@@ -1056,7 +1056,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void _markCurrentConversationRead() {
     if (!mounted) return;
     if (_reads.covered) {
-      _reads.schedule(); // 通话画面盖着，露出来再报
+      _reads.schedule(); // 盖着，露出来再报
       return;
     }
     _reads.cancel();

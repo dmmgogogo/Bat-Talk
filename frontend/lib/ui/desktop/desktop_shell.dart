@@ -11,6 +11,7 @@ import '../../services/desktop_bridge.dart';
 import '../i18n/app_language_provider.dart';
 import '../i18n/app_text.dart';
 import '../screens/call/call_video_view.dart' show CallCompactBar;
+import '../route_stack.dart';
 import '../screens/home/chat_list_row.dart';
 import '../theme/tg_mac_metrics.dart';
 import '../screens/chat/widgets/chat_date_separator.dart' show ChatServicePill;
@@ -18,7 +19,6 @@ import '../widgets/chat_wallpaper.dart';
 import '../widgets/settings/settings_list.dart' show SettingsColors;
 import 'desktop_call_overlay.dart';
 import 'desktop_nav.dart';
-import 'window_hit.dart';
 
 /// 桌面的外壳（方案 1.1、1.2、1.7）：左窄栏放红绿灯和筛选，中栏是悬浮卡片，右栏铺满到
 /// 窗口边。HomeScreen 只在 DesktopLayout.enabled
@@ -65,10 +65,14 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   late final _detailObserver =
       _StackObserver(_onStackPop, (deep) => _covered.value = deep);
 
+  /// 聊天页靠它知道自己有没有被资料页等盖住。
+  final _detailStack = RouteStack();
+
   /// 右栏的聊天上面压着资料页等灰底页面。
   final _covered = ValueNotifier(false);
   late final StreamSubscription<String> _menuCommands;
   late double _leftWidth = _savedLeftWidth();
+  double? _widthBeforeDrag;
   ModalRoute<dynamic>? _route;
   bool _wide = true;
   DesktopCallSession? _call;
@@ -126,7 +130,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
-    answerWindowHits(View.of(context).viewId);
   }
 
   @override
@@ -343,7 +346,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                         height - barTop * (bar > 0 ? 1 : 0) - bar),
                     child: Navigator(
                       key: _detailKey,
-                      observers: [_detailObserver],
+                      observers: [_detailObserver, _detailStack],
                       onGenerateRoute: (settings) => MaterialPageRoute<void>(
                           settings: settings,
                           builder: (_) => const DesktopEmptyDetail()),
@@ -376,11 +379,15 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                       child: GestureDetector(
                         key: const ValueKey('desktop_divider'),
                         behavior: HitTestBehavior.opaque,
+                        onHorizontalDragStart: (_) =>
+                            _widthBeforeDrag = _leftWidth,
                         onHorizontalDragUpdate: (details) => setState(() =>
                             _leftWidth = _fitLeft(
                                 details.globalPosition.dx - masterLeft,
                                 total - masterLeft)),
-                        onHorizontalDragEnd: (_) => _saveLeftWidth(),
+                        onHorizontalDragEnd: (_) {
+                          if (_leftWidth != _widthBeforeDrag) _saveLeftWidth();
+                        },
                       ),
                     ),
                   ),
@@ -463,13 +470,33 @@ class _StackObserver extends NavigatorObserver {
   /// 会话页上面有没有压着别的整页，变化时调用。
   final ValueChanged<bool> onCovered;
   int _pages = 0;
+  bool _covered = false;
 
   void _count(Route<dynamic>? route, int step) {
     if (route is! PageRoute) return;
-    final was = _pages > 2;
     _pages += step;
     // 第一页是空状态，第二页是会话；挂载时只有第一页，不会在 build 里通知
-    if (was != _pages > 2) onCovered(_pages > 2);
+    if (_pages <= 2) {
+      if (_covered) onCovered(_covered = false);
+      return;
+    }
+    // 打开时等转场放完：聊天页是透明的，提前换成灰底会闪一下
+    final animation = route.animation;
+    if (step < 0 || animation == null || animation.isCompleted) {
+      return _cover();
+    }
+    late final AnimationStatusListener listener;
+    listener = (status) {
+      if (status.isAnimating) return;
+      animation.removeStatusListener(listener);
+      if (status.isCompleted) _cover();
+    };
+    animation.addStatusListener(listener);
+  }
+
+  void _cover() {
+    if (_covered || _pages <= 2) return;
+    onCovered(_covered = true);
   }
 
   @override

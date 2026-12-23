@@ -24,6 +24,7 @@ import 'package:bat_talk/services/chat_drafts.dart';
 import 'package:bat_talk/services/e2ee/message_codec_v3.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_key_distributor.dart';
+import 'package:bat_talk/services/desktop_notifier.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/identity_record_sync_service.dart';
 import 'package:bat_talk/services/local_store.dart';
@@ -1565,6 +1566,109 @@ void main() {
     expect(messages.reads, greaterThan(0));
     await close(tester);
   });
+
+  for (final desktop in [true, false]) {
+    for (final isGroup in [true, false]) {
+      testWidgets(
+          '${desktop ? '桌面' : '手机'}${isGroup ? '群聊' : '私聊'}：整页盖住时计未读、不报已读，露出来补报；弹窗不算盖住',
+          (tester) async {
+        silence(tester);
+        if (desktop) {
+          await showDesktop(tester);
+          isGroup
+              ? unawaited(openChatRoute<void>(null,
+                  target: const DetailTarget.group(_gid),
+                  builder: (_) => group))
+              : await tester.tap(inList('U$_bob'));
+          await settle(tester);
+          lifecycle(tester, [AppLifecycleState.resumed]);
+        } else {
+          await show(tester, const HomeScreen());
+          await pushPage(tester, isGroup ? group : chat);
+        }
+        final native = recordNative(tester);
+        final notifier = DesktopNotifier.instance;
+        notifier.inForeground = () => true;
+        addTearDown(notifier.stop);
+        int unread() => isGroup
+            ? container(tester).read(groupUnreadProvider)[_gid] ?? 0
+            : unreadOf(tester, _bob);
+        int reads() => isGroup ? groups.reads : messages.reads;
+        void resetReads() => groups.reads = messages.reads = 0;
+        // 来一条消息，返回有没有弹通知
+        Future<bool> receive(int id) async {
+          isGroup ? await receiveGroup(tester, id) : await receivePrivate(tester, id);
+          if (!desktop) return false;
+          final before =
+              native.where((c) => c.method == 'showNotification').length;
+          await tester.runAsync(() => notifier.handleMessage(
+              container(tester),
+              WsMessage(
+                  type: isGroup
+                      ? WsMessageType.groupMessage
+                      : WsMessageType.message,
+                  fromUserId: _bob,
+                  timestamp: 600,
+                  metadata: {if (isGroup) 'group_id': _gid})));
+          return native.where((c) => c.method == 'showNotification').length >
+              before;
+        }
+
+        BuildContext page() => tester.element(
+            isGroup ? find.byType(GroupChatScreen) : find.byType(ChatScreen));
+
+        // 弹窗、底部弹层：还看得见
+        resetReads();
+        unawaited(showDialog<void>(
+            context: page(), builder: (_) => const Dialog(child: Text('弹窗'))));
+        await settle(tester);
+        expect(await receive(1), isFalse);
+        expect(unread(), 0, reason: '对话框不算盖住');
+        expect(reads(), greaterThan(0));
+        Navigator.of(tester.element(find.text('弹窗'))).pop();
+        await settle(tester);
+
+        // 两层整页，关掉一层仍盖着
+        final navigator = Navigator.of(page());
+        for (final name in ['资料页', '安全码页']) {
+          unawaited(navigator.push(MaterialPageRoute<void>(
+              builder: (_) => Scaffold(body: Text(name)))));
+        }
+        await settle(tester);
+        resetReads();
+        expect(await receive(2), desktop);
+        expect(unread(), 1);
+        navigator.pop();
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 3));
+        expect(reads(), 0);
+        expect(unread(), 1);
+        lifecycle(tester,
+            [AppLifecycleState.inactive, AppLifecycleState.resumed]);
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 3));
+        expect(reads(), 0, reason: '回前台也不报');
+        navigator.pop();
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 3));
+        expect(unread(), 0);
+        expect(reads(), greaterThan(0));
+
+        // 根导航上的整页也算
+        resetReads();
+        unawaited(navigatorKeyOf(tester).push(MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('整窗页面')))));
+        await settle(tester);
+        expect(await receive(3), desktop);
+        expect(reads(), 0);
+        navigatorKeyOf(tester).pop();
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 3));
+        expect(unread(), 0);
+        await close(tester);
+      });
+    }
+  }
 
   testWidgets('手机：通话中从通知点开的聊天在通话页上面，来消息照常当场已读', (tester) async {
     silence(tester);

@@ -7,13 +7,19 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   /// 全屏时点了关闭：退出全屏后再隐藏，否则会留下一块黑屏
   private var hideAfterFullScreen = false
 
-  /// 顶部能拖动窗口的高度，与悬浮顶栏一样高。
-  static let dragHeight: CGFloat = 52
-
-  /// 问界面某一点上是什么：blank 空白、control 按钮、text 输入框（lib/ui/desktop/window_hit.dart）
+  /// 问界面某一点上是什么、取消按下（lib/ui/desktop/window_hit.dart）
   private var hitChannel: FlutterMethodChannel?
-  private var pressInBar: NSEvent?
-  private var pressTarget = "blank"
+
+  /// 顶部条里的一次按下。
+  private final class BarPress {
+    let event: NSEvent
+    /// blank 空白、control 按钮、drag 自己要拖动的、text 输入框；还没有答复时为空
+    var target: String?
+    var movingWindow = false
+    var doubleClicked = false
+    init(_ event: NSEvent) { self.event = event }
+  }
+  private var press: BarPress?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -47,6 +53,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     titleVisibility = .hidden
     let bar = NSToolbar(identifier: "BatTalkMain")
     bar.showsBaselineSeparator = false
+    // 工具栏是空的，右键不要弹「仅图标、仅文字」菜单
+    bar.allowsUserCustomization = false
+    bar.displayMode = .iconOnly
+    if #available(macOS 15.0, *) { bar.allowsDisplayModeCustomization = false }
     toolbar = bar
     toolbarStyle = .unified
   }
@@ -54,32 +64,39 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   // MARK: - 顶部条
 
   /// 系统默认把顶部条里的每次按下都当成拖窗口，悬浮在里面的按钮就点不准。这里让按下照常
-  /// 交给界面，移动了才拖窗口；双击只有落在空白处才缩放。
+  /// 交给界面，移动了才拖窗口，落在分隔线、滚动条、输入框上的归它们自己；双击只有落在空白处
+  /// 才缩放。
   override func sendEvent(_ event: NSEvent) {
     switch event.type {
     case .leftMouseDown:
+      press = nil
       guard isInBar(event) else { break }
-      pressInBar = event
-      pressTarget = "blank"
-      askTarget(event)
+      let press = BarPress(event)
+      self.press = press
+      askTarget(press)
       isMovable = false
       super.sendEvent(event)
       isMovable = true
       return
     case .leftMouseDragged:
-      guard let press = pressInBar, pressTarget != "text" else { break }
-      let dx = event.locationInWindow.x - press.locationInWindow.x
-      let dy = event.locationInWindow.y - press.locationInWindow.y
+      guard let press else { break }
+      if press.movingWindow { return }
+      // 还没有答复时先照常交给界面
+      guard press.target == "blank" || press.target == "control" else { break }
+      let dx = event.locationInWindow.x - press.event.locationInWindow.x
+      let dy = event.locationInWindow.y - press.event.locationInWindow.y
       guard dx * dx + dy * dy > 16 else { return }
-      pressInBar = nil
-      cancelPress(event)
-      performDrag(with: press)
+      press.movingWindow = true
+      cancelInInterface(press)
+      performDrag(with: press.event)
       return
     case .leftMouseUp:
-      guard pressInBar != nil else { break }
-      pressInBar = nil
+      guard let press else { break }
+      self.press = nil
+      if press.movingWindow { return }
       super.sendEvent(event)
-      if event.clickCount == 2, pressTarget == "blank" { titleBarDoubleClicked() }
+      press.doubleClicked = event.clickCount == 2
+      zoomIfBlank(press)
       return
     default:
       break
@@ -87,11 +104,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     super.sendEvent(event)
   }
 
+  /// 顶部条的高度，随系统版本、工具栏和窗口状态变，每次现算。
+  var barHeight: CGFloat { max(0, frame.height - contentLayoutRect.height) }
+
   private func isInBar(_ event: NSEvent) -> Bool {
     guard !styleMask.contains(.fullScreen), attachedSheet == nil, let content = contentView
     else { return false }
     let point = event.locationInWindow
-    guard content.frame.height - point.y <= Self.dragHeight, content.frame.contains(point)
+    guard content.frame.height - point.y <= barHeight, content.frame.contains(point)
     else { return false }
     // 红绿灯和窗口边缘的缩放照系统的来
     let edge: CGFloat = 4
@@ -102,26 +122,39 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     }
   }
 
-  private func askTarget(_ event: NSEvent) {
-    let point = event.locationInWindow
+  private func askTarget(_ press: BarPress) {
+    let point = press.event.locationInWindow
     let height = contentView?.frame.height ?? 0
-    // 登录页等没有应答时按空白处理
     hitChannel?.invokeMethod("target", arguments: [point.x, height - point.y]) { [weak self] in
-      if let target = $0 as? String { self?.pressTarget = target }
+      press.target = $0 as? String ?? "blank"
+      self?.zoomIfBlank(press)
     }
   }
 
-  /// 开始拖窗口后界面收不到松开：在窗口外面补一次，按钮不会被当成点了。
-  private func cancelPress(_ event: NSEvent) {
-    for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
-      if let outside = NSEvent.mouseEvent(
-        with: type, location: NSPoint(x: -1000, y: -1000), modifierFlags: [],
-        timestamp: event.timestamp, windowNumber: windowNumber, context: nil,
-        eventNumber: event.eventNumber, clickCount: 1, pressure: 0)
-      {
-        super.sendEvent(outside)
-      }
+  private func zoomIfBlank(_ press: BarPress) {
+    guard press.doubleClicked, press.target == "blank" else { return }
+    press.doubleClicked = false
+    titleBarDoubleClicked()
+  }
+
+  /// 开始拖窗口：让界面作废这次按下，再补一个松开，引擎才知道鼠标键已经放开。
+  /// 作废之后界面不会把它当成点击。
+  private func cancelInInterface(_ press: BarPress) {
+    hitChannel?.invokeMethod("cancel", arguments: nil) { [weak self] _ in
+      self?.releaseInInterface(press)
     }
+  }
+
+  private func releaseInInterface(_ press: BarPress) {
+    // 已经又按下了：那一次会自己松开
+    if let current = self.press, current !== press { return }
+    guard
+      let up = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: press.event.locationInWindow, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+        eventNumber: press.event.eventNumber, clickCount: 1, pressure: 0)
+    else { return }
+    super.sendEvent(up)
   }
 
   /// 按「系统设置 - 桌面与程序坞」里双击标题栏的选项。

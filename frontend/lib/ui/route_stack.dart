@@ -33,6 +33,23 @@ class RouteStack extends NavigatorObserver {
   static RouteStack? _of(NavigatorState navigator) =>
       navigator.widget.observers.whereType<RouteStack>().firstOrNull;
 
+  /// [context] 在哪个路由里。
+  Route<dynamic>? _containing(BuildContext context) {
+    final contents = {
+      for (final route in _routes)
+        if (route is ModalRoute && route.subtreeContext != null)
+          route.subtreeContext!: route
+    };
+    Route<dynamic>? found = contents[context];
+    if (found == null) {
+      context.visitAncestorElements((element) {
+        found = contents[element];
+        return found == null;
+      });
+    }
+    return found;
+  }
+
   Iterable<Route<dynamic>> _above(Route<dynamic> page) =>
       _routes.skipWhile((r) => r != page).skip(1);
 
@@ -40,26 +57,53 @@ class RouteStack extends NavigatorObserver {
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     final below = previousRoute == null ? -1 : _routes.indexOf(previousRoute);
     _routes.insert(below < 0 ? _routes.length : below + 1, route);
+    ChatVisibility.pagesChanged();
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _routes.remove(route);
+      _remove(route);
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _routes.remove(route);
+      _remove(route);
+
+  void _remove(Route<dynamic> route) {
+    _routes.remove(route);
+    ChatVisibility.pagesChanged();
+  }
 
   @override
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
     final i = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
     if (newRoute == null) return;
     i < 0 ? _routes.add(newRoute) : _routes[i] = newRoute;
+    ChatVisibility.pagesChanged();
   }
 }
 
 /// 整个 App 的导航用这一个，在 main.dart 里登记。
 final appRouteStack = RouteStack();
+
+/// 返回一个函数，问 [context] 所在的页面现在有没有被整页盖住。底部弹窗、对话框、菜单不算。
+///
+/// 一次找好所在的路由再反复问：不建立依赖，页面拆除途中也能问。电脑的聊天页在右栏的
+/// 导航里，盖住整个窗口的页面在根导航上，所以一层层往外都要看。
+bool Function() pageCoverOf(BuildContext context) {
+  final pages = <(RouteStack, Route<dynamic>)>[];
+  BuildContext? inner = context;
+  while (inner != null) {
+    final navigator = inner.findAncestorStateOfType<NavigatorState>();
+    if (navigator == null) break;
+    final stack = RouteStack._of(navigator);
+    final page = stack?._containing(inner);
+    if (stack != null && page != null) pages.add((stack, page));
+    inner = navigator.context;
+  }
+  return () => pages.any((entry) => entry.$1
+      ._above(entry.$2)
+      .any((route) => route is PageRoute && route.opaque));
+}
 
 /// [context] 所在的页面上面盖着不属于它的页面。
 bool hasIndependentAbove(BuildContext context) {
