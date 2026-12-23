@@ -18,6 +18,7 @@ import '../widgets/chat_wallpaper.dart';
 import '../widgets/settings/settings_list.dart' show SettingsColors;
 import 'desktop_call_overlay.dart';
 import 'desktop_nav.dart';
+import 'window_hit.dart';
 
 /// 桌面的外壳（方案 1.1、1.2、1.7）：左窄栏放红绿灯和筛选，中栏是悬浮卡片，右栏铺满到
 /// 窗口边。HomeScreen 只在 DesktopLayout.enabled
@@ -125,6 +126,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
+    answerWindowHits(View.of(context).viewId);
   }
 
   @override

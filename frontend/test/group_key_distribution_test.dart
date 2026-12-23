@@ -973,10 +973,14 @@ void main() {
           await show(tester, const ConversationsTab(), width: 320);
           expect(tester.takeException(), isNull);
           final title = tester.getRect(find.text(t.t('tab_chats')));
-          final button = tester.getRect(find.descendant(
-              of: find.byTooltip(t.t('new_chat')),
-              matching: find.byType(Material)));
-          expect(button.right, 320 - Tg.side);
+          final button = tester.getRect(desktop
+              ? find.ancestor(
+                  of: find.byTooltip(t.t('new_chat')),
+                  matching: find.byType(TgButton))
+              : find.descendant(
+                  of: find.byTooltip(t.t('new_chat')),
+                  matching: find.byType(Material)));
+          expect(button.right, 320 - (desktop ? 14 : Tg.side));
           expect(button.left, greaterThanOrEqualTo(title.right));
           expect((button.center.dy - title.center.dy).abs(), lessThan(2));
           await tester.tap(find.byTooltip(t.t('new_chat')));
@@ -1796,7 +1800,7 @@ void main() {
         PendingMembersScreen(groupId: _gid),
       ]) {
         for (final (desktop, width, left, tile) in [
-          (true, 1600.0, 490.0, 620.0),
+          (true, 1600.0, 500.0, 600.0),
           (true, 420.0, 16.0, 388.0),
           (false, 390.0, 16.0, 358.0),
         ]) {

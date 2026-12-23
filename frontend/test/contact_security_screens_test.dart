@@ -34,6 +34,7 @@ import 'package:bat_talk/ui/widgets/sonar/skin_avatar.dart';
 import 'package:bat_talk/utils/debug_log_buffer.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:bat_talk/ui/widgets/settings/settings_list.dart';
+import 'package:bat_talk/ui/theme/tg_chat_metrics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -513,7 +514,7 @@ void main() {
       expect(inHeader(t.t('contact_unverified')), findsNothing);
       final verified = inHeader(t.t('contact_verified'));
       expect(tester.widget<Text>(verified).style!.color,
-          Theme.of(tester.element(header)).colorScheme.primary);
+          TgChatColors.of(tester.element(header)).glassAccent);
 
       await tester.tap(verified);
       await settle(tester);

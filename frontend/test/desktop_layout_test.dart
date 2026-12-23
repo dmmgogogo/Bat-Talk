@@ -405,6 +405,38 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('顶部条：按钮、输入框、空白分得清', (tester) async {
+    await show(tester);
+    await openAlice(tester);
+    Future<String?> at(Offset p) async {
+      String? answer;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'bat_talk/window',
+          const StandardMethodCodec()
+              .encodeMethodCall(MethodCall('target', [p.dx, p.dy])),
+          (data) => answer =
+              const StandardMethodCodec().decodeEnvelope(data!) as String);
+      return answer;
+    }
+
+    // 窄栏顶部、中栏标题旁、两个胶囊之间的聊天区、窗口上边的缝隙
+    for (final p in const [
+      Offset(49, 38),
+      Offset(150, 33),
+      Offset(900, 30),
+      Offset(256, 3)
+    ]) {
+      expect(await at(p), 'blank', reason: '$p');
+    }
+    expect(await at(tester.getCenter(find.byTooltip('新建对话'))), 'control');
+    for (final f in find.byType(ChatHeaderAction).evaluate()) {
+      expect(await at(tester.getCenter(find.byWidget(f.widget))), 'control');
+    }
+    expect(await at(const Offset(500, 32)), 'control', reason: '标题胶囊');
+    expect(await at(tester.getCenter(find.byType(TextField))), 'text');
+    await close(tester);
+  });
+
   testWidgets('整窗只有一份背景，切会话、滚动都不重画', (tester) async {
     await show(tester);
     await openAlice(tester);
