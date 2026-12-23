@@ -18,6 +18,7 @@
 		A81A3690DD191079CAA9604B /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CDB8526CEC901976DA11CCE9 /* Pods_Runner.framework */; };
 		C0A11CA100000000000000B1 /* CallKitBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A11CA100000000000000F1 /* CallKitBridge.swift */; };
 		C0A11CA100000000000000B2 /* call_ring.caf in Resources */ = {isa = PBXBuildFile; fileRef = C0A11CA100000000000000F2 /* call_ring.caf */; };
+		C0A11CA100000000000000B3 /* CallKitAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A11CA100000000000000F3 /* CallKitAudio.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +70,7 @@
 		E1FEA4F8BF05002D431AF70F /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		C0A11CA100000000000000F1 /* CallKitBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CallKitBridge.swift; sourceTree = "<group>"; };
 		C0A11CA100000000000000F2 /* call_ring.caf */ = {isa = PBXFileReference; lastKnownFileType = file; path = call_ring.caf; sourceTree = "<group>"; };
+		C0A11CA100000000000000F3 /* CallKitAudio.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CallKitAudio.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -150,6 +152,7 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				C0A11CA100000000000000F3 /* CallKitAudio.swift */,
 				C0A11CA100000000000000F2 /* call_ring.caf */,
 				C0A11CA100000000000000F1 /* CallKitBridge.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -402,6 +405,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				C0A11CA100000000000000B3 /* CallKitAudio.swift in Sources */,
 				C0A11CA100000000000000B1 /* CallKitBridge.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 			);
