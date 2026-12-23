@@ -12,14 +12,18 @@ String newClientMsgId() => _hex(newMessageId());
 /// 一条正在发送或发送失败的文字、贴纸。
 class OutgoingMessage {
   OutgoingMessage(
-      {required this.userId, required this.plaintext, required this.type});
+      {required this.userId,
+      required this.plaintext,
+      required this.type,
+      Uint8List? mid})
+      : _mid = mid ?? newMessageId();
 
   /// 发送的账号
   final int userId;
   final String plaintext;
   final int type;
 
-  Uint8List _mid = newMessageId();
+  Uint8List _mid;
 
   /// v3 用它做 mid，同时作为 client_msg_id 让服务端去重，重发时不变。
   Uint8List get mid => _mid;
@@ -69,7 +73,13 @@ class UnsentMessages {
     }
   }
 
+  /// 退出登录时要一起清掉东西的，在这里登记。
+  static final onClear = <void Function()>{};
+
   static void clear() {
+    for (final action in onClear.toList()) {
+      action();
+    }
     for (final m in _all.toList()) {
       m.closeNotice?.call();
     }

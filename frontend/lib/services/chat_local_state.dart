@@ -42,13 +42,25 @@ class ChatLocalState {
         : await box.put(pinnedMessage(chat), message);
   }
 
-  /// 删掉全部置顶消息，并压缩文件：Hive 的删除只追加一条记录，明文还留在文件里。
+  /// 没发完的照片名单，见 photo_outbox_store.dart。
+  String get unsentPhotos => key('unsent_photos');
+
+  /// 创建之后已经退出登录的不写。
+  Future<void> saveUnsentPhotos(List<Map<String, Object?>> photos) async {
+    final box = await open();
+    if (_revision != MessageCacheService.revisionOf(_account)) return;
+    photos.isEmpty
+        ? await box.delete(unsentPhotos)
+        : await box.put(unsentPhotos, photos);
+  }
+
+  /// 删掉全部置顶消息和没发完的照片名单，并压缩文件：Hive 的删除只追加一条记录，明文还留在文件里。
   Future<void> clearPinned() async {
     final box = await open();
     final prefix = key('pinned_msg_');
     await box.deleteAll([
       for (final k in box.keys)
-        if (k is String && k.startsWith(prefix)) k
+        if (k is String && (k.startsWith(prefix) || k == unsentPhotos)) k
     ]);
     await box.compact();
   }

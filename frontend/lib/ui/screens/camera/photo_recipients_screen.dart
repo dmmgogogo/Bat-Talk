@@ -34,12 +34,104 @@ final _groupHasKeyProvider = FutureProvider.autoDispose.family<bool, int>(
 
 typedef _Entry = ({
   PhotoRecipient recipient,
+
+  /// 搜索用，小写。
+  String search,
   String seed,
   String subtitle,
   bool online,
 
   /// 不能选的原因，null 表示能选。
   String? blocked,
+});
+
+_Entry _private(Ref ref, int id, Friend? friend, AppText text) {
+  final chat = ref.watch(loadedConversationsProvider.select((m) => m?[id]));
+  final key = ref.watch(contactKeyStateProvider(id));
+  final status = friend?.status;
+  final name = friend?.displayName ?? chat?.contactDisplayName ?? '$id';
+  final username = friend?.username ?? chat?.contactUsername ?? '';
+  return (
+    search: '$name\n$username'.toLowerCase(),
+    recipient: (
+      target: DetailTarget.chat(id),
+      name: name,
+      avatar: friend?.avatar ?? chat?.contactAvatar,
+    ),
+    seed: contactAvatarSeed(id, username),
+    subtitle: friend == null
+        ? ''
+        : formatLastSeen(friend.lastSeenAt, text, online: friend.isOnline),
+    online: friend != null &&
+        isOnlineNow(friend.lastSeenAt, online: friend.isOnline),
+    blocked: status == FriendStatus.blocked
+        ? text.t('photo_blocked')
+        : status != FriendStatus.accepted
+            ? text.t('photo_not_friend')
+            : key.blocked
+                ? text.t('group_key_changed_member')
+                : null,
+  );
+}
+
+_Entry _group(Ref ref, Group group, AppText text) {
+  final conflict = ref.watch(
+      groupKeyConflictProvider.select((ids) => ids.contains(group.id)));
+  final key = ref.watch(_groupHasKeyProvider(group.id));
+  final members = text
+      .t('groups_people_count')
+      .replaceAll('{count}', '${group.memberCount}');
+  return (
+    search: group.groupName.toLowerCase(),
+    recipient: (
+      target: DetailTarget.group(group.id),
+      name: group.groupName,
+      avatar: group.avatar,
+    ),
+    seed: 'group-${group.id}-${group.groupName}',
+    subtitle: members,
+    online: false,
+    blocked: conflict
+        ? text.t('photo_group_key_reused')
+        : key.isLoading
+            ? members // 正在查，马上就好
+            : key.valueOrNull == true
+                ? null
+                : text.t('photo_group_no_key'),
+  );
+}
+
+typedef _Recipients = ({List<_Entry> recent, List<_Entry> others});
+
+/// 能列出来的全部会话，每个只出现一次。勾选和搜索时不用重算。好友还没加载好时为 null。
+final _recipientsProvider = Provider.autoDispose<_Recipients?>((ref) {
+  final friends = ref.watch(friendListProvider).valueOrNull;
+  if (friends == null) return null;
+  final text = AppText(ref.watch(appLanguageProvider));
+  final byId = {for (final f in friends) f.userId: f};
+  final groups = ref.watch(loadedGroupsProvider) ?? const <int, Group>{};
+  List<_Entry> sorted(Iterable<_Entry> entries) =>
+      entries.toList()..sort((a, b) => a.search.compareTo(b.search));
+  final all = <DetailTarget, _Entry>{
+    for (final e in [
+      ...sorted([
+        for (final f in friends)
+          if (f.status == FriendStatus.accepted ||
+              f.status == FriendStatus.blocked)
+            _private(ref, f.userId, f, text)
+      ]),
+      ...sorted([for (final g in groups.values) _group(ref, g, text)]),
+    ])
+      e.recipient.target: e,
+  };
+  final recent = [
+    for (final t in ref
+        .watch(visibleChatsProvider(ChatFilter.all))
+        .items
+        .take(_maxRecent))
+      all.remove(t) ?? _private(ref, t.id, byId[t.id], text)
+  ];
+  return (recent: recent, others: all.values.toList());
 });
 
 /// 选要发给谁：最近的聊天在前，下面是其余的好友和群，每个只出现一次。返回选中的，关掉返回 null。
@@ -55,8 +147,8 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
   final _search = TextEditingController();
   final _selected = <DetailTarget>{};
 
-  /// 上一次加载成功的，刷新途中列表不闪。
-  List<Friend>? _friends;
+  /// 上一次的，刷新途中列表不闪。
+  _Recipients? _last;
 
   @override
   void dispose() {
@@ -64,69 +156,14 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
     super.dispose();
   }
 
-  _Entry _private(int id, Friend? friend, AppText text) {
-    final chat = ref.watch(loadedConversationsProvider.select((m) => m?[id]));
-    final key = ref.watch(contactKeyStateProvider(id));
-    final status = friend?.status;
-    return (
-      recipient: (
-        target: DetailTarget.chat(id),
-        name: friend?.displayName ?? chat?.contactDisplayName ?? '$id',
-        avatar: friend?.avatar ?? chat?.contactAvatar,
-      ),
-      seed: contactAvatarSeed(
-          id, friend?.username ?? chat?.contactUsername ?? ''),
-      subtitle: friend == null
-          ? ''
-          : formatLastSeen(friend.lastSeenAt, text, online: friend.isOnline),
-      online: friend != null &&
-          isOnlineNow(friend.lastSeenAt, online: friend.isOnline),
-      blocked: status == FriendStatus.blocked
-          ? text.t('photo_blocked')
-          : status != FriendStatus.accepted
-              ? text.t('photo_not_friend')
-              : key.blocked
-                  ? text.t('group_key_changed_member')
-                  : null,
-    );
-  }
-
-  _Entry _group(Group group, AppText text) {
-    final conflict = ref.watch(
-        groupKeyConflictProvider.select((ids) => ids.contains(group.id)));
-    final key = ref.watch(_groupHasKeyProvider(group.id));
-    final members = text
-        .t('groups_people_count')
-        .replaceAll('{count}', '${group.memberCount}');
-    return (
-      recipient: (
-        target: DetailTarget.group(group.id),
-        name: group.groupName,
-        avatar: group.avatar,
-      ),
-      seed: 'group-${group.id}-${group.groupName}',
-      subtitle: members,
-      online: false,
-      blocked: conflict
-          ? text.t('photo_group_key_reused')
-          : key.isLoading
-              ? members // 正在查，马上就好
-              : key.valueOrNull == true
-                  ? null
-                  : text.t('photo_group_no_key'),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final text = AppText(ref.watch(appLanguageProvider));
-    final friendList = ref.watch(friendListProvider);
-    if (friendList case AsyncData(:final value)) _friends = value;
-    final friends = _friends;
+    final data = _last = ref.watch(_recipientsProvider) ?? _last;
     final Widget body;
     var chosen = const <_Entry>[];
-    if (friends == null) {
-      body = friendList.hasError
+    if (data == null) {
+      body = ref.watch(friendListProvider.select((v) => v.hasError))
           ? Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text(text.t('load_friends_failed')),
@@ -139,39 +176,15 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
             )
           : const Center(child: CircularProgressIndicator());
     } else {
-      final byId = {for (final f in friends) f.userId: f};
-      final groups = ref.watch(loadedGroupsProvider) ?? const <int, Group>{};
-      int byName(_Entry a, _Entry b) => a.recipient.name
-          .toLowerCase()
-          .compareTo(b.recipient.name.toLowerCase());
-      final all = <DetailTarget, _Entry>{
-        for (final e in [
-          for (final f in friends)
-            if (f.status == FriendStatus.accepted ||
-                f.status == FriendStatus.blocked)
-              _private(f.userId, f, text)
-        ]..sort(byName))
-          e.recipient.target: e,
-        for (final e in [for (final g in groups.values) _group(g, text)]
-          ..sort(byName))
-          e.recipient.target: e,
+      final known = {
+        for (final e in data.recent.followedBy(data.others))
+          e.recipient.target: e
       };
-      final recent = [
-        for (final t
-            in ref.watch(visibleChatsProvider(ChatFilter.all)).items.take(_maxRecent))
-          all[t] ?? _private(t.id, byId[t.id], text)
-      ];
-      final known = {...all, for (final e in recent) e.recipient.target: e};
       // 选了之后又不能发的（被屏蔽、密钥变了、退了群）去掉
       _selected.removeWhere(
           (t) => known[t] == null || known[t]!.blocked != null);
       chosen = [for (final t in _selected) known[t]!];
-      // 最近里列出的，下面不再重复
-      final listed = {for (final e in recent) e.recipient.target};
-      body = _list(text, recent, [
-        for (final e in all.values)
-          if (!listed.contains(e.recipient.target)) e
-      ]);
+      body = _list(text, data.recent, data.others);
     }
     return Scaffold(
       backgroundColor: TgColors.of(context).sheet,
@@ -206,10 +219,7 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
     final query = _search.text.trim().toLowerCase();
     List<_Entry> match(Iterable<_Entry> entries) => [
           for (final e in entries)
-            if (e.recipient.name.toLowerCase().contains(query) ||
-                e.seed.toLowerCase().contains(query) &&
-                    !e.recipient.target.isGroup)
-              e
+            if (e.search.contains(query)) e
         ];
     final rows = <(String?, _Entry?, bool)>[];
     void section(String title, List<_Entry> entries) {
@@ -273,7 +283,7 @@ class _PhotoRecipientsScreenState extends ConsumerState<PhotoRecipientsScreen> {
     return TgPersonRow(
       checked: checked,
       enabled: enabled,
-      name: entry.recipient.name,
+      name: entry.recipient.name!,
       seed: entry.seed,
       avatarUrl: entry.recipient.avatar,
       subtitle: entry.blocked ?? entry.subtitle,

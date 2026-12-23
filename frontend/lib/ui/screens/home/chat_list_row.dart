@@ -95,6 +95,7 @@ class ChatListRow extends ConsumerWidget {
       },
       preview: PhotoRowPreview(
         target: target,
+        lastAt: row.time,
         text: text,
         style: ChatRowFrame.previewStyle(context),
         child: DraftPreview(

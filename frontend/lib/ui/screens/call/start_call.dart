@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../platform/desktop_caps.dart';
 import '../../../services/call_service.dart';
+import '../../../services/photo_capture.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
 import '../../route_stack.dart';
@@ -104,6 +105,8 @@ bool _refused(BuildContext context, AppText text) {
 /// 手机：推一个整页。
 Future<void> pushCallScreen(NavigatorState navigator, CallTarget call,
     {VoidCallback? onReady}) {
+  // 接听时系统相机可能开着，盖住通话页，还占着摄像头
+  if (!call.isOutgoing) unawaited(PhotoCapture.dismissCamera());
   final route = MaterialPageRoute<void>(
     settings: const IndependentRoute(),
     builder: (_) => CallScreen(

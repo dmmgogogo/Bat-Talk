@@ -69,6 +69,22 @@ import UserNotifications
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  /// 收起 image_picker 打开的系统相机。走它自己的「取消」回调，Dart 那边才会收到结果。
+  private static func dismissCamera() {
+    for scene in UIApplication.shared.connectedScenes {
+      for window in (scene as? UIWindowScene)?.windows ?? [] {
+        var controller = window.rootViewController
+        while let current = controller {
+          if let picker = current as? UIImagePickerController, picker.sourceType == .camera {
+            picker.delegate?.imagePickerControllerDidCancel?(picker)
+            return
+          }
+          controller = current.presentedViewController
+        }
+      }
+    }
+  }
+
   /// UIScene 生命周期下 didFinishLaunching 时还没有窗口和 FlutterViewController，
   /// 插件注册和 MethodChannel 都在引擎创建后的这个回调里做（Flutter 官方迁移指南）。
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -99,6 +115,9 @@ import UserNotifications
         result(nil)
       case "setActiveGroup":
         AppDelegate.activeGroupId = call.arguments as? Int
+        result(nil)
+      case "dismissCamera":
+        Self.dismissCamera()
         result(nil)
       case "isProtectedDataAvailable":
         let isReadable = FirstUnlock.isDataReadable()

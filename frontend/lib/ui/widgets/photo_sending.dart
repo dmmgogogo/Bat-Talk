@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/friend_model.dart';
+import '../../providers/chat_list_provider.dart';
+import '../../providers/friend_provider.dart';
 import '../../providers/photo_outbox_provider.dart';
 import '../desktop/desktop_nav.dart' show DetailTarget;
 import '../i18n/app_language_provider.dart';
@@ -21,17 +24,23 @@ class PhotoSendingStrip extends ConsumerWidget {
     if (sends.isEmpty) return const SizedBox.shrink();
     final language = ref.watch(appLanguageProvider);
     final text = AppText(language);
-    final cs = Theme.of(context).colorScheme;
     final separator = language == AppLanguage.en ? ', ' : '、';
     String names(Iterable<PhotoSend> list) =>
-        {for (final s in list) s.name}.join(separator);
+        {for (final s in list) _nameOf(ref, s)}.join(separator);
+    final leftOver = [
+      for (final s in sends)
+        if (s.restored && !s.imageSent) s
+    ];
     final active = [for (final s in sends) if (!s.failed) s];
     // 只差说明文字的分开说，免得以为照片也没到
     final failures = [
       for (final captionOnly in [false, true])
         [
           for (final s in sends)
-            if (s.failed && s.imageSent == captionOnly) s
+            if (s.failed &&
+                s.imageSent == captionOnly &&
+                (captionOnly || !s.restored))
+              s
         ]
     ];
     return Column(mainAxisSize: MainAxisSize.min, children: [
@@ -58,40 +67,89 @@ class PhotoSendingStrip extends ConsumerWidget {
             ],
           ),
         ),
+      if (leftOver.isNotEmpty)
+        _notice(
+          context,
+          text: text,
+          title: text
+              .t('photo_left_over')
+              .replaceAll('{count}', '${leftOver.length}')
+              .replaceAll('{names}', names(leftOver)),
+          reasons: {
+            if (leftOver.any((s) => !s.canRetry)) text.t('photo_expired'),
+            if (leftOver.any((s) => s.canRetry && s.captionLost))
+              text.t('photo_caption_lost'),
+          },
+          sends: leftOver,
+        ),
       for (final (i, failed) in failures.indexed)
         if (failed.isNotEmpty)
-          Material(
-            color: cs.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(Tg.side, 8, 4, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    text
-                        .t(i == 0 ? 'photo_failed_to' : 'photo_caption_failed_to')
-                        .replaceAll('{names}', names(failed)),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onErrorContainer),
-                  ),
-                  Text(
-                    {for (final s in failed) s.error!}.join('\n'),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        TextStyle(fontSize: 13, color: cs.onErrorContainer),
-                  ),
-                  _FailureActions(
-                      sends: failed, text: text, color: cs.onErrorContainer),
-                ],
-              ),
-            ),
+          _notice(
+            context,
+            text: text,
+            title: text
+                .t(i == 0 ? 'photo_failed_to' : 'photo_caption_failed_to')
+                .replaceAll('{names}', names(failed)),
+            reasons: {
+              for (final s in failed)
+                if (s.error!.isNotEmpty) s.error!
+            },
+            sends: failed,
           ),
     ]);
+  }
+
+  /// 上次运行留下的只有编号，名字从会话、群、好友里找。
+  static String _nameOf(WidgetRef ref, PhotoSend send) {
+    if (send.name case final name?) return name;
+    final id = send.target.id;
+    if (send.target.isGroup) {
+      return ref.watch(
+              loadedGroupsProvider.select((m) => m?[id]?.groupName)) ??
+          '$id';
+    }
+    final chat = ref.watch(
+        loadedConversationsProvider.select((m) => m?[id]?.contactDisplayName));
+    if (chat != null) return chat;
+    for (final f in ref.watch(friendListProvider).valueOrNull ??
+        const <Friend>[]) {
+      if (f.userId == id) return f.displayName;
+    }
+    return '$id';
+  }
+
+  Widget _notice(BuildContext context,
+      {required AppText text,
+      required String title,
+      required Set<String> reasons,
+      required List<PhotoSend> sends}) {
+    final color = Theme.of(context).colorScheme.onErrorContainer;
+    return Material(
+      color: Theme.of(context).colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Tg.side, 8, 4, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w600, color: color),
+            ),
+            if (reasons.isNotEmpty)
+              Text(
+                reasons.join('\n'),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: color),
+              ),
+            _FailureActions(sends: sends, text: text, color: color),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -106,14 +164,16 @@ class _FailureActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ids = [for (final s in sends) s.id];
+    // 上次留下的、不能重试的只是告诉用户一声
+    final acknowledge = sends.every((s) => s.restored || !s.canRetry);
     final outbox = ref.read(photoOutboxProvider.notifier);
     final style = TextButton.styleFrom(foregroundColor: color);
     return Wrap(alignment: WrapAlignment.end, children: [
       TextButton(
           style: style,
           onPressed: () => outbox.discard(ids),
-          child: Text(text.t('photo_discard'))),
-      TextButton(
+          child: Text(text.t(acknowledge ? 'photo_got_it' : 'photo_discard'))),
+      if (sends.any((s) => s.canRetry)) TextButton(
           style: style,
           onPressed: () => outbox.retry(ids),
           child: Text(text.t('retry'))),
@@ -128,9 +188,13 @@ class PhotoRowPreview extends ConsumerWidget {
       required this.target,
       required this.text,
       this.style,
+      this.lastAt,
       required this.child});
 
   final DetailTarget target;
+
+  /// 会话最后一条消息的时间。失败之后又来了新消息，就显示新消息。
+  final DateTime? lastAt;
   final AppText text;
   final TextStyle? style;
   final Widget child;
@@ -139,7 +203,9 @@ class PhotoRowPreview extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // 只在这个会话的状态变了时重建。失败的优先
     final (failed, percent) = ref.watch(photoOutboxProvider.select((sends) {
-      final mine = sends.where((s) => s.target == target);
+      final mine = sends.where((s) =>
+          s.target == target &&
+          !(s.failed && (lastAt?.isAfter(s.failedAt ?? lastAt!) ?? false)));
       if (mine.isEmpty) return (false, null);
       final progress = mine.fold(0.0, (sum, s) => sum + s.progress);
       return (
@@ -215,7 +281,7 @@ class PendingPhotos extends ConsumerWidget {
                 child: Stack(fit: StackFit.expand, children: [
                   Image.file(File(send.path),
                       fit: BoxFit.cover,
-                      cacheWidth: 330,
+                      cacheWidth: kPendingPhotoWidth,
                       errorBuilder: (_, __, ___) =>
                           const ColoredBox(color: Colors.black26)),
                   const ColoredBox(color: Colors.black26),
@@ -255,7 +321,14 @@ class PendingPhotos extends ConsumerWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: Text(send.error!,
+                    child: Text(
+                        send.error!.isNotEmpty
+                            ? send.error!
+                            : text.t(!send.canRetry
+                                ? 'photo_expired'
+                                : send.captionLost
+                                    ? 'photo_caption_lost'
+                                    : 'photo_row_failed'),
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

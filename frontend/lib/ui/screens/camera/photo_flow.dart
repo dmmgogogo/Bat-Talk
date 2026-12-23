@@ -52,7 +52,9 @@ Future<void> startPhotoFlow(BuildContext context, WidgetRef ref) async {
 /// 进入聊天列表时调用：安卓拍照途中应用被系统回收过的，接着预览那一张。
 Future<void> resumePhotoFlow(BuildContext context, WidgetRef ref) async {
   if (!DesktopCaps.camera) return;
-  ref.read(photoOutboxProvider.notifier).dropStale();
+  final outbox = ref.read(photoOutboxProvider.notifier)..dropStale();
+  // 清理上次的照片时要看名单，名单先读出来
+  await outbox.restore();
   final photo =
       await PhotoCapture.recover(SignalProtocolService().currentUserId);
   if (photo == null) return;
@@ -154,7 +156,7 @@ Future<void> _previewAndSend(
         : ChatScreen(
             conversationId: conversationId,
             contactId: target.id,
-            contactName: name,
+            contactName: name!,
             contactAvatar: avatar,
           ),
   );

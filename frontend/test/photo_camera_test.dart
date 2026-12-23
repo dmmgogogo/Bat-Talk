@@ -6,19 +6,26 @@ import 'dart:ui' as ui;
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/main.dart' show navigatorKey;
+import 'package:bat_talk/models/message_model.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
+import 'package:bat_talk/providers/message_provider.dart';
 import 'package:bat_talk/providers/photo_outbox_provider.dart';
+import 'package:bat_talk/services/chat_local_state.dart';
+import 'package:bat_talk/services/file_crypto_service.dart';
 import 'package:bat_talk/services/local_content_cleaner.dart';
 import 'package:bat_talk/services/local_store.dart';
 import 'package:bat_talk/services/message_id_ledger.dart';
 import 'package:bat_talk/services/outgoing_image.dart';
 import 'package:bat_talk/services/photo_capture.dart';
+import 'package:bat_talk/services/photo_outbox_store.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';
 import 'package:bat_talk/services/unsent_messages.dart';
+import 'package:bat_talk/services/websocket_service.dart';
 import 'package:bat_talk/ui/desktop/desktop_nav.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/route_stack.dart';
+import 'package:bat_talk/ui/screens/call/start_call.dart';
 import 'package:bat_talk/ui/screens/camera/photo_flow.dart';
 import 'package:bat_talk/ui/screens/camera/photo_preview_screen.dart';
 import 'package:bat_talk/ui/screens/camera/photo_recipients_screen.dart';
@@ -31,6 +38,7 @@ import 'package:bat_talk/ui/widgets/photo_sending.dart';
 import 'package:bat_talk/ui/widgets/tg/tg_widgets.dart';
 import 'package:bat_talk/utils/exceptions.dart';
 import 'package:bat_talk/utils/photo_metadata.dart';
+import 'package:encrypt/encrypt.dart' as enc;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,10 +48,39 @@ import 'package:hive/hive.dart';
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'contact_key_test_helpers.dart';
 import 'image_metadata_fixtures.dart';
 import 'photo_test_helpers.dart';
+
+class _Recorder extends ConversationsNotifier {
+  _Recorder(super.service);
+  int sent = 0;
+  @override
+  void onMessageSent(Message message, {required int contactUserId}) => sent++;
+}
+
+class _Channel implements WebSocketChannel {
+  final _incoming = StreamController<dynamic>();
+  @override
+  Stream<dynamic> get stream => _incoming.stream;
+  @override
+  Future<void> get ready async {}
+  @override
+  WebSocketSink get sink => _Sink();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Sink implements WebSocketSink {
+  @override
+  void add(dynamic data) {}
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
 
 void main() {
   const t = AppText(AppLanguage.zh);
@@ -88,6 +125,7 @@ void main() {
             (_) async => temp.path);
     await keys.clear();
     await Hive.box(AppConfig.settingsBox).clear();
+    await Hive.box('chat_local_state').clear();
     await Hive.box(AppConfig.settingsBox).put('app_language', 'zh');
     uid++;
     await openMemoryBox(MessageIdLedger.boxName(prefixOf(uid)));
@@ -119,6 +157,7 @@ void main() {
     camera = FakeCamera()..dir = temp;
     ImagePickerPlatform.instance = camera;
     PhotoCapture.debugReset();
+    PhotoOutboxStore.debugReset();
     photoCallActive = () => false;
   });
   tearDown(() {
@@ -381,6 +420,224 @@ void main() {
     Future<String> open(Sent m) =>
         people[m.to]!.openFrom(me.key, m.content);
 
+    /// 独立实现的群消息解密，不经过应用的代码。
+    String openGroup(Sent m, Uint8List key) {
+      final json = jsonDecode(utf8.decode(base64Decode(m.content))) as Map;
+      return enc.Encrypter(enc.AES(enc.Key(key), mode: enc.AESMode.gcm))
+          .decrypt(enc.Encrypted.fromBase64(json['ciphertext'] as String),
+              iv: enc.IV.fromBase64(json['iv'] as String));
+    }
+
+    Completer<void>? stuck;
+
+    /// 像应用被杀掉后重新启动：内存里的都没有了，照片和名单还在。
+    Future<ProviderContainer> restart() async {
+      await PhotoOutboxStore.idle;
+      container.dispose();
+      // 上传排的队是全局的，卡住的那次要让出来
+      if (!(stuck?.isCompleted ?? true)) stuck!.completeError('被杀掉了');
+      container = ProviderContainer(overrides: photoOverrides(messages));
+      addTearDown(container.dispose);
+      PhotoCapture.debugReset();
+      await outbox().restore();
+      await PhotoCapture.recover(uid);
+      await PhotoOutboxStore.idle;
+      return container;
+    }
+
+    Object? stored() => Hive.box('chat_local_state')
+        .get('${prefixOf(uid)}unsent_photos');
+
+    /// 发给两个人，小林的成功，阿静的卡在上传，这时应用被杀掉。
+    Future<void> killedHalfway({String caption = ''}) async {
+      final upload = stuck = Completer<void>();
+      messages.onUpload = (n) => n == 1 ? Future.value() : upload.future;
+      outbox().send(await shoot(), caption, [toBob, toCarol]);
+      await until(() => messages.uploads.length == 2);
+      await restart();
+      messages.onUpload = null;
+    }
+
+    test('应用被杀掉：下次启动提示没发完的，只存编号；重试用同一个编号', () async {
+      await killedHalfway(caption: '山顶');
+      final left = state().single;
+      expect((left.target, left.restored, left.canRetry, left.captionLost),
+          (const DetailTarget.chat(carol), true, true, true));
+      expect(files(), [left.path]);
+      final saved = (stored() as List).single as Map;
+      expect(saved.keys.toSet(),
+          {'id', 'group', 'file', 'at', 'mid', 'image_sent', 'caption'});
+      expect('$saved', isNot(contains('山顶')));
+      expect('$saved', isNot(contains('阿静')));
+      final mid = [
+        for (final b in saved['mid'] as List)
+          (b as int).toRadixString(16).padLeft(2, '0')
+      ].join();
+      messages.sent.clear();
+      outbox().retry([left.id]);
+      await until(() => state().isEmpty);
+      expect([for (final m in messages.sent) (m.to, m.type, m.clientId)],
+          [(carol, AppConfig.messageTypeImage, mid)]);
+      await PhotoOutboxStore.idle;
+      expect(stored(), isNull);
+      expect(files(), isEmpty);
+    });
+
+    test('照片没了、过了 24 小时：只提示一次，不能重试，照片清掉', () async {
+      for (final gone in [true, false]) {
+        await killedHalfway();
+        if (gone) {
+          File(files().single).deleteSync();
+        } else {
+          final saved = Map.of((stored() as List).single as Map);
+          saved['at'] = DateTime.now()
+              .subtract(const Duration(hours: 24, minutes: 1))
+              .millisecondsSinceEpoch;
+          await Hive.box('chat_local_state')
+              .put('${prefixOf(uid)}unsent_photos', [saved]);
+        }
+        await restart();
+        final left = state().single;
+        expect((left.restored, left.canRetry), (true, false));
+        expect(files(), isEmpty);
+        expect(stored(), isNull);
+        final count = messages.sent.length;
+        outbox().retry([left.id]);
+        expect(state(), hasLength(1));
+        outbox().discard([left.id]);
+        expect(state(), isEmpty);
+        expect(messages.sent, hasLength(count));
+        await restart();
+        expect(state(), isEmpty);
+        messages.uploads.clear();
+      }
+    });
+
+    test('只差说明文字时被杀掉：说明已经没有了，只提示', () async {
+      messages.onSend = (m) => m.type == AppConfig.messageTypeText
+          ? (stuck = Completer<void>()).future
+          : Future.value();
+      outbox().send(await shoot(), '山顶', [toBob]);
+      await until(() => state().single.imageSent);
+      await restart();
+      final left = state().single;
+      expect((left.imageSent, left.canRetry), (true, false));
+      expect(files(), isEmpty);
+    });
+
+    test('断网失败：重新连上自动再试一次，只试一次', () async {
+      var attempts = 0;
+      messages.onUpload = (_) async {
+        attempts++;
+        throw Exception('断网');
+      };
+      final ws = WebSocketService()..resetForTest();
+      addTearDown(ws.resetForTest);
+      Future<void> reconnect() async {
+        ws
+          ..disconnect()
+          ..beforeConnect = null
+          ..channelFactory = (_) => _Channel();
+        await ws.connect();
+        expect(ws.isConnected, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+
+      outbox().send(await shoot(), '', [toBob]);
+      await until(settled);
+      expect(attempts, 1);
+      await reconnect();
+      await until(settled);
+      expect(attempts, 2);
+      await reconnect();
+      await until(settled);
+      expect(attempts, 2, reason: '不会每次重连都重试');
+      messages.onUpload = null;
+      outbox().retry([state().single.id]);
+      await until(() => state().isEmpty);
+      ws.disconnect();
+    });
+
+    test('退出登录：失败的、正在发的、名单、照片马上都清掉', () async {
+      final uploading = Completer<void>();
+      addTearDown(uploading.complete);
+      messages.onUpload = (n) =>
+          n == 1 ? Future.error(Exception('断网')) : uploading.future;
+      outbox().send(await shoot(), '山顶', [toBob, toCarol]);
+      await until(() => state().first.failed && messages.uploads.length == 2);
+      await PhotoOutboxStore.idle;
+      expect(stored(), hasLength(2));
+      signal.endSession(uid);
+      expect(state(), isEmpty, reason: '不用等到下次登录');
+      await PhotoOutboxStore.idle;
+      await until(() => files().isEmpty);
+      expect(stored(), isNull);
+    });
+
+    test('清理账号内容时名单也删掉，别的账号的留着', () async {
+      final box = Hive.box('chat_local_state');
+      await killedHalfway();
+      await box.put('${prefixOf(1)}unsent_photos', stored());
+      await ChatLocalState(account: prefixOf(uid)).clearPinned();
+      expect(stored(), isNull);
+      expect(box.get('${prefixOf(1)}unsent_photos'), isNotNull);
+      await box.delete('${prefixOf(1)}unsent_photos');
+    });
+
+    test('等响应时换了账号：不更新别人的列表，也不接着发说明', () async {
+      final list = _Recorder(messages);
+      container = ProviderContainer(overrides: [
+        ...photoOverrides(messages),
+        conversationsProvider.overrideWith((ref) => list),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(conversationsProvider, (_, __) {});
+      final responding = Completer<void>();
+      messages.onSend = (_) => responding.future;
+      var asked = false;
+      messages.onSend = (_) {
+        asked = true;
+        return responding.future;
+      };
+      outbox().send(await shoot(), '山顶', [toBob]);
+      await until(() => asked);
+      signal.endSession(uid);
+      final other = uid + 5000;
+      await openMemoryBox(MessageIdLedger.boxName(prefixOf(other)));
+      await keys.put(
+          '${prefixOf(other)}local_keypair', await me.storedJson());
+      await signal.initialize(
+          userId: other, deviceId: AppConfig.defaultDeviceId);
+      await Hive.box(AppConfig.userBox).put('user_id', other);
+      responding.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(list.sent, 0);
+      expect([for (final m in messages.sent) m.type],
+          [AppConfig.messageTypeImage]);
+      expect(state(), isEmpty);
+    });
+
+    test('发完清掉解码缓存', () async {
+      messages.onUpload = (_) async => throw Exception('断网');
+      final photo = await shoot();
+      outbox().send(photo, '', [toBob]);
+      await until(settled);
+      final keys = <ImageProvider>[
+        FileImage(File(photo.path)),
+        ResizeImage(FileImage(File(photo.path)), width: kPendingPhotoWidth),
+      ];
+      final cache = PaintingBinding.instance.imageCache;
+      for (final image in keys) {
+        final loaded = Completer<void>();
+        image.resolve(ImageConfiguration.empty).addListener(
+            ImageStreamListener((_, __) => loaded.complete()));
+        await loaded.future;
+      }
+      expect(cache.currentSize, 2);
+      outbox().discard([state().single.id]);
+      await until(() => cache.currentSize == 0);
+    });
+
     test('发给几个会话：各自加密、各用各的附件密钥，照片在前说明在后', () async {
       final photo = await shoot();
       outbox().send(photo, ' 山顶 ', [toBob, toCarol, toHikers]);
@@ -388,18 +645,32 @@ void main() {
       await until(() => state().isEmpty);
       expect(messages.uploads, hasLength(3));
       final fileKeys = <String>{};
+      void checkPhoto(String content) {
+        final payload = jsonDecode(content) as Map;
+        expect(payload['name'], isNot(contains('scaled')));
+        fileKeys.add(payload['file_key'] as String);
+        final plain = FileCryptoService().decryptBytes(
+            messages.stored[payload['url']]!,
+            payload['file_key'] as String,
+            payload['file_iv'] as String);
+        expect(plain, stripPhotoMetadata(exifJpeg));
+      }
+
       for (final id in [bob, carol]) {
         final mine = [for (final m in messages.sent) if (m.to == id) m];
         expect([for (final m in mine) m.type],
             [AppConfig.messageTypeImage, AppConfig.messageTypeText]);
-        final payload = jsonDecode(await open(mine[0])) as Map;
-        fileKeys.add(payload['file_key'] as String);
-        expect(payload['name'], isNot(contains('scaled')));
+        checkPhoto(await open(mine[0]));
         expect(await open(mine[1]), '山顶');
       }
-      expect(fileKeys, hasLength(2));
-      expect([for (final m in messages.sent) if (m.group) m.type],
+      final toGroup = [for (final m in messages.sent) if (m.group) m];
+      expect([for (final m in toGroup) m.type],
           [AppConfig.messageTypeImage, AppConfig.messageTypeText]);
+      checkPhoto(openGroup(toGroup[0], groupKey));
+      expect(openGroup(toGroup[1], groupKey), '山顶');
+      expect(() => openGroup(toGroup[0], Uint8List(32)), throwsA(anything),
+          reason: '别的密钥解不开');
+      expect(fileKeys, hasLength(3), reason: '每个会话的附件密钥都不同');
       expect(files(), isEmpty, reason: '都发完才删照片');
     });
 
@@ -849,6 +1120,87 @@ void main() {
           [bob, bob, carol, carol]);
       expect(files(), isEmpty);
       await close(tester);
+    });
+
+    testWidgets('失败之后来了新消息：那一行显示新消息，失败还在顶部条里', (tester) async {
+      messages.onUpload = (_) async => throw Exception('断网');
+      await show(tester);
+      await shoot(tester);
+      await tap(tester, send);
+      await tap(tester, person('小林').first);
+      await tap(tester, person('阿静').first);
+      await tap(tester, send.last);
+      await settle(tester, 20);
+      final failed = find.text(t.t('photo_row_failed'));
+      expect(failed, findsOneWidget);
+      ProviderScope.containerOf(tester.element(find.byType(ConversationsTab)))
+          .read(conversationsProvider.notifier)
+          .onNewMessage(
+              fromUserId: bob,
+              lastMessage: '在吗',
+              timestamp:
+                  DateTime(2026, 3, 1, 13).millisecondsSinceEpoch ~/ 1000);
+      await settle(tester);
+      expect(failed, findsNothing);
+      expect(find.text('在吗'), findsOneWidget);
+      expect(
+          find.text(t.t('photo_failed_to').replaceAll('{names}', '小林、阿静')),
+          findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('启动时提示上次没发完的：写明是谁，点知道了就清掉', (tester) async {
+      await tester.runAsync(() async {
+        Directory('${temp.path}/${LocalContentCleaner.photoDir}').createSync();
+        File('${temp.path}/${LocalContentCleaner.photoDir}/photo_a.jpg')
+            .writeAsBytesSync(stripPhotoMetadata(exifJpeg));
+        await PhotoOutboxStore.save(
+            prefixOf(uid),
+            () => [
+                  for (final (id, group) in [(carol, false), (hikers, true)])
+                    UnsentPhoto(
+                        id: id,
+                        isGroup: group,
+                        file: 'photo_a.jpg',
+                        at: DateTime.now(),
+                        mid: Uint8List(16)..[0] = id ~/ 4)
+                ]);
+      });
+      await show(tester);
+      final notice = find.text(t
+          .t('photo_left_over')
+          .replaceAll('{count}', '2')
+          .replaceAll('{names}', '阿静、爬山群'));
+      await waitFor(tester, notice);
+      expect(notice, findsOneWidget);
+      expect(find.text(t.t('retry')), findsOneWidget);
+      expect(files(), hasLength(1), reason: '还能重试，不能当垃圾清掉');
+      await tap(tester, find.text(t.t('photo_got_it')));
+      await settle(tester);
+      expect(notice, findsNothing);
+      expect(files(), isEmpty);
+      expect(messages.sent, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('接听来电时收起系统相机；拨出时不用', (tester) async {
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('secure_chat/push'), (call) async {
+        calls.add(call.method);
+        return null;
+      });
+      await tester.pumpWidget(MaterialApp(
+          navigatorKey: navigatorKey, home: const SizedBox()));
+      for (final outgoing in [true, false]) {
+        unawaited(pushCallScreen(
+            navigatorKey.currentState!,
+            CallTarget(
+                contactId: bob, contactName: '小林', isOutgoing: outgoing)));
+        expect(calls.contains('dismissCamera'), !outgoing);
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('发给一个人：直接进聊天看到占位，中途退出照样发完', (tester) async {

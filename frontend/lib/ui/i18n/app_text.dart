@@ -990,6 +990,12 @@ class AppText {
         'Photo sent, but the caption was not sent to {names}',
     'photo_row_sending': 'Sending photo… {percent}%',
     'photo_row_failed': 'Photo not sent',
+    'photo_left_over': '{count} photos from last time were not sent: {names}',
+    'photo_expired':
+        'The photo is no longer on this device, so it cannot be sent again',
+    'photo_caption_lost':
+        'The caption was not kept. Retrying sends only the photo.',
+    'photo_got_it': 'Got it',
     'photo_discard': 'Discard',
     'image_unreadable':
         'This image can\'t be processed, so it was not sent. Try another one or convert it to JPG or PNG.',
@@ -1866,6 +1872,10 @@ class AppText {
     'photo_caption_failed_to': '写真は送信しましたが、説明を {names} に送信できませんでした',
     'photo_row_sending': '写真を送信中… {percent}%',
     'photo_row_failed': '写真を送信できませんでした',
+    'photo_left_over': '前回の写真 {count} 件が未送信です：{names}',
+    'photo_expired': '写真が端末に残っていないため再送できません',
+    'photo_caption_lost': '説明は保存されていません。再試行では写真だけを送信します',
+    'photo_got_it': '了解',
     'photo_discard': '破棄',
     'image_unreadable': 'この画像は処理できないため送信しませんでした。別の画像を選ぶか、JPG・PNG に変換してください',
   };
@@ -2750,6 +2760,10 @@ class AppText {
     'photo_caption_failed_to': '照片已发出，但说明没有发给 {names}',
     'photo_row_sending': '正在发送照片… {percent}%',
     'photo_row_failed': '照片没有发出去',
+    'photo_left_over': '上次的照片有 {count} 个没发出去：{names}',
+    'photo_expired': '照片已经不在本机，不能重试',
+    'photo_caption_lost': '说明文字没有保留，重试只发照片',
+    'photo_got_it': '知道了',
     'photo_discard': '放弃',
     'image_unreadable': '这张图片无法处理，没有发送。请换一张，或转成 JPG、PNG 再试',
   };

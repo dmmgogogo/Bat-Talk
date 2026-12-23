@@ -7,8 +7,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../config/app_config.dart';
+import '../platform/desktop_caps.dart';
 import '../utils/photo_metadata.dart';
 import 'local_content_cleaner.dart';
+import 'photo_outbox_store.dart';
 import 'unsent_messages.dart' show newClientMsgId;
 
 /// 拍好、已经去掉拍摄信息的照片。只在应用的临时目录里，用完要 [delete]。
@@ -58,16 +60,36 @@ class PhotoCapture {
   @visibleForTesting
   static void debugReset() => _swept = null;
 
-  /// 上次运行留下的照片：发送任务只在内存里，已经没有人用了。
+  /// 清掉上次运行留下的照片，还能重试的（见 [PhotoOutboxStore]）除外。
   static Future<void> _sweep() async {
     try {
       final temp = (await getTemporaryDirectory()).path;
+      final kept = {
+        for (final photo in await PhotoOutboxStore.load())
+          if (!photo.imageSent)
+            if (await PhotoOutboxStore.usablePath(photo) case final path?) path
+      };
       for (final name in [folder, LocalContentCleaner.imageDir]) {
         final dir = Directory('$temp/$name');
-        if (await dir.exists()) await dir.delete(recursive: true);
+        if (!await dir.exists()) continue;
+        await for (final entity in dir.list(followLinks: false)) {
+          if (!kept.contains(entity.path)) await entity.delete(recursive: true);
+        }
       }
     } catch (e) {
       debugPrint('清理上次的照片失败: $e');
+    }
+  }
+
+  static const _channel = MethodChannel('secure_chat/push');
+
+  /// 收起打开着的系统相机，等于用户点了取消。没有打开时什么都不做。
+  static Future<void> dismissCamera() async {
+    if (!DesktopCaps.camera) return;
+    try {
+      await _channel.invokeMethod<void>('dismissCamera');
+    } catch (e) {
+      debugPrint('收起相机失败: $e');
     }
   }
 

@@ -13,6 +13,7 @@ import 'package:bat_talk/providers/friend_provider.dart';
 import 'package:bat_talk/providers/group_preview_provider.dart';
 import 'package:bat_talk/providers/group_provider.dart';
 import 'package:bat_talk/providers/message_provider.dart';
+import 'package:bat_talk/services/file_crypto_service.dart';
 import 'package:bat_talk/services/friend_service.dart';
 import 'package:bat_talk/services/group_service.dart';
 import 'package:bat_talk/services/message_service.dart';
@@ -40,6 +41,9 @@ class FakeMessages implements MessageService {
   /// 每次上传的本机文件路径。
   final uploads = <String>[];
 
+  /// 服务器上的附件密文。
+  final stored = <String, Uint8List>{};
+
   /// 实际上传的名字和内容（加密之前）。
   final uploaded = <({String name, Uint8List bytes})>[];
 
@@ -53,16 +57,20 @@ class FakeMessages implements MessageService {
       {bool isVoice = false,
       void Function(int sent, int total)? onSendProgress}) async {
     uploads.add(file.path);
-    uploaded.add((name: file.name, bytes: File(file.path).readAsBytesSync()));
+    final plain = File(file.path).readAsBytesSync(); // 上传时照片必须还在
+    uploaded.add((name: file.name, bytes: plain));
     final n = uploads.length;
     progress = onSendProgress;
     await onUpload?.call(n);
+    final sealed = encryptBytesInIsolate(plain);
+    final url = '/uploads/messages/$n.bin';
+    stored[url] = sealed.encryptedBytes;
     return {
-      'url': '/uploads/messages/$n.bin',
+      'url': url,
       'name': file.name,
-      'size': File(file.path).lengthSync(), // 上传时照片必须还在
-      'file_key': 'key$n',
-      'file_iv': 'iv$n',
+      'size': plain.length,
+      'file_key': sealed.fileKey,
+      'file_iv': sealed.fileIv,
     };
   }
 
