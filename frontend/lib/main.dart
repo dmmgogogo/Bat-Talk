@@ -435,6 +435,7 @@ class _SecureChatAppState extends ConsumerState<SecureChatApp>
     if (state == AppLifecycleState.resumed) {
       _pushTapRouter.flushPending();
       UpdateCoordinator.instance.onResumed();
+      unawaited(AuthService().recheckNotificationPermission());
     }
   }
 
@@ -568,7 +569,8 @@ class _AuthCheckState extends State<AuthCheck> {
     if (isLoggedIn) {
       // 初始化加密服务（轻量，仅设置 userId/deviceId）。
       // 被来电拉起时已经初始化过，正在用，不能清它的缓存
-      if (!CallWake().started) {
+      if (SignalProtocolService().currentUserId !=
+          AuthService().getCurrentUserId()) {
         await SignalProtocolService().initialize(
             userId: userId, deviceId: AppConfig.defaultDeviceId);
       }

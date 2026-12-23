@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:logger/logger.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../platform/desktop_caps.dart';
 import '../utils/debug_log_buffer.dart';
@@ -54,11 +55,11 @@ class PushTokenService {
 
   static final RegExp _voipTokenPattern = RegExp(r'^[0-9a-fA-F]{1,200}$');
 
-  /// 当前的 PushKit token，没有时为空串。格式不对也当作没有：服务器会拒绝整个请求，
+  /// 当前的 PushKit token。没有时为空串；没问到时为 null，不能当成没有去清空。格式不对也当作没有：服务器会拒绝整个请求，
   /// 连带普通推送的 token 都报不上去。
-  Future<String> voipToken() async {
+  Future<String?> voipToken() async {
     final token = await SystemCallAlert().voipToken();
-    if (token.isEmpty || _voipTokenPattern.hasMatch(token)) return token;
+    if (token == null || token.isEmpty || _voipTokenPattern.hasMatch(token)) return token;
     _logger.w('[PushToken] PushKit token 格式不对，忽略');
     return '';
   }
@@ -69,6 +70,22 @@ class PushTokenService {
   /// 不需要通知权限。
   bool get callAlertsBlocked =>
       _permissionDenied && defaultTargetPlatform == TargetPlatform.android;
+
+  /// 重新查安卓的通知权限，不弹窗。返回能不能提醒来电变了没有。
+  Future<bool> refreshPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    final before = _permissionDenied;
+    try {
+      final status = await Permission.notification.status
+          .timeout(const Duration(seconds: 2));
+      _permissionDenied = !status.isGranted;
+    } on MissingPluginException {
+      return false;
+    } catch (e) {
+      _logger.w('[PushToken] 查不到通知权限: $e');
+    }
+    return _permissionDenied != before;
+  }
 
   Future<PushRegistration?> getRegistration() async {
     if (kIsWeb || !DesktopCaps.remotePush) {

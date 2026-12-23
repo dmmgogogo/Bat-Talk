@@ -71,13 +71,16 @@ abstract class SystemCallAlert {
   /// 用户在系统界面上的操作已经处理完，[takePending] 不必再返回。
   Future<void> ackPending(String callId);
 
-  /// iOS 的 PushKit token，没有返回空串。
-  Future<String> voipToken();
+  /// iOS 的 PushKit token。没有返回空串，没问到（超时、出错）返回 null。
+  Future<String?> voipToken();
 }
 
 class SystemCallCapabilities {
   final bool system;
   final String? reason;
+
+  /// [reason] 的一种：没问到（超时、出错）。
+  static const String unavailable = 'unavailable';
   const SystemCallCapabilities({required this.system, this.reason});
 }
 
@@ -182,7 +185,7 @@ class NoSystemCallAlert implements SystemCallAlert {
   @override
   Future<PendingSystemCalls> takePending() async => const PendingSystemCalls();
   @override
-  Future<String> voipToken() async => '';
+  Future<String?> voipToken() async => '';
 }
 
 /// 走方法通道。原生没有实现或出错时按「没有系统来电界面」处理，不抛异常。
@@ -213,7 +216,8 @@ class ChannelSystemCallAlert implements SystemCallAlert {
   Future<SystemCallCapabilities> capabilities() async {
     final data = await _invoke('capabilities');
     if (data is! Map) {
-      return const SystemCallCapabilities(system: false, reason: 'unavailable');
+      return const SystemCallCapabilities(
+          system: false, reason: SystemCallCapabilities.unavailable);
     }
     return SystemCallCapabilities(
         system: data['system'] == true, reason: data['reason']?.toString());
@@ -286,30 +290,25 @@ class ChannelSystemCallAlert implements SystemCallAlert {
   }
 
   @override
-  Future<String> voipToken() async {
+  Future<String?> voipToken() async {
     final token = await _invoke('voipToken');
-    return token is String ? token.trim() : '';
+    return token is String ? token.trim() : null;
   }
 
-  static const Object _failed = Object();
+  /// 出错、超时、没有实现都算没有接受。
+  Future<bool> _accepted(String method, Object arguments) async =>
+      await _invoke(method, arguments) == true;
 
-  /// 出错、超时、没有实现都算没有接受。旧的原生没有返回值，算接受。
-  Future<bool> _accepted(String method, Object arguments) async {
-    final result = await _invoke(method, arguments, _failed);
-    return result != false && result != _failed;
-  }
-
-  Future<Object?> _invoke(String method,
-      [Object? arguments, Object? onError]) async {
+  Future<Object?> _invoke(String method, [Object? arguments]) async {
     try {
       return await _channel
           .invokeMethod<Object?>(method, arguments)
           .timeout(_timeout);
     } on MissingPluginException {
-      return onError;
+      return null;
     } catch (e) {
       _logger.w('[CallAlert] $method 失败: $e');
-      return onError;
+      return null;
     }
   }
 

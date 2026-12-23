@@ -363,12 +363,35 @@ class AuthService {
   /// 没登录、身份钥没就绪、只读、要先设密码时都是空值。
   Future<_CallAbility> _callAbility() async {
     final ready = await CallWake().syncReady();
-    final voip = DeviceIdentity.deviceType != 'ios'
-        ? null
-        : ready
-            ? await _pushTokenService.voipToken()
-            : '';
-    return (voipToken: voip, callPush: ready ? 1 : 0);
+    if (DeviceIdentity.deviceType != 'ios' || !ready) {
+      return (
+        voipToken: DeviceIdentity.deviceType == 'ios' ? '' : null,
+        callPush: ready ? 1 : 0
+      );
+    }
+    final token = await _pushTokenService.voipToken();
+    token == null ? _askVoipTokenLater() : _voipTokenRetry = 0;
+    // 没问到的不动服务器上的，不能当成没有去清空
+    return (voipToken: token ?? _reportedCall?.voipToken, callPush: 1);
+  }
+
+  Timer? _voipTokenTimer;
+  int _voipTokenRetry = 0;
+
+  void _askVoipTokenLater() {
+    if (_voipTokenTimer != null || _voipTokenRetry >= _pushReportMaxRetry) {
+      return;
+    }
+    final attempt = ++_voipTokenRetry;
+    _voipTokenTimer = Timer(Duration(seconds: 10 * attempt), () {
+      _voipTokenTimer = null;
+      _syncCallAlert();
+    });
+  }
+
+  /// 回到前台时调用：用户可能刚在系统设置里开关过通知。不弹窗。
+  Future<void> recheckNotificationPermission() async {
+    if (await _pushTokenService.refreshPermission()) await _syncCallAlert();
   }
 
   /// 只为来电推送的能力，要不要专门报一次。

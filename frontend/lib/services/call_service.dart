@@ -215,6 +215,21 @@ class CallStateEvent {
           }.contains(endReason));
 }
 
+/// 通话结束的原因，换成系统通话界面用的。
+SystemCallEndReason systemEndReason(CallEndReason? reason,
+    {CallNotice? notice, CallFailure? failure}) {
+  if (notice == CallNotice.answeredElsewhere) {
+    return SystemCallEndReason.answeredElsewhere;
+  }
+  if (failure != null || notice != null) return SystemCallEndReason.failed;
+  return switch (reason) {
+    CallEndReason.timeout => SystemCallEndReason.unanswered,
+    CallEndReason.rejected => SystemCallEndReason.declined,
+    CallEndReason.error => SystemCallEndReason.failed,
+    _ => SystemCallEndReason.remoteEnded,
+  };
+}
+
 /// WebRTC 通话服务。视频部分在 [CallMediaController]，这里只接线。
 class CallService {
   final Logger _logger = createLogger();
@@ -265,6 +280,10 @@ class CallService {
 
   /// 这通电话经过 iOS 的系统通话界面：音频会话由系统激活和停用，自己不能碰。
   bool _systemAudio = false;
+
+  /// 系统通话界面上有的那一通，结束时要由这里收掉。协调器可能先被停掉，不能靠它：
+  /// 留在系统里的通话会让之后的来电都被当成占线。
+  String? _systemCallId;
   bool _systemAudioActive = false;
   Timer? _systemAudioTimer;
   static const Duration _systemAudioTimeout = Duration(seconds: 5);
@@ -1357,6 +1376,14 @@ class CallService {
     _logger.i('已拒接通话');
   }
 
+  /// 在系统界面上点了接听、还没接通就被系统或用户结束：只代表这台接不了，
+  /// 不是拒接，其他设备继续响。
+  void failIncoming(String callId) {
+    if (_state != CallState.incoming || _callId != callId) return;
+    _sendReject(_remoteUserId!, callId, CallRejectReason.deviceError);
+    _endCall(CallEndReason.error);
+  }
+
   // ============= 通话控制 =============
 
   /// 挂断通话
@@ -1469,7 +1496,9 @@ class CallService {
 
   /// [callId] 这一通是在 iOS 的系统界面上接听的，要在接听之前调用。
   void useSystemAudio(String callId) {
-    if (_state == CallState.incoming && _callId == callId) _systemAudio = true;
+    if (_state != CallState.incoming || _callId != callId) return;
+    _systemAudio = true;
+    _systemCallId = callId;
   }
 
   /// 拨出的通话也要经过 iOS 的系统界面。必须在拿麦克风之前：之后音频由系统激活。
@@ -1479,19 +1508,15 @@ class CallService {
         defaultTargetPlatform != TargetPlatform.iOS) {
       return;
     }
-    final system = (await _alert.capabilities()).system;
-    if (_call != call) return;
+    // 等答复时就可能挂断，先记下
+    _systemCallId = call.callId;
     final accepted =
         await _alert.startOutgoing(call.callId, call.remoteUserId);
-    if (_call != call) {
-      if (accepted) {
-        unawaited(_alert.end(call.callId, SystemCallEndReason.remoteEnded));
-      }
-      return;
-    }
-    _systemAudio = system && accepted && isSystemCallId(call.callId);
+    if (_call != call) return;
+    _systemAudio = accepted && isSystemCallId(call.callId);
     // 可能只是没等到答复：收掉系统里的这一通，否则音频会一直等系统激活
-    if (system && !_systemAudio) {
+    if (!_systemAudio) {
+      _systemCallId = null;
       unawaited(_alert.end(call.callId, SystemCallEndReason.failed));
     }
   }
@@ -1504,6 +1529,7 @@ class CallService {
       if (_call != call || _systemAudioActive) return;
       _logger.w('[Call] 系统没有激活音频，改由应用自己管理');
       _systemAudio = false;
+      _systemCallId = null;
       // 不属于任何系统通话的编号：原生收到后把音频交还给 WebRTC
       await _alert.connected('');
       if (_call != call) return;
@@ -2360,6 +2386,12 @@ class CallService {
 
     final call = _call;
     if (call != null) _markRungHandled(call);
+    final systemCallId = _systemCallId;
+    _systemCallId = null;
+    if (systemCallId != null) {
+      unawaited(_alert.end(systemCallId,
+          systemEndReason(reason, notice: notice, failure: failure)));
+    }
     _systemAudio = false;
     _systemAudioActive = false;
     _systemAudioTimer?.cancel();

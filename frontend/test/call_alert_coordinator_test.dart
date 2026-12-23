@@ -83,6 +83,12 @@ class FakeCalls implements CallService {
     finish(reason: CallEndReason.rejected);
   }
 
+  @override
+  void failIncoming(String callId) {
+    log.add('fail $callId');
+    finish(reason: CallEndReason.error);
+  }
+
   final List<String> systemAudio = [];
   @override
   void useSystemAudio(String callId) => systemAudio.add(callId);
@@ -267,8 +273,22 @@ void main() {
           expect(calls.log, hasLength(1));
           calls.enter(CallState.incoming, call: otherId);
           pass(async);
-          expect(calls.log.last, 'reject $otherId');
-          expect(answered, isEmpty, reason: '后点的挂断算数');
+          expect(calls.log.last, 'fail $otherId',
+              reason: '点过接听的不算用户拒接，别的设备继续响');
+          expect(answered, isEmpty);
+        }));
+
+    test('接听进行中系统结束了它（接听超时）：按本机失败，不发手动拒接', () => run((async) {
+          c.handle(push());
+          calls.enter(CallState.incoming);
+          c.handle(const SystemCallAnswer(id, 7));
+          pass(async);
+          expect(answered, ['$id 7']);
+          c.handle(const SystemCallDecline(id));
+          c.handle(const SystemCallDecline(id));
+          pass(async);
+          expect(calls.log, ['fail $id']);
+          expect(alert.log.last, 'end $id failed');
         }));
 
     test('通话中在系统界面上挂断', () => run((async) {
@@ -457,7 +477,7 @@ void main() {
         }));
 
     group('由谁呈现', () {
-      test('iOS：CallKit 启用时一律系统，前台也一样；拨出的结束时也通知系统', () => run((async) {
+      test('iOS：CallKit 启用时一律系统，前台也一样；拨出的由 CallService 收掉', () => run((async) {
             calls.enter(CallState.incoming);
             pass(async);
             expect(c.presentationFor(id), CallPresentation.system);
@@ -466,7 +486,7 @@ void main() {
             calls.enter(CallState.outgoing, call: otherId);
             calls.finish();
             pass(async);
-            expect(alert.log.last, 'end $otherId remote_ended');
+            expect(alert.log.where((l) => l.contains(otherId)), isEmpty);
           }, lifecycle: AppLifecycleState.resumed));
 
       test('iOS：CallKit 禁用时应用内', () => run((async) {
@@ -531,8 +551,42 @@ void main() {
               platform: TargetPlatform.android,
               lifecycle: AppLifecycleState.resumed));
 
-      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-        test('${platform.name}：系统没响起来就改由应用内响；下次切到后台再试', () => run((async) {
+      test('iOS：系统没响起来（勿扰等），在后台保持安静，到了前台才由应用内响', () => run((async) {
+            alert.shows = false;
+            final changes = <CallPresentation>[];
+            c.presentationChanges.listen((e) => changes.add(e.presentation));
+            calls.enter(CallState.incoming);
+            pass(async);
+            expect(c.presentationFor(id), CallPresentation.system);
+            expect(changes, isNot(contains(CallPresentation.inApp)));
+            c.didChangeLifecycle(AppLifecycleState.resumed);
+            pass(async);
+            expect(c.presentationFor(id), CallPresentation.inApp);
+            expect(changes.last, CallPresentation.inApp);
+            c.didChangeLifecycle(AppLifecycleState.paused);
+            pass(async);
+            expect(changes.last, CallPresentation.system);
+          }));
+
+      test('iOS：系统没响起来、应用在前台：立刻由应用内响', () => run((async) {
+            alert.shows = false;
+            calls.enter(CallState.incoming);
+            pass(async);
+            expect(c.presentationFor(id), CallPresentation.inApp);
+          }, lifecycle: AppLifecycleState.resumed));
+
+      test('全部作废时，已经接通的那一通不收系统界面，否则会没有声音', () => run((async) {
+            c.handle(push());
+            c.handle(const SystemCallAnswer(id, 7));
+            calls.enter(CallState.incoming);
+            pass(async);
+            calls.enter(CallState.connected);
+            pass(async);
+            c.failAll();
+            expect(alert.log.where((l) => l.startsWith('end')), isEmpty);
+          }));
+
+      test('安卓：系统没响起来就改由应用内响；下次切到后台再试', () => run((async) {
               alert.shows = false;
               final changes = <CallPresentation>[];
               c.presentationChanges.listen((e) => changes.add(e.presentation));
@@ -540,15 +594,13 @@ void main() {
               pass(async);
               expect(c.presentationFor(id), CallPresentation.inApp);
               expect(changes, [CallPresentation.inApp]);
-              if (platform == TargetPlatform.iOS) return;
               alert.shows = true;
               c.didChangeLifecycle(AppLifecycleState.resumed);
               c.didChangeLifecycle(AppLifecycleState.paused);
               pass(async);
               expect(c.presentationFor(id), CallPresentation.system);
               expect(changes.last, CallPresentation.system);
-            }, platform: platform));
-      }
+            }, platform: TargetPlatform.android));
 
       test('电脑：不变；通话号不是 32 位十六进制的也走应用内', () => run((async) {
             expect(c.presentationFor('123-456'), CallPresentation.inApp);

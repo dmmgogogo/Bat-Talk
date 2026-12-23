@@ -33,6 +33,7 @@ class FakeAlert extends NoSystemCallAlert {
   final List<String> log = [];
   PendingSystemCalls pending = const PendingSystemCalls();
   Completer<void>? holdCapabilities;
+  SystemCallCapabilities capability = const SystemCallCapabilities(system: true);
   final List<String> acked = [];
   final List<int?> readyUsers = [];
   @override
@@ -43,7 +44,7 @@ class FakeAlert extends NoSystemCallAlert {
   @override
   Future<SystemCallCapabilities> capabilities() async {
     await holdCapabilities?.future;
-    return const SystemCallCapabilities(system: true);
+    return capability;
   }
 
   @override
@@ -164,7 +165,9 @@ void main() {
         callService: calls,
         wsService: ws,
         startCalls: () {
-          expect(ws.alive, 0, reason: '先订阅再连接，补投的来电才不会漏');
+          if (started == 0) {
+            expect(ws.alive, 0, reason: '先订阅再连接，补投的来电才不会漏');
+          }
           started++;
         },
       )
@@ -285,6 +288,45 @@ void main() {
       alert.holdCapabilities!.complete();
       expect(await result, isFalse);
       expectBlocked();
+    });
+
+    test('没问到系统界面的能力（超时一次）：iOS 仍按有来处理，不会两边一起响', () async {
+      alert.capability = const SystemCallCapabilities(
+          system: false, reason: SystemCallCapabilities.unavailable);
+      await wake.ensureStarted();
+      expect(wake.presentationFor(id), CallPresentation.system);
+      wake.debugReset();
+      alert.capability =
+          const SystemCallCapabilities(system: false, reason: 'region');
+      wake.attach();
+      await wake.ensureStarted();
+      expect(wake.presentationFor(id), CallPresentation.inApp);
+    });
+
+    test('被闸门停掉后恢复就绪：重建协调器，系统来电照样能接', () async {
+      await wake.ensureStarted();
+      final key = '${prefixOf(42)}identity_mismatch';
+      await keys.put(key, true);
+      expect(await wake.syncReady(), isFalse);
+      expect(wake.coordinator, isNull);
+      await keys.delete(key);
+      expect(await wake.syncReady(), isTrue);
+      expect(wake.coordinator, isNotNull);
+      alert.controller.add(incoming());
+      alert.controller.add(const SystemCallAnswer(id, 7));
+      await pumpEventQueue();
+      calls.ring();
+      await pumpEventQueue();
+      expect(calls.log, ['answer $id']);
+    });
+
+    test('从没启动过、或已经登出的，syncReady 不负责启动', () async {
+      expect(await wake.syncReady(), isTrue);
+      expect(wake.started, isFalse);
+      await wake.ensureStarted();
+      wake.sessionEnded();
+      expect(await wake.syncReady(), isTrue);
+      expect(wake.started, isFalse);
     });
 
     test('联网核对没通过：停掉，来电以失败结束，断开长连接', () async {
