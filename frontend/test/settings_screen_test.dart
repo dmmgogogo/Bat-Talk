@@ -12,6 +12,7 @@ import 'package:bat_talk/ui/desktop/desktop_shell.dart';
 import 'package:bat_talk/ui/i18n/app_language_provider.dart';
 import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
+import 'package:bat_talk/ui/screens/debug/debug_log_screen.dart';
 import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
 import 'package:bat_talk/ui/screens/help/help_feedback_screen.dart';
 import 'package:bat_talk/ui/screens/profile/appearance_screen.dart';
@@ -193,6 +194,14 @@ void main() {
       await settle(tester);
       await tester.drag(find.byType(ListView), const Offset(0, -2000));
       await settle(tester);
+      // 仓库里的配置就是正式环境：连点版本号不能打开调试日志
+      expect(AppConfig.isProduction, isTrue);
+      for (var i = 0; i < 12; i++) {
+        await tester.tap(find.textContaining(AppConfig.appVersion),
+            warnIfMissed: false);
+      }
+      await settle(tester);
+      expect(find.byType(DebugLogScreen), findsNothing);
       final navTop = tester
           .getRect(find.descendant(
               of: find.byType(SonarBottomNav),

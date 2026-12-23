@@ -233,6 +233,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         ? 0
         : resolveSupportLevel(profile);
 
+    final version = Text(
+      '${AppConfig.appName} v${AppConfig.appVersion}',
+      style: TextStyle(
+          fontSize: 12, color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
+    );
+
     final sidebar = DesktopNav.isWide(context);
     return SettingsGap(
       gap: Tg.cardGap,
@@ -322,19 +328,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           ),
         ),
         const SizedBox(height: 6),
-        // 版本号（点击 10 次打开调试日志）
+        // 版本号，测试环境的包点击 10 次打开调试日志，正式包没有这个入口
         Center(
-          child: DebugTapToReveal(
-            requiredTaps: 10,
-            showCountdownHint: false,
-            onUnlocked: () => _open('debug', const DebugLogScreen()),
-            child: Text(
-              '${AppConfig.appName} v${AppConfig.appVersion}',
-              style: TextStyle(
-                  fontSize: 12,
-                  color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
-            ),
-          ),
+          child: AppConfig.isProduction
+              ? version
+              : DebugTapToReveal(
+                  requiredTaps: 10,
+                  showCountdownHint: false,
+                  onUnlocked: () => _open('debug', const DebugLogScreen()),
+                  child: version,
+                ),
         ),
         // 首页的底栏浮在列表上面，列表已按它的高度留白，这里再离开一段
         const SizedBox(height: 16),
