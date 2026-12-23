@@ -275,10 +275,9 @@ class CallAlertCoordinator {
   }
 
   void _wishAnswer(_Entry entry) {
-    if (entry.wish == _Wish.answer) {
-      if (entry.ready) unawaited(_alert.ackPending(entry.callId));
-      return;
-    }
+    // 记下就回执，不等接通：iOS 10 秒内没收到会当作应用没起来，以失败结束
+    unawaited(_alert.ackPending(entry.callId));
+    if (entry.wish == _Wish.answer) return;
     entry.wish = _Wish.answer;
     entry.cancelTimers();
     if (entry.ready) {
@@ -295,7 +294,6 @@ class CallAlertCoordinator {
 
   void _answer(_Entry entry) {
     entry.cancelTimers();
-    unawaited(_alert.ackPending(entry.callId));
     // 从系统界面接听的，音频由系统激活
     if (systemCalls && defaultTargetPlatform == TargetPlatform.iOS) {
       _calls.useSystemAudio(entry.callId);

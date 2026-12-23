@@ -312,11 +312,11 @@ void main() {
           }
 
           pending();
+          expect(alert.acked, [id], reason: '记下就回执，不等 offer');
           pending();
-          expect(alert.acked, isEmpty, reason: '还没接');
           calls.enter(CallState.incoming);
           pass(async);
-          expect(alert.acked, [id]);
+          expect(alert.acked.toSet(), {id});
           expect(calls.systemAudio, [id]);
           pending();
           calls.finish();
