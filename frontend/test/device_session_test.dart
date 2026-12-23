@@ -132,7 +132,7 @@ void main() {
   Iterable<_Request> to(String path) => requests.where((r) => r.path == path);
 
   Future<void> until(bool Function() done, String what) async {
-    for (var i = 0; i < 200 && !done(); i++) {
+    for (var i = 0; i < 1000 && !done(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(done(), isTrue, reason: '没有等到：$what');
@@ -502,6 +502,7 @@ void main() {
           expect(AuthSession.token, reissued);
           expect(AuthSession.deviceId, savedId);
           await ws.connect();
+          await until(() => sockets.isNotEmpty, '连接');
           expect(sockets.last.queryParameters['token'], reissued);
           expect(to('/auth/device-session').where((r) => r.auth != 'Bearer $oldToken').length,
               expired ? 1 : 0, reason: '过期的先续期再换证');

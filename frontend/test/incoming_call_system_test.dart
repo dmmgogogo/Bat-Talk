@@ -187,6 +187,13 @@ void main() {
   Future<void> wait(WidgetTester tester) => tester
       .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
 
+  /// 最多等 3 秒，等不到也返回，由后面的断言报错。
+  Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 150 && !done(); i++) {
+      await wait(tester);
+    }
+  }
+
   Future<void> frames(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
       await tester.pump(const Duration(milliseconds: 300));
@@ -267,7 +274,9 @@ void main() {
   Future<void> offer(WidgetTester tester, String callId) async {
     final content = await tester.runAsync(() => caller.offer(callId));
     await deliver(tester, 'call_offer', {'call_id': callId}, content);
-    await wait(tester); // 等解密
+    // 等解密，机器忙时要久一点
+    await waitFor(tester, () => CallService().callId == callId);
+    await wait(tester);
   }
 
   Future<void> fromNative(WidgetTester tester, String method, Object? args) =>
@@ -301,7 +310,7 @@ void main() {
       });
       await deliver(tester, 'call_offer', {'call_id': callId},
           jsonEncode({'sdp': 'x', 'type': 'offer'}));
-      await wait(tester);
+      await waitFor(tester, () => native.toString().contains('failed'));
       expect(native.toString(), contains('failed'));
       expect(CallService().state, CallState.idle);
     }

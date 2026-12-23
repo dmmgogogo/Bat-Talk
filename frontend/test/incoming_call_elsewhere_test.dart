@@ -170,6 +170,11 @@ void main() {
     final callId = callIdOf(name);
     final content = await tester.runAsync(() => caller.offer(callId));
     await deliver(tester, 'call_offer', {'call_id': callId}, content);
+    // 等解密，机器忙时要久一点
+    for (var i = 0; i < 150 && CallService().callId != callId; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
   }
 
   Future<void> ring(WidgetTester tester, String callId) async {
