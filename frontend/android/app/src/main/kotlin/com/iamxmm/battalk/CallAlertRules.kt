@@ -47,9 +47,19 @@ internal object CallAlertRules {
         fun answerable(now: Long) = state == State.RINGING && alive(now)
     }
 
+    /**
+     * 推送是不是发给当前登录的 [userId]：换账号后，上一个账号的来电可能还会送到这台手机。
+     * 没有 to 的是旧服务器；[userId] 为空是升级后还没打开过应用，都没法比，按原来的规则响。
+     */
+    fun isForUser(data: Map<String, String>, userId: Long?): Boolean {
+        if ("to" !in data) return true
+        val to = validUserId(data["to"]) ?: return false
+        return userId == null || to == userId
+    }
+
     /** 界面在前台或正在通话时只告诉 Dart，由它在应用内响铃或回忙线 */
-    fun onPush(ready: Boolean, foreground: Boolean, inCall: Boolean): PushAction = when {
-        !ready -> PushAction.IGNORE
+    fun onPush(ready: Boolean, forUser: Boolean, foreground: Boolean, inCall: Boolean): PushAction = when {
+        !ready || !forUser -> PushAction.IGNORE
         foreground || inCall -> PushAction.NOTIFY_DART
         else -> PushAction.RING
     }
@@ -119,6 +129,24 @@ internal object CallAlertRules {
         current.state == State.RINGING -> current.copy(state = State.CLOSED)
         else -> current
     }
+
+    /**
+     * 来电能不能显示名字，跟随账号的通知预览设置。[userId] 是它属于谁，为空表示设置比登录先到，还没对上。
+     */
+    data class NamePreview(val show: Boolean = true, val userId: Long? = null)
+
+    /**
+     * 当前用户号变化后的设置。换了账号回到默认；暂时不能接来电（[userId] 为空）时不动，
+     * 否则恢复后 Dart 不会重发，关了预览的用户名字又会露出来。
+     */
+    fun previewFor(current: NamePreview, userId: Long?): NamePreview = when {
+        userId == null || current.userId == userId -> current
+        current.userId == null -> current.copy(userId = userId)
+        else -> NamePreview(userId = userId)
+    }
+
+    fun displayName(name: String?, preview: NamePreview): String =
+        name.takeIf { preview.show } ?: UNKNOWN_CALLER
 
     /** 去掉控制字符和改变文字方向的字符，避免名字在通知里伪装成别的内容 */
     fun cleanName(name: String?): String? = name

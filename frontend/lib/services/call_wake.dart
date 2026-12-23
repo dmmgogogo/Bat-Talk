@@ -184,7 +184,7 @@ class CallWake {
           }
           _start(userId, system);
         }
-        _publishReady();
+        _publishReady(userId);
         // 不等连上：断网时会等很久，后面的接听、挂断还要处理
         unawaited(_ws.ensureAlive().catchError((Object e) {
           _logger.w('WebSocket 连接失败: $e');
@@ -209,16 +209,17 @@ class CallWake {
             !Hive.isBoxOpen(AppConfig.sessionsBox)) {
           return false;
         }
-        if (await _allowedUser() == null) {
+        final userId = await _allowedUser();
+        if (userId == null) {
           await _close();
           return false;
         }
-        return _publishReady();
+        return _publishReady(userId);
       });
 
-  bool _publishReady() {
+  bool _publishReady(int userId) {
     final ready = !PushTokenService().callAlertsBlocked;
-    unawaited(_alert.setReady(ready));
+    unawaited(_alert.setReady(ready, userId: ready ? userId : null));
     return ready;
   }
 

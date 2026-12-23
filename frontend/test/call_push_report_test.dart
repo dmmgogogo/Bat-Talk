@@ -92,6 +92,8 @@ void main() {
   Future<void> settle() =>
       Future<void>.delayed(const Duration(milliseconds: 200));
 
+  Object? readyUser;
+
   setUpAll(() async {
     Hive.init((await Directory.systemTemp.createTemp('call_push')).path);
     user = await Hive.openBox(AppConfig.userBox);
@@ -115,7 +117,12 @@ void main() {
     messenger.setMockMethodCallHandler(alertChannel, (call) async {
       if (call.method == 'voipToken') return voipToken;
       if (call.method == 'capabilities') return {'system': true};
-      if (call.method == 'setReady' || call.method == 'setFriendNames') {
+      if (call.method == 'setReady') {
+        final args = call.arguments as Map;
+        native.add('setReady ${args['ready']}');
+        readyUser = args['userId'];
+      }
+      if (call.method == 'setFriendNames') {
         native.add('${call.method} ${call.arguments}');
       }
       return null;
@@ -245,6 +252,7 @@ void main() {
     await enter();
     expect(lastCall(), (null, 0));
     expect(native.last, 'setReady false');
+    expect(readyUser, isNull);
     granted = true;
     await enter();
     expect(lastCall(), (null, 1));
@@ -369,8 +377,10 @@ void main() {
     expect(registered(), isEmpty);
     expect(native, isNot(contains('setReady true')));
 
+    expect(readyUser, isNull);
     await login(userId: 43);
     await enter();
+    expect(readyUser, '43', reason: '原生靠它不理发给上一个账号的来电');
     expect(registered(), hasLength(1));
     expect(lastCall(), ('ee55', 1));
   });

@@ -92,7 +92,8 @@ internal object CallAlertManager {
                     Log.w(TAG, "来电推送不合规，忽略")
                 } else {
                     val ready = prefs(context).getBoolean("ready", false)
-                    val action = CallAlertRules.onPush(ready, appInForeground, inCall)
+                    val forUser = CallAlertRules.isForUser(data, currentUser(context))
+                    val action = CallAlertRules.onPush(ready, forUser, appInForeground, inCall)
                     log("来电推送 $action", call.callId)
                     val tellDart = when (action) {
                         PushAction.IGNORE -> false
@@ -124,10 +125,37 @@ internal object CallAlertManager {
 
     // ---- 来自 Dart ----
 
-    fun setReady(context: Context, ready: Boolean) {
-        prefs(context).edit().putBoolean("ready", ready).commit()
-        if (!ready) clear(context)
+    /** [userId] 是当前登录的用户号，Dart 没有给时为空 */
+    fun setReady(context: Context, ready: Boolean, userId: Long?) {
+        val previous = currentUser(context)
+        val editor = prefs(context).edit().putBoolean("ready", ready)
+        if (userId == null) editor.remove("user_id") else editor.putLong("user_id", userId)
+        editor.commit()
+        saveNamePreview(context, CallAlertRules.previewFor(namePreview(context), userId))
+        val switched = previous != null && userId != null && previous != userId
+        if (!ready || switched) clear(context)
     }
+
+    /** 为假时来电通知、锁屏界面、未接来电都不显示名字 */
+    fun setNamePreview(context: Context, show: Boolean) =
+        saveNamePreview(context, CallAlertRules.NamePreview(show, currentUser(context)))
+
+    private fun namePreview(context: Context) = prefs(context).let {
+        CallAlertRules.NamePreview(
+            it.getBoolean("name_preview", true),
+            it.getLong("name_preview_user", 0).takeIf { id -> id > 0 }
+        )
+    }
+
+    private fun saveNamePreview(context: Context, preview: CallAlertRules.NamePreview) {
+        prefs(context).edit()
+            .putBoolean("name_preview", preview.show)
+            .putLong("name_preview_user", preview.userId ?: 0)
+            .commit()
+    }
+
+    private fun currentUser(context: Context): Long? =
+        prefs(context).getLong("user_id", 0).takeIf { it > 0 }
 
     @Synchronized
     private fun clear(context: Context) {
@@ -184,7 +212,9 @@ internal object CallAlertManager {
     // ---- 来自通知和全屏界面 ----
 
     fun callerName(context: Context, userId: Long): String =
-        names(context).getString(userId.toString(), null) ?: CallAlertRules.UNKNOWN_CALLER
+        CallAlertRules.displayName(
+            names(context).getString(userId.toString(), null), namePreview(context)
+        )
 
     @Synchronized
     fun answerableCall(context: Context, callId: String?): Call? =

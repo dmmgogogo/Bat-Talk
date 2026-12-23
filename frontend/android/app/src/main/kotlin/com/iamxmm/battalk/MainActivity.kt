@@ -196,7 +196,10 @@ class MainActivity : FlutterActivity() {
         when (call.method) {
             "capabilities" -> result.success(mapOf("system" to true, "reason" to null))
             "setReady" -> {
-                CallAlertManager.setReady(applicationContext, call.arguments == true)
+                // 旧的 Dart 只传一个布尔
+                val ready = (args?.get("ready") ?: call.arguments) == true
+                val userId = CallAlertRules.validUserId(args?.get("userId")?.toString())
+                CallAlertManager.setReady(applicationContext, ready, userId)
                 result.success(null)
             }
             "setFriendNames" -> {
@@ -205,6 +208,12 @@ class MainActivity : FlutterActivity() {
                     if (userId != null && name is String) userId to name else null
                 }
                 CallAlertManager.setFriendNames(applicationContext, friends.toMap())
+                result.success(null)
+            }
+            "setNamePreview" -> {
+                (call.arguments as? Boolean)?.let {
+                    CallAlertManager.setNamePreview(applicationContext, it)
+                }
                 result.success(null)
             }
             "show" -> {

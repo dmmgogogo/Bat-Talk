@@ -244,7 +244,7 @@ FCM 结束
 | 方向 | 方法 | 说明 |
 |---|---|---|
 | Dart → 原生 | `capabilities()` | 返回 `{system: bool, reason}`。iOS：CallKit 是否启用。安卓：恒为真 |
-| | `setReady(bool)` | 4.2 的四个条件是否都满足。原生存下来，为假时安卓忽略来电推送，iOS 上报后立刻结束 |
+| | `setReady({ready: bool, userId: string?})` | `ready`：4.2 的四个条件是否都满足。`userId`：当前登录的用户号，不能接时为空。原生都存下来，`ready` 为假，或来电推送的 `to` 与 `userId` 不同时，安卓忽略来电推送，iOS 上报后立刻结束。推送没有 `to`、或原生还不知道 `userId` 时不比。原生兼容旧的单个布尔 |
 | | `setFriendNames({用户号: 名字})` | 好友名镜像，原生存在自己的偏好存储里。好友列表变化时全量覆盖，退出登录时清空 |
 | | `show(callId, fromUserId, expMs)` | 让系统界面为这通来电响铃，按 `callId` 幂等。返回布尔：系统来电是否真的显示出来（勿扰、停用、参数不合规、另一通正在接听或通话中、用户刚挂断过这一通都是假）。应用在后台但进程活着、来电经长连接到达时用。iOS 上正在响的若是另一通只有推送说过、没验证的来电，让位给这一通 |
 | | `end(callId, reason)` | 结束系统来电界面。`reason`：`answered_elsewhere`、`remote_ended`、`failed`、`unanswered`、`declined` |

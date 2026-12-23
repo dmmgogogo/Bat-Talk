@@ -34,6 +34,7 @@ class FakeAlert extends NoSystemCallAlert {
   PendingSystemCalls pending = const PendingSystemCalls();
   Completer<void>? holdCapabilities;
   final List<String> acked = [];
+  final List<int?> readyUsers = [];
   @override
   Future<void> ackPending(String callId) async => acked.add(callId);
 
@@ -46,7 +47,10 @@ class FakeAlert extends NoSystemCallAlert {
   }
 
   @override
-  Future<void> setReady(bool ready) async => log.add('ready $ready');
+  Future<void> setReady(bool ready, {int? userId}) async {
+    log.add('ready $ready');
+    readyUsers.add(userId);
+  }
   @override
   Future<bool> show(String callId, int fromUserId, int expMs) async {
     log.add('show $callId');
@@ -221,6 +225,7 @@ void main() {
       expect(started, 1);
       expect(ws.alive, greaterThanOrEqualTo(4));
       expect(alert.log.toSet(), {'ready true'});
+      expect(alert.readyUsers.toSet(), {42});
       expect(wake.hasPendingAnswer, isTrue);
       expect(calls.log, isEmpty, reason: 'offer 还没到');
       calls.ring();
