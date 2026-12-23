@@ -13,7 +13,7 @@ class AppConfig {
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.10.0+20';
+  static const String appVersion = '1.10.1+21';
 
   // 发版（docs/desktop-and-distribution-plan.md 4.2）。全部写死，不采用服务器下发的值
   /// 下载站，也是版本清单和安装包的来源。末尾不带斜杠。
