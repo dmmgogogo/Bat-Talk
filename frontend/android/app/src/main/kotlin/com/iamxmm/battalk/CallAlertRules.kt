@@ -47,9 +47,19 @@ internal object CallAlertRules {
         fun answerable(now: Long) = state == State.RINGING && alive(now)
     }
 
+    /**
+     * 推送是不是发给当前登录的 [userId]：换账号后，上一个账号的来电可能还会送到这台手机。
+     * 没有 to 的是旧服务器；[userId] 为空是升级后还没打开过应用，都没法比，按原来的规则响。
+     */
+    fun isForUser(data: Map<String, String>, userId: Long?): Boolean {
+        if ("to" !in data) return true
+        val to = validUserId(data["to"]) ?: return false
+        return userId == null || to == userId
+    }
+
     /** 界面在前台或正在通话时只告诉 Dart，由它在应用内响铃或回忙线 */
-    fun onPush(ready: Boolean, foreground: Boolean, inCall: Boolean): PushAction = when {
-        !ready -> PushAction.IGNORE
+    fun onPush(ready: Boolean, forUser: Boolean, foreground: Boolean, inCall: Boolean): PushAction = when {
+        !ready || !forUser -> PushAction.IGNORE
         foreground || inCall -> PushAction.NOTIFY_DART
         else -> PushAction.RING
     }

@@ -11,10 +11,11 @@ import '../utils/debug_log_buffer.dart';
 /// 接口见 docs/background-call-ringing-plan.md 5.1。
 ///
 /// 两端原生照这里的格式实现：
-/// - 只有一个参数的方法直接传值：`setReady(bool)`、`setFriendNames(Map)`、`connected(String)`、
+/// - 只有一个参数的方法直接传值：`setFriendNames(Map)`、`connected(String)`、
 ///   `setMuted(bool)`、`setBusy(bool)`、`ackPending(String)`、
 ///   `onDecline(String)`、`onAudioActive(bool)`、`onSetMuted(bool)`、`onVoipToken(String)`；
 ///   多个参数的传 Map，键就是参数名：`{callId, fromUserId, expMs}`、`{callId, reason}` 等。
+/// - `setReady` 传 `{ready: bool, userId: String?}`，`userId` 是当前登录的用户号，不能接来电时为 null。
 /// - `setFriendNames` 的键是用户号的十进制字符串，值是名字。
 /// - `expMs` 是本机时钟的 Unix 毫秒。
 /// - `capabilities` 返回 `{system: bool, reason: String?}`。
@@ -41,7 +42,9 @@ abstract class SystemCallAlert {
   Stream<SystemCallEvent> get events;
 
   Future<SystemCallCapabilities> capabilities();
-  Future<void> setReady(bool ready);
+
+  /// 能不能接来电。能接时带上当前登录的用户号，原生据此不理发给别的账号的推送。
+  Future<void> setReady(bool ready, {int? userId});
   Future<void> setFriendNames(Map<int, String> names);
 
   /// 返回系统是不是真的在响。为假时要改由应用内响铃。
@@ -154,7 +157,7 @@ class NoSystemCallAlert implements SystemCallAlert {
   Future<SystemCallCapabilities> capabilities() async =>
       const SystemCallCapabilities(system: false, reason: 'unsupported');
   @override
-  Future<void> setReady(bool ready) async {}
+  Future<void> setReady(bool ready, {int? userId}) async {}
   @override
   Future<void> setFriendNames(Map<int, String> names) async {}
   @override
@@ -212,7 +215,8 @@ class ChannelSystemCallAlert implements SystemCallAlert {
   }
 
   @override
-  Future<void> setReady(bool ready) => _invoke('setReady', ready);
+  Future<void> setReady(bool ready, {int? userId}) =>
+      _invoke('setReady', {'ready': ready, 'userId': userId?.toString()});
 
   @override
   Future<void> setFriendNames(Map<int, String> names) => _invoke(

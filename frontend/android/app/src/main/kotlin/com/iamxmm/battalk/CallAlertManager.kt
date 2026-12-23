@@ -92,7 +92,8 @@ internal object CallAlertManager {
                     Log.w(TAG, "来电推送不合规，忽略")
                 } else {
                     val ready = prefs(context).getBoolean("ready", false)
-                    val action = CallAlertRules.onPush(ready, appInForeground, inCall)
+                    val forUser = CallAlertRules.isForUser(data, currentUser(context))
+                    val action = CallAlertRules.onPush(ready, forUser, appInForeground, inCall)
                     log("来电推送 $action", call.callId)
                     val tellDart = when (action) {
                         PushAction.IGNORE -> false
@@ -124,10 +125,18 @@ internal object CallAlertManager {
 
     // ---- 来自 Dart ----
 
-    fun setReady(context: Context, ready: Boolean) {
-        prefs(context).edit().putBoolean("ready", ready).commit()
-        if (!ready) clear(context)
+    /** [userId] 是当前登录的用户号，Dart 没有给时为空 */
+    fun setReady(context: Context, ready: Boolean, userId: Long?) {
+        val previous = currentUser(context)
+        val editor = prefs(context).edit().putBoolean("ready", ready)
+        if (userId == null) editor.remove("user_id") else editor.putLong("user_id", userId)
+        editor.commit()
+        val switched = previous != null && userId != null && previous != userId
+        if (!ready || switched) clear(context)
     }
+
+    private fun currentUser(context: Context): Long? =
+        prefs(context).getLong("user_id", 0).takeIf { it > 0 }
 
     @Synchronized
     private fun clear(context: Context) {

@@ -35,7 +35,8 @@ void main() {
   }
 
   test('发给原生的方法名和参数', () async {
-    await alert.setReady(true);
+    await alert.setReady(true, userId: 42);
+    await alert.setReady(false);
     await alert.setFriendNames({7: '小明'});
     await alert.show(id, 7, 123);
     for (final reason in SystemCallEndReason.values) {
@@ -49,7 +50,8 @@ void main() {
     expect([
       for (final c in calls) (c.method, '${c.arguments}')
     ], [
-      ('setReady', 'true'),
+      ('setReady', '{ready: true, userId: 42}'),
+      ('setReady', '{ready: false, userId: null}'),
       ('setFriendNames', '{7: 小明}'),
       ('show', '{callId: $id, fromUserId: 7, expMs: 123}'),
       for (final r in [
@@ -66,7 +68,9 @@ void main() {
       ('setBusy', 'false'),
       ('ackPending', id),
     ]);
-    expect((calls[1].arguments as Map).keys.single, isA<String>());
+    final names = calls.firstWhere((c) => c.method == 'setFriendNames');
+    expect((names.arguments as Map).keys.single, isA<String>());
+    expect((calls.first.arguments as Map)['userId'], '42', reason: '用户号传字符串');
   });
 
   test('原生发来的事件；iOS 的大写通话号转成小写', () async {
