@@ -26,6 +26,11 @@ class IncomingCallAlertTest {
     }
 
     @Test
+    fun vibratesForWholeRingTimeout() {
+        assertEquals(30_000L, IncomingCallAlert.PATTERN.sum())
+    }
+
+    @Test
     fun doNotDisturbSilencesEverything() {
         for (filter in listOf(INTERRUPTION_FILTER_PRIORITY, INTERRUPTION_FILTER_ALARMS, INTERRUPTION_FILTER_NONE)) {
             for (ringer in listOf(RINGER_MODE_NORMAL, RINGER_MODE_VIBRATE)) {

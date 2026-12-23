@@ -16,8 +16,11 @@ class IncomingCallAlert(private val context: Context) {
     data class Mode(val sound: Boolean, val vibrate: Boolean)
 
     companion object {
-        /** 停 0 秒、震 1 秒、停 1 秒，从头循环 */
-        private val PATTERN = longArrayOf(0, 1000, 1000)
+        /**
+         * 震 1 秒停 1 秒，震满响铃时限（app_config.dart 的 callRingTimeout，30 秒）。
+         * 不用无限循环：响铃时切到后台，应用可能被系统冻结，那时没有人能来停。
+         */
+        val PATTERN = longArrayOf(0) + LongArray(30) { 1000 }
 
         fun modeFor(ringerMode: Int, interruptionFilter: Int, vibrateWhenRinging: Boolean): Mode {
             val doNotDisturb = interruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
@@ -38,7 +41,7 @@ class IncomingCallAlert(private val context: Context) {
             context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
 
-    /** 需要时开始循环震动，直到 [stop]。返回要不要播放铃声。 */
+    /** 需要时开始震动，直到 [stop] 或响铃时限。返回要不要播放铃声。 */
     fun start(): Boolean {
         stop()
         val mode = modeFor(
@@ -62,7 +65,7 @@ class IncomingCallAlert(private val context: Context) {
     private fun vibrate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             vibrator.vibrate(
-                VibrationEffect.createWaveform(PATTERN, 0),
+                VibrationEffect.createWaveform(PATTERN, -1),
                 VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
             )
             return
@@ -72,9 +75,9 @@ class IncomingCallAlert(private val context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createWaveform(PATTERN, 0), attributes)
+            vibrator.vibrate(VibrationEffect.createWaveform(PATTERN, -1), attributes)
         } else {
-            vibrator.vibrate(PATTERN, 0, attributes)
+            vibrator.vibrate(PATTERN, -1, attributes)
         }
     }
 }
