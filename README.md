@@ -7,6 +7,8 @@
 
 <p align="center"><b>An end-to-end encrypted messenger you can host yourself.</b><br>Messages, files, voice and video calls. Private keys stay on your own devices.</p>
 
+<p align="center"><a href="https://chat.iamxmm.xyz/"><b>chat.iamxmm.xyz</b></a><br>Website and downloads for iPhone, Android and Mac</p>
+
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-black" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/iOS%20%C2%B7%20Android%20%C2%B7%20macOS-black" alt="iOS, Android, macOS">

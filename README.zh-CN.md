@@ -7,6 +7,8 @@
 
 <p align="center"><b>可以自己架设的端到端加密聊天应用。</b><br>消息、文件、语音和视频通话，私钥只在你自己的设备上。</p>
 
+<p align="center"><a href="https://chat.iamxmm.xyz/"><b>chat.iamxmm.xyz</b></a><br>官网，下载 iPhone、安卓和 Mac 版</p>
+
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-black" alt="许可证：AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/iOS%20%C2%B7%20Android%20%C2%B7%20macOS-black" alt="iOS、安卓、macOS">
