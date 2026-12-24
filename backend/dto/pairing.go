@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package dto
 
 // 扫码授权、公钥记录同步、公钥查询的请求和响应。

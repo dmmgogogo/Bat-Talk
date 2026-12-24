@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 消息同步测试共用：内存里的假服务器，按 backend 的规则返回分页和 next_after_id。
 import 'package:bat_talk/models/group_model.dart';
 import 'package:bat_talk/models/message_model.dart';

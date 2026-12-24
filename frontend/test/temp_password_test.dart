@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 管理员生成的临时密码：用它登录后先改密码，改掉之前不请求别的接口；账号被封禁时退出但保留本机内容。
 import 'dart:async';
 import 'dart:convert';

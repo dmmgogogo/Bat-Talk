@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 换机密钥迁移：导出与导入（服务层，不含界面）。
 ///
 /// 结论依据 docs/key-migration-implementation.md 第 2 节第 1 条、第 5、6 节：

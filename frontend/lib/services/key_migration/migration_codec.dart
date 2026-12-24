@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 换机密钥迁移：载荷编解码（纯函数，不碰 Hive、网络、界面）。
 ///
 /// 格式 v1（docs/key-migration-implementation.md 第 3 节）：

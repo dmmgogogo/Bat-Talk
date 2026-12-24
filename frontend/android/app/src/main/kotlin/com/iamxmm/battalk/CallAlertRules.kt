@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package com.iamxmm.battalk
 
 /** 来电提醒里不依赖安卓系统的判断。推送由服务器填写，不可信，全部在这里校验。 */

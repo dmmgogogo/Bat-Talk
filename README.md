@@ -177,4 +177,12 @@ flutter run --release -d <device_id>    # iOS 真机
 
 ## 许可证
 
-MIT License
+[AGPL-3.0](LICENSE)，附加的署名和商标条款见 [NOTICE](NOTICE)。
+
+可以自由使用、修改、商用；发布改过的版本，或者用它给别人提供服务，就要把源码提供给用户，保留署名，并换掉名字和图标。
+
+Copyright (C) 2026 [dmmgogogo](https://github.com/dmmgogogo)
+
+## 彩蛋
+
+有一只蝙蝠藏在应用里。它不联网，也不记录任何东西。长按试试。

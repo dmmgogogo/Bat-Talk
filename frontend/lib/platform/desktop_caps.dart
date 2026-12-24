@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/foundation.dart';
 
 /// 是否使用桌面界面，全应用只认这一个判断。

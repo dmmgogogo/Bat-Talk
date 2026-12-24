@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 通话记录：从本机私聊缓存汇总、本机解密；未接判断、删除、清空、换账号、
 // 改名、已删除的好友、点一行的去向（呼叫）。
 import 'dart:async';

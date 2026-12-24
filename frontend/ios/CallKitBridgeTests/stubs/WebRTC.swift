@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import AVFoundation
 
 /// 只保留用到的部分。激活计数的规则照上游 RTCAudioSession.mm。

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 拍照发送的测试替身，photo_camera_test.dart 用。
 import 'dart:async';
 import 'dart:convert';

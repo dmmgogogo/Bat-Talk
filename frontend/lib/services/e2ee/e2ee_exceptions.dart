@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 端到端加密纯函数模块的异常。
 ///
 /// 异常信息只写字段名和原因，不带密钥、明文、密文，也不拼接底层异常

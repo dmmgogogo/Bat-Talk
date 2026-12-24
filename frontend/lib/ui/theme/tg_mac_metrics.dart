@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/material.dart';
 
 /// 照 Mac 版 Telegram（窗口 1298×779 点）实测的尺寸，单位是点。只在电脑上用，

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 好友申请、添加好友：窄屏、三种语言、两套皮肤都放得下；同意、拒绝、加好友的请求不变。
 import 'dart:async';
 import 'dart:io';

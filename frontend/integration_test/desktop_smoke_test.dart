@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 桌面冒烟：注册、首页各标签、收发文字、发图片和文件、播放语音。
 //
 // 会在后端注册两个新账号，只能对着本机测试后端跑。先把 AppConfig.currentEnvironment

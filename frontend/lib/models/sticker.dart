@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 内置贴纸（参照 Telegram 的贴纸组）。
 ///
 /// 贴纸图片打包在 App 资源里（assets/stickers/<组 id>/<贴纸 id>.webp），

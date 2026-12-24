@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 手机通话页接上真实的服务状态：摄像头按钮、首次说明、对方画面。
 import 'dart:async';
 

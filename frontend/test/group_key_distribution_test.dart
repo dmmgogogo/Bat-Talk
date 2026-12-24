@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 群密钥分发（规格 1.3）：只给用户亲手选的人，服务器塞进来的成员一律不自动分发。
 import 'dart:async';
 import 'dart:convert';

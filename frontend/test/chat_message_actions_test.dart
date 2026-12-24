@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 私聊长按菜单的「复制」和置顶栏预览：只有文字消息能复制、能原样显示。
 //
 // 图片 / 文件 / 语音的明文是 JSON，带着附件的解密密钥 file_key / file_iv，

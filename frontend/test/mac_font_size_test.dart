@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 电脑上的字号按 TgMac 收紧，居中的窄表单滚动区铺满窗口；手机尺寸不变。
 import 'dart:async';
 

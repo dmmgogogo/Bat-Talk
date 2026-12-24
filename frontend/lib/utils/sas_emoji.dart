@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 安全校验短码（SAS, Short Authentication String）的 emoji 表与映射。
 ///
 /// 用途：通话双方各自算出同一份摘要，再映射成同一串 emoji（见

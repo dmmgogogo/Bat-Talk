@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Mac 来电的系统通知和 Dock 跳动、通话中隐藏窗口的提醒、退出前先挂断。
 import 'dart:async';
 import 'dart:convert';

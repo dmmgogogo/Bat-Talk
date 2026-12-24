@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'dart:typed_data';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:logger/logger.dart';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 气泡排版和尺寸：时间跟在末行还是另起一行，圆角和尾巴，设置页的行高和间距。
 import 'package:bat_talk/ui/screens/chat/widgets/chat_bubble.dart';
 import 'package:bat_talk/ui/theme/app_skin.dart';

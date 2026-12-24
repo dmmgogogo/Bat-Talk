@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 视频通话方案的探针页（docs/calls-video-desktop-plan.md 第 9.1 节 T0a），不进正式入口。
 //
 //   flutter run -t lib/dev/webrtc_probe_main.dart

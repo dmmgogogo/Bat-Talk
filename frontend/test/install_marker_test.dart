@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 设备号跟着系统备份到了另一台手机（iOS 钥匙串标记）。
 import 'dart:io';
 

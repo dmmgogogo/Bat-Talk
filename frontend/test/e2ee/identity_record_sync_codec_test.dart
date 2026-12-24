@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 公钥记录同步的编解码和合并（多端规格 5.2、5.3）。
 import 'dart:convert';
 import 'dart:io';

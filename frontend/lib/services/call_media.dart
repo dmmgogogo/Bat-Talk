@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 一通电话的视频部分：连接配置、视频收发器、控制通道、换轨、摄像头和 Mac 的设备选择
 /// （docs/calls-video-desktop-plan.md 3.2、3.4、3.7、5.3、6）。
 ///

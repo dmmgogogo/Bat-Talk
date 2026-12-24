@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // CallService 接视频（docs/calls-video-desktop-plan.md 3、6、9.2）：两个 CallService 经假服务器互通，
 // 控制通道也接在一起。假连接的回调字段只能这样覆盖。
 // ignore_for_file: overridden_fields

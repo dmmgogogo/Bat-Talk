@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 统一的通话入口：能不能拨、首次开摄像头的说明、交给谁显示。
 import 'dart:async';
 

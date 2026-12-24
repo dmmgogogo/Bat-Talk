@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 群列表的最后一条消息：数据来自本机缓存的密文，在本机解密；更新时机、解不开与恢复、
 // 清除历史、撤回、退出和换账号。
 import 'dart:async';

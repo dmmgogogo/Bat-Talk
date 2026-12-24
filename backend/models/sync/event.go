@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package syncevent 多设备同步：安全游标、同步事件的写入和读取。规格见 docs/multi-device-implementation.md 3.1、3.6。
 package syncevent
 

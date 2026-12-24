@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 /// 超过 [max] 个字符时截断并加省略号。按完整字符截，不会把 emoji 切成两半：

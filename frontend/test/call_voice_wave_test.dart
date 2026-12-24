@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/ui/screens/call/call_voice_wave.dart';
 import 'package:flutter/material.dart';

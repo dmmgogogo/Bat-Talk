@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 桌面外壳：分栏导航、宽窄切换、焦点和快捷键、右键菜单卡片。
 import 'dart:io';
 

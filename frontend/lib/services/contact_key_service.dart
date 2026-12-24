@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 联系人公钥和会话密钥的唯一入口（docs/e2ee-hardening-implementation.md 1.3）。
 ///
 /// 会话密钥只由本机私钥和**已记录**的公钥算出。加密、解密、群密钥包裹、通话都从这里取，

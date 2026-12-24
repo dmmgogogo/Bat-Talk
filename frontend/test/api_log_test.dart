@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:bat_talk/services/api_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 

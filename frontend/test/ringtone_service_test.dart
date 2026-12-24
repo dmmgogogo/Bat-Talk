@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 来电铃声和震动：安卓用铃声用途，按系统模式决定出不出声；什么时候停都停得掉。
 // 只替换原生通道，just_audio 的 Dart 部分是真实的。
 import 'dart:async';

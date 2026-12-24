@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Mac 主窗口里的通话浮层和通话条：收起展开、切换会话、宽窄和全屏、键盘、结束后消失。
 import 'dart:async';
 import 'dart:io';

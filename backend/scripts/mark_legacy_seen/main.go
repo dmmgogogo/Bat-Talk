@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // mark_legacy_seen 多端登录后端上线前执行一次：给还在用旧版客户端的用户预写 legacy_seen 标记。
 //
 // 新二进制只给有这个标记的用户入离线队列，而标记要等旧版客户端重连时才写。不预写的话，

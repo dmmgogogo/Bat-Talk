@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // voippush 用现有的 .p8 密钥向一台 iPhone 发一条测试推送，用来验证 VoIP 推送和密钥是否可用。
 // 走的是线上同一套发送代码（services/push），不连数据库。
 //

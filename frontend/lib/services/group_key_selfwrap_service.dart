@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;

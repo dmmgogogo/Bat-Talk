@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 扫码授权的编码、密钥派生、短码和载荷（docs/multi-device-implementation.md 6.2 到 6.4）。
 ///
 /// 只有纯函数，不联网、不读写本机存储。编码约定同其他端到端加密格式：标签和指纹

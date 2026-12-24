@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 扫码授权两端的流程（多端规格 6.4 到 6.6）：用假服务器完整走一遍、服务器篡改、各中断点。
 import 'dart:async';
 import 'dart:convert';

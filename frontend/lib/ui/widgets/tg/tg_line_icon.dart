@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/material.dart';
 
 /// 顶栏圆钮里的细线条图标：线宽都是 2 点、圆头，不随图标大小变粗。

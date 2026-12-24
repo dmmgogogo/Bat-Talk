@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 私聊会话行的本地操作：长按菜单、删除对话（只为我 / 为双方，参照 Telegram）。
 //
 // 两种删除都由服务端完成，客户端只负责调对接口、清本机缓存和置顶、刷新列表。

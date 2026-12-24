@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 授权两端的页面、登录设备列表（多端规格 2.3、6.5、9.2）。
 import 'dart:async';
 import 'dart:io';

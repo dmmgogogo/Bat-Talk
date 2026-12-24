@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package ratelimit 提供一个通用的内存固定窗口限流器，
 // 独立于 WebSocket 的 per-userID 限流，可用任意字符串作为 key（IP / 手机号 / userID）。
 package ratelimit

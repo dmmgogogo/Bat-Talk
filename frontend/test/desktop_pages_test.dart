@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 桌面的设置页、登录闸门页：页面在左栏的嵌套导航里时，命名路由和关弹窗都走
 // 根导航；赞助、拍照、重置身份不显示；左栏宽 340 排得下。
 import 'dart:async';

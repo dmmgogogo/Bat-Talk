@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天列表：私聊和群聊混排、归档、一边失败、搜索。
 import 'dart:io';
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 群聊发送：服务端收下消息之后，刷新列表失败不能当作发送失败。
 // 否则群聊页会提示「发送失败」并把内容放回输入框，用户重发就成了重复消息。
 import 'dart:io';

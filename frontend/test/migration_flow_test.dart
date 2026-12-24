@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 换机迁移 S5：界面层辅助（PIN、二维码、错误次数、后台 Isolate 解码、异常→文案）。
 import 'dart:math';
 import 'dart:typed_data';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 换机密钥迁移 S3：导出计划与导入（服务层）。
 //
 // 不连任何服务器：服务器指纹由测试替身注入；generateIdentityKey 的上传会因为没打开

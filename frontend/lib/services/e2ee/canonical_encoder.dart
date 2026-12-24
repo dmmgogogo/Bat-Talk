@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 规范编码器（docs/e2ee-hardening-implementation.md 1.4「编码约定」）。
 ///
 /// - 整数大端；

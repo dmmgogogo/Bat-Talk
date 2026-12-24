@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 消息同步（docs/multi-device-implementation.md 3.1、3.4 到 3.6）：
 // 游标、初始化、对账、事件、合并触发、切换账号、断网。
 import 'dart:async';

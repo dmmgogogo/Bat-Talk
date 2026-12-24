@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 设置页：各行右侧的文字、箭头、开关都贴着同一条右边线。
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/user_profile.dart';

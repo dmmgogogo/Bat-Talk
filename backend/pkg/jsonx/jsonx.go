@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package jsonx 是 encoding/json 的两个简写。
 package jsonx
 

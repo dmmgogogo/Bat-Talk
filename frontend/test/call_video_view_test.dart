@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 通话界面组件：只看状态和回调，不碰通话服务。
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';

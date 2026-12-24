@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 1.9.0 的消息缓存不分账号，同一台手机换过账号时各归各的。
 import 'dart:io';
 

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package dto
 
 // 管理后台的请求和响应。响应里不能出现密文、密钥、推送 token 和配置里的敏感项，所以不直接返回模型。

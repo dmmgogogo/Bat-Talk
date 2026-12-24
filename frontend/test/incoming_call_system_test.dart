@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 系统来电界面和应用内来电框的交接（docs/background-call-ringing-plan.md 5.2、5.4）。
 // 走真实的 CallWake、协调器、CallService 和来电管理器，信令从假的 WebSocket 进来，原生只有通道。
 import 'dart:async';

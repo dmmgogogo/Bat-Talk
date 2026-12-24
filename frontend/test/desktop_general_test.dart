@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Mac 的「设置 → 通用」：什么时候自动打开、每一项的实际效果、权限和登录项的各种状态、清理缓存。
 import 'dart:async';
 import 'dart:io';

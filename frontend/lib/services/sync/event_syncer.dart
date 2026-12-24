@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'sync_models.dart';
 
 /// 同步事件的拉取（规格 3.6）。

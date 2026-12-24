@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 好友在线状态：以服务端快照（is_online）为底，WS 上下线事件在内存里覆盖。
 // 断线、重连、冷启动都靠「连上之后再拉一份快照」对齐，这里钉住合并规则和几条时序。
 import 'dart:async';

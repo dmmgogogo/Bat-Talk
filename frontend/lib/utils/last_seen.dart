@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import '../ui/i18n/app_text.dart';
 
 /// 是否在线（好友列表与会话顶栏共用同一口径）。

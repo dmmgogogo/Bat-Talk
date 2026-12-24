@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 通话页：接通前头像有脉动，接通后停下；安静时音量波形也不重绘；结束后自己关掉。
 import 'dart:async';
 

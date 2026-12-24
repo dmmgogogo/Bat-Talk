@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天列表拍照：去掉拍摄信息、权限、预览重拍、选人限制、后台发送、部分失败重试、临时文件清理。
 import 'dart:async';
 import 'dart:convert';

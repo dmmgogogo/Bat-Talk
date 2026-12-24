@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 登录页一次显示全部字段、密码必填；没有密码的老账号进首页前要先设密码，查不到时不拦。
 import 'dart:async';
 import 'dart:convert';

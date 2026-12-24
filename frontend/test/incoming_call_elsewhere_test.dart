@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 来电弹窗：标明语音还是视频；接听后交给谁显示；在其他设备接听后关掉弹窗并提示；通话页推入前来电已结束，就不再推入。
 // 走真实的单例，信令从假的 WebSocket 通道进来。
 import 'dart:async';

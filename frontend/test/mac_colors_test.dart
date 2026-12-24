@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 电脑版的颜色参照 Telegram Mac 版；手机不变。
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/ui/screens/chat/widgets/chat_composer.dart';

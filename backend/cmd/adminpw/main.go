@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // adminpw 生成管理后台的密码哈希：在终端里无回显地输入两遍密码，输出要填进 [admin] password_hash 的哈希。
 // 密码不会显示、不写文件，也不接受命令行参数和管道（会留在命令历史里）。
 package main

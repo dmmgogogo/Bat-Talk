@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天列表上的新版本提醒：位置、点击、关闭、编辑状态、搜索框、红点，手机和电脑。
 // UPDATE_SHOTS=<目录> UPDATE_FONTS=<目录> 时出图。
 import 'dart:io';

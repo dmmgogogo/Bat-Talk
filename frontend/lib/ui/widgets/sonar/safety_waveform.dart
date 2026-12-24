@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/material.dart';
 
 /// 身份波形：把一段稳定的身份种子（用户名 / 联系人标识等）确定性地渲染成折线，

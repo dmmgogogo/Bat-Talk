@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 启动动效：标志四周没有方框，也不会挡住后面扩散的圆环。
 import 'dart:io';
 import 'dart:math' as math;

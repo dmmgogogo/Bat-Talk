@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 扫码授权的编码、密钥派生、短码、载荷（多端规格 6.2 到 6.4），
 // 与 tool/e2ee/gen_pairing_vectors.py 独立生成的向量逐项比对。
 import 'dart:convert';

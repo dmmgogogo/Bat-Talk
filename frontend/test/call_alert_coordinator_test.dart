@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 系统来电的协调器（docs/background-call-ringing-plan.md 5.2、7.1）。
 // 状态机用假的 CallService 和假时钟；7.1 的反例用真的 CallService，数它开没开麦克风。
 import 'dart:async';

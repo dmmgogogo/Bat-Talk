@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 名字的分组字母：拉丁字母不分大小写，汉字取拼音首字母，其余（数字、表情等）归「#」。
 String nameIndexLetter(String name) {
   final text = name.trimLeft();

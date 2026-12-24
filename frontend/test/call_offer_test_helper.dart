@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/e2ee/call_signal_codec.dart';
 import 'package:bat_talk/services/signal_protocol_service.dart';

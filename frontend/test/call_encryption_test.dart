@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 通话信令加密接入（规格 1.5）：两个 CallService 经假服务器互通。
 // 假 PeerConnection 记录每一份 SDP 和 ICE，服务器可以改、扣、重放任意信令。
 import 'dart:async';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 一通电话的界面逻辑（铃声、计时、结束提示、通话记录），不经过任何页面。
 import 'dart:async';
 import 'dart:convert';

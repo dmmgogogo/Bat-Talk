@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package adminauth 管理后台的访问控制：来源名单、管理员密码、失败锁定和会话。
 // 与普通用户的 JWT 完全分开：会话是存在 Redis 里的随机令牌，只从 Cookie 读取。
 package adminauth

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 登录闸门和身份公钥上传状态机（ADR 0002，docs/e2ee-hardening-implementation.md 1.1、1.2）。
 //
 // 只有网络是假的：_FakeServer 按 1.1 的判断表处理上传；生成、落盘、归档、恢复走真实代码。

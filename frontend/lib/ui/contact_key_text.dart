@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import '../services/contact_key_service.dart';
 import '../services/e2ee/e2ee_exceptions.dart';
 import '../services/signal_protocol_service.dart';

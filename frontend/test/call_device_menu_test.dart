@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Mac 的设备菜单：切换时有反馈、不会卡住，失败和拔掉设备都有提示。
 import 'dart:async';
 

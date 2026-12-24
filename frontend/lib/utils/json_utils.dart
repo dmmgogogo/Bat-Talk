@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// JSON 安全解析工具类
 /// 用于处理后端返回的可能为 null 的数据
 class JsonUtils {

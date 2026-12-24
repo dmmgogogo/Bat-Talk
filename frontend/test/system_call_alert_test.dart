@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 系统来电通道的封装：方法名、参数格式和 docs/background-call-ringing-plan.md 5.1 一致。
 import 'package:bat_talk/services/system_call_alert.dart';
 import 'package:flutter/services.dart';

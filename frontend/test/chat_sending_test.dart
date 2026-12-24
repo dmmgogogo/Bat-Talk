@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天页发送和群状态刷新：排队发送、失败放回、会话预览、等待群密钥提示、入群提示去重。
 import 'dart:async';
 import 'dart:convert';

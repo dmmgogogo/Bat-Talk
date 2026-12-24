@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 消息格式 v3 接入业务（规格 1.4）：核对发送者、类型、群、版本，识别重放，新旧互通。
 // 服务器是本机回环上的假服务器，可以任意伪造响应。
 import 'dart:convert';

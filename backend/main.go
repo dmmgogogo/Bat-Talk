@@ -1,7 +1,11 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package main
 
 import (
 	stdctx "context" // 标准库 context，别名以避开下方 beego 的 web/context 包
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -23,6 +27,27 @@ import (
 	_ "github.com/beego/beego/v2/server/web/session/redis" // Redis session provider
 	"github.com/beego/i18n"
 )
+
+// 启动时打在控制台上的蝙蝠声波，和应用图标是同一条线。Bat Talk by dmmgogogo
+const banner = `
+                       |                           |
+                     |||           | | |          |||
+             ||||||||||||||||||    ||| |     ||||||||||||||| |
+          |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+        |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+--------|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||--------
+              | | ||||||||||||||||||||||||||||||||||||||||  |
+                      ||||  ||||||||||||||||||   |||||
+                                |||||||||||
+                                 |||| ||||
+                                   || ||
+                                    | |
+                                    | |
+
+                    Echo to connect, vanish in silence
+                    Bat Talk by dmmgogogo
+
+`
 
 func main() {
 	// 初始化
@@ -56,6 +81,7 @@ func main() {
 	pushManager := push.GetManager()
 	websocket.InitWebSocketHub(pushManager)
 
+	fmt.Print(banner)
 	log.Println("Secure Chat Server starting...v1.0.1")
 
 	// 在独立 goroutine 启动 Beego Web 服务器。

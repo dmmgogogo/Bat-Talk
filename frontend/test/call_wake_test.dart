@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 不依赖界面的启动路径（docs/background-call-ringing-plan.md 5.3）。
 // 登录态、身份钥、密码都用真的服务和内存 box，只换掉长连接和原生通道。
 import 'dart:async';

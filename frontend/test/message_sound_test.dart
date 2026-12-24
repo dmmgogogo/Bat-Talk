@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 收到消息的提示音：连着来消息时不抛错，响完后下一条还能响。
 // 只替换 just_audio 的原生通道，Dart 部分是真实的，才能测到它切换平台时的行为。
 import 'dart:async';

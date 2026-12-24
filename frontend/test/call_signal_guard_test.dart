@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 通话信令守卫：除来电 offer 之外的信令必须属于当前这通通话才处理。
 // 服务端对通话信令纯转发，没有这道守卫时任何人发一条 call_hangup 就能挂断别人的通话。
 import 'package:flutter_test/flutter_test.dart';

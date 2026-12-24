@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 通话信令加密 v1（docs/e2ee-hardening-implementation.md 1.5）。
 ///
 /// 信令的 `ciphertext` 字段 = 标准 Base64(JSON `{"v":1,"iv","ct","ts","seq"}`)，

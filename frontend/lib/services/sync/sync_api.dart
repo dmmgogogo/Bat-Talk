@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import '../../models/group_model.dart';
 import '../../models/message_model.dart';
 import '../api_service.dart';

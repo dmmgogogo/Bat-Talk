@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 屏幕常亮（docs/calls-video-desktop-plan.md 6.2）：开关原样传给插件，插件出错不影响通话。
 import 'package:bat_talk/services/keep_awake.dart';
 import 'package:flutter/services.dart';

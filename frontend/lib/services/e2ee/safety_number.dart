@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 安全码：60 位数字和 BTSN1 二维码（docs/e2ee-hardening-implementation.md 1.3）。
 ///
 /// 每一方的 30 位数字：

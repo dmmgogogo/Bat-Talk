@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 公钥记录跨设备同步的编解码和合并（docs/multi-device-implementation.md 5.2、5.3）。
 ///
 /// 只有纯函数，不联网、不读写本机存储。

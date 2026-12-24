@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/material.dart';
 
 /// 窄内容居中，放不下时滚动。滚动区域铺满可用宽度，滚动条贴着窗口边，

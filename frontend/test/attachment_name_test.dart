@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 附件文件名：对方填的 name / url 不能影响保存位置，上传时不能泄露原文件名
 import 'dart:convert';
 import 'dart:io';

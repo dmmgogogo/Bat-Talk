@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 安全码页和聊天页的界面：人工核对、变更确认、阻断横幅、未确认密钥的消息。
 import 'dart:async';
 import 'dart:convert';

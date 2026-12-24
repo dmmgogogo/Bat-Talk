@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天背景和开关：图案、渐变固定不动、缓存释放、背景上文字的对比度，开关的读屏和键盘操作。
 import 'dart:math' as math;
 import 'dart:ui' show ImageByteFormat;

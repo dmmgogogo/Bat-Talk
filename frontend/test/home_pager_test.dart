@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 手机首页四个标签左右滑动：顺序、跟手、底栏同步、状态保留、和页面内手势不冲突。
 import 'dart:io';
 

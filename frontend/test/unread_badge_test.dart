@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 未读数样式（参照 Telegram）和群列表行：时间在上、未读数与第二行对齐。
 import 'dart:io';
 

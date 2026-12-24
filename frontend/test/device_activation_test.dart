@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 待授权设备的转正挑战（docs/multi-device-implementation.md 1.5、6.7）。
 //
 // 证明用后端的测试向量核对；其余走真实的 ApiService / AuthService / 闸门，连到本机的假后端。

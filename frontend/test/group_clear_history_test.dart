@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 群聊「清除历史记录」：只清自己这边（参照 Telegram）。
 // 清除时以服务端最新一条为锚点，之后无论读缓存、增量同步、实时推送还是重新进群，锚点之前的消息都不再显示，
 // 锚点之后的新消息照常显示。锚点按账号存在 chat_local_state 里。

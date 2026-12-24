@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 一通电话的信令收发（docs/e2ee-hardening-implementation.md 1.5），不依赖 WebRTC。
 ///
 /// 每通电话一个 [CallSignaling]，格式（明文或密文）在创建时定下，之后不变：

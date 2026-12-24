@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 手机聊天列表、归档页的多选编辑：进出、勾选、批量已读/归档/删除、部分失败。
 import 'dart:async';
 import 'dart:io';

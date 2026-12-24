@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 联系人公钥固定（规格 1.3）：服务器换公钥、旧缓存、记录损坏、离线、升级比对。
 // 公钥来源是假的，整个文件不联网。
 import 'dart:convert';

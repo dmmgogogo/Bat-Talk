@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:dio/dio.dart';
 
 /// 给用户看的错误原因，去掉 `Exception(...)` 自带的前缀。

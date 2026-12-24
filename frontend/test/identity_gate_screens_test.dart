@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 说明页、重置页、询问页：两种皮肤、三种语言都能完整显示，关键后果和入口都在。
 //
 // flutter_test 自带的 HttpOverrides 对所有请求返回 400，不会连服务器。

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 身份密钥只在 generateIdentityKey 里生成；加解密 / ECDH 路径只读本机已有的钥。
 //
 // 背景：换新手机登录后，如果首页解密消息或拉群密钥时悄悄生成一把新身份钥，

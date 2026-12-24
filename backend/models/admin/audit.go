@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package admin 管理后台的数据：操作记录、升级设置、用户查询和概况。
 package admin
 

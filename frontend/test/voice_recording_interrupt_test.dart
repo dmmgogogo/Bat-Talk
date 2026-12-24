@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 录语音消息时来电：响铃不影响录音，接听才丢弃，不留下还在录的状态，也不会发出去。
 import 'dart:async';
 import 'dart:io';

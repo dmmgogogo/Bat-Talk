@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 端到端加密的切换开关（docs/e2ee-hardening-implementation.md 1.4「切换」、1.5）。
 ///
 /// 都是编译期常量，不由服务器控制，从 1.10.0 起都为 true；两个必须一起改。

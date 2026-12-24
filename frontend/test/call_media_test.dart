@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 视频部分：假连接记录每一次原生调用，按顺序断言。
 import 'dart:async';
 import 'dart:typed_data';

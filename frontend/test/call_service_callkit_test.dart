@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // CallService 和系统通话界面的配合（docs/background-call-ringing-plan.md 2.8）：
 // 谁管音频会话、拨出和接通的上报、静音同步、通话号的格式。
 import 'dart:async';

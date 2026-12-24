@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 「正在验证设备」页的重试（docs/multi-device-implementation.md 6.7）。
 //
 // 单独一个文件：闸门的操作排成一队，队列是静态的，别的用例的假时钟销毁后会把这里卡住。

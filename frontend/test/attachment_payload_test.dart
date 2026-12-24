@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 附件 payload 由发送者填写（规格 1.4）：地址、跳转、字段类型、文件名、打开方式。
 import 'dart:io';
 import 'dart:typed_data';

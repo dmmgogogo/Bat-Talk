@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 来电推送能力的上报与清空（docs/background-call-ringing-plan.md 4.2）：
 // 走真实的 AuthService / DeviceService / CallWake，连到本机的假后端。
 import 'dart:async';

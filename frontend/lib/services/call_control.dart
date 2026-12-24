@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 通话中的视频控制消息和状态规则（docs/calls-video-desktop-plan.md 3.4、3.7）。
 ///
 /// 纯 Dart，不碰 WebRTC、不开定时器：[CallControlSender]、[CallControlReceiver]

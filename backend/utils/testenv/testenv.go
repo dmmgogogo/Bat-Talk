@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package testenv 集成测试的公共配置，只给 _test.go 用。
 package testenv
 

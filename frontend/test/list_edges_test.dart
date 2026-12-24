@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天、联系人、通话三个列表页：标题、搜索框、头像、时间、分隔线都贴着同一条左右边线。
 import 'dart:io';
 

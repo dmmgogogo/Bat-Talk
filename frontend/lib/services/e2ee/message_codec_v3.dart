@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 消息格式 v3：私聊、群聊、群密钥包裹（docs/e2ee-hardening-implementation.md 1.4）。
 ///
 /// 纯函数，不碰 Hive、网络、界面。

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'dart:typed_data';
 
 /// 去掉 JPEG 里的拍摄信息（定位、时间、机型、缩略图、注释等），画面数据原样保留。

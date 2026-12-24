@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 联系人公钥记录的状态机（docs/e2ee-hardening-implementation.md 1.3「公钥记录」）。
 ///
 /// 只有不可变数据和纯函数，存取由调用方负责。状态转移返回新记录，不抛

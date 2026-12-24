@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 端到端加密各编解码共用的底层函数：HKDF、AES-GCM、严格的 Base64 / JSON 读取。
 ///
 /// 仅供 e2ee 目录内使用。

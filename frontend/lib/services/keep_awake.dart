@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../utils/debug_log_buffer.dart';

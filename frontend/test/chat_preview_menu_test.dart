@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天列表长按：预览和菜单。预览只读本机缓存，不发请求、不动未读和草稿。
 import 'dart:io';
 

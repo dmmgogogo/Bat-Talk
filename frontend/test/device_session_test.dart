@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 设备号、授权状态、换证（规格 1.1 到 1.6）：走真实的 AuthService / ApiService / WebSocketService，
 // 连到本机的假后端。HttpOverrides 把所有连接都改到 127.0.0.1，不会连线上服务器。
 import 'dart:async';

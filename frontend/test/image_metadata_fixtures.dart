@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 带定位、机型、注释的小图，由 Pillow 和 macOS 的 sips 生成。除 GIF 外都要转 90 度显示。
 import 'dart:convert';
 

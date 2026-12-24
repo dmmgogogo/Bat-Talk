@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Shorebird 补丁重启提示的判定逻辑。
 //
 // 全程注入假的 PatchReader / PromptedPatchStore：真的 ShorebirdUpdater 只在

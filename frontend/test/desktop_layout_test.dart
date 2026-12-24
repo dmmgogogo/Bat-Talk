@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 电脑界面的尺寸，照 Mac 版 Telegram 在 1298×779 窗口里的实测坐标，误差不超过 2 点；
 // 窄窗口、选中行、背景。MAC_SHOTS=<目录> MAC_FONTS=<目录> 时出图。
 import 'dart:io';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 桌面原生桥的 Dart 侧和通知规则（方案 2.1、2.2），原生端用假通道代替。
 import 'dart:io';
 

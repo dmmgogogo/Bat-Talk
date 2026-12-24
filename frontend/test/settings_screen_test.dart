@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 设置页：各入口打开对应页面、去掉的四项不在、主题和语言点选立即生效、删除账号要输入
 // DELETE；电脑双栏在右栏打开并高亮，单栏整页推入。
 import 'dart:io';
@@ -15,6 +18,7 @@ import 'package:bat_talk/ui/i18n/app_text.dart';
 import 'package:bat_talk/ui/screens/auth/set_password_screen.dart';
 import 'package:bat_talk/ui/screens/debug/debug_log_screen.dart';
 import 'package:bat_talk/ui/screens/devices/device_list_screen.dart';
+import 'package:bat_talk/ui/screens/echo/echo_screen.dart';
 import 'package:bat_talk/ui/screens/help/help_feedback_screen.dart';
 import 'package:bat_talk/ui/screens/profile/appearance_screen.dart';
 import 'package:bat_talk/ui/screens/profile/language_screen.dart';
@@ -186,6 +190,25 @@ void main() {
           findsOneWidget);
     }
     await close(tester);
+  });
+
+  testWidgets('长按版本号出现蝙蝠，点一下回到设置页', (tester) async {
+    DesktopLayout.debugOverride = false;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [userProfileProvider.overrideWith((ref) => _Profile())],
+      child: const _Themed(Scaffold(body: ProfileScreen())),
+    ));
+    await settle(tester);
+    final version = find.textContaining(AppConfig.appVersion);
+    await tester.scrollUntilVisible(version, 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.longPress(version);
+    await tester.pumpAndSettle();
+    expect(find.text(EchoScreen.author), findsOneWidget);
+    await tester.tap(find.byType(EchoScreen));
+    await tester.pumpAndSettle();
+    expect(find.byType(EchoScreen), findsNothing);
+    expect(find.byType(ProfileScreen), findsOneWidget);
   });
 
   testWidgets('手机滚到底：删除账号和版本号都在底栏上方', (tester) async {

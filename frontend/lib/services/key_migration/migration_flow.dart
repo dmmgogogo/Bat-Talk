@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 换机迁移界面层用到的辅助：PIN 生成、后台 Isolate 编解码、二维码构造、
 /// PIN 错误次数限制、异常到三语文案键的映射。不含界面代码，便于单测。
 library;

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // v3 接入后的界面：群里的明文不当普通消息、重放不显示、附件不可信不加载、标注。
 import 'dart:async';
 import 'dart:convert';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'package:flutter/widgets.dart';
 
 /// 自己画的图标，字体由 tool/make_icons.py 生成。

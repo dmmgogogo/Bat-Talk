@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 桌面登出的两种清除：走真实的 AuthService /
 // ApiService / 闸门，连到本机的假后端，本地数据用真实的加密文件。
 import 'dart:async';

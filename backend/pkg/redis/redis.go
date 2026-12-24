@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package redis 是 go-redis 的一层薄封装：按配置建连接，调用时不用传 context。
 package redis
 

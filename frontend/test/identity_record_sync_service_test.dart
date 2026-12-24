@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 公钥记录同步的流程（多端规格 5.3 到 5.5）：防回滚、冲突、上传条件、授权载荷。
 import 'dart:async';
 import 'dart:io';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 版本清单的签名工具，与客户端用同一段验签代码。
 // 在 frontend/ 下运行：
 //

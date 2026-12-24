@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 聊天列表长按、编辑和切页用例共用的资料：真实的消息、群、密钥服务，只有列表数据是假的，
 // 发出去的网络请求全部记下来并当场失败。
 import 'dart:async';

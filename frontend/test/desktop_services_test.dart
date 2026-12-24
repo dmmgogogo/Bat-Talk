@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 桌面的服务层开关：附件存到「下载/Bat Talk」、不登记推送、不能内购。
 import 'dart:convert';
 import 'dart:io';

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package dbase 按配置把 MySQL 注册到 Beego ORM。
 package dbase
 

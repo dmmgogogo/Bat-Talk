@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 选人组件：首字母分组、字母索引、键盘回车选人。
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/models/friend_model.dart';

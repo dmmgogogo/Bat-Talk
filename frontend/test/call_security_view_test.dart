@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 通话页的安全状态显示：所有皮肤都显示 emoji，明文不能标成加密，超时不留白。
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/call_service.dart';

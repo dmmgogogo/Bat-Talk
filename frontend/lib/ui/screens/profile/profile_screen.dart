@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -24,6 +27,7 @@ import '../../widgets/tg/tg_widgets.dart';
 import '../../widgets/update_tile.dart';
 import '../auth/set_password_screen.dart';
 import '../debug/debug_log_screen.dart';
+import '../echo/echo_screen.dart';
 import '../devices/device_list_screen.dart';
 import '../help/help_feedback_screen.dart';
 import 'appearance_screen.dart';
@@ -247,7 +251,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         ? 0
         : resolveSupportLevel(profile);
 
-    final version = Text(
+    final versionText = Text(
       [
         '${AppConfig.appName} v${AppConfig.appVersion}',
         if (_patchNumber case final n?)
@@ -255,6 +259,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       ].join(' · '),
       style: TextStyle(
           fontSize: 12, color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
+    );
+    final version = GestureDetector(
+      onLongPress: () => Navigator.of(context, rootNavigator: true)
+          .push(EchoScreen.route()),
+      child: versionText,
     );
 
     final sidebar = DesktopNav.isWide(context);

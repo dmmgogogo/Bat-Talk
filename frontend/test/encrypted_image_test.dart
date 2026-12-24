@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 图片缓存：地址不可信时，缓存里有也不显示（规格 1.4）。
 import 'dart:convert';
 import 'dart:io';

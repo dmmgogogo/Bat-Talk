@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /// 消息和事件同步用到的数据类型和接口（docs/multi-device-implementation.md 3.1、3.5、3.6）。
 library;
 

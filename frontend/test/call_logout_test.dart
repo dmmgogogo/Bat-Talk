@@ -1,3 +1,6 @@
+// Copyright (C) 2026 dmmgogogo
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // 登出时有通话：先结束通话，再断开连接。走真实的单例，信令进假的 WebSocket 通道。
 import 'dart:async';
 import 'dart:convert';
