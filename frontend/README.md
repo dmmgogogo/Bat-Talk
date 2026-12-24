@@ -174,7 +174,6 @@ A: 检查 ECDH 身份密钥/群密钥是否正确初始化；换机或重装后�
 
 ## 更多文档
 
-详细使用指南请参考: [FRONTEND_GUIDE.md](./FRONTEND_GUIDE.md)
 
 ## 依赖更新
 
@@ -205,4 +204,4 @@ flutter build web --release
 
 ## 许可证
 
-MIT License
+AGPL-3.0，见仓库根目录的 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)。
