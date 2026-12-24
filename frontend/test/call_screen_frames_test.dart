@@ -61,7 +61,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         child: MaterialApp(
           theme: theme,
-          home: const CallScreen(
+          home: CallScreen(
               contactId: 9, contactName: 'Bob', isOutgoing: false),
         ),
       ));
@@ -262,11 +262,14 @@ void main() {
     audio.value = const CallAudioState();
     await tester.pump();
 
-    // 返回手势不能丢下还在进行的通话
+    // 返回手势不能丢下还在进行的通话：留下小窗，点它回来
     await nav.currentState!.maybePop();
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('call_mini_window')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
     expect(find.byType(CallScreen), findsOneWidget);
 
     emit(CallState.ended, CallEndReason.hangup);

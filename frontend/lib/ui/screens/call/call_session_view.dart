@@ -91,6 +91,9 @@ class CallSessionView extends StatelessWidget {
   final VoidCallback? onToggleFullscreen;
   final VoidCallback? onCollapse;
 
+  /// 手机整页左上角的返回，收成小窗。
+  final VoidCallback? onBack;
+
   const CallSessionView({
     super.key,
     required this.call,
@@ -103,6 +106,7 @@ class CallSessionView extends StatelessWidget {
     this.onDevices,
     this.onToggleFullscreen,
     this.onCollapse,
+    this.onBack,
   });
 
   /// 用户点摄像头。第一次打开前先说明，之后才会触发系统权限框。
@@ -157,6 +161,7 @@ class CallSessionView extends StatelessWidget {
               onDevices: onDevices,
               onToggleFullscreen: onToggleFullscreen,
               onCollapse: onCollapse,
+              onBack: onBack,
               onAccept: call.accept,
               onReject: call.reject,
             ),

@@ -44,6 +44,7 @@ import 'ui/desktop/desktop_call_overlay.dart';
 import 'ui/desktop/desktop_nav.dart';
 import 'ui/screens/local_store_error_screen.dart';
 import 'ui/screens/unfinished_logout_screen.dart';
+import 'ui/screens/call/phone_call.dart';
 import 'ui/screens/call/start_call.dart';
 import 'utils/debug_log_buffer.dart';
 
@@ -218,7 +219,8 @@ class _PushTapRouter {
       // 结果是 PeerConnection 和麦克风还开着却再没有挂断入口，主叫方一直等到超时。
       // 这里只写意图不清栈：栈底的 HomeScreen 已经切到好友页，用户自己结束通话退出后就能看到，
       // 通话不被打断，跳转意图也不丢。
-      if (CallService().state == CallState.idle) {
+      // 收成小窗的通话不在栈里，照常清。
+      if (CallService().state == CallState.idle || PhoneCall.minimized.value != null) {
         // 栈上可能压着聊天页/设置页，先回到根路由，否则用户看不到底栏切换。
         // 但遇到 PopupRoute（DialogRoute / ModalBottomSheetRoute 都是它的子类）要停下来：
         // popUntil 内部走 pop() 而非 maybePop()，PopScope(canPop:false) 拦不住，

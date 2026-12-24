@@ -548,8 +548,13 @@ void main() {
       await refused('陈默', '对方不是你的好友，无法呼叫');
       await refused('周远', '你已屏蔽对方，取消屏蔽后才能呼叫');
       await tester.tap(find.text('林小满').first);
-      final call = opened(tester) as CallScreen;
-      expect((call.contactId, call.contactName, call.isOutgoing, call.video),
+      final call = (opened(tester) as CallScreen).call;
+      expect((
+            call.contactId,
+            call.contactName,
+            call.controller.isOutgoing,
+            call.controller.startsWithVideo
+          ),
           (1, '林小满', true, false));
     });
 

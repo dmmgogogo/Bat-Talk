@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../platform/desktop_caps.dart';
 import '../../../providers/user_provider.dart';
 import '../../../utils/dialogs.dart';
+import '../call/phone_call.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../widgets/settings/settings_dialogs.dart';
@@ -36,6 +37,7 @@ mixin ProfileActions<T extends ConsumerStatefulWidget> on ConsumerState<T> {
           )
         : ImageSource.gallery;
     if (source == null || !mounted) return;
+    if (source == ImageSource.camera && refuseCameraInCall(context)) return;
     final file = await _imagePicker.pickImage(
       source: source,
       maxWidth: 1024,

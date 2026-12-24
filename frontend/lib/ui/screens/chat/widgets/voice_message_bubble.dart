@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../../services/audio_service.dart';
 import '../../../../config/app_config.dart';
+import '../../call/phone_call.dart';
 
 /// 语音消息气泡组件
 ///
@@ -77,6 +78,7 @@ class _VoiceMessageBubbleState extends State<VoiceMessageBubble>
   }
 
   void _togglePlay() {
+    if (refuseVoiceInCall(context)) return;
     final resolvedUrl = AppConfig.resolveFileUrl(widget.audioUrl);
     _audioService.playVoice(
       widget.audioUrl,

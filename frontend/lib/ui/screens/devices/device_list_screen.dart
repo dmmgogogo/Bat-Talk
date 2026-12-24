@@ -9,6 +9,7 @@ import '../../../platform/desktop_caps.dart';
 import '../../../services/device_service.dart';
 import '../../../services/pairing/pairing_codec.dart';
 import '../../../utils/dialogs.dart';
+import '../call/phone_call.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_chat_metrics.dart';
@@ -70,6 +71,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
   }
 
   Future<void> _authorize() async {
+    if (refuseCameraInCall(context)) return;
     await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const PairingAuthorizeScreen()));
     if (mounted) _load();

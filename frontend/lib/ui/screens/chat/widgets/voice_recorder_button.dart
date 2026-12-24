@@ -9,6 +9,7 @@ import '../../../../services/audio_service.dart';
 import '../../../i18n/app_language_provider.dart';
 import '../../../i18n/app_text.dart';
 import '../../../../utils/dialogs.dart';
+import '../../call/phone_call.dart';
 import 'chat_composer.dart';
 
 /// 语音录制按钮（点击开始录音）
@@ -22,7 +23,11 @@ class VoiceRecorderButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ComposerCircleButton(
-        icon: Icons.mic_none_rounded, iconSize: 30, onPressed: onTap);
+        icon: Icons.mic_none_rounded,
+        iconSize: 30,
+        onPressed: () {
+          if (!refuseVoiceInCall(context)) onTap();
+        });
   }
 }
 

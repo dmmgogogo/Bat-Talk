@@ -35,7 +35,7 @@ void main() {
       await tester.pumpWidget(ProviderScope(
         child: MaterialApp(
           theme: theme,
-          home: const CallScreen(
+          home: CallScreen(
               contactId: 9, contactName: 'Bob', isOutgoing: false),
         ),
       ));

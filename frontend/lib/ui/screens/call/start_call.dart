@@ -10,10 +10,9 @@ import '../../../services/call_service.dart';
 import '../../../services/photo_capture.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
-import '../../route_stack.dart';
 import '../../i18n/app_text.dart';
 import 'call_camera.dart';
-import 'call_screen.dart';
+import 'phone_call.dart';
 
 /// 要显示的一通电话。
 @immutable
@@ -105,23 +104,19 @@ bool _refused(BuildContext context, AppText text) {
   return true;
 }
 
-/// 手机：推一个整页。
+/// 手机：推一个整页，可以收成小窗。
 Future<void> pushCallScreen(NavigatorState navigator, CallTarget call,
     {VoidCallback? onReady}) {
   // 接听时系统相机可能开着，盖住通话页，还占着摄像头
   if (!call.isOutgoing) unawaited(PhotoCapture.dismissCamera());
-  final route = MaterialPageRoute<void>(
-    settings: const IndependentRoute(),
-    builder: (_) => CallScreen(
-      contactId: call.contactId,
-      contactName: call.contactName,
-      contactAvatar: call.contactAvatar,
-      isOutgoing: call.isOutgoing,
-      video: call.video,
-    ),
-  );
-  final closed = navigator.push(route);
-  if (onReady != null) _afterTransition(route, onReady);
+  final (route, closed) = PhoneCall(
+    contactId: call.contactId,
+    contactName: call.contactName,
+    contactAvatar: call.contactAvatar,
+    isOutgoing: call.isOutgoing,
+    video: call.video,
+  ).open(navigator);
+  if (onReady != null) _afterTransition(route as ModalRoute<void>, onReady);
   return closed;
 }
 

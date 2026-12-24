@@ -107,6 +107,9 @@ class CallViewActions {
   final VoidCallback? onToggleFullscreen;
   final VoidCallback? onCollapse;
 
+  /// 左上角的返回，手机才有。
+  final VoidCallback? onBack;
+
   /// 来电时才用。
   final VoidCallback? onAccept;
   final VoidCallback? onReject;
@@ -120,6 +123,7 @@ class CallViewActions {
     this.onDevices,
     this.onToggleFullscreen,
     this.onCollapse,
+    this.onBack,
     this.onAccept,
     this.onReject,
   });
@@ -131,8 +135,8 @@ const _shadow = [
 ];
 const _tabular = [FontFeature.tabularFigures()];
 
-/// 接通前偏紫，接通后偏蓝绿，和 Telegram 一样一眼看出接通了没有。
-List<Color> _background(CallViewState s) => s._connected
+/// 通话界面和小窗的底色。接通前偏紫，接通后偏蓝绿，和 Telegram 一样一眼看出接通了没有。
+List<Color> callBackground(CallViewState s) => s._connected
     ? const [Color(0xFF1F9FB5), Color(0xFF2474C6), Color(0xFF2D55B8)]
     : callWaitingColors;
 
@@ -328,6 +332,7 @@ class _CallVideoViewState extends State<CallVideoView> {
                   if (_dual)
                     _buildPane(size, metrics, self: !_layout.swapped, big: false),
                   _buildBottom(metrics, onVideo),
+                  if (widget.actions.onBack != null) _buildBack(metrics),
                 ],
               ),
             ),
@@ -362,6 +367,30 @@ class _CallVideoViewState extends State<CallVideoView> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      );
+
+  /// 和按钮一起收起，点一下画面再出现。
+  Widget _buildBack(_Metrics m) => Positioned(
+        left: m.padding.left + 10,
+        top: m.padding.top + 6,
+        child: _fading(
+          child: AbsorbPointer(
+            absorbing: _buttonsLocked,
+            child: IconButton(
+              key: const ValueKey('call_back'),
+              tooltip: widget.text.t('call_collapse'),
+              onPressed: widget.actions.onBack,
+              icon: const Icon(Icons.close_fullscreen_rounded,
+                  size: 20, color: Colors.white),
+              style: IconButton.styleFrom(
+                backgroundColor: const Color(0x4D000000),
+                fixedSize: const Size.square(44),
+                minimumSize: const Size.square(44),
+                padding: EdgeInsets.zero,
+              ),
             ),
           ),
         ),
@@ -464,20 +493,25 @@ class _CallVideoViewState extends State<CallVideoView> {
           child: Column(
             children: [
               _fading(
-                child: m.short
-                    ? Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Flexible(child: name),
-                          const SizedBox(width: 10),
+                // 长名字不压到左上角的返回按钮
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: widget.actions.onBack == null ? 0 : 40),
+                  child: m.short
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(child: name),
+                            const SizedBox(width: 10),
+                            status,
+                          ],
+                        )
+                      : Column(children: [
+                          name,
+                          const SizedBox(height: 4),
                           status,
-                        ],
-                      )
-                    : Column(children: [
-                        name,
-                        const SizedBox(height: 4),
-                        status,
-                      ]),
+                        ]),
+                ),
               ),
               const SizedBox(height: 8),
               if (warns)
@@ -562,7 +596,7 @@ class _CallVideoViewState extends State<CallVideoView> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: _background(s),
+          colors: callBackground(s),
         ),
       ),
       padding: EdgeInsets.fromLTRB(m.padding.left + 24, m.padding.top + 16,
@@ -1153,7 +1187,7 @@ class CallCompactBar extends StatelessWidget {
         child: Ink(
           height: height,
           decoration:
-              BoxDecoration(gradient: LinearGradient(colors: _background(s))),
+              BoxDecoration(gradient: LinearGradient(colors: callBackground(s))),
           child: InkWell(
             onTap: onExpand,
             child: Padding(

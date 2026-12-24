@@ -39,6 +39,7 @@ import '../../../utils/json_utils.dart';
 import '../../../utils/message_clipboard.dart';
 import '../../contact_key_text.dart';
 import '../../../utils/dialogs.dart';
+import '../call/phone_call.dart';
 import '../../../services/report_service.dart';
 import '../../desktop/adaptive_sheet.dart';
 import '../../desktop/chat_drop_region.dart';
@@ -1022,6 +1023,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen>
   }
 
   Future<void> _pickImageFromCamera() async {
+    if (refuseCameraInCall(context)) return;
     final image = await _imagePicker.pickImage(
       source: ImageSource.camera,
       maxWidth: 1920,

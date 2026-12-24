@@ -11,6 +11,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:logger/logger.dart';
 import '../platform/desktop_caps.dart';
 import '../utils/debug_log_buffer.dart';
+import 'call_service.dart';
 import 'desktop_prefs.dart';
 import 'ringtone_service.dart';
 
@@ -25,7 +26,12 @@ class MessageSoundService {
   /// 正在加载或播放。这期间再来消息不重新响，提示音只有 0.1 秒。
   bool _busy = false;
 
-  /// 收到新消息时播放。来电响铃时不播：会改掉 iOS 响铃用的音频类别
+  /// 来电响铃时不播：会改掉 iOS 响铃用的音频类别。手机通话中也不播，同样会改掉通话的。
+  static bool get _callUsesAudio =>
+      RingtoneService().isRinging ||
+      (!DesktopCaps.isDesktop && CallService().state != CallState.idle);
+
+  /// 收到新消息时播放。
   void playReceiveSound() {
     if (DesktopCaps.isDesktop && !DesktopPref.sound.isOn) return;
     _playTone(
@@ -45,7 +51,7 @@ class MessageSoundService {
     required double durationSeconds,
     double amplitude = 0.25,
   }) async {
-    if (_busy || RingtoneService().isRinging) return;
+    if (_busy || _callUsesAudio) return;
     _busy = true;
     AudioPlayer? player;
     try {
@@ -74,7 +80,7 @@ class MessageSoundService {
     await player.setAudioSource(_WavAudioSource(wavBytes));
     await player.setVolume(0.8);
     // 加载期间可能来了电话
-    if (RingtoneService().isRinging) return;
+    if (_callUsesAudio) return;
     await Future.any([
       player.play(),
       player.playerStateStream.firstWhere(

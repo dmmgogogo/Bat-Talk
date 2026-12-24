@@ -12,6 +12,7 @@ import '../../../services/e2ee/identity_key_record.dart';
 import '../../../services/e2ee/safety_number.dart';
 import '../../../services/signal_protocol_service.dart';
 import '../../../utils/dialogs.dart';
+import '../call/phone_call.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
 import '../../theme/tg_chat_metrics.dart';
@@ -243,6 +244,7 @@ class _ContactSecurityScreenState extends ConsumerState<ContactSecurityScreen> {
       () => _keys.dismissChangeSeen(widget.contactId, shownKey: shownKey), '');
 
   Future<void> _scan(_Shown shown) async {
+    if (refuseCameraInCall(context)) return;
     final raw = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => const SafetyScanScreen()),
     );

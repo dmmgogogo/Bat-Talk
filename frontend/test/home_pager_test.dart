@@ -2,8 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // 手机首页四个标签左右滑动：顺序、跟手、底栏同步、状态保留、和页面内手势不冲突。
+import 'dart:async';
+
 import 'dart:io';
 
+import 'package:bat_talk/ui/screens/call/phone_call.dart';
+import 'package:bat_talk/ui/screens/call/call_screen.dart';
+import 'package:bat_talk/ui/screens/call/call_mini_window.dart';
+import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/platform/desktop_caps.dart';
 import 'package:bat_talk/services/message_cache_service.dart';
 import 'package:bat_talk/ui/screens/friends/friends_screen.dart';
@@ -74,6 +80,36 @@ void main() {
       tester.widget(find.byType(SonarBottomNav));
   double left(WidgetTester tester, Type page) =>
       tester.getTopLeft(find.byType(page, skipOffstage: false)).dx;
+
+  testWidgets('有通话小窗时，安卓在首页按返回回到通话页，不退出应用；没有时照常', (tester) async {
+    await show(tester);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    bool canLeave() => tester
+        .widgetList<PopScope>(find.ancestor(
+            of: find.byType(HomePages),
+            matching: find.byWidgetPredicate((w) => w is PopScope)))
+        .every((w) => w.canPop);
+    expect(canLeave(), isTrue);
+    final call = PhoneCall(contactId: 9, contactName: 'Bob', isOutgoing: false);
+    unawaited(call.open(nav).$2);
+    await settle(tester);
+    CallService().debugEmit(CallStateEvent(state: CallState.connected));
+    await settle(tester);
+    call.minimize();
+    await settle(tester);
+    expect(find.byType(CallMiniWindow), findsOneWidget);
+    expect(canLeave(), isFalse);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(CallScreen), findsOneWidget);
+    expect(find.byType(CallMiniWindow), findsNothing);
+    CallService().debugEmit(CallStateEvent(state: CallState.ended));
+    await tester.pump(const Duration(seconds: 2));
+    await settle(tester);
+    expect(find.byType(CallScreen), findsNothing);
+    expect(canLeave(), isTrue);
+    await close(tester);
+  });
 
   testWidgets('按底栏的顺序一页一页滑，两头滑不动；滑动时四页都不重新请求', (tester) async {
     await show(tester);

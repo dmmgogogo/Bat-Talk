@@ -67,6 +67,7 @@ import 'widgets/encrypted_image.dart';
 import 'widgets/expression_panel.dart';
 import 'widgets/voice_recorder_button.dart';
 import 'widgets/voice_message_bubble.dart';
+import '../call/phone_call.dart';
 import '../call/start_call.dart';
 import '../../../utils/dialogs.dart';
 import '../../widgets/sonar/skin_avatar.dart';
@@ -1253,6 +1254,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   Future<void> _pickImageFromCamera() async {
+    if (refuseCameraInCall(context)) return;
     final image = await _imagePicker.pickImage(
       source: ImageSource.camera,
       maxWidth: 1920,

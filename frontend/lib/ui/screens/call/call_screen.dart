@@ -5,102 +5,89 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../providers/message_provider.dart';
 import '../../../services/call_service.dart';
 import '../../../services/chat_visibility.dart';
 import '../../i18n/app_language_provider.dart';
 import '../../i18n/app_text.dart';
-import '../../../utils/dialogs.dart';
-import 'call_camera.dart';
-import 'call_session_controller.dart';
 import 'call_session_view.dart';
+import 'phone_call.dart';
 
 /// 手机的通话页，语音和视频共用：整页的 [CallSessionView]。
+///
+/// 返回按钮和安卓返回键都是收成小窗，见 [PhoneCall.minimize]。
 class CallScreen extends ConsumerStatefulWidget {
-  final int contactId;
-  final String contactName;
-  final String? contactAvatar;
-  final bool isOutgoing;
+  final PhoneCall call;
 
-  /// 拨的是视频，来电不用传。
-  final bool video;
-
-  @visibleForTesting
-  final CallService? callService;
-
-  const CallScreen({
+  /// 自己新建一通。
+  CallScreen({
     super.key,
-    required this.contactId,
-    required this.contactName,
-    this.contactAvatar,
-    required this.isOutgoing,
-    this.video = false,
-    this.callService,
-  });
+    required int contactId,
+    required String contactName,
+    String? contactAvatar,
+    required bool isOutgoing,
+
+    /// 拨的是视频，来电不用传。
+    bool video = false,
+    @visibleForTesting CallService? callService,
+  }) : call = PhoneCall(
+          contactId: contactId,
+          contactName: contactName,
+          contactAvatar: contactAvatar,
+          isOutgoing: isOutgoing,
+          video: video,
+          service: callService,
+        );
+
+  const CallScreen.session(this.call, {super.key});
 
   @override
   ConsumerState<CallScreen> createState() => _CallScreenState();
 }
 
 class _CallScreenState extends ConsumerState<CallScreen> {
-  late final CallSessionController _call = CallSessionController(
-    contactId: widget.contactId,
-    isOutgoing: widget.isOutgoing,
-    video: widget.video,
-    callService: widget.callService,
-    onConfirmCamera: () async =>
-        mounted &&
-        await confirmCameraIntro(
-            context, AppText(ref.read(appLanguageProvider)),
-            closeOn: _call.whenEnded),
-    onEnded: _showEndMessage,
-    onClose: _close,
-    onRecordSent: () => ref.invalidate(conversationsProvider),
-  );
+  /// 外层重建时可能传进来新的，一直用最初那一通。
+  late final PhoneCall _call = widget.call;
+  Route<void>? _route;
+  bool _attached = false;
 
   @override
   void initState() {
     super.initState();
     ChatVisibility.callPageOpened(this);
-    _call.start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_attached) return;
+    _attached = true;
+    _route = ModalRoute.of(context) as Route<void>?;
+    _call.attach(context);
   }
 
   @override
   void dispose() {
     ChatVisibility.callPageClosed(this);
-    _call.dispose();
+    _call.detach(_route);
     super.dispose();
-  }
-
-  void _showEndMessage(CallStateEvent event) {
-    final end = CallSessionController.endMessage(
-        event, AppText(ref.read(appLanguageProvider)));
-    if (end == null) return;
-    showToastOn(ScaffoldMessenger.of(context), end.message,
-        duration: end.duration);
-  }
-
-  /// 只关自己这一页：上面可能已经弹出下一通来电。
-  void _close() {
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive) return;
-    route.isCurrent
-        ? Navigator.of(context).pop()
-        : Navigator.of(context).removeRoute(route);
   }
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
-        // 返回手势不能关掉页面：通话和摄像头还开着，却没有画面和挂断按钮了
+        // 直接退出的话通话和摄像头还开着，却没有画面和挂断按钮，所以返回时留下小窗
         child: PopScope(
           canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _call.minimize();
+          },
           child: Scaffold(
             body: CallSessionView(
-              call: _call,
+              call: _call.controller,
               text: AppText(ref.watch(appLanguageProvider)),
-              contactName: widget.contactName,
-              contactAvatar: widget.contactAvatar,
+              contactName: _call.contactName,
+              contactAvatar: _call.contactAvatar,
+              onBack: _call.minimize,
             ),
           ),
         ),

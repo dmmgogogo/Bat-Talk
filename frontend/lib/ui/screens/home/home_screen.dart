@@ -37,6 +37,7 @@ import '../../../models/conversation_model.dart';
 import '../../../models/group_model.dart';
 import '../../../models/friend_model.dart';
 import '../../../utils/dialogs.dart';
+import '../call/phone_call.dart';
 import '../../../utils/json_utils.dart';
 import '../../../utils/truncate_preview.dart';
 import '../../desktop/desktop_nav.dart';
@@ -1038,7 +1039,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
       ),
     );
-    if (!DesktopLayout.enabled) return home;
+    if (!DesktopLayout.enabled) {
+      // 安卓在首页按返回会退出应用，通话就断了：有通话小窗时回到通话页
+      return ValueListenableBuilder(
+        valueListenable: PhoneCall.minimized,
+        builder: (context, call, child) => PopScope(
+          canPop: call == null,
+          onPopInvokedWithResult: (didPop, _) {
+            // 正在多选编辑时先退出编辑，由会话列表处理
+            if (!didPop && !editing) call?.expand();
+          },
+          child: child!,
+        ),
+        child: home,
+      );
+    }
     return DesktopShell(
       master: home,
       currentTab: _currentTab,
