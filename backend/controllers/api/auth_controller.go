@@ -4,18 +4,14 @@
 package api
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"secure-chat/pkg/jsonx"
 	"slices"
 	"strings"
 	"time"
@@ -781,7 +777,7 @@ func (c *AuthController) SetPassword() {
 		return
 	}
 
-	// ⚠️ 请求体含明文密码，本方法内禁止打印 req（含 jsonx.String(req) / %+v）
+	// ⚠️ 请求体含明文密码，本方法内禁止打印 req（含 %+v）
 	var req dto.SetPasswordReq
 	if err := c.ParseJson(&req); err != nil {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
@@ -1063,7 +1059,6 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 		c.Error(conf.PARAMS_ERROR, "缺少必要参数")
 		return
 	}
-	logs.Info("[VerifyIOSSupportPurchase] req=%s", jsonx.String(req))
 	logs.Info("[VerifyIOSSupportPurchase] start user=%d product=%s tx=%s receipt_len=%d", userID, req.ProductID, req.TransactionID, len(req.ReceiptData))
 
 	if strings.Count(req.ReceiptData, ".") == 2 {
@@ -1089,7 +1084,7 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 		return
 	}
 
-	verified, err := verifyAppleReceipt(req.ReceiptData)
+	verified, err := verifyAppleReceipt(req.ReceiptData, req.ProductID, req.TransactionID)
 	if err != nil {
 		logs.Error("[VerifyIOSSupportPurchase] 验单失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "验单失败")
@@ -1285,60 +1280,4 @@ func iosProductAmount(productID string) (float64, bool) {
 	}
 	amount, ok := productMap[productID]
 	return amount, ok
-}
-
-func verifyAppleReceipt(receiptData string) (bool, error) {
-	start := time.Now()
-	sharedSecret := web.AppConfig.DefaultString("ios_iap_shared_secret", "")
-	if strings.TrimSpace(sharedSecret) == "" {
-		return false, fmt.Errorf("ios_iap_shared_secret is empty")
-	}
-	payload := map[string]interface{}{
-		"receipt-data":             receiptData,
-		"password":                 sharedSecret,
-		"exclude-old-transactions": true,
-	}
-
-	verify := func(url string) (int, error) {
-		stepStart := time.Now()
-		body, _ := json.Marshal(payload)
-		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-		if err != nil {
-			return -1, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-
-		client := &http.Client{Timeout: 12 * time.Second}
-		resp, err := client.Do(req)
-		if err != nil {
-			return -1, err
-		}
-		defer resp.Body.Close()
-
-		var result struct {
-			Status int `json:"status"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-			return -1, err
-		}
-		logs.Info("[verifyAppleReceipt] url=%s status=%d elapsed_ms=%d", url, result.Status, time.Since(stepStart).Milliseconds())
-		return result.Status, nil
-	}
-
-	// 先验证生产环境
-	status, err := verify("https://buy.itunes.apple.com/verifyReceipt")
-	if err != nil {
-		return false, err
-	}
-
-	// 21007 = 沙盒凭证，回退到沙盒验证
-	if status == 21007 {
-		logs.Info("[verifyAppleReceipt] got 21007, fallback sandbox")
-		status, err = verify("https://sandbox.itunes.apple.com/verifyReceipt")
-		if err != nil {
-			return false, err
-		}
-	}
-	logs.Info("[verifyAppleReceipt] final_status=%d total_elapsed_ms=%d", status, time.Since(start).Milliseconds())
-	return status == 0, nil
 }
