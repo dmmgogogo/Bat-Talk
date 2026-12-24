@@ -3,6 +3,8 @@
 
 // 视频部分：假连接记录每一次原生调用，按顺序断言。
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:bat_talk/services/call_control.dart';
@@ -411,6 +413,63 @@ void main() {
       expect(side.pc.inits.single!.direction, TransceiverDirection.SendRecv);
       expect(side.pc.channelInit!.ordered, isTrue);
       expect(side.media.canSendVideo, isTrue);
+    });
+
+    test('VP8 和它的重传格式排到最前，其余一个字都不变', () {
+      const sdp = 'v=0\r\nm=audio 9 X 111 8\r\na=rtpmap:111 opus/48000/2\r\n'
+          'm=video 9 X 96 97 98 99 100 101 102\r\na=mid:1\r\n'
+          'a=rtpmap:96 H264/90000\r\na=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\n'
+          'a=rtpmap:98 VP9/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=98\r\n'
+          'a=rtpmap:100 VP8/90000\r\na=rtpmap:101 rtx/90000\r\n'
+          'a=fmtp:101 apt=100\r\na=rtpmap:102 red/90000\r\n'
+          'm=application 9 Y webrtc-datachannel\r\na=mid:2\r\n';
+      expect(
+          preferVp8(sdp),
+          sdp.replaceFirst('m=video 9 X 96 97 98 99 100 101 102',
+              'm=video 9 X 100 101 96 97 98 99 102'));
+      expect(preferVp8(preferVp8(sdp)), preferVp8(sdp));
+      for (final untouched in [
+        sdp.replaceAll('VP8', 'H265'),
+        'v=0\r\nm=audio 9 X 111\r\na=rtpmap:111 opus/48000/2\r\n',
+        '',
+      ]) {
+        expect(preferVp8(untouched), untouched);
+      }
+    });
+
+    test('对方塞满格式行也不会卡住', () {
+      final sdp = [
+        'm=video 9 X 96 97',
+        'a=rtpmap:96 H264/90000',
+        'a=rtpmap:97 VP8/90000',
+        for (var i = 0; i < 60000; i++) 'a=rtpmap:$i VP8/90000',
+      ].join('\r\n');
+      final watch = Stopwatch()..start();
+      preferVp8(sdp);
+      expect(watch.elapsedMilliseconds, lessThan(500));
+    });
+
+    test('真实的 iPhone、Mac、安卓 SDP：VP8 到最前，格式一个不少', () {
+      final samples = jsonDecode(
+          File('test/e2ee/call_sdp_samples.json').readAsStringSync()) as Map;
+      var checked = 0;
+      void walk(Object? value) {
+        if (value is Map) return value.values.forEach(walk);
+        if (value is! String || !value.contains('m=video')) return;
+        final after = preferVp8(value);
+        List<String> formats(String sdp) => RegExp(r'm=video \S+ \S+ ([\d ]+)')
+            .firstMatch(sdp)!
+            .group(1)!
+            .trim()
+            .split(' ');
+        expect(after, contains('a=rtpmap:${formats(after).first} VP8/90000'));
+        expect(formats(after).toSet(), formats(value).toSet());
+        expect(after.length, value.length);
+        checked++;
+      }
+
+      walk(samples);
+      expect(checked, greaterThanOrEqualTo(3));
     });
 
     test('被叫：只改视频收发器的方向，不挂轨', () async {

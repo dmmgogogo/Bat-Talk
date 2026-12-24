@@ -4,11 +4,13 @@
 // 通话信令加密接入（规格 1.5）：两个 CallService 经假服务器互通。
 // 假 PeerConnection 记录每一份 SDP 和 ICE，服务器可以改、扣、重放任意信令。
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:bat_talk/config/app_config.dart';
 import 'package:bat_talk/services/api_service.dart';
 import 'package:bat_talk/services/call_diagnostics_service.dart';
+import 'package:bat_talk/services/call_media.dart';
 import 'package:bat_talk/services/call_service.dart';
 import 'package:bat_talk/services/call_signaling.dart';
 import 'package:bat_talk/services/contact_key_service.dart';
@@ -478,6 +480,41 @@ void main() {
         expect(p.phase, CallSecurityPhase.plain);
         expect(p.call.security.value.emoji, isEmpty);
       }
+    });
+
+    group('视频优先 VP8', () {
+      late String h264First;
+      setUp(() {
+        final samples = jsonDecode(
+            File('test/e2ee/call_sdp_samples.json').readAsStringSync()) as Map;
+        h264First = (samples['ios'] as Map)
+            .values
+            .whereType<String>()
+            .firstWhere((s) => s.contains('m=video'));
+        expect(preferVp8(h264First), isNot(h264First));
+      });
+
+      test('主叫：发出去的、自己用的、对方收到的是同一份，emoji 照样一致', () async {
+        connect();
+        alice.sdp = h264First;
+        await callThrough();
+        expectConnected();
+        expect(alice.pcs.single.local!.sdp, preferVp8(h264First));
+        expect(alice.phase, CallSecurityPhase.emojiReady);
+        expect(alice.call.security.value.emoji, bob.call.security.value.emoji);
+      });
+
+      test('旧版主叫发来 H264 在前的 offer：被叫自己换顺序', () async {
+        connect();
+        final (_, offer) = await craftOffer(sdp: h264First);
+        server.deliver(offer);
+        await settle();
+        expect(bob.call.state, CallState.incoming);
+        await bob.call.answerCall();
+        await settle();
+        expect(bob.pcs.single.remote!.sdp, preferVp8(h264First));
+        expect(server.sent('call_answer'), hasLength(1));
+      });
     });
 
     for (final b in [false, true]) {

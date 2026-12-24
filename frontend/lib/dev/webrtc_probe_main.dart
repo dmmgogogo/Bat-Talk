@@ -20,6 +20,9 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 // ignore: implementation_imports
 import 'package:flutter_webrtc/src/native/media_stream_track_impl.dart';
 
+import '../services/call_media.dart';
+import '../services/call_video_stats.dart';
+
 const _mediaDefine = String.fromEnvironment('PROBE_MEDIA');
 final bool _useMedia =
     _mediaDefine.isEmpty ? Platform.isAndroid : _mediaDefine == 'true';
@@ -116,6 +119,7 @@ class _ProbePageState extends State<_ProbePage> with WidgetsBindingObserver {
   Future<void> _run() async {
     _log('START pid=$pid ${Platform.operatingSystem} '
         '${Platform.operatingSystemVersion} media=$_useMedia');
+    await const CallMediaPlatform().initialize();
     await _callerView.initialize();
     await _calleeView.initialize();
     await _step('enumerate', _enumerate);
@@ -136,6 +140,39 @@ class _ProbePageState extends State<_ProbePage> with WidgetsBindingObserver {
       await pair.close();
       return null;
     });
+
+    // 新旧版本互通时两个方向实际用什么格式，画面都要能动
+    for (final (caller, callee) in [
+      (true, true),
+      (true, false),
+      (false, true),
+      (false, false),
+    ]) {
+      await _step('codec caller=${caller ? 'new' : 'old'} '
+          'callee=${callee ? 'new' : 'old'}', () async {
+        final p = await _connect(
+            calleeSendRecv: true, callerVp8: caller, calleeVp8: callee);
+        // 没有摄像头也能看出两边各用什么格式发
+        for (final peer in [p.caller, p.callee]) {
+          _log('codec ${peer.name} sends '
+              '${videoStatsOf(await peer.pc.getStats())?['out']?['codec']}');
+        }
+        // 一次只开一个方向：同一个摄像头不能同时采集两路
+        var ok = true;
+        for (final (from, to) in [(p.caller, p.callee), (p.callee, p.caller)]) {
+          final capture = await _capture();
+          await from.video!.sender.replaceTrack(capture.track);
+          final moving = await _waitFrames(to.pc);
+          ok = ok && moving;
+          _log('codec ${from.name}->${to.name} moving=$moving '
+              '${videoStatsOf(await to.pc.getStats())?['in']}');
+          await from.video!.sender.replaceTrack(null);
+          await capture.stop();
+        }
+        await p.close();
+        return ok;
+      });
+    }
 
     _Pair? pair;
     final ok = await _step('B trackless negotiate + replaceTrack x3', () async {
@@ -246,7 +283,10 @@ class _ProbePageState extends State<_ProbePage> with WidgetsBindingObserver {
   }
 
   Future<_Pair> _connect(
-      {required bool calleeSendRecv, MediaStreamTrack? track}) async {
+      {required bool calleeSendRecv,
+      MediaStreamTrack? track,
+      bool callerVp8 = false,
+      bool calleeVp8 = false}) async {
     final a = await _peer('caller');
     final b = await _peer('callee');
     void trickle(_Peer from, _Peer to) {
@@ -291,6 +331,7 @@ class _ProbePageState extends State<_ProbePage> with WidgetsBindingObserver {
             .createDataChannel('bt-ctl', RTCDataChannelInit()..ordered = true));
 
     final offer = await a.pc.createOffer();
+    if (callerVp8) offer.sdp = preferVp8(offer.sdp!);
     await a.pc.setLocalDescription(offer);
     _describe('offer', offer.sdp!);
 
@@ -302,7 +343,11 @@ class _ProbePageState extends State<_ProbePage> with WidgetsBindingObserver {
       }
     }
 
-    await remote(b, offer);
+    await remote(
+        b,
+        calleeVp8
+            ? RTCSessionDescription(preferVp8(offer.sdp!), offer.type)
+            : offer);
     for (final t in await b.pc.getTransceivers()) {
       if (t.receiver.track?.kind == 'video') b.video = t;
     }
@@ -399,6 +444,13 @@ class _ProbePageState extends State<_ProbePage> with WidgetsBindingObserver {
     final covers = groups.length == 1 &&
         groups.first.split(' ').skip(1).toSet().containsAll(mids);
     _log('$name ${utf8.encode(sdp).length} bytes sections=$sections');
+    final video = lines.where((l) => l.startsWith('m=video')).join();
+    final order = [
+      for (final pt in video.split(' ').skip(3))
+        for (final l in lines)
+          if (l.startsWith('a=rtpmap:$pt ')) l.split(' ').last.split('/').first
+    ];
+    _log('$name video codecs=$order');
     _log(
         '$name fingerprints=${prints.length} distinct=${prints.toSet().length} '
         'groups=$groups coversAll=$covers');

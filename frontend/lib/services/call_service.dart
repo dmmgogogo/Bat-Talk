@@ -17,6 +17,7 @@ import 'call_control.dart';
 import 'call_diagnostics_service.dart';
 import 'call_media.dart';
 import 'call_signaling.dart';
+import 'call_video_stats.dart';
 import 'contact_key_service.dart';
 import 'e2ee/call_signal_codec.dart';
 import 'e2ee/e2ee_exceptions.dart';
@@ -632,6 +633,7 @@ class CallService {
       // 2. 创建 Offer。先加密再 setLocalDescription，用的是同一份 SDP
       final offer = await _negotiate(pc.createOffer(media.sdpOptions));
       if (_call != call) return;
+      offer.sdp = preferVp8(offer.sdp!);
       final content = await call.createOffer(offer.sdp!,
           media: media.state.value.intent);
       if (_call != call) return;
@@ -1338,7 +1340,7 @@ class CallService {
 
       // 2. 设置远程 Offer
       await _negotiate(pc.setRemoteDescription(
-          RTCSessionDescription(call.offerSdp, 'offer')));
+          RTCSessionDescription(preferVp8(call.offerSdp), 'offer')));
       await _flushPendingIceCandidates(call);
       if (_call != call) return;
       // 不碰摄像头，只准备好收发器和控制通道
@@ -2262,6 +2264,30 @@ class CallService {
     });
   }
 
+  CallVideoStatsWatcher? _videoStats;
+
+  /// 记下视频实际收发的情况。对方只看到一张不动的画面时，光看连接状态看不出来。
+  void _watchVideo(CallSignaling call) {
+    _videoStats?.stop();
+    _videoStats = CallVideoStatsWatcher(
+      read: () async {
+        final video = _videoState.value;
+        if (_call != call ||
+            !(video.remoteCamera || video.localCamera == CallCameraState.on)) {
+          return null;
+        }
+        final stats = await _peerConnection?.getStats();
+        return _call == call ? stats : null;
+      },
+      report: (stats, {required stalled}) => _recordDiag(
+        event: stalled ? 'video_stalled' : 'video_stats',
+        stage: 'video',
+        important: true,
+        payload: stats,
+      ),
+    )..start();
+  }
+
   Future<void> _onCallConnected(CallSignaling call) async {
     // 兜底取消振铃超时，避免已接通后被旧计时器误挂断
     _ringTimer?.cancel();
@@ -2289,6 +2315,7 @@ class CallService {
         'setup_ms': _elapsedMs(_callInitTime),
       },
     );
+    _watchVideo(call);
     if (call.encrypted && !call.isOutgoing) {
       _sasTimer = Timer(kCallSasTimeout, () {
         if (_call != call) return;
@@ -2421,6 +2448,8 @@ class CallService {
     _ringTimer?.cancel();
     _sasTimer?.cancel();
     _mediaTimer?.cancel();
+    _videoStats?.stop();
+    _videoStats = null;
     _disconnectTimer?.cancel();
     _disconnectTimer = null;
 

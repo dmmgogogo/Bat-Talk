@@ -27,6 +27,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -83,6 +84,16 @@ class CallMediaPlatform {
 
   bool get isDesktop => DesktopCaps.isDesktop;
 
+  /// 安卓上 VP8 用软件编解码，不碰厂商的硬件编解码，原因见 [preferVp8]。插件只认第一次
+  /// 初始化，要在用到视频库的任何功能之前调用；之后再调没有作用。
+  Future<void> initialize() async {
+    if (!Platform.isAndroid) return;
+    // VP9 是插件原来的默认值
+    await WebRTC.initialize(options: {
+      'forceSWCodecList': ['VP8', 'VP9'],
+    });
+  }
+
   Future<MediaStream> getUserMedia(Map<String, dynamic> constraints) =>
       navigator.mediaDevices.getUserMedia(constraints);
 
@@ -127,6 +138,49 @@ class CallMediaPlatform {
 
   RTCVideoRenderer createRenderer() => RTCVideoRenderer();
 }
+
+/// 把 SDP 里视频的 VP8（和它的重传格式）排到最前，双方就会优先用它；其余格式按原来的
+/// 顺序留在后面，对方只会 H264 时照样能通。没有视频段或没有 VP8 时原样返回。
+///
+/// H264 在安卓上走厂商的硬件解码，有的机型解出第一帧之后就一直停在那张画面。
+///
+/// 主叫改自己的 offer（加密和 setLocalDescription 之前），被叫改收到的 offer（只在
+/// setRemoteDescription 时），answer 会跟着 offer 的顺序。不用插件的 setCodecPreferences：
+/// 协商之前收发器还没有编号，iOS、Mac 上会设到声音的收发器上，也不报错
+/// （flutter_webrtc 0.12.11 transceiverToMap）。
+String preferVp8(String sdp) {
+  final lines = sdp.split('\n');
+  final start = lines.indexWhere((l) => l.startsWith('m=video '));
+  if (start < 0) return sdp;
+  var end = lines.indexWhere((l) => l.startsWith('m='), start + 1);
+  if (end < 0) end = lines.length;
+  // m=video 端口 协议 格式…
+  final parts = lines[start].trimRight().split(' ');
+  final formats = parts.skip(3).toList();
+  final vp8 = <String>{}, retransmits = <String, String>{};
+  // 内容由对方决定，只扫一遍
+  for (final line in lines.getRange(start + 1, end)) {
+    if (_rtpmapVp8.firstMatch(line)?.group(1) case final format?) {
+      vp8.add(format);
+    } else if (_fmtpApt.firstMatch(line) case final match?) {
+      retransmits[match.group(1)!] = match.group(2)!;
+    }
+  }
+  bool first(String format) =>
+      vp8.contains(format) || vp8.contains(retransmits[format]);
+  if (!formats.any(vp8.contains)) return sdp;
+  final tail = lines[start].endsWith('\r') ? '\r' : '';
+  lines[start] = [
+        ...parts.take(3),
+        ...formats.where(first),
+        ...formats.where((f) => !first(f)),
+      ].join(' ') +
+      tail;
+  return lines.join('\n');
+}
+
+final _rtpmapVp8 = RegExp(r'^a=rtpmap:(\d+) VP8/', caseSensitive: false);
+final _fmtpApt = RegExp(r'^a=fmtp:(\d+) apt=(\d+)');
 
 /// 开摄像头的结果。
 enum CallCameraResult {
@@ -215,7 +269,10 @@ class CallMediaController {
           encrypted: encrypted,
           isOutgoing: isOutgoing,
           intent: intent,
-        ));
+        )) {
+    // 每通电话最先建的就是它。原生调用按顺序执行，后面的不用等
+    unawaited(_quietly('初始化视频库', _platform.initialize));
+  }
 
   /// 密文信令的通话才有视频。
   final bool encrypted;
