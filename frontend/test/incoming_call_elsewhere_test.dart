@@ -35,8 +35,11 @@ class _Sink implements WebSocketSink {
   final List<Map<String, dynamic>> sent;
   _Sink(this.sent);
   @override
-  void add(dynamic event) =>
-      sent.add(jsonDecode(event as String) as Map<String, dynamic>);
+  void add(dynamic event) {
+    final message = jsonDecode(event as String) as Map<String, dynamic>;
+    // 接听前会先发心跳确认连接，这里只看别的
+    if (message['type'] != 'ping') sent.add(message);
+  }
   @override
   Future close([int? closeCode, String? closeReason]) async {}
   @override

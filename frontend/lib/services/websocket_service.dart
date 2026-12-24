@@ -301,9 +301,16 @@ class WebSocketService {
       // WebSocketChannel.connect 是惰性的：拨号失败不抛同步异常，只会让 ready 失败 /
       // stream onError。必须等握手完成后才置 isConnected，否则失败瞬间会误判为已连接。
       try {
-        await channel.ready;
+        // 网络刚断时握手会一直卡着，等系统超时要一分多钟，期间谁都连不了
+        await channel.ready.timeout(handshakeTimeout);
       } catch (e) {
         _logger.e('WebSocket: 握手失败 - $_wsUrl', error: redactUrlToken(e));
+        if (!identical(_channel, channel)) {
+          // 等的时候已经断开或换了连接，只收拾自己的
+          unawaited(sub.cancel());
+          unawaited(channel.sink.close());
+          return;
+        }
         _teardownChannel();
         _scheduleReconnect();
         if (gen == _connectGen &&
@@ -377,6 +384,33 @@ class WebSocketService {
     _reconnectAttempts = 0;
     await connect();
   }
+
+  /// 要紧的内容发出去之前调用：确认连接真的通，断了就重连并等它连上。[timeout] 内连不上返回 false。
+  ///
+  /// 刚从 Wi-Fi 换到流量时，旧连接已经断了，[isConnected] 却还是 true，这时发出去的内容会直接丢掉。
+  Future<bool> waitUntilReady(
+      {Duration timeout = const Duration(seconds: 10)}) async {
+    // 先订阅再检查，免得正好在中间连上
+    final connected = Completer<void>();
+    final sub = onConnected.listen((_) {
+      if (!connected.isCompleted) connected.complete();
+    });
+    try {
+      await (() async {
+        await ensureAlive();
+        if (!_isConnected) await connected.future;
+      })()
+          .timeout(timeout);
+      return _isConnected;
+    } on TimeoutException {
+      return _isConnected;
+    } finally {
+      unawaited(sub.cancel());
+    }
+  }
+
+  /// 握手最多等多久。
+  static const Duration handshakeTimeout = Duration(seconds: 8);
 
   /// 等着确认连接还活着，收到心跳回应就完成。
   Completer<void>? _probe;

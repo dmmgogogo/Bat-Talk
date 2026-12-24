@@ -44,7 +44,9 @@ class _Sink implements WebSocketSink {
   bool closed = false;
   @override
   void add(dynamic event) {
-    if (!closed) sent.add((jsonDecode(event as String) as Map)['type'] as String);
+    final type = (jsonDecode(event as String) as Map)['type'] as String;
+    // 拨号前会先发心跳确认连接，这里只看别的
+    if (!closed && type != 'ping') sent.add(type);
   }
 
   @override

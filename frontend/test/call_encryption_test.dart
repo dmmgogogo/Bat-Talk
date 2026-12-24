@@ -51,6 +51,14 @@ class FakeWs extends _Fake implements WebSocketService {
   final incoming = StreamController<WsMessage>.broadcast(sync: true);
   FakeWs(this.server, this.userId);
 
+  /// 拨号前确认连接的结果，默认是通的。
+  Future<bool> Function() ready = () async => true;
+
+  @override
+  Future<bool> waitUntilReady(
+          {Duration timeout = const Duration(seconds: 10)}) =>
+      ready();
+
   @override
   Stream<WsMessage> get messageStream => incoming.stream;
 
@@ -364,6 +372,41 @@ void main() {
     await settle();
   }
 
+  test('拨号时连接已断：等重连好了再发呼叫；连不上就提示网络中断，不发呼叫', () async {
+    connect();
+    final reconnected = Completer<bool>();
+    server.online[aliceId]!.ready = () => reconnected.future;
+    final calling = alice.call.makeCall(bobId);
+    await settle();
+    expect(server.sent(WsMessageType.callOffer), isEmpty);
+    expect(alice.call.state, CallState.outgoing);
+    reconnected.complete(true);
+    await calling;
+    await settle();
+    expect(server.sent(WsMessageType.callOffer), hasLength(1));
+    expect(bob.call.state, CallState.incoming);
+    alice.call.hangup();
+    await settle();
+
+    // 等的时候挂断，连上以后也不能再发出去
+    server.log.clear();
+    final late = Completer<bool>();
+    server.online[aliceId]!.ready = () => late.future;
+    final cancelled = alice.call.makeCall(bobId);
+    await settle();
+    alice.call.hangup();
+    late.complete(true);
+    await cancelled;
+    await settle();
+    expect(server.sent(WsMessageType.callOffer), isEmpty);
+
+    server.online[aliceId]!.ready = () async => false;
+    await alice.call.makeCall(bobId);
+    await settle();
+    expect(server.sent(WsMessageType.callOffer), isEmpty);
+    expect(alice.call.state, CallState.idle);
+  });
+
   void expectConnected() {
     expect(alice.call.state, CallState.connected);
     expect(bob.call.state, CallState.connected);
@@ -373,6 +416,34 @@ void main() {
     expect(alice.pcs.single.candidates, [bob.candidate(1), bob.candidate(2)]);
     expect(bob.pcs.single.candidates, [alice.candidate(1), alice.candidate(2)]);
   }
+
+  test('接听时连接已断：等重连好了再发应答；连不上就提示网络中断，不会假装接通', () async {
+    connect();
+    await alice.call.makeCall(bobId);
+    await settle();
+    final reconnected = Completer<bool>();
+    server.online[bobId]!.ready = () => reconnected.future;
+    final answering = bob.call.answerCall();
+    await settle();
+    expect(server.sent(WsMessageType.callAnswer), isEmpty);
+    expect(bob.call.state, isNot(CallState.connected));
+    reconnected.complete(true);
+    await answering;
+    await settle();
+    expect(server.sent(WsMessageType.callAnswer), hasLength(1));
+    expectConnected();
+    alice.call.hangup();
+    await settle();
+
+    server.log.clear();
+    await alice.call.makeCall(bobId);
+    await settle();
+    server.online[bobId]!.ready = () async => false;
+    await bob.call.answerCall();
+    await settle();
+    expect(server.sent(WsMessageType.callAnswer), isEmpty);
+    expect(bob.call.state, CallState.idle);
+  });
 
   /// 以 Alice 的身份造一条 offer。
   Future<(CallerCallSession, WsMessage)> craftOffer(

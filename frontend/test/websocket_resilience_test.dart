@@ -320,6 +320,79 @@ void main() {
     });
   });
 
+  test('发出去之前确认连接：换网络后旧连接已断，重连上了才算好；一直连不上返回 false', () {
+    fakeAsync((async) {
+      final channels = <FakeWebSocketChannel>[];
+      final ws = WebSocketService();
+      ws.channelFactory = (_) {
+        final c = FakeWebSocketChannel();
+        channels.add(c);
+        return c;
+      };
+      ws.connect();
+      async.flushMicrotasks();
+
+      bool? ready;
+      ws.waitUntilReady().then((v) => ready = v);
+      async.elapse(const Duration(milliseconds: 1900));
+      expect(ready, isNull, reason: '旧连接没有回应，不能当成是通的');
+      async.elapse(const Duration(milliseconds: 200));
+      expect(channels, hasLength(2));
+      expect(ready, isTrue);
+
+      // 连接正常时有回应就马上返回，不多等
+      ready = null;
+      ws.waitUntilReady().then((v) => ready = v);
+      async.flushMicrotasks();
+      channels.last.emit('{"type":"pong","timestamp":1}');
+      async.flushMicrotasks();
+      expect(ready, isTrue);
+
+      // 完全没有网
+      ready = null;
+      ws.channelFactory = (_) => throw const SocketException('没有网络');
+      ws.waitUntilReady().then((v) => ready = v);
+      async.elapse(const Duration(seconds: 9));
+      expect(ready, isNull);
+      async.elapse(const Duration(seconds: 2));
+      expect(ready, isFalse);
+      ws.disconnect();
+    });
+  });
+
+  test('握手卡住 8 秒就放弃重来；期间已换了账号时，不碰新的连接', () {
+    fakeAsync((async) {
+      final channels = <FakeWebSocketChannel>[];
+      final ws = WebSocketService();
+      ws.channelFactory = (_) {
+        final c = FakeWebSocketChannel(manualReady: channels.isEmpty);
+        channels.add(c);
+        return c;
+      };
+      ws.connect();
+      async.elapse(const Duration(seconds: 7));
+      expect(channels, hasLength(1));
+      async.elapse(const Duration(seconds: 3));
+      expect(channels, hasLength(2));
+      expect(channels.first.sinkClosed, isTrue);
+      expect(ws.isConnected, isTrue);
+      ws.disconnect();
+
+      channels.clear();
+      ws.connect();
+      async.elapse(const Duration(seconds: 2));
+      ws.disconnect();
+      ws.connect();
+      async.flushMicrotasks();
+      expect(ws.isConnected, isTrue);
+      async.elapse(const Duration(seconds: 9));
+      expect(channels, hasLength(2));
+      expect(channels.last.sinkClosed, isFalse);
+      expect(ws.isConnected, isTrue);
+      ws.disconnect();
+    });
+  });
+
   test('T3b: 持续收到 pong 时不应误判半开', () {
     FakeAsync().run((async) {
       final base = DateTime(2020, 1, 1);

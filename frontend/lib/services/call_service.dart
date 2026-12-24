@@ -613,6 +613,8 @@ class CallService {
         direction: 'outgoing',
         remoteUserId: recipientUserId,
       );
+      // 和后面的准备同时进行，连接正常时不会多等
+      final ready = _wsService.waitUntilReady();
       await _startSystemOutgoing(call);
       if (_call != call) return;
 
@@ -641,6 +643,9 @@ class CallService {
         _logger.i('[Call] 准备期间通话已结束，不再发起呼叫');
         return;
       }
+      // 刚换过网络时旧连接可能已经断了，呼叫发进去就丢了，对方不会响铃
+      if (!await ready) throw const _CallTimeout(CallFailure.networkLost);
+      if (_call != call) return;
       _requireStillAllowed(call);
 
       // 3. 通过 WebSocket 发送 Offer
@@ -1324,6 +1329,7 @@ class CallService {
         await _requireUsableContactKey(call.remoteUserId);
       }
       if (_call != call) return;
+      final ready = _wsService.waitUntilReady();
 
       // 1. 创建 PeerConnection，打开麦克风
       final media = _media!;
@@ -1352,6 +1358,9 @@ class CallService {
           supportsVideo: media.canSendVideo);
       if (_call != call) return;
       await _negotiate(pc.setLocalDescription(answer));
+      if (_call != call) return;
+      // 与拨号一样：发进断掉的连接就丢了，这边显示接通却没有声音
+      if (!await ready) throw const _CallTimeout(CallFailure.networkLost);
       if (_call != call) return;
       _requireStillAllowed(call);
 
