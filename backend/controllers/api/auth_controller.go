@@ -148,8 +148,8 @@ func (c *AuthController) VerifySMS() {
 		c.Error(conf.PARAMS_ERROR, "用户名不能为空")
 		return
 	}
-	if len([]rune(req.Username)) < 6 {
-		c.Error(conf.PARAMS_ERROR, "用户名长度必须大于等于6位")
+	if len([]rune(req.Username)) < 3 {
+		c.Error(conf.PARAMS_ERROR, "用户名至少3位")
 		return
 	}
 

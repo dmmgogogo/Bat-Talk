@@ -313,6 +313,13 @@ void main() {
     await tester.tap(button('注册'));
     await tester.pump();
     expect(find.text('两次输入的密码不一致'), findsOneWidget);
+    for (final name in ['ab', '小明']) {
+      await tester.enterText(find.byType(TextField).at(1), name);
+      await tester.tap(button('注册'));
+      await tester.pump();
+      expect(find.text('用户名至少3位'), findsOneWidget, reason: name);
+    }
+    await tester.enterText(find.byType(TextField).at(1), 'abc');
     await tester.enterText(find.byType(TextField).at(2), '');
     await tester.tap(button('注册'));
     await tester.pump();
@@ -326,6 +333,7 @@ void main() {
     await tester.tap(find.byType(Checkbox));
     await tester.tap(button('注册'));
     await until(tester, () => to('/auth/verify-sms').isNotEmpty, '注册请求');
+    expect(to('/auth/verify-sms').single['username'], 'abc');
     expect(to('/auth/verify-sms').single.keys,
         isNot(anyOf(contains('answer'), contains('math_token'))));
     await until(tester, () => !shown(find.byType(CircularProgressIndicator)),

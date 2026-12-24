@@ -480,7 +480,7 @@ class AppText {
     'login_phone_no_spaces': 'Phone number cannot contain spaces',
     'login_code_required': 'Please enter verification code',
     'login_username_required': 'Please enter username',
-    'login_username_length_invalid': 'Username must be at least 6 characters',
+    'login_username_length_invalid': 'Username must be at least 3 characters',
     'login_username_no_spaces': 'Username cannot contain spaces',
     'login_code_sent': 'Verification code sent',
     // Password
@@ -1519,7 +1519,7 @@ class AppText {
     'login_phone_no_spaces': '電話番号に空白は使えません',
     'login_code_required': '認証コードを入力してください',
     'login_username_required': 'ユーザー名を入力してください',
-    'login_username_length_invalid': 'ユーザー名は6文字以上にしてください',
+    'login_username_length_invalid': 'ユーザー名は3文字以上にしてください',
     'login_username_no_spaces': 'ユーザー名に空白は使えません',
     'login_code_sent': '認証コードを送信しました',
     // Password
@@ -2556,7 +2556,7 @@ class AppText {
     'login_phone_no_spaces': '手机号不允许包含空格',
     'login_code_required': '请输入验证码',
     'login_username_required': '请输入用户名',
-    'login_username_length_invalid': '用户名长度必须大于等于6位',
+    'login_username_length_invalid': '用户名至少3位',
     'login_username_no_spaces': '用户名不允许包含空格',
     'login_code_sent': '验证码已发送',
     // Password

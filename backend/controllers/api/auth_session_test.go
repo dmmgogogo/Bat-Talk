@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -248,6 +249,20 @@ func TestRegister_WithDevice(t *testing.T) {
 	var n int
 	if err := o.Raw(`SELECT COUNT(*) FROM devices WHERE user_id = ? AND install_id = ?`, claims.UserID, sessionDeviceB).QueryRow(&n); err != nil || n != 1 {
 		t.Fatalf("应写入设备行, got %d %v", n, err)
+	}
+}
+
+// TestRegister_UsernameLength 用户名最少 3 位，按字数算，前后空格不算。
+func TestRegister_UsernameLength(t *testing.T) {
+	_, h := setupSessionTest(t)
+	for i, tc := range []struct {
+		name string
+		want int64
+	}{{"ab", conf.PARAMS_ERROR}, {" ab ", conf.PARAMS_ERROR}, {"小明", conf.PARAMS_ERROR}, {"abc", conf.SUCCESS}, {"王小明", conf.SUCCESS}} {
+		body := asNewClient(map[string]interface{}{"phone_number": fmt.Sprintf("+659000031%d", i), "username": tc.name, "password": keyTestPassword})
+		if r := post(t, h, "/auth/verify-sms", "", body); r.Code != tc.want {
+			t.Errorf("%q code got %d, want %d", tc.name, r.Code, tc.want)
+		}
 	}
 }
 

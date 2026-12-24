@@ -51,7 +51,7 @@ type MathChallengeResp struct {
 // VerifySMSReq 注册请求。旧版客户端还会带 answer、math_token，不解析、直接忽略。
 type VerifySMSReq struct {
 	PhoneNumber string `json:"phone_number" valid:"Required"`
-	Username    string `json:"username" valid:"Required;MinSize(6);MaxSize(50)"`
+	Username    string `json:"username" valid:"Required;MinSize(3);MaxSize(50)"`
 	Password    string `json:"password"` // 登录密码（注册必填，强度校验在 controller 手写）
 	DeviceInfoReq
 }

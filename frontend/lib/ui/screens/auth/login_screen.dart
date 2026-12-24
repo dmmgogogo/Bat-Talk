@@ -115,7 +115,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
-    if (_isRegister && _usernameController.text.trim().runes.length < 6) {
+    if (_isRegister && _usernameController.text.trim().runes.length < 3) {
       setState(() => _errorMessage = _text.t('login_username_length_invalid'));
       return;
     }
