@@ -171,6 +171,9 @@ flutter run --release -d <device_id>    # iOS 真机
 - `frontend/ios`、`frontend/macos` 工程：团队号和应用标识
 - `frontend/shorebird.yaml`：热更新应用号，不用热更新可以不管
 - `backend/conf/app.conf`：从 `app.example.conf` 复制后填写，不要提交
+- `frontend/android/app/google-services.json`：可选，要用 FCM 推送才放，不要提交
+
+已知问题：Flutter 3.41.6 配 Xcode 27.2 编译 iOS 模拟器版会报 `Flutter does not contain architectures`，真机版不受影响。
 
 ## 许可证
 
