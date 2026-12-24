@@ -9,6 +9,8 @@
 
 <p align="center"><a href="https://chat.iamxmm.xyz/"><b>chat.iamxmm.xyz</b></a><br>官网，下载 iPhone、安卓和 Mac 版</p>
 
+<p align="center">作者 iamxmm · <a href="https://x.com/iamxmm20">X @iamxmm20</a></p>
+
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-black" alt="许可证：AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/iOS%20%C2%B7%20Android%20%C2%B7%20macOS-black" alt="iOS、安卓、macOS">
@@ -102,7 +104,7 @@ docs/        协议和设计规格
 
 | 你可以 | 你必须 |
 |---|---|
-| 使用、研究、修改、分享 | 保留版权声明和署名「Bat Talk by dmmgogogo」 |
+| 使用、研究、修改、分享 | 保留版权声明和署名「Bat Talk by iamxmm」 |
 | 商用 | 发布改过的版本，**或者用它给别人提供网络服务**时，以同样的许可证提供完整源码 |
 | 架设自己的服务器 | 改过的版本要写明改过，并换成自己的名字、标志和图标 |
 

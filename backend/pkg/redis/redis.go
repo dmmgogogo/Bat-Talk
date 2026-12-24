@@ -20,7 +20,7 @@ const Nil = goredis.Nil
 type Opt struct {
 	AliasName    string   // 默认 default，同名再 Init 会替换
 	IsCluster    bool     // false 时只用 Addrs[0]
-	Addrs        []string // 默认 127.0.0.1:6379
+	Addrs        []string // 必填
 	Network      string   // 默认 tcp，集群不支持
 	Username     string
 	Password     string
@@ -44,8 +44,8 @@ var (
 // Init 建立连接，在启动时调用一次。这里不探测连通性，连不上时由各个命令返回错误。
 func Init(opt *Opt) {
 	addrs := opt.Addrs
-	if len(addrs) == 0 {
-		addrs = []string{"127.0.0.1:6379"}
+	if len(addrs) == 0 || addrs[0] == "" {
+		panic("redis: 没有配置 Addrs") // 不猜默认地址，免得连错实例
 	}
 	var c goredis.UniversalClient
 	if opt.IsCluster {

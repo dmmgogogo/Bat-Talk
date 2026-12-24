@@ -5,6 +5,7 @@ package main
 
 import (
 	stdctx "context" // 标准库 context，别名以避开下方 beego 的 web/context 包
+	"encoding/base64"
 	"fmt"
 	"log"
 	"os"
@@ -28,7 +29,7 @@ import (
 	"github.com/beego/i18n"
 )
 
-// 启动时打在控制台上的蝙蝠声波，和应用图标是同一条线。Bat Talk by dmmgogogo
+// 启动时打在控制台上的蝙蝠声波，和应用图标是同一条线。署名用 Base64 存着，打印时才解开
 const banner = `
                        |                           |
                      |||           | | |          |||
@@ -45,7 +46,7 @@ const banner = `
                                     | |
 
                     Echo to connect, vanish in silence
-                    Bat Talk by dmmgogogo
+                    %s
 
 `
 
@@ -81,7 +82,8 @@ func main() {
 	pushManager := push.GetManager()
 	websocket.InitWebSocketHub(pushManager)
 
-	fmt.Print(banner)
+	mark, _ := base64.StdEncoding.DecodeString("QmF0IFRhbGsgYnkgaWFteG1tIMK3IFggQGlhbXhtbTIw")
+	fmt.Printf(banner, mark)
 	log.Println("Secure Chat Server starting...v1.0.1")
 
 	// 在独立 goroutine 启动 Beego Web 服务器。

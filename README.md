@@ -9,6 +9,8 @@
 
 <p align="center"><a href="https://chat.iamxmm.xyz/"><b>chat.iamxmm.xyz</b></a><br>Website and downloads for iPhone, Android and Mac</p>
 
+<p align="center">Made by iamxmm · <a href="https://x.com/iamxmm20">X @iamxmm20</a></p>
+
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-black" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/iOS%20%C2%B7%20Android%20%C2%B7%20macOS-black" alt="iOS, Android, macOS">
@@ -102,7 +104,7 @@ docs/        Protocol and design specifications
 
 | You can | You must |
 |---|---|
-| Use, study, change and share it | Keep the copyright notices and the credit “Bat Talk by dmmgogogo” |
+| Use, study, change and share it | Keep the copyright notices and the credit “Bat Talk by iamxmm” |
 | Use it commercially | Offer your full source code under the same license when you distribute a changed version **or let people use it over a network** |
 | Run your own server | Mark changed versions as changed, and give them your own name, logo and icon |
 

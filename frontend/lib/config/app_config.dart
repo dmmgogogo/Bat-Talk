@@ -16,7 +16,7 @@ class AppConfig {
 
   // App 信息
   static const String appName = 'Bat Talk';
-  static const String appVersion = '1.10.4+24';
+  static const String appVersion = '1.10.5+25';
 
   // 发版。全部写死，不采用服务器下发的值。
   // ⚠️ 下面的域名、公钥、TestFlight 链接和证书指纹都要换成你自己的

@@ -35,6 +35,8 @@ void main() {
     expect(authorOpacity(tester), 0);
     await tester.pumpAndSettle();
     expect(authorOpacity(tester), 1);
+    expect(find.text(EchoScreen.handle), findsOneWidget);
+    expect(EchoScreen.handle, startsWith('X @'));
     await tester.tap(find.byType(EchoScreen));
     await tester.pumpAndSettle();
     expect(find.byType(EchoScreen), findsNothing);

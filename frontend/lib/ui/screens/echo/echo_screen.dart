@@ -1,6 +1,7 @@
 // Copyright (C) 2026 dmmgogogo
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,8 +12,10 @@ import 'package:flutter/material.dart';
 class EchoScreen extends StatefulWidget {
   const EchoScreen({super.key});
 
-  static const String author = 'Bat Talk by dmmgogogo';
-  static const String since = 'since 2026.02.03';
+  /// 作者署名，用 Base64 存着，显示时才解开。NOTICE 要求保留。
+  static final String author = utf8.decode(base64.decode('QmF0IFRhbGsgYnkgaWFteG1t'));
+  static final String handle = utf8.decode(base64.decode('WCBAaWFteG1tMjA='));
+  static final String since = utf8.decode(base64.decode('c2luY2UgMjAyNi4wMi4wMw=='));
 
   static Route<void> route() => PageRouteBuilder<void>(
         settings: const RouteSettings(name: 'echo'),
@@ -57,7 +60,8 @@ class _EchoScreenState extends State<EchoScreen>
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: '${EchoScreen.author}, ${EchoScreen.since}',
+      label:
+          '${EchoScreen.author}, ${EchoScreen.handle}, ${EchoScreen.since}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => Navigator.of(context).maybePop(),
@@ -88,16 +92,22 @@ class _EchoScreenState extends State<EchoScreen>
                   const SizedBox(height: 28),
                   Opacity(
                     opacity: _span(.82, 1),
-                    child: const Column(children: [
+                    child: Column(children: [
                       Text(EchoScreen.author,
-                          style: TextStyle(
+                          style: const TextStyle(
                               color: Colors.white,
                               fontSize: 15,
                               fontWeight: FontWeight.w500,
                               letterSpacing: 1.2)),
-                      SizedBox(height: 6),
+                      const SizedBox(height: 6),
+                      Text(EchoScreen.handle,
+                          style: const TextStyle(
+                              color: Color(0xFFB8B8B8),
+                              fontSize: 13,
+                              letterSpacing: .6)),
+                      const SizedBox(height: 6),
                       Text(EchoScreen.since,
-                          style: TextStyle(
+                          style: const TextStyle(
                               color: Color(0xFF7A7A7A),
                               fontSize: 12,
                               letterSpacing: 1)),
