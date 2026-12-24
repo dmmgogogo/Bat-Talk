@@ -9,7 +9,6 @@ import (
 
 func init() {
 	// 页面路由
-	web.Router("/", &api.PageController{}, "get:Index")
 	web.Router("/privacy", &api.PageController{}, "get:Privacy")
 	web.Router("/terms", &api.PageController{}, "get:Terms")
 

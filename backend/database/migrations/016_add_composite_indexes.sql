@@ -4,7 +4,7 @@
 -- 目的：为高频查询补充复合索引，配合 N+1 优化降低扫描量。纯性能变更，不改数据。
 --
 -- ⚠️ 执行须知（重要）：
---   1. 本项目 dbase 初始化 SyncDB=false（见 std-library-slim/dbase：仅当 opt.SyncDB 为真
+--   1. 本项目 dbase 初始化 SyncDB=false（见 pkg/dbase：仅当 opt.SyncDB 为真
 --      才 RunSyncdb），ORM 不会自动建这些索引，必须在生产 MySQL 手动执行本脚本。
 --   2. 可以重复执行：已有等效索引（按列判断，不看名字）就跳过。自查：
 --

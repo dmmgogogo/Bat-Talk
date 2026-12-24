@@ -23,7 +23,7 @@ flutter pub get
 flutter pub run build_runner build --delete-conflicting-outputs
 
 # 3. 运行应用
-flutter run -d chrome  # Web
+flutter run -d macos   # Mac
 flutter run -d ios     # iOS
 flutter run -d android # Android
 ```

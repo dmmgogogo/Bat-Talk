@@ -2,10 +2,10 @@ package services
 
 import (
 	"database/sql"
+	"secure-chat/pkg/dbase"
+	"secure-chat/pkg/jsonx"
+	"secure-chat/pkg/redis"
 	"secure-chat/services/push"
-	"std-library-slim/dbase"
-	"std-library-slim/json"
-	"std-library-slim/redis"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
@@ -15,7 +15,7 @@ import (
 // InitMySQL 初始化 MySQL
 func InitMySQL() {
 	opt := dbase.Opt{}
-	err := json.ParseE(web.AppConfig.DefaultString("MYSQL_CONFIG", ""), &opt)
+	err := jsonx.ParseE(web.AppConfig.DefaultString("MYSQL_CONFIG", ""), &opt)
 	if err != nil {
 		logs.Error("Failed to init MySQL: %v", err)
 		panic(err)
@@ -26,7 +26,7 @@ func InitMySQL() {
 // InitRedis 初始化Redis
 func InitRedis() {
 	opt := redis.Opt{}
-	err := json.ParseE(web.AppConfig.DefaultString("REDIS_CONFIG", ""), &opt)
+	err := jsonx.ParseE(web.AppConfig.DefaultString("REDIS_CONFIG", ""), &opt)
 	if err != nil {
 		logs.Error("Failed to init Redis: %v", err)
 		panic(err)
@@ -43,7 +43,7 @@ func CloseMySQL() {
 // CloseRedis 关闭 Redis 连接
 func CloseRedis() {
 	// redis.RDB() 返回的是全局管理的客户端，无需手动关闭
-	logs.Info("[Redis] Connection pool managed by std-library-slim")
+	logs.Info("[Redis] Connection pool managed by go-redis")
 }
 
 // GetDB 获取底层 *sql.DB（仅用于复杂多行查询，其他场景请使用 dbase.Orm()）

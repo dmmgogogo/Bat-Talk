@@ -52,7 +52,6 @@ frontend/.flutter-plugins-dependencies
 frontend/.packages
 # pubspec.lock 必须跟踪：Shorebird 热更要求 release 和 patch 用同一份依赖版本，
 # 否则重新解析后连自动生成的 NOTICES.Z 都会变，shorebird patch 会判定 asset diff 拒绝发补丁。
-# 详见 docs/shorebird-hot-update.md
 frontend/.pub-cache/
 frontend/.pub/
 frontend/coverage/

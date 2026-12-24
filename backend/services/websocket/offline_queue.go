@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"

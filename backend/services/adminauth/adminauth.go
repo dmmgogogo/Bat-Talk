@@ -18,7 +18,7 @@ import (
 
 	"secure-chat/utils"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"github.com/beego/beego/v2/core/logs"
 	"github.com/beego/beego/v2/server/web"
@@ -226,7 +226,7 @@ func TouchSession(token string) bool {
 		return false
 	}
 	// 只延长、不重写：登出之后不会被并发的请求写回来
-	ok, err := redis.RDB().Expire(key, min(SessionIdle, left), true)
+	ok, err := redis.RDB().PExpire(key, min(SessionIdle, left))
 	return err == nil && ok
 }
 

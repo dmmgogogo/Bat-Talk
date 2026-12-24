@@ -15,7 +15,8 @@ class AppConfig {
   static const String appName = 'Bat Talk';
   static const String appVersion = '1.10.3+23';
 
-  // 发版（docs/desktop-and-distribution-plan.md 4.2）。全部写死，不采用服务器下发的值
+  // 发版。全部写死，不采用服务器下发的值。
+  // ⚠️ 下面的域名、公钥、TestFlight 链接和证书指纹都要换成你自己的
   /// 下载站，也是版本清单和安装包的来源。末尾不带斜杠。
   static const String releaseBaseUrl = 'https://chat.example.com';
 

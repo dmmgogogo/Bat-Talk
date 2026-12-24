@@ -10,7 +10,7 @@ import (
 
 	"secure-chat/utils"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 )
 
 // errNoRedisInTest 单测不连真实 Redis：拨号直接失败，

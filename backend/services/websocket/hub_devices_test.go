@@ -12,7 +12,7 @@ import (
 
 	gws "github.com/gorilla/websocket"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"secure-chat/utils/testenv"
 

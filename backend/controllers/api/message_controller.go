@@ -15,7 +15,7 @@ import (
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"
 
-	"std-library-slim/dbase"
+	"secure-chat/pkg/dbase"
 
 	"secure-chat/conf"
 	"secure-chat/dto"

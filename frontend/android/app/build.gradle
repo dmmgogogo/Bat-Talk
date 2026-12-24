@@ -47,7 +47,7 @@ gradle.taskGraph.whenReady { graph ->
     if (!buildsRelease) return
     if (!keystorePropertiesFile.exists()) {
         throw new GradleException("缺少正式签名配置 ${keystorePropertiesFile}，不能打 release 包。" +
-                "请把它软链接到 ~/.battalk-release/android/key.properties。")
+                "请放一份 key.properties，写明 storeFile、storePassword、keyAlias、keyPassword。")
     }
     def missing = ["storeFile", "storePassword", "keyAlias", "keyPassword"].findAll {
         !keystoreProperties.getProperty(it)?.trim()

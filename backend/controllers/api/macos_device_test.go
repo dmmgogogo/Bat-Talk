@@ -16,7 +16,7 @@ import (
 	ws "secure-chat/services/websocket"
 	"secure-chat/utils"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 )
 
 // Mac 版（device_type=macos）的接口级测试

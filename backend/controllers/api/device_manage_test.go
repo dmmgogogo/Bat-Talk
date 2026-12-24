@@ -17,7 +17,7 @@ import (
 	"secure-chat/models/key"
 	"secure-chat/utils"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"github.com/beego/beego/v2/client/orm"
 )

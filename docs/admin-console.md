@@ -22,7 +22,7 @@
    必须经过 nginx 访问：同机来的请求缺少 `X-Real-IP` 或 `X-Forwarded-For`，或两者对不上，一律按名单外处理。
    ⚠️ `[admin]` 要放在默认段的配置之后，插在中间会让它后面的配置读不到。
 4. **换新程序并重启**，确认 `/api/health` 正常。
-5. **加 nginx 片段** `release/nginx/admin.location.conf`，放法写在文件开头。两处名单要和上面一致。`nginx -t` 通过后再 reload。
+5. **加 nginx 片段** [nginx-admin.location.conf](nginx-admin.location.conf)，放法写在文件开头。两处名单要和上面一致。`nginx -t` 通过后再 reload。
 6. **检查**：
    - 名单内能打开并登录。
    - 名单外对比 `/admin` 与随便一个不存在的路径，除时间和 Cookie 外应当完全一样：

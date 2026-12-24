@@ -1,4 +1,4 @@
-// 版本清单的签名工具（docs/desktop-and-distribution-plan.md 4.2），与客户端用同一段验签代码。
+// 版本清单的签名工具，与客户端用同一段验签代码。
 // 在 frontend/ 下运行：
 //
 //   dart run tool/release_sign.dart keygen <种子文件>            生成密钥，只打印公钥

@@ -1,7 +1,7 @@
 import Cocoa
 import Sparkle
 
-/// Mac 应用内升级（docs/desktop-and-distribution-plan.md 4.3）。
+/// Mac 应用内升级。
 ///
 /// 有没有新版由应用自己的签名清单判断，Sparkle 平时不启动、不检查、不出任何窗口。用户在应用
 /// 的升级弹窗里点了「更新」才启动它：下载、验签、安装由它做，进度发给 Dart 显示。

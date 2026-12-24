@@ -11,12 +11,10 @@
 <body>
     <nav>
         <div class="wrap">
-            <a href="/" class="logo"><img src="/static/img/logo.png" alt="Bat Talk" class="logo-icon">Bat Talk</a>
+            <a href="/privacy" class="logo"><img src="/static/img/logo.png" alt="Bat Talk" class="logo-icon">Bat Talk</a>
             <ul class="nav-links">
-                <li><a href="/">首页</a></li>
                 <li><a href="/privacy">隐私</a></li>
                 <li><a href="/terms" class="active">条款</a></li>
-                <li><a href="https://chat.example.com/" class="nav-download">下载</a></li>
             </ul>
         </div>
     </nav>

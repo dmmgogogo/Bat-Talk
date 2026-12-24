@@ -1,20 +1,20 @@
 # Bat Talk — 端到端加密即时通讯
 
-基于 X25519 ECDH + AES-256-GCM 的端到端加密聊天应用，支持文字、语音消息、实时语音通话、群聊，跨平台运行于 iOS / Android / Web。
+基于 X25519 ECDH + AES-256-GCM 的端到端加密聊天应用，支持文字、图片、文件、语音消息、语音和视频通话、群聊，以及同一账号多台设备登录。本仓库包含 iOS、安卓、Mac 客户端和服务器。
 
 ## 技术栈
 
 **后端**
 - Go 1.24 + Beego v2
-- MySQL 8 + Redis 7（通过 `std-library-slim/dbase` 封装 Beego ORM）
+- MySQL 8 + Redis 7（Beego ORM + go-redis）
 - WebSocket（实时消息 + 通话信令）
-- APNs / FCM（iOS / Android 推送）
+- APNs / 极光 / FCM（推送）
 
 **前端**
-- Flutter 3.x（iOS / Android / Web）
+- Flutter 3.x（iOS / Android / macOS）
 - Riverpod（状态管理）
 - Hive（本地加密密钥持久化）
-- WebRTC（实时语音通话）
+- WebRTC（语音和视频通话）
 
 ## 核心功能
 
@@ -88,7 +88,7 @@
 │   ├── config/app_config.dart  # 环境配置
 │   └── main.dart
 │
-└── design-previews/        # UI 主题预览图
+└── docs/                   # 设计规格和实现说明
 ```
 
 ## 快速开始
@@ -106,7 +106,11 @@
 cd backend
 go mod download
 
-# 配置数据库（复制并编辑配置文件）
+# 建库建表
+mysql -u root -p -e "CREATE DATABASE secure_chat CHARACTER SET utf8mb4"
+mysql -u root -p secure_chat < database/schema.sql
+
+# 复制并编辑配置文件：数据库、Redis，以及必填的 jwt_secret
 cp conf/app.example.conf conf/app.conf
 
 # 运行
@@ -120,12 +124,12 @@ go run main.go
 cd frontend
 flutter pub get
 
-# 配置环境（编辑 lib/config/app_config.dart）
-# 开发环境: AppEnvironment.development
-# 正式环境: AppEnvironment.production
+# 默认连的是占位域名，要先改 lib/config/app_config.dart：
+#   连本机后端：currentEnvironment 改成 AppEnvironment.development（http://localhost:8080）
+#   连自己的服务器：保持 production，把域名、公钥和下载地址换成自己的
 
 # 运行
-flutter run -d chrome --web-port=8090  # Web
+flutter run -d macos                    # Mac
 flutter run                             # 默认设备
 flutter run --release -d <device_id>    # iOS 真机
 ```
@@ -157,6 +161,16 @@ flutter run --release -d <device_id>    # iOS 真机
 | `call_hangup` / `call_ringing` / `call_busy` / `call_reject` | 通话控制 |
 | `typing` / `read` / `delivery` | 输入状态 / 已读回执 |
 | `ping` / `pong` | 心跳保活 |
+
+## 自己部署要换的东西
+
+仓库里的域名、苹果团队号、TestFlight 链接和 Shorebird 应用号都是占位内容：
+
+- `frontend/lib/config/app_config.dart`：服务器和下载站域名、清单签名公钥、安卓证书指纹
+- `frontend/macos/Runner/Info.plist`：Mac 更新地址和 Sparkle 公钥
+- `frontend/ios`、`frontend/macos` 工程：团队号和应用标识
+- `frontend/shorebird.yaml`：热更新应用号，不用热更新可以不管
+- `backend/conf/app.conf`：从 `app.example.conf` 复制后填写，不要提交
 
 ## 许可证
 

@@ -4,10 +4,10 @@ import (
 	"secure-chat/conf"
 	"secure-chat/models/auth"
 	"secure-chat/models/social"
+	"secure-chat/pkg/jsonx"
 	"secure-chat/services/push"
 	"secure-chat/services/websocket"
 	"secure-chat/utils"
-	"std-library-slim/json"
 	"time"
 
 	"github.com/beego/beego/v2/core/logs"
@@ -407,7 +407,7 @@ func (c *FriendController) GetFriendList() {
 		return
 	}
 
-	logs.Debug("userID: %d, friendships: %v", userID, json.String(friendships))
+	logs.Debug("userID: %d, friendships: %v", userID, jsonx.String(friendships))
 
 	// 批量获取用户信息与最后在线时间，避免逐个查询的 N+1
 	friendIDs := make([]int64, 0, len(friendships))
@@ -511,7 +511,7 @@ func (c *FriendController) GetPendingRequests() {
 		return
 	}
 
-	logs.Debug("userID: %d, requests: %v", userID, json.String(requests))
+	logs.Debug("userID: %d, requests: %v", userID, jsonx.String(requests))
 
 	// 批量获取请求发起方用户信息，避免逐个查询的 N+1
 	requestIDs := make([]int64, 0, len(requests))

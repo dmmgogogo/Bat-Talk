@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"github.com/beego/beego/v2/client/orm"
 	"github.com/beego/beego/v2/core/logs"

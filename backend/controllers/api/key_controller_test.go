@@ -19,7 +19,7 @@ import (
 	"secure-chat/services/ratelimit"
 	"secure-chat/utils"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"secure-chat/utils/testenv"
 

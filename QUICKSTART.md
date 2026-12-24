@@ -37,7 +37,7 @@ go run main.go
 ### 数据库说明
 
 - 通过 `MYSQL_CONFIG`（JSON）连接，配置项 `SyncDB=false`，ORM **不自动建表**。
-- ⚠️ `database/migrations/` 目录方言混杂（部分是 PostgreSQL 遗留、含已废弃的死表），**不能直接照跑**；一份统一、可在 MySQL 一次跑通的建表脚本尚待整理（见 `OPTIMIZATION_PLAN.md` P1 #8）。本地开发暂需从已有环境导出 schema，或按 `models/`（`models/auth`、`key`、`message`、`social`、`call`）下的 ORM 模型手工建表。
+- 新库执行 `database/schema.sql` 一个文件即可（MySQL 8 / MariaDB），不要再跑 `database/migrations/`：那里面有早期 PostgreSQL 写法，是给已有的库逐步升级用的。
 
 ---
 
@@ -48,11 +48,11 @@ cd frontend
 flutter pub get
 
 flutter run                            # 默认设备
-flutter run -d chrome                  # Web
+flutter run -d macos                   # Mac
 flutter run --release -d <device_id>   # iOS 真机
 ```
 
-后端地址在 `lib/config/app_config.dart` 配置（开发默认 `http://localhost:8080`，生产为线上域名）。
+后端地址在 `lib/config/app_config.dart` 配置：默认是占位域名。连本机后端把 `currentEnvironment` 改成 `AppEnvironment.development`，用 `http://localhost:8080`。
 iOS 模拟器用 `localhost`、Android 模拟器用 `10.0.2.2`、真机用实际 IP。
 
 ---
@@ -107,5 +107,3 @@ curl -s -X POST http://localhost:8080/api/v1/auth/login \
 ## 相关文档
 
 - 项目总览与加密架构：`README.md`
-- 后端开发规范（MySQL / Beego / dbase）：`backend/CLAUDE.md`
-- 优化与待办路线图：`OPTIMIZATION_PLAN.md`

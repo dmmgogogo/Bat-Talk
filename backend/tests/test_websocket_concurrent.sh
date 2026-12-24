@@ -48,7 +48,7 @@ echo ""
 # 2. 预热测试（100 连接）
 # ==========================================
 echo -e "${YELLOW}[2/4] 预热测试 (100 连接)...${NC}"
-cd /Users/you/Documents/work/Github/private-chat-app/backend/tests
+cd "$(dirname "$0")"
 go run ws_bench.go -c 100 -d 10s -r 10 -token "$TOKEN" 2>&1 | tail -15
 echo ""
 

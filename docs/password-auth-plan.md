@@ -299,7 +299,7 @@ cd backend && go build ./... && go vet ./utils/ ./models/... ./conf/
 - [ ] **Step 11: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add backend/utils/password.go backend/utils/password_test.go \
         backend/database/migrations/018_add_password_to_users.sql \
         backend/models/auth/user.go backend/conf/error_code.go \
@@ -499,7 +499,7 @@ func InvalidateUserTokenVersionCache(userID int64) {
 }
 ```
 
-需要在文件顶部 import 块补上 `"strconv"`、`"std-library-slim/redis"`、`"github.com/beego/beego/v2/core/logs"`（`fmt`、`time`、`orm` 已有）。
+需要在文件顶部 import 块补上 `"strconv"`、`"secure-chat/pkg/redis"`、`"github.com/beego/beego/v2/core/logs"`（`fmt`、`time`、`orm` 已有）。
 
 如果 `redis.RDB()` 的 `Get`/`Del` 方法签名与此不符，以 `utils/token_blacklist.go` 里的实际用法为准调整。
 
@@ -583,7 +583,7 @@ curl -s http://localhost:8080/api/v1/auth/profile -H "Authorization: Bearer <改
 - [ ] **Step 11: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add backend/utils/jwt_util.go backend/utils/jwt_util_test.go \
         backend/models/auth/user.go backend/controllers/api/base.go \
         backend/controllers/api/auth_controller.go
@@ -840,7 +840,7 @@ mysql -u root -p secure_chat -e \
 - [ ] **Step 10: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add backend/dto/auth.go backend/controllers/api/auth_controller.go \
         backend/models/auth/user.go backend/conf/app.example.conf
 git commit -m "feat(backend): 注册必设密码、登录验密码，无密码账号由开关分阶段拒绝"
@@ -1098,7 +1098,7 @@ grep -rn "jsonx.String(req)\|%+v\", req\|String(req)" backend/controllers/api/au
 - [ ] **Step 9: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add backend/dto/auth.go backend/controllers/api/auth_controller.go \
         backend/models/auth/user.go backend/routers/router.go
 git commit -m "feat(backend): 设置/修改密码端点（老用户凭 token 设置，改密码需验旧密码）"
@@ -1467,7 +1467,7 @@ cd frontend && flutter run
 - [ ] **Step 8: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add frontend/lib/services/auth_service.dart \
         frontend/lib/ui/screens/auth/login_screen.dart \
         frontend/lib/ui/i18n/app_text.dart
@@ -1848,7 +1848,7 @@ mysql -u root -p secure_chat -e \
 - [ ] **Step 7: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add frontend/lib/ui/screens/auth/set_password_screen.dart \
         frontend/lib/main.dart \
         frontend/lib/ui/screens/profile/profile_screen.dart
@@ -1927,7 +1927,7 @@ FROM users WHERE deleted_at IS NULL;
 - [ ] **Step 7: 提交**
 
 ```bash
-cd /Users/you/Documents/work/Github/private-chat-app
+cd <仓库目录>
 git add API.md docs/password-auth-spec.md
 git commit -m "docs: 补登录密码相关 API 文档与实测记录"
 ```

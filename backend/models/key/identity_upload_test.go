@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"secure-chat/utils/testenv"
 

@@ -249,7 +249,7 @@ sequenceDiagram
 ### 4.2 Phase 1 —— 完整换机迁移（服务器中转）
 
 **后端**（新增，最小面）
-- 中转会话：优先用 **Redis**（项目已封装 `std-library-slim/redis`，见 `.claude/CLAUDE.md` 技术栈）存 `session_id → {initiator_uid, e_pub_new, e_pub_old, iv, cipher, status}`，短 TTL、一次性。
+- 中转会话：优先用 **Redis**（项目已封装 `backend/pkg/redis` 技术栈）存 `session_id → {initiator_uid, e_pub_new, e_pub_old, iv, cipher, status}`，短 TTL、一次性。
 - 新 Controller（如 `MigrationController`）+ 路由（`routers/router.go` 加 `/migration` 命名空间）：
   - `POST /migration/session`（新设备开会话，返回 session_id）。
   - `PUT /migration/session/:id`（旧设备上传 `{e_pub_old, iv, cipher}`）。

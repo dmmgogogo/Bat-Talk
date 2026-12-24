@@ -128,7 +128,7 @@ struct LoginItem {
   }
 }
 
-/// 桌面原生桥，通道 `secure_chat/push`（docs/desktop-and-distribution-plan.md 2.1）。
+/// 桌面原生桥，通道 `secure_chat/push`。
 /// 每个方法恰好回复一次；失败回 FlutterError，由 DesktopBridge 统一吞掉。
 @MainActor
 final class NativeBridge: NSObject, @preconcurrency FlutterPlugin {

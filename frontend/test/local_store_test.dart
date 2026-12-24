@@ -1,4 +1,4 @@
-// 本地数据加密入口（docs/desktop-and-distribution-plan.md 3.1、3.2）。
+// 本地数据加密入口。
 import 'dart:convert';
 import 'dart:io';
 

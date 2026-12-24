@@ -9,11 +9,6 @@ type PageController struct {
 	web.Controller
 }
 
-// Index 首页
-func (c *PageController) Index() {
-	c.TplName = "index.tpl"
-}
-
 // Privacy 隐私政策页面
 func (c *PageController) Privacy() {
 	c.TplName = "privacy.tpl"

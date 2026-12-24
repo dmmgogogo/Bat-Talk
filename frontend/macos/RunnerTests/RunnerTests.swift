@@ -77,7 +77,7 @@ private final class FakeMessenger: NSObject, FlutterBinaryMessenger {
   func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
 }
 
-/// 原生桥（docs/desktop-and-distribution-plan.md 2.1）。跑在真的应用进程里，带沙盒。
+/// 原生桥。跑在真的应用进程里，带沙盒。
 /// 剪贴板用独立的一份，不动用户正在用的内容。
 @MainActor
 final class NativeBridgeTests: XCTestCase {

@@ -2,7 +2,7 @@ package api
 
 import (
 	"encoding/base64"
-	"std-library-slim/dbase"
+	"secure-chat/pkg/dbase"
 	"time"
 
 	"github.com/beego/beego/v2/client/orm"

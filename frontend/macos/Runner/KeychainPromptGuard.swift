@@ -3,7 +3,7 @@ import FlutterMacOS
 import Security
 import flutter_secure_storage_macos
 
-/// 禁止钥匙串弹窗的守卫（docs/desktop-and-distribution-plan.md 3.2）。
+/// 禁止钥匙串弹窗的守卫。
 ///
 /// 传统（文件）钥匙串不理会 SecItem 逐次查询的界面选项，只能用旧接口关掉整个进程的
 /// 交互，并且只在一次同步调用期间关。见 Chromium 的

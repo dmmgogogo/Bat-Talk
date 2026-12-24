@@ -9,7 +9,7 @@ import (
 	"secure-chat/utils"
 	"secure-chat/utils/testenv"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"github.com/beego/beego/v2/server/web"
 )

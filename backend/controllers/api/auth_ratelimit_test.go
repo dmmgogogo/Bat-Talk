@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"std-library-slim/redis"
+	"secure-chat/pkg/redis"
 
 	"secure-chat/conf"
 	"secure-chat/models/auth"

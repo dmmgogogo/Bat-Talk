@@ -178,10 +178,12 @@ class Suite:
     async def messaging(self):
         """两个账号互发；同账号 8 台设备同时在线都收到；self_sync 到其他设备、发起设备收不到"""
         self.a, self.b = await Account().create("a"), await Account().create("b")
-        self.da = [await self.a.device() for _ in range(8)]
-        self.db = [await self.b.device() for _ in range(2)]
+        # 首次登记公钥会作废其他设备的登录，所以先登记，再加其他设备
+        self.da, self.db = [await self.a.device()], [await self.b.device()]
         await self.a.upload_key(self.da[0], expected_fingerprint="")
         await self.b.upload_key(self.db[0], expected_fingerprint="")
+        self.da += [await self.a.device() for _ in range(7)]
+        self.db += [await self.b.device()]
         self.ca = [await online(s) for s in self.da]
         self.cb = [await online(s) for s in self.db]
         devices = await call("GET", "/devices/list", self.da[0]["token"])
