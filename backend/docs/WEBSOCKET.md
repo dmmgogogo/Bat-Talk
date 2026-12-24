@@ -15,7 +15,7 @@
 
 ### 2. 安全保障
 - ✅ **服务器完全不解密消息**（只转发密文）
-- ✅ Signal Protocol 端到端加密
+- ✅ 端到端加密（X25519 + HKDF-SHA256 + AES-256-GCM）
 - ✅ TLS/WSS 传输层加密
 - ✅ JWT Token 认证
 - ✅ 消息去重
@@ -279,7 +279,7 @@ go run ws_bench.go -c 5000 -d 60s -r 2 -token "YOUR_TOKEN"
 - ✅ 推送通知（不包含消息内容）
 
 ### 3. 安全保障
-- **端到端加密**: Signal Protocol
+- **端到端加密**: X25519 + HKDF-SHA256 + AES-256-GCM，不是 Signal 协议
 - **传输层加密**: TLS/WSS
 - **身份认证**: JWT Token
 - **消息完整性**: Message Key 去重
