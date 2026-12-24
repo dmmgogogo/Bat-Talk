@@ -60,7 +60,7 @@ print({"+": a + b, "-": a - b, "×": a * b, "÷": a // b}[op])
 create_user() {
   local label="$1" phone username password resp problem math_token answer
   phone="139$(printf '%08d' $(( (RANDOM * 32768 + RANDOM) % 100000000 )))"
-  username="ws_${label}_$(date +%s)${RANDOM}"
+  username="ws${label}$(date +%s)${RANDOM}"
   # 密码每次随机生成：强度规则要求够长、不能全是数字、不能含手机号
   password="WsTest-$(openssl rand -hex 6)"
 

@@ -252,14 +252,18 @@ func TestRegister_WithDevice(t *testing.T) {
 	}
 }
 
-// TestRegister_UsernameLength 用户名最少 3 位，按字数算，前后空格不算。
-func TestRegister_UsernameLength(t *testing.T) {
+// TestRegister_UsernameRule 用户名只能是 4 到 50 位字母或数字，前后空格不算；全局唯一，不分大小写。
+func TestRegister_UsernameRule(t *testing.T) {
 	_, h := setupSessionTest(t)
 	for i, tc := range []struct {
 		name string
 		want int64
-	}{{"ab", conf.PARAMS_ERROR}, {" ab ", conf.PARAMS_ERROR}, {"小明", conf.PARAMS_ERROR}, {"abc", conf.SUCCESS}, {"王小明", conf.SUCCESS}} {
-		body := asNewClient(map[string]interface{}{"phone_number": fmt.Sprintf("+659000031%d", i), "username": tc.name, "password": keyTestPassword})
+	}{
+		{"abc", conf.PARAMS_ERROR}, {" abc ", conf.PARAMS_ERROR}, {"王小明明", conf.PARAMS_ERROR}, {"ab_cd", conf.PARAMS_ERROR},
+		{"ａｂｃｄ", conf.PARAMS_ERROR}, {strings.Repeat("a", 51), conf.PARAMS_ERROR},
+		{"Ab12", conf.SUCCESS}, {strings.Repeat("a", 50), conf.SUCCESS}, {"aB12", conf.USERNAME_TAKEN},
+	} {
+		body := asNewClient(map[string]interface{}{"phone_number": fmt.Sprintf("+65900003%02d", 10+i), "username": tc.name, "password": keyTestPassword})
 		if r := post(t, h, "/auth/verify-sms", "", body); r.Code != tc.want {
 			t.Errorf("%q code got %d, want %d", tc.name, r.Code, tc.want)
 		}

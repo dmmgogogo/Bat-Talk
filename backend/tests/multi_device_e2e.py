@@ -126,7 +126,7 @@ class Account:
         self.phone = "139%08d" % random.randrange(10**8)
         self.password = "Md-" + secrets.token_hex(8)
         body = await math_answer(self.phone, "register")
-        body |= {"username": f"md_{label}_{secrets.token_hex(5)}", "password": self.password}
+        body |= {"username": f"md{label}{secrets.token_hex(5)}", "password": self.password}
         self.legacy = await call("POST", "/auth/verify-sms", body=body)
         self.id = self.legacy["user_id"]
         check(self.legacy["device_id"] == "default-device" and self.legacy["auth_state"] == "full", "旧版注册应是正式的 default-device")

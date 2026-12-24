@@ -313,13 +313,13 @@ void main() {
     await tester.tap(button('注册'));
     await tester.pump();
     expect(find.text('两次输入的密码不一致'), findsOneWidget);
-    for (final name in ['ab', '小明']) {
-      await tester.enterText(find.byType(TextField).at(1), name);
-      await tester.tap(button('注册'));
-      await tester.pump();
-      expect(find.text('用户名至少3位'), findsOneWidget, reason: name);
-    }
+    expect(find.text('至少 4 位字母或数字，全局唯一，不能和别人重复'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(1), 'abc');
+    await tester.tap(button('注册'));
+    await tester.pump();
+    expect(find.text('用户名需为 4-50 位字母或数字'), findsOneWidget);
+    // 中文、空格、符号输不进去，只留下字母和数字
+    await tester.enterText(find.byType(TextField).at(1), 'a小明 b_1😀2');
     await tester.enterText(find.byType(TextField).at(2), '');
     await tester.tap(button('注册'));
     await tester.pump();
@@ -333,7 +333,7 @@ void main() {
     await tester.tap(find.byType(Checkbox));
     await tester.tap(button('注册'));
     await until(tester, () => to('/auth/verify-sms').isNotEmpty, '注册请求');
-    expect(to('/auth/verify-sms').single['username'], 'abc');
+    expect(to('/auth/verify-sms').single['username'], 'ab12');
     expect(to('/auth/verify-sms').single.keys,
         isNot(anyOf(contains('answer'), contains('math_token'))));
     await until(tester, () => !shown(find.byType(CircularProgressIndicator)),

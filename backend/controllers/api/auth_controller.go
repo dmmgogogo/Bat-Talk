@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -108,6 +109,9 @@ func (c *AuthController) MathChallenge() {
 	})
 }
 
+// usernamePattern 注册用户名：4 到 50 位英文字母或数字。只管新注册，以前的用户名不受影响。
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9]{4,50}$`)
+
 // VerifySMS 完成注册
 // @Title 完成注册
 // @Description 创建用户并返回 token
@@ -148,8 +152,8 @@ func (c *AuthController) VerifySMS() {
 		c.Error(conf.PARAMS_ERROR, "用户名不能为空")
 		return
 	}
-	if len([]rune(req.Username)) < 3 {
-		c.Error(conf.PARAMS_ERROR, "用户名至少3位")
+	if !usernamePattern.MatchString(req.Username) {
+		c.Error(conf.PARAMS_ERROR, "用户名需为4-50位字母或数字")
 		return
 	}
 

@@ -3,6 +3,7 @@
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../platform/desktop_caps.dart';
@@ -31,6 +32,11 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
+  /// 用户名只收英文字母和数字，别的输不进去；最多 50 位，和服务器一致。
+  static final _usernameFormatters = [
+    FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
+    LengthLimitingTextInputFormatter(50),
+  ];
   static const AssetImage _batLogo = AssetImage('assets/icon/bat-talk.png');
   final _phoneController = TextEditingController();
   final _usernameController = TextEditingController();
@@ -110,13 +116,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
-    if (_isRegister && RegExp(r'\s').hasMatch(_usernameController.text)) {
-      setState(() => _errorMessage = _text.t('login_username_no_spaces'));
-      return;
-    }
-
-    if (_isRegister && _usernameController.text.trim().runes.length < 3) {
-      setState(() => _errorMessage = _text.t('login_username_length_invalid'));
+    if (_isRegister &&
+        !RegExp(r'^[A-Za-z0-9]{4,50}$').hasMatch(_usernameController.text)) {
+      setState(() => _errorMessage = _text.t('login_username_invalid'));
       return;
     }
 
@@ -322,9 +324,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     if (_isRegister) ...[
                       TextField(
                         controller: _usernameController,
+                        // 这个类型弹出的是英文键盘
+                        keyboardType: TextInputType.visiblePassword,
+                        inputFormatters: _usernameFormatters,
+                        autocorrect: false,
                         textInputAction: TextInputAction.next,
                         decoration: InputDecoration(
                           labelText: text.t('login_username_label'),
+                          helperText: text.t('login_username_hint'),
+                          helperMaxLines: 3,
                           prefixIcon: const Icon(Icons.person),
                           border: const OutlineInputBorder(),
                         ),
@@ -555,11 +563,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           height: fieldHeight,
                           child: TextField(
                             controller: _usernameController,
+                            keyboardType: TextInputType.visiblePassword,
+                            inputFormatters: _usernameFormatters,
+                            autocorrect: false,
                             textInputAction: TextInputAction.next,
                             decoration: _sonarInput(
                               context,
                               icon: Icons.person_outline,
                               hint: text.t('login_username_label'),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                          child: Text(
+                            text.t('login_username_hint'),
+                            style: TextStyle(
+                              fontSize: mac ? 11 : 12,
+                              color: cs.onSurfaceVariant,
                             ),
                           ),
                         ),

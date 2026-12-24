@@ -480,8 +480,10 @@ class AppText {
     'login_phone_no_spaces': 'Phone number cannot contain spaces',
     'login_code_required': 'Please enter verification code',
     'login_username_required': 'Please enter username',
-    'login_username_length_invalid': 'Username must be at least 3 characters',
-    'login_username_no_spaces': 'Username cannot contain spaces',
+    'login_username_invalid':
+        'Username must be 4-50 letters or digits',
+    'login_username_hint':
+        'At least 4 letters or digits. Each username can only be used once.',
     'login_code_sent': 'Verification code sent',
     // Password
     'login_password_label': 'Password',
@@ -1519,8 +1521,8 @@ class AppText {
     'login_phone_no_spaces': '電話番号に空白は使えません',
     'login_code_required': '認証コードを入力してください',
     'login_username_required': 'ユーザー名を入力してください',
-    'login_username_length_invalid': 'ユーザー名は3文字以上にしてください',
-    'login_username_no_spaces': 'ユーザー名に空白は使えません',
+    'login_username_invalid': 'ユーザー名は4〜50文字の英数字にしてください',
+    'login_username_hint': '英数字4文字以上。ほかの人と同じ名前は使えません',
     'login_code_sent': '認証コードを送信しました',
     // Password
     'login_password_label': 'パスワード',
@@ -2556,8 +2558,8 @@ class AppText {
     'login_phone_no_spaces': '手机号不允许包含空格',
     'login_code_required': '请输入验证码',
     'login_username_required': '请输入用户名',
-    'login_username_length_invalid': '用户名至少3位',
-    'login_username_no_spaces': '用户名不允许包含空格',
+    'login_username_invalid': '用户名需为 4-50 位字母或数字',
+    'login_username_hint': '至少 4 位字母或数字，全局唯一，不能和别人重复',
     'login_code_sent': '验证码已发送',
     // Password
     'login_password_label': '密码',
