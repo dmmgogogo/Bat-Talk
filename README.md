@@ -1,188 +1,151 @@
-# Bat Talk — 端到端加密即时通讯
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+    <img src="docs/images/banner-light.svg" alt="Bat Talk — Echo to connect, vanish in silence" width="820">
+  </picture>
+</p>
 
-基于 X25519 ECDH + AES-256-GCM 的端到端加密聊天应用，支持文字、图片、文件、语音消息、语音和视频通话、群聊，以及同一账号多台设备登录。本仓库包含 iOS、安卓、Mac 客户端和服务器。
+<p align="center"><b>An end-to-end encrypted messenger you can host yourself.</b><br>Messages, files, voice and video calls. Private keys stay on your own devices.</p>
 
-## 技术栈
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-black" alt="License: AGPL-3.0"></a>
+  <img src="https://img.shields.io/badge/iOS%20%C2%B7%20Android%20%C2%B7%20macOS-black" alt="iOS, Android, macOS">
+  <img src="https://img.shields.io/badge/Flutter-3.41-black?logo=flutter&logoColor=white" alt="Flutter 3.41">
+  <img src="https://img.shields.io/badge/Go-1.24-black?logo=go&logoColor=white" alt="Go 1.24">
+</p>
 
-**后端**
-- Go 1.24 + Beego v2
-- MySQL 8 + Redis 7（Beego ORM + go-redis）
-- WebSocket（实时消息 + 通话信令）
-- APNs / 极光 / FCM（推送）
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-**前端**
-- Flutter 3.x（iOS / Android / macOS）
-- Riverpod（状态管理）
-- Hive（本地加密密钥持久化）
-- WebRTC（语音和视频通话）
+<p align="center"><img src="docs/images/hero-en.webp" alt="The same conversation in Bat Talk on a Mac and a phone" width="900"></p>
+<p align="center"><img src="docs/images/screens-en.webp" alt="Night mode, an encrypted call, a safety number and attachments" width="900"></p>
 
-## 核心功能
+## Features
 
-| 功能 | 说明 |
-|------|------|
-| 端到端加密 | X25519 ECDH 密钥交换 + HKDF-SHA256 派生 + AES-256-GCM 加密，私钥永不离开设备 |
-| 单聊 | 文字、图片、语音消息，全部端到端加密 |
-| 群聊 | 创建群组、邀请好友入群、群消息 |
-| 实时语音通话 | WebRTC P2P 直连，DTLS-SRTP 加密，WebSocket 信令 |
-| 好友系统 | 好友申请/接受/拒绝，实时 WebSocket 通知 + 离线队列 |
-| 推送通知 | iOS APNs + Android FCM，离线消息推送 |
-| 多账号密钥隔离 | 密钥按 `{环境}_{用户ID}` 隔离存储，切换账号不丢失密钥 |
-| 多语言 | 中文 / English / 日本語 |
-| 主题切换 | 系统默认 / 暗色科技 |
+- **Private and group chats**: text, photos, files, voice messages, stickers, recall and read receipts
+- **Voice and video calls**, end-to-end encrypted, with six emoji to compare on both screens
+- **Several devices per account**: a new device has to be approved by scanning a code with one you already use
+- **Safety numbers**: compare 60 digits or scan a code to check that nobody swapped a key
+- **Incoming calls ring** on the lock screen on iPhone and Android
+- **Admin console** on your own server, limited to the IP addresses you allow
+- English, Simplified Chinese and Japanese, with light and dark themes
 
-## 加密架构
+This repository holds the iOS, Android and macOS apps and the server.
 
-```
-发送方                         服务器                        接收方
-  │                             │                             │
-  │  1. 获取对方公钥             │                             │
-  │ ◄──────────────────────────►│                             │
-  │                             │                             │
-  │  2. X25519 ECDH             │                             │
-  │  shared = ECDH(my_priv,     │                             │
-  │               their_pub)    │                             │
-  │                             │                             │
-  │  3. HKDF-SHA256 派生        │                             │
-  │  session_key = HKDF(shared) │                             │
-  │                             │                             │
-  │  4. AES-256-GCM 加密        │                             │
-  │  ciphertext = AES(key, msg) │                             │
-  │                             │                             │
-  │  5. 发送密文 ──────────────►│ 6. 转发密文 ──────────────►│
-  │     (服务器无法解密)         │    (服务器无法解密)          │
-  │                             │                             │
-  │                             │  7. 接收方执行相同 ECDH      │
-  │                             │     派生出相同 session_key   │
-  │                             │     AES-GCM 解密 ✓          │
-```
+## How the encryption works
 
-数学保证：`X25519(A_priv, B_pub) == X25519(B_priv, A_pub)`
+| | |
+|---|---|
+| Private chats | X25519 key agreement, HKDF-SHA256, AES-256-GCM |
+| Groups | A random 256-bit group key, wrapped separately for each member, with a derived key per sender |
+| Attachments | Encrypted on the device before upload. The real file name travels inside the encrypted message |
+| Calls | WebRTC (DTLS-SRTP), with encrypted signalling and a short code both sides can compare |
+| New devices | The identity key moves over an encrypted channel after you scan a code. The server cannot approve a device by itself |
 
-## 项目结构
+**What the server can see**: phone numbers, usernames and avatars, who talks to whom and when, group membership, message types, IP addresses and push tokens. It cannot read messages, files or calls.
 
-```
-├── backend/
-│   ├── controllers/api/    # REST API 控制器
-│   ├── services/
-│   │   ├── websocket/      # WebSocket Hub + 离线队列
-│   │   └── push/           # APNs / FCM 推送服务
-│   ├── models/             # ORM 数据模型
-│   ├── dto/                # 请求/响应数据结构
-│   ├── middleware/         # JWT 认证中间件
-│   ├── database/migrations/ # SQL 迁移脚本
-│   └── main.go
-│
-├── frontend/lib/
-│   ├── services/
-│   │   ├── signal_protocol_service.dart  # E2E 加密核心
-│   │   ├── websocket_service.dart        # WebSocket 客户端
-│   │   ├── call_service.dart             # WebRTC 语音通话
-│   │   ├── message_service.dart          # 消息收发 + 解密
-│   │   └── auth_service.dart             # 认证 + 密钥初始化
-│   ├── ui/screens/
-│   │   ├── chat/           # 聊天界面（文字、图片、语音）
-│   │   ├── call/           # 语音通话 + 来电弹窗
-│   │   ├── groups/         # 群聊
-│   │   ├── friends/        # 好友管理
-│   │   └── profile/        # 个人中心
-│   ├── config/app_config.dart  # 环境配置
-│   └── main.dart
-│
-└── docs/                   # 设计规格和实现说明
-```
+**Known limits**
 
-## 快速开始
+- No forward secrecy yet. Someone who gets your private key can read earlier messages they have captured.
+- Group keys are not rotated when a member leaves.
+- If you lose every device, old messages cannot be recovered. This is by design.
+- There has been no independent security audit.
 
-### 前置要求
+Specifications are in [docs](docs) (in Chinese). Found a vulnerability? Please report it privately through the **Security** tab instead of opening an issue.
 
-- Go 1.24+
-- Flutter 3.x+
-- MySQL 8+
-- Redis 7+
+## Run it yourself
 
-### 后端
+You need Go 1.24+, Flutter 3.41, MySQL 8 or MariaDB, and Redis 7+.
+
+**Server**
 
 ```bash
 cd backend
-go mod download
-
-# 建库建表
 mysql -u root -p -e "CREATE DATABASE secure_chat CHARACTER SET utf8mb4"
 mysql -u root -p secure_chat < database/schema.sql
-
-# 复制并编辑配置文件：数据库、Redis，以及必填的 jwt_secret
-cp conf/app.example.conf conf/app.conf
-
-# 运行
-go run main.go
-# 启动于 http://localhost:8080
+cp conf/app.example.conf conf/app.conf   # fill in MySQL, Redis and jwt_secret
+go run main.go                           # http://localhost:8080
 ```
 
-### 前端
+**App**
+
+In `frontend/lib/config/app_config.dart`, set `currentEnvironment` to `AppEnvironment.development` to use the local server, then:
 
 ```bash
 cd frontend
 flutter pub get
-
-# 默认连的是占位域名，要先改 lib/config/app_config.dart：
-#   连本机后端：currentEnvironment 改成 AppEnvironment.development（http://localhost:8080）
-#   连自己的服务器：保持 production，把域名、公钥和下载地址换成自己的
-
-# 运行
-flutter run -d macos                    # Mac
-flutter run                             # 默认设备
-flutter run --release -d <device_id>    # iOS 真机
+flutter run -d macos    # or an iPhone or Android device
 ```
 
-## 数据库设计
+**Before you ship your own build**, replace the placeholders:
 
-### 业务表
-- **users** — 用户（手机号、用户名、昵称、头像）
-- **friendships** — 好友关系（申请/接受/拒绝）
-- **messages** — 单聊消息（密文存储）
-- **groups** / **group_members** — 群组与成员
-- **group_messages** — 群消息
-- **devices** — 设备管理（推送 token）
+- `frontend/lib/config/app_config.dart`: server and download domains, update signing key, Android certificate fingerprint
+- `frontend/macos/Runner/Info.plist`: update feed address and Sparkle public key
+- The Xcode projects: team ID and bundle ID
+- `frontend/shorebird.yaml`: app ID, only if you use Shorebird patches
+- `frontend/android/app/google-services.json`: optional, only for FCM push
 
-### 密钥相关表
-- **identity_keys** — 身份公钥（X25519，长期，1v1 ECDH 用）
-- **identity_key_history** — 身份公钥历史（换机后按指纹回退解密旧消息）
-- **group_encrypted_keys** — 群密钥分发（AES-256 群密钥经 ECDH 为各成员包裹后的密文）
-- **prekeys** / **signed_prekeys** — 早期 Signal 设计的预共享密钥表；当前 1v1 走静态 ECDH，不参与加密路径（保留未清理）
+Never commit `conf/app.conf` or `google-services.json`. With Flutter 3.41.6 and Xcode 27.2, iOS simulator builds fail with `Flutter does not contain architectures`. Device builds work.
 
-## WebSocket 消息类型
+## Project layout
 
-| 类型 | 用途 |
-|------|------|
-| `message` | 加密聊天消息 |
-| `friend_request` / `friend_accepted` / `friend_rejected` | 好友通知 |
-| `group_message` | 群消息 |
-| `call_offer` / `call_answer` / `call_ice` | WebRTC 信令 |
-| `call_hangup` / `call_ringing` / `call_busy` / `call_reject` | 通话控制 |
-| `typing` / `read` / `delivery` | 输入状态 / 已读回执 |
-| `ping` / `pong` | 心跳保活 |
+```
+backend/     Go server (Beego): REST API, WebSocket, push, admin console
+frontend/    Flutter app for iOS, Android and macOS
+docs/        Protocol and design specifications
+```
 
-## 自己部署要换的东西
+## License
 
-仓库里的域名、苹果团队号、TestFlight 链接和 Shorebird 应用号都是占位内容：
+**[GNU AGPL v3.0 only](LICENSE)**, with attribution and naming terms in [NOTICE](NOTICE). In short:
 
-- `frontend/lib/config/app_config.dart`：服务器和下载站域名、清单签名公钥、安卓证书指纹
-- `frontend/macos/Runner/Info.plist`：Mac 更新地址和 Sparkle 公钥
-- `frontend/ios`、`frontend/macos` 工程：团队号和应用标识
-- `frontend/shorebird.yaml`：热更新应用号，不用热更新可以不管
-- `backend/conf/app.conf`：从 `app.example.conf` 复制后填写，不要提交
-- `frontend/android/app/google-services.json`：可选，要用 FCM 推送才放，不要提交
+| You can | You must |
+|---|---|
+| Use, study, change and share it | Keep the copyright notices and the credit “Bat Talk by dmmgogogo” |
+| Use it commercially | Offer your full source code under the same license when you distribute a changed version **or let people use it over a network** |
+| Run your own server | Mark changed versions as changed, and give them your own name, logo and icon |
 
-已知问题：Flutter 3.41.6 配 Xcode 27.2 编译 iOS 模拟器版会报 `Flutter does not contain architectures`，真机版不受影响。
-
-## 许可证
-
-[AGPL-3.0](LICENSE)，附加的署名和商标条款见 [NOTICE](NOTICE)。
-
-可以自由使用、修改、商用；发布改过的版本，或者用它给别人提供服务，就要把源码提供给用户，保留署名，并换掉名字和图标。
+This table is only a summary. The license text is what counts.
 
 Copyright (C) 2026 [dmmgogogo](https://github.com/dmmgogogo)
 
-## 彩蛋
+Emoji stickers come from [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) (MIT) and the monospace font is [IBM Plex](https://github.com/IBM/plex) (OFL 1.1).
 
-有一只蝙蝠藏在应用里。它不联网，也不记录任何东西。长按试试。
+## Support the project
+
+Bat Talk is built by one person. If it is useful to you, a tip helps keep it going. Tips are voluntary, are not charitable donations and do not unlock anything.
+
+<table>
+  <tr>
+    <th>Card, Apple Pay, WeChat Pay, PayNow</th>
+    <th>EVM</th>
+    <th>TRON</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://buy.stripe.com/bJeeVd5rN6kVanI6i5cQU01"><img src="docs/images/pay-stripe.png" width="180" alt="QR code for the payment page"></a></td>
+    <td align="center"><img src="docs/images/pay-evm.png" width="180" alt="QR code for the EVM address"></td>
+    <td align="center"><img src="docs/images/pay-tron.png" width="180" alt="QR code for the TRON address"></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://buy.stripe.com/bJeeVd5rN6kVanI6i5cQU01">Open the payment page</a></td>
+    <td align="center">Ethereum, BNB Chain, Polygon,<br>Arbitrum, Base</td>
+    <td align="center">TRX and TRC-20 tokens<br>such as USDT</td>
+  </tr>
+</table>
+
+**EVM**
+
+```
+0x3e00b9f8583849887f4dfbd688fc27488325dcd3
+```
+
+**TRON**
+
+```
+TQnjok91eXu3vEw5VoNEdQhFpS91vah4JS
+```
+
+Check the network and the whole address before you send. Crypto transfers cannot be undone.
+
+---
+
+<p align="center"><sub>There is a bat hidden in the app. It never goes online and records nothing. Try a long press.</sub></p>

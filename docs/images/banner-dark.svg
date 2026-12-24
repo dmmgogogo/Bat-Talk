@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" role="img" aria-label="Bat Talk">
+<title>Bat Talk</title>
+<style>
+  .w { stroke-dasharray: 1; animation: draw 2.4s ease-in-out both; }
+  .t { animation: show 1s ease-out 1.6s both; }
+  @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .w, .t { animation: none; } }
+</style>
+<g transform="translate(270 -190) scale(.646)" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+<polyline class="w" pathLength="1" points="-420,488 147,488 152.5,470 159,485 165.5,456 169.8,483 174,451 179,483 184,442 187.5,485 191,440 194.2,487 197.5,435 201.8,490 206,431 213.2,498 220.5,426 230.2,505 240,419 244.2,503 248.5,417 254.2,502 260,413 263.8,504 267.5,411 271,505 274.5,410 280.5,507 286.5,407 291.5,512 296.5,406 302.2,518 308,405 312.8,527 317.5,403 322,537 326.5,401 333.5,543 340.5,373 344.8,539 349,400 354.2,533 359.5,407 365.5,529 371.5,410 377.8,524 384,415 390,522 396,419 403,525 410,422 415.2,528 420.5,425 425.5,534 430.5,427 437.2,543 444,430 450.5,557 457,431 464.5,574 472,433 477.8,595 483.5,433 487.2,613 491,389 501.2,650 511.5,396 521.5,651 531.5,389 535.5,612 539.5,433 545,594 550.5,433 558,574 565.5,431 572,557 578.5,430 585,544 591.5,427 596.8,534 602,425 607,529 612,422 619.2,525 626.5,419 632.5,522 638.5,415 644.5,524 650.5,410 656.8,529 663,407 668.2,533 673.5,400 678,539 682.5,373 689.2,542 696,401 700.8,537 705.5,403 710.2,527 715,405 720.8,518 726.5,406 731.2,512 736,407 742.2,507 748.5,410 751.8,505 755,411 759,504 763,413 768.5,502 774,417 778,502 782,419 792.2,504 802.5,426 809.5,498 816.5,431 821,490 825.5,435 828.5,487 831.5,440 835,485 838.5,442 843.5,483 848.5,451 852.8,483 857,456 864,485 871,470 875,488 1440,488"/>
+</g>
+<g class="t" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<text x="608" y="330" font-size="52" font-weight="500" letter-spacing="14" fill="#fff">BAT TALK</text>
+<text x="600" y="376" font-size="20" letter-spacing="1" fill="#999">Echo to connect, vanish in silence</text>
+</g>
+</svg>
