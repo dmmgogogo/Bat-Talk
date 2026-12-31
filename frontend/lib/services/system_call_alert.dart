@@ -16,7 +16,7 @@ import '../utils/debug_log_buffer.dart';
 /// 两端原生照这里的格式实现：
 /// - 只有一个参数的方法直接传值：`setFriendNames(Map)`、`setNamePreview(bool)`、`connected(String)`、
 ///   `setMuted(bool)`、`setBusy(bool)`、`ackPending(String)`、
-///   `onDecline(String)`、`onAudioActive(bool)`、`onSetMuted(bool)`、`onVoipToken(String)`；
+///   `onDecline(String)`、`onHangup(String)`、`onAudioActive(bool)`、`onSetMuted(bool)`、`onVoipToken(String)`；
 ///   多个参数的传 Map，键就是参数名：`{callId, fromUserId, expMs}`、`{callId, reason}` 等。
 /// - `setReady` 传 `{ready: bool, userId: String?}`，`userId` 是当前登录的用户号，不能接来电时为 null。
 /// - `setFriendNames` 的键是用户号的十进制字符串，值是名字。
@@ -67,8 +67,12 @@ abstract class SystemCallAlert {
   /// 应用内现在是否静音。收到 [SystemCallSetMuted] 后即使没变也要调。
   Future<void> setMuted(bool muted);
 
-  /// 正在呼出、接听或通话：这期间的来电推送不响铃。
+  /// 正在呼出、接听或通话：这期间的来电推送不响铃。为假时 [startOngoing] 的通知一起收掉。
   Future<void> setBusy(bool busy);
+
+  /// 安卓：显示「正在通话」的常驻通知，应用切到后台、锁屏后仍能用麦克风和网络，
+  /// 没有它系统会让对方听不到声音。要在界面可见、已经拿到麦克风之后调用。
+  Future<void> startOngoing(String callId, int peerUserId);
   Future<PendingSystemCalls> takePending();
 
   /// 用户在系统界面上的操作已经处理完，[takePending] 不必再返回。
@@ -136,6 +140,12 @@ class SystemCallSetMuted extends SystemCallEvent {
   const SystemCallSetMuted(this.muted);
 }
 
+/// 用户在安卓的「正在通话」通知上点了挂断。
+class SystemCallHangup extends SystemCallEvent {
+  final String callId;
+  const SystemCallHangup(this.callId);
+}
+
 /// token 失效时为空串。
 class SystemCallVoipToken extends SystemCallEvent {
   final String token;
@@ -185,6 +195,8 @@ class NoSystemCallAlert implements SystemCallAlert {
   Future<void> setMuted(bool muted) async {}
   @override
   Future<void> setBusy(bool busy) async {}
+  @override
+  Future<void> startOngoing(String callId, int peerUserId) async {}
   @override
   Future<void> ackPending(String callId) async {}
   @override
@@ -259,6 +271,15 @@ class ChannelSystemCallAlert implements SystemCallAlert {
 
   @override
   Future<void> setBusy(bool busy) => _invoke('setBusy', busy);
+
+  @override
+  Future<void> startOngoing(String callId, int peerUserId) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    if (!await _accepted(
+        'startOngoing', {'callId': callId, 'fromUserId': peerUserId})) {
+      _logger.w('[CallAlert] 通话保活没有启动，切到后台可能没有声音');
+    }
+  }
 
   @override
   Future<void> ackPending(String callId) => _invoke('ackPending', callId);
@@ -340,6 +361,8 @@ class ChannelSystemCallAlert implements SystemCallAlert {
         return SystemCallIncoming(callId!, from, expMs);
       case 'onAnswer':
         return from > 0 ? SystemCallAnswer(callId!, from) : null;
+      case 'onHangup':
+        return SystemCallHangup(callId!);
       case 'onDecline':
         return SystemCallDecline(callId!, answered: map['answered'] == true);
     }

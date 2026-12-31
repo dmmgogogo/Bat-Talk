@@ -323,7 +323,7 @@ class GroupService {
   Future<void> muteMember({
     required int groupId,
     required int userId,
-    required int duration,  // 秒
+    required int durationMinutes,
   }) async {
     try {
       final response = await _apiService.post(
@@ -331,7 +331,7 @@ class GroupService {
         data: {
           'group_id': groupId,
           'user_id': userId,
-          'duration': duration,
+          'duration_minutes': durationMinutes,
         },
       );
 

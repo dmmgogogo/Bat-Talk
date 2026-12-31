@@ -97,10 +97,13 @@ type UpdateMemberRoleReq struct {
 
 // MuteMemberReq 禁言成员请求
 type MuteMemberReq struct {
-	GroupID  int64 `json:"group_id" valid:"Required"`
-	UserID   int64 `json:"user_id" valid:"Required"`
-	Duration int64 `json:"duration" valid:"Required;Min(60)"` // 禁言时长（秒）
+	GroupID         int64 `json:"group_id" valid:"Required"`
+	UserID          int64 `json:"user_id" valid:"Required"`
+	DurationMinutes int64 `json:"duration_minutes" valid:"Required"` // 禁言时长（分钟），1 到 MaxMuteMinutes
 }
+
+// MaxMuteMinutes 最长的禁言时长，100 年，客户端用它表示永久
+const MaxMuteMinutes = 100 * 365 * 24 * 60
 
 // GroupInfo 群组信息
 type GroupInfo struct {

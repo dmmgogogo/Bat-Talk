@@ -208,7 +208,8 @@ void main() {
     WebSocketService().disconnect();
     IncomingCallManager().dispose();
     await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 10));
+    // 挂断、拒接会等长连接恢复好补发
+    await tester.pump(kCallHangupResendTimeout);
   }
 
   // 必须是第一个：全局音频会话在一个进程里只配置一次

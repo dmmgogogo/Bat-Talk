@@ -34,6 +34,11 @@ const (
 	callResumeTimeout = 60 * time.Second // 通话中的设备断线后，等它重连多久
 	callMaxDuration   = 4 * time.Hour    // 已接听记录最多保留多久
 
+	// 挂断留多久，等断线的对方连回来补发。通话中断线的客户端等不到恢复，也是在这个时间内自己结束
+	callHangupKeep  = 60 * time.Second
+	maxKeptHangups  = 4096 // 最多留多少条，防止有人对大量用户发挂断占内存
+	maxCallIDLength = 64
+
 	// 主叫每分钟最多发起多少次，超过按忙线回。每次来电都会给被叫的全部手机发推送
 	callOffersPerCallee = 6
 	callOffersPerCaller = 20
@@ -112,18 +117,28 @@ type callRegistry struct {
 	ringing  map[int64]*callSession      // 被叫 → 响铃中的来电，每个被叫最多一条
 	answered map[callPair][]*callSession // 已接听的通话。同一对账号可以用不同的设备同时有几通
 
+	hangups map[hangupKey]keptHangup // 最近的挂断，见 keepHangup
+
 	pushTail map[int64]chan struct{} // 被叫 → 排在最后的那条推送，发完时关闭
 
 	offersPerCallee, offersPerCaller *ratelimit.Limiter
 
 	// 时限只在测试里改短
-	ringTimeout, legacyRingTimeout, resumeTimeout, maxDuration time.Duration
+	ringTimeout, legacyRingTimeout, resumeTimeout, maxDuration, hangupKeep time.Duration
+}
+
+type hangupKey struct{ toUserID, fromUserID int64 }
+
+type keptHangup struct {
+	callID string
+	until  time.Time
 }
 
 func newCallRegistry() *callRegistry {
 	return &callRegistry{
 		ringing:           make(map[int64]*callSession),
 		answered:          make(map[callPair][]*callSession),
+		hangups:           make(map[hangupKey]keptHangup),
 		pushTail:          make(map[int64]chan struct{}),
 		offersPerCallee:   ratelimit.New(callOffersPerCallee, time.Minute),
 		offersPerCaller:   ratelimit.New(callOffersPerCaller, time.Minute),
@@ -131,6 +146,7 @@ func newCallRegistry() *callRegistry {
 		legacyRingTimeout: legacyRingTimeout,
 		resumeTimeout:     callResumeTimeout,
 		maxDuration:       callMaxDuration,
+		hangupKeep:        callHangupKeep,
 	}
 }
 
@@ -155,6 +171,47 @@ func (r *callRegistry) enqueuePush(calleeID int64, send func()) {
 		}
 		send()
 	})
+}
+
+// keepHangup 记住一条挂断，对方的设备在 callHangupKeep 内连上时再发一次，否则断线的那台会停在通话里。
+// 不看刚才有没有发出去：对方断网时，服务器要过一会儿才知道那条连接已经不通。
+// 重复收到没有影响：客户端只认自己正在进行的那通的 call_id，没有 call_id 的分不清是哪通，不记。
+// 调用方持有 mu。
+func (r *callRegistry) keepHangup(msg *WebSocketMessage) {
+	callID := callMetadata(msg, "call_id")
+	if msg.Type != MessageTypeCallHangup || callID == "" || len(callID) > maxCallIDLength {
+		return
+	}
+	now := time.Now()
+	key := hangupKey{msg.ToUserID, msg.FromUserID}
+	if _, ok := r.hangups[key]; !ok && len(r.hangups) >= maxKeptHangups {
+		r.dropExpiredHangups(now)
+		if len(r.hangups) >= maxKeptHangups {
+			return
+		}
+	}
+	r.hangups[key] = keptHangup{callID, now.Add(r.hangupKeep)}
+}
+
+func (r *callRegistry) dropExpiredHangups(now time.Time) {
+	for key, kept := range r.hangups {
+		if now.After(kept.until) {
+			delete(r.hangups, key)
+		}
+	}
+}
+
+// resendHangups 把留着的挂断发给刚连上的设备。不知道是哪台在通话（服务重启过就没有记录了），
+// 所以每台都发，到期才删。调用方持有 mu。
+func (r *callRegistry) resendHangups(client *Client) {
+	r.dropExpiredHangups(time.Now())
+	for key, kept := range r.hangups {
+		if key.toUserID == client.userID {
+			msg := serverCallSignal(MessageTypeCallHangup, key.toUserID, kept.callID, "")
+			msg.FromUserID = key.fromUserID
+			client.Send(msg)
+		}
+	}
 }
 
 func (r *callRegistry) isRinging(s *callSession) bool {
@@ -480,6 +537,7 @@ func (h *Hub) routeCallSignal(client *Client, msg *WebSocketMessage) (handled bo
 			h.sendToCallees(s, msg)
 		case MessageTypeCallHangup:
 			h.sendToCallees(s, msg)
+			r.keepHangup(msg)
 			r.remove(s)
 			h.pushEnded(s, "", push.CallEndCancelled)
 		}
@@ -570,6 +628,7 @@ func (h *Hub) routeAnswered(s *callSession, client *Client, msg *WebSocketMessag
 			h.sendToCallDevice(s.callerID, s.callerDevice, msg)
 		}
 		if msg.Type == MessageTypeCallHangup {
+			h.calls.keepHangup(msg)
 			h.calls.remove(s)
 		}
 	}
@@ -607,8 +666,11 @@ func (h *Hub) finishIfAllDeclined(s *callSession) {
 	h.pushEnded(s, "", push.CallEndCancelled)
 }
 
-// forwardCallSignal 没有通话记录（已过期，或服务重启过）：转给对方全部支持通话的连接，不在线就丢弃
+// forwardCallSignal 没有通话记录（已过期，或服务重启过）：转给对方全部支持通话的连接，不在线就丢弃，挂断除外
 func (h *Hub) forwardCallSignal(client *Client, msg *WebSocketMessage) {
+	h.calls.mu.Lock()
+	h.calls.keepHangup(msg)
+	h.calls.mu.Unlock()
 	recipients := h.callClients(msg.ToUserID)
 	sent := false
 	for _, c := range recipients {
@@ -648,6 +710,9 @@ func (h *Hub) callDeviceConnected(client *Client) {
 	r := h.calls
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	// 先结束旧的那通，再投新的来电
+	r.resendHangups(client)
 
 	// 同一条连接已经投过的不重复投：offer 可能正好在它登记之后、走到这里之前到达
 	if s := r.ringing[client.userID]; s != nil && s.needsOffer(client) {
@@ -697,9 +762,13 @@ func (h *Hub) endRevokedCalls(userID int64, revoked func(deviceID string) bool) 
 		for _, s := range slices.Clone(calls) {
 			switch {
 			case s.callerID == userID && revoked(s.callerDevice):
-				h.sendToCallDevice(s.calleeID, s.answeredBy, hangup(s, s.calleeID))
+				msg := hangup(s, s.calleeID)
+				h.sendToCallDevice(s.calleeID, s.answeredBy, msg)
+				r.keepHangup(msg)
 			case s.calleeID == userID && revoked(s.answeredBy):
-				h.sendToCallDevice(s.callerID, s.callerDevice, hangup(s, s.callerID))
+				msg := hangup(s, s.callerID)
+				h.sendToCallDevice(s.callerID, s.callerDevice, msg)
+				r.keepHangup(msg)
 			default:
 				continue
 			}

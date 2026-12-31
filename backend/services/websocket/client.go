@@ -271,8 +271,10 @@ func (c *Client) Send(msg *WebSocketMessage) bool {
 	case c.send <- msg:
 		return true
 	default:
-		// 发送队列已满，丢弃消息
-		logs.Warn("[WebSocket] 发送队列已满: user=%d, device=%s", c.userID, utils.ShortDeviceID(c.deviceID))
+		// 积压这么多说明对端收不动或已经断了。只丢这一条的话连接还在，客户端不知道漏了，
+		// 要到下次重连才补得回来；断开它，重连后按游标补齐
+		logs.Warn("[WebSocket] 发送队列已满，断开让客户端重连补拉: user=%d, device=%s", c.userID, utils.ShortDeviceID(c.deviceID))
+		utils.SafeGo("Client.closeOverflowed", c.Close) // 这里持着读锁，Close 要写锁
 		return false
 	}
 }

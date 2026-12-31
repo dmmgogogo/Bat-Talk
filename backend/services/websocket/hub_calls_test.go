@@ -1214,3 +1214,80 @@ func TestCall_EndedPushOrder(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+// 挂断时对方正好断线：连回来就补发，对方不用等到自己超时
+func TestCall_HangupReachesReconnected(t *testing.T) {
+	expectKept := func(e *callEnv, c *Client, from int64, callID string) {
+		e.Helper()
+		select {
+		case m := <-c.send:
+			if m.Type != MessageTypeCallHangup || m.FromUserID != from || m.ToUserID != c.userID || m.Metadata["call_id"] != callID {
+				e.Fatalf("%s 收到的不对: %+v", c.deviceID, m)
+			}
+		default:
+			e.Fatalf("%s 没有收到挂断", c.deviceID)
+		}
+		e.expect(c, "多余的信令")
+	}
+	setup := func(t *testing.T) (*callEnv, *Client, *Client) {
+		e := newCallEnv(t)
+		a1, _, b1, _ := e.answered()
+		return e, a1, b1
+	}
+	t.Run("已经断线", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.disconnect(b1)
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		e.expectRecords("挂断后", 0, 0)
+		expectKept(e, e.connect(calleeID, "b1"), callerID, "c1")
+	})
+	t.Run("被叫挂断，主叫断线", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.disconnect(a1)
+		e.send(b1, callerID, MessageTypeCallHangup, "c1", "")
+		expectKept(e, e.connect(callerID, "a1"), calleeID, "c1")
+	})
+	t.Run("服务器还不知道连接断了", func(t *testing.T) {
+		e, a1, _ := setup(t)
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		expectKept(e, e.connect(calleeID, "b1"), callerID, "c1")
+	})
+	t.Run("服务器重启过，没有通话记录", func(t *testing.T) {
+		e := newCallEnv(t)
+		a1 := e.connect(callerID, "a1")
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		expectKept(e, e.connect(calleeID, "b1"), callerID, "c1")
+		e.expect(e.connect(thirdID, "x1"), "和别人无关")
+	})
+	t.Run("连回来之前又打来一通：先结束旧的", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.disconnect(b1)
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		e.send(a1, calleeID, MessageTypeCallOffer, "c2", "")
+		e.expect(e.connect(calleeID, "b1"), "重连", MessageTypeCallHangup, MessageTypeCallOffer)
+	})
+	t.Run("过期、没有 call_id、不是通话双方的不补发", func(t *testing.T) {
+		e, a1, b1 := setup(t)
+		e.disconnect(b1)
+		a2 := e.connect(callerID, "a2")
+		e.send(a2, calleeID, MessageTypeCallHangup, "c1", "")
+		e.expect(e.connect(calleeID, "b1"), "主叫的另一台挂断不算")
+		e.h.calls.hangupKeep = time.Millisecond
+		e.send(a1, calleeID, MessageTypeCallHangup, "c1", "")
+		time.Sleep(10 * time.Millisecond)
+		e.expect(e.connect(calleeID, "b1"), "过期")
+		e.h.calls.hangupKeep = time.Minute
+		e.send(a1, calleeID, MessageTypeCallHangup, "", "")
+		e.expect(e.connect(calleeID, "b2"), "没有 call_id")
+	})
+	t.Run("条数有上限", func(t *testing.T) {
+		e := newCallEnv(t)
+		a1 := e.connect(callerID, "a1")
+		for i := range maxKeptHangups + 10 {
+			e.send(a1, int64(100+i), MessageTypeCallHangup, "c1", "")
+		}
+		if n := len(e.h.calls.hangups); n != maxKeptHangups {
+			t.Errorf("留了 %d 条", n)
+		}
+	})
+}
