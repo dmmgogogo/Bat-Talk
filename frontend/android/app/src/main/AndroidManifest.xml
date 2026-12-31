@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- 锁屏时直接亮出来电界面（CallAlertManager） -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <!-- 通话中切到后台、锁屏时继续用麦克风（OngoingCallService） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <!-- 应用内升级：打开系统安装器（AndroidApkInstaller） -->
@@ -64,12 +67,21 @@
             android:name=".CallActionReceiver"
             android:exported="false"/>
         <service
+            android:name=".OngoingCallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"/>
+        <service
             android:name=".MyFirebaseMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>
+
+        <!-- 应用在后台时系统弹的通知用哪个渠道（ChatNotifications） -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="bat_talk_default" />
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

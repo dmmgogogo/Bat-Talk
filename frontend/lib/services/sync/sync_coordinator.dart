@@ -35,6 +35,9 @@ abstract class SyncHost {
   /// 当前会话列表：会话 id → 联系人 id。还没加载出来时为空。
   Map<int, int> get conversations;
 
+  /// 服务器上这个会话最后一条消息的 id，不知道时为 0。
+  int lastMessageIdOf(int conversationId);
+
   /// 当前群列表。
   Iterable<int> get groupIds;
 
@@ -88,6 +91,9 @@ class SyncCoordinator {
 
   /// 同一目标的多次触发在这段时间内合并。
   static const Duration mergeWindow = Duration(milliseconds: 300);
+
+  /// [syncAll] 总是对账最近活跃的这么多个私聊，更早的只在有新消息时拉。
+  static const int _alwaysSynced = 20;
 
   /// 连续这么多个会话失败（多半是断网）就停下，等下次重连。
   static const int _maxFailures = 3;
@@ -231,12 +237,21 @@ class SyncCoordinator {
       await attempt('会话列表', host.refreshConversations);
       await attempt('群列表', host.refreshGroups);
     }
+    final state = await _openState(currentAccount()!);
+    if (!isActive()) throw const SyncAbortedException();
+    // 没同步过的旧会话不在这里拉，打开时再拉
+    bool hasNew(int id) {
+      final cursor = state.cursorOf(privateCursorKey(id));
+      return cursor != null && host!.lastMessageIdOf(id) > cursor;
+    }
+
     final targets = <String, Future<void> Function()>{
-      // 打开着的排在最前；它可能不在会话列表的第一页里
+      // 打开着的排在最前；它可能不在会话列表里
       ..._openTargets,
-      for (final MapEntry(key: id, value: contact)
-          in (host?.conversations ?? const <int, int>{}).entries)
-        privateCursorKey(id): () => syncPrivate(id, contact, reconcile: true),
+      for (final (i, MapEntry(key: id, value: contact))
+          in (host?.conversations ?? const <int, int>{}).entries.indexed)
+        if (i < _alwaysSynced || hasNew(id))
+          privateCursorKey(id): () => syncPrivate(id, contact, reconcile: true),
       for (final id in host?.groupIds ?? const <int>[])
         groupCursorKey(id): () => syncGroup(id, reconcile: true),
     };

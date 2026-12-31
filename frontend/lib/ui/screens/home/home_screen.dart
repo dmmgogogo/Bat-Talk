@@ -1077,6 +1077,16 @@ class _HomeSyncHost implements SyncHost {
         };
 
   @override
+  int lastMessageIdOf(int conversationId) {
+    if (!_home.mounted) return 0;
+    for (final c in _home.ref.read(conversationsProvider).valueOrNull ??
+        const <Conversation>[]) {
+      if (c.id == conversationId) return c.lastMessageId;
+    }
+    return 0;
+  }
+
+  @override
   Iterable<int> get groupIds => !_home.mounted
       ? const []
       : [

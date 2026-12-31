@@ -250,6 +250,17 @@ internal object CallAlertManager {
         emit("onDecline", declined)
     }
 
+    /** 「正在通话」通知上的挂断。通话在 Dart 里，界面已经没了的话通话也没了，只收掉通知。 */
+    fun hangup(context: Context, callId: String?) {
+        val valid = CallAlertRules.validCallId(callId)
+        if (valid == null || onEvent == null || !inCall) {
+            OngoingCallService.stop(context)
+            return
+        }
+        log("通知上挂断", valid)
+        emit("onHangup", Call(valid, 0, 0))
+    }
+
     /** 通知还在而来电已经不能操作（到期、重启过）：撤掉通知，[tell] 为真时提示用户 */
     @Synchronized
     fun dropEnded(context: Context, callId: String?, tell: Boolean) {

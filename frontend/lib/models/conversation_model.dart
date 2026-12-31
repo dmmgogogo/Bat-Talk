@@ -35,6 +35,9 @@ class Conversation {
   @HiveField(7)
   final int unreadCount;
 
+  /// 服务器上最后一条消息的 id，不存本机。旧后端不返回时为 0。
+  final int lastMessageId;
+
   Conversation({
     required this.id,
     required this.contactUserId,
@@ -45,6 +48,7 @@ class Conversation {
     required this.lastMessageType,
     required this.lastActiveAt,
     required this.unreadCount,
+    this.lastMessageId = 0,
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
@@ -66,6 +70,7 @@ class Conversation {
       lastMessageType: JsonUtils.getInt(json, 'last_message_type', defaultValue: 1),
       lastActiveAt: JsonUtils.getInt(json, 'last_active_at'),
       unreadCount: JsonUtils.getInt(json, 'unread_count'),
+      lastMessageId: JsonUtils.getInt(json, 'last_message_id'),
     );
   }
 
@@ -93,6 +98,7 @@ class Conversation {
     int? lastMessageType,
     int? lastActiveAt,
     int? unreadCount,
+    int? lastMessageId,
   }) {
     return Conversation(
       id: id ?? this.id,
@@ -104,6 +110,7 @@ class Conversation {
       lastMessageType: lastMessageType ?? this.lastMessageType,
       lastActiveAt: lastActiveAt ?? this.lastActiveAt,
       unreadCount: unreadCount ?? this.unreadCount,
+      lastMessageId: lastMessageId ?? this.lastMessageId,
     );
   }
 }

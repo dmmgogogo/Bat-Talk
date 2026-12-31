@@ -133,6 +133,9 @@ const Duration kCallNegotiationTimeout = Duration(seconds: 20);
 /// 接通后多久媒体还没有连通过就结束通话。
 const Duration kCallMediaConnectTimeout = Duration(seconds: 45);
 
+/// 挂断时长连接断着，最多等多久补发。
+const Duration kCallHangupResendTimeout = Duration(seconds: 20);
+
 /// 接通后连续断线多久就结束通话。期间恢复则重新算。
 const Duration kCallReconnectTimeout = Duration(seconds: 30);
 
@@ -749,6 +752,25 @@ class CallService {
             state == AppLifecycleState.detached) {
           closeCameraOnHide();
         }
+        // 锁屏接听时界面可能还没显示，系统不让启动保活；回到前台再启动一次。
+        // 已经在运行的不受影响
+        final callId = _callId;
+        final peer = _remoteUserId;
+        if (state == AppLifecycleState.resumed &&
+            _media == media &&
+            _localStream != null &&
+            callId != null &&
+            peer != null) {
+          unawaited(_alert.startOngoing(callId, peer));
+        }
+        // 安卓从最近任务划掉：通话随界面一起没了，要告诉对方，免得它等到超时。
+        // iOS 上后台启动时也会是 detached，不能用
+        if (state == AppLifecycleState.detached &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            _media == media &&
+            _state != CallState.incoming) {
+          hangup();
+        }
       });
     }
     return media;
@@ -929,6 +951,7 @@ class CallService {
     }
 
     final mic = _localStream = stream;
+    unawaited(_alert.startOngoing(call.callId, call.remoteUserId));
     if (_preparation.value == CallPreparation.awaitingMicrophone) {
       _preparation.value = CallPreparation.preparing;
     }
@@ -1383,11 +1406,7 @@ class CallService {
   void rejectCall() {
     if (_state != CallState.incoming) return;
 
-    _wsService.sendCallSignal(
-      type: WsMessageType.callReject,
-      toUserId: _remoteUserId!,
-      metadata: {'call_id': _callId},
-    );
+    _sendFinal(WsMessageType.callReject);
 
     _endCall(CallEndReason.rejected);
     _logger.i('已拒接通话');
@@ -1407,15 +1426,40 @@ class CallService {
   void hangup() => _hangup(CallEndReason.hangup);
 
   /// 通知对方结束，本机按 [reason] 结束。
-  void _hangup(CallEndReason reason, {CallFailure? failure}) {
+  ///
+  /// [resend] 为 false 时只发一次：退出账号后会主动断开，不能等以后再登录时补发。
+  void _hangup(CallEndReason reason,
+      {CallFailure? failure, bool resend = true}) {
     if (_remoteUserId != null) {
-      _wsService.sendCallSignal(
-        type: WsMessageType.callHangup,
-        toUserId: _remoteUserId!,
-        metadata: {'call_id': _callId},
-      );
+      _sendFinal(WsMessageType.callHangup, resend: resend);
     }
     _endCall(reason, failure: failure);
+  }
+
+  /// 发挂断、拒接。马上发一次；长连接其实已经断了的话，重连后再补发，
+  /// 否则对方会一直响铃，或者停在没有声音的通话里等超时。
+  void _sendFinal(String type, {bool resend = true}) {
+    final to = _remoteUserId!;
+    final callId = _callId;
+    final account = _signalService.currentUserId;
+    void send() => _wsService.sendCallSignal(
+        type: type, toUserId: to, metadata: {'call_id': callId});
+
+    send();
+    // 没有通话号的分不清是哪一通，补发可能挂掉后面的电话
+    if (!resend || callId == null || callId.isEmpty) return;
+    var lost = !_wsService.isConnected;
+    final sub = _wsService.onConnected.listen((_) => lost = true);
+    unawaited(_wsService
+        .waitUntilReady(timeout: kCallHangupResendTimeout)
+        .then((ready) {
+          // 期间换了账号就不能再发
+          if (ready && lost && _signalService.currentUserId == account) send();
+        })
+        .catchError((Object e) {
+          _logger.w('[Call] 补发挂断失败: $e');
+        })
+        .whenComplete(sub.cancel));
   }
 
   /// 这台设备被移除时结束通话。响铃中只在本机结束，不发信令：
@@ -1424,7 +1468,7 @@ class CallService {
     if (_state == CallState.incoming) {
       _endCall(CallEndReason.hangup);
     } else if (_state != CallState.idle) {
-      hangup();
+      _hangup(CallEndReason.hangup, resend: false);
     }
   }
 
@@ -1499,6 +1543,8 @@ class CallService {
         _systemAudioTimer?.cancel();
         // 系统激活时会重设路由
         unawaited(_applyAudioRoute(force: true));
+      case SystemCallHangup(:final callId):
+        if (_call != null && callId == _callId) hangup();
       case SystemCallSetMuted(:final muted):
         if (_call != null && muted != _isMuted) {
           toggleMute();

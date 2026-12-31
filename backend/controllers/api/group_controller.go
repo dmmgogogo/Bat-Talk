@@ -815,16 +815,7 @@ func (c *GroupController) RemoveMember() {
 		return
 	}
 
-	// 检查是否是管理员
-	if !social.IsGroupAdmin(req.GroupID, userID) {
-		c.Error(conf.FORBIDDEN, "仅管理员可以移除成员")
-		return
-	}
-
-	// 禁止移除群主
-	targetMember, _ := social.GetGroupMember(req.GroupID, req.UserID)
-	if targetMember != nil && targetMember.Role == social.RoleOwner {
-		c.Error(conf.FORBIDDEN, "无法移除群主")
+	if !c.requireManageable(req.GroupID, userID, req.UserID) {
 		return
 	}
 
@@ -948,6 +939,34 @@ func (c *GroupController) RemoveMember() {
 	})
 }
 
+// requireManageable 操作者能不能禁言、移除 targetID，不能时已经写好错误响应。
+// 群主可以管其他所有人，管理员只能管普通成员。
+func (c *GroupController) requireManageable(groupID, operatorID, targetID int64) bool {
+	operator, err := social.GetGroupMember(groupID, operatorID)
+	if err != nil {
+		c.Error(conf.SERVER_ERROR, c.Tr("group.operation_failed"))
+		return false
+	}
+	if operator == nil || operator.IsBanned || !social.CanManageMember(operator.Role, social.RoleMember) {
+		c.Error(conf.FORBIDDEN, c.Tr("group.admin_only"))
+		return false
+	}
+	target, err := social.GetGroupMember(groupID, targetID)
+	if err != nil {
+		c.Error(conf.SERVER_ERROR, c.Tr("group.operation_failed"))
+		return false
+	}
+	if target == nil || target.IsBanned {
+		c.Error(conf.GROUP_MEMBER_NOT_FOUND)
+		return false
+	}
+	if !social.CanManageMember(operator.Role, target.Role) {
+		c.Error(conf.FORBIDDEN, c.Tr("group.cannot_manage"))
+		return false
+	}
+	return true
+}
+
 // UpdateMemberRole 更新成员角色
 // @Title 更新成员角色
 // @Description 设置成员角色（群主/管理员/普通成员）
@@ -1010,20 +1029,15 @@ func (c *GroupController) UpdateMemberRole() {
 
 // MuteMember 禁言成员
 // @Title 禁言成员
-// @Description 禁言群组成员指定时长（管理员权限）
-// @Param body body object true "请求参数 {group_id: int64, user_id: int64, duration_minutes: int}"
+// @Description 禁言指定时长。群主可以禁言其他所有人，管理员只能禁言普通成员
+// @Param body body dto.MuteMemberReq true "请求参数，duration_minutes 为 1 到 52560000（100 年，当作永久）"
 // @Success 200 {object} map[string]interface{} "禁言成功"
 // @Failure 400 {object} map[string]interface{} "参数错误"
 // @Failure 403 {object} map[string]interface{} "无权限"
 // @Failure 500 {object} map[string]interface{} "服务器错误"
 // @router /api/v1/groups/mute-member [post]
 func (c *GroupController) MuteMember() {
-	var req struct {
-		GroupID         int64 `json:"group_id" valid:"Required"`
-		UserID          int64 `json:"user_id" valid:"Required"`
-		DurationMinutes int   `json:"duration_minutes" valid:"Required"`
-	}
-
+	var req dto.MuteMemberReq
 	if err := c.ParseJson(&req); err != nil {
 		c.Error(conf.PARAMS_ERROR, "参数解析失败")
 		return
@@ -1035,9 +1049,13 @@ func (c *GroupController) MuteMember() {
 		return
 	}
 
-	// 检查是否是管理员
-	if !social.IsGroupAdmin(req.GroupID, userID) {
-		c.Error(conf.FORBIDDEN, "仅管理员可以禁言成员")
+	// 时长缺失或为 0 要报错，不能返回成功却没有禁言
+	if req.DurationMinutes < 1 || req.DurationMinutes > dto.MaxMuteMinutes {
+		c.Error(conf.PARAMS_ERROR, c.Tr("group.mute_duration_invalid"))
+		return
+	}
+
+	if !c.requireManageable(req.GroupID, userID, req.UserID) {
 		return
 	}
 
@@ -1084,9 +1102,7 @@ func (c *GroupController) UnmuteMember() {
 		return
 	}
 
-	// 检查是否是管理员
-	if !social.IsGroupAdmin(req.GroupID, userID) {
-		c.Error(conf.FORBIDDEN, "仅管理员可以取消禁言")
+	if !c.requireManageable(req.GroupID, userID, req.UserID) {
 		return
 	}
 

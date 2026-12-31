@@ -473,6 +473,17 @@ func UpdateMemberRole(groupID, userID int64, role MemberRole) error {
 	return nil
 }
 
+// CanManageMember 操作者能不能禁言、移除目标：群主可以管其他所有人，管理员只能管普通成员
+func CanManageMember(operator, target MemberRole) bool {
+	switch operator {
+	case RoleOwner:
+		return target != RoleOwner
+	case RoleAdmin:
+		return target == RoleMember
+	}
+	return false
+}
+
 // MuteGroupMember 禁言群组成员
 func MuteGroupMember(groupID, userID int64, until time.Time) error {
 	o := orm.NewOrm()

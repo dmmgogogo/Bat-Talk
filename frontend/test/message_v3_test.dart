@@ -84,6 +84,8 @@ void main() {
           : a['message_id'].compareTo(b['message_id']));
       final limit = int.parse(query['limit'] ?? '20');
       final ids = [for (final r in rows.take(limit)) r['message_id'] as int];
+      final size = int.parse(query['page_size'] ?? '20');
+      final page = int.parse(query['page'] ?? '1');
       request.response.headers.contentType = ContentType.json;
       request.response.write(jsonEncode({
         'code': code,
@@ -92,7 +94,8 @@ void main() {
           'has_more': rows.length > limit,
           'next_after_id': ids.fold(0, (a, b) => a > b ? a : b),
           'min_available_id': 0,
-          'conversations': conversations,
+          'conversations':
+              conversations.skip((page - 1) * size).take(size).toList(),
         },
       }));
       await request.response.close();
@@ -568,6 +571,16 @@ void main() {
       expect(await MessageCacheService().getChatMessages(convId), hasLength(1));
     });
 
+    test('会话超过一页时全部拉回来，不只有前 20 个', () async {
+      conversations = [
+        for (var id = 1; id <= 230; id++)
+          {'conversation_id': id, 'contact_user_id': id, 'last_message_id': id}
+      ];
+      final list = await MessageService().getConversations();
+      expect([for (final c in list) c.id], [for (var i = 1; i <= 230; i++) i]);
+      expect(list.last.lastMessageId, 230);
+    });
+
     test('会话列表预览：多个没记录过的联系人，公钥合并成一次查，顺序不变', () async {
       final people = <int, Person>{};
       final batches = <List<int>>[];
@@ -646,8 +659,9 @@ void main() {
     });
 
     test('会话列表预览：v3 先核对类型和双方', () async {
+      var id = 0;
       Map<String, dynamic> conv(String content, int type) => {
-            'conversation_id': 1,
+            'conversation_id': ++id,
             'contact_user_id': bobId,
             'last_message': content,
             'last_message_type': type,

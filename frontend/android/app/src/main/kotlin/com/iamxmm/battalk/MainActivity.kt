@@ -90,6 +90,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ChatNotifications.createChannel(applicationContext)
         registerUpdateChannel(flutterEngine)
         registerRingtoneChannel(flutterEngine)
         registerCallAlertChannel(flutterEngine)
@@ -259,7 +260,15 @@ class MainActivity : FlutterActivity() {
             }
             "setBusy" -> {
                 CallAlertManager.inCall = call.arguments == true
+                if (!CallAlertManager.inCall) OngoingCallService.stop(applicationContext)
                 result.success(null)
+            }
+            "startOngoing" -> {
+                val peer = CallAlertRules.validUserId(args?.get("fromUserId")?.toString())
+                result.success(
+                    callId != null && peer != null &&
+                        OngoingCallService.start(applicationContext, callId, peer)
+                )
             }
             // iOS 专用
             "connected", "startOutgoing" -> result.success(null)
@@ -293,7 +302,7 @@ class MainActivity : FlutterActivity() {
 
     private fun sendCallEvent(method: String, call: Call) {
         if (!callEventsEnabled) return
-        val arguments: Any = if (method == "onDecline") call.callId else callArguments(call)
+        val arguments: Any = if (method == "onDecline" || method == "onHangup") call.callId else callArguments(call)
         callAlertChannel?.invokeMethod(method, arguments, object : MethodChannel.Result {
             override fun success(result: Any?) {
                 CallAlertManager.markDelivered(applicationContext, call.callId)
@@ -311,6 +320,7 @@ class MainActivity : FlutterActivity() {
         incomingCallAlert?.stop()
         ringingInApp = false
         CallAlertManager.inCall = false
+        OngoingCallService.stop(applicationContext)
         callEventsEnabled = false
         callAlertChannel = null
         if (CallAlertManager.onEvent === callEventListener) CallAlertManager.onEvent = null

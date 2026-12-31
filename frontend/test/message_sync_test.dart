@@ -99,6 +99,10 @@ class _Host implements SyncHost {
   @override
   List<int> groupIds = [_gid];
 
+  final lastMessageIds = <int, int>{};
+  @override
+  int lastMessageIdOf(int conversationId) => lastMessageIds[conversationId] ?? 0;
+
   /// 刷新后列表变成的样子
   Map<int, int>? afterRefresh;
   final log = <String>[];
@@ -600,6 +604,24 @@ void main() {
       await sync.syncAll();
       expect(server.calls, ['events init', 'p5 latest=100', 'g7 latest=200']);
       expect(host.log, ['conversations', 'groups']);
+    });
+
+    test('会话很多时：最近 20 个都对账，更早的只拉有新消息的', () async {
+      host
+        ..groupIds = []
+        ..conversations = {for (var id = 1; id <= 40; id++) id: 1000 + id};
+      await state.initialize('ev', 0);
+      for (final id in [30, 31]) {
+        await state.initialize('pc_$id', 50);
+      }
+      host.lastMessageIds.addAll({30: 50, 31: 51, 32: 60});
+      await sync.syncAll();
+      final synced = {
+        for (final c in server.calls)
+          if (RegExp(r'^p(\d+) ').firstMatch(c) case final m?)
+            int.parse(m.group(1)!)
+      };
+      expect(synced, {for (var id = 1; id <= 20; id++) id, 31});
     });
 
     test('并发调用 syncAll：不并行，结束后再来一轮', () async {

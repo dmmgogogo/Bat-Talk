@@ -201,42 +201,36 @@ class MessageService {
     }
   }
 
-  /// 获取会话列表
-  Future<List<Conversation>> getConversations({
-    int page = 1,
-    int pageSize = 20,
-  }) async {
+  static const int _conversationPageSize = 100;
+
+  /// 获取全部会话，最近活跃的在前。服务器分页返回，这里一直翻到最后一页：
+  /// 界面没有「加载更多」，少拉一页，后面的会话就从列表里消失了。
+  Future<List<Conversation>> getConversations() async {
     try {
-      final response = await _apiService.get(
-        '/messages/conversations',
-        queryParameters: {
-          'page': page,
-          'page_size': pageSize,
-        },
-      );
-
-      if (response.data['code'] == 200) {
-        final data = response.data['data'];
-        final conversationsList = data['conversations'] as List?;
-
-        // 处理 null 或空列表
-        if (conversationsList == null || conversationsList.isEmpty) {
-          _logger.i('获取会话列表成功: 暂无会话');
-          return [];
+      // 翻页途中来了新消息，后面的会往后挤，同一个会话可能出现两次
+      final rows = <int, Map<String, dynamic>>{};
+      for (var page = 1;; page++) {
+        final response = await _apiService.get(
+          '/messages/conversations',
+          queryParameters: {'page': page, 'page_size': _conversationPageSize},
+        );
+        if (response.data['code'] != 200) {
+          throw Exception(response.data['msg'] ?? '获取失败');
         }
-
-        // 解密每个会话的最后一条消息预览
-        // 同时发起：要查的联系人公钥由 ContactKeySource 合并成一次请求
-        final decrypted = await _ledger.batch(() => Future.wait([
-              for (final json in conversationsList)
-                _withPreview(json as Map<String, dynamic>),
-            ]));
-
-        _logger.i('获取会话列表成功: ${decrypted.length} 个');
-        return decrypted;
-      } else {
-        throw Exception(response.data['msg'] ?? '获取失败');
+        final list = response.data['data']['conversations'] as List? ?? const [];
+        for (final json in list.cast<Map<String, dynamic>>()) {
+          rows.putIfAbsent(JsonUtils.getInt(json, 'conversation_id'), () => json);
+        }
+        if (list.length < _conversationPageSize) break;
       }
+
+      // 解密每个会话的最后一条消息预览
+      // 同时发起：要查的联系人公钥由 ContactKeySource 合并成一次请求
+      final decrypted = await _ledger
+          .batch(() => Future.wait([for (final json in rows.values) _withPreview(json)]));
+
+      _logger.i('获取会话列表成功: ${decrypted.length} 个');
+      return decrypted;
     } on DioException catch (e) {
       _logger.e('获取会话列表失败', error: e);
       throw Exception(_handleError(e));

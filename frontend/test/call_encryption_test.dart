@@ -62,6 +62,14 @@ class FakeWs extends _Fake implements WebSocketService {
       ready();
 
   @override
+  bool isConnected = true;
+
+  /// 长连接重新连上。
+  final connected = StreamController<void>.broadcast(sync: true);
+  @override
+  Stream<void> get onConnected => connected.stream;
+
+  @override
   Stream<WsMessage> get messageStream => incoming.stream;
 
   @override
