@@ -1042,7 +1042,7 @@ func (c *AuthController) UpdateProfile() {
 
 // VerifyIOSSupportPurchase iOS 内购验单并累加赞助金额
 // @Title iOS内购验单
-// @Description 验证 App Store receipt 并累加用户赞助金额
+// @Description receipt_data 是苹果签过名的交易（JWS），或 base64 的 App Store 收据。业务码 400 表示这笔不算数，不用再试
 // @Param body body dto.VerifyIOSSupportReq true "请求参数"
 // @Success 200 {object} dto.VerifyIOSSupportResp "验单成功"
 // @router /api/v1/auth/support/ios/verify [post]
@@ -1065,30 +1065,21 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 	}
 	logs.Info("[VerifyIOSSupportPurchase] start user=%d product=%s tx=%s receipt_len=%d", userID, req.ProductID, req.TransactionID, len(req.ReceiptData))
 
-	if strings.Count(req.ReceiptData, ".") == 2 {
-		logs.Warn("[VerifyIOSSupportPurchase] jws receipt detected, current endpoint expects base64 receipt")
-		c.Error(conf.PARAMS_ERROR, "receipt_data 为 JWS 格式，请升级客户端上传 localVerificationData")
-		return
-	}
-	trimmedReceipt := strings.TrimSpace(req.ReceiptData)
-	if strings.HasPrefix(trimmedReceipt, "{") || strings.HasPrefix(trimmedReceipt, "[") {
-		logs.Warn("[VerifyIOSSupportPurchase] json receipt detected, current endpoint expects base64 receipt")
-		c.Error(conf.PARAMS_ERROR, "receipt_data 为 JSON 格式，请上传 App Store base64 收据")
-		return
-	}
-
-	if _, err := base64.StdEncoding.DecodeString(req.ReceiptData); err != nil {
-		c.Error(conf.PARAMS_ERROR, "receipt_data 格式错误")
-		return
-	}
-
 	amount, ok := iosProductAmount(req.ProductID)
 	if !ok {
 		c.Error(conf.PARAMS_ERROR, "未知商品")
 		return
 	}
 
-	verified, err := verifyAppleReceipt(req.ReceiptData, req.ProductID, req.TransactionID)
+	verified, err := false, error(nil)
+	if strings.Count(req.ReceiptData, ".") == 2 {
+		verified = verifyAppleTransaction(req.ReceiptData, req.ProductID, req.TransactionID)
+	} else if _, decodeErr := base64.StdEncoding.DecodeString(req.ReceiptData); decodeErr != nil {
+		c.Error(conf.PARAMS_ERROR, "receipt_data 格式错误")
+		return
+	} else {
+		verified, err = verifyAppleReceipt(req.ReceiptData, req.ProductID, req.TransactionID)
+	}
 	if err != nil {
 		logs.Error("[VerifyIOSSupportPurchase] 验单失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "验单失败")
@@ -1108,6 +1099,11 @@ func (c *AuthController) VerifyIOSSupportPurchase() {
 		amount,
 		req.ReceiptData,
 	)
+	if errors.Is(err, auth.ErrSupportOrderTaken) {
+		logs.Warn("[VerifyIOSSupportPurchase] 这笔已经记在别的账号上: user=%d tx=%s", userID, req.TransactionID)
+		c.Error(conf.PARAMS_ERROR, "这笔付款已经记在另一个账号上")
+		return
+	}
 	if err != nil {
 		logs.Error("[VerifyIOSSupportPurchase] 写入赞助失败: %v", err)
 		c.Error(conf.SERVER_ERROR, "写入赞助失败")

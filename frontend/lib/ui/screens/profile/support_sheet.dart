@@ -1,11 +1,14 @@
 // Copyright (C) 2026 dmmgogogo
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/user_profile.dart';
+import '../../../providers/user_provider.dart';
 import '../../../services/support_service.dart';
 import '../../../utils/debug_log_buffer.dart';
 import '../../../utils/dialogs.dart';
@@ -281,18 +284,34 @@ mixin SupportSheet<T extends ConsumerStatefulWidget> on ConsumerState<T> {
         Navigator.pop(sheetContext); // support sheet
       }
       if (mounted) {
+        unawaited(ref.read(userProfileProvider.notifier).refreshQuietly());
         showSnackBar(
           context,
           '${text.t('support_payment_success')} \$${amount.toStringAsFixed(2)}', kind: ToastKind.success);
       }
     } catch (e) {
       logStep('error=$e');
-      if (mounted) {
-        closeLoading();
-        showSnackBar(
-          context,
-          '${text.t('support_payment_failed')}: ${errorText(e)}', kind: ToastKind.error);
-      }
+      if (!mounted) return;
+      closeLoading();
+      final problem =
+          e is SupportPurchaseException ? e.problem : PurchaseProblem.failed;
+      if (problem == PurchaseProblem.canceled) return;
+      // 轻提示会被付款弹窗挡住，又只有两秒，付款的事要让人看清
+      final reason =
+          errorText(e is SupportPurchaseException ? e.message : e).trim();
+      showErrorDialog(
+        context,
+        text.t(switch (problem) {
+          PurchaseProblem.unrecorded => 'support_unrecorded_title',
+          PurchaseProblem.pending => 'support_pending_title',
+          _ => 'support_payment_failed',
+        }),
+        switch (problem) {
+          PurchaseProblem.unrecorded => text.t('support_unrecorded'),
+          PurchaseProblem.pending => text.t('support_pending'),
+          _ => reason.isEmpty ? text.t('support_payment_failed') : reason,
+        },
+      );
     }
   }
 

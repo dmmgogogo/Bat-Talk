@@ -508,6 +508,9 @@ func softDeleteUser(o orm.TxOrmer, userID int64) error {
 	return err
 }
 
+// ErrSupportOrderTaken 这笔付款已经记在别的账号上。同一个 Apple ID 换账号登录时会遇到
+var ErrSupportOrderTaken = errors.New("这笔付款已经记在别的账号上")
+
 // AddSupportByTransaction 累加赞助金额（按 transaction_id 幂等）
 func AddSupportByTransaction(userID int64, platform, productID, transactionID string, amount float64, receiptData string) (*User, bool, error) {
 	o := orm.NewOrm()
@@ -518,6 +521,9 @@ func AddSupportByTransaction(userID int64, platform, productID, transactionID st
 		Filter("transaction_id", transactionID).
 		One(exist)
 	if err == nil {
+		if exist.UserID != userID {
+			return nil, false, ErrSupportOrderTaken
+		}
 		user, uErr := GetUserByID(userID)
 		return user, false, uErr
 	}
@@ -530,8 +536,9 @@ func AddSupportByTransaction(userID int64, platform, productID, transactionID st
 		return nil, false, err
 	}
 
+	// 锁住再累加：两笔付款同时到账时，不加锁会少算一笔
 	user := &User{ID: userID}
-	if err := tx.Read(user); err != nil {
+	if err := tx.ReadForUpdate(user); err != nil {
 		_ = tx.Rollback()
 		return nil, false, err
 	}
