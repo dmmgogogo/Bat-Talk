@@ -47,6 +47,14 @@ class UserProfileNotifier extends StateNotifier<AsyncValue<UserProfile?>> {
     }
   }
 
+  /// 悄悄刷新：不显示加载中，失败时保留原来的。
+  Future<void> refreshQuietly() async {
+    try {
+      final profile = UserProfile.fromJson(await _userService.getProfile());
+      if (mounted) state = AsyncValue.data(profile);
+    } catch (_) {}
+  }
+
   /// 刷新
   Future<void> refresh() => loadProfile();
 

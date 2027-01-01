@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../utils/debug_log_buffer.dart';
@@ -30,6 +31,7 @@ import '../../../services/identity_record_sync_service.dart';
 import '../../../services/message_sound_service.dart';
 import '../../../services/patch_update_service.dart';
 import '../../../services/signal_protocol_service.dart';
+import '../../../services/support_service.dart';
 import '../../../services/group_key_distributor.dart';
 import '../../../services/sync/sync_coordinator.dart';
 import '../../../services/update/update_coordinator.dart';
@@ -65,6 +67,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   late final HomePager _pager;
   DesktopTab _currentTab = DesktopTab.chats;
   StreamSubscription<WsMessage>? _wsSubscription;
+
+  /// 只有 iPhone 有：补上付了款没记上的赞助。
+  StreamSubscription<Object?>? _purchases;
   StreamSubscription<void>? _connectedSubscription;
   late final SyncCoordinator _sync = ref.read(syncCoordinatorProvider);
   late final _HomeSyncHost _syncHost = _HomeSyncHost(this);
@@ -115,6 +120,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       onSelected: (index) => _selectTab(DesktopTab.values[index], jump: false),
     );
     Future.microtask(() => ref.read(userProfileProvider.notifier).loadProfile());
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      _purchases = SupportService().resumePurchases(() {
+        if (mounted) {
+          unawaited(ref.read(userProfileProvider.notifier).refreshQuietly());
+        }
+      });
+    }
     // 不阻塞启动：等首帧画完再查补丁状态，查不到/出错都静默跳过。
     WidgetsBinding.instance.addPostFrameCallback(
         (_) => _maybePromptPatchRestart());
@@ -156,6 +168,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _updates.removeListener(_onUpdates);
     _pager.dispose();
+    _purchases?.cancel();
     _wsSubscription?.cancel();
     _connectedSubscription?.cancel();
     _sync.detachHost(_syncHost);
